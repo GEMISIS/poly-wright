@@ -41,6 +41,10 @@ fn agrees(schema: &Value, value: &Value, at: &str) {
                 assert!(allowed.contains(&json!(text)), "{at}: {text}");
             }
         }
+        Value::Number(number) => {
+            assert_eq!(schema["type"], "integer", "{at}");
+            assert!(number.is_u64(), "{at}");
+        }
         other => panic!("{at}: no field is {other}"),
     }
 }
@@ -80,6 +84,12 @@ fn code() -> CodeReport {
             recommendation: "MIT, like the rest.".to_string(),
         }],
         caveats: vec!["The year is the machine's.".to_string()],
+        bindings: vec![polywright_context::bound::reads::ReadSite {
+            item: "page/home".to_string(),
+            field: "year".to_string(),
+            path: panel_spec::path::ProjectPath::new("src/footer.html").unwrap(),
+            line: 2,
+        }],
     }
 }
 

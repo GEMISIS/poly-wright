@@ -128,3 +128,40 @@ fn nothing_is_said_without_a_length_to_check() {
     assert_eq!(length_ms(&dir.join("f.mp4")), None);
     assert_eq!(length_ms(&dir.join("a.wav")), Some(3000));
 }
+
+#[test]
+fn a_sound_s_contract_says_its_length_in_typed_seconds() {
+    // An `audio@1` part's spec gives `seconds`, a number: no free-text
+    // unit on a field decides it.
+    let mut song = KindDef::new(KindId::new("song").unwrap(), "Song");
+    let part: polywright_core::kind::PartSlot = serde_json::from_value(json!({
+        "name": "audio", "accepts": ["audio/*"], "contract": "audio@1", "spec": {"seconds": 1}
+    }))
+    .unwrap();
+    song.parts.push(part.clone());
+    // A sound whose contract says no length.
+    let mut noise = KindDef::new(KindId::new("noise").unwrap(), "Noise");
+    noise.parts.push(polywright_core::kind::PartSlot {
+        spec: serde_json::Map::new(),
+        ..part
+    });
+    let catalog = KindCatalog::with_project(vec![song, noise]).0;
+    let project = TempProject::new();
+    let dir = project.path();
+    let (item, part) = landed(dir, "song", json!({}), ("a.wav", wav(3)));
+    let said = mismatch(&catalog, &item, &part, dir).unwrap();
+    assert!(
+        said.contains("runs 3.0 s, but its seconds asks for 1 s"),
+        "{said}"
+    );
+    // The item's own seconds win; one that breaks the spec says nothing.
+    let (item, part) = landed(dir, "song", json!({"seconds": 3}), ("b.wav", wav(3)));
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+    let (item, part) = landed(dir, "song", json!({"seconds": "x"}), ("c.wav", wav(3)));
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+    // An item of a kind the catalog hasn't asks for nothing.
+    let (item, part) = landed(dir, "ghost", json!({}), ("d.wav", wav(3)));
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+    let (item, part) = landed(dir, "noise", json!({}), ("e.wav", wav(3)));
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+}

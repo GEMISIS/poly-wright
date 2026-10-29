@@ -606,6 +606,7 @@ impl Service {
         let root = &self.project.root;
         let texts = crate::tuning::code_texts(root);
         let none = std::collections::BTreeSet::new();
+        let reads = self.store.load_reads().unwrap_or_default();
         let lines: Vec<String> = items
             .iter()
             // Commands are told in `workflow`, with what they run.
@@ -618,8 +619,8 @@ impl Service {
                 if !parts.is_empty() {
                     said.push(format!("parts: {}", parts.join(", ")));
                 }
-                let read =
-                    (!texts.is_empty()).then(|| crate::tuning::read_fields(root, item, &texts));
+                let read = (!texts.is_empty())
+                    .then(|| crate::tuning::read_fields(root, item, &texts, &reads));
                 let values = crate::tuning::values_words(fields, read.as_ref());
                 if !values.is_empty() {
                     said.push(values);

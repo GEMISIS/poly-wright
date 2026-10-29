@@ -139,6 +139,90 @@ pub struct PackSpec {
 /// `$5` or `$HOME` in a prompt is just text.
 pub const SELECTION_FORMAT: &str = "selection";
 
+/// What a prop or param that names something of the bound kind names, as
+/// its schema's `format` marks it (on the string, or on an array's
+/// `items`): validation resolves every such name against the kind, so a
+/// guessed `titel` column or a `position` field the kind lacks is refused
+/// with the names there are, never left to show an empty column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    /// One of the kind's fields (`format: field`), of this sort when
+    /// `field:<sort>` says one.
+    Field(Option<FieldSort>),
+    /// A table column (`format: column`): a field, one of
+    /// [`BUILT_IN_COLUMNS`], or `part_status:<slot>`.
+    Column,
+    /// One of the kind's part slots (`format: part`).
+    Part,
+    /// One of the kind's links (`format: link`).
+    Link,
+}
+
+/// What sort of value a named field must hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldSort {
+    /// A number (`field:number`): an axis, an order, a duration.
+    Number,
+    /// Text or prose (`field:text`).
+    Text,
+    /// Rows of cells (`field:rows`): a grid held in a field.
+    Rows,
+}
+
+impl FieldSort {
+    /// Its name, as a format writes it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::Text => "text",
+            Self::Rows => "rows",
+        }
+    }
+
+    /// The shape a field of this sort fits.
+    pub fn shape(self) -> Shape {
+        match self {
+            Self::Number => Shape::Number,
+            Self::Text => Shape::Document,
+            Self::Rows => Shape::OneOf(vec![Shape::collection(Shape::Any), Shape::Grid]),
+        }
+    }
+
+    /// The sort `name` names.
+    fn from_name(name: &str) -> Option<Self> {
+        [Self::Number, Self::Text, Self::Rows]
+            .into_iter()
+            .find(|sort| sort.name() == name)
+    }
+}
+
+/// The columns a table shows of every item, whatever its kind's fields.
+pub const BUILT_IN_COLUMNS: [&str; 3] = ["key", "kind", "title"];
+
+/// The prefix of a column showing whether a part's file is made.
+pub const PART_STATUS_COLUMN: &str = "part_status:";
+
+impl Names {
+    /// What the property schema `property` names, when its `format` (or
+    /// its items') marks it.
+    pub fn of(property: &Value) -> Option<Self> {
+        let format = property["format"]
+            .as_str()
+            .or_else(|| property["items"]["format"].as_str())?;
+        match format.split_once(':') {
+            Some(("field", sort)) => FieldSort::from_name(sort).map(|sort| Self::Field(Some(sort))),
+            Some(_) => None,
+            None => match format {
+                "field" => Some(Self::Field(None)),
+                "column" => Some(Self::Column),
+                "part" => Some(Self::Part),
+                "link" => Some(Self::Link),
+                _ => None,
+            },
+        }
+    }
+}
+
 impl PackSpec {
     /// Whether the param `key` names a selection: one the pack writes
     /// (`into`, `select`), or one its params schema marks with

@@ -642,5 +642,7 @@ pub fn drift(
     lines
 }
 
+pub mod reads;
+
 #[cfg(test)]
 mod tests;

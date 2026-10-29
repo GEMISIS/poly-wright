@@ -24,11 +24,13 @@ use std::path::Path;
 use panel_spec::spec::PanelSpec;
 use serde_json::Value;
 
-use polywright_context::bound::{self, VALUES_SLOT};
+use polywright_context::bound;
+use polywright_context::bound::reads::{CodeReads, ReadSite};
 use polywright_core::item::ItemRecord;
 use polywright_core::kind::KindCatalog;
 
 use crate::gaps::{Subjects, bound_kind};
+use crate::roots::Roots;
 use crate::service::Service;
 
 /// The pack that edits an item's fields.
@@ -65,31 +67,26 @@ pub(crate) fn code_texts(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The fields of `record` the code (`texts`, under `root`) reads: the
-/// members of its values file when some code names that file or its
-/// folder, and the fields bound to a constant the code defines once.
+/// The fields of `record` the code (`texts`, under `root`) reads: each
+/// with a read site in the binding manifest (`reads`) that reads it now
+/// ([`crate::code_reads`]), and each bound to a constant the code defines
+/// once. A values file the code loads is no read of its members: live run
+/// 14's beetle had `jump_velocity` in its loaded values file, and nothing
+/// read it.
 pub(crate) fn read_fields(
     root: &Path,
     record: &ItemRecord,
     texts: &[(String, String)],
+    reads: &CodeReads,
 ) -> BTreeSet<String> {
-    let mut read = BTreeSet::new();
-    let values = record.parts.iter().filter(|part| part.slot == VALUES_SLOT);
-    for part in values {
-        let path = part.path.as_str();
-        let folder = path
-            .rsplit_once('/')
-            .map(|(folder, _)| format!("{folder}/"));
-        let named = texts.iter().any(|(_, text)| {
-            text.contains(path) || folder.as_ref().is_some_and(|folder| text.contains(folder))
-        });
-        let members = std::fs::read(root.join(path))
-            .ok()
-            .and_then(|bytes| bound::values_of(&bytes).ok());
-        if let (true, Some(members)) = (named, members) {
-            read.extend(members.keys().cloned());
-        }
-    }
+    let key = record.key().to_string();
+    let sites: Vec<ReadSite> = reads.of(&key).cloned().collect();
+    let checked = crate::code_reads::checked(root, record, texts, &sites);
+    let mut read: BTreeSet<String> = checked
+        .into_iter()
+        .flatten()
+        .map(|site| site.field)
+        .collect();
     for binding in &record.constants {
         if bound::defined_here(root, &binding.path, &binding.name) == Some(1) {
             read.insert(binding.field.clone());
@@ -100,11 +97,13 @@ pub(crate) fn read_fields(
 
 /// The fields of `fields` (each kind's tunable ones) that some item of
 /// that kind among `items` doesn't have read by the code under `root`
-/// ([`read_fields`]), by kind: none when the project has no code.
+/// ([`read_fields`], by `reads`), by kind: none when the project has no
+/// code.
 pub(crate) fn unread(
     root: &Path,
     items: &[ItemRecord],
     fields: &BTreeMap<String, BTreeSet<String>>,
+    reads: &CodeReads,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let texts = code_texts(root);
     if texts.is_empty() {
@@ -115,7 +114,7 @@ pub(crate) fn unread(
         let Some(tunable) = fields.get(item.kind.as_str()) else {
             continue;
         };
-        let left = tunable - &read_fields(root, item, &texts);
+        let left = tunable - &read_fields(root, item, &texts, reads);
         if !left.is_empty() {
             out.entry(item.kind.to_string()).or_default().extend(left);
         }
@@ -141,7 +140,8 @@ const OWN_ENTRIES: [&str; 9] = [
 const COMMENTS: [&str; 6] = ["#", "//", "--", ";", "/*", "*"];
 
 /// `line` without its trailing comment: cut at the first `#` or `//` that
-/// is outside a string and starts a comment (not the `//` of `res://`).
+/// is outside a string and starts a comment (not the `//` of a scheme's
+/// `asset://`).
 fn code_of(line: &str) -> &str {
     let mut quote: Option<char> = None;
     let mut last = ' ';
@@ -165,15 +165,18 @@ fn code_of(line: &str) -> &str {
 }
 
 /// Whether `code` (a line of code, its comment cut) names a path into
-/// PolyWright's own folder: `res://.polywright`, the folder's name with a
+/// PolyWright's own folder: the folder from the project's root in its
+/// prefix (`roots`: `asset://.polywright`), the folder's name with a
 /// path under it (`.polywright/items/x.yaml`, `.polywright/{kind}`), or
 /// its name as a string joined to one of its entries
 /// (`join(".polywright", "items")`, `Path(".polywright") / "kinds"`). A
 /// mention is none: the name alone, or ending a text
 /// (`"never reads .polywright/"`), as a check on the code says it.
-fn reads_own_folder(code: &str) -> bool {
+fn reads_own_folder(code: &str, roots: &Roots) -> bool {
     let name = polywright_context::MARKER_DIR;
-    if code.contains(&format!("res://{name}")) {
+    if let Some(prefix) = &roots.prefix
+        && code.contains(&format!("{prefix}{name}"))
+    {
         return true;
     }
     let under = code.match_indices(&format!("{name}/")).any(|(at, found)| {
@@ -201,21 +204,21 @@ fn reads_own_folder(code: &str) -> bool {
 
 /// Whether `text`, a code file, reads PolyWright's own folder: a line of
 /// it, not a comment, names a path into it ([`reads_own_folder`]).
-pub(crate) fn reads_own(text: &str) -> bool {
+pub(crate) fn reads_own(text: &str, roots: &Roots) -> bool {
     text.lines().any(|line| {
         let line = line.trim_start();
         let comment = COMMENTS.iter().any(|mark| line.starts_with(mark));
-        !comment && reads_own_folder(code_of(line))
+        !comment && reads_own_folder(code_of(line), roots)
     })
 }
 
 /// The code files among `texts` that read PolyWright's own folder
 /// ([`reads_own`]), a gap line each.
-pub(crate) fn own_folder_reads(texts: &[(String, String)]) -> Vec<String> {
+pub(crate) fn own_folder_reads(texts: &[(String, String)], roots: &Roots) -> Vec<String> {
     let marker = format!("{}/", polywright_context::MARKER_DIR);
     texts
         .iter()
-        .filter(|(_, text)| reads_own(text))
+        .filter(|(_, text)| reads_own(text, roots))
         .map(|(file, _)| {
             format!(
                 "{file} reads PolyWright's own {marker} folder, which the project's code never \
@@ -312,21 +315,36 @@ impl Service {
     /// ([`unread`]).
     pub(crate) fn unread_fields(&self) -> BTreeMap<String, BTreeSet<String>> {
         let items = self.store.load_all_items().unwrap_or_default();
-        unread(&self.project.root, &items, &self.tunable_fields())
+        let reads = self.store.load_reads().unwrap_or_default();
+        unread(&self.project.root, &items, &self.tunable_fields(), &reads)
     }
 
-    /// The gaps in how the project's values are bound, a line each: code
-    /// that reads PolyWright's own folder, and each place an item and the
-    /// files its values are bound to disagree ([`bound::drift`]).
-    pub(crate) fn binding_gaps(&self) -> Vec<String> {
+    /// The gaps in how the project's values are bound, a line each: which
+    /// of the ways its code (`texts`) names files from the root is its root,
+    /// when that is the user's to say ([`Roots::ask`]); code that reads
+    /// PolyWright's own folder; and each place an item and the files its
+    /// values are bound to disagree ([`bound::drift`]).
+    pub(crate) fn binding_gaps(&self, texts: &[(String, String)], roots: &Roots) -> Vec<String> {
         let root = &self.project.root;
-        let mut lines = own_folder_reads(&code_texts(root));
+        let mut lines: Vec<String> = roots.ask().into_iter().collect();
+        lines.extend(own_folder_reads(texts, roots));
         let catalog = self.kinds().map(|(catalog, _)| catalog).unwrap_or_default();
         let read =
             |path: &panel_spec::path::ProjectPath| std::fs::read(root.join(path.as_str())).ok();
+        let reads = self.store.load_reads().unwrap_or_default();
+        let tunable = self.tunable_fields();
+        let none = BTreeSet::new();
         for item in self.store.load_all_items().unwrap_or_default() {
             let drift = bound::drift(&catalog, &item, &read);
             lines.extend(drift.into_iter().map(|line| format!("{line}.")));
+            // Where the code reads its values, once there is code.
+            if texts.is_empty() || item.tombstone.is_some() {
+                continue;
+            }
+            let fields = tunable.get(item.kind.as_str()).unwrap_or(&none);
+            lines.extend(crate::code_reads::read_gaps(
+                root, &item, texts, &reads, fields,
+            ));
         }
         lines
     }

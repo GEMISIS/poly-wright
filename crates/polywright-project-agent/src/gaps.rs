@@ -801,13 +801,15 @@ impl Service {
                 (job.id.clone(), text.clone(), item)
             })
         });
-        let missing = crate::references::missing(&self.project.root);
+        let texts = crate::tuning::code_texts(&self.project.root);
+        let roots = self.roots(&texts);
+        let missing = crate::references::missing(&self.project.root, &roots);
         // Which of the agents the panels start can run, checked now.
         self.check_agents(None);
         Subjects {
             blocked: self.panels.availability.blocked(),
             unread: self.unread_fields(),
-            bindings: self.binding_gaps(),
+            bindings: self.binding_gaps(&texts, &roots),
             layouts: self.layout_gaps(),
             kinds,
             missing: missing

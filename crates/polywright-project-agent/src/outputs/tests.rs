@@ -717,7 +717,8 @@ fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
         ),
         ["bat-enemy-sprite"]
     );
-    // A file named for the button, or for nothing, gives way to the request.
+    // A file named for the button, or for nothing, gives way to the kind:
+    // never to words read out of the request.
     for file in [
         "generate-sprites-image.png",
         "generate-sprites.png",
@@ -731,7 +732,7 @@ fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
                 "location",
                 &[file]
             ),
-            ["green-slime-enemy"],
+            ["location"],
             "{file}"
         );
     }
@@ -749,34 +750,6 @@ fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
         named("Generate sprites", "...", "location", &["output-2.png"]),
         ["location"]
     );
-}
-
-#[test]
-fn a_request_s_subject_leaves_out_counts_sizes_form_and_purpose() {
-    // A panel's "make one new" asks for a sprite, not a "one-new-32x32".
-    assert_eq!(
-        subject_of(
-            "Make one new 32x32 transparent pixel-art sprite for Mage Tale (mage, enemy, spell \
-             or tile)."
-        ),
-        "sprite"
-    );
-    assert_eq!(
-        subject_of("Draw a sprite of a fire imp, glowing"),
-        "fire-imp"
-    );
-    assert_eq!(
-        subject_of("Draw top-down pixel-art sprite(s) for this level brief"),
-        "top-down-sprite"
-    );
-    assert_eq!(
-        subject_of("Make me a player sprite: a wizard"),
-        "player-sprite"
-    );
-    assert_eq!(subject_of("A tiny 16px bat with big wings"), "tiny-bat");
-    // A purpose word before any subject is only skipped.
-    assert_eq!(subject_of("For the cave: a bat"), "cave");
-    assert_eq!(subject_of(""), "");
 }
 
 #[test]
@@ -900,15 +873,15 @@ fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_l
 }
 
 #[test]
-fn a_panel_s_request_is_named_for_the_users_words_not_the_panel_s_own() {
+fn a_request_s_words_never_name_its_item() {
     let panel = "Make one new 32x32 transparent pixel-art sprite.";
     let none = "The panel names no items: make new ones.";
     let typed = format!("{panel}\n\na blue slime with a crown\n\n{none}");
     assert_eq!(
         named("Make a new entry", &typed, "location", &["image"]),
-        ["blue-slime"]
+        ["location"]
     );
-    // Nothing typed: the panel's own prompt says only what kind of thing.
+    // Nothing typed, the same.
     let bare = format!("{panel}\n\n{none}");
     assert_eq!(
         named("Make a new entry", &bare, "location", &["image"]),
@@ -936,7 +909,7 @@ fn a_new_item_s_title_or_name_field_is_filled_from_its_id() {
     let notes = keep(
         &unit,
         &record(drawn),
-        vec![output("image", "out/image.png", "image/png")],
+        vec![output("blue-slime", "out/blue-slime.png", "image/png")],
     );
     assert_eq!(notes, Vec::<String>::new());
     let item = saved(&dir, "shot/blue-slime").unwrap();
@@ -954,7 +927,7 @@ fn a_new_item_s_title_or_name_field_is_filled_from_its_id() {
     keep(
         &unit,
         &record(asked),
-        vec![output("image", "out/image.png", "image/png")],
+        vec![output("blue-slime", "out/blue-slime.png", "image/png")],
     );
     let mob = saved(&dir, "mob/blue-slime").unwrap();
     assert_eq!(mob.fields["name"], "Blue slime");

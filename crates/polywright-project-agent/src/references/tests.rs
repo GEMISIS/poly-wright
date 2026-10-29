@@ -1,5 +1,13 @@
 use super::*;
 
+/// The root prefix the tests' projects write: no engine's, any scheme.
+const PREFIX: &str = "asset://";
+
+/// The roots of a project whose code writes [`PREFIX`].
+fn roots() -> Roots {
+    Roots::of(PREFIX)
+}
+
 /// A project of `files` (path and text) in a fresh folder.
 fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -23,17 +31,19 @@ fn quoted_strings_are_read_in_either_quote() {
 #[test]
 fn only_strings_that_name_a_file_are_paths() {
     let registry = MimeRegistry::builtin();
-    let named = |text| named_path(text, &registry);
-    assert_eq!(named("res://art/a.png"), Some(Named::Root("art/a.png")));
+    let named = |text| named_path(text, &registry, &roots());
+    assert_eq!(named("asset://art/a.png"), Some(Named::Root("art/a.png")));
     assert_eq!(
-        named("res://scripts/x.gd"),
-        Some(Named::Root("scripts/x.gd"))
+        named("asset://scripts/x.src"),
+        Some(Named::Root("scripts/x.src"))
     );
     assert_eq!(named("art/a.png"), Some(Named::Relative("art/a.png")));
     for not in [
         "",
-        "res://",
-        "res://art/",
+        "asset://",
+        "asset://art/",
+        "asset://art/.hidden",
+        "asset://settings",
         "a.png",
         "physics/2d/default_gravity",
         "image/png",
@@ -48,24 +58,38 @@ fn only_strings_that_name_a_file_are_paths() {
     ] {
         assert_eq!(named(not), None, "{not}");
     }
+    // With no prefix, only relative paths are the project's files.
+    let none = Roots::default();
+    assert_eq!(named_path("asset://art/a.png", &registry, &none), None);
+    assert_eq!(
+        named_path("art/a.png", &registry, &none),
+        Some(Named::Relative("art/a.png"))
+    );
+    // A web root's prefix: a file, never a route.
+    let web = Roots::of("/");
+    assert_eq!(
+        named_path("/img/a.png", &registry, &web),
+        Some(Named::Root("img/a.png"))
+    );
+    assert_eq!(named_path("/api/users", &registry, &web), None);
 }
 
 #[test]
 fn files_the_code_names_that_aren_t_there_are_found_with_the_file_most_like_them() {
     let dir = project(&[
         (
-            "scripts/player.gd",
+            "scripts/player.src",
             "# Frames come from \"art/characters/old.png\" once it lands\n\
-             const SHEET := \"res://art/characters/frog-hero.png\"\n\
-             const MAIN := \"res://scripts/main.gd\"\n",
+             const SHEET = \"asset://art/characters/frog-hero.png\"\n\
+             const MAIN = \"asset://scripts/main.src\"\n",
         ),
         (
-            "scripts/main.gd",
+            "scripts/main.src",
             "var ok = 'levels/one.json'\nvar near = '../levels/one.json'\n",
         ),
         (
             "levels/one.json",
-            "{\"music\": \"res://audio/loop.ogg\", \"tiles\": \"res://art/tiles/pond.png\"}",
+            "{\"music\": \"asset://audio/loop.ogg\", \"tiles\": \"asset://art/tiles/pond.png\"}",
         ),
         ("art/characters/frog-hero-sprite.png", "png"),
         ("art/characters/frog-hero-sprite-key.png", "png"),
@@ -73,7 +97,7 @@ fn files_the_code_names_that_aren_t_there_are_found_with_the_file_most_like_them
         ("README.md", "See \"art/missing.png\"."),
         (".polywright/items/x.yaml", "path: \"art/nothing.png\""),
     ]);
-    let found = missing(dir.path());
+    let found = missing(dir.path(), &roots());
     let said: Vec<(&str, usize, &str, Option<&str>)> = found
         .iter()
         .map(|missing| {
@@ -91,66 +115,66 @@ fn files_the_code_names_that_aren_t_there_are_found_with_the_file_most_like_them
             (
                 "levels/one.json",
                 1,
-                "res://audio/loop.ogg",
+                "asset://audio/loop.ogg",
                 Some("audio/loop-audio.mp3")
             ),
-            ("levels/one.json", 1, "res://art/tiles/pond.png", None),
-            ("scripts/player.gd", 1, "art/characters/old.png", None),
+            ("levels/one.json", 1, "asset://art/tiles/pond.png", None),
+            ("scripts/player.src", 1, "art/characters/old.png", None),
             (
-                "scripts/player.gd",
+                "scripts/player.src",
                 2,
-                "res://art/characters/frog-hero.png",
+                "asset://art/characters/frog-hero.png",
                 Some("art/characters/frog-hero-sprite.png")
             ),
         ]
     );
     assert_eq!(
         found[3].words(),
-        "scripts/player.gd:2 names res://art/characters/frog-hero.png, which isn't in the \
+        "scripts/player.src:2 names asset://art/characters/frog-hero.png, which isn't in the \
          project: art/characters/frog-hero-sprite.png is the file like it that is; ask the \
          coder to load that one."
     );
     assert_eq!(
         found[1].words(),
-        "levels/one.json:1 names res://art/tiles/pond.png, which isn't in the project, and \
+        "levels/one.json:1 names asset://art/tiles/pond.png, which isn't in the project, and \
          nothing like it is: have its agent make it, or ask the coder to stop loading it."
     );
 }
 
 #[test]
 fn a_file_in_a_folder_the_project_never_lands_is_not_missing() {
-    // Live run 14: twelve gaps were the `.import` files Godot writes
-    // beside each asset, naming their imported copies in its cache,
-    // `res://.godot/imported/`, which the project's `.gitignore` leaves out
-    // and landing never copies; each came with a "closest file" of another
-    // type (data/character/frog-hero.json).
-    let import = "[remap]\npath=\"res://.godot/imported/frog-hero-sprite.png-1a2b.ctex\"\n\
-                  dest_files=[\"res://.godot/imported/frog-hero-sprite.png-1a2b.ctex\"]\n";
-    let music = "path=\"res://.godot/imported/level-1-music.mp3-3c4d.mp3str\"\n";
+    // Live run 14: twelve gaps were the sidecar files an engine writes
+    // beside each asset, naming their imported copies in its cache folder,
+    // which the project's `.gitignore` leaves out and landing never copies;
+    // each came with a "closest file" of another type
+    // (data/character/frog-hero.json).
+    let sidecar = "[remap]\npath=\"asset://.cache/imported/frog-hero-sprite.png-1a2b.bin\"\n\
+                   dest_files=[\"asset://.cache/imported/frog-hero-sprite.png-1a2b.bin\"]\n";
+    let music = "path=\"asset://.cache/imported/level-1-music.mp3-3c4d.bin\"\n";
     let dir = project(&[
-        (".gitignore", "/.godot/\nbuild/\n"),
+        (".gitignore", "/.cache/\nbuild/\n"),
         ("art/characters/frog-hero-sprite.png", "png"),
-        ("art/characters/frog-hero-sprite.png.import", import),
-        ("levels/level-1-music.mp3.import", music),
+        ("art/characters/frog-hero-sprite.png.meta", sidecar),
+        ("levels/level-1-music.mp3.meta", music),
         ("data/character/frog-hero.json", "{}"),
         (
             "target/CACHEDIR.TAG",
             "Signature: 8a477f597d28d172789f06886806bc55\n",
         ),
         (
-            "scripts/level.gd",
-            "const A := \"res://target/debug/sheet.png\"\nconst B := \"build/out.png\"\n\
-             const C := \"../build/up.png\"\nconst E := \"./build/x.png\"\nconst D := \"res://art/characters/frog.ctex\"\n",
+            "scripts/level.src",
+            "const A = \"asset://target/debug/sheet.png\"\nconst B = \"build/out.png\"\n\
+             const C = \"../build/up.png\"\nconst E = \"./build/x.png\"\nconst D = \"asset://art/characters/frog.zzimg\"\n",
         ),
     ]);
-    let found = missing(dir.path());
+    let found = missing(dir.path(), &roots());
     let named: Vec<(&str, Option<&str>)> = found
         .iter()
         .map(|missing| (missing.named.as_str(), missing.closest.as_deref()))
         .collect();
     // Only a file the project would keep is missing, and nothing of
     // another type is like it.
-    assert_eq!(named, [("res://art/characters/frog.ctex", None)]);
+    assert_eq!(named, [("asset://art/characters/frog.zzimg", None)]);
 }
 
 #[test]
@@ -158,7 +182,7 @@ fn a_file_too_large_or_not_text_is_not_read() {
     let big = format!("\"art/a.png\"{}", " ".repeat(MAX_READ as usize));
     let dir = project(&[("data/big.js", big.as_str())]);
     std::fs::write(dir.path().join("data/bytes.js"), [0xff, 0xfe, b'"']).unwrap();
-    assert!(missing(dir.path()).is_empty());
+    assert!(missing(dir.path(), &roots()).is_empty());
 }
 
 #[test]

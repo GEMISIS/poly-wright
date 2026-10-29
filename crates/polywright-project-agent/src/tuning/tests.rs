@@ -27,7 +27,7 @@ fn frog(values: Option<&str>) -> ItemRecord {
     );
     if let Some(values) = values {
         frog.parts.push(polywright_core::item::PartRef::detect(
-            VALUES_SLOT,
+            polywright_context::bound::VALUES_SLOT,
             panel_spec::path::ProjectPath::new(values).unwrap(),
             b"{}".to_vec(),
             &leviath_core::mime::MimeRegistry::builtin(),
@@ -42,6 +42,16 @@ fn frog(values: Option<&str>) -> ItemRecord {
     frog
 }
 
+/// The read site of the frog's `field` at `path:line`.
+fn site(field: &str, path: &str, line: usize) -> ReadSite {
+    ReadSite {
+        item: "character/frog".to_owned(),
+        field: field.to_owned(),
+        path: panel_spec::path::ProjectPath::new(path).unwrap(),
+        line,
+    }
+}
+
 #[test]
 fn a_field_the_code_only_names_is_not_read_and_one_bound_to_it_is() {
     // Live run 7: the code named every field while parsing PolyWright's
@@ -54,59 +64,73 @@ fn a_field_the_code_only_names_is_not_read_and_one_bound_to_it_is() {
         .collect();
     let fields = BTreeMap::from([("character".to_string(), words.clone())]);
     let items = [frog(Some("data/character/frog.json"))];
+    let none = CodeReads::default();
     std::fs::write(root.join("README.md"), "move_speed and hop_strength").unwrap();
     std::fs::write(root.join("sprite.bin"), [0xff, 0xfe, 0x00]).unwrap();
     assert!(
-        unread(root, &items, &fields).is_empty(),
+        unread(root, &items, &fields, &none).is_empty(),
         "no code, nothing said"
     );
     std::fs::write(
         root.join("player.gd"),
-        "var s = read(\"res://.polywright/items/character/frog.yaml\")[\"move_speed\"]\n",
+        "var s = read(\"asset://.polywright/items/character/frog.yaml\")[\"move_speed\"]\n",
     )
     .unwrap();
     assert_eq!(
-        unread(root, &items, &fields)["character"],
+        unread(root, &items, &fields, &none)["character"],
         words,
         "named is not read"
     );
     // Bound to a constant the code defines once.
     std::fs::write(root.join("player.gd"), "const MOVE_SPEED = 90\n").unwrap();
-    let left: Vec<String> = unread(root, &items, &fields)["character"]
+    let left: Vec<String> = unread(root, &items, &fields, &none)["character"]
         .iter()
         .cloned()
         .collect();
     assert_eq!(left, ["hop_strength", "lives"]);
-    // A member of a values file the code loads, by its path or its folder.
+    // A values file the code loads, by its folder, reads none of its
+    // members by itself (run 14's beetle): only a read site that reads one.
     std::fs::create_dir_all(root.join("data/character")).unwrap();
     std::fs::write(
         root.join("data/character/frog.json"),
-        "{\"hop_strength\": 2}",
+        "{\"hop_strength\": 2, \"lives\": 3}",
     )
     .unwrap();
-    std::fs::write(root.join("load.gd"), "load(\"res://data/character/\" + id)").unwrap();
-    let left: Vec<String> = unread(root, &items, &fields)["character"]
+    std::fs::write(
+        root.join("load.gd"),
+        "var d = load(\"asset://data/character/\" + id)\nhop = d[\"hop_strength\"]\n",
+    )
+    .unwrap();
+    let left: Vec<String> = unread(root, &items, &fields, &none)["character"]
         .iter()
         .cloned()
         .collect();
-    assert_eq!(left, ["lives"]);
-    // A values file at the root, named by its path; an item of another
-    // kind, or merged away, says nothing.
-    let at_root = [frog(Some("frog.json"))];
+    assert_eq!(left, ["hop_strength", "lives"], "loaded is not read");
+    let mut reads = CodeReads::default();
+    reads.keep(&[
+        site("hop_strength", "load.gd", 2),
+        site("lives", "load.gd", 2),
+    ]);
+    let left: Vec<String> = unread(root, &items, &fields, &reads)["character"]
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(left, ["lives"], "a site that doesn't read is not read");
+    // An item of another kind, or merged away, says nothing.
+    reads.keep(&[site("lives", "load.gd", 1)]);
     std::fs::write(
-        root.join("frog.json"),
-        "{\"lives\": 3, \"hop_strength\": 1}",
+        root.join("load.gd"),
+        "var d = load(\"asset://data/character/\" + id)\nhop = d[\"hop_strength\"]\nl = d['lives']\n",
     )
     .unwrap();
-    std::fs::write(root.join("load.gd"), "load(\"frog.json\")").unwrap();
-    assert!(unread(root, &at_root, &fields).is_empty());
+    assert!(unread(root, &items, &fields, &reads).is_empty());
     let mut merged = frog(None);
     merged.tombstone = Some(ItemKey::parse("character/other").unwrap());
     let other = ItemRecord::new(
         polywright_core::kind::KindId::new("level").unwrap(),
         polywright_core::ItemId("one".into()),
     );
-    assert!(unread(root, &[merged, other], &fields).is_empty());
+    assert!(unread(root, &[merged, other], &fields, &reads).is_empty());
 }
 
 #[test]
@@ -114,7 +138,7 @@ fn code_that_reads_polywrights_folder_is_a_gap() {
     let texts = [
         (
             "scripts/enemy.gd".to_string(),
-            "load(\"res://.polywright/items/x.yaml\")".to_string(),
+            "load(\"asset://.polywright/items/x.yaml\")".to_string(),
         ),
         (
             "scripts/ok.gd".to_string(),
@@ -122,7 +146,7 @@ fn code_that_reads_polywrights_folder_is_a_gap() {
         ),
     ];
     assert_eq!(
-        own_folder_reads(&texts),
+        own_folder_reads(&texts, &Roots::of("asset://")),
         [
             "scripts/enemy.gd reads PolyWright's own .polywright/ folder, which the project's code \
           never may: bind the values it needs through a values file or marked constants instead."
@@ -134,7 +158,12 @@ fn code_that_reads_polywrights_folder_is_a_gap() {
 fn only_a_path_into_polywrights_folder_reads_it_never_a_mention() {
     // Live run 8's slice check `check(".polywright" not in allcode, "no code
     // reads .polywright/")` was flagged as code that reads the folder.
-    let read = |text: &str| own_folder_reads(&[("src/game.py".to_string(), text.to_string())]);
+    let read = |text: &str| {
+        own_folder_reads(
+            &[("src/game.py".to_string(), text.to_string())],
+            &Roots::of("asset://"),
+        )
+    };
     let mentions = [
         "check(\".polywright\" not in allcode, \"no code reads .polywright/\")",
         "assert '.polywright/' not in text, 'never read .polywright/ at run time'",
@@ -151,8 +180,8 @@ fn only_a_path_into_polywrights_folder_reads_it_never_a_mention() {
         assert!(read(text).is_empty(), "{text}");
     }
     let reads = [
-        "load(\"res://.polywright/items/x.yaml\")",
-        "var base := \"res://.polywright/\"",
+        "load(\"asset://.polywright/items/x.yaml\")",
+        "var base := \"asset://.polywright/\"",
         "open(\".polywright/items/hero/frog.yaml\")",
         "fs.readFileSync('.polywright/local/creation.json')",
         "os.path.join(root, \".polywright\", \"items\")",
@@ -244,7 +273,7 @@ fn the_gap_review_flags_code_reading_polywright_and_values_that_drifted() {
     let root = rig.project.root.clone();
     std::fs::write(
         root.join("player.gd"),
-        "const MOVE_SPEED = 90\nvar r = \"res://.polywright/items\"\n",
+        "const MOVE_SPEED = 90\nvar r = \"asset://.polywright/items\"\n",
     )
     .unwrap();
     let unit = rig.unit();

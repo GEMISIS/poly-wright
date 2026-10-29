@@ -430,7 +430,7 @@ pub enum ModelSlice {
 
 /// A region within one item, the value of a region selection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "shape", rename_all = "snake_case")]
+#[serde(tag = "shape", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Region {
     /// A rectangle in pixels.
     Rect {
@@ -595,6 +595,7 @@ pub enum LayerKind {
 
 /// One working-copy edit layer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EditLayer {
     /// The layer's id, unique within its working copy.
     pub id: String,

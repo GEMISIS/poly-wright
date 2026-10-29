@@ -24,6 +24,7 @@
 //!
 //! Unknown ids come with near-match suggestions.
 
+mod names;
 mod notes;
 mod resolve;
 
@@ -526,6 +527,10 @@ impl Check<'_> {
         if let (Some(component), Some(resolved)) = (component, &resolved) {
             self.fits(component, resolved, &at.clone().binding("bind"));
         }
+        if let Some(component) = component {
+            let given = self.given_props(instance);
+            self.names(&component.props, &given, resolved.as_ref(), "props", &at);
+        }
         for pack in &instance.controllers {
             self.pack(pack, instance, component, resolved.as_ref(), &at);
         }
@@ -608,6 +613,23 @@ impl Check<'_> {
         }
     }
 
+    /// What `instance`'s component is told: its binding's extras (a named
+    /// binding's too) under its props.
+    fn given_props(&self, instance: &ComponentInstance) -> serde_json::Map<String, Value> {
+        let binding = instance.bind.as_ref();
+        let named = binding.and_then(|binding| match &binding.source {
+            Source::Named(name) => self.spec.bindings.get(name),
+            _ => None,
+        });
+        let mut given: serde_json::Map<String, Value> = named
+            .into_iter()
+            .chain(binding)
+            .flat_map(|binding| binding.props.clone())
+            .collect();
+        given.extend(instance.props.clone());
+        given
+    }
+
     /// Whether the binding's shape fits what `component` accepts.
     fn fits(&mut self, component: &ComponentSpec, resolved: &Resolved, at: &Where) {
         if let Err(miss) = shape::matches(&component.accepts, &resolved.shape) {
@@ -684,6 +706,7 @@ impl Check<'_> {
                 at.clone(),
             );
         }
+        self.names(&pack.params, &attached.params, resolved, "params", &at);
         if let (Some(requires), Some(resolved)) = (&pack.requires, resolved)
             && let Err(miss) = shape::matches(requires, &resolved.shape)
         {
@@ -740,16 +763,20 @@ impl Check<'_> {
         };
         let Some((kind, info)) = kind.and_then(|kind| self.model.kind(&kind).map(|i| (kind, i)))
         else {
-            if attached.param_str("item").is_none() && resolved.is_none() {
-                self.push(
-                    PanelError::new(
-                        ErrorCode::BindingUnresolvable,
-                        "slot: names a part, but the button has no item to fill it",
-                    )
-                    .expected("item: a key (kind/id) or a $selection"),
-                    at.clone(),
-                );
-            }
+            // An `item:` that names no item of a kind was reported already.
+            let why = match (attached.param_str("item"), resolved) {
+                (Some(_), _) => return,
+                (None, None) => "slot: names a part, but the button has no item to fill it",
+                (None, Some(_)) => {
+                    "slot: names a part, but the bound items are of no declared kind, so it \
+                     can't be checked"
+                }
+            };
+            self.push(
+                PanelError::new(ErrorCode::BindingUnresolvable, why)
+                    .expected("item: a key (kind/id) or a $selection of a kind"),
+                at.clone(),
+            );
             return;
         };
         if !info.parts.contains_key(slot) {
@@ -799,6 +826,9 @@ impl Check<'_> {
                     at.clone(),
                 );
                 return None;
+            }
+            if decl.kind.is_none() {
+                self.kindless(name, at);
             }
             return decl.kind.clone();
         }

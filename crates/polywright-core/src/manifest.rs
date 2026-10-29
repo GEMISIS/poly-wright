@@ -34,6 +34,13 @@ pub struct ProjectManifest {
     /// default (`panel_storage = "local"` keeps them on this machine).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel_storage: Option<PanelStorage>,
+    /// What the project's code writes before a path from the project's
+    /// root, such as `asset://` (`root_prefix = "asset://"`): its tools
+    /// say, never PolyWright. Set from the evidence of the code, or by the
+    /// user when the code names files from the root in more than one way;
+    /// with none, only relative paths are read as the project's files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_prefix: Option<String>,
 }
 
 impl ProjectManifest {
@@ -47,6 +54,7 @@ impl ProjectManifest {
             tools: Vec::new(),
             preferences: Preferences::default(),
             panel_storage: None,
+            root_prefix: None,
         }
     }
 }
@@ -81,10 +89,12 @@ mod tests {
                 categories: [(DecisionCategory::Design, CategoryRule::AlwaysAsk)].into(),
             },
             panel_storage: Some(PanelStorage::Local),
+            root_prefix: Some("asset://".to_string()),
         };
         let text = toml::to_string_pretty(&manifest).unwrap();
         assert!(text.contains("kind = \"static web app\""), "{text}");
         assert!(text.contains("panel_storage = \"local\""), "{text}");
+        assert!(text.contains("root_prefix = \"asset://\""), "{text}");
         let back: ProjectManifest = toml::from_str(&text).unwrap();
         assert_eq!(back, manifest);
         let json: ProjectManifest =

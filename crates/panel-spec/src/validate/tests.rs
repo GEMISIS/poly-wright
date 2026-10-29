@@ -415,7 +415,7 @@ fn bindings_that_resolve() {
         ),
         (
             "view.chart",
-            "{ items: [task], transform: [{ tf: tf.series_extract, x: title, y: status }] }",
+            "{ items: [task], transform: [{ tf: tf.series_extract, x: title, y: points }] }",
         ),
         (
             "view.gallery",
@@ -440,10 +440,7 @@ fn selection_bindings() {
         ("view.table", "{ selection: many }"),
         ("view.field_grid", "{ selection: one }"),
         ("view.image_canvas", "{ item: $one, asset: frames }"),
-        ("view.image_canvas", "{ item: $any, asset: whatever }"),
         ("view.gallery", "{ selection: many, asset: nope }"),
-        ("view.gallery", "{ linked: [$any, frames] }"),
-        ("view.web", "{ field: [$any, /deep/path] }"),
         ("view.gallery", "{ linked: [$one, frames] }"),
     ];
     for (component, bind) in good {
@@ -495,6 +492,30 @@ fn selection_bindings() {
             "$nope is not a declared selection",
         ),
     ];
+    // A selection of no kind passes nothing: what it holds is unknown.
+    let kindless = "$any declares no kind, so what it holds can't be checked against what uses it";
+    let bad = bad.into_iter().chain([
+        (
+            "{ item: $any, asset: whatever }",
+            ErrorCode::BindingUnresolvable,
+            kindless,
+        ),
+        (
+            "{ linked: [$any, frames] }",
+            ErrorCode::BindingUnresolvable,
+            kindless,
+        ),
+        (
+            "{ field: [$any, /deep/path] }",
+            ErrorCode::BindingUnresolvable,
+            kindless,
+        ),
+        (
+            "{ selection: any }",
+            ErrorCode::BindingUnresolvable,
+            kindless,
+        ),
+    ]);
     for (bind, code, message) in bad {
         let yaml = with_selections(
             decls,
@@ -507,6 +528,49 @@ fn selection_bindings() {
             "{bind}"
         );
     }
+}
+
+#[test]
+fn what_is_of_no_kind_fails_with_the_kind_to_declare() {
+    // A selection a table of tasks writes: the fix declares it of tasks.
+    let yaml = "panel_id: p\ntitle: P\nlayout: { split: { direction: horizontal, a: list, b: main } }\nselections:\n  pick: {}\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [task] }\n    controllers: [{ pack: ctl.select, into: pick }]\n  - slot: main\n    component: view.field_grid\n    bind: { item: $pick }\n";
+    let error = only(yaml);
+    assert_eq!(error.code, ErrorCode::BindingUnresolvable);
+    assert_eq!(error.suggestions, ["selections: { pick: { kind: task } }"]);
+    assert_eq!(
+        error.expected.as_deref(),
+        Some("selections.pick.kind: the kind of the items it holds")
+    );
+    // A part of items linked to any kind.
+    let linked = only(&single(
+        "    component: view.gallery\n    bind: { linked: [\"brand_asset/honolulu-shoreline-reference\", related], asset: image }\n",
+    ));
+    assert_eq!(linked.code, ErrorCode::AssetUnavailable);
+    assert!(
+        linked.message.contains("no declared kind"),
+        "{}",
+        linked.message
+    );
+    // A button's item of no kind, and its slot on items of no kind.
+    let decls = "  any: {}\n";
+    let button = only(&with_selections(
+        decls,
+        "    controllers: [{ pack: ctl.invoke, agent: artist, item: $any, slot: image }]\n",
+    ));
+    assert!(
+        button.message.starts_with("$any declares no kind"),
+        "{}",
+        button.message
+    );
+    let slot = only(&single(
+        "    component: view.gallery\n    bind: { linked: [\"brand_asset/honolulu-shoreline-reference\", related] }\n    controllers: [{ pack: ctl.invoke, agent: artist, slot: image }]\n",
+    ));
+    assert!(
+        slot.message
+            .contains("the bound items are of no declared kind"),
+        "{}",
+        slot.message
+    );
 }
 
 #[test]

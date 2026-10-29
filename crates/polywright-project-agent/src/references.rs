@@ -9,19 +9,20 @@
 //! documents, which describe rather than load), takes each quoted string
 //! that names a file, and looks for it.
 //!
-//! A string names a file when it is a `res://` path (an engine's project
-//! root, Godot's), or a relative path with a folder to an asset code loads,
-//! a picture, a sound, a video, a font or JSON data (`art/hero.png`,
-//! `../levels/one.json`), never an archive or a build's output it may make
-//! ([`ASSETS`]). URLs, absolute paths and strings with placeholders in them
-//! are left alone. A relative
+//! A string names a file when it is a path from the project's root, in
+//! the project's own root prefix ([`crate::roots`]: its setting, or what
+//! its code shows), or a relative path with a folder to an asset code
+//! loads, a picture, a sound, a video, a font or JSON data
+//! (`art/hero.png`, `../levels/one.json`), never an archive or a build's
+//! output it may make ([`ASSETS`]). URLs, other absolute paths and strings
+//! with placeholders in them are left alone. A relative
 //! path is looked for from the project's root and from the file's own
 //! folder. A path landing would leave out ([`polywright_landing::skips`]:
 //! into a folder the project's ignore files leave out, a tool's tagged
 //! cache, `.git`) is never the project's own file, so it is never missing:
-//! live run 14's gap review reported twelve, the `.import` files Godot
-//! writes beside each asset naming their copies in its cache,
-//! `res://.godot/imported/`. Each one missing is said with where it is
+//! live run 14's gap review reported twelve, the files an engine writes
+//! beside each asset naming their copies in its cache. Each one missing is
+//! said with where it is
 //! named and its fix: the file in the project most like it (the one that
 //! landed under a name of its agent's own, or in another format of its
 //! type), or that nothing like it is there ([`closest`]).
@@ -30,8 +31,7 @@ use std::path::{Path, PathBuf};
 
 use leviath_core::mime::MimeRegistry;
 
-/// The prefix of a path from the project's root, as Godot writes one.
-pub(crate) const ROOT_PREFIX: &str = "res://";
+use crate::roots::Roots;
 
 /// The largest file read for the names it holds, in bytes.
 pub(crate) const MAX_READ: u64 = 512 * 1024;
@@ -103,14 +103,24 @@ pub(crate) fn quoted(line: &str) -> Vec<&str> {
     found
 }
 
-/// The path `text` names, from the project's root (`res://`) or relative,
-/// when it names a file at all ([`crate::references`]).
-pub(crate) fn named_path<'a>(text: &'a str, registry: &MimeRegistry) -> Option<Named<'a>> {
+/// The path `text` names, from the project's root (in its prefix, `roots`)
+/// or relative, when it names a file at all ([`crate::references`]): one
+/// from the root names a file, with its extension (`/api/users` is a
+/// route, not a file).
+pub(crate) fn named_path<'a>(
+    text: &'a str,
+    registry: &MimeRegistry,
+    roots: &Roots,
+) -> Option<Named<'a>> {
     if text.contains(PLACEHOLDERS) || text.is_empty() {
         return None;
     }
-    if let Some(path) = text.strip_prefix(ROOT_PREFIX) {
-        return (!path.is_empty() && !path.ends_with('/')).then_some(Named::Root(path));
+    if let Some(path) = roots.strip(text) {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        let named = file
+            .rsplit_once('.')
+            .is_some_and(|(stem, ext)| !stem.is_empty() && !ext.is_empty());
+        return named.then_some(Named::Root(path));
     }
     let relative = !text.contains("://") && !text.starts_with(['/', '~']);
     let file = text.rsplit('/').next().unwrap_or(text);
@@ -164,8 +174,9 @@ pub(crate) fn document(file: &str) -> bool {
 }
 
 /// The files the code under `root` names that aren't there, in the order
-/// the files and their lines go.
-pub(crate) fn missing(root: &Path) -> Vec<Missing> {
+/// the files and their lines go; paths from the root are those in the
+/// project's prefix (`roots`).
+pub(crate) fn missing(root: &Path, roots: &Roots) -> Vec<Missing> {
     let registry = MimeRegistry::builtin();
     let files = code_files(root);
     let mut found = Vec::new();
@@ -176,7 +187,7 @@ pub(crate) fn missing(root: &Path) -> Vec<Missing> {
         let folder = Path::new(file).parent().unwrap_or(Path::new(""));
         for (at, line) in text.lines().enumerate() {
             for named in quoted(line) {
-                let Some(path) = named_path(named, &registry) else {
+                let Some(path) = named_path(named, &registry, roots) else {
                     continue;
                 };
                 let tried: Vec<PathBuf> = match path {

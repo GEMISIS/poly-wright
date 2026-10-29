@@ -33,6 +33,21 @@ pub(super) fn strings() -> Value {
     json!({"type": "array", "items": {"type": "string"}})
 }
 
+/// A string naming something of the bound kind, its `format` one
+/// [`super::Names`] reads (`field`, `field:number`, `part`, `link`).
+pub(super) fn named(format: &str, description: &str) -> Value {
+    json!({"type": "string", "format": format, "description": description})
+}
+
+/// A list of [`named`] strings.
+pub(super) fn named_list(format: &str, description: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": {"type": "string", "format": format},
+        "description": description
+    })
+}
+
 /// A component with these parts.
 fn component(
     id: &str,
@@ -94,7 +109,12 @@ pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
 /// Every built-in component.
 pub fn components() -> Vec<ComponentSpec> {
     let none = empty_object_schema;
-    let fields = || object(json!({"fields": strings()}), &[]);
+    let fields = || {
+        object(
+            json!({"fields": named_list("field", "The fields shown, of the bound kind")}),
+            &[],
+        )
+    };
     vec![
         component(
             "view.field_grid",
@@ -115,9 +135,18 @@ pub fn components() -> Vec<ComponentSpec> {
         component(
             "view.table",
             "Items (or a grid) as rows; columns may show part_status:<slot>; extensions keeps \
-             only files of those types (a list of the code: [gd, tscn])",
+             only files of those types (the code's own)",
             one_of(vec![records(), Shape::Grid]),
-            object(json!({"columns": strings(), "extensions": strings()}), &[]),
+            object(
+                json!({
+                    "columns": named_list(
+                        "column",
+                        "The bound kind's fields, key, kind, title or part_status:<slot>"
+                    ),
+                    "extensions": strings()
+                }),
+                &[],
+            ),
             &[Subset],
             false,
         ),
@@ -127,8 +156,8 @@ pub fn components() -> Vec<ComponentSpec> {
             one_of(vec![records(), Shape::collection(Shape::asset("image/*"))]),
             object(
                 json!({
-                    "caption": {"type": "string", "description": "The field each card is captioned with"},
-                    "asset": {"type": "string", "description": "The slot whose pictures are shown"}
+                    "caption": named("field", "The field each card is captioned with"),
+                    "asset": named("part", "The slot whose pictures are shown")
                 }),
                 &[],
             ),
@@ -140,7 +169,10 @@ pub fn components() -> Vec<ComponentSpec> {
             "Prose or code: a document, a text field, or a text file",
             one_of(vec![Shape::Document, record(), Shape::asset("text/*")]),
             object(
-                json!({"field": {"type": "string"}, "language": {"type": "string"}}),
+                json!({
+                    "field": named("field:text", "The text field shown"),
+                    "language": {"type": "string"}
+                }),
                 &[],
             ),
             &[TextRange],
@@ -194,9 +226,9 @@ pub fn components() -> Vec<ComponentSpec> {
             object(
                 json!({
                     "cell_size": {"type": "integer", "minimum": 1},
-                    "cells_from": {"type": "string", "description": "With no part: the item field holding the rows (default cells)"},
-                    "part": {"type": "string", "description": "The tile_map@1 part holding the map (a level's layout)"},
-                    "tiles_via_link": {"type": "string", "description": "The link to the tile set (default: the map spec's tileset)"}
+                    "cells_from": named("field:rows", "With no part: the item field holding the rows (default cells)"),
+                    "part": named("part", "The tile_map@1 part holding the map (a level's layout)"),
+                    "tiles_via_link": named("link", "The link to the tile set (default: the map spec's tileset)")
                 }),
                 &[],
             ),
@@ -232,7 +264,11 @@ pub fn components() -> Vec<ComponentSpec> {
             "A line, bar or scatter chart",
             one_of(vec![Shape::Series, records(), Shape::Grid]),
             object(
-                json!({"kind": {"enum": ["line", "bar", "scatter"]}, "x": {"type": "string"}, "y": strings()}),
+                json!({
+                    "kind": {"enum": ["line", "bar", "scatter"]},
+                    "x": named("field", "The field along the x axis"),
+                    "y": named_list("field:number", "The number fields plotted")
+                }),
                 &[],
             ),
             &[],
@@ -267,7 +303,10 @@ pub fn components() -> Vec<ComponentSpec> {
             "Items (or files) as a collapsible tree; extensions keeps only files of those types",
             one_of(vec![records(), record()]),
             object(
-                json!({"path": {"type": "string"}, "extensions": strings()}),
+                json!({
+                    "path": named("field:text", "The field holding each item's path"),
+                    "extensions": strings()
+                }),
                 &[],
             ),
             &[Subset],
@@ -347,7 +386,10 @@ pub fn transforms() -> Vec<TransformSpec> {
             records(),
             Shape::Grid,
             false,
-            object(json!({"columns": strings()}), &[]),
+            object(
+                json!({"columns": named_list("field", "The fields tabulated")}),
+                &[],
+            ),
         ),
         transform(
             "tf.image_regions",
@@ -405,7 +447,10 @@ pub fn transforms() -> Vec<TransformSpec> {
             Shape::Series,
             false,
             object(
-                json!({"x": {"type": "string"}, "y": {"type": "string"}}),
+                json!({
+                    "x": named("field", "The field along the axis"),
+                    "y": named("field:number", "The number field")
+                }),
                 &["x", "y"],
             ),
         ),

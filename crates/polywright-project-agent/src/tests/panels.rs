@@ -90,6 +90,7 @@ fn saving_the_config_trims_it_and_reports_the_setup_again() {
             ..Preferences::default()
         },
         panel_storage: None,
+        root_prefix: None,
     };
     h.send(Command::SaveProjectConfig(messy));
     let saved = config(&mut h).unwrap();

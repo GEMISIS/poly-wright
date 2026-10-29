@@ -492,3 +492,17 @@ fn each_file_of_a_slot_that_holds_many_has_its_own_address() {
         .collect();
     assert_eq!(pictures, ["tiles", "tiles#2"]);
 }
+
+#[test]
+fn a_region_or_a_layer_with_a_key_it_doesnt_take_is_refused() {
+    let rect = json!({"shape": "rect", "x": 0, "y": 0, "w": 1, "h": 1});
+    assert!(serde_json::from_value::<Region>(rect.clone()).is_ok());
+    let mut typo = rect;
+    typo["wdith"] = json!(1);
+    assert!(serde_json::from_value::<Region>(typo).is_err());
+    let layer = json!({"id": "l", "kind": "image"});
+    assert!(serde_json::from_value::<EditLayer>(layer.clone()).is_ok());
+    let mut typo = layer;
+    typo["visble"] = json!(false);
+    assert!(serde_json::from_value::<EditLayer>(typo).is_err());
+}

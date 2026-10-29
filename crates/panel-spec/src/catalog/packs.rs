@@ -3,7 +3,7 @@
 
 use serde_json::{Value, json};
 
-use super::builtin::{object, one_of, record, strings};
+use super::builtin::{named, named_list, object, one_of, record};
 use super::{AppliesTo, PackSpec, SELECTION_FORMAT, empty_object_schema};
 use crate::shape::Shape;
 use crate::slice::MutationKind::{self, *};
@@ -116,9 +116,9 @@ fn into(required: bool) -> Value {
     object(json!({"into": {"type": "string"}}), need)
 }
 
-/// The `field` param schema.
-fn field() -> Value {
-    object(json!({"field": {"type": "string"}}), &[])
+/// The `field` param schema: a field of the bound kind, of `format`.
+fn field(format: &str, description: &str) -> Value {
+    object(json!({"field": named(format, description)}), &[])
 }
 
 /// Every built-in pack.
@@ -152,7 +152,10 @@ pub fn packs() -> Vec<PackSpec> {
             &["view.field_grid", "view.item_card"],
             &[SetField, AddLink, RemoveLink],
             Some(record()),
-            object(json!({"fields": strings()}), &[]),
+            object(
+                json!({"fields": named_list("field", "The fields it edits")}),
+                &[],
+            ),
         ),
         pack(
             "ctl.annotate",
@@ -204,7 +207,10 @@ pub fn packs() -> Vec<PackSpec> {
             ],
             &[SetField],
             None,
-            field(),
+            field(
+                "field",
+                "The order or position field it writes (default order)",
+            ),
         ),
         pack(
             "ctl.text_edit",
@@ -212,7 +218,7 @@ pub fn packs() -> Vec<PackSpec> {
             &["view.text_doc"],
             &[SetField, SetFileText],
             Some(one_of(vec![Shape::Document, record()])),
-            field(),
+            field("field:text", "The text field it edits"),
         ),
         pack(
             "ctl.pixel_edit",
@@ -238,7 +244,11 @@ pub fn packs() -> Vec<PackSpec> {
             &[SetField, AddLink, RemoveLink, CreateItem, SetAsset],
             None,
             object(
-                json!({"asset": {"type": "string"}, "duration_field": {"type": "string"}, "order_field": {"type": "string"}}),
+                json!({
+                    "asset": named("part", "The frames' picture slot"),
+                    "duration_field": named("field:number", "The frames' duration field (default duration_ms)"),
+                    "order_field": named("field:number", "The frames' order field (default order)")
+                }),
                 &[],
             ),
         ),
@@ -264,7 +274,10 @@ pub fn packs() -> Vec<PackSpec> {
             &[SetField, SetPartValue, StartPart],
             Some(one_of(vec![Shape::Grid, record()])),
             object(
-                json!({"field": {"type": "string"}, "link": {"type": "string"}}),
+                json!({
+                    "field": named("field:rows", "With no part: the field holding the rows"),
+                    "link": named("link", "The link to the tile set")
+                }),
                 &[],
             ),
         ),

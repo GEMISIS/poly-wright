@@ -62,6 +62,13 @@ impl Check<'_> {
                     at.clone(),
                 );
             }
+            self.names(
+                &transform.params,
+                &step.params,
+                Some(&resolved),
+                "params",
+                &at,
+            );
             if let Err(miss) = shape::matches(&transform.input, &resolved.shape) {
                 self.push(
                     PanelError::new(
@@ -171,10 +178,7 @@ impl Check<'_> {
                     return None;
                 }
                 let kind = self.item(item, at)?;
-                let record = match kind.as_deref() {
-                    Some(kind) => self.record(Some(kind)),
-                    None => Shape::Any,
-                };
+                let record = self.record(kind.as_deref());
                 let Some(shape) = record.field(path) else {
                     let names = record.field_names();
                     let first = path.split('/').nth(1).unwrap_or_default();
@@ -293,7 +297,49 @@ impl Check<'_> {
             );
             return None;
         }
+        if decl.kind.is_none() {
+            self.kindless(name, at);
+            return None;
+        }
         Some(decl.clone())
+    }
+
+    /// `$name`, an item selection of no kind, refused where it is used:
+    /// what it holds can't be checked against what is shown (a picture
+    /// asked of an item that has none would pass, then fail on screen).
+    /// The fix names the kinds the packs writing it pick from.
+    pub(super) fn kindless(&mut self, name: &str, at: &Where) {
+        let mut kinds: Vec<String> = Vec::new();
+        for (_, instance) in self.spec.instances() {
+            let writes = instance
+                .controllers
+                .iter()
+                .any(|pack| pack.param_str("into") == Some(name));
+            if let (true, Some(Source::Items { kind, .. })) =
+                (writes, instance.bind.as_ref().map(|bind| &bind.source))
+                && !kinds.contains(kind)
+            {
+                kinds.push(kind.clone());
+            }
+        }
+        self.push(
+            PanelError::new(
+                ErrorCode::BindingUnresolvable,
+                format!(
+                    "${name} declares no kind, so what it holds can't be checked against what \
+                     uses it"
+                ),
+            )
+            .expected(format!(
+                "selections.{name}.kind: the kind of the items it holds"
+            ))
+            .suggest(
+                kinds
+                    .into_iter()
+                    .map(|kind| format!("selections: {{ {name}: {{ kind: {kind} }} }}")),
+            ),
+            at.clone(),
+        );
     }
 
     /// The record shape of `kind`, any record when unknown.
@@ -329,7 +375,23 @@ impl Check<'_> {
             .as_deref()
             .and_then(|kind| self.model.kind(kind));
         let asset = match &info {
-            None => Shape::Any,
+            // Items of no kind (a link to any kind) have no parts to name:
+            // a picture asked of them could be anything, or nothing.
+            None => {
+                self.push(
+                    PanelError::new(
+                        ErrorCode::AssetUnavailable,
+                        format!(
+                            "asset: {slot:?} is a part of the bound items' kind, and they \
+                             are of no declared kind"
+                        ),
+                    )
+                    .expected("a binding of items of one kind: a link that names its kind")
+                    .actual(slot.to_owned()),
+                    at.clone(),
+                );
+                return None;
+            }
             Some(info) => match info.parts.get(slot) {
                 Some(mime) => Shape::asset(mime),
                 None => {

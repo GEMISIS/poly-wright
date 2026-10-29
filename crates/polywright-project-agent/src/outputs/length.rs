@@ -4,9 +4,11 @@
 //! task's words), and its music model made 30.7: a clip model makes the
 //! length it makes, whatever the brief says. Landing never rewrites the
 //! user's field to fit the file; it measures each sound or video part it
-//! lands ([`crate::panel_host::track::length_ms`]) and, when the item has
-//! a length field (a number in seconds, `unit:seconds`, or milliseconds,
-//! `unit:ms`) the file is off by more than a second or a twentieth of
+//! lands ([`crate::panel_host::track::length_ms`]) and, when its part's
+//! contract asks for a length (an `audio@1` or `video@1` spec's typed
+//! `seconds`, the item's or its kind's), or else the item has a length
+//! field (a number in seconds, `unit:seconds`, or milliseconds, `unit:ms`),
+//! the file is off by more than a second or a twentieth of
 //! ([`panel_spec::length::matches`], as a panel's field decides it too),
 //! says so in the task's notes: the user decides which to change.
 
@@ -39,6 +41,27 @@ fn length_fields(catalog: &KindCatalog, item: &ItemRecord) -> Vec<(String, f64)>
         .collect()
 }
 
+/// The length `item`'s part `slot` asks for by its contract, typed in
+/// seconds (an `audio@1` or `video@1` spec's `seconds`, the item's own or
+/// its kind's), as (where it is said, how many, a second in milliseconds);
+/// `None` when its contract says no length.
+fn contract_length(
+    catalog: &KindCatalog,
+    item: &ItemRecord,
+    slot: &str,
+) -> Option<(String, f64, f64)> {
+    let def = catalog.get(item.kind.as_str())?;
+    let spec = catalog
+        .part_spec(item.kind.as_str(), slot, &item.fields)?
+        .ok()?;
+    let seconds = spec.spec[SECONDS].as_f64()?;
+    let field = polywright_core::kind::spec_field(def, slot, SECONDS);
+    Some((field, seconds, 1000.0))
+}
+
+/// The contract parameter a sound's or a clip's length is.
+const SECONDS: &str = "seconds";
+
 /// What to say of `part`, a sound or video just landed on `item` in the
 /// copy at `dir`, when it runs off the length one of `item`'s length
 /// fields asks for; `None` when it matches, when it is no sound or video,
@@ -53,15 +76,13 @@ pub(crate) fn mismatch(
     if !(mime.starts_with("audio/") || mime.starts_with("video/")) {
         return None;
     }
-    let fields = length_fields(catalog, item);
-    let asked: Vec<(String, f64, f64)> = fields
-        .into_iter()
-        .filter_map(|(name, unit)| {
+    let (name, wanted, unit) = contract_length(catalog, item, &part.slot).or_else(|| {
+        let fields = length_fields(catalog, item);
+        fields.into_iter().find_map(|(name, unit)| {
             let wanted = item.fields.get(&name)?.as_f64()?;
             Some((name, wanted, unit))
         })
-        .collect();
-    let (name, wanted, unit) = asked.into_iter().next()?;
+    })?;
     let runs = crate::panel_host::track::length_ms(&dir.join(part.path.as_str()))? as f64;
     if length::matches(wanted * unit, runs) {
         return None;

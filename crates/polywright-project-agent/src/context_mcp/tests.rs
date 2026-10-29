@@ -1231,7 +1231,7 @@ fn a_look_at_a_panel_id_that_escapes_its_folder_is_refused() {
     f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
     let outside = f.workspace.path().join("x.yaml");
     std::fs::write(&outside, spec("x")).unwrap();
-    let args = json!({"panel": "../../x"});
+    let args = json!({"panel": "../../x", "brief": "b"});
     assert_eq!(f.refused(LOOK_TOOL, args), "SchemaViolation");
     assert!(!f.workspace.path().join("x.request.json").exists());
 }
@@ -1306,10 +1306,8 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
     );
     let stray = refused(json!({"kind": "character", "ids": ["mira"]}));
     assert_eq!(stray["code"], "SchemaViolation");
-    assert!(
-        stray["message"].as_str().unwrap().contains("not ids"),
-        "{stray}"
-    );
+    assert_eq!(stray["actual"], "ids", "{stray}");
+    assert_eq!(stray["suggestions"], json!(["id"]), "{stray}");
     for bad in [
         json!({"kind": 3}),
         json!({"kind": ""}),
@@ -1330,8 +1328,13 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
         typed["message"]
             .as_str()
             .unwrap()
-            .contains("find_items takes")
+            .starts_with("find_items: /limit: "),
+        "{typed}"
     );
+    // A whole number past what a count holds passes the schema, not the
+    // reading.
+    let huge = refused(json!({"limit": 1e30}));
+    assert_eq!(huge["code"], "SchemaViolation", "{huge}");
     assert_eq!(refused(json!([1]))["code"], "SchemaViolation");
     // read_item takes the same forms.
     for args in [
