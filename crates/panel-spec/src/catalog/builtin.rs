@@ -135,7 +135,7 @@ pub fn components() -> Vec<ComponentSpec> {
         component(
             "view.table",
             "Items (or a grid) as rows; columns may show part_status:<slot>; extensions keeps \
-             only files of those types (the code's own, as [<ext>, <ext>])",
+             only files of those types (the code's own)",
             one_of(vec![records(), Shape::Grid]),
             object(
                 json!({

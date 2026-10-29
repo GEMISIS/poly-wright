@@ -397,7 +397,7 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 },
                 "target": {
                     "type": "string",
-                    "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. An id not taken yet makes that item. Leave it out to make one new item of each kind, named after the task's title."
+                    "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. An id not taken yet makes that item: name a new item here. Left out, each new item is named after the file the run hands back, else after its kind."
                 },
                 "slot": {
                     "type": "string",

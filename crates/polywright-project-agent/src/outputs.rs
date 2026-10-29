@@ -944,120 +944,32 @@ const GENERIC: [&str; 7] = [
     "picture",
 ];
 
-/// Words an instruction begins with, which say what to do rather than what
-/// of.
-const LEADING: [&str; 21] = [
-    "draw", "generate", "create", "make", "paint", "render", "produce", "design", "please", "a",
-    "an", "the", "new", "me", "some", "of", "for", "it", "this", "that", "them",
-];
-
-/// Words that say how many, or what form a picture takes, rather than what
-/// it is of: never part of a subject, wherever they are.
-const FORM: [&str; 17] = [
-    "one",
-    "two",
-    "three",
-    "single",
-    "another",
-    "few",
-    "several",
-    "transparent",
-    "pixel",
-    "art",
-    "pixelart",
-    "png",
-    "jpg",
-    "webp",
-    "background",
-    "style",
-    "styled",
-];
-
-/// Words after which a request says what a thing is for or how to make it,
-/// not what it is: a subject ends there.
-const AFTER_SUBJECT: [&str; 9] = [
-    "for", "in", "with", "to", "from", "on", "at", "using", "that",
-];
-
-/// The most words of a request's subject an id is made of.
-const SUBJECT_WORDS: usize = 4;
-
-/// The subject of `prompt`'s first clause, as an id: its words after the
-/// instruction ("make", "a"), without counts, sizes ("32x32") or form
-/// ("transparent pixel-art"), up to where it says what the thing is for;
-/// after "of", what it is of ("a sprite of a fire imp" is "fire-imp").
-fn subject_of(prompt: &str) -> String {
-    let clause = prompt
-        .split(['.', ',', ';', ':', '(', '\n'])
-        .next()
-        .unwrap_or_default();
-    let mut subject: Vec<&str> = Vec::new();
-    for word in clause
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-    {
-        let lower = word.to_ascii_lowercase();
-        // A size ("32x32") or a stray letter (the s of "sprite(s)") names
-        // nothing.
-        let sized = lower.chars().any(|c| c.is_ascii_digit()) || lower.len() < 2;
-        if lower == "of" {
-            subject.clear();
-        } else if AFTER_SUBJECT.contains(&lower.as_str()) && !subject.is_empty() {
-            break;
-        } else if !sized && !LEADING.contains(&lower.as_str()) && !FORM.contains(&lower.as_str()) {
-            subject.push(word);
-        }
-    }
-    subject.truncate(SUBJECT_WORDS);
-    words(&subject.join(" "))
-}
-
-/// What a new item of `kind` made from `output` is called: the name the run
-/// gave the file, else the subject of the request, else the kind's own id.
-/// Never the task's title, which names the dispatch (a button's "generate
-/// sprites"), not the thing.
+/// What a new item of `kind` made from `output` is called, when the
+/// dispatch declared none (its `target` names the item, new or not, and
+/// [`item_key`] takes that first): the name the run gave the file, else
+/// the kind's own id. Never words read out of the request or the task's
+/// title: a request's words name an item `could-you` from "Please could you
+/// draw…",
+/// and the title names the dispatch (a button's "generate sprites"), not
+/// the thing.
 fn item_name(landing: &Landing<'_>, kind: &KindId, output: &RunOutput) -> String {
     let title = words(&landing.record.title);
     let usable = |id: &String| {
-        let bare = id.strip_suffix("-image").unwrap_or(id);
-        !bare.is_empty()
-            && bare != title
-            && !bare
+        !id.is_empty()
+            && *id != title
+            && !id
                 .split('-')
                 .all(|word| GENERIC.contains(&word) || word.chars().all(|c| c.is_ascii_digit()))
     };
-    let file = output
+    output
         .name
         .rsplit('/')
         .next()
         .and_then(|name| name.split('.').next())
         .map(words)
         .map(|id| id.strip_suffix("-image").unwrap_or(&id).to_string())
-        .filter(|id| usable(id));
-    file.or_else(|| requested(&landing.plan.prompt, kind).filter(|id| usable(id)))
+        .filter(|id| usable(id))
         .unwrap_or_else(|| slug(kind.as_str()))
-}
-
-/// Subjects that only say which kind of thing was asked for.
-const BARE_SUBJECTS: [&str; 6] = ["sprite", "sprites", "entry", "entries", "item", "items"];
-
-/// What the panel dispatch's own sentences about its items begin with.
-const NOTES: [&str; 2] = ["The panel names no items", "Work on these items"];
-
-/// What a request is of: its first paragraph whose subject says more than
-/// the kind of thing asked for ("a sprite"), as a panel's own prompt does
-/// and the user's words after it do not; none when no paragraph does. A
-/// panel's note on which items it named is not a request.
-fn requested(prompt: &str, kind: &KindId) -> Option<String> {
-    prompt
-        .split("\n\n")
-        .filter(|paragraph| !NOTES.iter().any(|note| paragraph.starts_with(note)))
-        .map(subject_of)
-        .find(|subject| {
-            !subject.is_empty()
-                && subject != kind.as_str()
-                && !BARE_SUBJECTS.contains(&subject.as_str())
-        })
 }
 
 /// `id` as a title to read: "blue-slime" is "Blue slime".
