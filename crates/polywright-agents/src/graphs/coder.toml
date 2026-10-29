@@ -401,7 +401,9 @@ Otherwise write the plan to `plan` (context_write, key "plan"):
 <numbered steps: the files to create or modify and what each change does>
 
 ## Tests
-<the tests to add or update, and the VERIFY command that runs them>
+<the tests to add or update, and the VERIFY command that runs them. When
+`workflow`'s LOAD CHECK is not "none", VERIFY runs it: the project loaded
+by the engine or compiler that is here, never only a check of the files>
 
 ## Decisions
 <each detail you chose, and why>

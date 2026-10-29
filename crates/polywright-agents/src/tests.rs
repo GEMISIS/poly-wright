@@ -2576,6 +2576,7 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
             "discover",
             &["LOAD CHECK:", "DOC DUMP:", "VERIFY includes LOAD CHECK"][..],
         ),
+        ("plan", &["LOAD CHECK is not \"none\", VERIFY runs it"][..]),
         (
             "implement",
             &[
@@ -3422,7 +3423,7 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     assert_eq!(writer["allow_as_worker"], true);
     // A writer starts from a preset, writes and checks through the context
     // tools, fixes a few rounds at most, applies its notes, and is looked
-    // at once, and once more after a repair.
+    // at once, and again after each repair, up to three looks.
     let words = prompt_words(writer);
     for phrase in [
         "Start from the preset the brief names",
@@ -3432,7 +3433,9 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
         "items__look_panel",
         "`required` changes come before submitting",
         "then call items__look_panel once more",
-        "counts as repaired only when it finds them gone; polish never holds it back",
+        "counts as repaired only when it finds them gone",
+        "up to three looks in all",
+        "Polish never holds it back",
         "apply each that fits the brief, with the edit its `suggestions` hold",
     ] {
         assert!(words.contains(phrase), "{phrase:?} in {words}");
@@ -3597,8 +3600,11 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     assert!(catalog.components.contains_key("view.agent_status"));
     // Small: the catalog in brief, never the old 53 KB guide. A kilobyte
     // more for the tileset-editor preset (live run 11: a tile set's tiles
-    // had nothing to paint them in).
-    assert!(guide.len() < 18_000, "{} bytes", guide.len());
+    // had nothing to paint them in), and a line for the New button a kind
+    // of several items gets (live run 12).
+    assert!(guide.len() < 18_100, "{} bytes", guide.len());
+    // Live run 12 asked for three levels and its level editor had no New.
+    assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
         .graph
         .clone();
