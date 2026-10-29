@@ -32,7 +32,7 @@ const MAP: &[u8] = br#"{"width": 40, "height": 12}"#;
 
 #[test]
 fn a_values_file_and_marked_constants_the_code_wrote_bind_the_items_values() {
-    let (unit, dir) = rig(None);
+    let (unit, dir) = rig(Some("art/levels/frozen-spring-map.json"));
     write(
         &unit,
         &dir,
@@ -41,6 +41,7 @@ fn a_values_file_and_marked_constants_the_code_wrote_bind_the_items_values() {
             (
                 "scripts/level.gd",
                 b"const GRAVITY := 9.8 # polywright: level/frozen-spring.gravity\n\
+                  const WIND := 1 # polywright: level/frozen-spring.wind\n\
                   const WIND = 2 # polywright: level/other.wind\n",
             ),
             // PolyWright's own folder and a values file that isn't an
@@ -59,16 +60,28 @@ fn a_values_file_and_marked_constants_the_code_wrote_bind_the_items_values() {
         .iter()
         .map(|part| (part.slot.as_str(), part.path.as_str()))
         .collect();
-    assert_eq!(parts, [("values", "data/level/frozen-spring.json")]);
+    assert_eq!(
+        parts,
+        [
+            ("map", "art/levels/frozen-spring-map.json"),
+            ("values", "data/level/frozen-spring.json")
+        ]
+    );
     let constants: Vec<(&str, &str, &str)> = item
         .constants
         .iter()
         .map(|b| (b.field.as_str(), b.path.as_str(), b.name.as_str()))
         .collect();
-    assert_eq!(constants, [("gravity", "scripts/level.gd", "GRAVITY")]);
+    assert_eq!(
+        constants,
+        [
+            ("gravity", "scripts/level.gd", "GRAVITY"),
+            ("wind", "scripts/level.gd", "WIND")
+        ]
+    );
     // Again: bound already, so nothing changes.
     assert_eq!(keep(&unit, TaskStatus::Succeeded), Vec::<String>::new());
-    assert_eq!(level(&dir).constants.len(), 1);
+    assert_eq!(level(&dir).constants.len(), 2);
 }
 
 fn task() -> TaskId {

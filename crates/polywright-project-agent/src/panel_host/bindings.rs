@@ -89,12 +89,13 @@ impl Service {
             self.model()
                 .rebind(&broken.item, &broken.field, path, Actor::User, origin)
                 .map(|_| ())
+                .map_err(|refusal| refusal.to_string())
         };
         let outcome = match choice {
-            UNBIND => rebind(None).map_err(|refusal| refusal.to_string()),
+            UNBIND => rebind(None),
             AGENT => self.ask_binding_fix(&broken),
             _ => match choice.strip_prefix(USE) {
-                Some(path) => rebind(Some(path)).map_err(|refusal| refusal.to_string()),
+                Some(path) => rebind(Some(path)),
                 None => Err(crate::resolve::model::NOT_A_CHOICE.to_owned()),
             },
         };

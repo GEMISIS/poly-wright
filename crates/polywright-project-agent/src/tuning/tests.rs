@@ -55,6 +55,7 @@ fn a_field_the_code_only_names_is_not_read_and_one_bound_to_it_is() {
     let fields = BTreeMap::from([("character".to_string(), words.clone())]);
     let items = [frog(Some("data/character/frog.json"))];
     std::fs::write(root.join("README.md"), "move_speed and hop_strength").unwrap();
+    std::fs::write(root.join("sprite.bin"), [0xff, 0xfe, 0x00]).unwrap();
     assert!(
         unread(root, &items, &fields).is_empty(),
         "no code, nothing said"

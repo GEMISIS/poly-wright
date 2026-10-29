@@ -105,8 +105,8 @@ fn a_broken_binding_is_carded_on_its_item_and_bound_where_the_user_picks() {
     });
     wait_until("rebound", &mut || {
         hero(&unit).constants[0].path.as_str() == "scripts/b.gd"
+            && service.model().broken_bindings().is_empty()
     });
-    assert!(service.model().broken_bindings().is_empty());
     // A card that is gone is passed over.
     service.settle_binding(ID, UNBIND);
     assert_eq!(hero(&unit).constants.len(), 1);
@@ -129,6 +129,19 @@ fn a_broken_binding_is_unbound_or_handed_to_the_project_agent() {
     wait_until("the turn", &mut || unit.rig.reasoner.request_count() > 0);
     let text = format!("{:?}", unit.rig.reasoner.requests()[0].history);
     assert!(text.contains("scripts/a.gd, scripts/b.gd"), "{text}");
+    // With no file left that defines it, the agent is told so.
+    let root = unit.rig.project.root.clone();
+    for file in ["scripts/a.gd", "scripts/b.gd"] {
+        std::fs::remove_file(root.join(file)).unwrap();
+    }
+    service.model().check_files();
+    service.settle_binding(ID, AGENT);
+    wait_until("the second turn", &mut || {
+        let requests = unit.rig.reasoner.requests();
+        requests
+            .iter()
+            .any(|request| format!("{:?}", request.history).contains("No file of the project"))
+    });
     service.settle_binding(ID, UNBIND);
     assert!(hero(&unit).constants.is_empty());
     assert!(service.binding_cards().is_empty());
