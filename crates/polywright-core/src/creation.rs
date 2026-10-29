@@ -32,6 +32,12 @@ use crate::{ConversationId, QuestionId, TaskId};
 pub enum CreationStep {
     /// Saving the project's configuration with its code.
     SaveConfig,
+    /// Designing the project's model: its kinds, each part's contract and
+    /// spec, and their links, as structured data.
+    DesignModel,
+    /// Reviewing the model against the request and the contracts, sending
+    /// it back to be designed again until it is approved.
+    ReviewModel,
     /// The scaffolder creating a new project's first files.
     Scaffold,
     /// Planning a new project's smallest working slice, and its cost.
@@ -84,6 +90,9 @@ pub const SCAFFOLD_TASK: &str = "scaffold";
 
 /// The panel designer's part, in [`CreationRecord::tasks`].
 pub const PANELS_TASK: &str = "panels";
+
+/// The model designer's part, in [`CreationRecord::tasks`].
+pub const MODEL_TASK: &str = "model";
 
 /// The slice planner's part, in [`CreationRecord::tasks`].
 pub const SLICE_PLAN_TASK: &str = "slice_plan";

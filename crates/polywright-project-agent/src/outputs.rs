@@ -61,6 +61,7 @@ use polywright_backend::RunFile;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
+use polywright_core::kind::PartSpec;
 use polywright_core::kind::animation::job::STAGING;
 use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
 use polywright_core::kind::{
@@ -76,6 +77,7 @@ use crate::redraw::Undrawn;
 use crate::service::Service;
 
 mod animation;
+mod contract;
 mod cutout;
 mod length;
 mod pieces;
@@ -424,13 +426,28 @@ impl Service {
             Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
         };
         let made = sniffed.or_else(|| MimeType::parse(&output.mime).ok());
-        let spec = landing
-            .catalog
-            .slot(key.kind.as_str(), slot)
-            .and_then(|slot| slot.image.as_ref());
+        // The part is made to its spec: the item's own values over its
+        // kind's.
+        let fields = landing
+            .load(key)
+            .ok()
+            .flatten()
+            .map(|record| record.fields)
+            .unwrap_or_default();
+        let found = landing.catalog.slot(key.kind.as_str(), slot);
+        found.map(contract::sheet_refused).unwrap_or(Ok(()))?;
+        let part = landing.catalog.part_spec(key.kind.as_str(), slot, &fields);
+        let part = part.and_then(Result::ok);
+        if let Some(part) = &part {
+            contract::holds(part, &bytes)?;
+        }
+        let spec = part.as_ref().and_then(PartSpec::picture_rules).or_else(|| {
+            let found = landing.catalog.slot(key.kind.as_str(), slot);
+            found.and_then(PartSlot::image)
+        });
         // A picture is redrawn or cut to fit when it can be; bytes that
         // aren't a picture stay as they are, and the part says what they are.
-        let converted = match spec {
+        let converted = match &spec {
             Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
                 Some(made_to_fit(&bytes, spec, &mime))
             }
@@ -659,7 +676,7 @@ fn place<'a>(
     let found = fits(&mime).or_else(|| (mime.kind() == "image").then(redrawn).flatten());
     // A picture its slot makes demands of is kept as PNG, which has alpha.
     match found {
-        Some((_, slot, ref made)) if slot.image.is_some() && made.kind() == "image" => {
+        Some((_, slot, ref made)) if slot.image().is_some() && made.kind() == "image" => {
             redrawn().or(found)
         }
         other => other,

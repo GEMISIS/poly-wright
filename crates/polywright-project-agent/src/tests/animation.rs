@@ -25,8 +25,10 @@ name = "Hero"
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-image = { pixel_art = true, alpha = true }
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
+pixel_art = true
+alpha = true
 frame_size = "4x4"
 states = [{ name = "idle", frames = 2 }, { name = "walk", frames = 3 }]
 [layout]
@@ -40,7 +42,8 @@ fields = { type = "object", properties = { hp = { type = "integer" } }, required
 [[parts]]
 name = "body"
 accepts = ["image/*"]
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
 frame_size = "4x4"
 storage = "frames"
 states = [{ name = "wiggle", frames = 2 }]

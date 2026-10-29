@@ -16,10 +16,10 @@ use polywright_core::specialist::EDGE_CONDITIONS;
 use serde_json::{Value, json};
 
 mod kinds;
+pub(crate) use kinds::proposed_kind;
 mod model;
 mod stages;
 
-use kinds::proposed_kind;
 use model::{edit_panel, find_items, merge_items, place_output};
 use stages::stage_decls;
 

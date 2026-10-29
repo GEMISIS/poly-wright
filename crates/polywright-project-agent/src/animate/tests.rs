@@ -33,12 +33,7 @@ fn walk() -> AnimationAsk {
 fn knight(root: &Path) -> ItemRecord {
     let mut knight = item("hero/knight");
     let catalog = catalog();
-    let spec = catalog
-        .slot("hero", "sprite")
-        .unwrap()
-        .animation
-        .clone()
-        .unwrap();
+    let spec = catalog.slot("hero", "sprite").unwrap().animation().unwrap();
     let frame = || RgbaImage::new(4, 4);
     let animation = Animation {
         key: Some(frame()),
@@ -79,7 +74,19 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     .unwrap()
     .unwrap();
     assert_eq!(job.key, KeyPose::Keep);
-    assert_eq!(job.rules, "pixel art, transparent background");
+    assert_eq!(job.rules, "4x4 pixels, pixel art, transparent background");
+    // An item whose own states break its spec can't be animated.
+    let mut odd = knight.clone();
+    odd.fields
+        .insert("states".to_owned(), serde_json::json!("walk"));
+    let refused = prepare(
+        &animator("hero"),
+        &asking(None),
+        (&catalog(), Some(&odd.key()), Some(&odd)),
+        at,
+    )
+    .unwrap_err();
+    assert!(refused.contains("/states"), "{refused}");
     assert_eq!(job.states[0].count, 3);
     assert!(copy.path().join(".pw-animation/key.png").exists());
     assert!(copy.path().join(".pw-animation/previous.png").exists());
@@ -94,7 +101,8 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     .unwrap()
     .unwrap();
     assert_eq!((whole.key, whole.budget), (KeyPose::Draw, Budget::Full));
-    // A kind with no picture rules says none.
+    // A kind that names no rules of its own keeps the contract's: frames of
+    // their size on a transparent background.
     let slime = prepare(
         &animator("slime"),
         &asking(None),
@@ -103,7 +111,7 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(slime.rules, "");
+    assert_eq!(slime.rules, "4x4 pixels, transparent background");
     // An agent that makes nothing animated has no job, and a wrong ask is
     // refused.
     assert_eq!(
@@ -181,7 +189,7 @@ fn a_task_that_fills_a_still_slot_of_its_target_animates_nothing() {
     let at = (root.path(), copy.path());
     let spell: polywright_core::kind::KindDef = toml::from_str(
         "id = \"spell\"\nname = \"Spell\"\n[[parts]]\nname = \"icon\"\naccepts = [\"image/*\"]\n\
-         [[parts]]\nname = \"effect\"\naccepts = [\"image/*\"]\n[parts.animation]\n\
+         [[parts]]\nname = \"effect\"\naccepts = [\"image/*\"]\ncontract = \"sprite_animation@1\"\n[parts.spec]\n\
          frame_size = \"4x4\"\nstates = [{ name = \"cast\", frames = 2 }]\n",
     )
     .unwrap();
@@ -202,13 +210,8 @@ fn a_task_that_fills_a_still_slot_of_its_target_animates_nothing() {
 
 fn job(key: KeyPose) -> AnimationJob {
     let catalog = catalog();
-    let spec = catalog
-        .slot("hero", "sprite")
-        .unwrap()
-        .animation
-        .as_ref()
-        .unwrap();
-    let mut job = AnimationJob::plan((&kind("hero"), "sprite"), spec, &walk(), None).unwrap();
+    let spec = catalog.slot("hero", "sprite").unwrap().animation().unwrap();
+    let mut job = AnimationJob::plan((&kind("hero"), "sprite"), &spec, &walk(), None).unwrap();
     job.key = key;
     job.states[0].name = "walk-left".to_owned();
     job

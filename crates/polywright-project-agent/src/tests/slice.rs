@@ -40,7 +40,7 @@ pub(crate) fn game(autonomy: &str) -> Value {
         "kinds": [{"id": "enemy", "name": "Enemy",
                    "fields": [{"name": "hp", "type": "integer", "default": "3",
                                "minimum": 1.0, "maximum": 10.0}],
-                   "parts": [{"name": "sprite", "accepts": "image/png"}],
+                   "parts": [{"name": "sprite", "accepts": "image/png", "contract": "image@1", "spec": {"width": 64, "height": 64}}],
                    "folder": "enemies"}]
     })
 }
@@ -765,7 +765,7 @@ fn six_tiles_from_an_agent_the_pieces_graph_is_built_for_are_one_run_of_six() {
 
 #[test]
 fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
-    use polywright_core::kind::animation::AnimationSpec;
+    use polywright_core::kind::{Contract, ContractRef};
     let rig = Rig::new(Vec::new());
     with_story(&rig);
     let unit = rig.unit();
@@ -803,12 +803,12 @@ fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
     assert_eq!(unit.service.fan_count(&unknown), None);
     assert_eq!(unit.service.piece_count(&media("opening", 6), &slot), None);
     // An animation's frames are no pieces.
-    boards.parts[many].animation = Some(AnimationSpec {
-        frame_size: "16x16".to_owned(),
-        fps: 8,
-        storage: Default::default(),
-        states: Vec::new(),
-    });
+    boards.parts[many].contract = Some(ContractRef::current(Contract::SpriteAnimation));
+    boards.parts[many].spec =
+        serde_json::json!({"frame_size": "16x16", "states": [{"name": "a", "frames": 1}]})
+            .as_object()
+            .cloned()
+            .unwrap();
     for kind in &catalog {
         unit.rig.store.inner.save_kind(kind).unwrap();
     }
@@ -819,7 +819,7 @@ fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
     // Nor are a sound's seconds.
     let shot = catalog.iter_mut().find(|kind| kind.id.as_str() == "shot");
     let boards = shot.unwrap();
-    boards.parts[many].animation = None;
+    boards.parts[many].contract = None;
     boards.parts[many].accepts = vec!["audio/*".to_owned()];
     for kind in &catalog {
         unit.rig.store.inner.save_kind(kind).unwrap();
@@ -991,12 +991,23 @@ name = "Level"
 name = "tilemap"
 accepts = ["application/json"]
 description = "Tile map layout for this level, laid out on a tile grid."
+contract = "tile_map@1"
+spec = { width = 3, height = 2, tileset = "tileset" }
+[[refs]]
+name = "tileset"
+kind = "tileset"
 [layout]
 folder = "levels"
 file = "{id}-{slot}.{ext}"
 "#,
     )
     .unwrap();
+    let tileset: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"tileset\"\nname = \"Tile set\"\n[[parts]]\nname = \"tiles\"\n\
+         accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = { tile_size = 16 }\n",
+    )
+    .unwrap();
+    h.rig.store.inner.save_kind(&tileset).unwrap();
     h.rig.store.inner.save_kind(&level).unwrap();
     let mut designer = super::routing::mine("level-designer", Vec::new(), false);
     designer.produces = vec![polywright_core::kind::KindRef {
@@ -1008,7 +1019,7 @@ file = "{id}-{slot}.{ext}"
         "summary": "One pond level.",
         "items": [{"kind": "level", "item": "pond-hop",
                    "text": {"slot": "tilemap",
-                            "content": "{\"tile_size\":16,\"width\":20,\"height\":11}"}}]
+                            "content": "{\"tile_size\":16,\"width\":3,\"height\":2}"}}]
     });
     finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
     let media = h.task_started();
@@ -1017,16 +1028,24 @@ file = "{id}-{slot}.{ext}"
     assert_eq!(request.constraints, [crate::data_parts::WHOLE_DATA]);
     assert_eq!(
         request.acceptance,
-        ["The item's tilemap part is written whole: every cell written, an empty one as `null`"]
+        [format!(
+            "The item's tilemap part is written whole: {}",
+            crate::data_parts::EVERY_CELL
+        )]
     );
     assert!(
         request
             .instructions
-            .starts_with("Lay out level/pond-hop's tilemap whole"),
+            .starts_with("Write level/pond-hop's tilemap whole, as its contract and spec say"),
         "{}",
         request.instructions
     );
-    assert!(request.instructions.contains("has no cells"));
+    assert!(request.instructions.contains("needs the property \"grid\""));
+    assert!(
+        request
+            .instructions
+            .contains("It holds to its contract, exactly: {")
+    );
     // The stub was never saved as the level's map.
     let saved = h
         .rig

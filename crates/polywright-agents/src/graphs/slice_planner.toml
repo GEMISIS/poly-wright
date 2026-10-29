@@ -124,10 +124,11 @@ anything: PolyWright shows them the plan and its cost.
 1. Which items it needs: one or two of each kind in `kinds` that the
    slice uses, with real field values that fit each kind's fields (a
    number in its range, an option from its list), never placeholders or
-   zeros. A tile set's item names its tiles in order in a `tile_names`
-   field (short names such as "grass-top"): each tile is drawn and labelled
-   by its name, a level's tile map names its cells by them, and its tiles'
-   media has one unit per name. A tile is what a level is built of
+   zeros. Fill each part's spec from the request, as fields named as its
+   contract's spec in `kinds` says: a tile set's `tiles`, in order, each
+   {"name", "shape": "fill" or "subject", "look"} (short names such as
+   "grass-top"), one unit of its media per tile; a sprite's own `states`;
+   a map's `width` and `height` when the kind's don't fit. A tile is what a level is built of
    (ground, walls, water, scenery): a thing the game places, collects or
    moves (a pickup, an enemy) is never a tile, but an item or picture of
    its own that a level lists where it starts. A surface a level fills
@@ -202,12 +203,13 @@ Hand back the slice from `outline`, as one JSON object (submit_output):
   approving it.
 - items: each item, in order, as {"kind", "item", "fields", "links",
   "text"}: kind as `kinds` names it, item its id (lowercase letters,
-  digits and dashes), fields its values by field name (a tile set's
-  `tile_names` too), links as [{"name",
+  digits and dashes), fields its values by field name (its parts' spec
+  values too, such as a tile set's `tiles`), links as [{"name",
   "items": ["kind/id"]}] to items listed before it, text as {"slot",
-  "content"} for a data or text part written whole, such as a level's
-  tile map as its JSON with every cell (leave it out otherwise, and
-  whenever an agent makes that part).
+  "content"} for a data or text part written whole, exactly as its
+  contract says (a tile_map@1 map is {"width", "height", "tileset",
+  "grid", "entities"}; leave it out otherwise, and whenever an agent
+  makes that part).
 - media: each piece, as {"item": "kind/id", "slot", "agent", "what",
   "units", "states"}: the item it fills (one of items), its part, the
   agent's id, what to make in a sentence, how many units it takes, and,

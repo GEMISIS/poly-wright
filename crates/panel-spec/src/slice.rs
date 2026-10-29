@@ -168,6 +168,25 @@ pub struct SliceItem {
     /// ([`Mutation::StartPart`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub starts: BTreeMap<String, Value>,
+    /// Each part's contract and the item's spec of it, by slot, for every
+    /// slot of its kind that names a contract: what a view reads the part
+    /// by ([`crate::contract`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub specs: BTreeMap<String, SliceSpec>,
+}
+
+/// A part's contract and the item's spec of it, as a view reads the part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SliceSpec {
+    /// The contract the part holds to.
+    pub contract: crate::contract::ContractRef,
+    /// The spec, resolved: the contract's defaults, the kind's values and
+    /// the item's. `Null` when it isn't complete.
+    #[serde(default)]
+    pub spec: Value,
+    /// What the spec lacks or gets wrong; empty when it is complete.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<crate::contract::ContractError>,
 }
 
 impl SliceItem {
@@ -185,6 +204,7 @@ impl SliceItem {
             pending: false,
             locked: BTreeMap::new(),
             starts: BTreeMap::new(),
+            specs: BTreeMap::new(),
         }
     }
 

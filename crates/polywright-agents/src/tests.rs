@@ -472,10 +472,8 @@ fn every_project_creator_tool_matches_its_argument_type() {
                "maximum": 9.0, "unit": "px"});
     holds_item::<ProposedField>(&kind["fields"]["items"], field);
     let slot = json!({"name": "sheet", "accepts": "image/*", "many": false, "description": "d",
-                      "image_size": "64x64", "image_alpha": true, "image_pixel_art": true,
-                      "glob": "{id}.png",
-                      "animation_size": "64x64", "animation_fps": 8, "animation_storage": "sheet",
-                      "animation_states": "idle:4, attack:3:once"});
+                      "contract": "sprite_animation@1", "glob": "{id}.png",
+                      "spec": {"frame_size": "64x64", "states": [{"name": "idle", "frames": 4}]}});
     holds_item::<ProposedSlot>(&kind["parts"]["items"], slot);
     let link = json!({"name": "cast", "kind": "character", "many": true, "description": "d"});
     holds_item::<ProposedRef>(&kind["refs"]["items"], link);
@@ -555,10 +553,8 @@ fn proposed_kind() -> Value {
         "extends": "file",
         "fields": [{"name": "frames", "type": "integer", "description": "How many."}],
         "parts": [{"name": "sheet", "accepts": "image/png", "many": false, "description": "d",
-                   "image_size": "64x64", "image_alpha": true, "image_pixel_art": true,
-                   "glob": "{id}.png",
-                   "animation_size": "64x64", "animation_fps": 8, "animation_storage": "sheet",
-                   "animation_states": "idle:4, attack:3:once"}],
+                   "contract": "sprite_animation@1", "glob": "{id}.png",
+                   "spec": {"frame_size": "64x64", "states": [{"name": "idle", "frames": 4}]}}],
         "refs": [{"name": "palette", "kind": "palette", "many": false, "description": "d"}],
         "folder": "art/sprites",
         "discover": "art/sprites/*.png"
@@ -1246,7 +1242,8 @@ fn both_creators_propose_kinds_a_workflow_and_agents_in_any_project_s_words() {
             "takes `options`",
             "never a text field of ids",
             "Every number has a `default`",
-            "declares `animation`",
+            "names its `contract`",
+            "tile_sheet@1",
             // Live run 11's creator gave the user a step they had asked
             // to have made ("a tile map layout for each level"), because
             // a map is edited on a grid.
@@ -1340,6 +1337,7 @@ fn expected_stage_model(id: &str, name: &str) -> Value {
         PROVIDER_SCOUT_ID => name == "research",
         SCAFFOLDER_ID => ["plan", "verify", "error_recovery"].contains(&name),
         SLICE_PLANNER_ID => name == "survey",
+        MODEL_DESIGNER_ID => ["design", "review"].contains(&name),
         _ => false,
     };
     let effort = match id {
@@ -2990,6 +2988,7 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.project_explorer,
         &catalog.slice_planner,
         &catalog.job_deriver,
+        &catalog.model_designer,
     ]);
     all
 }
@@ -3232,6 +3231,7 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.conflict_resolver,
         &catalog.slice_planner,
         &catalog.job_deriver,
+        &catalog.model_designer,
     ] {
         graphs.push((helper.id.as_str(), &helper.graph));
     }

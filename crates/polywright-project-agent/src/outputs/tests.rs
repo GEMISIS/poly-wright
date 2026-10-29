@@ -824,12 +824,12 @@ fn an_agent_that_makes_two_kinds_fills_its_target_s_kind_not_whichever_takes_the
     assert!(saved(&dir, "location/dawn-ruins").is_some());
 }
 
-/// A slot of `sprite` items that keeps pictures as `image`.
-fn sprite_rig(accepts: &str, image: &str) -> (Unit, PathBuf) {
+/// A slot of `sprite` items whose pictures are `image@1`s of `spec`.
+fn sprite_rig(accepts: &str, spec: &str) -> (Unit, PathBuf) {
     let (unit, dir) = rig();
     let text = format!(
         "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
-         accepts = [\"{accepts}\"]\nimage = {image}\n"
+         accepts = [\"{accepts}\"]\ncontract = \"image@1\"\nspec = {spec}\n"
     );
     unit.rig
         .store
@@ -843,7 +843,7 @@ const SLIME: &[u8] = include_bytes!("cutout/fixtures/slime-checkerboard.webp");
 
 #[test]
 fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
-    let spec = "{ size = \"16x16\", alpha = true, pixel_art = true }";
+    let spec = "{ width = 16, height = 16, alpha = true, pixel_art = true }";
     for accepts in ["image/*", "image/png"] {
         let (unit, dir) = sprite_rig(accepts, spec);
         unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
@@ -863,7 +863,7 @@ fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
 
 #[test]
 fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_left_alone() {
-    let spec = "{ alpha = true }";
+    let spec = "{ width = 4, height = 4, alpha = true }";
     let (unit, dir) = sprite_rig("image/png", spec);
     let junk = record(plan(&[("sprite", None)], None));
     unit.rig
@@ -1152,4 +1152,60 @@ fn what_a_task_made_only_to_check_its_work_never_lands() {
     unit.service.clear_scratch(&task);
     task.id = polywright_core::TaskId("task_none".to_string());
     unit.service.clear_scratch(&task);
+}
+
+#[test]
+fn a_whole_tile_sheet_a_model_hands_back_is_never_kept() {
+    // Live run 14: the model drew the tile set as one 4646x468 strip, and it
+    // landed as the sheet every reader then sliced into 1536 "tiles".
+    let (unit, dir) = rig();
+    let text = "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+                accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = { tile_size = 16 }\n";
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(text).unwrap())
+        .unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut drawn = plan(&[("sprite", None)], None);
+    drawn.makes = vec!["image/*".to_owned()];
+    let strip = record(drawn);
+    let notes = keep(&unit, &strip, vec![output("strip", "s.png", "image/png")]);
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("PolyWright packs from its tiles")),
+        "{notes:?}"
+    );
+    let kept = saved(&dir, "sprite/strip").map(|item| item.parts.len());
+    assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
+}
+
+#[test]
+fn a_json_part_that_breaks_its_contract_is_never_kept() {
+    let (unit, dir) = rig();
+    let text = "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+                accepts = [\"application/json\"]\ncontract = \"data@1\"\n\
+                spec = { schema = { type = \"object\", required = [\"beats\"] } }\n";
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(text).unwrap())
+        .unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(b"{}".to_vec()));
+    let mut wrote = plan(&[("sprite", None)], None);
+    wrote.makes = vec!["application/json".to_owned()];
+    let notes = keep(
+        &unit,
+        &record(wrote),
+        vec![output("beats", "b.json", "application/json")],
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("breaks its contract data@1")),
+        "{notes:?}"
+    );
+    let kept = saved(&dir, "sprite/beats").map(|item| item.parts.len());
+    assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
 }

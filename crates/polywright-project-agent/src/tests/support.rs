@@ -1051,6 +1051,10 @@ pub(crate) fn catalog() -> AgentCatalog {
             graph: Value::Null,
             ..specialist("job-deriver", true)
         },
+        model_designer: SpecialistDefinition {
+            graph: Value::Null,
+            ..specialist("model-designer", true)
+        },
     }
 }
 

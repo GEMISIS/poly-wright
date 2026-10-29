@@ -4,6 +4,7 @@ use panel_spec::slice::{ModelSlice, SlicePart};
 use serde_json::json;
 
 use super::*;
+use crate::tests::contracts::{SET, SHEET, spec, tile_set};
 use crate::tests::{FakeHost, ViewBench, item, view_harness};
 
 const KEY: &str = "art/hero";
@@ -355,6 +356,14 @@ fn frog() -> ViewBench {
     for file in ["art/frog-key.png", "art/frog.png"] {
         one.parts.push(SlicePart::made("sprite", file, "image/png"));
     }
+    let states = json!([{"name": "idle", "frames": 4}, {"name": "hop", "frames": 2}]);
+    one.specs.insert(
+        "sprite".into(),
+        spec(
+            panel_spec::contract::Contract::SpriteAnimation,
+            json!({"frame_size": "32x32", "fps": 8, "states": states}),
+        ),
+    );
     let mut bench = ViewBench::new(ModelSlice::Asset {
         item: one,
         slot: "sprite".into(),
@@ -463,16 +472,18 @@ fn the_state_picked_of_the_part_is_ringed_on_its_sheet() {
     let ModelSlice::Asset { item, .. } = frog().slice else {
         unreachable!()
     };
-    assert!(sheet_cells(&item, &item.parts[1]).is_none());
-    let (key, states) = sheet_cells(&item, &item.parts[2]).unwrap();
+    assert!(sheet_cells(&item, &item.parts[1], None).is_none());
+    let (key, states) = sheet_cells(&item, &item.parts[2], Some([128, 64]))
+        .unwrap()
+        .unwrap();
     assert_eq!((key.as_str(), states.len()), (FROG_PART, 2));
-    // A sheet whose index cuts nothing has none either.
+    // An index that doesn't hold to its spec is its problems.
     let mut empty = item.clone();
     empty.parts[0].value = Some(json!({"sheet": "frog.png", "states": []}));
-    assert!(sheet_cells(&empty, &empty.parts[2]).is_none());
-    // Nor does an index that names no sheet.
+    assert!(sheet_cells(&empty, &empty.parts[2], None).unwrap().is_err());
+    // An index that names no sheet has none.
     empty.parts[0].value = Some(json!({"states": [{"name": "idle", "frames": 1}]}));
-    assert!(sheet_cells(&empty, &empty.parts[2]).is_none());
+    assert!(sheet_cells(&empty, &empty.parts[2], None).is_none());
     assert_eq!(cell_at(&states, [200, 0]), None);
 }
 
@@ -538,4 +549,115 @@ fn the_picked_frame_is_outlined_stronger_than_its_state_with_its_art_left_readab
     // At most a very light tint over the art.
     assert!(tint(picked) <= 20, "tint alpha {}", tint(picked));
     assert_eq!(tint(ringed), 0);
+}
+
+#[test]
+fn an_index_that_does_not_hold_to_its_spec_is_shown_invalid_over_its_sheet() {
+    let mut bench = frog();
+    let ModelSlice::Asset { item, .. } = &mut bench.slice else {
+        unreachable!()
+    };
+    // Live run 7's index, its frames counted: not its contract's shape.
+    item.parts[0].value = Some(json!({"frame_size": "32x32", "fps": 8, "sheet": "frog.png",
+        "states": [{"name": "idle", "frames": 4}, {"name": "hop", "frames": 2}]}));
+    let mut harness = harness(bench);
+    assert!(
+        harness
+            .query_by_label(crate::media::frames::INVALID_SPRITE)
+            .is_some()
+    );
+    // The sheet is still shown, its cells unmarked: a click picks none.
+    let at = on_sheet(&harness, [48.0, 48.0]);
+    click_on(&mut harness, at);
+    assert_eq!(
+        crate::view::frame_picked(&harness.state().state, FROG_PART),
+        None
+    );
+}
+
+/// The set's sheet on a canvas, `size` big.
+fn sheet_bench(size: [u32; 2]) -> ViewBench {
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: tile_set(),
+        slot: SHEET.into(),
+    });
+    let mut host = FakeHost::default();
+    host.images
+        .insert(format!("{SET}@{SHEET}"), egui::TextureId::Managed(0));
+    host.sizes.insert(format!("{SET}@{SHEET}"), size);
+    bench.host = host;
+    bench
+}
+
+#[test]
+fn a_tile_sheet_is_cut_by_its_spec_only_when_it_is_its_grid() {
+    let harness = harness(sheet_bench([128, 16]));
+    assert!(
+        harness
+            .query_by_label_contains("128 x 16 px, 8 tiles of 16 x 16")
+            .is_some()
+    );
+    // Live run 14's 4646 x 468 strip for a 128 x 16 spec: never cut by
+    // whatever fits.
+    let harness = self::harness(sheet_bench([4646, 468]));
+    assert!(
+        harness
+            .query_by_label_contains("4646 x 468 px, not its spec's 128 x 16 grid")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("tiles of").is_none());
+    // A sheet of two rows is cut in both.
+    let mut tall = sheet_bench([64, 32]);
+    let ModelSlice::Asset { item, .. } = &mut tall.slice else {
+        unreachable!()
+    };
+    let mut two_rows = crate::tests::contracts::sheet_spec();
+    two_rows["columns"] = json!(4);
+    item.specs.insert(
+        SHEET.into(),
+        spec(panel_spec::contract::Contract::TileSheet, two_rows),
+    );
+    let harness = self::harness(tall);
+    assert!(
+        harness
+            .query_by_label_contains("64 x 32 px, 8 tiles of 16 x 16")
+            .is_some()
+    );
+    // A picture with no tile sheet spec is a picture.
+    let mut plain = sheet_bench([128, 16]);
+    let ModelSlice::Asset { item, .. } = &mut plain.slice else {
+        unreachable!()
+    };
+    item.specs.clear();
+    let harness = self::harness(plain);
+    assert!(harness.query_by_label("128 x 16 px").is_some());
+}
+
+#[test]
+fn a_slot_of_several_pictures_picks_which_one_it_shows() {
+    let mut one = item("art", "tiles", json!({"title": "Tiles"}));
+    for name in ["a", "b", "c"] {
+        let path = format!("art/{name}.png");
+        one.parts.push(SlicePart::made("tiles", &path, "image/png"));
+    }
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: one,
+        slot: "tiles".into(),
+    });
+    let mut host = FakeHost::default();
+    // The third has no picture yet: its thumb is a well.
+    for address in ["tiles", "tiles#2"] {
+        host.images
+            .insert(format!("art/tiles@{address}"), egui::TextureId::Managed(1));
+    }
+    bench.host = host;
+    let mut harness = harness(bench);
+    harness.get_by_label("b.png").click();
+    harness.run_ok();
+    assert_eq!(crate::view::picked(&harness.state().state, "art/tiles"), 1);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Tiles (b.png)")
+            .is_some()
+    );
 }

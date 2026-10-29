@@ -264,7 +264,7 @@ pub fn packs() -> Vec<PackSpec> {
             &[SetField, SetPartValue, StartPart],
             Some(one_of(vec![Shape::Grid, record()])),
             object(
-                json!({"field": {"type": "string"}, "link": {"type": "string"}, "asset": {"type": "string"}}),
+                json!({"field": {"type": "string"}, "link": {"type": "string"}}),
                 &[],
             ),
         ),

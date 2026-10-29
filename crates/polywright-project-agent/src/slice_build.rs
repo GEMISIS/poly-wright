@@ -43,6 +43,7 @@ use polywright_backend::tools::{SliceMedia, SlicePlanned};
 use polywright_core::capability::{ModelInfo, ModelRoute};
 use polywright_core::creation::{CreationRecord, SLICE_PART};
 use polywright_core::item::ItemKey;
+use polywright_core::kind::PartSlot;
 use polywright_core::kind::animation::job::{AnimationAsk, Budget};
 use polywright_core::kind::{DEFAULT_LAYOUT_FILE, Layout};
 use polywright_core::task::{TaskRecord, TaskStatus};
@@ -341,14 +342,14 @@ pub(crate) const LAID_OUT: &str = "These parts of the slice's items are made by 
     agent. When the code makes or needs one, write it exactly at its path, so it lands on \
     its item, and load it from there:";
 
-/// What a line of [`LAID_OUT`] says of a layout beyond its path, when it
-/// says something ([`crate::layouts`]): its tile set or its planned size.
-pub(crate) const LAYOUT_SAID: &str = " It is ";
+/// What a line of [`LAID_OUT`] says of a part beyond its path, when its
+/// kind names its contract ([`Service::layout_words`]).
+pub(crate) const LAYOUT_SAID: &str = " It holds to its contract, exactly: ";
 
-/// What the slice's code task is held to when a layout it writes is drawn
-/// from a tile set or planned at a size.
-pub(crate) const LAYOUT_HELD: &str = "Each layout listed names only the tiles its tile set \
-    has, exactly as listed (or by their places from 0), and is the size listed";
+/// What the slice's code task (or an agent's) is held to when a data part
+/// it writes names its contract.
+pub(crate) const LAYOUT_HELD: &str = "Each part listed holds to its contract exactly, as \
+    its contract context says: its size, and each cell a tile its tile set names or null";
 
 /// The slice's one code task for `plan`: its task, with each piece of code
 /// a goal (and the files it makes), the wiring, what its media agents
@@ -395,8 +396,7 @@ pub(crate) fn code_brief(
         task.push_str(&format!("\n\n{LAID_OUT}\n{}", laid_out.join("\n")));
         acceptance.push(
             "Each item's part listed that the code makes or needs is written whole at its \
-             listed path: a grid such as a tile map with every cell written (an empty one as \
-             `null`), never only its size"
+             listed path, as its contract says, never only its size"
                 .to_string(),
         );
         if laid_out.iter().any(|line| line.contains(LAYOUT_SAID)) {
@@ -639,7 +639,7 @@ impl Service {
                 let filled = held
                     .as_ref()
                     .is_some_and(|item| item.parts.iter().any(|part| part.slot == slot.name));
-                if made || filled || slot.animation.is_some() || slot.accepts.iter().any(media) {
+                if made || filled || slot.animation().is_some() || slot.accepts.iter().any(media) {
                     continue;
                 }
                 let ext = slot
@@ -650,12 +650,9 @@ impl Service {
                     .find_map(|mime| registry.info(&mime).extensions.first().cloned());
                 let path =
                     ext.and_then(|ext| layout.path_for(&planned.item, &slot.name, 1, &ext).ok());
-                let grid =
-                    crate::data_parts::is_json(&slot.accepts) && crate::data_parts::is_grid(slot);
                 let words = held
                     .as_ref()
-                    .filter(|_| grid)
-                    .map(|item| self.layout_words(item))
+                    .map(|item| self.layout_words(item, &slot.name))
                     .unwrap_or_default();
                 if let Some(path) = path {
                     lines.push(format!("- {key}'s {}: {path}{words}", slot.name));
@@ -926,23 +923,16 @@ impl Service {
         }
         let media = &plan.media[at];
         let slot = media.slot.trim();
-        let grid = self.kinds().ok().is_some_and(|(catalog, _)| {
-            let (kind, _) = media.item.split_once('/').unwrap_or_default();
-            catalog.slot(kind, slot).is_some_and(|part| {
-                crate::data_parts::is_json(&part.accepts) && crate::data_parts::is_grid(part)
-            })
-        });
         let item = ItemKey::parse(&media.item)
             .ok()
             .and_then(|key| self.store.load_item(&key).ok().flatten());
         let words = item
-            .filter(|_| grid)
-            .map(|item| self.layout_words(&item))
+            .map(|item| self.layout_words(&item, slot))
             .unwrap_or_default();
         if !words.is_empty() {
             args.task
                 .push_str(&format!("\n\nThe item's {slot} part:{words}"));
-            args.acceptance.push(LAYOUT_HELD.to_string());
+            // A data part is held to it already ([`crate::data_parts::EVERY_CELL`]).
         }
     }
 
@@ -955,7 +945,7 @@ impl Service {
         let (kind, _) = media.item.split_once('/')?;
         let part = catalog.slot(kind, slot)?;
         let pictures = part.accepts.iter().any(|mime| mime.starts_with("image/"));
-        let pieces = part.many && pictures && part.animation.is_none();
+        let pieces = part.many && pictures && part.animation().is_none();
         (pieces && media.units > 1).then_some(media.units)
     }
 
@@ -980,7 +970,7 @@ impl Service {
         let Some(spec) = parts
             .iter()
             .filter(|part| slot.is_empty() || part.name == slot)
-            .find_map(|part| part.animation.as_ref())
+            .find_map(PartSlot::animation)
         else {
             return Vec::new();
         };

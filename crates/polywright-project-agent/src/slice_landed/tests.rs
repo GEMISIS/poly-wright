@@ -60,14 +60,6 @@ fn a_value_that_describes_a_file_is_never_made_to_control_it() {
 }
 
 #[test]
-fn a_tile_set_s_picture_is_told_by_its_name_and_place() {
-    let names = ["grass-top".to_string(), String::new()];
-    assert_eq!(tile_named(&names, 0), ", tile 0: grass-top");
-    assert_eq!(tile_named(&names, 1), "");
-    assert_eq!(tile_named(&names, 2), "");
-}
-
-#[test]
 fn an_items_values_file_is_its_values_part_or_goes_under_data() {
     // Live run 7's coder was pointed at the item's record and read
     // `.polywright/items/character/frog-hero.yaml` at run time.

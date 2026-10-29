@@ -61,22 +61,22 @@ fn story() -> Value {
         "starting_setup": "",
         "kinds": [
             {"id": "character", "name": "Character",
-             "parts": [{"name": "sheet", "accepts": "image/*"}], "folder": "art/characters"},
+             "parts": [{"name": "sheet", "accepts": "image/*", "contract": "image@1", "spec": {"width": 64, "height": 64}}], "folder": "art/characters"},
             {"id": "shot", "name": "Shot", "description": "One framed moment.",
              "fields": [{"name": "title", "type": "string", "description": "Its title."},
                         {"name": "seconds", "type": "number", "default": "4", "minimum": 0.0, "unit": "seconds"}],
-             "parts": [{"name": "frame", "accepts": "image/*"}],
+             "parts": [{"name": "frame", "accepts": "image/*", "contract": "image@1", "spec": {"width": 64, "height": 64}}],
              "refs": [{"name": "characters", "kind": "character", "many": true}],
              "folder": "/art/shots/"},
             {"id": "clip", "name": "Clip",
-             "parts": [{"name": "video", "accepts": "video/*", "description": "The clip."}],
+             "parts": [{"name": "video", "accepts": "video/*", "description": "The clip.", "contract": "video@1", "spec": {"width": 1920, "height": 1080}}],
              "refs": [{"name": "shot", "kind": "shot"}], "folder": "clips"},
-            {"id": "line", "name": "Line", "parts": [{"name": "audio", "accepts": "audio/wav"}]},
+            {"id": "line", "name": "Line", "parts": [{"name": "audio", "accepts": "audio/wav", "contract": "audio@1", "spec": {}}]},
             {"id": "timeline", "name": "Timeline",
              "fields": [{"name": "order", "type": "list"},
                         {"name": "notes", "type": "string", "multiline": true},
                         {"name": "beats", "type": "list", "multiline": true}],
-             "parts": [{"name": "cut", "accepts": "video/mp4, video/quicktime"}],
+             "parts": [{"name": "cut", "accepts": "video/mp4, video/quicktime", "contract": "video@1", "spec": {"width": 1920, "height": 1080}}],
              "refs": [{"name": "clips", "kind": "clip", "many": true}], "folder": "cuts"}
         ],
         "workflow": [
@@ -430,8 +430,8 @@ fn game() -> Value {
         "starting_setup": "",
         "kinds": [
             {"id": "sprite", "name": "Sprite", "extends": "file",
-             "parts": [{"name": "content", "accepts": "image/png"}], "folder": "art/sprites"},
-            {"id": "level", "name": "Level", "parts": [{"name": "map", "accepts": "application/json"}],
+             "parts": [{"name": "content", "accepts": "image/png", "contract": "image@1", "spec": {"width": 64, "height": 64}}], "folder": "art/sprites"},
+            {"id": "level", "name": "Level", "parts": [{"name": "map", "accepts": "application/json", "contract": "data@1", "spec": {"schema": {"type": "object"}}}],
              "refs": [{"name": "sprites", "kind": "sprite", "many": true}], "folder": "levels"},
             {"id": "room", "name": "Room", "fields": [{"name": "name", "type": "string"}]}
         ],
@@ -513,7 +513,7 @@ fn a_proposal_whose_kinds_agents_or_workflow_don_t_fit_is_sent_back() {
             {"id": "level", "name": "Level", "extends": "Not One"},
             {"id": "clip", "name": "Clip", "parts": [{"name": "video", "accepts": "nonsense"}]},
             {"id": "page", "name": "Page", "extends": " ", "folder": " / ",
-             "parts": [{"name": "text", "accepts": "text/markdown"}]}
+             "parts": [{"name": "text", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}
         ],
         "workflow": [
             {"step": "haunt", "from": ["ghost"], "to": ["page"], "by": "agent", "who": "nobody"},

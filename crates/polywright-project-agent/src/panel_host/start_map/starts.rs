@@ -1,191 +1,79 @@
-//! Live run 13's Level Editor: the level's map wasn't made, the view
-//! showed "Not made yet" and a palette, and the only way to a map was the
-//! paid "Lay out tile map". Each grid part not made yet now says what it
-//! starts from, for the user to start it by hand.
+//! A map not made yet starts from its spec, on the user's press.
 
 use std::sync::Arc;
 
-use panel_spec::slice::{SliceItem, SlicePart};
-use polywright_backend::tools::SliceMedia;
-use polywright_core::creation::CreationRecord;
+use panel_spec::slice::{Actor, ModelSlice, Mutation};
+use polywright_core::item::ItemRecord;
+use serde_json::{Value, json};
 
-use super::tests::{apply, ponds_edge};
-use super::*;
+use super::tests::{apply, fields, ponds_edge};
 use crate::tests::support::Unit;
 
-/// A level `level/<id>` with `fields`, no map.
-fn bare_level(unit: &Unit, id: &str, fields: Value) {
+/// A level `id` with `fields` and no map, linked to the pond's tile set
+/// when `linked`.
+fn bare_level(unit: &Unit, id: &str, fields_of: Value, linked: bool) {
     apply(
         unit,
         Mutation::CreateItem {
             kind: "level".to_owned(),
             id: Some(id.to_owned()),
-            fields: fields.as_object().cloned().unwrap_or_default(),
+            fields: fields(fields_of),
         },
     );
+    if linked {
+        apply(
+            unit,
+            Mutation::AddLink {
+                from: format!("level/{id}"),
+                link: "tileset".to_owned(),
+                to: "tileset/pondside".to_owned(),
+            },
+        );
+    }
 }
 
-/// What the level `level/<id>`'s slice starts its map from.
+/// What the level `id`'s slice says its map starts from.
 fn start_of(unit: &Unit, id: &str) -> Option<Value> {
-    let item = SliceItem::new("level", id);
+    let mut item = panel_spec::slice::SliceItem::new("level", id);
+    item.key = format!("level/{id}");
     let slice = unit.service.with_starts(ModelSlice::Item { item });
-    let slice = serde_json::to_value(slice).unwrap();
-    slice.pointer("/item/starts/layout").cloned()
-}
-
-/// `start`'s size, `[width, height]`, from its rows.
-fn size_of(start: &Value) -> [usize; 2] {
-    let rows = start["cells"].as_array().unwrap();
-    [rows[0].as_array().unwrap().len(), rows.len()]
+    serde_json::to_value(slice).unwrap()["item"]["starts"]
+        .get("layout")
+        .cloned()
 }
 
 #[test]
-fn a_level_with_no_map_starts_from_its_siblings_emptied() {
+fn a_level_with_no_map_starts_empty_at_its_spec_size_on_its_tile_set() {
     let unit = ponds_edge();
-    bare_level(&unit, "two", json!({"title": "Two"}));
-    let start = start_of(&unit, "two").expect("a start");
-    assert_eq!(start["tiles"], json!([[-1, -1, -1], [-1, -1, -1]]));
-    assert_eq!(start["meta"]["level"], "level/two");
-    // Pond's Edge's map is made: nothing to start.
-    assert_eq!(start_of(&unit, "ponds-edge"), None);
-}
-
-#[test]
-fn with_no_sibling_a_map_starts_empty_at_its_planned_size() {
-    let unit = ponds_edge();
-    // Pond's Edge is gone: no sibling's form to follow.
-    apply(
-        &unit,
-        Mutation::DeleteItem {
-            item: "level/ponds-edge".to_owned(),
-        },
-    );
-    bare_level(&unit, "sized", json!({"width": 5, "height": 2}));
-    let start = start_of(&unit, "sized").unwrap();
-    assert_eq!(start["width"], 5);
+    bare_level(&unit, "two", json!({"title": "Two"}), true);
     assert_eq!(
-        start["cells"],
-        json!([
-            [null, null, null, null, null],
-            [null, null, null, null, null]
-        ])
+        start_of(&unit, "two"),
+        Some(json!({"width": 3, "height": 2, "tileset": "pondside",
+                    "grid": [[null, null, null], [null, null, null]], "entities": []}))
     );
-    // The slice plan's piece says its size ("60 by 22").
-    unit.service.begin_record(CreationRecord {
-        slice: Some(json!({"summary": "s", "media": [SliceMedia {
-            item: "level/planned".to_owned(),
-            slot: "layout".to_owned(),
-            agent: "level-designer".to_owned(),
-            what: "Level1 tile map 6 by 3 grid with every cell as tile name or empty".to_owned(),
-            ..SliceMedia::default()
-        }]})),
-        ..CreationRecord::default()
-    });
-    bare_level(&unit, "planned", json!({}));
-    assert_eq!(size_of(&start_of(&unit, "planned").unwrap()), [6, 3]);
-    // Its own field wins over the plan for its side.
-    bare_level(&unit, "wide", json!({"width": 9}));
+    // Its own size is its spec's.
+    bare_level(&unit, "wide", json!({"title": "Wide", "width": 5}), false);
     let wide = start_of(&unit, "wide").unwrap();
-    assert_eq!(size_of(&wide), [9, UNPLANNED_SIZE[1] as usize]);
-    // Nothing says: the unplanned size.
-    bare_level(&unit, "unsaid", json!({}));
-    let unsaid = start_of(&unit, "unsaid").unwrap();
-    assert_eq!(size_of(&unsaid), UNPLANNED_SIZE.map(|side| side as usize));
-}
-
-#[test]
-fn a_planned_level_takes_the_plans_size_for_a_side_its_fields_leave() {
-    let unit = ponds_edge();
-    apply(
-        &unit,
-        Mutation::DeleteItem {
-            item: "level/ponds-edge".to_owned(),
-        },
+    assert_eq!(
+        (wide["width"].clone(), wide["tileset"].clone()),
+        (json!(5), json!(""))
     );
-    unit.service.begin_record(CreationRecord {
-        slice: Some(
-            json!({"summary": "s", "media": [{"item": "level/tall", "slot": "layout",
-            "agent": "level-designer", "what": "a 7x4 map"}]}),
-        ),
-        ..CreationRecord::default()
-    });
-    bare_level(&unit, "tall", json!({"height": 5}));
-    assert_eq!(size_of(&start_of(&unit, "tall").unwrap()), [7, 5]);
+    // A level with its map has nothing to start.
+    assert_eq!(start_of(&unit, "ponds-edge"), None);
 }
 
 #[test]
 fn only_an_items_slice_of_a_known_kind_says_what_it_starts_from() {
     let unit = ponds_edge();
-    let slice = ModelSlice::Empty {
-        hint: String::new(),
-    };
+    let other = ModelSlice::Value { value: json!(1) };
+    assert_eq!(unit.service.with_starts(other.clone()), other);
+    let mut ghost = panel_spec::slice::SliceItem::new("ghost", "x");
+    ghost.key = "ghost/x".to_owned();
+    let slice = ModelSlice::Item { item: ghost };
     assert_eq!(unit.service.with_starts(slice.clone()), slice);
-    for key in [("level", "missing"), ("ghost", "x")] {
-        let item = SliceItem::new(key.0, key.1);
-        let slice = ModelSlice::Item { item };
-        assert_eq!(unit.service.with_starts(slice.clone()), slice);
-    }
-    // A part the slice shows made is not started again.
-    bare_level(&unit, "shown", json!({}));
-    let mut item = SliceItem::new("level", "shown");
-    item.parts
-        .push(SlicePart::made("layout", "x.json", "application/json"));
-    let slice = ModelSlice::Item { item };
+    let unsaved = panel_spec::slice::SliceItem::new("level", "unsaved");
+    let slice = ModelSlice::Item { item: unsaved };
     assert_eq!(unit.service.with_starts(slice.clone()), slice);
-}
-
-#[test]
-fn a_finished_setups_kept_plan_still_says_the_size() {
-    // Live run 13: setup had ended, its record kept only on disk, and the
-    // level's map started 32 x 18, not the plan's 60 by 22.
-    let unit = ponds_edge();
-    apply(
-        &unit,
-        Mutation::DeleteItem {
-            item: "level/ponds-edge".to_owned(),
-        },
-    );
-    let record = CreationRecord {
-        slice: Some(
-            json!({"summary": "s", "media": [{"item": "level/kept", "slot": "layout",
-            "agent": "level-designer", "what": "Level1 tile map 60 by 22 grid"}]}),
-        ),
-        ..CreationRecord::default()
-    };
-    unit.service.store.save_creation(&record).unwrap();
-    assert!(unit.service.creation_record().is_none());
-    bare_level(&unit, "kept", json!({}));
-    assert_eq!(size_of(&start_of(&unit, "kept").unwrap()), [60, 22]);
-}
-
-#[test]
-fn a_size_is_said_as_wide_by_high() {
-    assert_eq!(said_size("Level1 tile map 60 by 22 grid"), Some([60, 22]));
-    assert_eq!(said_size("a 40x20 map"), Some([40, 20]));
-    assert_eq!(said_size("40 × 20"), Some([40, 20]));
-    assert_eq!(said_size("two mossy platforms, 8 flies"), None);
-    assert_eq!(said_size("0 by 3"), None);
-    assert_eq!(said_size("60 by many"), None);
-}
-
-#[test]
-fn a_setup_with_no_plan_or_one_that_does_not_read_says_no_size() {
-    let unit = ponds_edge();
-    apply(
-        &unit,
-        Mutation::DeleteItem {
-            item: "level/ponds-edge".to_owned(),
-        },
-    );
-    bare_level(&unit, "plain", json!({}));
-    for slice in [None, Some(json!({"not": "a plan"}))] {
-        unit.service.begin_record(CreationRecord {
-            slice,
-            ..CreationRecord::default()
-        });
-        let start = start_of(&unit, "plain").unwrap();
-        assert_eq!(size_of(&start), UNPLANNED_SIZE.map(|side| side as usize));
-    }
 }
 
 #[test]
@@ -203,7 +91,7 @@ fn a_map_started_from_the_panel_is_the_users_logged_and_undone() {
     let store = polywright_context::Store::new(Arc::new(backend));
     assert!(unit.service.panels.store.set(store).is_ok());
     let unit = super::tests::ponds_edge_in(unit);
-    bare_level(&unit, "two", json!({"title": "Two"}));
+    bare_level(&unit, "two", json!({"title": "Two"}), true);
     let start = start_of(&unit, "two").unwrap();
     let service = Arc::clone(&unit.service);
     let press = Mutation::StartPart {

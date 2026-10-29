@@ -178,7 +178,7 @@ impl Service {
         let slot = slot(&catalog, &key.kind, args.slot.as_deref(), &part)?;
         // An animated part is its index, frames and key pose together: one
         // file kept as it would replace them all.
-        if slot.animation.is_some() {
+        if slot.animation().is_some() {
             return Err(format!(
                 "{key}'s {} is an animation: its frames are drawn by the agent that makes {} \
                  items, or edited in an animation editor, never kept from one file. Dispatch \

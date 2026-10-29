@@ -1,15 +1,8 @@
-//! What stands on a tile map besides its tiles, read from the same JSON
-//! part: a level's flies, beetles, spawn and goal, drawn as markers over
-//! their cells (live run 10's map showed tiles only, so its flies and
-//! beetle patrol could not be seen; live run 11's, placed as bare
-//! `[x, y]` cells, showed none either).
-//!
-//! The part is the one contract, read by [`panel_spec::placed`]'s rule:
-//! a member that is a pair of numbers, or an object with its cell or
-//! position, or a list of them, on the map; its rows and what describes
-//! it left out.
+//! What stands on a tile map besides its tiles: its file's `entities`
+//! ([`tile_map::Entity`]), each a kind of the map's spec at a cell, drawn
+//! as a marker over it and moved by dragging it ([`super::drag`]).
 
-use panel_spec::placed::{self, Placed};
+use panel_spec::contract::tile_map::{self, TileMap};
 use serde_json::Value;
 
 use crate::fields::humanize;
@@ -17,46 +10,64 @@ use crate::fields::humanize;
 /// One thing placed on the map.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entity {
-    /// The member it is in (`flies`): things in one member look alike.
-    pub group: String,
-    /// What it is called: `Flies 2`, `Goal`.
+    /// Its place in the map's `entities`.
+    pub index: usize,
+    /// What it is called: its kind.
     pub label: String,
-    /// Its cell, `[row, col]`.
+    /// Its cell, `[row, col]`: its `y` and `x`.
     pub cell: [usize; 2],
-    /// How it is placed, as the part holds it: where (`/flies/1`), to
-    /// move it.
-    pub placed: Placed,
+    /// It, as the map holds it.
+    pub value: tile_map::Entity,
 }
 
-/// The things placed in `doc`, a tile map's part whose rows are its
-/// member `rows` (`/tiles`), on a map `size` (`[rows, cols]`) big; those
-/// off the map are left out.
-pub fn entities_of(doc: &Value, rows: &str, size: [usize; 2]) -> Vec<Entity> {
-    placed::placed_in(doc, rows, size)
-        .into_iter()
-        .map(|placed| {
-            let group = humanize(&placed.member);
-            let label = match placed.index {
-                Some(at) => format!("{group} {}", at + 1),
-                None => group,
-            };
-            Entity {
-                group: placed.member.clone(),
-                label,
-                cell: placed.cell,
-                placed,
-            }
+impl Entity {
+    /// Where the map holds it: `/entities/<index>`.
+    pub fn pointer(&self) -> String {
+        format!("/entities/{}", self.index)
+    }
+
+    /// Its kind: things of one kind look alike.
+    pub fn group(&self) -> &str {
+        &self.value.kind
+    }
+
+    /// It moved to the cell `to` (`[row, col]`), as the map holds it;
+    /// `None` when that is where it is.
+    pub fn moved(&self, [row, col]: [u32; 2]) -> Option<Value> {
+        if [row as usize, col as usize] == self.cell {
+            return None;
+        }
+        let mut moved = self.value.clone();
+        moved.x = col;
+        moved.y = row;
+        serde_json::to_value(moved).ok()
+    }
+}
+
+/// The things placed on `map`, in its order.
+pub fn entities_of(map: &TileMap) -> Vec<Entity> {
+    map.entities
+        .iter()
+        .enumerate()
+        .map(|(index, entity)| Entity {
+            index,
+            label: entity.kind.clone(),
+            cell: [entity.y as usize, entity.x as usize],
+            value: entity.clone(),
         })
         .collect()
 }
 
-/// What the map says it holds besides tiles: each group and how many.
+/// What the map says it holds besides tiles: each kind and how many.
 pub fn summary(entities: &[Entity]) -> String {
     let mut groups: Vec<(&str, usize)> = Vec::new();
     for entity in entities {
-        match groups.iter_mut().find(|(group, _)| *group == entity.group) {
+        match groups
+            .iter_mut()
+            .find(|(group, _)| *group == entity.group())
+        {
             Some((_, count)) => *count += 1,
-            None => groups.push((&entity.group, 1)),
+            None => groups.push((entity.group(), 1)),
         }
     }
     groups

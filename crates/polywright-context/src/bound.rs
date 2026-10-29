@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::item::ItemRecord;
-use crate::kind::{KindCatalog, PartSlot};
+use crate::kind::{Contract, ContractRef, KindCatalog, PartSlot};
 
 /// The part slot every kind takes for an item's values file.
 pub const VALUES_SLOT: &str = "values";
@@ -59,8 +59,8 @@ static VALUES_PART: LazyLock<PartSlot> = LazyLock::new(|| PartSlot {
                   fields."
         .to_owned(),
     purpose: None,
-    image: None,
-    animation: None,
+    contract: Some(ContractRef::current(Contract::Values)),
+    spec: serde_json::Map::new(),
 });
 
 /// The slot every kind takes for its items' values files.

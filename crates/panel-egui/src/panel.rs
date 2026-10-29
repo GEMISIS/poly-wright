@@ -370,7 +370,8 @@ impl PanelView {
                 .filter(|_| instance.fatal.is_none())
             {
                 Some(linked) => {
-                    let items = self.resolve_binding(host, linked);
+                    let linked = relinked(linked, &slice, &instance.props);
+                    let items = self.resolve_binding(host, &linked);
                     self.linked.insert(id.clone(), Arc::new(items));
                 }
                 None => {
@@ -707,8 +708,9 @@ const PLAYED: &str = "view.audio";
 const TRANSPORT: &str = "ctl.transport";
 
 /// The binding of the items a tile map's item links to through its tile
-/// link (`tiles_via_link`, else `tiles`): its tile set, which its cells
-/// and palette are drawn from. `None` for any other component, or one not
+/// link (`tiles_via_link`, else `tiles` until its item's map names its
+/// own: [`relinked`]): its tile set, which its cells and palette are
+/// drawn from. `None` for any other component, or one not
 /// bound to one item.
 pub(crate) fn linked_binding(
     component: Option<&str>,
@@ -729,6 +731,20 @@ pub(crate) fn linked_binding(
         from: from.clone(),
         link: link.to_owned(),
     }))
+}
+
+/// `linked`, a tile map's tile link, through the link its item's map
+/// names ([`crate::media::link_of`]: the `tiles_via_link` prop, else its
+/// spec's `tileset` ref); as it is for any other slice.
+fn relinked(linked: &Binding, slice: &ModelSlice, props: &Map<String, Value>) -> Binding {
+    let (ModelSlice::Item { item }, Source::Linked { from, .. }) = (slice, &linked.source) else {
+        return linked.clone();
+    };
+    let link = crate::media::link_of(item, &crate::view::Props::new(props));
+    Binding::new(Source::Linked {
+        from: from.clone(),
+        link,
+    })
 }
 
 #[cfg(test)]

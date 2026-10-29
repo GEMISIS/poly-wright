@@ -247,7 +247,8 @@ fn sync_drafts(state: &mut ComponentState, item: &SliceItem) {
 
 /// What `item` holds for `field`: its value, or for a link (see
 /// [`FieldKind::Item`]) the key it points at (the keys, for a link to
-/// many); null when there is none.
+/// many); else its default (a spec value its kind gives every item), else
+/// null.
 fn stored(item: &SliceItem, field: &Field) -> Value {
     match &field.kind {
         FieldKind::Item {
@@ -260,6 +261,7 @@ fn stored(item: &SliceItem, field: &Field) -> Value {
             }
         }
         _ => lookup(&item.fields, &field.pointer)
+            .or(field.default.as_ref())
             .cloned()
             .unwrap_or(Value::Null),
     }

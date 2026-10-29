@@ -1,8 +1,9 @@
-//! A part of several still pictures end to end, on live run 6's Sprite
-//! Artist: its tile set's task ran the design's character sheet stage,
-//! then its tile stage once, which drew one picture of all six tiles, and
-//! failed. A dispatch for the tiles now runs the pieces' graph, a tile a
-//! piece, and what it hands back lands as the set's tiles, in order.
+//! A tile sheet end to end, on live run 6's Sprite Artist: its tile set's
+//! task ran the design's character sheet stage, then its tile stage once,
+//! which drew one picture of all six tiles, and failed; live run 14's drew
+//! a 4646x468 strip. A dispatch for the tiles now runs the pieces' graph,
+//! a tile a piece, and what it hands back is packed into the sheet's grid,
+//! its spec's tiles in order.
 
 use polywright_backend::TaskEvent;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
@@ -11,7 +12,6 @@ use polywright_core::Event;
 use polywright_core::capability::ModelInfo;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::item::ItemKey;
-use polywright_core::kind::pieces::TILE_NAMES;
 use polywright_core::settings::UserSettings;
 use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
@@ -21,7 +21,7 @@ use super::animation::drawn;
 use super::designer::running_in;
 use super::kinds::*;
 use super::support::*;
-use crate::pieces::tests::{hop_kinds, sprite_artist};
+use crate::pieces::tests::{SHEET, hop_kinds, named_set, sheet_kind, sprite_artist};
 
 /// Meta's image model, as Leviath's catalog lists it.
 fn muse_image() -> ModelInfo {
@@ -33,7 +33,7 @@ fn muse_image() -> ModelInfo {
 }
 
 #[test]
-fn live_run_6_s_tile_set_task_draws_a_tile_a_piece_and_they_land_in_order() {
+fn a_tile_set_task_draws_a_tile_a_piece_and_packs_them_into_the_spec_s_grid() {
     let args = json!({
         "specialist": "sprite-artist",
         "title": "Slice: tileset/pond-tiles",
@@ -51,12 +51,12 @@ fn live_run_6_s_tile_set_task_draws_a_tile_a_piece_and_they_land_in_order() {
         ..UserSettings::default()
     })
     .with_lander();
-    for kind in hop_kinds() {
+    let mut kinds = hop_kinds();
+    kinds[0] = sheet_kind(SHEET);
+    for kind in kinds {
         rig.store.inner.save_kind(&kind).unwrap();
     }
-    let mut set = item("tileset/pond-tiles");
-    set.fields
-        .insert(TILE_NAMES.to_owned(), json!(["grass-top", "dirt", "water"]));
+    let set = named_set(&["grass-top", "dirt", "water"], None);
     rig.store.inner.save_item(&set).unwrap();
     rig.store.inner.save_specialist(&sprite_artist()).unwrap();
     rig.backend.inner.on_models(Ok(vec![muse(), muse_image()]));
@@ -84,7 +84,12 @@ fn live_run_6_s_tile_set_task_draws_a_tile_a_piece_and_they_land_in_order() {
         let found = request.context.iter().find(|(input, _)| input == name);
         found.map(|(_, text)| text.clone()).unwrap()
     };
-    assert!(sent("pieces").contains("- piece 3 (water): save it as .pw-pieces/3.png"));
+    assert!(
+        sent("pieces").contains("- piece 3 (water), a fill: save it as .pw-pieces/3.png"),
+        "{}",
+        sent("pieces")
+    );
+    assert!(sent("pieces").contains("one 48x16 sheet"));
     assert!(sent("piece_2").starts_with("piece 2 (dirt) of the 3"));
     // Leviath is sent no mark of PolyWright's own.
     for stage in request.graph["stages"].as_array().unwrap() {
@@ -122,22 +127,14 @@ fn live_run_6_s_tile_set_task_draws_a_tile_a_piece_and_they_land_in_order() {
     .unwrap()
     .unwrap();
     let paths: Vec<&str> = set.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(paths, ["art/tilesets/pond-tiles-tiles.png"]);
+    let sheet = image::open(root.join(paths[0])).unwrap();
     assert_eq!(
-        paths,
-        [
-            "art/tiles/pond-tiles-tiles-1.png",
-            "art/tiles/pond-tiles-tiles-2.png",
-            "art/tiles/pond-tiles-tiles-3.png"
-        ]
+        (sheet.width(), sheet.height()),
+        (48, 16),
+        "exactly its grid"
     );
-    for path in paths {
-        let tile = image::open(root.join(path)).unwrap();
-        assert_eq!((tile.width(), tile.height()), (16, 16), "{path}");
-    }
-    assert_eq!(
-        set.fields[TILE_NAMES],
-        json!(["grass-top", "dirt", "water"])
-    );
+    assert_eq!(set.fields["tiles"][2]["name"], "water");
     assert!(!root.join(".pw-pieces").exists());
     h.stop();
 }

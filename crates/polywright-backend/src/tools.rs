@@ -442,38 +442,18 @@ pub struct ProposedSlot {
     /// What goes in it.
     #[serde(default)]
     pub description: String,
-    /// For a slot of sprites, icons or tiles: the size its pictures are
-    /// kept at, `<width>x<height>` in pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_size: Option<String>,
-    /// Whether its pictures have a transparent background.
+    /// The contract its file holds to, such as `tile_sheet@1`
+    /// ([`polywright_core::kind::Contract`]).
     #[serde(default)]
-    pub image_alpha: bool,
-    /// Whether its pictures are pixel art.
+    pub contract: String,
+    /// The contract's spec values every item of the kind shares.
     #[serde(default)]
-    pub image_pixel_art: bool,
+    pub spec: serde_json::Map<String, serde_json::Value>,
     /// For a kind adopted where it is (its `discover`), the item's files
     /// this slot takes, as a glob relative to the item's folder, such as
     /// `src/**/*.rs` or `Cargo.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glob: Option<String>,
-    /// For a picture that moves, such as a character's sprite: the size of
-    /// every frame, `<width>x<height>` in pixels. Setting it or the states
-    /// makes the slot animated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_size: Option<String>,
-    /// Its frames per second; 8 when left out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_fps: Option<u32>,
-    /// `sheet` (one picture and a JSON index, the default) or `frames` (a
-    /// folder of one picture per frame).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_storage: Option<String>,
-    /// Its states, comma separated, each as `name:frames` (`idle:4`), with
-    /// `:once` after the count for one that plays once rather than
-    /// repeating (`idle:4, walk:6, attack:3:once`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_states: Option<String>,
 }
 
 /// One link of a [`ProposedKind`] to items of another kind.
@@ -837,6 +817,47 @@ pub struct BugFiled {
     /// The secret gist's address.
     #[serde(default)]
     pub gist_url: Option<String>,
+}
+
+/// The model designer's answer: the project's kinds, designed and
+/// reviewed, and whether the review approved them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelDesigned {
+    /// What the review decided.
+    pub verdict: ModelVerdict,
+    /// The kinds, as a proposal writes them, each part with its contract
+    /// and spec.
+    pub kinds: Vec<ProposedKind>,
+    /// What the review found, when it sent the model back; empty when it
+    /// approved it.
+    #[serde(default)]
+    pub findings: Vec<ModelFinding>,
+}
+
+/// What a model review decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelVerdict {
+    /// The model fits the request and the contracts.
+    Approve,
+    /// The model has findings to fix.
+    Revise,
+}
+
+/// One thing a model review found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelFinding {
+    /// The kind it is about, by id.
+    pub kind: String,
+    /// Its part, when it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// What is wrong.
+    pub problem: String,
+    /// What to change.
+    pub fix: String,
 }
 
 /// What the slice planner hands back: the smallest working version of a

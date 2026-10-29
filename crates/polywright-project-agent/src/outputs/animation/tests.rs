@@ -36,8 +36,8 @@ fn rig() -> (Unit, PathBuf) {
 fn job(kind_id: &str, ask: &AnimationAsk) -> AnimationJob {
     let catalog = KindCatalog::with_project(animated_kinds()).0;
     let slot = catalog.get(kind_id).unwrap().parts[0].clone();
-    let spec = slot.animation.as_ref().unwrap();
-    AnimationJob::plan((&kind(kind_id), &slot.name), spec, ask, None).unwrap()
+    let spec = slot.animation().unwrap();
+    AnimationJob::plan((&kind(kind_id), &slot.name), &spec, ask, None).unwrap()
 }
 
 fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
@@ -112,10 +112,7 @@ fn whole() -> AnimationAsk {
 
 fn spec(kind_id: &str) -> AnimationSpec {
     let catalog = KindCatalog::with_project(animated_kinds()).0;
-    catalog.get(kind_id).unwrap().parts[0]
-        .animation
-        .clone()
-        .unwrap()
+    catalog.get(kind_id).unwrap().parts[0].animation().unwrap()
 }
 
 fn counts(animation: &Animation) -> Vec<(&str, usize)> {
@@ -377,7 +374,7 @@ fn a_redraw_of_the_frames_a_state_lacks_keeps_those_it_has() {
     };
     let redraw = AnimationJob::plan(
         (&kind("hero"), "sprite"),
-        slot.animation.as_ref().unwrap(),
+        &slot.animation().unwrap(),
         &ask,
         index.as_ref(),
     )

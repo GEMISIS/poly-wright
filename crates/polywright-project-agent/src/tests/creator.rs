@@ -1039,7 +1039,7 @@ fn text_levels() -> Value {
     let mut text = proposal();
     text["kinds"] = json!([
         {"id": "level", "name": "Level", "description": "One level's layout.",
-         "parts": [{"name": "layout", "accepts": "text/markdown"}], "folder": "levels"}
+         "parts": [{"name": "layout", "accepts": "text/markdown", "contract": "text@1", "spec": {}}], "folder": "levels"}
     ]);
     text
 }
@@ -1048,6 +1048,8 @@ fn text_levels() -> Value {
 fn a_new_project_s_layout_kept_as_text_is_sent_back_once_then_accepted_as_it_is() {
     let mut structured = text_levels();
     structured["kinds"][0]["parts"][0]["accepts"] = json!("application/json");
+    structured["kinds"][0]["parts"][0]["contract"] = json!("data@1");
+    structured["kinds"][0]["parts"][0]["spec"] = json!({"schema": {"type": "object"}});
     let mut h = creator_rig(vec![
         calls(vec![call("p1", PROPOSE_PROJECT, text_levels())]),
         calls(vec![call("p2", PROPOSE_PROJECT, structured)]),

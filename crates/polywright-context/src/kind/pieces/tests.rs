@@ -1,5 +1,5 @@
 use super::*;
-use crate::kind::KindDef;
+use panel_spec::contract::tile_sheet::TileSpec;
 
 fn tiles() -> KindId {
     KindId::new("tileset").unwrap()
@@ -15,9 +15,38 @@ fn planning<'a>(layout: &'a Layout, kind: &'a KindId) -> Planning<'a> {
         id: "pond",
         layout: (layout, "png"),
         count: None,
-        names: &[],
         held: &[],
         missing: false,
+    }
+}
+
+/// Tiles of a sheet's spec, each a fill but a `leaf`, which looks like
+/// one.
+fn tiles_named(names: &[&str]) -> Vec<TileSpec> {
+    names
+        .iter()
+        .map(|name| TileSpec {
+            name: (*name).to_owned(),
+            shape: match *name {
+                "leaf" => PieceShape::Subject,
+                _ => PieceShape::Fill,
+            },
+            look: match *name {
+                "leaf" => "a small leaf".to_owned(),
+                _ => String::new(),
+            },
+        })
+        .collect()
+}
+
+/// A sheet's spec of 16 pixel tiles named `names`, `columns` to a row.
+fn sheet_of(names: &[&str], columns: u32) -> SheetSpec {
+    SheetSpec {
+        tile_size: 16,
+        columns,
+        tiles: tiles_named(names),
+        alpha: true,
+        pixel_art: false,
     }
 }
 
@@ -59,20 +88,8 @@ fn a_count_plans_a_file_a_piece_at_the_layout_s_names() {
 }
 
 #[test]
-fn the_names_count_and_name_the_pieces_and_a_remake_keeps_the_files() {
+fn a_remake_keeps_the_files() {
     let (layout, kind) = (layout(), tiles());
-    let names = ["grass".to_owned(), " ".to_owned(), "water".to_owned()];
-    let named = PiecesJob::plan(
-        Planning {
-            names: &names,
-            ..planning(&layout, &kind)
-        },
-        &|_| false,
-    )
-    .unwrap();
-    assert_eq!(named.count, 3);
-    let called: Vec<String> = named.pieces.iter().map(PiecesJob::called).collect();
-    assert_eq!(called, ["piece 1 (grass)", "piece 2", "piece 3 (water)"]);
     // A remake redraws each file the part has, where it is; a file of
     // another format gets a name of its own, never one a file holds.
     let held = [
@@ -167,14 +184,14 @@ fn staged_files_name_their_piece() {
 #[test]
 fn each_draw_is_told_to_draw_its_one_piece_alone() {
     let (layout, kind) = (layout(), tiles());
-    let names = ["grass".to_owned()];
     let ask = Planning {
         count: Some(2),
-        names: &names,
         ..planning(&layout, &kind)
     };
     let job = PiecesJob::plan(ask, &|_| false).unwrap();
-    let named = job.alone(&job.pieces[0]);
+    let mut grass = job.pieces[0].clone();
+    grass.name = Some("grass".to_owned());
+    let named = job.alone(&grass);
     assert!(
         named.starts_with("Draw exactly one picture of the grass piece of the tiles part,"),
         "{named}"
@@ -207,14 +224,10 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
             n => format!("art/tiles/pond-tiles-{n}.png"),
         })
         .collect();
-    let names: Vec<String> = ["grass", "dirt", "stone", "water", "leaf", "fly"]
-        .map(str::to_owned)
-        .to_vec();
     let (count, missing) = PiecesAsk::Add.asked(held.len());
     let ask = Planning {
         count,
         missing,
-        names: &names,
         held: &held,
         ..planning(&layout, &kind)
     };
@@ -223,24 +236,15 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
     assert_eq!(paths(&job), ["art/tiles/pond-tiles-7.png"]);
     assert_eq!(job.pieces[0].n, 7);
     assert_eq!(job.pieces[0].name, None);
-    // Live run 11's Add tile variant planned a ninth tile with no name and
-    // no word of the eight the set had: its plan is told them, and that
-    // the new one takes a name of its own.
-    assert_eq!(job.kept, names);
-    let brief = job.brief();
-    for phrase in [
-        "The set has these pieces already: grass, dirt, stone, water, leaf, fly.",
-        "- piece 7, new to the set (give it a name of its own, none of those): save it as \
-         .pw-pieces/7.png",
-    ] {
-        assert!(brief.contains(phrase), "says {phrase:?}: {brief}");
-    }
+    assert!(
+        job.brief()
+            .contains("- piece 7: save it as .pw-pieces/7.png")
+    );
     // A remake draws all six again, in place.
     let (count, missing) = PiecesAsk::Remake.asked(held.len());
     let ask = Planning {
         count,
         missing,
-        names: &names,
         held: &held,
         ..planning(&layout, &kind)
     };
@@ -249,53 +253,11 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
         paths(&job),
         held.iter().map(String::as_str).collect::<Vec<_>>()
     );
-    // Drawing every piece, it keeps none, and says none.
-    assert!(job.kept.is_empty());
     assert!(!job.brief().contains("already"));
 }
 
 #[test]
-fn a_piece_s_name_is_what_its_words_begin_with() {
-    // Live run 7's plan wrote each piece's region this way.
-    for (text, name) in [
-        ("piece 1 grass-top: full 16x16 ground tile", "grass-top"),
-        ("piece 6 fly marker: a tiny black fly", "fly-marker"),
-        ("Piece 3 (Wooden Platform): planks", "wooden-platform"),
-        ("\n  leaf_decor : a lily pad", "leaf-decor"),
-    ] {
-        assert_eq!(name_in(text).as_deref(), Some(name), "{text}");
-    }
-    for text in [
-        "a full ground tile with no name",
-        "piece 2: dirt",
-        "one two three four five: too long",
-        "grass, top: not a name",
-        "12: digits only",
-        "",
-    ] {
-        assert_eq!(name_in(text), None, "{text}");
-    }
-    assert_eq!(unnamed("tiles", 7), "tiles-7");
-}
-
-#[test]
-fn a_piece_s_words_say_whether_it_is_a_fill_or_a_subject() {
-    // Live run 9's eight tiles were each drawn as a block or a subject on
-    // a margin; the plan now says which each is, after its name.
-    for (text, shape) in [
-        ("dirt: fill. Packed brown earth", Some(PieceShape::Fill)),
-        (
-            "exit-sign: Subject - a wooden post",
-            Some(PieceShape::Subject),
-        ),
-        ("\n piece 2 (sky):  FILL, blue", Some(PieceShape::Fill)),
-        ("leaf-decor: a sprig of leaves", None),
-        ("no colon fill", None),
-        ("dirt:", None),
-        ("", None),
-    ] {
-        assert_eq!(shape_in(text), shape, "{text}");
-    }
+fn a_piece_is_told_how_a_fill_and_a_subject_are_drawn() {
     assert_eq!(PieceShape::Fill.word(), "fill");
     assert_eq!(PieceShape::Subject.word(), "subject");
     // The picture model is told how each is drawn; the brief too.
@@ -315,31 +277,6 @@ fn a_piece_s_words_say_whether_it_is_a_fill_or_a_subject() {
 }
 
 #[test]
-fn names_fit_a_kind_unless_it_takes_no_field_it_does_not_list() {
-    let open = KindDef {
-        fields: Some(serde_json::json!({
-            "type": "object",
-            "properties": {"title": {"type": "string"}}
-        })),
-        ..KindDef::new(tiles(), "Tileset")
-    };
-    let closed = KindDef {
-        fields: Some(serde_json::json!({
-            "type": "object",
-            "properties": {"title": {"type": "string"}},
-            "additionalProperties": false
-        })),
-        ..KindDef::new(KindId::new("closed").unwrap(), "Closed")
-    };
-    let (catalog, problems) = crate::kind::KindCatalog::with_project(vec![open, closed]);
-    assert!(problems.is_empty(), "{problems:?}");
-    let fields = serde_json::Map::new();
-    let names = ["grass".to_owned()];
-    assert!(names_fit(&catalog, "tileset", &fields, &names));
-    assert!(!names_fit(&catalog, "closed", &fields, &names));
-}
-
-#[test]
 fn a_sheet_is_cut_into_cells_left_to_right_and_top_to_bottom() {
     let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
     assert_eq!((sheet.columns(), sheet.cells()), (8, 64));
@@ -347,30 +284,11 @@ fn a_sheet_is_cut_into_cells_left_to_right_and_top_to_bottom() {
     assert_eq!(sheet.cell(8), (112, 0));
     assert_eq!(sheet.cell(9), (0, 16));
     assert_eq!(sheet.cell(12), (48, 16));
-    // A picture of one cell, or with empty cells, is no sheet.
-    assert_eq!(Sheet::new((16, 16), (16, 16)), None);
+    // A sheet of one tile is a sheet; one with empty cells is none.
+    assert_eq!(Sheet::new((16, 16), (16, 16)).map(|s| s.cells()), Some(1));
+    assert_eq!(Sheet::new((8, 8), (16, 16)), None);
     assert_eq!(Sheet::new((128, 128), (0, 16)), None);
     assert_eq!(Sheet::new((128, 128), (16, 0)), None);
-}
-
-#[test]
-fn a_tile_size_is_a_number_or_width_by_height() {
-    use serde_json::json;
-    assert_eq!(tile_of(&json!(16)), Some((16, 16)));
-    assert_eq!(tile_of(&json!("16x24")), Some((16, 24)));
-    assert_eq!(tile_of(&json!(" 8 X 8 ")), Some((8, 8)));
-    for none in [
-        json!(0),
-        json!(-4),
-        json!(1.5),
-        json!("16"),
-        json!("0x8"),
-        json!("ax8"),
-        json!("8xa"),
-        json!(true),
-    ] {
-        assert_eq!(tile_of(&none), None, "{none}");
-    }
 }
 
 #[test]
@@ -378,18 +296,29 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_and_packed_in_order() {
     // Live run 12's tile set kept one 128x128 sheet and named twelve tiles;
     // its brief asked a picture model for the sheet itself.
     let kind = tiles();
-    let names: Vec<String> = ["grass-top", " dirt ", ""].map(str::to_owned).to_vec();
-    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
-    let job = PiecesJob::packed((&kind, "tiles"), "art/pond-tiles.png", &names, sheet).unwrap();
+    let spec = sheet_of(&["grass-top", "dirt", "leaf"], 1);
+    let job = PiecesJob::packed((&kind, "tiles"), "art/pond-tiles.png", &spec);
+    let sheet = Sheet::new((16, 48), (16, 16)).unwrap();
     assert_eq!((job.count, job.sheet), (3, Some(sheet)));
     assert_eq!(job.files, ["art/pond-tiles.png"]);
     assert_eq!(paths(&job), ["art/pond-tiles.png"; 3]);
     let named: Vec<Option<&str>> = job.pieces.iter().map(|p| p.name.as_deref()).collect();
-    assert_eq!(named, [Some("grass-top"), Some("dirt"), None]);
+    assert_eq!(named, [Some("grass-top"), Some("dirt"), Some("leaf")]);
+    assert_eq!(job.pieces[2].shape, Some(PieceShape::Subject));
+    let alone = job.alone(&job.pieces[2]);
+    assert!(alone.contains("It is a subject."), "{alone}");
     let brief = job.brief();
     assert!(
+        brief.contains("piece 3 (leaf), a subject: a small leaf"),
+        "{brief}"
+    );
+    assert!(
+        brief.contains("piece 1 (grass-top), a fill: save it"),
+        "{brief}"
+    );
+    assert!(
         brief.contains(
-            "PolyWright packs them into the part's one 128x128 sheet, in this order, left to \
+            "PolyWright packs them into the part's one 16x48 sheet, in this order, left to \
              right and top to bottom, one 16x16 cell a piece."
         ),
         "{brief}"
@@ -404,18 +333,10 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_and_packed_in_order() {
 }
 
 #[test]
-fn a_sheet_takes_no_more_tiles_than_it_has_cells_and_at_least_one() {
-    let kind = tiles();
-    let small = Sheet::new((32, 16), (16, 16)).unwrap();
-    let three: Vec<String> = ["a", "b", "c"].map(str::to_owned).to_vec();
-    let refused = PiecesJob::packed((&kind, "tiles"), "t.png", &three, small).unwrap_err();
-    assert_eq!(
-        refused,
-        "the tiles sheet of 32x16 pixels holds 2 tiles of 16x16, not the 3 its item names"
-    );
-    let none = PiecesJob::packed((&kind, "tiles"), "t.png", &[], small).unwrap_err();
-    assert!(none.contains("1 to 24 of a sheet's tiles"), "{none}");
-    let big = Sheet::new((1024, 1024), (16, 16)).unwrap();
-    let many: Vec<String> = (0..=MAX_PIECES).map(|n| format!("t{n}")).collect();
-    assert!(PiecesJob::packed((&kind, "tiles"), "t.png", &many, big).is_err());
+fn a_sheet_job_has_a_piece_for_every_tile_of_its_spec_in_its_grid() {
+    let spec = sheet_of(&["a", "b", "c"], 2);
+    let job = PiecesJob::packed((&tiles(), "tiles"), "t.png", &spec);
+    assert_eq!(job.sheet.unwrap().size, (32, 32));
+    assert_eq!(job.sheet.unwrap().cell(3), (0, 16));
+    assert_eq!(job.count, 3);
 }

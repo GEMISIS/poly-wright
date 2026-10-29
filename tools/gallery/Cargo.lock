@@ -2017,7 +2017,7 @@ dependencies = [
 [[package]]
 name = "leviath-core"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "base64",
  "chrono",

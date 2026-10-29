@@ -27,9 +27,10 @@
 //!   coder, told never to keep a value of its own, played the track at
 //!   `tempo / 128` speed and looped it at its 16 s `duration`, which cut a
 //!   30.8 s file; a field that describes the file is left unread instead.
-//! - a tile set's pictures with their tiles' names (its `tile_names`, in
-//!   order, from 0), so a layout the code writes names its tiles as the
-//!   set does ([`crate::layouts`]).
+//! - each part's contract and spec ([`Service::part_context`]), so the
+//!   code reads the part as its contract documents it: a tile sheet's tile
+//!   `i` is the spec's `tiles[i]`, in its grid's cell `i`, row by row, and a
+//!   map's cells name those tiles.
 
 use polywright_backend::tools::SlicePlanned;
 use polywright_core::creation::CreationRecord;
@@ -115,17 +116,6 @@ pub(crate) fn tuned(
         .filter(|(_, value)| value.is_number() || value.is_boolean())
         .map(|(name, value)| format!("{name} = {value}{}", unit(name).unwrap_or_default()))
         .collect()
-}
-
-/// What a tile set's picture at `place` (from 0) among its pictures is
-/// called, by its `names` (its `tile_names`): `, tile 0: grass-top`; empty
-/// when it names none there.
-pub(crate) fn tile_named(names: &[String], place: usize) -> String {
-    names
-        .get(place)
-        .filter(|name| !name.is_empty())
-        .map(|name| format!(", tile {place}: {name}"))
-        .unwrap_or_default()
 }
 
 /// Where the values file of the item `key` (`kind/id`) goes: the one its
@@ -222,28 +212,14 @@ impl Service {
                 let found = catalog.as_ref().zip(kind);
                 found
                     .and_then(|(catalog, kind)| catalog.slot(kind, part))
-                    .is_some_and(|slot| slot.animation.is_some())
+                    .is_some_and(|slot| slot.animation().is_some())
             };
-            let names = item
-                .as_ref()
-                .and_then(crate::layouts::TileSetOf::of)
-                .map(|set| set.names)
-                .unwrap_or_default();
-            let pictures: Vec<&str> = parts
-                .iter()
-                .filter(|part| part.blob.mime_type.as_str().starts_with("image/"))
-                .map(|part| part.path.as_str())
-                .collect();
             let files: Vec<String> = parts
                 .iter()
                 .map(|part| {
                     let mut file = format!("{} ({}", part.path, part.blob.mime_type);
                     if let Some((width, height)) = part.blob.dims() {
                         file.push_str(&format!(", {width}x{height}"));
-                    }
-                    let place = pictures.iter().position(|at| *at == part.path.as_str());
-                    if let Some(place) = place.filter(|_| pictures.len() > 1) {
-                        file.push_str(&tile_named(&names, place));
                     }
                     file.push(')');
                     let json = part.blob.mime_type.as_str() == "application/json";
@@ -259,9 +235,30 @@ impl Service {
                     file
                 })
                 .collect();
-            landed
-                .parts
-                .push(format!("- {named}: {}", files.join("; ")));
+            let mut slots: Vec<&str> = parts.iter().map(|part| part.slot.as_str()).collect();
+            slots.dedup();
+            let contracts: Vec<String> = item
+                .iter()
+                .flat_map(|item| {
+                    slots
+                        .iter()
+                        .filter_map(|slot| self.part_context(item, slot))
+                })
+                .map(|mut context| {
+                    // The file's schema is the writer's; the code reads the
+                    // part by its spec.
+                    context.as_object_mut().map(|object| {
+                        object.remove("file_schema");
+                        object.remove("summary")
+                    });
+                    context.to_string()
+                })
+                .collect();
+            let mut line = format!("- {named}: {}", files.join("; "));
+            for context in contracts {
+                line.push_str(&format!("; its contract: {context}"));
+            }
+            landed.parts.push(line);
         }
         landed
     }

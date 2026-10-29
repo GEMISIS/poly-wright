@@ -100,6 +100,8 @@ pub(crate) fn request(
             (!map.is_empty())
                 .then(|| pinned_region(PROJECT_MAP, Stable, PROJECT_MAP_TOKENS, map.text())),
         );
+        // What each part's file can hold, and the spec it is made by.
+        context.push(regions::contracts_region());
     }
     // Which model makes and reads each of the kinds' media, and which agent.
     context.extend(

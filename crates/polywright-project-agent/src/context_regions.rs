@@ -71,6 +71,10 @@ pub(crate) const SPECIALISTS: &str = "specialists";
 pub(crate) const SPECIALISTS_TOKENS: usize = 4_000;
 /// The user's decision preferences, in words.
 pub(crate) const PREFERENCES: &str = "preferences";
+/// The region of the part contracts, for a creator.
+pub(crate) const CONTRACTS: &str = "contracts";
+/// The `contracts` region's budget.
+pub(crate) const CONTRACTS_TOKENS: usize = 6_000;
 /// The most tokens `preferences` holds.
 pub(crate) const PREFERENCES_TOKENS: usize = 1_000;
 /// Accepted decisions.
@@ -200,6 +204,18 @@ pub(crate) fn specialists_region(
 fn specialist_line(id: &str, description: &str, read_only: bool) -> String {
     let read_only = if read_only { " (read-only)" } else { "" };
     format!("- {id}: {description}{read_only}")
+}
+
+/// The `contracts` region: every part contract, with its spec's and its
+/// file's JSON Schemas ([`panel_spec::contract::schemas`]), for an agent
+/// designing kinds.
+pub(crate) fn contracts_region() -> Region {
+    pinned_region(
+        CONTRACTS,
+        Stable,
+        CONTRACTS_TOKENS,
+        panel_spec::contract::schemas().to_string(),
+    )
 }
 
 /// The `preferences` region: the user's decision preferences in words.

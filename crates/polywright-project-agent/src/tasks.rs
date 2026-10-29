@@ -518,6 +518,10 @@ impl Service {
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
+        // The model designer checks its model through the context tools.
+        if args.specialist == self.catalog.model_designer.id {
+            self.model_desk(&task, &workdir, &mut graph);
+        }
         // An agent drawing a job's frames or pieces runs the job's graph.
         let built = crate::job_graph::for_plan(&graph, handed.plan.as_ref());
         let replaced = built.is_some();

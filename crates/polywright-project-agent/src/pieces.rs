@@ -47,12 +47,13 @@
 use std::path::Path;
 
 use leviath_core::mime::MimeType;
+use panel_spec::contract;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::pieces::{
-    PieceShape, PiecesJob, Planning, STAGING, Sheet, TILE_NAMES, TILE_SIZE, tile_of,
+use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning, STAGING};
+use polywright_core::kind::{
+    Contract, ContractError, DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot,
 };
-use polywright_core::kind::{DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, Layout, PartSlot};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::MADE_REGION;
 use serde_json::{Value, json};
@@ -82,10 +83,10 @@ fn alone(n: u32) -> String {
     format!("alone_{n}")
 }
 
-/// Whether `slot` keeps several still pictures: many files, pictures, and
-/// no animation.
+/// Whether `slot` keeps several still pictures: many files, each an
+/// `image@1` (a deck's cards).
 pub(crate) fn many_stills(slot: &PartSlot) -> bool {
-    slot.many && slot.animation.is_none() && pictures(slot)
+    slot.many && slot.holds(Contract::Image) && pictures(slot)
 }
 
 fn pictures(slot: &PartSlot) -> bool {
@@ -151,17 +152,21 @@ pub(crate) fn prepare(
     let layout = catalog.get(kind).and_then(|def| def.layout.clone());
     let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
     let target = target.filter(|record| record.key() == *aim);
-    if !many_stills(slot) {
-        return packed((aim, slot), target, &layout);
+    if slot.holds(Contract::TileSheet) {
+        return packed((aim, slot), (catalog, target), &layout).map(Some);
     }
-    let names: Vec<String> = target
-        .and_then(|record| record.fields.get(TILE_NAMES))
-        .and_then(Value::as_array)
-        .map(|names| {
-            let named = names.iter().map(|name| name.as_str().unwrap_or_default());
-            named.map(str::to_owned).collect()
-        })
+    if !many_stills(slot) {
+        return Ok(None);
+    }
+    let fields = target
+        .map(|record| record.fields.clone())
         .unwrap_or_default();
+    let rules = match catalog.part_spec(kind, &slot.name, &fields) {
+        Some(Err(errors)) => return Err(spec_problem(&slot.name, &errors)),
+        found => found
+            .and_then(Result::ok)
+            .and_then(|spec| spec.picture_rules()),
+    };
     let held: Vec<String> = target
         .map(|record| {
             let parts = record.parts.iter().filter(|part| part.slot == slot.name);
@@ -173,67 +178,47 @@ pub(crate) fn prepare(
         id: &aim.id.0,
         layout: (&layout, ext),
         count: args.count,
-        names: &names,
         held: &held,
         missing: args.missing,
     };
     let mut job = PiecesJob::plan(planning, &|path| root.join(path).is_file())?;
-    job.rules = slot
-        .image
-        .as_ref()
-        .map(|image| image.describe())
-        .unwrap_or_default();
+    job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
     Ok(Some(job))
 }
 
-/// Whether `slot` keeps one still picture: one file, a picture, and no
-/// animation.
-fn one_still(slot: &PartSlot) -> bool {
-    !slot.many && slot.animation.is_none() && pictures(slot)
+/// What a dispatch is told when the part's spec can't make it: each
+/// problem, and that the spec is the item's fields to fill.
+pub(crate) fn spec_problem(slot: &str, errors: &[ContractError]) -> String {
+    format!(
+        "the {slot} part's spec isn't complete, so it can't be made: fill the item's spec \
+         fields first.\n{}",
+        contract::lines(errors)
+    )
 }
 
-/// The job for `slot` of the item `aim`, whose record is `target`, when
-/// the slot keeps one still picture of a set size, a sheet of the item's
-/// tile size ([`TILE_SIZE`]), and the item names its tiles
-/// ([`TILE_NAMES`]): each tile drawn as a piece, then packed into the sheet
-/// at its file (the item's own PNG, else the one `layout` names). `None`
-/// for any other part; `Err` when the sheet can't hold the tiles named.
+/// The job for the tile sheet `slot` of the item `aim`, whose record is
+/// `target`: each tile its spec names drawn alone as a piece, then packed
+/// into the sheet's grid ([`SheetSpec`], always, whatever the kind's other
+/// values) at its file (the item's own PNG, else the one `layout` names).
+/// `Err` when the item's spec is not complete (it names no tiles, say).
 fn packed(
     (aim, slot): (&ItemKey, &PartSlot),
-    target: Option<&ItemRecord>,
+    (catalog, target): (&KindCatalog, Option<&ItemRecord>),
     layout: &Layout,
-) -> Result<Option<PiecesJob>, String> {
-    let Some(record) = target.filter(|_| one_still(slot)) else {
-        return Ok(None);
-    };
-    let Some(image) = &slot.image else {
-        return Ok(None);
-    };
-    let names: Vec<String> = record
-        .fields
-        .get(TILE_NAMES)
-        .and_then(Value::as_array)
-        .map(|names| {
-            names
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
+) -> Result<PiecesJob, String> {
+    let fields = target
+        .map(|record| record.fields.clone())
         .unwrap_or_default();
-    let tile = record.fields.get(TILE_SIZE).and_then(tile_of);
-    let sheet = image
-        .dimensions()
-        .zip(tile)
-        .and_then(|(size, tile)| Sheet::new(size, tile));
-    let Some(sheet) = sheet.filter(|_| !names.is_empty()) else {
-        return Ok(None);
-    };
-    let held = record
-        .parts
-        .iter()
-        .find(|part| part.slot == slot.name && part.path.as_str().ends_with(".png"))
-        .map(|part| part.path.as_str().to_owned());
+    let (sheet, rules) = catalog
+        .sheet_spec(aim.kind.as_str(), &slot.name, &fields)
+        .map_err(|errors| spec_problem(&slot.name, &errors))?;
+    let held = target.and_then(|record| {
+        record
+            .parts
+            .iter()
+            .find(|part| part.slot == slot.name && part.path.as_str().ends_with(".png"))
+            .map(|part| part.path.as_str().to_owned())
+    });
     let path = match held {
         Some(path) => path,
         None => layout
@@ -241,13 +226,9 @@ fn packed(
             .as_str()
             .to_owned(),
     };
-    let mut job = PiecesJob::packed((&aim.kind, &slot.name), &path, &names, sheet)?;
-    let cell = ImageSpec {
-        size: Some(format!("{}x{}", sheet.tile.0, sheet.tile.1)),
-        ..image.clone()
-    };
-    job.rules = cell.describe();
-    Ok(Some(job))
+    let mut job = PiecesJob::packed((&aim.kind, &slot.name), &path, &sheet);
+    job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
+    Ok(job)
 }
 
 /// What the run is sent for `job`: its brief as the [`PIECES`] input, and
@@ -256,20 +237,8 @@ fn packed(
 pub(crate) fn inputs(job: &PiecesJob) -> Vec<(String, String)> {
     let mut sent = vec![(PIECES.to_owned(), job.brief())];
     for piece in &job.pieces {
-        // A piece the set adds has no name yet: its plan gives it one apart
-        // from the set's, and says what it is.
-        let new = match (&piece.name, job.kept.is_empty()) {
-            (None, false) => format!(
-                ", new to the set: begin its words with a name of its own, none of {}, then \
-                 `{}.` or `{}.`, and",
-                job.kept.join(", "),
-                PieceShape::Fill.word(),
-                PieceShape::Subject.word(),
-            ),
-            _ => ":".to_owned(),
-        };
         let text = format!(
-            "{} of the {} in the {} part{new} draw it as the task describes it.",
+            "{} of the {} in the {} part: draw it as the task describes it.",
             PiecesJob::called(piece),
             job.count,
             job.slot

@@ -3,39 +3,24 @@
 //! The run hands its pictures back in the staging folder of its copy
 //! ([`STAGING`]), read straight from the folder (whatever the project's
 //! ignore rules say), `<n>.png` for piece `n`. Only the pieces the job
-//! planned are taken. Each is cut to the part's picture rules (a tile's
-//! size, a transparent background) and written at its file, replacing the
-//! file the item had there; the item's files of the part are then kept in
-//! the pieces' order, so piece `n` is the part's `n`th file, which the
-//! item's names for its pieces ([`TILE_NAMES`]) follow. A planned piece
-//! that wasn't drawn is said, and the task is short, never taken as done;
-//! so is one drawn as a sheet of several pictures ([`cutout::sheet`]),
-//! which is never kept (a fill, a surface edge to edge, is never taken
-//! for one: its pattern is its own).
+//! planned are taken. Each is cut to the part's picture rules, from the
+//! item's spec (a tile's size, a transparent background), and written at
+//! its file, replacing the file the item had there; the item's files of
+//! the part are then kept in the pieces' order, so piece `n` is the part's
+//! `n`th file. A planned piece that wasn't drawn is said, and the task is
+//! short, never taken as done; so is one drawn as a sheet of several
+//! pictures ([`cutout::sheet`]), which is never kept (a fill, a surface
+//! edge to edge, is never taken for one: its pattern is its own).
 //!
-//! **Names.** The set then names its files in their order, as its
-//! [`TILE_NAMES`] field, whatever named them before: a piece drawn goes by
-//! the name the job gave it (the set's own), else the one the run's plan
-//! began its region with (`grass-top: ...`, [`name_in`]); a file not drawn
-//! keeps the name it had; a file nothing names is called by its part and
-//! place (`tiles-3`). A set none of whose files is named keeps no names,
-//! and a kind whose fields take nothing they don't list
-//! (`additionalProperties: false`) and no `tile_names` keeps none, said.
-//! Files keep the layout's numbered names (`hop-tileset-tiles-2.png`), not
-//! their tiles' names: code and maps that point at a file keep working
-//! when a tile is renamed or redrawn, and the set's order is its index.
-//!
-//! **A sheet.** A job whose part keeps one sheet ([`Sheet`]) packs its
-//! pieces into it instead: each is cut to the sheet's cell (the item's
-//! tile size, the part's other picture rules) and put in its cell, over
-//! the sheet the item has when it is that size, else a clear one; the
-//! sheet is written once, at the part's file. The set's names are its
-//! item's, which named the pieces, so they stay as they are.
+//! **A sheet.** A `tile_sheet@1` job ([`Sheet`]) packs its pieces into the
+//! sheet instead: each is cut to its cell as its spec's shape says (a fill
+//! edge to edge, a subject cut out) and put in its cell, over the sheet the
+//! item has when it is that size, else a clear one; the sheet is written
+//! once, at the part's file, exactly the spec's grid. The tiles' names are
+//! the spec's, which named the pieces, so nothing is learnt from the run.
 //!
 //! The staging folder is removed, so only the part's files land; a task
 //! that didn't succeed has it removed too ([`clear`]).
-//!
-//! [`TILE_NAMES`]: polywright_core::kind::pieces::TILE_NAMES
 
 use std::path::Path;
 
@@ -43,10 +28,7 @@ use leviath_core::mime::MimeType;
 use panel_spec::path::ProjectPath;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::ImageSpec;
-use polywright_core::kind::pieces::{
-    Piece, PieceShape, PiecesJob, STAGING, Sheet, TILE_NAMES, name_in, names_fit, shape_in, unnamed,
-};
-use serde_json::{Value, json};
+use polywright_core::kind::pieces::{Piece, PieceShape, PiecesJob, STAGING, Sheet};
 
 use super::{Landing, STILL_FORMATS, cutout, draw, piece_fitted, piece_to_fit, record, redraw};
 use polywright_core::files;
@@ -147,14 +129,6 @@ impl crate::service::Service {
         let drawn = drawn(dir, job, notes);
         clear(dir);
         let key = key.clone();
-        let spec = landing
-            .catalog
-            .slot(job.kind.as_str(), &job.slot)
-            .and_then(|slot| slot.image.clone());
-        let mut packing = job
-            .sheet
-            .zip(job.files.first())
-            .map(|(sheet, path)| Packing::start(dir, path, sheet, spec.as_ref()));
         let mut item = match landing.load(&key) {
             Ok(found) => found.unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone())),
             Err(error) => {
@@ -162,20 +136,19 @@ impl crate::service::Service {
                 return None;
             }
         };
-        let before = names_by_file(&item, job);
+        let spec = landing
+            .catalog
+            .part_spec(job.kind.as_str(), &job.slot, &item.fields)
+            .and_then(Result::ok)
+            .and_then(|spec| spec.picture_rules());
+        let mut packing = job
+            .sheet
+            .zip(job.files.first())
+            .map(|(sheet, path)| Packing::start(dir, path, sheet, spec.as_ref()));
         let mut placed: Vec<&Piece> = Vec::new();
-        let words: Vec<(u32, Option<String>)> = job
-            .pieces
-            .iter()
-            .map(|piece| (piece.n, self.region_text(landing.run, piece)))
-            .collect();
-        let said = |piece: &Piece| {
-            let found = words.iter().find(|(n, _)| *n == piece.n);
-            found.and_then(|(_, text)| text.clone())
-        };
         for (piece, bytes) in drawn {
             let called = PiecesJob::called(piece);
-            let shape = said(piece).as_deref().and_then(shape_in);
+            let shape = piece.shape;
             // A fill is a surface edge to edge: its pattern (live run 10's
             // dirt, pebbles strewn in rows) is never a sheet of pictures.
             let several = (shape != Some(PieceShape::Fill))
@@ -210,26 +183,22 @@ impl crate::service::Service {
                 Err(problem) => notes.push(format!("{called} wasn't kept: {problem}")),
             }
         }
-        let packed = match packing.filter(|_| !placed.is_empty()) {
-            Some(packing) => {
-                let path = packing.path.clone();
-                let written = packing
-                    .encoded()
-                    .and_then(|bytes| write_part(landing, &job.slot, &path, bytes));
-                match written {
-                    Ok(part) => {
-                        item.parts.retain(|kept| kept.slot != job.slot);
-                        item.parts.push(part);
-                        true
-                    }
-                    Err(problem) => {
-                        notes.push(format!("{key}'s {} sheet wasn't kept: {problem}", job.slot));
-                        return None;
-                    }
+        if let Some(packing) = packing.filter(|_| !placed.is_empty()) {
+            let path = packing.path.clone();
+            let written = packing
+                .encoded()
+                .and_then(|bytes| write_part(landing, &job.slot, &path, bytes));
+            match written {
+                Ok(part) => {
+                    item.parts.retain(|kept| kept.slot != job.slot);
+                    item.parts.push(part);
+                }
+                Err(problem) => {
+                    notes.push(format!("{key}'s {} sheet wasn't kept: {problem}", job.slot));
+                    return None;
                 }
             }
-            None => false,
-        };
+        }
         if placed.is_empty() {
             notes.push(format!(
                 "The run handed back none of the pieces of {key}'s {} (none in {STAGING}).",
@@ -238,23 +207,6 @@ impl crate::service::Service {
             return None;
         }
         in_order(&mut item, job);
-        let named = |piece: &Piece| said(piece).as_deref().and_then(name_in);
-        let names = (!packed)
-            .then(|| names_of(&item, job, (&placed, &before), &named))
-            .flatten();
-        if let Some(names) = names {
-            let fits = names_fit(&landing.catalog, key.kind.as_str(), &item.fields, &names);
-            match fits {
-                true => {
-                    item.fields.insert(TILE_NAMES.to_owned(), json!(names));
-                }
-                false => notes.push(format!(
-                    "The names of {key}'s {} weren't kept: its kind's fields take no \
-                     {TILE_NAMES}.",
-                    job.slot
-                )),
-            }
-        }
         let planned = job.pieces.len();
         let missing: Vec<String> = job
             .pieces
@@ -301,67 +253,6 @@ fn write_part(
     files::write_atomic(&landing.workspace.dir.join(path), &bytes)
         .map_err(|error| format!("PolyWright couldn't write {at}: {error}"))?;
     Ok(PartRef::detect(slot, at, bytes, &landing.registry))
-}
-
-impl crate::service::Service {
-    /// What the plan of `run` wrote for `piece` (its region, `piece_3`),
-    /// which begins with its name ([`name_in`]) and says what it is
-    /// ([`shape_in`]); `None` when it can't be read.
-    fn region_text(&self, run: &str, piece: &Piece) -> Option<String> {
-        let asked = self
-            .backend
-            .run_region(run.to_owned(), format!("piece_{}", piece.n));
-        self.runtime.block_on(asked).ok().flatten()
-    }
-}
-
-/// The name each of `item`'s files of `job`'s part goes by, by file, as
-/// its [`TILE_NAMES`] said before the pieces landed.
-fn names_by_file(item: &ItemRecord, job: &PiecesJob) -> Vec<(String, String)> {
-    let named = item.fields.get(TILE_NAMES).and_then(Value::as_array);
-    let own = item.parts.iter().filter(|part| part.slot == job.slot);
-    own.zip(named.into_iter().flatten())
-        .filter_map(|(part, name)| {
-            let name = name.as_str()?.trim();
-            (!name.is_empty()).then(|| (part.path.as_str().to_owned(), name.to_owned()))
-        })
-        .collect()
-}
-
-/// The names of `item`'s files of `job`'s part, in their order, once the
-/// `placed` pieces landed: a piece drawn goes by the name the job gives
-/// it, else the one its plan wrote (`said`); any other file by the name
-/// it had (`before`); a file nothing names by its part and place
-/// ([`unnamed`]). `None` when nothing names any of them: a set whose
-/// pieces have no names keeps none.
-fn names_of(
-    item: &ItemRecord,
-    job: &PiecesJob,
-    (placed, before): (&[&Piece], &[(String, String)]),
-    said: &dyn Fn(&Piece) -> Option<String>,
-) -> Option<Vec<String>> {
-    let own = item.parts.iter().filter(|part| part.slot == job.slot);
-    let names: Vec<Option<String>> = own
-        .map(|part| {
-            let path = part.path.as_str();
-            let drawn = placed.iter().find(|piece| piece.path == path);
-            let named = drawn.and_then(|piece| piece.name.clone().or_else(|| said(piece)));
-            let had = || {
-                let found = before.iter().find(|(file, _)| file == path);
-                found.map(|(_, name)| name.clone())
-            };
-            named.or_else(had)
-        })
-        .collect();
-    if names.iter().all(Option::is_none) {
-        return None;
-    }
-    let numbered = names.into_iter().enumerate();
-    Some(
-        numbered
-            .map(|(at, name)| name.unwrap_or_else(|| unnamed(&job.slot, at + 1)))
-            .collect(),
-    )
 }
 
 /// The pictures staged in the copy at `dir` that `job` planned, by piece,

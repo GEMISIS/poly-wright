@@ -62,7 +62,13 @@ impl Service {
         let mut short = Vec::new();
         for item in live {
             for part in &kind.parts {
-                let Some(spec) = &part.animation else {
+                let spec = self.model().catalog().ok().and_then(|catalog| {
+                    catalog
+                        .part_spec(kind.id.as_str(), &part.name, &item.fields)
+                        .and_then(Result::ok)
+                        .and_then(|spec| spec.animation())
+                });
+                let Some(spec) = spec else {
                     continue;
                 };
                 let index = files::load_index(&self.project.root, &item, &part.name);
@@ -82,8 +88,8 @@ impl Service {
         short
     }
 
-    /// The stub data parts of the items of `kind`, a line each
-    /// ([`crate::data_parts::stubs`]).
+    /// The data parts of the items of `kind` that break their contracts, a
+    /// line each ([`Self::part_problems`]).
     pub(super) fn stub_parts_of(
         &self,
         catalog: &KindCatalog,
@@ -92,8 +98,7 @@ impl Service {
         let items = self.model().backend().load_items(&kind.id);
         let items = items.unwrap_or_default().into_iter();
         let live = items.filter(|item| item.tombstone.is_none());
-        let root = &self.project.root;
-        live.flat_map(|item| crate::data_parts::stubs(catalog, root, &item))
+        live.flat_map(|item| self.part_problems(catalog, &item))
             .collect()
     }
 }

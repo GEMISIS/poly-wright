@@ -1,0 +1,299 @@
+use serde_json::json;
+
+use super::*;
+use crate::kind::{KindCatalog, KindId, RefDef};
+
+fn slot(name: &str, accepts: &str, contract: Contract, spec: Value) -> PartSlot {
+    PartSlot {
+        name: name.to_owned(),
+        accepts: vec![accepts.to_owned()],
+        many: false,
+        description: String::new(),
+        purpose: None,
+        contract: Some(ContractRef::current(contract)),
+        spec: spec.as_object().cloned().unwrap_or_default(),
+    }
+}
+
+fn tileset() -> KindDef {
+    KindDef {
+        parts: vec![slot(
+            "tiles",
+            "image/*",
+            Contract::TileSheet,
+            json!({"tile_size": 16}),
+        )],
+        ..KindDef::new(KindId::new("tileset").unwrap(), "Tile set")
+    }
+}
+
+fn level(link: &str) -> KindDef {
+    KindDef {
+        parts: vec![slot(
+            "tilemap",
+            "application/json",
+            Contract::TileMap,
+            json!({"width": 40, "height": 12, "tileset": link, "entities": [{"name": "start"}]}),
+        )],
+        refs: vec![RefDef {
+            name: "tileset".to_owned(),
+            kind: Some(KindId::new("tileset").unwrap()),
+            many: false,
+            description: String::new(),
+        }],
+        ..KindDef::new(KindId::new("level").unwrap(), "Level")
+    }
+}
+
+#[test]
+fn an_items_spec_fields_are_its_kind_fields_typed_by_the_contract() {
+    let (catalog, problems) = KindCatalog::with_project(vec![tileset(), level("tileset")]);
+    assert_eq!(problems, vec![]);
+    let set = catalog.get("tileset").unwrap();
+    let properties = &set.fields.as_ref().unwrap()["properties"];
+    assert_eq!(properties["tile_size"]["default"], 16);
+    assert_eq!(properties["tiles"]["type"], "array");
+    let map = catalog.get("level").unwrap();
+    let properties = &map.fields.as_ref().unwrap()["properties"];
+    assert_eq!(properties["width"]["default"], 40);
+    assert!(
+        properties.get("tileset").is_none(),
+        "the link is the kind's alone"
+    );
+    let bad = json!({"tile_size": "big"});
+    assert!(!catalog.field_errors("tileset", &bad).is_empty());
+}
+
+#[test]
+fn a_declared_field_is_kept_as_the_kind_wrote_it() {
+    let mut set = tileset();
+    set.fields = Some(
+        json!({"type": "object", "properties": {"tile_size": {"type": "integer", "title": "Tile size"}}}),
+    );
+    let with = with_spec_fields(set);
+    let properties = &with.fields.unwrap()["properties"];
+    assert_eq!(properties["tile_size"]["title"], "Tile size");
+    let mut bare = tileset();
+    bare.fields = Some(json!({"type": "object"}));
+    assert!(with_spec_fields(bare).fields.unwrap()["properties"]["tiles"].is_object());
+    let plain = KindDef::new(KindId::new("note").unwrap(), "Note");
+    assert_eq!(with_spec_fields(plain.clone()), plain);
+}
+
+#[test]
+fn two_slots_sharing_a_parameter_each_have_their_own_field() {
+    let mut card = KindDef::new(KindId::new("card").unwrap(), "Card");
+    card.parts = vec![
+        slot(
+            "icon",
+            "image/*",
+            Contract::Image,
+            json!({"width": 32, "height": 32}),
+        ),
+        slot(
+            "banner",
+            "image/*",
+            Contract::Image,
+            json!({"width": 640, "height": 160}),
+        ),
+    ];
+    assert_eq!(spec_field(&card, "icon", "width"), "icon_width");
+    let card = with_spec_fields(card);
+    let properties = &card.fields.as_ref().unwrap()["properties"];
+    assert_eq!(properties["banner_width"]["default"], 640);
+    let fields = json!({"banner_width": 320}).as_object().cloned().unwrap();
+    let spec = part_spec(&card, &card.parts[1], &fields).unwrap().unwrap();
+    assert_eq!(
+        spec.picture_rules().unwrap().size.as_deref(),
+        Some("320x160")
+    );
+}
+
+#[test]
+fn a_part_spec_is_the_kinds_values_under_the_items() {
+    let set = tileset();
+    let fields = json!({"tiles": [{"name": "grass", "shape": "fill"}, {"name": "leaf", "shape": "subject"}]});
+    let fields = fields.as_object().cloned().unwrap();
+    let spec = part_spec(&set, &set.parts[0], &fields).unwrap().unwrap();
+    let sheet = spec.sheet().unwrap();
+    assert_eq!(sheet.size(), (32, 16));
+    assert!(spec.map().is_none() && spec.sprite().is_none() && spec.animation().is_none());
+    let rules = spec.picture_rules().unwrap();
+    assert_eq!(rules.size.as_deref(), Some("16x16"));
+    assert!(rules.alpha);
+    // An item that names no tiles can't have its sheet made or read.
+    let errors = part_spec(&set, &set.parts[0], &Map::new())
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(errors[0].pointer, "/tiles");
+    let mut loose = set.clone();
+    loose.parts[0].contract = None;
+    assert!(part_spec(&loose, &loose.parts[0], &Map::new()).is_none());
+}
+
+#[test]
+fn a_sprite_and_a_map_resolve_to_their_own_specs() {
+    let mut hero = KindDef::new(KindId::new("hero").unwrap(), "Hero");
+    hero.parts = vec![slot(
+        "sprite",
+        "image/*",
+        Contract::SpriteAnimation,
+        json!({"frame_size": "32x32", "states": [{"name": "idle", "frames": 4}, {"name": "walk", "frames": 6}]}),
+    )];
+    let own = json!({"states": [{"name": "idle", "frames": 2}]})
+        .as_object()
+        .cloned()
+        .unwrap();
+    let spec = part_spec(&hero, &hero.parts[0], &own).unwrap().unwrap();
+    let animation = spec.animation().unwrap();
+    assert_eq!(animation.states.len(), 1);
+    assert_eq!(animation.storage, AnimationStorage::Sheet);
+    assert_eq!(hero.parts[0].animation().unwrap().states.len(), 2);
+    assert_eq!(
+        hero.parts[0].image().unwrap().size.as_deref(),
+        Some("32x32")
+    );
+    let frames = slot(
+        "sprite",
+        "image/*",
+        Contract::SpriteAnimation,
+        json!({"frame_size": "8x8", "storage": "frames", "states": [{"name": "a", "frames": 1}]}),
+    );
+    assert_eq!(
+        frames.animation().unwrap().storage,
+        AnimationStorage::Frames
+    );
+    let map = level("tileset");
+    let spec = part_spec(&map, &map.parts[0], &Map::new())
+        .unwrap()
+        .unwrap();
+    assert_eq!(spec.map().unwrap().width, 40);
+    assert!(spec.picture_rules().is_none());
+    assert!(map.parts[0].image().is_none() && map.parts[0].animation().is_none());
+    let none = PartSlot {
+        contract: None,
+        ..map.parts[0].clone()
+    };
+    assert!(none.image().is_none());
+    let broken = slot("pic", "image/*", Contract::Image, json!({"width": "x"}));
+    assert!(broken.image().is_none());
+}
+
+#[test]
+fn the_design_check_refuses_a_part_with_no_contract() {
+    let mut set = tileset();
+    set.parts[0].contract = None;
+    let errors = design_errors(&set, &|_| None);
+    assert_eq!(errors[0].pointer, "/parts/0/contract");
+    assert!(errors[0].fix.contains("tile_sheet"));
+    // The catalog still reads such a kind, as an uncontracted part.
+    let (_, problems) = KindCatalog::with_project(vec![set]);
+    assert_eq!(problems, vec![]);
+}
+
+#[test]
+fn the_design_check_refuses_types_and_specs_the_contract_does_not_take() {
+    let mut set = tileset();
+    set.parts[0].accepts = vec!["audio/*".to_owned()];
+    set.parts[0].spec = Map::new();
+    let errors = design_errors(&set, &|_| None);
+    let at: Vec<&str> = errors.iter().map(|e| e.pointer.as_str()).collect();
+    assert_eq!(at, vec!["/parts/0/accepts/0", "/parts/0/spec/tile_size"]);
+    assert!(errors[0].fix.contains("image/*"));
+}
+
+#[test]
+fn a_maps_tile_set_must_be_a_one_item_link_to_a_tile_sheet() {
+    let sets = |id: &str| (id == "tileset").then(tileset);
+    assert!(design_errors(&level("tileset"), &sets).is_empty());
+    let errors = design_errors(&level("tiles"), &sets);
+    assert_eq!(errors[0].pointer, "/parts/0/spec/tileset");
+    assert!(errors[0].fix.contains("add a ref"));
+    let errors = design_errors(&level("tileset"), &|_| None);
+    assert!(errors[0].actual.contains("a ref to tileset"));
+    let mut any = level("tileset");
+    any.refs[0].kind = None;
+    assert!(design_errors(&any, &sets)[0].actual.contains("any kind"));
+    let mut plain = tileset();
+    plain.parts[0] = slot(
+        "tiles",
+        "image/*",
+        Contract::Image,
+        json!({"width": 8, "height": 8}),
+    );
+    let (_, problems) = KindCatalog::with_project(vec![plain, level("tileset")]);
+    assert!(problems[0].message.contains("tile map"), "{problems:?}");
+    let (catalog, problems) = KindCatalog::with_project(vec![tileset(), level("tileset")]);
+    assert_eq!(problems, vec![]);
+    let fields = Map::new();
+    assert!(
+        catalog
+            .part_spec("level", "tilemap", &fields)
+            .unwrap()
+            .is_ok()
+    );
+    assert!(catalog.part_spec("level", "music", &fields).is_none());
+    assert!(catalog.part_spec("nope", "tilemap", &fields).is_none());
+}
+
+#[test]
+fn spec_fields_pass_over_what_names_no_contract_or_no_parameter() {
+    let mut set = tileset();
+    let mut loose = slot("notes", "text/*", Contract::Text, json!({}));
+    loose.contract = None;
+    set.parts.push(loose);
+    assert_eq!(spec_field(&set, "tiles", "tile_size"), "tile_size");
+    // A kind value no parameter of the contract takes adds no field.
+    set.parts[0].spec.insert("colour".to_owned(), json!("red"));
+    let with = with_spec_fields(set.clone());
+    assert!(with.fields.unwrap()["properties"].get("colour").is_none());
+    // Fields whose properties are no object take none.
+    set.fields = Some(json!({"type": "object", "properties": 3}));
+    assert_eq!(with_spec_fields(set).fields.unwrap()["properties"], 3);
+}
+
+#[test]
+fn every_kind_s_design_problems_are_said_after_its_name() {
+    let mut set = tileset();
+    set.parts[0].contract = None;
+    let lines = design_lines(&[set, level("tileset")]);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("The kind \"tileset\" at /parts/0/contract"));
+    assert!(lines[1].starts_with("The kind \"level\" at /parts/0/spec/tileset"));
+    assert!(design_lines(&[tileset(), level("tileset")]).is_empty());
+}
+
+#[test]
+fn a_sheet_or_an_animation_is_read_only_from_a_part_that_holds_to_it() {
+    let (catalog, _) = KindCatalog::with_project(vec![tileset(), level("tileset")]);
+    let fields = json!({"tiles": [{"name": "grass", "shape": "fill"}]});
+    let fields = fields.as_object().cloned().unwrap();
+    let (sheet, rules) = catalog.sheet_spec("tileset", "tiles", &fields).unwrap();
+    assert_eq!(sheet.size(), (16, 16));
+    assert_eq!(rules.unwrap().size.as_deref(), Some("16x16"));
+    // Not complete, another contract, or no such part: each says why.
+    let empty = Map::new();
+    assert_eq!(
+        catalog.sheet_spec("tileset", "tiles", &empty).unwrap_err()[0].pointer,
+        "/tiles"
+    );
+    let wrong = catalog.sheet_spec("level", "tilemap", &empty).unwrap_err();
+    assert_eq!(wrong[0].expected, "a part that holds to tile_sheet@1");
+    assert!(catalog.sheet_spec("level", "nope", &empty).is_err());
+    let not_sprite = catalog
+        .animation_spec("tileset", "tiles", &fields)
+        .unwrap_err();
+    assert!(not_sprite[0].expected.contains("sprite_animation@1"));
+    let mut hero = KindDef::new(KindId::new("hero").unwrap(), "Hero");
+    hero.parts = vec![slot(
+        "sprite",
+        "image/*",
+        Contract::SpriteAnimation,
+        json!({"frame_size": "8x8", "states": [{"name": "idle", "frames": 2}]}),
+    )];
+    let (catalog, _) = KindCatalog::with_project(vec![hero]);
+    let (animation, rules) = catalog.animation_spec("hero", "sprite", &empty).unwrap();
+    assert_eq!(animation.states[0].name, "idle");
+    assert!(catalog.animation_spec("hero", "nope", &empty).is_err());
+    assert!(rules.unwrap().alpha);
+}

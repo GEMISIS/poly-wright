@@ -548,3 +548,39 @@ fn a_project_file_read_as_an_item_is_made_without_hashing_it_again() {
     let shown = slice_item(&other, &catalog, Some(p.root()));
     assert_eq!(shown.parts[0].status, PartStatus::Stale);
 }
+
+#[test]
+fn an_items_slice_carries_each_contracted_part_s_spec() {
+    let set: crate::kind::KindDef = toml::from_str(
+        "id = \"tileset\"\nname = \"Tile set\"\n[[parts]]\nname = \"tiles\"\n\
+         accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = { tile_size = 16 }\n\
+         [[parts]]\nname = \"notes\"\naccepts = [\"text/*\"]\n",
+    )
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![set]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mut meadow = ItemRecord::new(
+        crate::kind::KindId::new("tileset").unwrap(),
+        crate::ids::ItemId("meadow".into()),
+    );
+    // With no tiles named, its spec isn't complete: the slice says why.
+    let bare = slice_item(&meadow, &catalog, None);
+    let spec = &bare.specs["tiles"];
+    assert_eq!(spec.contract.to_string(), "tile_sheet@1");
+    assert!(spec.spec.is_null());
+    assert_eq!(spec.problems[0].pointer, "/tiles");
+    assert!(!bare.specs.contains_key("notes"), "no contract, no spec");
+    meadow.fields.insert(
+        "tiles".to_owned(),
+        json!([{"name": "grass", "shape": "fill"}]),
+    );
+    let named = slice_item(&meadow, &catalog, None);
+    assert_eq!(named.specs["tiles"].spec["tile_size"], 16);
+    assert!(named.specs["tiles"].problems.is_empty());
+    // A kind the catalog hasn't has none.
+    let ghost = ItemRecord::new(
+        crate::kind::KindId::new("ghost").unwrap(),
+        crate::ids::ItemId("x".into()),
+    );
+    assert!(slice_item(&ghost, &catalog, None).specs.is_empty());
+}
