@@ -156,6 +156,14 @@ pub(crate) fn task_title(ask: &InvokeAsk) -> String {
     }
 }
 
+/// The dispatch's count and whether it draws only what is missing, for
+/// `ask` on a part that holds `held` files: only a button that remakes one
+/// part says which of its pictures to draw (its `pieces` param, one more
+/// for an `add`); any other asks for neither.
+pub(crate) fn pieces_asked(ask: &InvokeAsk, held: Option<usize>) -> (Option<u32>, bool) {
+    held.map_or((None, false), |held| ask.pieces.asked(held))
+}
+
 /// The `selection` input for `ask`: its region and halo, when it has a
 /// region.
 pub(crate) fn selection_input(ask: &InvokeAsk) -> Option<String> {
@@ -191,6 +199,17 @@ impl Service {
         Ok(Dispatched::Started(task, started))
     }
 
+    /// How many files the item `item` keeps in its `slot`: none when it
+    /// isn't there.
+    fn held(&self, item: &str, slot: &str) -> usize {
+        let record = polywright_core::item::ItemKey::parse(item)
+            .ok()
+            .and_then(|key| self.item(&key).ok().flatten());
+        record.map_or(0, |record| {
+            record.parts.iter().filter(|part| part.slot == slot).count()
+        })
+    }
+
     /// Start `ask`, from the panel `panel` (titled `title`), as a task in
     /// the open conversation: its id and title, or why it can't start.
     fn dispatch_items(
@@ -207,6 +226,11 @@ impl Service {
         let definition = self.item_agent(&ask.agent, &conversation)?;
         let task_title = task_title(ask);
         let scope = scope_input(ask);
+        let held = match (&scope, &ask.slot) {
+            (Some(_), Some(slot)) => Some(self.held(&ask.items[0], slot)),
+            _ => None,
+        };
+        let (count, missing) = pieces_asked(ask, held);
         let args = DispatchArgs {
             specialist: ask.agent.clone(),
             title: task_title.clone(),
@@ -224,8 +248,8 @@ impl Service {
             ambiguous: false,
             animation: None,
             slot: scope.as_ref().and(ask.slot.clone()),
-            count: None,
-            missing: false,
+            count,
+            missing,
         };
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);

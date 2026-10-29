@@ -609,6 +609,53 @@ fn a_fixed_context_button_starts_once_on_its_one_item_and_shows_it_going() {
 }
 
 #[test]
+fn a_button_that_adds_a_picture_asks_for_one_more_than_the_part_holds() {
+    use polywright_core::kind::pieces::PiecesAsk;
+    let add = InvokeAsk {
+        pieces: PiecesAsk::Add,
+        ..InvokeAsk::default()
+    };
+    // Live run 7: "Request variant" on six tiles would have redrawn all six.
+    assert_eq!(dispatch::pieces_asked(&add, Some(6)), (Some(7), true));
+    let missing = InvokeAsk {
+        pieces: PiecesAsk::Missing,
+        ..InvokeAsk::default()
+    };
+    assert_eq!(dispatch::pieces_asked(&missing, Some(6)), (None, true));
+    assert_eq!(
+        dispatch::pieces_asked(&InvokeAsk::default(), Some(6)),
+        (None, false)
+    );
+    // A button that fills no one part asks for neither.
+    assert_eq!(dispatch::pieces_asked(&add, None), (None, false));
+    // Pressed on a part, the part's files are counted and the task starts.
+    let unit = brand_unit();
+    let service = &unit.service;
+    service.open_conversation();
+    let maker = polywright_core::specialist::ProjectSpecialist {
+        produces: vec![polywright_core::kind::KindRef {
+            kind: polywright_core::kind::KindId::new("brand_asset").unwrap(),
+            slot: None,
+        }],
+        ..crate::tests::routing::mine("brand-maker", Vec::new(), false)
+    };
+    unit.rig.store.inner.save_specialist(&maker).unwrap();
+    let variant = InvokeAsk {
+        agent: "brand-maker".to_owned(),
+        prompt: "One more".to_owned(),
+        items: vec!["brand_asset/shore".to_owned()],
+        slot: Some("content".to_owned()),
+        only: true,
+        pieces: PiecesAsk::Add,
+        ..InvokeAsk::default()
+    };
+    assert!(matches!(
+        service.invoke_once("brand-assets", "Brand", &variant),
+        Ok(Dispatched::Started(..))
+    ));
+}
+
+#[test]
 fn a_project_agent_starts_from_a_button_or_waits_for_its_model() {
     let unit = brand_unit();
     let store = &unit.rig.store.inner;
