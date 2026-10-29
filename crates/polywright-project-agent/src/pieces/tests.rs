@@ -5,8 +5,8 @@ use polywright_core::specialist::SPECIALIST_SCHEMA;
 use super::*;
 use crate::tests::kinds::*;
 
-/// Live run 6's kinds: a tile set whose tiles are 16x16 pixel art, a file
-/// each, and a character whose sprite is animated.
+/// Live run 6's kinds: a set whose pieces are 16x16 pixel art pictures
+/// (`image@1`), a file each, and a character whose sprite is animated.
 pub(crate) fn hop_kinds() -> Vec<KindDef> {
     [
         r#"
@@ -16,7 +16,8 @@ name = "Tile Set"
 name = "tiles"
 accepts = ["image/*"]
 many = true
-image = { size = "16x16", alpha = true, pixel_art = true }
+contract = "image@1"
+spec = { width = 16, height = 16, alpha = true, pixel_art = true }
 [layout]
 folder = "art/tiles"
 file = "{id}-{slot}.{ext}"
@@ -27,8 +28,10 @@ name = "Character"
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-image = { alpha = true, pixel_art = true }
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
+alpha = true
+pixel_art = true
 frame_size = "32x32"
 states = [{ name = "idle", frames = 4 }, { name = "hop", frames = 4, loop = false }]
 [layout]
@@ -103,45 +106,6 @@ fn a_tile_set_s_tiles_are_six_pieces_at_the_layout_s_files() {
     let mut unnamed = tiles_task(Some(2));
     unnamed.slot = None;
     assert_eq!(planned(&unnamed, None).unwrap().count, 2);
-}
-
-#[test]
-fn the_set_s_tile_names_name_and_count_its_pieces() {
-    let mut set = item("tileset/pond-tiles");
-    set.fields.insert(
-        TILE_NAMES.to_owned(),
-        json!(["grass-top", "dirt", 3, "water"]),
-    );
-    let job = planned(&tiles_task(None), Some(&set)).unwrap();
-    let called: Vec<String> = job.pieces.iter().map(PiecesJob::called).collect();
-    assert_eq!(
-        called,
-        [
-            "piece 1 (grass-top)",
-            "piece 2 (dirt)",
-            "piece 3",
-            "piece 4 (water)"
-        ]
-    );
-    let sent = inputs(&job);
-    assert_eq!(sent[0].0, PIECES);
-    assert!(
-        sent[0]
-            .1
-            .contains("- piece 2 (dirt): save it as .pw-pieces/2.png")
-    );
-    assert_eq!(
-        sent[3],
-        (
-            "piece_2".to_owned(),
-            "piece 2 (dirt) of the 4 in the tiles part: draw it as the task describes it."
-                .to_owned()
-        )
-    );
-    // Another item's names are not this set's.
-    let other = item("tileset/cave-tiles");
-    let job = planned(&tiles_task(None), Some(&other)).unwrap();
-    assert_eq!(job.count, 1);
 }
 
 #[test]
@@ -233,46 +197,6 @@ fn a_kind_with_no_layout_keeps_its_pieces_in_a_folder_named_after_it() {
     );
     let job = job.unwrap().unwrap();
     assert_eq!(job.pieces[1].path, "tileset/pond-tiles-tiles-2.png");
-}
-
-#[test]
-fn an_added_tile_is_seeded_to_take_a_name_of_its_own() {
-    // Live run 11's Add tile variant planned a ninth tile with no name, and
-    // its plan was told nothing of the eight the set had.
-    let root = tempfile::tempdir().unwrap();
-    let mut set = item("tileset/pond-tiles");
-    set.fields
-        .insert(TILE_NAMES.to_owned(), json!(["grass-top", "dirt"]));
-    std::fs::create_dir_all(root.path().join("art/tiles")).unwrap();
-    for n in 1..=2 {
-        let path = format!("art/tiles/pond-tiles-tiles-{n}.png");
-        std::fs::write(root.path().join(&path), b"png").unwrap();
-        set.parts.push(part("tiles", &path, "image/png", b"png"));
-    }
-    let mut args = tiles_task(Some(3));
-    args.missing = true;
-    let agent = sprite_artist();
-    let aim = key("tileset/pond-tiles");
-    let at = (&hop_catalog(), Some(&aim), Some(&set));
-    let job = prepare((&agent, &agent.graph), &args, at, root.path())
-        .unwrap()
-        .unwrap();
-    let sent = inputs(&job);
-    assert!(
-        sent[0]
-            .1
-            .contains("The set has these pieces already: grass-top, dirt.")
-    );
-    assert_eq!(
-        sent[1],
-        (
-            "piece_3".to_owned(),
-            "piece 3 of the 3 in the tiles part, new to the set: begin its words with a name \
-             of its own, none of grass-top, dirt, then `fill.` or `subject.`, and draw it as \
-             the task describes it."
-                .to_owned()
-        )
-    );
 }
 
 #[test]
@@ -464,29 +388,40 @@ fn a_design_without_a_text_or_picture_stage_builds_no_pieces_graph() {
     assert_eq!(graph(&sprite_artist_graph(), &empty), None);
 }
 
-/// Live run 12's tile set: one sheet (`image` the part's picture rules),
-/// its tiles cut by the item's tile size.
-pub(crate) fn sheet_kind(image: &str) -> KindDef {
+/// Live run 14's tile set: one `tile_sheet@1` sheet, `spec` the kind's
+/// values of it.
+pub(crate) fn sheet_kind(spec: &str) -> KindDef {
     let text = format!(
         "id = \"tileset\"\nname = \"Tile Set\"\n[[parts]]\nname = \"tiles\"\n\
-         accepts = [\"image/*\"]\n{image}\n[layout]\nfolder = \"art/tilesets\"\n\
-         file = \"{{id}}-{{slot}}.{{ext}}\"\n"
+         accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = {{ {spec} }}\n\
+         [layout]\nfolder = \"art/tilesets\"\nfile = \"{{id}}-{{slot}}.{{ext}}\"\n"
     );
     toml::from_str(&text).unwrap()
 }
 
-fn sheet_catalog(image: &str) -> KindCatalog {
-    KindCatalog::with_project(vec![sheet_kind(image)]).0
+fn sheet_catalog(spec: &str) -> KindCatalog {
+    KindCatalog::with_project(vec![sheet_kind(spec)]).0
 }
 
-/// The rules of live run 12's sheet: 128x128 transparent pixel art.
-pub(crate) const SHEET: &str = "image = { size = \"128x128\", alpha = true, pixel_art = true }";
+/// The kind's values of live run 14's sheet: 16 pixel transparent pixel
+/// art tiles.
+pub(crate) const SHEET: &str = "tile_size = 16, alpha = true, pixel_art = true";
 
-/// The pond set, naming `names` with the tile size `tile`.
-pub(crate) fn named_set(names: &[&str], tile: Value) -> ItemRecord {
+/// The pond set, its spec naming the tiles `names` (each a fill, but a
+/// `leaf`), with the item's own tile size `tile` when it gives one.
+pub(crate) fn named_set(names: &[&str], tile: Option<Value>) -> ItemRecord {
     let mut set = item("tileset/pond-tiles");
-    set.fields.insert(TILE_NAMES.to_owned(), json!(names));
-    set.fields.insert(TILE_SIZE.to_owned(), tile);
+    let tiles: Vec<Value> = names
+        .iter()
+        .map(|name| match *name {
+            "leaf" => json!({"name": name, "shape": "subject", "look": "a small green leaf"}),
+            _ => json!({"name": name, "shape": "fill"}),
+        })
+        .collect();
+    set.fields.insert("tiles".to_owned(), json!(tiles));
+    if let Some(tile) = tile {
+        set.fields.insert("tile_size".to_owned(), tile);
+    }
     set
 }
 
@@ -504,18 +439,24 @@ fn sheet_job(catalog: &KindCatalog, set: &ItemRecord) -> Result<Option<PiecesJob
 }
 
 #[test]
-fn a_sheet_s_named_tiles_are_drawn_a_piece_each_for_packing() {
-    // Live run 12: one 128x128 sheet, twelve tiles named, and the brief
-    // asked the picture model for the whole sheet; the model drew a 4 by 3
-    // grid on a 1600 pixel square, which could never be cut in 16s.
+fn a_sheet_s_tiles_are_drawn_a_piece_each_for_packing_into_its_grid() {
+    // Live run 14: the kind gave the tile size and no sheet size, so the
+    // model was asked for a whole sheet and drew a 4646x468 strip. A
+    // tile sheet is always drawn a tile at a time, its grid the spec's.
     let catalog = sheet_catalog(SHEET);
-    let set = named_set(&["grass-top", "dirt", "water"], json!(16));
+    let set = named_set(&["grass-top", "dirt", "leaf"], None);
     let job = sheet_job(&catalog, &set).unwrap().expect("a packed job");
     let sheet = job.sheet.expect("a sheet");
-    assert_eq!((sheet.size, sheet.tile), ((128, 128), (16, 16)));
+    assert_eq!((sheet.size, sheet.tile), ((48, 16), (16, 16)));
     assert_eq!(job.files, ["art/tilesets/pond-tiles-tiles.png"]);
     assert_eq!(job.count, 3);
     assert_eq!(job.rules, "16x16 pixels, pixel art, transparent background");
+    assert_eq!(job.pieces[2].shape, Some(PieceShape::Subject));
+    assert_eq!(job.pieces[2].look, "a small green leaf");
+    // The item's own tile size is its spec's.
+    let big = named_set(&["grass-top", "dirt"], Some(json!(32)));
+    let job = sheet_job(&catalog, &big).unwrap().unwrap();
+    assert_eq!(job.sheet.unwrap().size, (64, 32));
     // The item's own picture is the sheet it packs into, when it is a PNG.
     let mut held = set.clone();
     held.parts
@@ -527,43 +468,22 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_for_packing() {
 }
 
 #[test]
-fn a_sheet_is_packed_only_when_its_item_names_tiles_of_a_size_it_cuts_into() {
+fn a_sheet_whose_spec_is_not_complete_is_refused_with_what_it_lacks() {
     let catalog = sheet_catalog(SHEET);
-    let none = |set: &ItemRecord| sheet_job(&catalog, set).unwrap();
-    assert_eq!(none(&named_set(&[], json!(16))), None);
-    assert_eq!(none(&named_set(&["a"], json!("big"))), None);
-    assert_eq!(none(&named_set(&["a"], json!(128))), None);
-    let mut no_size = named_set(&["a"], json!(16));
-    no_size.fields.remove(TILE_SIZE);
-    assert_eq!(none(&no_size), None);
-    // A sheet with no size, or a picture without rules, packs nothing.
-    let free = sheet_catalog("image = { alpha = true }");
-    assert_eq!(
-        sheet_job(&free, &named_set(&["a"], json!(16))).unwrap(),
-        None
-    );
-    let plain = sheet_catalog("");
-    assert_eq!(
-        sheet_job(&plain, &named_set(&["a"], json!(16))).unwrap(),
-        None
-    );
-    // Nor does a dispatch aimed at no item's record.
+    let refused = sheet_job(&catalog, &named_set(&[], None)).unwrap_err();
+    assert!(refused.contains("/tiles"), "{refused}");
+    let refused = sheet_job(&catalog, &named_set(&["a"], Some(json!("big")))).unwrap_err();
+    assert!(refused.contains("/tile_size"), "{refused}");
+    // A dispatch aimed at no item's record has no tiles to draw.
     let root = tempfile::tempdir().unwrap();
     let agent = sprite_artist();
     let aim = key("tileset/pond-tiles");
     let at = (&catalog, Some(&aim), None);
     let job = prepare((&agent, &agent.graph), &tiles_task(None), at, root.path());
-    assert_eq!(job.unwrap(), None);
-    // More tiles than the sheet has cells is refused, in words.
-    let small = sheet_catalog("image = { size = \"32x16\" }");
-    let refused = sheet_job(&small, &named_set(&["a", "b", "c"], json!(16))).unwrap_err();
-    assert!(
-        refused.contains("holds 2 tiles of 16x16, not the 3"),
-        "{refused}"
-    );
+    assert!(job.unwrap_err().contains("fill the item's spec"));
     // An item whose sheet would be no project file is refused too.
     let outside = polywright_core::ItemId("../../../away".to_owned());
-    let mut far = named_set(&["a"], json!(16));
+    let mut far = named_set(&["a"], None);
     far.id = outside.clone();
     let aim = ItemKey {
         kind: kind("tileset"),
@@ -572,4 +492,41 @@ fn a_sheet_is_packed_only_when_its_item_names_tiles_of_a_size_it_cuts_into() {
     let at = (&catalog, Some(&aim), Some(&far));
     let refused = prepare((&agent, &agent.graph), &tiles_task(None), at, root.path());
     assert!(refused.is_err(), "{refused:?}");
+}
+
+#[test]
+fn a_still_picture_part_has_no_pieces_and_a_part_with_no_contract_none_either() {
+    let still = "contract = \"image@1\"\nspec = { width = 8, height = 8 }";
+    let mut kinds = hop_kinds();
+    kinds[0].parts[0].many = false;
+    let catalog = KindCatalog::with_project(kinds).0;
+    let agent = sprite_artist();
+    let aim = key("tileset/pond-tiles");
+    let root = tempfile::tempdir().unwrap();
+    let at = (&catalog, Some(&aim), None);
+    let job = prepare((&agent, &agent.graph), &tiles_task(None), at, root.path());
+    assert_eq!(job, Ok(None), "{still}");
+    let mut kinds = hop_kinds();
+    kinds[0].parts[0].contract = None;
+    let catalog = KindCatalog::with_project(kinds).0;
+    let at = (&catalog, Some(&aim), None);
+    let job = prepare(
+        (&agent, &agent.graph),
+        &tiles_task(Some(2)),
+        at,
+        root.path(),
+    );
+    assert_eq!(job, Ok(None));
+    // A set of pictures whose item gives a size its schema refuses can't
+    // be made.
+    let mut odd = item("tileset/pond-tiles");
+    odd.fields.insert("width".to_owned(), json!("wide"));
+    let at = (&hop_catalog(), Some(&aim), Some(&odd));
+    let refused = prepare(
+        (&agent, &agent.graph),
+        &tiles_task(Some(2)),
+        at,
+        root.path(),
+    );
+    assert!(refused.unwrap_err().contains("/width"));
 }

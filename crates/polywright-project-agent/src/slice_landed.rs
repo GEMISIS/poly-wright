@@ -239,7 +239,15 @@ impl Service {
             slots.dedup();
             let contracts: Vec<String> = slots
                 .into_iter()
-                .filter_map(|slot| Some(self.part_context(item.as_ref()?, slot)?.to_string()))
+                .filter_map(|slot| {
+                    let mut context = self.part_context(item.as_ref()?, slot)?;
+                    // The file's schema is the writer's; the code reads the
+                    // part by its spec.
+                    let object = context.as_object_mut()?;
+                    object.remove("file_schema");
+                    object.remove("summary");
+                    Some(context.to_string())
+                })
                 .collect();
             let mut line = format!("- {named}: {}", files.join("; "));
             for context in contracts {

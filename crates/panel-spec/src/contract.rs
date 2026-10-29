@@ -59,6 +59,8 @@ pub enum Contract {
     TileMap,
     /// The item's values file: a JSON object of its fields.
     Values,
+    /// Any other JSON written whole, of the JSON Schema its spec gives.
+    Data,
     /// A sound.
     Audio,
     /// A clip.
@@ -72,12 +74,13 @@ pub enum Contract {
 }
 
 /// Every contract, in the order [`Contract::id`] lists them.
-pub const ALL: [Contract; 10] = [
+pub const ALL: [Contract; 11] = [
     Contract::Image,
     Contract::TileSheet,
     Contract::SpriteAnimation,
     Contract::TileMap,
     Contract::Values,
+    Contract::Data,
     Contract::Audio,
     Contract::Video,
     Contract::Model3d,
@@ -255,6 +258,7 @@ impl Contract {
             Self::SpriteAnimation => "sprite_animation",
             Self::TileMap => "tile_map",
             Self::Values => "values",
+            Self::Data => "data",
             Self::Audio => "audio",
             Self::Video => "video",
             Self::Model3d => "model3d",
@@ -286,6 +290,9 @@ impl Contract {
                  tile sheet or null, and the entities placed on it"
             }
             Self::Values => "the item's values for the project's code: a JSON object of its fields",
+            Self::Data => {
+                "any other JSON written whole, held to the JSON Schema its spec's `schema` gives"
+            }
             Self::Audio => "a sound (its slot's purpose says what for)",
             Self::Video => "a clip of width x height pixels",
             Self::Model3d => "a 3D model",
@@ -299,7 +306,7 @@ impl Contract {
         match self {
             Self::Image | Self::TileSheet => &["image/*"],
             Self::SpriteAnimation => &["image/*", "application/json"],
-            Self::TileMap | Self::Values => &["application/json"],
+            Self::TileMap | Self::Values | Self::Data => &["application/json"],
             Self::Audio => &["audio/*"],
             Self::Video => &["video/*"],
             Self::Model3d => &["model/*"],
@@ -311,7 +318,7 @@ impl Contract {
     /// Whether its file is JSON written whole, checked against
     /// [`Contract::file_schema`] when written.
     pub const fn is_json(self) -> bool {
-        matches!(self, Self::TileMap | Self::Values)
+        matches!(self, Self::TileMap | Self::Values | Self::Data)
     }
 
     /// The parameters it is made and read by, as a JSON Schema object.
@@ -327,6 +334,10 @@ impl Contract {
             Self::SpriteAnimation => sprite::spec_properties(),
             Self::TileMap => tile_map::spec_properties(),
             Self::Values | Self::Model3d => json!({}),
+            Self::Data => json!({
+                "schema": {"type": "object",
+                           "description": "The JSON Schema its file holds to, in the subset PolyWright checks."},
+            }),
             Self::Audio => json!({
                 "loop": switch(false, "Whether it loops seamlessly."),
                 "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600,
@@ -361,6 +372,7 @@ impl Contract {
             (Self::TileSheet, Need::Make) => &["tile_size", "tiles"],
             (Self::SpriteAnimation, _) => &["frame_size", "states"],
             (Self::TileMap, _) => &["width", "height", "tileset"],
+            (Self::Data, _) => &["schema"],
             _ => &[],
         }
     }
@@ -370,6 +382,7 @@ impl Contract {
     pub const fn kind_only(self) -> &'static [&'static str] {
         match self {
             Self::TileMap => &["tileset"],
+            Self::Data => &["schema"],
             _ => &[],
         }
     }
@@ -381,6 +394,7 @@ impl Contract {
             Self::TileMap => Some(tile_map::file_schema()),
             Self::SpriteAnimation => Some(sprite::index_schema()),
             Self::Values => Some(json!({"type": "object"})),
+            Self::Data => Some(json!({"description": "The schema its spec's `schema` gives."})),
             _ => None,
         }
     }
@@ -451,6 +465,17 @@ pub fn resolve(
         errors = match contract {
             Contract::TileSheet => tile_sheet::check_spec(&spec),
             Contract::SpriteAnimation => sprite::check_spec(&spec),
+            Contract::Data => match schema::check(&spec["schema"]) {
+                Ok(()) => Vec::new(),
+                Err(error) => vec![
+                    ContractError::new(
+                        &format!("/schema{}", error.pointer),
+                        "a JSON Schema PolyWright checks",
+                        error.message,
+                    )
+                    .fix("use only the JSON Schema keywords PolyWright reads"),
+                ],
+            },
             _ => Vec::new(),
         };
     }

@@ -30,8 +30,10 @@ name = "Fighter"
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-image = { pixel_art = true, alpha = true }
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
+pixel_art = true
+alpha = true
 frame_size = "4x4"
 states = [{ name = "idle", frames = 2 }, { name = "walk", frames = 2 }, { name = "attack", frames = 2 }]
 [layout]
@@ -246,7 +248,7 @@ fn ended(id: &str, agent: &str, job: AnimationJob, status: TaskStatus) -> TaskRe
 
 fn job(state: Option<&str>, redraw: Option<Redraw>) -> AnimationJob {
     let fighter: KindDef = toml::from_str(FIGHTER).unwrap();
-    let spec = fighter.parts[0].animation.clone().unwrap();
+    let spec = fighter.parts[0].animation().unwrap();
     let ask = AnimationAsk {
         state: state.map(str::to_owned),
         budget: Budget::Cheap,

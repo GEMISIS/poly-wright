@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use polywright_core::TaskId;
-use polywright_core::kind::pieces::{PiecesJob, Planning, TILE_NAMES};
+use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning};
 use polywright_core::kind::{KindId, Layout};
 use polywright_core::landing::Lander;
 use polywright_core::store::{FsStateStore, ItemStore};
@@ -35,14 +35,18 @@ fn rig() -> (Unit, PathBuf) {
     (rig.unit(), workspace.dir)
 }
 
-/// Six pond tiles, two of them named, planned over `held` (the files the
-/// set has), or only those missing.
+/// Three pond pictures, the first two named, planned over `held` (the
+/// files the set has), or only those missing.
 fn job(held: &[String], missing: bool) -> PiecesJob {
-    job_named(&["grass".to_owned(), "dirt".to_owned()], held, missing)
+    let mut job = job_named(held, missing);
+    for (piece, name) in job.pieces.iter_mut().zip(["grass", "dirt"]) {
+        piece.name = Some(name.to_owned());
+    }
+    job
 }
 
-/// Three pond tiles, named by `names`, planned over `held`.
-fn job_named(names: &[String], held: &[String], missing: bool) -> PiecesJob {
+/// Three pond pictures, planned over `held`.
+fn job_named(held: &[String], missing: bool) -> PiecesJob {
     let layout = Layout::new("art/tiles", "{id}-{slot}.{ext}");
     let kind = KindId::new("tileset").unwrap();
     let planning = Planning {
@@ -50,7 +54,6 @@ fn job_named(names: &[String], held: &[String], missing: bool) -> PiecesJob {
         id: "pond",
         layout: (&layout, "png"),
         count: Some(3),
-        names,
         held,
         missing,
     };
@@ -72,58 +75,6 @@ fn sheet() -> Vec<u8> {
     out.into_inner()
 }
 
-/// The names `dir`'s pond keeps for its tiles.
-fn tile_names(dir: &Path) -> Option<serde_json::Value> {
-    let pond = made(dir).load_item(&key("tileset/pond")).unwrap().unwrap();
-    pond.fields.get(TILE_NAMES).cloned()
-}
-
-#[test]
-fn landing_names_the_tiles_from_the_plan_in_their_order() {
-    // Live run 7: the set named none of its tiles, and its tiles were
-    // never named. The plan writes each piece's region beginning with its
-    // name; landing reads it, and the set keeps the names in tile order.
-    let (unit, dir) = rig();
-    let backend = &unit.rig.backend.inner;
-    for said in [
-        "piece 1 grass-top: a ground tile",
-        "dirt: earth",
-        "a slab of stone with no name",
-    ] {
-        backend.on_run_region(Ok(Some(said.to_owned())));
-    }
-    stage(
-        &dir,
-        &[
-            ("1.png", drawn(64)),
-            ("2.png", drawn(64)),
-            ("3.png", drawn(64)),
-        ],
-    );
-    let (result, kept) = keep_as(
-        &unit,
-        &record(job_named(&[], &[], false)),
-        TaskStatus::Succeeded,
-    );
-    assert_eq!(kept.missing, None, "{:?}", result.notes);
-    assert_eq!(
-        tile_names(&dir),
-        Some(serde_json::json!(["grass-top", "dirt", "tiles-3"]))
-    );
-    // Each name was read from its piece's region of the run.
-    let asked: Vec<String> = backend
-        .calls()
-        .into_iter()
-        .filter_map(|call| match call {
-            polywright_backend::fake::FakeBackendCall::RunRegion { run_id, region } => {
-                Some(format!("{run_id}/{region}"))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(asked, ["run_1/piece_1", "run_1/piece_2", "run_1/piece_3"]);
-}
-
 /// A red disc on a grey margin, as a PNG.
 fn disc() -> Vec<u8> {
     let picture = image::RgbaImage::from_fn(64, 64, |x, y| {
@@ -139,27 +90,18 @@ fn disc() -> Vec<u8> {
 }
 
 #[test]
-fn a_piece_the_plan_calls_a_fill_lands_solid_and_a_subject_cut_out() {
+fn a_piece_its_spec_calls_a_fill_lands_solid_and_a_subject_cut_out() {
     // Live run 9's tiles all landed solid, the decorations on the pastel
-    // squares they were drawn on. The plan says which each piece is.
+    // squares they were drawn on. The spec says which each piece is.
     let (unit, dir) = rig();
-    let backend = &unit.rig.backend.inner;
-    for said in [
-        "pond-water: fill. Still water edge to edge",
-        "lily: subject. A red flower",
-        "stone: a grey block",
-    ] {
-        backend.on_run_region(Ok(Some(said.to_owned())));
-    }
     stage(
         &dir,
         &[("1.png", disc()), ("2.png", disc()), ("3.png", disc())],
     );
-    let (result, kept) = keep_as(
-        &unit,
-        &record(job_named(&[], &[], false)),
-        TaskStatus::Succeeded,
-    );
+    let mut asked = job_named(&[], false);
+    asked.pieces[0].shape = Some(PieceShape::Fill);
+    asked.pieces[1].shape = Some(PieceShape::Subject);
+    let (result, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
     let corner = |n: u32| {
         let path = dir.join(format!("art/tiles/pond-tiles-{n}.png"));
@@ -194,11 +136,7 @@ fn a_piece_that_is_no_picture_or_all_background_is_not_kept_and_said() {
             ("3.png", disc()),
         ],
     );
-    let (result, _) = keep_as(
-        &unit,
-        &record(job_named(&[], &[], false)),
-        TaskStatus::Succeeded,
-    );
+    let (result, _) = keep_as(&unit, &record(job_named(&[], false)), TaskStatus::Succeeded);
     let notes = &result.notes;
     assert!(
         says(notes, "piece 1 wasn't kept: PolyWright couldn't make it"),
@@ -211,94 +149,6 @@ fn a_piece_that_is_no_picture_or_all_background_is_not_kept_and_said() {
         ),
         "{notes:?}"
     );
-}
-
-#[test]
-fn a_set_s_own_names_are_kept_and_a_redrawn_tile_keeps_its_place_s_name() {
-    // The job's names (the set's) name what it draws; a file it didn't
-    // draw keeps the name it had.
-    let (unit, dir) = rig();
-    let held = [
-        "art/tiles/pond-tiles.png".to_owned(),
-        "art/tiles/pond-tiles-2.png".to_owned(),
-        "art/tiles/pond-tiles-3.png".to_owned(),
-    ];
-    let mut pond = item("tileset/pond");
-    pond.fields
-        .insert(TILE_NAMES.to_owned(), serde_json::json!(["a", "b", "c"]));
-    std::fs::create_dir_all(dir.join("art/tiles")).unwrap();
-    for path in &held {
-        let bytes = drawn(16);
-        std::fs::write(dir.join(path), &bytes).unwrap();
-        pond.parts.push(part("tiles", path, "image/png", &bytes));
-    }
-    FsStateStore::new(&dir).save_item(&pond).unwrap();
-    let names = ["a".to_owned(), "dirt".to_owned(), "c".to_owned()];
-    let mut asked = job_named(&names, &held, false);
-    asked.pieces.retain(|piece| piece.n == 2);
-    stage(&dir, &[("2.png", drawn(64))]);
-    let (result, _) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
-    assert!(result.notes.is_empty(), "{:?}", result.notes);
-    assert_eq!(
-        tile_names(&dir),
-        Some(serde_json::json!(["a", "dirt", "c"]))
-    );
-    // A name that is no text, or empty, names nothing: a tile redrawn
-    // that its plan named none of is called by its place.
-    let (unit, dir) = rig();
-    let mut pond = item("tileset/pond");
-    pond.fields
-        .insert(TILE_NAMES.to_owned(), serde_json::json!(["a", "", 3]));
-    std::fs::create_dir_all(dir.join("art/tiles")).unwrap();
-    for path in &held {
-        let bytes = drawn(16);
-        std::fs::write(dir.join(path), &bytes).unwrap();
-        pond.parts.push(part("tiles", path, "image/png", &bytes));
-    }
-    FsStateStore::new(&dir).save_item(&pond).unwrap();
-    let mut asked = job_named(&[], &held, false);
-    asked.pieces.retain(|piece| piece.n == 2);
-    stage(&dir, &[("2.png", drawn(64))]);
-    keep_as(&unit, &record(asked), TaskStatus::Succeeded);
-    assert_eq!(
-        tile_names(&dir),
-        Some(serde_json::json!(["a", "tiles-2", "tiles-3"]))
-    );
-    // Named by none, a set keeps no names.
-    let (unit, dir) = rig();
-    stage(&dir, &[("1.png", drawn(64))]);
-    let mut lone = job_named(&[], &[], false);
-    lone.pieces.truncate(1);
-    keep_as(&unit, &record(lone), TaskStatus::Succeeded);
-    assert_eq!(tile_names(&dir), None);
-}
-
-#[test]
-fn a_kind_that_takes_no_tile_names_keeps_the_tiles_and_says_so() {
-    let (unit, dir) = rig();
-    let mut kinds = hop_kinds();
-    kinds[0].fields = Some(serde_json::json!({
-        "type": "object",
-        "properties": {"title": {"type": "string"}},
-        "additionalProperties": false
-    }));
-    for kind in &kinds {
-        unit.rig.store.inner.save_kind(kind).unwrap();
-    }
-    stage(&dir, &[("1.png", drawn(64))]);
-    let (result, kept) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
-    assert!(kept.missing.is_none());
-    assert!(
-        says(
-            &result.notes,
-            "The names of tileset/pond's tiles weren't kept: its kind's fields take no tile_names."
-        ),
-        "{:?}",
-        result.notes
-    );
-    assert_eq!(tile_names(&dir), None);
-    let pond = made(&dir).load_item(&key("tileset/pond")).unwrap().unwrap();
-    assert_eq!(pond.parts.len(), 1, "the tile landed");
 }
 
 #[test]
@@ -320,7 +170,6 @@ fn a_piece_drawn_as_a_sheet_of_pieces_is_not_kept() {
     );
     assert!(says(&result.notes, "piece 2 (dirt) is missing"));
     assert!(!dir.join("art/tiles/pond-tiles-2.png").exists());
-    assert_eq!(tile_names(&dir), Some(serde_json::json!(["grass"])));
 }
 
 /// Packed earth edge to edge, its pebbles strewn in rows, as live run
@@ -350,20 +199,15 @@ fn a_fill_is_never_taken_for_a_sheet() {
         "the look-alike reads as one"
     );
     let (unit, dir) = rig();
-    let backend = &unit.rig.backend.inner;
-    for said in [
-        "grass: fill. Grass",
-        "dirt: fill. Packed earth with pebbles",
-    ] {
-        backend.on_run_region(Ok(Some(said.to_owned())));
-    }
     stage(&dir, &[("1.png", drawn(64)), ("2.png", pebbled_dirt())]);
     let mut asked = job(&[], false);
     asked.pieces.truncate(2);
+    for piece in &mut asked.pieces {
+        piece.shape = Some(PieceShape::Fill);
+    }
     let (result, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
     assert!(dir.join("art/tiles/pond-tiles-2.png").exists());
-    assert_eq!(tile_names(&dir), Some(serde_json::json!(["grass", "dirt"])));
 }
 
 fn record(job: PiecesJob) -> TaskRecord {
@@ -598,7 +442,7 @@ fn pieces_that_cannot_be_read_written_or_named_are_said_and_two_missing_are_list
 fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lands_nothing() {
     let (unit, dir) = rig();
     let mut kinds = hop_kinds();
-    kinds[0].parts[0].image = None;
+    kinds[0].parts[0].contract = None;
     for kind in &kinds {
         unit.rig.store.inner.save_kind(kind).unwrap();
     }
@@ -625,7 +469,7 @@ fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lan
 fn a_piece_planned_as_jpeg_lands_as_jpeg() {
     let (unit, dir) = rig();
     let mut kinds = hop_kinds();
-    kinds[0].parts[0].image = None;
+    kinds[0].parts[0].contract = None;
     kinds[0].parts[0].accepts = vec!["image/jpeg".to_owned()];
     for kind in &kinds {
         unit.rig.store.inner.save_kind(kind).unwrap();
@@ -640,25 +484,45 @@ fn a_piece_planned_as_jpeg_lands_as_jpeg() {
     assert_eq!(&bytes[..2], [0xFF, 0xD8], "a JPEG");
 }
 
-/// The pond set of a sheet kind (`image` its rules), naming three tiles,
-/// holding `held` at the sheet's file when there is one; and its job.
-fn packed_pond(unit: &Unit, dir: &Path, image: &str, held: Option<Vec<u8>>) -> PiecesJob {
+/// The pond set of a `tile_sheet@1` kind of 16 pixel tiles, two to a row
+/// (`spec` the kind's other values), its spec naming three tiles, holding
+/// `held` at the sheet's file when there is one; and its job.
+fn packed_pond(unit: &Unit, dir: &Path, spec: &str, held: Option<Vec<u8>>) -> PiecesJob {
     use polywright_core::kind::pieces::Sheet;
-    let kind = crate::pieces::tests::sheet_kind(image);
+    use polywright_core::kind::tile_sheet::{SheetSpec, TileSpec};
+    let text = format!(
+        "id = \"tileset\"\nname = \"Tile Set\"\n[[parts]]\nname = \"tiles\"\n\
+         accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\n\
+         spec = {{ tile_size = 16, columns = 2{spec} }}\n[layout]\nfolder = \"art/tilesets\"\n"
+    );
+    let kind: polywright_core::kind::KindDef = toml::from_str(&text).unwrap();
     unit.rig.store.inner.save_kind(&kind).unwrap();
     let path = "art/tilesets/pond.png";
-    let names = ["grass", "dirt", "water"].map(str::to_owned);
+    let tiles: Vec<TileSpec> = ["grass", "dirt", "water"]
+        .map(|name| TileSpec {
+            name: name.to_owned(),
+            shape: PieceShape::Fill,
+            look: String::new(),
+        })
+        .to_vec();
     let mut pond = item("tileset/pond");
     pond.fields
-        .insert(TILE_NAMES.to_owned(), serde_json::json!(names));
+        .insert("tiles".to_owned(), serde_json::to_value(&tiles).unwrap());
     if let Some(bytes) = held {
         std::fs::create_dir_all(dir.join("art/tilesets")).unwrap();
         std::fs::write(dir.join(path), &bytes).unwrap();
         pond.parts.push(part("tiles", path, "image/png", &bytes));
     }
     FsStateStore::new(dir).save_item(&pond).unwrap();
-    let sheet = Sheet::new((32, 32), (16, 16)).unwrap();
-    PiecesJob::packed((&kind.id, "tiles"), path, &names, sheet).unwrap()
+    let spec = SheetSpec {
+        tile_size: 16,
+        columns: 2,
+        tiles: tiles.clone(),
+        alpha: true,
+        pixel_art: false,
+    };
+    let sheet = Sheet::new(spec.size(), (16, 16)).unwrap();
+    PiecesJob::packed((&kind.id, "tiles"), path, &tiles, sheet).unwrap()
 }
 
 /// A 32x32 sheet whose last cell is blue, as a PNG.
@@ -677,8 +541,7 @@ fn a_sheet_s_pieces_are_packed_into_its_cells_over_the_sheet_it_had() {
     // Live run 12's tile set kept one 128x128 sheet of 16 px tiles: each
     // tile is drawn on its own and packed into its cell, in order.
     let (unit, dir) = rig();
-    let image = "image = { size = \"32x32\", alpha = true, pixel_art = true }";
-    let job = packed_pond(&unit, &dir, image, Some(blue_corner()));
+    let job = packed_pond(&unit, &dir, ", pixel_art = true", Some(blue_corner()));
     stage(&dir, &[("1.png", drawn(64)), ("2.png", drawn(64))]);
     let (result, kept) = keep_as(&unit, &record(job), TaskStatus::Succeeded);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
@@ -701,17 +564,14 @@ fn a_sheet_s_pieces_are_packed_into_its_cells_over_the_sheet_it_had() {
     let pond = made(&dir).load_item(&key("tileset/pond")).unwrap().unwrap();
     let files: Vec<&str> = pond.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(files, ["art/tilesets/pond.png"]);
-    assert_eq!(
-        tile_names(&dir),
-        Some(serde_json::json!(["grass", "dirt", "water"]))
-    );
+    assert!(pond.fields.get("tile_names").is_none());
 }
 
 #[test]
 fn a_sheet_starts_clear_when_it_had_none_of_its_size_and_says_what_it_could_not_keep() {
     // A sheet of another size, or none, starts clear.
     let (unit, dir) = rig();
-    let job = packed_pond(&unit, &dir, "image = { size = \"32x32\" }", Some(drawn(16)));
+    let job = packed_pond(&unit, &dir, "", Some(drawn(16)));
     stage(
         &dir,
         &[("1.png", drawn(64)), ("2.png", b"no picture".to_vec())],
@@ -726,7 +586,7 @@ fn a_sheet_starts_clear_when_it_had_none_of_its_size_and_says_what_it_could_not_
         "{:?}",
         result.notes
     );
-    // Rules that say nothing but a size still pack, the cell's size.
+    // A kind that gives only the tile size still packs, the cell's size.
     let (unit, dir) = rig();
     let job = packed_pond(&unit, &dir, "", None);
     stage(&dir, &[("1.png", drawn(64))]);

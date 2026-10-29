@@ -692,8 +692,11 @@ fn contract_holds(part: &PartSpec, bytes: &[u8]) -> Result<(), String> {
              whole sheet handed back is never kept",
             part.contract
         )),
-        Contract::TileMap | Contract::Values => {
-            let schema = part.contract.contract.file_schema().unwrap_or_default();
+        Contract::TileMap | Contract::Values | Contract::Data => {
+            let schema = match part.contract.contract {
+                Contract::Data => part.spec["schema"].clone(),
+                other => other.file_schema().unwrap_or_default(),
+            };
             let doc: serde_json::Value = serde_json::from_slice(bytes)
                 .map_err(|error| format!("it isn't JSON ({error})"))?;
             let errors = panel_spec::contract::from_schema(

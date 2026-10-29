@@ -35,6 +35,7 @@ use serde_json::{Map, Value, json};
 
 pub use animation::{AnimationSpec, AnimationState, AnimationStorage};
 pub use contracts::{PartSpec, spec_field};
+pub use panel_spec::contract::tile_sheet;
 pub use panel_spec::contract::{Contract, ContractError, ContractRef};
 
 /// The core kind of any project file, in any format.
@@ -1061,8 +1062,7 @@ impl KindCatalog {
         fields: &serde_json::Map<String, Value>,
     ) -> Option<Result<PartSpec, Vec<ContractError>>> {
         let def = self.get(kind)?;
-        let part = def.parts.iter().find(|part| part.name == slot)?;
-        contracts::part_spec(def, part, fields)
+        contracts::part_spec(def, self.slot(kind, slot)?, fields)
     }
 
     /// The kind `id`, resolved, if the catalog has it.

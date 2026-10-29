@@ -7,11 +7,12 @@ use serde_json::{Value, json};
 use super::FIELD_TYPES;
 
 /// Every contract a part may hold to, as a part names it.
-pub(super) const CONTRACTS: [&str; 9] = [
+pub(super) const CONTRACTS: [&str; 10] = [
     "image@1",
     "tile_sheet@1",
     "sprite_animation@1",
     "tile_map@1",
+    "data@1",
     "audio@1",
     "video@1",
     "model3d@1",
@@ -61,7 +62,7 @@ pub(super) fn proposed_kind() -> Value {
                         "accepts": text("The mime patterns its files may have, comma-separated: type/subtype, type/* or */*, such as \"image/*\", \"video/mp4\", \"audio/*\", \"model/gltf-binary\" or \"text/markdown\"."),
                         "many": many,
                         "description": text("What goes in it."),
-                        "contract": {"type": "string", "enum": CONTRACTS, "description": "The contract its file holds to: image@1 (a still picture of an exact size), tile_sheet@1 (a grid of named tiles), sprite_animation@1 (a picture that moves), tile_map@1 (a grid of tiles of a linked tile set, with things placed on it), audio@1, video@1, model3d@1, text@1 or code@1."},
+                        "contract": {"type": "string", "enum": CONTRACTS, "description": "The contract its file holds to: image@1 (a still picture of an exact size), tile_sheet@1 (a grid of named tiles), sprite_animation@1 (a picture that moves), tile_map@1 (a grid of tiles of a linked tile set, with things placed on it), data@1 (any other JSON, of the JSON Schema its spec gives), audio@1, video@1, model3d@1, text@1 or code@1."},
                         "spec": {"type": "object", "description": "The contract's parameters every item of the kind shares, as the `contracts` context lists them, such as {\"width\": 64, \"height\": 64, \"alpha\": true} for image@1, {\"tile_size\": 16} for tile_sheet@1 (each item names its own tiles), {\"frame_size\": \"32x32\", \"states\": [{\"name\": \"idle\", \"frames\": 4}]} for sprite_animation@1, {\"width\": 40, \"height\": 12, \"tileset\": \"<its one-item ref to the tile set>\", \"entities\": [{\"name\": \"start\"}]} for tile_map@1; {} when it has none."},
                         "glob": text("Only for a kind with discover: the item's files it takes, relative to the item's folder, such as \"src/**/*.rs\", \"Cargo.toml\" or \"{id}.*\".")
                     },

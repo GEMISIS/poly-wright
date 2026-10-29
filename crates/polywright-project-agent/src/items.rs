@@ -375,22 +375,24 @@ impl Service {
         for named in produces {
             let slots = named.slots(&catalog).into_iter();
             for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
-                let Some(image) = slot.image() else { continue };
+                // An animation's frames have a guide of their own
+                // ([`crate::animate`]).
+                let still = slot.image().filter(|_| slot.animation().is_none());
+                let Some(image) = still else { continue };
                 pieces |= crate::pieces::many_stills(slot);
                 // A sheet packed from its tiles is drawn a tile at a time:
                 // live run 12's brief asked for the 128x128 sheet itself.
                 let packed = sheet.filter(|job| job.kind == named.kind && job.slot == slot.name);
-                let _ = match packed {
-                    Some(job) => {
+                let _ = match packed.and_then(|job| Some((job, job.sheet?))) {
+                    Some((job, grid)) => {
                         pieces = true;
+                        let (width, height) = grid.size;
                         writeln!(
                             text,
-                            "- {}'s {} is kept as one sheet of {}, which PolyWright packs from \
-                             its pieces, each drawn as a picture of {}.",
-                            named.kind,
-                            slot.name,
-                            image.describe(),
-                            job.rules
+                            "- {}'s {} is kept as one sheet of exactly {width}x{height} pixels, \
+                             its spec's grid, which PolyWright packs from its tiles, each drawn \
+                             as a picture of {}.",
+                            named.kind, slot.name, job.rules
                         )
                     }
                     None => writeln!(

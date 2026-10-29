@@ -38,15 +38,15 @@ use serde_json::Value;
 use crate::service::Service;
 
 /// What a piece that writes a data part is held to.
-pub(crate) const EVERY_CELL: &str = "it holds to its contract exactly, as its `part_spec` \
-    context says: every field the contract's file schema requires, nothing it doesn't take, \
+pub(crate) const EVERY_CELL: &str = "it holds to its contract exactly, as the task gives \
+    it: every field the contract's file schema requires, nothing it doesn't take, \
     and every value as the spec says (a map's size, each cell a tile of its tile set or null)";
 
 /// What a slice's piece that makes a data part is told, instead of the
 /// cheap-media hint: data is small already, so it is made whole.
 pub(crate) const WHOLE_DATA: &str = "This is the project's first working slice: keep it \
-    small, but write the part whole, exactly as its contract and spec say (the `part_spec` \
-    context), never only its size.";
+    small, but write the part whole, exactly as its contract and spec say (given with the \
+    task, and by describe_part), never only its size.";
 
 /// Whether a part taking `accepts` keeps JSON.
 pub(crate) fn is_json(accepts: &[String]) -> bool {
@@ -98,11 +98,12 @@ impl Service {
         files::part_context(&catalog, record, slot, &|key| self.lookup(key))?.ok()
     }
 
-    /// [`Self::part_context`] as words for a task: ` It holds to its
-    /// contract, exactly: {...}`; empty when it has none.
+    /// [`Self::part_context`] as words for a task
+    /// ([`crate::slice_build::LAYOUT_SAID`], then the JSON); empty when it
+    /// has none.
     pub(crate) fn layout_words(&self, item: &ItemRecord, slot: &str) -> String {
         self.part_context(item, slot)
-            .map(|context| format!(" It holds to its contract, exactly: {context}"))
+            .map(|context| format!("{}{context}", crate::slice_build::LAYOUT_SAID))
             .unwrap_or_default()
     }
 

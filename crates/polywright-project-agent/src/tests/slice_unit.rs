@@ -902,7 +902,8 @@ name = "Bat"
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
 frame_size = "4x4"
 states = [{ name = "flap", frames = 8 }]
 "#,
@@ -948,7 +949,8 @@ name = "Bat"
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
 frame_size = "4x4"
 states = [{ name = "flap", frames = 2 }, { name = "perch", frames = 2 }, { name = "dive", frames = 2 }]
 "#,
@@ -1378,7 +1380,8 @@ name = "Character"
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
 frame_size = "32x32"
 states = [{ name = "idle", frames = 4 }]
 "#,
@@ -1429,13 +1432,16 @@ states = [{ name = "idle", frames = 4 }]
     let unit = unit(rig, Some(record.clone()));
     let plan: SlicePlanned = serde_json::from_value(record.slice.clone().unwrap()).unwrap();
     let landed = unit.service.slice_landed(&plan, &record);
-    assert_eq!(
-        landed.parts,
-        [
+    assert_eq!(landed.parts.len(), 1, "{:?}", landed.parts);
+    assert!(
+        landed.parts[0].starts_with(
             "- character/frog's sprite: art/frog-sprite.json (application/json), its index: \
              {\"states\":[{\"frames\":[{\"x\":0,\"y\":0}],\"name\":\"idle\"}]}; \
-             art/frog-sprite.png (image/png, 64x32)"
-        ]
+             art/frog-sprite.png (image/png, 64x32); its contract: \
+             {\"contract\":\"sprite_animation@1\",\"slot\":\"sprite\",\"spec\":"
+        ),
+        "{:?}",
+        landed.parts
     );
     assert_eq!(landed.missing, ["- track/loop: failed: no model"]);
     assert_eq!(
@@ -1444,8 +1450,8 @@ states = [{ name = "idle", frames = 4 }]
     );
 }
 
-/// Live run 8's pond: a tile set of seven named tiles, and a level that
-/// links to it, planned up to column 15, whose map no agent makes.
+/// Live run 8's pond: a tile sheet of seven named tiles, and a level that
+/// links to it, whose 16x4 map no agent makes.
 fn pond() -> (Rig, CreationRecord) {
     let rig = Rig::new(Vec::new());
     for text in [
@@ -1455,7 +1461,8 @@ name = "Tile Set"
 [[parts]]
 name = "tiles"
 accepts = ["image/*"]
-many = true
+contract = "tile_sheet@1"
+spec = { tile_size = 16 }
 [layout]
 folder = "art/tiles"
 "#,
@@ -1469,6 +1476,8 @@ format = "unit:flies"
 name = "map"
 accepts = ["application/json"]
 description = "Tile map layout for this level."
+contract = "tile_map@1"
+spec = { width = 16, height = 4, tileset = "tileset", entities = [{ name = "fly" }] }
 [[refs]]
 name = "tileset"
 kind = "tile-set"
@@ -1489,17 +1498,21 @@ folder = "levels"
         "sandy-shore",
     ];
     let mut tiles = super::kinds::item("tile-set/pond");
-    tiles.fields.insert("tile_names".to_string(), json!(names));
+    let spec: Vec<serde_json::Value> = names
+        .iter()
+        .map(|name| json!({"name": name, "shape": "fill"}))
+        .collect();
+    tiles.fields.insert("tiles".to_string(), json!(spec));
     let mut png = Vec::new();
-    image::RgbaImage::new(16, 16)
+    image::RgbaImage::new(112, 16)
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
         .unwrap();
-    for n in 1..=7 {
-        let path = format!("art/tiles/pond-tiles-{n}.png");
-        tiles
-            .parts
-            .push(super::kinds::part("tiles", &path, "image/png", &png));
-    }
+    tiles.parts.push(super::kinds::part(
+        "tiles",
+        "art/tiles/pond-tiles.png",
+        "image/png",
+        &png,
+    ));
     rig.store.inner.save_item(&tiles).unwrap();
     let mut level = super::kinds::item("level/one");
     level.fields.insert(
@@ -1507,10 +1520,6 @@ folder = "levels"
         json!("Frog starts col 1; platforms cols 3-4, 11-12; goal col 15."),
     );
     level.fields.insert("fly_count".to_string(), json!(3));
-    // A link to an item that isn't there is passed over.
-    level
-        .refs
-        .push(super::kinds::link("tileset", "tile-set/gone"));
     level
         .refs
         .push(super::kinds::link("tileset", "tile-set/pond"));
@@ -1535,23 +1544,24 @@ fn the_code_writing_a_layout_is_told_its_tile_set_s_names_and_its_planned_size()
     let laid = unit.service.laid_out_parts(&plan);
     assert_eq!(laid.len(), 1, "{laid:?}");
     for said in [
-        "- level/one's map: levels/one-map.json It is drawn from tile-set/pond: each cell (or \
-         its legend) names its tile exactly as tile-set/pond does, or by its place from 0",
-        "0 grass-top (art/tiles/pond-tiles-1.png), 1 dirt-fill (art/tiles/pond-tiles-2.png)",
-        "6 sandy-shore (art/tiles/pond-tiles-7.png).",
-        "It is 16 cells wide (its description places things up to column 15, counting from 0).",
+        "- level/one's map: levels/one-map.json It holds to its contract, exactly: {",
+        "\"contract\":\"tile_map@1\"",
+        "\"tileset\":{\"item\":\"pond\",\"tiles\":[\"grass-top\",\"dirt-fill\",",
+        "\"sandy-shore\"]}",
+        "\"width\":16",
     ] {
         assert!(laid[0].contains(said), "{said}\n{}", laid[0]);
     }
     let landed = unit.service.slice_landed(&plan, &record);
     assert!(
         landed.parts[0].starts_with(
-            "- tile-set/pond's tiles: art/tiles/pond-tiles-1.png (image/png, 16x16, tile 0: \
-             grass-top); art/tiles/pond-tiles-2.png (image/png, 16x16, tile 1: dirt-fill)"
+            "- tile-set/pond's tiles: art/tiles/pond-tiles.png (image/png, 112x16); its \
+             contract: {\"contract\":\"tile_sheet@1\""
         ),
         "{:?}",
         landed.parts
     );
+    assert!(landed.parts[0].contains("\"tile_size\":16"));
     assert_eq!(
         landed.values,
         ["- level/one (values file: data/level/one.json): fly_count = 3 flies"]
@@ -1560,7 +1570,7 @@ fn the_code_writing_a_layout_is_told_its_tile_set_s_names_and_its_planned_size()
     let (task, acceptance) = crate::slice_build::code_brief(&plan, &commands, &laid, &landed);
     assert!(task.contains(&laid[0]));
     assert!(acceptance.contains(&crate::slice_build::LAYOUT_HELD.to_string()));
-    // A layout told nothing of its tiles or size isn't held to them.
+    // A part told no contract isn't held to one.
     let (_, plain) = crate::slice_build::code_brief(
         &plan,
         &commands,
@@ -1582,11 +1592,10 @@ fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
         .load_item(&polywright_core::item::ItemKey::parse("level/one").unwrap())
         .unwrap()
         .unwrap();
-    let map = json!({
-        "width": 40, "height": 1,
-        "legend": {"0": "empty", "1": "grass (solid)", "2": "dirt-fill"},
-        "tiles": [vec![1; 40]]
-    });
+    let mut grid = vec![vec![serde_json::Value::Null; 16]; 4];
+    grid[3][2] = json!("grass (solid)");
+    let map = json!({"width": 16, "height": 4, "tileset": "pond", "grid": grid, "entities": [
+        {"kind": "fly", "x": 40, "y": 0}]});
     let bytes = serde_json::to_vec(&map).unwrap();
     std::fs::create_dir_all(root.join("levels")).unwrap();
     std::fs::write(root.join("levels/one-map.json"), &bytes).unwrap();
@@ -1598,26 +1607,27 @@ fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
     ));
     unit.service.store.save_item(&level).unwrap();
     let gaps = unit.service.layout_gaps();
-    assert_eq!(gaps.len(), 2, "{gaps:?}");
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    let lines: Vec<&str> = gaps[0].lines().collect();
     assert!(
-        gaps[0].starts_with(
-            "level/one's map's legend names tiles tile-set/pond hasn't: \"grass (solid)\"."
+        lines[0].starts_with(
+            "level/one's map at /grid/3/2: expected null or one of the tile set's tiles \
+             (grass-top, dirt-fill,"
         ),
         "{gaps:?}"
     );
-    assert_eq!(
-        gaps[1],
-        "level/one's map is 40 cells wide, but it is planned 16 wide: its description places \
-         things up to column 15."
-    );
+    assert!(lines[1].starts_with("level/one's map at /entities/0: expected a cell inside"));
     // The gap review says them.
     let subjects = unit.service.subjects(None);
     assert_eq!(subjects.layouts, gaps);
     let lines = crate::gaps::gaps(&subjects, &[], &std::collections::BTreeMap::new());
-    assert!(lines.contains(&gaps[1]), "{lines:?}");
-    // A map that isn't JSON is no layout to check; no kinds, no gaps.
+    assert!(
+        lines.iter().any(|line| line.contains("/grid/3/2")),
+        "{lines:?}"
+    );
+    // A map that isn't JSON says so; no kinds, no gaps.
     std::fs::write(root.join("levels/one-map.json"), "not json").unwrap();
-    assert!(unit.service.layout_gaps().is_empty());
+    assert!(unit.service.layout_gaps()[0].contains("expected JSON"));
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.layout_gaps().is_empty());
 }
@@ -1719,13 +1729,10 @@ fn a_level_map_drawn_by_its_own_agent_waits_for_its_tile_set_and_is_told_its_til
     let map = &titled("Slice: level/one")[0];
     for said in [
         crate::slice_landed::LANDED,
-        "- tile-set/pond's tiles: art/tiles/pond-tiles-1.png (image/png, 16x16, tile 0: \
-         grass-top)",
-        "It is drawn from tile-set/pond: each cell (or its legend) names its tile exactly as \
-         tile-set/pond does",
-        panel_spec::tiles::EMPTY_CELL_WORDS,
-        "0 grass-top (art/tiles/pond-tiles-1.png), 1 dirt-fill (art/tiles/pond-tiles-2.png)",
-        "It is 16 cells wide",
+        "- tile-set/pond's tiles: art/tiles/pond-tiles.png (image/png, 112x16); its contract:",
+        "The item's map part: It holds to its contract, exactly: {",
+        "\"tiles\":[\"grass-top\",\"dirt-fill\",",
+        "\"width\":16",
     ] {
         assert!(
             map.instructions.contains(said),
@@ -1735,7 +1742,10 @@ fn a_level_map_drawn_by_its_own_agent_waits_for_its_tile_set_and_is_told_its_til
     }
     // Only what it waited for is told: no values, no other item's files.
     assert!(!map.instructions.contains(crate::slice_landed::VALUES));
-    let held = crate::slice_build::LAYOUT_HELD.to_string();
+    let held = format!(
+        "The item's map part is written whole: {}",
+        crate::data_parts::EVERY_CELL
+    );
     assert!(map.acceptance.contains(&held), "{:?}", map.acceptance);
     let uses = crate::slice_build::USES_LANDED.to_string();
     assert!(map.acceptance.contains(&uses), "{:?}", map.acceptance);

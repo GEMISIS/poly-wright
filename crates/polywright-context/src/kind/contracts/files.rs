@@ -54,7 +54,13 @@ pub fn check_json(
             )
         }));
     }
-    let errors = values::check(&doc, fields);
+    let errors = match contract {
+        Contract::Data => contract::from_schema(
+            panel_spec::schema::validate(&spec.spec["schema"], &doc),
+            &doc,
+        ),
+        _ => values::check(&doc, fields),
+    };
     Some(match errors.is_empty() {
         true => Ok(format!(
             "{} values",

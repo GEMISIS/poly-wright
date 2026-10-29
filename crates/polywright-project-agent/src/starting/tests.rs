@@ -31,9 +31,9 @@ fn a_proposed_kind_reads_as_a_project_kind() {
         "fields": [{"name": "tags", "type": "list"}, {"name": "serves", "type": "integer"},
                    {"name": "vegan", "type": "boolean", "description": " "}],
         "parts": [{"name": "content", "accepts": "image/png, ,image/jpeg", "many": false,
-                   "image_size": " 64x64 ", "image_alpha": true, "image_pixel_art": true},
-                  {"name": "thumb", "accepts": "image/png", "image_pixel_art": true},
-                  {"name": "plain", "accepts": "image/png"}],
+                   "contract": " image@1 ",
+                   "spec": {"width": 64, "height": 64, "alpha": true, "pixel_art": true}},
+                  {"name": "plain", "accepts": "image/png", "contract": "image@1", "spec": {"width": 64, "height": 64}}],
         "refs": [{"name": "ingredients", "kind": "ingredient", "many": true}],
         "folder": "recipes/"
     }))]);
@@ -50,15 +50,13 @@ fn a_proposed_kind_reads_as_a_project_kind() {
         }, "x-order": ["serves", "vegan", "tags"]}))
     );
     assert_eq!(recipe.parts[0].accepts, ["image/png", "image/jpeg"]);
-    let image = recipe.parts[0].image.as_ref().unwrap();
+    let image = recipe.parts[0].image().unwrap();
     assert_eq!(image.dimensions(), Some((64, 64)));
     assert!(image.alpha && image.pixel_art);
-    let thumb = recipe.parts[1].image.as_ref().unwrap();
     assert_eq!(
-        (thumb.size.as_deref(), thumb.alpha, thumb.pixel_art),
-        (None, false, true)
+        recipe.parts[1].contract.map(|c| c.to_string()).as_deref(),
+        Some("image@1")
     );
-    assert_eq!(recipe.parts[2].image, None);
     assert_eq!(recipe.refs[0].kind.as_ref().unwrap().as_str(), "ingredient");
     let layout = recipe.layout.as_ref().unwrap();
     assert_eq!(
@@ -166,44 +164,44 @@ fn a_fractional_bound_stays_fractional_and_a_whole_one_is_whole() {
 }
 
 #[test]
-fn a_moving_part_declares_its_states() {
+fn a_moving_part_names_its_contract_and_a_bad_contract_is_refused() {
     let proposed = kind(json!({"id": "character", "name": "Character", "parts": [
-        {"name": "sprite", "accepts": "image/*", "animation_size": " 64x64 ", "animation_fps": 12,
-         "animation_storage": "frames", "animation_states": " idle : 4 , attack:3:once,"},
-        {"name": "sheet", "accepts": "image/*", "animation_size": "8x8",
-         "animation_storage": " sheet ", "animation_states": "a:1"},
-        {"name": "plain", "accepts": "image/*", "animation_size": "8x8", "animation_storage": ""},
-        {"name": "still", "accepts": "image/*", "animation_size": " "}
+        {"name": "sprite", "accepts": "image/*", "contract": "sprite_animation@1",
+         "spec": {"frame_size": "64x64", "fps": 12, "storage": "frames",
+                  "states": [{"name": "idle", "frames": 4}, {"name": "attack", "frames": 3, "loop": false}]}}
     ]}));
     let def = kind_def(&proposed).unwrap();
-    let sprite = def.parts[0].animation.as_ref().unwrap();
+    let sprite = def.parts[0].animation().unwrap();
     assert_eq!(sprite.frame_size, "64x64");
-    assert_eq!((sprite.fps, sprite.storage), (12, AnimationStorage::Frames));
-    assert_eq!(sprite.states[0].name, "idle");
-    assert_eq!(sprite.states[0].frames, 4);
+    assert_eq!(sprite.fps, 12);
     assert!(sprite.states[0].looping && !sprite.states[1].looping);
-    let sheet = def.parts[1].animation.as_ref().unwrap();
-    assert_eq!(
-        (sheet.fps, sheet.storage),
-        (DEFAULT_FPS, AnimationStorage::Sheet)
+    let wrong = kind(json!({"id": "c", "name": "C", "parts": [
+        {"name": "s", "accepts": "image/*", "contract": "sprite@1", "spec": {}}]}));
+    let error = kind_def(&wrong).unwrap_err();
+    assert!(error.contains("sprite_animation"), "{error}");
+}
+
+#[test]
+fn a_proposal_s_parts_are_held_to_their_contracts_before_the_user_is_asked() {
+    let rig = Rig::new(Vec::new());
+    let unit = rig.unit();
+    let args = proposal(json!({"kinds": [
+        {"id": "level", "name": "Level", "parts": [
+            {"name": "map", "accepts": "application/json"},
+            {"name": "tilemap", "accepts": "application/json", "contract": "tile_map@1",
+             "spec": {"width": 4, "height": 2, "tileset": "tileset"}}]}
+    ]}));
+    let problems = unit.service.proposal_problems(&args);
+    assert!(
+        problems.iter().any(|p| p.contains("at /parts/0/contract")),
+        "{problems:?}"
     );
-    let plain = def.parts[2].animation.as_ref().unwrap();
-    assert_eq!(plain.storage, AnimationStorage::Sheet);
-    assert!(plain.states.is_empty());
-    assert_eq!(def.parts[3].animation, None);
-    let part = |extra: serde_json::Value| {
-        let mut slot = json!({"name": "s", "accepts": "image/*", "animation_size": "8x8"});
-        for (key, value) in extra.as_object().unwrap() {
-            slot[key] = value.clone();
-        }
-        kind(json!({"id": "c", "name": "C", "parts": [slot]}))
-    };
-    let storage = kind_def(&part(json!({"animation_storage": "zip"}))).unwrap_err();
-    assert!(storage.contains("\"sheet\" or \"frames\""), "{storage}");
-    for state in ["idle", "idle:x", "idle:2:twice", "a:1:once:more"] {
-        let error = kind_def(&part(json!({"animation_states": state}))).unwrap_err();
-        assert!(error.contains("name:frames"), "{state}: {error}");
-    }
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("at /parts/1/spec/tileset")),
+        "{problems:?}"
+    );
 }
 
 #[test]
@@ -245,7 +243,7 @@ fn the_lint_s_advice_goes_back_to_the_creator_once_with_the_format_advice() {
     let id = polywright_core::ConversationId("lint".to_string());
     let args = proposal(json!({"kinds": [
         {"id": "level", "name": "Level", "fields": [{"name": "length", "type": "number"}],
-         "parts": [{"name": "plan", "accepts": "text/markdown"}]}]}));
+         "parts": [{"name": "plan", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}]}));
     let advice = unit.service.format_advice(&id, &args);
     assert!(advice.starts_with(REVISE_FORMATS), "{advice}");
     assert!(
@@ -287,7 +285,7 @@ fn the_designer_hears_the_project_s_agents_and_what_they_make_from_what() {
     let rig = Rig::new(Vec::new());
     let page = kind(json!({"id": "page", "name": "Page",
         "fields": [{"name": "title", "type": "string"}],
-        "parts": [{"name": "text", "accepts": "text/markdown"}]}));
+        "parts": [{"name": "text", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}));
     let note = kind(json!({"id": "note", "name": "Note"}));
     for def in kind_defs(&[page, note]).0 {
         rig.store.inner.save_kind(&def).unwrap();
@@ -345,33 +343,33 @@ fn a_kind_laid_out_in_space_or_time_kept_as_free_text_is_flagged() {
     let kinds = [
         // By its name, id, description or a slot's description.
         kind(
-            json!({"id": "stage", "name": "Level", "parts": [{"name": "plan", "accepts": "text/markdown"}]}),
+            json!({"id": "stage", "name": "Level", "parts": [{"name": "plan", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}),
         ),
         kind(
             json!({"id": "route", "name": "Route", "description": "A map of stops.",
-            "parts": [{"name": "plan", "accepts": "text/plain, text/markdown"}]}),
+            "parts": [{"name": "plan", "accepts": "text/plain, text/markdown", "contract": "text@1", "spec": {}}]}),
         ),
         kind(json!({"id": "show", "name": "Show",
-            "parts": [{"name": "plan", "accepts": "text/*", "description": "The timeline."}]})),
+            "parts": [{"name": "plan", "accepts": "text/*", "description": "The timeline.", "contract": "text@1", "spec": {}}]})),
         kind(
-            json!({"id": "boards", "name": "Boards", "parts": [{"name": "plan", "accepts": "text/*"}]}),
+            json!({"id": "boards", "name": "Boards", "parts": [{"name": "plan", "accepts": "text/*", "contract": "text@1", "spec": {}}]}),
         ),
         // A structured or picture part, a part that also takes data, prose,
         // and a kind with no parts are fine.
         kind(
-            json!({"id": "tile-map", "name": "Map", "parts": [{"name": "data", "accepts": "application/json"}]}),
+            json!({"id": "tile-map", "name": "Map", "parts": [{"name": "data", "accepts": "application/json", "contract": "data@1", "spec": {"schema": {"type": "object"}}}]}),
         ),
         kind(
             json!({"id": "grid", "name": "Grid", "parts": [{"name": "data", "accepts": "text/csv, application/json"}]}),
         ),
         kind(
-            json!({"id": "floor", "name": "Floor", "parts": [{"name": "pic", "accepts": "image/*"}]}),
+            json!({"id": "floor", "name": "Floor", "parts": [{"name": "pic", "accepts": "image/*", "contract": "image@1", "spec": {"width": 64, "height": 64}}]}),
         ),
         kind(
-            json!({"id": "script", "name": "Script", "parts": [{"name": "text", "accepts": "text/markdown"}]}),
+            json!({"id": "script", "name": "Script", "parts": [{"name": "text", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}),
         ),
         kind(
-            json!({"id": "roadmap", "name": "Roadmap", "parts": [{"name": "text", "accepts": "text/markdown"}]}),
+            json!({"id": "roadmap", "name": "Roadmap", "parts": [{"name": "text", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}),
         ),
         kind(json!({"id": "map-note", "name": "Map note"})),
         kind(json!({"id": "lane", "name": "Lane", "parts": [{"name": "empty", "accepts": ""}]})),
@@ -393,7 +391,7 @@ fn a_new_project_s_creator_is_sent_back_once_about_formats() {
     let unit = Rig::new(Vec::new()).unit();
     let id = polywright_core::ConversationId("c".to_string());
     let text = proposal(json!({"kinds": [
-        {"id": "level", "name": "Level", "parts": [{"name": "plan", "accepts": "text/markdown"}]}
+        {"id": "level", "name": "Level", "parts": [{"name": "plan", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}
     ]}));
     let advice = unit.service.format_advice(&id, &text);
     assert!(advice.starts_with(REVISE_FORMATS), "{advice}");
@@ -427,9 +425,9 @@ fn a_proposed_live_view_is_in_the_question_s_lines() {
 fn media_two_of_an_agent_s_kinds_take_is_one_need_saying_both() {
     let rig = Rig::new(Vec::new());
     let sprite = kind(json!({"id": "sprite", "name": "Sprite",
-        "parts": [{"name": "sheet", "accepts": "image/png"}]}));
+        "parts": [{"name": "sheet", "accepts": "image/png", "contract": "image@1", "spec": {"width": 64, "height": 64}}]}));
     let tile = kind(json!({"id": "tile", "name": "Tile",
-        "parts": [{"name": "art", "accepts": "image/png"}, {"name": "notes", "accepts": "text/markdown"}]}));
+        "parts": [{"name": "art", "accepts": "image/png", "contract": "image@1", "spec": {"width": 64, "height": 64}}, {"name": "notes", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}));
     for def in kind_defs(&[sprite, tile]).0 {
         rig.store.inner.save_kind(&def).unwrap();
     }

@@ -495,9 +495,9 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
             &toml::from_str(
                 "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
                  accepts = [\"image/*\"]\n\
-                 image = { size = \"64x64\", alpha = true, pixel_art = true }\n\
+                 contract = \"image@1\"\nspec = { width = 64, height = 64, alpha = true, pixel_art = true }\n\
                  [[parts]]\nname = \"sheet\"\naccepts = [\"image/*\"]\n\
-                 [parts.animation]\nframe_size = \"8x8\"\n\
+                 contract = \"sprite_animation@1\"\n[parts.spec]\nframe_size = \"8x8\"\n\
                  states = [{ name = \"idle\", frames = 2 }]\n",
             )
             .unwrap(),
@@ -536,9 +536,9 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     let kinds = unit.service.kinds_text();
     assert!(
         kinds.contains(
-            "slot frame takes image/* (kept as 64x64 pixels, pixel art, transparent \
-             background); slot sheet takes image/* (animated: idle 2 frames, 8x8, 8 fps, \
-             one sprite sheet with a JSON index)\n"
+            "slot frame takes image/* (image@1: alpha true, height 64, pixel_art true, width \
+             64); slot sheet takes image/* (sprite_animation@1: frame_size 8x8, states \
+             [{\"frames\":2,\"name\":\"idle\"}])\n"
         ),
         "{kinds}"
     );
@@ -570,7 +570,7 @@ fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
     let rig = rig();
     let tileset = "id = \"tileset\"\nname = \"Tileset\"\n[[parts]]\nname = \"tiles\"\n\
                    accepts = [\"image/*\"]\nmany = true\n\
-                   image = { size = \"16x16\", pixel_art = true }\n";
+                   contract = \"image@1\"\nspec = { width = 16, height = 16, pixel_art = true }\n";
     rig.store
         .inner
         .save_kind(&toml::from_str(tileset).unwrap())
@@ -605,23 +605,26 @@ fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
     let kind_def = crate::pieces::tests::sheet_kind(crate::pieces::tests::SHEET);
     rig.store.inner.save_kind(&kind_def).unwrap();
     let unit = rig.unit();
+    let tiles = [polywright_core::kind::tile_sheet::TileSpec {
+        name: "grass".to_owned(),
+        shape: polywright_core::kind::pieces::PieceShape::Fill,
+        look: String::new(),
+    }];
+    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
+    let mut job = PiecesJob::packed((&kind("tileset"), "tiles"), "t.png", &tiles, sheet).unwrap();
+    job.rules = "16x16 pixels".to_owned();
     let tiles = KindRef {
         kind: kind("tileset"),
         slot: None,
     };
-    let names = ["grass".to_owned()];
-    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
-    let mut job = PiecesJob::packed((&kind("tileset"), "tiles"), "t.png", &names, sheet).unwrap();
-    job.rules = "16x16 pixels".to_owned();
     let text = unit
         .service
         .drawing_guide(vec![&tiles], (None, Some(&job)))
         .unwrap();
     assert!(
         text.contains(
-            "- tileset's tiles is kept as one sheet of 128x128 pixels, pixel art, transparent \
-             background, which PolyWright packs from its pieces, each drawn as a picture of \
-             16x16 pixels."
+            "- tileset's tiles is kept as one sheet of exactly 128x128 pixels, its spec's grid, \
+             which PolyWright packs from its tiles, each drawn as a picture of 16x16 pixels."
         ),
         "{text}"
     );
@@ -632,7 +635,10 @@ fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
         .service
         .drawing_guide(vec![&tiles], (None, Some(&job)))
         .unwrap();
-    assert!(text.contains("is kept as a picture of 128x128"), "{text}");
+    assert!(
+        text.contains("is kept as a picture of 16x16 pixels"),
+        "{text}"
+    );
 }
 
 #[test]

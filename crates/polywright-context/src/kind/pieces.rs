@@ -120,10 +120,6 @@ pub struct PiecesJob {
     /// transparent background`); empty when it says nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rules: String,
-    /// What the item calls the pieces it keeps as they are, in order: the
-    /// set a new piece joins, so its plan names it apart from them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub kept: Vec<String>,
     /// The sheet the pieces are packed into, when the part keeps one
     /// picture ([`PiecesJob::packed`]); its file is the one in `files`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,8 +139,6 @@ pub struct Planning<'a> {
     pub layout: (&'a Layout, &'a str),
     /// How many pieces the dispatch asked for.
     pub count: Option<u32>,
-    /// What the item calls its pieces, in order.
-    pub names: &'a [String],
     /// The part's files the item has, in order.
     pub held: &'a [String],
     /// Draw only the pieces whose file isn't there.
@@ -159,13 +153,11 @@ impl PiecesJob {
             part: (kind, slot),
             id,
             layout: (layout, ext),
-            names,
             held,
             ..
         } = planning;
         let count = planning
             .count
-            .or_else(|| (!names.is_empty()).then_some(names.len() as u32))
             .or_else(|| (!held.is_empty()).then_some(held.len() as u32))
             .unwrap_or(1);
         if !(1..=MAX_PIECES).contains(&count) {
@@ -204,10 +196,7 @@ impl PiecesJob {
             .filter(|(path, _)| !(planning.missing && held.contains(path) && on_disk(path)))
             .map(|(path, n)| Piece {
                 n,
-                name: names
-                    .get(n as usize - 1)
-                    .map(|name| name.trim().to_owned())
-                    .filter(|name| !name.is_empty()),
+                name: None,
                 path,
                 shape: None,
                 look: String::new(),
@@ -218,12 +207,6 @@ impl PiecesJob {
                 "every one of the {count} pieces of the {slot} part has its file already"
             ));
         }
-        let drawn = |n: usize| pieces.iter().any(|piece| piece.n as usize == n);
-        let kept = (1..=planned.len())
-            .filter(|n| !drawn(*n))
-            .filter_map(|n| names.get(n - 1).map(|name| name.trim().to_owned()))
-            .filter(|name| !name.is_empty())
-            .collect();
         Ok(Self {
             kind: kind.clone(),
             slot: slot.to_owned(),
@@ -231,7 +214,6 @@ impl PiecesJob {
             pieces,
             files: planned,
             rules: String::new(),
-            kept,
             sheet: None,
         })
     }
@@ -279,7 +261,6 @@ impl PiecesJob {
             pieces,
             files: vec![path.to_owned()],
             rules: String::new(),
-            kept: Vec::new(),
             sheet: Some(sheet),
         })
     }
@@ -365,18 +346,7 @@ impl PiecesJob {
                 self.pieces.len()
             );
         }
-        if !self.kept.is_empty() {
-            let _ = writeln!(
-                text,
-                "The set has these pieces already: {}.",
-                self.kept.join(", ")
-            );
-        }
         for piece in &self.pieces {
-            let new = match (&piece.name, self.kept.is_empty()) {
-                (None, false) => ", new to the set (give it a name of its own, none of those)",
-                _ => "",
-            };
             let what = match (piece.shape, piece.look.is_empty()) {
                 (Some(shape), true) => format!(", a {}", shape.word()),
                 (Some(shape), false) => format!(", a {}: {}", shape.word(), piece.look),
@@ -384,7 +354,7 @@ impl PiecesJob {
             };
             let _ = writeln!(
                 text,
-                "- {}{what}{new}: save it as {}",
+                "- {}{what}: save it as {}",
                 Self::called(piece),
                 Self::staged(piece.n)
             );

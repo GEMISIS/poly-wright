@@ -824,12 +824,12 @@ fn an_agent_that_makes_two_kinds_fills_its_target_s_kind_not_whichever_takes_the
     assert!(saved(&dir, "location/dawn-ruins").is_some());
 }
 
-/// A slot of `sprite` items that keeps pictures as `image`.
-fn sprite_rig(accepts: &str, image: &str) -> (Unit, PathBuf) {
+/// A slot of `sprite` items whose pictures are `image@1`s of `spec`.
+fn sprite_rig(accepts: &str, spec: &str) -> (Unit, PathBuf) {
     let (unit, dir) = rig();
     let text = format!(
         "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
-         accepts = [\"{accepts}\"]\nimage = {image}\n"
+         accepts = [\"{accepts}\"]\ncontract = \"image@1\"\nspec = {spec}\n"
     );
     unit.rig
         .store
@@ -843,7 +843,7 @@ const SLIME: &[u8] = include_bytes!("cutout/fixtures/slime-checkerboard.webp");
 
 #[test]
 fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
-    let spec = "{ size = \"16x16\", alpha = true, pixel_art = true }";
+    let spec = "{ width = 16, height = 16, alpha = true, pixel_art = true }";
     for accepts in ["image/*", "image/png"] {
         let (unit, dir) = sprite_rig(accepts, spec);
         unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
@@ -863,7 +863,7 @@ fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
 
 #[test]
 fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_left_alone() {
-    let spec = "{ alpha = true }";
+    let spec = "{ width = 4, height = 4, alpha = true }";
     let (unit, dir) = sprite_rig("image/png", spec);
     let junk = record(plan(&[("sprite", None)], None));
     unit.rig

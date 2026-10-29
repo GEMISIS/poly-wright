@@ -14,7 +14,6 @@ fn planning<'a>(layout: &'a Layout, kind: &'a KindId) -> Planning<'a> {
         id: "pond",
         layout: (layout, "png"),
         count: None,
-        names: &[],
         held: &[],
         missing: false,
     }
@@ -77,20 +76,8 @@ fn a_count_plans_a_file_a_piece_at_the_layout_s_names() {
 }
 
 #[test]
-fn the_names_count_and_name_the_pieces_and_a_remake_keeps_the_files() {
+fn a_remake_keeps_the_files() {
     let (layout, kind) = (layout(), tiles());
-    let names = ["grass".to_owned(), " ".to_owned(), "water".to_owned()];
-    let named = PiecesJob::plan(
-        Planning {
-            names: &names,
-            ..planning(&layout, &kind)
-        },
-        &|_| false,
-    )
-    .unwrap();
-    assert_eq!(named.count, 3);
-    let called: Vec<String> = named.pieces.iter().map(PiecesJob::called).collect();
-    assert_eq!(called, ["piece 1 (grass)", "piece 2", "piece 3 (water)"]);
     // A remake redraws each file the part has, where it is; a file of
     // another format gets a name of its own, never one a file holds.
     let held = [
@@ -185,14 +172,14 @@ fn staged_files_name_their_piece() {
 #[test]
 fn each_draw_is_told_to_draw_its_one_piece_alone() {
     let (layout, kind) = (layout(), tiles());
-    let names = ["grass".to_owned()];
     let ask = Planning {
         count: Some(2),
-        names: &names,
         ..planning(&layout, &kind)
     };
     let job = PiecesJob::plan(ask, &|_| false).unwrap();
-    let named = job.alone(&job.pieces[0]);
+    let mut grass = job.pieces[0].clone();
+    grass.name = Some("grass".to_owned());
+    let named = job.alone(&grass);
     assert!(
         named.starts_with("Draw exactly one picture of the grass piece of the tiles part,"),
         "{named}"
@@ -225,14 +212,10 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
             n => format!("art/tiles/pond-tiles-{n}.png"),
         })
         .collect();
-    let names: Vec<String> = ["grass", "dirt", "stone", "water", "leaf", "fly"]
-        .map(str::to_owned)
-        .to_vec();
     let (count, missing) = PiecesAsk::Add.asked(held.len());
     let ask = Planning {
         count,
         missing,
-        names: &names,
         held: &held,
         ..planning(&layout, &kind)
     };
@@ -241,24 +224,15 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
     assert_eq!(paths(&job), ["art/tiles/pond-tiles-7.png"]);
     assert_eq!(job.pieces[0].n, 7);
     assert_eq!(job.pieces[0].name, None);
-    // Live run 11's Add tile variant planned a ninth tile with no name and
-    // no word of the eight the set had: its plan is told them, and that
-    // the new one takes a name of its own.
-    assert_eq!(job.kept, names);
-    let brief = job.brief();
-    for phrase in [
-        "The set has these pieces already: grass, dirt, stone, water, leaf, fly.",
-        "- piece 7, new to the set (give it a name of its own, none of those): save it as \
-         .pw-pieces/7.png",
-    ] {
-        assert!(brief.contains(phrase), "says {phrase:?}: {brief}");
-    }
+    assert!(
+        job.brief()
+            .contains("- piece 7: save it as .pw-pieces/7.png")
+    );
     // A remake draws all six again, in place.
     let (count, missing) = PiecesAsk::Remake.asked(held.len());
     let ask = Planning {
         count,
         missing,
-        names: &names,
         held: &held,
         ..planning(&layout, &kind)
     };
@@ -267,8 +241,6 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
         paths(&job),
         held.iter().map(String::as_str).collect::<Vec<_>>()
     );
-    // Drawing every piece, it keeps none, and says none.
-    assert!(job.kept.is_empty());
     assert!(!job.brief().contains("already"));
 }
 

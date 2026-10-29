@@ -1,4 +1,5 @@
-//! Live run 10's New level: no map to paint, a palette of ids 0 to 7.
+//! Live run 10's New level: no map to paint, a palette of ids 0 to 7. A
+//! new item now starts from its spec.
 
 use std::sync::Arc;
 
@@ -12,19 +13,17 @@ use super::*;
 use crate::panel_host::fresh::CREATE;
 use crate::tests::support::{Rig, Unit};
 
-/// Pond's Edge's layout, small: tiles, a legend, flies and a spawn.
+/// Pond's Edge's map, small, as `tile_map@1` holds it.
 fn layout() -> Value {
     json!({
-        "meta": {"tile_size": 16, "level": "level/ponds-edge", "title": "Pond's Edge",
-                 "legend": {"-1": {"name": "empty"}, "0": {"name": "grass-top"}}},
-        "tiles": [[-1, -1, -1], [0, 0, 0]],
-        "flies": [{"x": 8, "y": 8}],
-        "player_spawn": {"x": 8, "y": 8},
-        "flies_count": 1
+        "width": 3, "height": 2, "tileset": "pondside",
+        "grid": [[null, null, null], ["grass-top", "grass-top", "grass-top"]],
+        "entities": [{"kind": "fly", "x": 1, "y": 0}]
     })
 }
 
-/// A project with run 10's level and tile set kinds, and Pond's Edge.
+/// A project with a tile set kind and a level kind whose `layout` is a 3x2
+/// `tile_map@1` drawn from its tile set, and Pond's Edge.
 pub(super) fn ponds_edge() -> Unit {
     ponds_edge_in(Rig::new(Vec::new()).unit())
 }
@@ -39,7 +38,9 @@ pub(super) fn ponds_edge_in(unit: Unit) -> Unit {
     apply(Mutation::RegisterType {
         kind: "tileset".to_owned(),
         definition: json!({"name": "Tile set", "fields": {"type": "object", "properties": {
-            "title": {"type": "string"}}}}),
+            "title": {"type": "string"}}},
+            "parts": [{"name": "tiles", "accepts": ["image/*"], "contract": "tile_sheet@1",
+                       "spec": {"tile_size": 16}}]}),
     });
     apply(Mutation::RegisterType {
         kind: "level".to_owned(),
@@ -47,9 +48,10 @@ pub(super) fn ponds_edge_in(unit: Unit) -> Unit {
             "name": "Level",
             "fields": {"type": "object", "properties": {"title": {"type": "string"}}},
             "parts": [
-                {"name": "layout", "accepts": ["application/json"],
-                 "description": "Tile-map layout, edited on a tile grid."},
-                {"name": "music", "accepts": ["audio/*"]},
+                {"name": "layout", "accepts": ["application/json"], "contract": "tile_map@1",
+                 "spec": {"width": 3, "height": 2, "tileset": "tileset",
+                          "entities": [{"name": "fly"}]}},
+                {"name": "music", "accepts": ["audio/*"], "contract": "audio@1"},
             ],
             "refs": [
                 {"name": "tileset", "kind": "tileset"},
@@ -90,7 +92,7 @@ pub(super) fn ponds_edge_in(unit: Unit) -> Unit {
     unit
 }
 
-fn fields(value: Value) -> Map<String, Value> {
+pub(super) fn fields(value: Value) -> Map<String, Value> {
     serde_json::from_value(value).unwrap()
 }
 
@@ -109,7 +111,7 @@ fn new_level(unit: &Unit) -> ItemRecord {
 }
 
 #[test]
-fn a_new_level_starts_with_an_empty_map_like_its_siblings() {
+fn a_new_level_starts_with_the_empty_map_its_spec_says() {
     let unit = ponds_edge();
     let service = Arc::clone(&unit.service);
     let press = Mutation::CreateItem {
@@ -127,14 +129,13 @@ fn a_new_level_starts_with_an_empty_map_like_its_siblings() {
     );
     let text = std::fs::read_to_string(service.project.root.join(part.path.as_str())).unwrap();
     let map: Value = serde_json::from_str(&text).unwrap();
-    // The same size, every cell the legend's empty tile; the legend kept.
-    assert_eq!(map["tiles"], json!([[-1, -1, -1], [-1, -1, -1]]));
-    assert_eq!(map["meta"]["legend"], layout()["meta"]["legend"]);
-    assert_eq!(map["meta"]["tile_size"], 16);
-    // Pond's Edge's flies are its own; what names it names the new level.
-    assert_eq!(map["flies"], json!([]));
-    assert_eq!(map["meta"]["level"], format!("level/{}", new.id.0));
-    assert_eq!(map["meta"]["title"], new.fields["title"]);
+    // Its spec's size, every cell empty, nothing placed, drawn from the
+    // tile set it now links: never a copy of a sibling's.
+    assert_eq!(
+        map,
+        json!({"width": 3, "height": 2, "tileset": "pondside",
+               "grid": [[null, null, null], [null, null, null]], "entities": []})
+    );
     // It is built from the same tile set; its other links are its own.
     let tileset = new.refs.iter().find(|r| r.name == "tileset").unwrap();
     assert_eq!(tileset.id.0, "pondside");
@@ -162,143 +163,33 @@ pub(super) fn record(unit: &Unit, key: &str) -> ItemRecord {
         .unwrap()
 }
 
-/// A level `id` whose layout is the file `path` holding `bytes`.
-fn level_with(unit: &Unit, id: &str, path: &str, bytes: &[u8]) {
-    apply(
-        unit,
-        Mutation::CreateItem {
-            kind: "level".to_owned(),
-            id: Some(id.to_owned()),
-            fields: fields(json!({"title": id})),
-        },
-    );
-    let full = unit.service.project.root.join(path);
-    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-    std::fs::write(&full, bytes).unwrap();
-    apply(
-        unit,
-        Mutation::SetAsset {
-            item: format!("level/{id}"),
-            slot: "layout".to_owned(),
-            path: path.to_owned(),
-        },
-    );
-}
-
 #[test]
-fn siblings_with_no_map_to_copy_leave_the_new_one_without() {
+fn a_map_is_written_only_where_nothing_is_and_kept_only_once_set() {
     let unit = ponds_edge();
-    // Pond's Edge's file gone; the others' unreadable or rowless; and one
-    // linking another tile set, so the levels share none.
-    std::fs::remove_file(
-        unit.service
-            .project
-            .root
-            .join("levels/ponds-edge-layout.json"),
-    )
-    .unwrap();
-    level_with(
-        &unit,
-        "garbled",
-        "levels/garbled-layout.json",
-        b"{\"tiles\": [[0]]",
-    );
-    level_with(
-        &unit,
-        "rowless",
-        "levels/rowless-layout.json",
-        b"{\"size\": 3}",
-    );
-    apply(
-        &unit,
-        Mutation::CreateItem {
-            kind: "tileset".to_owned(),
-            id: Some("other".to_owned()),
-            fields: fields(json!({"title": "Other"})),
-        },
-    );
-    apply(
-        &unit,
-        Mutation::AddLink {
-            from: "level/rowless".to_owned(),
-            link: "tileset".to_owned(),
-            to: "tileset/other".to_owned(),
-        },
-    );
-    let service = Arc::clone(&unit.service);
+    let root = unit.service.project.root.clone();
+    // A file in the way stays as it is, and the slot stays unset.
+    std::fs::write(root.join("levels/fresh-layout.json"), b"mine").unwrap();
     let press = Mutation::CreateItem {
         kind: "level".to_owned(),
         id: Some("fresh".to_owned()),
         fields: fields(json!({"title": "Fresh"})),
     };
-    service.submit("levels", "header[0]", CREATE, vec![press]);
-    let fresh = record(&unit, "level/fresh");
-    assert!(fresh.parts.is_empty());
-    assert!(fresh.refs.is_empty());
-    // An item that is not there, or of no kind, starts nothing.
-    for key in ["level/ghost", "nokind/x", "not a key"] {
-        service.start_like_siblings(key, &Origin::System);
-    }
-}
-
-#[test]
-fn a_map_is_written_only_where_nothing_is_and_kept_only_once_set() {
-    let unit = ponds_edge();
-    let service = &unit.service;
-    let level = record(&unit, "level/ponds-edge");
-    let doc = json!({"tiles": [[0]]});
-    let root = &service.project.root;
-    // A file there already is never written over.
-    let taken = ProjectPath::new("levels/taken.json").unwrap();
-    std::fs::write(root.join(taken.as_str()), b"mine").unwrap();
-    service.write_part(&level, "layout", &taken, &doc, &|_| {
-        panic!("set over a file")
-    });
-    assert_eq!(std::fs::read(root.join(taken.as_str())).unwrap(), b"mine");
-    // One that can't be written sets nothing.
-    let under_a_file = ProjectPath::new("levels/taken.json/map.json").unwrap();
-    service.write_part(&level, "layout", &under_a_file, &doc, &|_| {
-        panic!("set unwritten")
-    });
-    // One whose slot can't be set is taken away again.
-    let refused = ProjectPath::new("levels/refused.json").unwrap();
-    service.write_part(&level, "layout", &refused, &doc, &|_| false);
-    assert!(!root.join(refused.as_str()).exists());
-}
-
-#[test]
-fn a_map_is_emptied_whatever_its_rows_and_legend() {
-    let unit = ponds_edge();
-    let was = record(&unit, "level/ponds-edge");
-    apply(
-        &unit,
-        Mutation::CreateItem {
-            kind: "level".to_owned(),
-            id: Some("next".to_owned()),
-            fields: fields(json!({})),
-        },
+    unit.service
+        .submit("levels", "header[0]", CREATE, vec![press]);
+    assert_eq!(
+        std::fs::read(root.join("levels/fresh-layout.json")).unwrap(),
+        b"mine"
     );
-    let now = record(&unit, "level/next");
-    let empty = |doc: Value| emptied(doc, &was, &now);
-    // Rows of text, the legend naming its empty tile as a plain string;
-    // a row that is neither is left as it is.
-    let text = json!({"rows": ["#..", "###", 7], "legend": {".": "Empty", "#": "ground"}});
-    assert_eq!(empty(text).unwrap()["rows"], json!(["...", "...", 7]));
-    // No legend: the top left cell's value; a key and a title renamed.
-    let plain = json!({"grid": [[5, 6]], "level": "level/ponds-edge", "name": "Pond's Edge"});
-    let plain = empty(plain).unwrap();
-    assert_eq!(plain["grid"], json!([[5, 5]]));
-    assert_eq!(plain["level"], "level/next");
-    // The new level has no title: the old one's stays.
-    assert_eq!(plain["name"], "Pond's Edge");
-    // A legend whose empty tile is not a number, over cells that are.
-    let odd = json!({"map": [[1]], "tile_legend": {"nil": {"name": "none"}, "1": {}}});
-    assert_eq!(empty(odd).unwrap()["map"], json!([["nil"]]));
-    // A whole map that is its rows; one with no rows, or none in them.
-    assert_eq!(empty(json!([[3, 4]])).unwrap(), json!([[3, 3]]));
-    assert_eq!(empty(json!({"size": 3})), None);
-    assert_eq!(empty(json!({"tiles": [[]]})), None);
-    assert_eq!(empty(json!({"tiles": [{}]})), None);
+    assert!(record(&unit, "level/fresh").parts.is_empty());
+    // A slot that can't be set takes its file away again.
+    let ghost = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("ghost".to_owned()),
+    );
+    let path = ProjectPath::new("levels/ghost-layout.json").unwrap();
+    unit.service
+        .write_part(&ghost, "layout", &path, &json!({}), &|_| false);
+    assert!(!root.join("levels/ghost-layout.json").exists());
 }
 
 #[test]
@@ -333,10 +224,18 @@ fn a_link_every_sibling_shares_is_the_new_ones_too() {
     assert_eq!(fresh.parts.len(), 1);
 }
 
-/// Live run 11's levels: a layout placing its things as bare `[x, y]`
-/// cells, and a values file the game reads its fields from.
+/// Live run 11's levels: a map, and a values file the project's code
+/// reads its fields from.
 fn pondside_hop() -> Unit {
     let unit = Rig::new(Vec::new()).unit();
+    apply(
+        &unit,
+        Mutation::RegisterType {
+            kind: "tileset".to_owned(),
+            definition: json!({"name": "Tile set", "parts": [{"name": "tiles",
+                "accepts": ["image/*"], "contract": "tile_sheet@1", "spec": {"tile_size": 16}}]}),
+        },
+    );
     apply(
         &unit,
         Mutation::RegisterType {
@@ -348,7 +247,9 @@ fn pondside_hop() -> Unit {
                     "flies": {"type": "integer"},
                     "order": {"type": "integer"}}},
                 "parts": [{"name": "layout", "accepts": ["application/json"],
-                           "description": "The tile map layout, laid out on a tile grid."}],
+                           "contract": "tile_map@1",
+                           "spec": {"width": 20, "height": 12, "tileset": "tileset"}}],
+                "refs": [{"name": "tileset", "kind": "tileset"}],
                 "layout": {"folder": "levels", "file": "{id}-{slot}.{ext}"},
             }),
         },
@@ -362,10 +263,9 @@ fn pondside_hop() -> Unit {
         },
     );
     let layout = json!({
-        "beetle_patrol_tiles": [12, 19], "beetle_start": [15, 9],
-        "flies": [[1, 8], [5, 6]], "goal": [19, 9], "hero_start": [1, 9],
-        "height": 12, "width": 20, "tile_size": 16,
-        "rows": vec![vec!["empty"; 20]; 12],
+        "width": 20, "height": 12, "tileset": "",
+        "grid": vec![vec![Value::Null; 20]; 12],
+        "entities": [],
     });
     let root = &unit.service.project.root;
     for (slot, path, doc) in [
@@ -405,15 +305,12 @@ fn a_new_level_starts_with_nothing_placed_and_a_values_file_of_its_own() {
     let read = |path: &str| -> Value {
         serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap()
     };
-    // Level 1's flies, hero, beetle and goal are its own: none is copied.
+    // Its map is its spec's, empty.
     let map = read("levels/level-02-layout.json");
-    assert_eq!(map["flies"], json!([]));
-    for gone in ["hero_start", "beetle_start", "goal"] {
-        assert!(map.get(gone).is_none(), "{gone} copied: {map}");
-    }
+    assert_eq!(map["entities"], json!([]));
     assert_eq!(
-        (map["width"].clone(), map["tile_size"].clone()),
-        (json!(20), json!(16))
+        (map["width"].clone(), map["height"].clone()),
+        (json!(20), json!(12))
     );
     // Level 2's values are bound to a file of its own, seeded from its
     // fields, so tuning it (the store rewrites a bound values file's

@@ -342,12 +342,12 @@ pub(crate) const LAID_OUT: &str = "These parts of the slice's items are made by 
     agent. When the code makes or needs one, write it exactly at its path, so it lands on \
     its item, and load it from there:";
 
-/// What a line of [`LAID_OUT`] says of a layout beyond its path, when it
-/// says something ([`crate::layouts`]): its tile set or its planned size.
-pub(crate) const LAYOUT_SAID: &str = " It is ";
+/// What a line of [`LAID_OUT`] says of a part beyond its path, when its
+/// kind names its contract ([`Service::layout_words`]).
+pub(crate) const LAYOUT_SAID: &str = " It holds to its contract, exactly: ";
 
-/// What the slice's code task is held to when a layout it writes is drawn
-/// from a tile set or planned at a size.
+/// What the slice's code task (or an agent's) is held to when a data part
+/// it writes names its contract.
 pub(crate) const LAYOUT_HELD: &str = "Each part listed holds to its contract exactly, as \
     its contract context says: its size, and each cell a tile its tile set names or null";
 
@@ -396,8 +396,7 @@ pub(crate) fn code_brief(
         task.push_str(&format!("\n\n{LAID_OUT}\n{}", laid_out.join("\n")));
         acceptance.push(
             "Each item's part listed that the code makes or needs is written whole at its \
-             listed path: a grid such as a tile map with every cell written (an empty one as \
-             `null`), never only its size"
+             listed path, as its contract says, never only its size"
                 .to_string(),
         );
         if laid_out.iter().any(|line| line.contains(LAYOUT_SAID)) {
@@ -933,7 +932,7 @@ impl Service {
         if !words.is_empty() {
             args.task
                 .push_str(&format!("\n\nThe item's {slot} part:{words}"));
-            args.acceptance.push(LAYOUT_HELD.to_string());
+            // A data part is held to it already ([`crate::data_parts::EVERY_CELL`]).
         }
     }
 
