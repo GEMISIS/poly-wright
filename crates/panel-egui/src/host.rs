@@ -68,7 +68,8 @@ pub struct FrameOutput {
     /// Buttons' work to stop (a Stop pressed beside a running button), by
     /// key.
     pub stops: Vec<ActionKey>,
-    /// Agents to check again whether they can run, by id, from a press.
+    /// Agents (by id) and command items (by key) to check again whether
+    /// they can run, from a press.
     pub rechecks: Vec<String>,
     /// Bindings with a heavy transform to start, from a Refresh press.
     pub refreshes: Vec<RefreshRequest>,

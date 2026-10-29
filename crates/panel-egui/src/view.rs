@@ -174,6 +174,13 @@ pub trait ViewHost {
     fn agent_unavailable(&self, _agent: &str) -> Option<String> {
         None
     }
+
+    /// Why the command item `command` (by key, `command/<id>`) can't run
+    /// now (the program it names isn't installed, say), as the worker last
+    /// checked; `None` when it can, or the host doesn't know.
+    fn command_unavailable(&self, _command: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What the attached controller packs ask of a view, so a view with none

@@ -41,6 +41,7 @@ fn a_host_that_gives_nothing_extra_gives_the_quiet_defaults() {
     assert!(host.agent_state("a").is_none());
     assert!(host.agent_last_task("a").is_none());
     assert!(host.agent_unavailable("a").is_none());
+    assert!(host.command_unavailable("command/a").is_none());
     let binding = Binding::new(Source::Named("x".into()));
     assert_eq!(
         host.resolve(&binding, &ViewState::default()),

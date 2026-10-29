@@ -315,6 +315,10 @@ impl ViewHost for FakeHost {
     fn agent_unavailable(&self, agent: &str) -> Option<String> {
         self.unavailable.get(agent).cloned()
     }
+
+    fn command_unavailable(&self, command: &str) -> Option<String> {
+        self.unavailable.get(command).cloned()
+    }
 }
 
 impl PanelHost for FakeHost {

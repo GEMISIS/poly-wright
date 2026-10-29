@@ -27,6 +27,10 @@
 //!   Stop beside it; once it ended it is on again, saying how it went for
 //!   as long as the host reports it. A press shows as starting at once,
 //!   until the host has heard of it, so a double click asks once.
+//! - **Can't run.** A button whose agent no model runs
+//!   ([`crate::ViewHost::agent_unavailable`]), or whose command's program
+//!   isn't there ([`crate::ViewHost::command_unavailable`]), is off with
+//!   why, and a Check again beside it asks the host to look again.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -50,9 +54,10 @@ pub const RUN: &str = "Run";
 /// Why a disabled ask button is off when its selection is empty and the
 /// selection names no kind.
 pub const SELECT_ONE: &str = "Select one first";
-/// Why an agent button is off when no model the user set up runs it.
+/// Why an agent button is off when no model the user set up runs it, or a
+/// run button when its command's program isn't there.
 pub const CANT_RUN: &str = "Can't run";
-/// What asks again whether an agent that can't run can now.
+/// What asks again whether an agent or a command that can't run can now.
 pub const CHECK_AGAIN: &str = "Check again";
 /// Why a disabled run button is off.
 pub const NOTHING_TO_RUN: &str = "No command to run";
@@ -421,13 +426,27 @@ impl ControllerPack for Run {
         let label = cx.attached.param_str("label").unwrap_or(RUN);
         let key = ActionKey::command(target.as_deref().unwrap_or_default());
         let live = target.as_ref().and_then(|_| live_state(cx, state, &key));
-        let missing = target.is_none().then_some(NOTHING_TO_RUN);
+        let unavailable = target
+            .as_deref()
+            .and_then(|command| cx.host.command_unavailable(command));
+        let missing = match (&target, &unavailable) {
+            (None, _) => Some(NOTHING_TO_RUN.to_owned()),
+            (Some(_), Some(why)) => Some(format!("{CANT_RUN}: {why}")),
+            (Some(_), None) => None,
+        };
         // Run on its own command's view, the view says how it goes.
         let whose = match cx.attached.param_str("command") {
             Some(_) => Whose::Command,
             None => Whose::Shown,
         };
-        let drawn = live_button(ui, cx, (label, missing), live.as_ref(), whose);
+        let shown = (label, missing.as_deref());
+        let drawn = live_button(ui, cx, shown, live.as_ref(), whose);
+        // Once its program is there, a press asks again; nothing runs.
+        let check = unavailable.is_some()
+            && controls::button(ui, CHECK_AGAIN, ButtonStyle::Secondary, true).clicked();
+        if check {
+            out.recheck.clone_from(&target);
+        }
         if let (true, Some(command)) = (drawn.pressed, target) {
             pressed(cx, state, &key);
             out.run = Some(RunRequest {
