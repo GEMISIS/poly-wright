@@ -166,3 +166,41 @@ fn a_vertical_split_in_a_short_room_stacks() {
         .rect();
     assert!(title.top() > row.bottom(), "{title:?} under {row:?}");
 }
+
+/// The cards drawn (the raised, outlined frames), top to bottom.
+fn cards(harness: &Harness<'static, Bench>) -> Vec<egui::Rect> {
+    let raised = crate::theme::Theme::default().raised;
+    let mut found: Vec<egui::Rect> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) if rect.fill == raised => Some(rect.rect),
+            _ => None,
+        })
+        .collect();
+    found.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    found
+}
+
+#[test]
+fn a_lone_card_in_a_pane_runs_to_the_bottom_of_the_room() {
+    for (yaml, size) in [
+        (BRAND, egui::vec2(1000.0, 800.0)),
+        (TOP_AND_BOTTOM, egui::vec2(1200.0, 800.0)),
+    ] {
+        let harness = panel_harness(view_of(yaml, None), FakeHost::brand(), size);
+        // The list (left) in the brand panel; the fields under the list
+        // and the card in the other.
+        let lowest = cards(&harness)
+            .iter()
+            .filter(|card| card.left() < 10.0)
+            .map(|card| card.bottom())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            lowest > size.y - 14.0,
+            "at {size:?} the lowest card on the left ends at {lowest}: {:?}",
+            cards(&harness)
+        );
+    }
+}

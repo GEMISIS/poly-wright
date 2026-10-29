@@ -618,9 +618,9 @@ impl PanelView {
     ) {
         card(ui, theme, |ui| {
             if fill {
-                // What is left of the room, inside the card's padding.
-                let left = ui.available_height() - theme.card_padding * 2.0 - 2.0;
-                ui.set_min_height(left.max(0.0));
+                // What is left of the room: inside the card, which already
+                // stands its padding and outline off the room's edges.
+                ui.set_min_height(ui.available_height().max(0.0));
             }
             self.instance_body(ui, host, instance, theme, fill, out);
         });
