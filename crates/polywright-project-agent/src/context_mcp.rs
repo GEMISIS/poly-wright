@@ -945,7 +945,8 @@ fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
             let agents = crate::known_agents::agents_at(&run.store.root().unwrap_or_default());
             let model = crate::known_agents::KnownAgents::new(&run.store, agents);
             let options = panel_spec::ValidateOptions::default();
-            let found = panel_spec::validate_all(&spec, &Catalog::builtin(), &model, &options);
+            let mut found = panel_spec::validate_all(&spec, &Catalog::builtin(), &model, &options);
+            found.extend(crate::apply_buttons::notes(&spec, &run.store));
             coach(Some(&spec), found)
         }
         Err(error) => coach(None, vec![error]),

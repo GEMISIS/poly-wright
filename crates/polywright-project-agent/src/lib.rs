@@ -42,6 +42,7 @@ mod actions;
 mod agent_page;
 mod agents;
 mod animate;
+mod apply_buttons;
 mod approvals;
 mod attachments;
 mod bare_names;
