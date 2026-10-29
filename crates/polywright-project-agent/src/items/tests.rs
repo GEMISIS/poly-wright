@@ -563,6 +563,40 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
 }
 
 #[test]
+fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
+    // Live run 9's plan took "one subject, centered ... on a plain flat
+    // background" as every tile's look, and its sky, dirt and stone came
+    // back as framed blocks on a margin.
+    let rig = rig();
+    let tileset = "id = \"tileset\"\nname = \"Tileset\"\n[[parts]]\nname = \"tiles\"\n\
+                   accepts = [\"image/*\"]\nmany = true\n\
+                   image = { size = \"16x16\", pixel_art = true }\n";
+    rig.store
+        .inner
+        .save_kind(&toml::from_str(tileset).unwrap())
+        .unwrap();
+    let mut tiler = artist();
+    tiler.id = "tiler".to_string();
+    tiler.produces = vec![KindRef {
+        kind: kind("tileset"),
+        slot: None,
+    }];
+    rig.store.inner.save_specialist(&tiler).unwrap();
+    let unit = rig.unit();
+    let root = &unit.rig.project.root;
+    let handed = unit
+        .service
+        .hand_items(&handing("tiler", &[], None), &json!({}), root)
+        .unwrap();
+    let (_, text) = handed.guide.unwrap();
+    assert!(text.ends_with(PIECES_GUIDE), "{text}");
+    assert!(
+        text.contains("covers its whole picture edge to edge"),
+        "{text}"
+    );
+}
+
+#[test]
 fn an_untargeted_dispatch_fills_the_single_handed_item_it_produces() {
     let artist = artist();
     let target = |items: &[&str], target: Option<&str>| {

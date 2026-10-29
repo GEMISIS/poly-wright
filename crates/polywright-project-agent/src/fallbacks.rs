@@ -34,6 +34,7 @@ use polywright_core::capability::{Direction, Fitness, ModelInfo};
 use serde_json::{Value, json};
 
 use crate::designing::is_named;
+use crate::muse_first::{is_muse_name, muse_handles};
 
 /// How many fallbacks a stage gets at most.
 pub(crate) const MAX_FALLBACKS: usize = 3;
@@ -95,8 +96,11 @@ pub(crate) fn media_fallbacks(
         let names = declared(stage);
         let makers = makers_of(&names, catalog.models);
         // A stage that names none is routed; one that spans makers has
-        // somewhere to go.
-        if names.is_empty() || makers.len() > 1 {
+        // somewhere to go; and one on Muse models where one makes what it
+        // makes stays on Muse ([`crate::muse_first`]).
+        let on_muse = names.iter().all(|name| is_muse_name(name))
+            && !muse_handles(need, catalog.models).is_empty();
+        if names.is_empty() || makers.len() > 1 || on_muse {
             continue;
         }
         let query = Query {

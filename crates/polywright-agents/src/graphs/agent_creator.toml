@@ -345,9 +345,13 @@ Challenge `workflow_plan` against the task, acceptance, findings, kinds,
 models and resolved_models. Check input delivery, output compatibility,
 semantic model fit, a callable submit_output handoff, safe failure paths,
 generic MIME handling and persistent project context. Check every media
-stage with polywright__find_models: no model it marks unfit, exactly one
-purpose per stage that makes media (split sound effects and music into
-separate stages), and no model or need for a text format. Remove agent
+stage against what find_models already answered in `findings` (ask it again
+only for a type and purpose it never answered): no model it marks unfit,
+exactly one purpose per stage that makes media (split sound effects and
+music into separate stages), and no model or need for a text format. Check
+every stage runs on Meta's Muse models: muse-spark-1.3 for defined work,
+muse-wonder-1.0 for open work, a Muse media model where one makes the type,
+another model only where no Muse model handles the stage's types. Remove agent
 stages where deterministic panel actions suffice. Correct the plan in place
 with context_write and state any model gaps plainly, then take the design
 edge.
@@ -425,7 +429,9 @@ format written out in full.
   "audio". Reads never have one. Text formats (toml, yaml, json, xml, csv,
   source code and the like) need no model: never list them as needs.
 - model_reason: briefly explain why the ordered models and effort fit the
-  workflow, including any output purpose or capability constraint.
+  workflow, including any output purpose or capability constraint, and,
+  for each stage on a model that isn't Muse, which of its types no Muse
+  model handles.
 - consumes: the kinds in `kinds` whose items it works from, each
   {"kind": "<id>"}, or {"kind": "<id>", "slot": "<slot>"} when only one
   slot matters. Empty when the work is not about the project's items.
@@ -469,7 +475,17 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   {"model": "muse-spark-1.3"}], "allow_user_default": false,
   "effort": "medium"}. Put the preferred model first and a deliberate
   fallback after it; never rely on runtime model inference or an implicit
-  user default. Set provider-neutral effort to "low", "medium" or "high"
+  user default. Every stage runs on Meta's Muse models: muse-spark-1.3 for
+  defined work (building, writing code, implementing a plan, verifying
+  against a spec, reporting, any loop whose work is set) and muse-wonder-1.0
+  for open work (investigating, clarifying, designing or planning an open
+  ask), with muse-spark-1.3 behind it. Code is defined work: never a
+  "strong code model" from another vendor. A stage that makes or reads
+  media names the Muse model that handles its types (muse-image-1.0 for
+  pictures) and no other. Only where no Muse model handles a stage's types
+  (find_models lists none: sound effects, music, video) does it name
+  another model, and model_reason says which type. PolyWright sends back a
+  design that names another model where a Muse one fits. Set provider-neutral effort to "low", "medium" or "high"
   based on the stage's reasoning needs. Name models by their bare name; the
   provider route is Leviath's, never named in a graph. Do not use a
   compaction model.
@@ -611,11 +627,11 @@ same. Build it as Leviath runs media:
 - Its model: declare the ordered candidates and effort explicitly in the
   stage's `model` block. Use `resolved_models` as evidence about which models
   can make or read the type and purpose, then name a deliberate first choice
-  and any fallback. For a stage that makes media, when find_models lists a
-  connected maker from another provider, put one after your first choice:
-  a provider that stops serving its models must not stop the stage.
-  PolyWright appends them itself when every model you name is one
-  provider's. Do not assume a text-only stage has to use Spark. Never
+  and any fallback. A Muse model first, and no other where a Muse model
+  makes the type. Where none does, when find_models lists a connected maker
+  from another vendor, put one after your first choice: a provider that
+  stops serving its models must not stop the stage. PolyWright appends them
+  itself when every model you name is one vendor's. Never
   declare a model find_models marked unfit (`findings` and `workflow_plan`
   say what it answered): no text-to-speech model for sound effects, no music
   model for sound effects. When nothing connected fits, declare the best

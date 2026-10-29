@@ -93,6 +93,7 @@ mod model_hint;
 mod model_registry;
 mod model_routing;
 pub mod model_tools;
+mod muse_first;
 mod outputs;
 mod panel_host;
 mod panel_look;

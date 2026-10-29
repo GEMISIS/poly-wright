@@ -124,6 +124,54 @@ fn landing_names_the_tiles_from_the_plan_in_their_order() {
     assert_eq!(asked, ["run_1/piece_1", "run_1/piece_2", "run_1/piece_3"]);
 }
 
+/// A red disc on a grey margin, as a PNG.
+fn disc() -> Vec<u8> {
+    let picture = image::RgbaImage::from_fn(64, 64, |x, y| {
+        let (dx, dy) = (x as i32 - 32, y as i32 - 32);
+        match dx * dx + dy * dy < 24 * 24 {
+            true => image::Rgba([200, 30, 30, 255]),
+            false => image::Rgba([150, 160, 170, 255]),
+        }
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn a_piece_the_plan_calls_a_fill_lands_solid_and_a_subject_cut_out() {
+    // Live run 9's tiles all landed solid, the decorations on the pastel
+    // squares they were drawn on. The plan says which each piece is.
+    let (unit, dir) = rig();
+    let backend = &unit.rig.backend.inner;
+    for said in [
+        "pond-water: fill. Still water edge to edge",
+        "lily: subject. A red flower",
+        "stone: a grey block",
+    ] {
+        backend.on_run_region(Ok(Some(said.to_owned())));
+    }
+    stage(
+        &dir,
+        &[("1.png", disc()), ("2.png", disc()), ("3.png", disc())],
+    );
+    let (result, kept) = keep_as(
+        &unit,
+        &record(job_named(&[], &[], false)),
+        TaskStatus::Succeeded,
+    );
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    let corner = |n: u32| {
+        let path = dir.join(format!("art/tiles/pond-tiles-{n}.png"));
+        image::open(path).unwrap().to_rgba8().get_pixel(0, 0).0
+    };
+    // The fill is cropped to the disc and solid; the subject is cut out,
+    // as is a piece of this slot (which keeps transparency) nothing names.
+    assert_eq!(corner(1)[3], 255);
+    assert_eq!(corner(2)[3], 0);
+    assert_eq!(corner(3)[3], 0);
+}
+
 #[test]
 fn a_set_s_own_names_are_kept_and_a_redrawn_tile_keeps_its_place_s_name() {
     // The job's names (the set's) name what it draws; a file it didn't
