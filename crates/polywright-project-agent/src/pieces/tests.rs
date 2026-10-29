@@ -236,6 +236,46 @@ fn a_kind_with_no_layout_keeps_its_pieces_in_a_folder_named_after_it() {
 }
 
 #[test]
+fn an_added_tile_is_seeded_to_take_a_name_of_its_own() {
+    // Live run 11's Add tile variant planned a ninth tile with no name, and
+    // its plan was told nothing of the eight the set had.
+    let root = tempfile::tempdir().unwrap();
+    let mut set = item("tileset/pond-tiles");
+    set.fields
+        .insert(TILE_NAMES.to_owned(), json!(["grass-top", "dirt"]));
+    std::fs::create_dir_all(root.path().join("art/tiles")).unwrap();
+    for n in 1..=2 {
+        let path = format!("art/tiles/pond-tiles-tiles-{n}.png");
+        std::fs::write(root.path().join(&path), b"png").unwrap();
+        set.parts.push(part("tiles", &path, "image/png", b"png"));
+    }
+    let mut args = tiles_task(Some(3));
+    args.missing = true;
+    let agent = sprite_artist();
+    let aim = key("tileset/pond-tiles");
+    let at = (&hop_catalog(), Some(&aim), Some(&set));
+    let job = prepare((&agent, &agent.graph), &args, at, root.path())
+        .unwrap()
+        .unwrap();
+    let sent = inputs(&job);
+    assert!(
+        sent[0]
+            .1
+            .contains("The set has these pieces already: grass-top, dirt.")
+    );
+    assert_eq!(
+        sent[1],
+        (
+            "piece_3".to_owned(),
+            "piece 3 of the 3 in the tiles part, new to the set: begin its words with a name \
+             of its own, none of grass-top, dirt, then `fill.` or `subject.`, and draw it as \
+             the task describes it."
+                .to_owned()
+        )
+    );
+}
+
+#[test]
 fn asked_for_what_is_missing_it_draws_only_the_tiles_whose_file_is_gone() {
     let root = tempfile::tempdir().unwrap();
     let mut set = item("tileset/pond-tiles");

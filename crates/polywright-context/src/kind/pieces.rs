@@ -67,6 +67,10 @@ pub struct PiecesJob {
     /// transparent background`); empty when it says nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rules: String,
+    /// What the item calls the pieces it keeps as they are, in order: the
+    /// set a new piece joins, so its plan names it apart from them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
 }
 
 /// What a job is planned from: the part's place, what was asked and what
@@ -155,6 +159,12 @@ impl PiecesJob {
                 "every one of the {count} pieces of the {slot} part has its file already"
             ));
         }
+        let drawn = |n: usize| pieces.iter().any(|piece| piece.n as usize == n);
+        let kept = (1..=planned.len())
+            .filter(|n| !drawn(*n))
+            .filter_map(|n| names.get(n - 1).map(|name| name.trim().to_owned()))
+            .filter(|name| !name.is_empty())
+            .collect();
         Ok(Self {
             kind: kind.clone(),
             slot: slot.to_owned(),
@@ -162,6 +172,7 @@ impl PiecesJob {
             pieces,
             files: planned,
             rules: String::new(),
+            kept,
         })
     }
 
@@ -239,10 +250,21 @@ impl PiecesJob {
                 self.pieces.len()
             );
         }
-        for piece in &self.pieces {
+        if !self.kept.is_empty() {
             let _ = writeln!(
                 text,
-                "- {}: save it as {}",
+                "The set has these pieces already: {}.",
+                self.kept.join(", ")
+            );
+        }
+        for piece in &self.pieces {
+            let new = match (&piece.name, self.kept.is_empty()) {
+                (None, false) => ", new to the set (give it a name of its own, none of those)",
+                _ => "",
+            };
+            let _ = writeln!(
+                text,
+                "- {}{new}: save it as {}",
                 Self::called(piece),
                 Self::staged(piece.n)
             );

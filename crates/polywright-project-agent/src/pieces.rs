@@ -190,8 +190,20 @@ pub(crate) fn prepare(
 pub(crate) fn inputs(job: &PiecesJob) -> Vec<(String, String)> {
     let mut sent = vec![(PIECES.to_owned(), job.brief())];
     for piece in &job.pieces {
+        // A piece the set adds has no name yet: its plan gives it one apart
+        // from the set's, and says what it is.
+        let new = match (&piece.name, job.kept.is_empty()) {
+            (None, false) => format!(
+                ", new to the set: begin its words with a name of its own, none of {}, then \
+                 `{}.` or `{}.`, and",
+                job.kept.join(", "),
+                PieceShape::Fill.word(),
+                PieceShape::Subject.word(),
+            ),
+            _ => ":".to_owned(),
+        };
         let text = format!(
-            "{} of the {} in the {} part: draw it as the task describes it.",
+            "{} of the {} in the {} part{new} draw it as the task describes it.",
             PiecesJob::called(piece),
             job.count,
             job.slot
