@@ -282,7 +282,7 @@ version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -293,7 +293,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -359,7 +359,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -735,7 +735,7 @@ dependencies = [
  "spin 0.12.3",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -1741,7 +1741,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2170,7 +2170,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3245,7 +3245,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi",
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3529,7 +3529,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "leviath-core"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3549,7 +3549,7 @@ dependencies = [
 [[package]]
 name = "leviath-net"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "encoding_rs",
  "http",
@@ -3563,7 +3563,7 @@ dependencies = [
 [[package]]
 name = "leviath-providers"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3589,7 +3589,7 @@ dependencies = [
 [[package]]
 name = "leviath-runtime"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3620,7 +3620,7 @@ dependencies = [
 [[package]]
 name = "leviath-scripting"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "base64 0.23.1",
  "leviath-core",
@@ -3635,7 +3635,7 @@ dependencies = [
 [[package]]
 name = "leviath-sys"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "fs4",
  "keyring",
@@ -3651,7 +3651,7 @@ dependencies = [
 [[package]]
 name = "leviath-tools"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=feac69f764f878059cd82926bf6f5718ebca1cb1#feac69f764f878059cd82926bf6f5718ebca1cb1"
+source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3921,7 +3921,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "png",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4114,7 +4114,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4740,7 +4740,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.45.0",
 ]
 
 [[package]]
@@ -5560,7 +5560,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -5987,7 +5987,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6044,7 +6044,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6567,7 +6567,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6610,7 +6610,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "psm",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -6944,7 +6944,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.5",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7470,7 +7470,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -8200,7 +8200,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
