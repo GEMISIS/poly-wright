@@ -13,15 +13,17 @@
 use polywright_backend::tools::{ModelDesigned, ModelVerdict, ProposedKind};
 use serde_json::{Value, json};
 
+use super::args::CheckModel;
 use crate::starting::model_problems;
 
 /// What `check_model` answers for `args`: `{"ok", "reason"}` for a
 /// submission, `{"ok", "problems", "kinds"}` for a model.
-pub(super) fn check_model(args: &Value) -> Value {
-    if let Some(text) = args["submission"].as_str() {
+pub(super) fn check_model(args: &CheckModel) -> Value {
+    if let Some(text) = &args.submission {
         return submission(text);
     }
-    let kinds = serde_json::from_value::<Vec<ProposedKind>>(args["model"]["kinds"].clone());
+    let model = args.model.as_ref().unwrap_or(&Value::Null);
+    let kinds = serde_json::from_value::<Vec<ProposedKind>>(model["kinds"].clone());
     match kinds {
         Ok(kinds) => {
             let (_, problems) = model_problems(&kinds);

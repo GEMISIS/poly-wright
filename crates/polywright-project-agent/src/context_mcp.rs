@@ -41,7 +41,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use panel_spec::catalog::{Catalog, describe_catalog};
 use panel_spec::error::{ErrorCode, PanelError};
-use panel_spec::slice::{EditLayer, Mutation, Region};
+use panel_spec::slice::{Mutation, Region};
 use polywright_context::item::ItemKey;
 use polywright_context::registry::FindQuery;
 use polywright_context::stage::{Placement, RunDesk, Staged, StagedRun};
@@ -231,60 +231,10 @@ fn give(tools: &mut Vec<Value>, names: &[String]) {
 /// The tools as `tools/list` describes them, for a run with `access`.
 pub fn tool_specs(access: Access) -> Vec<Value> {
     let names = tool_names(access);
-    all_specs()
+    specs::all_specs()
         .into_iter()
         .filter(|spec| names.iter().any(|name| spec["name"] == *name))
         .collect()
-}
-
-/// An object schema with `properties`, of which `required` are.
-fn object(properties: Value, required: &[&str]) -> Value {
-    json!({"type": "object", "properties": properties, "required": required})
-}
-
-/// The placement and note every proposal may carry.
-fn proposal(mut properties: Value) -> Value {
-    properties["placement"] = json!({
-        "type": "string", "enum": ["direct", "review"],
-        "description": "direct: apply it where it says when the run is placed. review: its place is a judgment, so it waits in the user's outputs inbox. The run's default when left out."
-    });
-    properties["note"] =
-        json!({"type": "string", "description": "What it is, in a sentence, for the user."});
-    properties
-}
-
-/// Every tool's spec.
-fn all_specs() -> Vec<Value> {
-    let item = json!({"type": "string", "description": "The item, kind/id."});
-    vec![
-        json!({"name": "describe_registry", "description": "The project's kinds (fields, files, links, identity, policy, how many items) and the shape of the link graph.", "inputSchema": object(json!({}), &[])}),
-        json!({"name": "describe_catalog", "description": "The panel components, controller packs and transforms there are, each with what it accepts and its props.", "inputSchema": object(json!({}), &[])}),
-        json!({"name": "find_items", "description": "Search the items: by kind, field values, a name like this, or a file's SHA-256. Best first, each with its key and version.", "inputSchema": object(json!({
-            "kind": {"type": "string"}, "identity": {"type": "object"}, "name_like": {"type": "string"},
-            "sha256": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}
-        }), &[])}),
-        json!({"name": "read_item", "description": "One item whole: its version, fields, files and links. Your proposals about it are held if it changes after you read it.", "inputSchema": object(json!({"item": item}), &["item"])}),
-        json!({"name": "read_asset", "description": "An item's file in a slot as it shows now, its working copy's visible layers on top, as a picture; with layers true, the layer stack instead.", "inputSchema": object(json!({"item": item, "slot": {"type": "string"}, "layers": {"type": "boolean"}}), &["item", "slot"])}),
-        json!({"name": "describe_part", "description": "The contract an item's part holds to, as one JSON object: its spec (what to make, exactly), its file's JSON Schema and, for a tile map, its tile set's tiles by name. Read it before you make or write the part; a file you point the part at is checked against it.", "inputSchema": object(json!({"item": item, "slot": {"type": "string"}}), &["item", "slot"])}),
-        json!({"name": "check_model", "description": "Run PolyWright's kind design check on a model, {\"kinds\": [...]} with each kind as a proposal writes it: every problem, a line each. As a validator, `submission` is the model designer's whole answer.", "inputSchema": object(json!({"model": {"type": "object"}, "submission": {"type": "string"}}), &[])}),
-        json!({"name": "propose_create", "description": "Propose a new item. Possible duplicates are checked when it is placed: say what to do about one with on_duplicate.", "inputSchema": object(proposal(json!({
-            "kind": {"type": "string"}, "id": {"type": "string"}, "fields": {"type": "object"},
-            "on_duplicate": {"type": "string", "enum": ["ask", "reuse", "variant_of", "derived_from", "related_to", "create_anyway"]}
-        })), &["kind"])}),
-        json!({"name": "propose_set_field", "description": "Propose a new value for one field, by JSON Pointer (/title).", "inputSchema": object(proposal(json!({"item": item, "path": {"type": "string"}, "value": {}})), &["item", "path", "value"])}),
-        json!({"name": "propose_set_asset", "description": "Propose pointing an item's slot at a file you wrote, by its project path.", "inputSchema": object(proposal(json!({"item": item, "slot": {"type": "string"}, "path": {"type": "string"}})), &["item", "slot", "path"])}),
-        json!({"name": "propose_link", "description": "Propose a link from one item to another.", "inputSchema": object(proposal(json!({"from": item, "link": {"type": "string"}, "to": item})), &["from", "link", "to"])}),
-        json!({"name": "propose_unlink", "description": "Propose removing a link.", "inputSchema": object(proposal(json!({"from": item, "link": {"type": "string"}, "to": item})), &["from", "link", "to"])}),
-        json!({"name": "propose_annotate", "description": "Propose a note on an item, optionally about one region of it.", "inputSchema": object(proposal(json!({"item": item, "note": {"type": "string"}, "region": {"type": "object"}})), &["item", "note"])}),
-        json!({"name": "propose_layer", "description": "Propose an edit layer on an item's picture: {id, kind: strokes|image|mask|transform_op, payload}. An image layer's payload is {base64, x, y, region}. The file is untouched until the user saves it.", "inputSchema": object(proposal(json!({"item": item, "slot": {"type": "string"}, "layer": {"type": "object"}})), &["item", "slot", "layer"])}),
-        json!({"name": "register_type", "description": "Propose a new kind, or a change to one you may change: its definition as describe_registry shows kinds.", "inputSchema": object(proposal(json!({"kind": {"type": "string"}, "definition": {"type": "object"}})), &["kind", "definition"])}),
-        json!({"name": REPLACE_TOOL, "description": "Hand back the replacement for the selection, the same shape as it: a picture of exactly the selected rectangle ({base64}), the text for the selected characters ({text}), or the rows of the selected cells ({rows}).", "inputSchema": object(json!({
-            "base64": {"type": "string"}, "text": {"type": "string"}, "rows": {"type": "array"}, "note": {"type": "string"}
-        }), &[])}),
-        json!({"name": "check_panel_spec", "description": "Check a panel spec (YAML) against the catalog and the model: every problem, structured.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
-        json!({"name": "write_panel_spec", "description": "Check a panel spec (YAML) and, when it is clean, write it as its panel. Only the panels this run was given.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
-        json!({"name": LOOK_TOOL, "description": "Have PolyWright draw a panel you wrote, with the project's items and with none, and judge its screenshots: the verdict, with what blocks it and what would only polish it. Once per panel.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}, "brief": {"type": "string", "description": "What the panel is for, from your brief."}}), &["panel"])}),
-    ]
 }
 
 /// Serve the store over MCP for `site`: one JSON-RPC message per line from
@@ -327,7 +277,7 @@ fn answer(site: &ContextSite, line: &str) -> Option<Value> {
         }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            match all_specs().iter().any(|spec| spec["name"] == name) {
+            match specs::all_specs().iter().any(|spec| spec["name"] == name) {
                 true => Ok(call(site, name, &params["arguments"])),
                 false => Err((-32602, format!("there is no tool {}", params["name"]))),
             }
@@ -415,13 +365,21 @@ fn core_view(project: &Path) -> Store {
     Store::new(Arc::new(view))
 }
 
-/// The answer to the tool `name` with `args`, for `site`.
+/// The answer to the tool `name` with `args`, for `site`: arguments that
+/// don't fit the tool's input schema are refused before it reads them
+/// ([`args::check`]), once the run may use it; none at all are an empty
+/// object.
 fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
-    if name == "describe_catalog" {
-        return answered(describe_catalog());
-    }
-    if name == "check_model" {
-        return answered(model::check_model(args));
+    let none = json!({});
+    let args = if args.is_null() { &none } else { args };
+    let schema = specs::input_schema(name).unwrap_or_default();
+    let fits = || args::check(name, &schema, args);
+    if name == "describe_catalog" || name == "check_model" {
+        let answer = fits().and_then(|()| match name == "check_model" {
+            true => args::parse(args).map(|asked| model::check_model(&asked)),
+            false => Ok(describe_catalog()),
+        });
+        return answer.map_or_else(|error| refused(&error), answered);
     }
     let mut run = match Run::open(site) {
         Ok(run) => run,
@@ -431,6 +389,9 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
     if !tool_names(granted).contains(&name) {
         let why = format!("this run may not use {name}: it was not given that tool");
         return refused(&PanelError::new(ErrorCode::OutOfScope, why));
+    }
+    if let Err(error) = fits() {
+        return refused(&error);
     }
     let outcome = match name {
         "describe_registry" => run.store.describe_registry().map(answered).map_err(failed),
@@ -459,12 +420,6 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
 /// `error` reading or writing the project, as an agent reads it.
 fn failed(error: impl std::fmt::Display) -> PanelError {
     PanelError::new(ErrorCode::MutationNotPermitted, error.to_string())
-}
-
-/// `args` as a `T`, or the schema problem.
-fn parse<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, PanelError> {
-    serde_json::from_value(args.clone())
-        .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))
 }
 
 /// `args[field]` as a string.
@@ -509,9 +464,6 @@ fn read_item(run: &mut Run, args: &Value) -> Result<Value, PanelError> {
 /// The forms an item is named in, said when one isn't.
 pub(crate) const ITEM_FORMS: &str = "an item as \"kind/id\" (\"level/pond-hop\") or \
     {\"kind\": \"level\", \"id\": \"pond-hop\"}";
-
-/// The fields find_items takes.
-const FIND_FIELDS: [&str; 6] = ["kind", "identity", "name_like", "sha256", "limit", "item"];
 
 /// What a `kind` or `item` argument names.
 #[derive(Debug, PartialEq, Eq)]
@@ -593,45 +545,29 @@ fn item_arg(args: &Value) -> Result<String, PanelError> {
 /// project hasn't and an item that isn't there are refused with the form
 /// it takes, so a malformed search never answers with an empty list.
 fn find_items(run: &Run, args: &Value) -> Result<Value, PanelError> {
-    let mut args = args.clone();
-    let fields = args.as_object_mut().ok_or_else(|| {
-        PanelError::new(
-            ErrorCode::SchemaViolation,
-            format!("find_items takes an object of {}", FIND_FIELDS.join(", ")),
-        )
-    })?;
-    let id = fields.remove("id");
-    if let Some(unknown) = fields
-        .keys()
-        .find(|key| !FIND_FIELDS.contains(&key.as_str()))
-    {
-        return Err(PanelError::new(
-            ErrorCode::SchemaViolation,
-            format!(
-                "find_items takes {}, not {unknown}; name one item as item: {ITEM_FORMS}",
-                FIND_FIELDS.join(", ")
-            ),
-        ));
-    }
-    let item = fields.remove("item");
-    let kind = fields.remove("kind");
+    let args::Find {
+        item,
+        kind,
+        id,
+        identity,
+        name_like,
+        sha256,
+        limit,
+    } = args::parse(args)?;
     let asked = match (item, kind, id) {
         (Some(item), _, _) => Some(named(&item, "item")?),
         (None, Some(kind), Some(id)) => Some(named(&json!({"kind": kind, "id": id}), "kind")?),
         (None, Some(kind), None) => Some(named(&kind, "kind")?),
-        (None, None, Some(id)) => Some(named(&id, "id")?),
+        (None, None, Some(id)) => Some(named(&Value::String(id), "id")?),
         (None, None, None) => None,
     };
-    let mut query = parse::<FindQuery>(&args).map_err(|error| {
-        PanelError::new(
-            ErrorCode::SchemaViolation,
-            format!(
-                "{} (find_items takes {})",
-                error.message,
-                FIND_FIELDS.join(", ")
-            ),
-        )
-    })?;
+    let mut query = FindQuery {
+        kind: None,
+        identity,
+        name_like,
+        sha256,
+        limit,
+    };
     let catalog = run.store.catalog().map_err(failed)?;
     let known = |kind: &str| match catalog.get(kind) {
         Some(_) => Ok(kind.to_owned()),
@@ -668,8 +604,8 @@ fn find_items(run: &Run, args: &Value) -> Result<Value, PanelError> {
 
 /// read_asset: the composite as a PNG picture, or the layer stack.
 fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
-    let (item, slot) = (string(args, "item")?, string(args, "slot")?);
-    if args["layers"].as_bool() == Some(true) {
+    let args::ReadAsset { item, slot, layers } = args::parse(args)?;
+    if layers {
         return run
             .store
             .layers(&item, &slot)
@@ -692,65 +628,102 @@ fn read_asset(run: &Run, args: &Value) -> Result<Value, PanelError> {
 /// where it goes and its note.
 type Asked = (Mutation, OnDuplicate, Placement, String);
 
-/// The mutation the propose tool `name` asks for with `args`.
+/// The mutation the propose tool `name` asks for with `args`, each read
+/// whole into its typed arguments ([`args`]): where it goes is the run's
+/// default only when it says none.
 /// A slice run is never answered one but `propose_annotate`: its access
 /// gives it no other ([`tool_names`]).
 fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
-    let placement = match args["placement"].as_str() {
-        Some("review") => Placement::Review,
-        Some("direct") => Placement::Direct,
-        _ => run.desk.placement,
-    };
-    let note = args["note"].as_str().unwrap_or_default().to_owned();
-    let field = |field: &str| string(args, field);
-    let mutation = match name {
-        "propose_create" => Mutation::CreateItem {
-            kind: field("kind")?,
-            id: args["id"].as_str().map(str::to_owned),
-            fields: args["fields"].as_object().cloned().unwrap_or_default(),
-        },
-        "propose_set_field" => Mutation::SetField {
-            item: field("item")?,
-            path: field("path")?,
-            value: args["value"].clone(),
-        },
+    let placed = |placement: Option<Placement>| placement.unwrap_or(run.desk.placement);
+    let asked =
+        |mutation, placement, note| Ok((mutation, OnDuplicate::Ask, placed(placement), note));
+    match name {
+        "propose_create" => {
+            let args::Create {
+                kind,
+                id,
+                fields,
+                on_duplicate,
+                placement,
+                note,
+            } = args::parse(args)?;
+            let mutation = Mutation::CreateItem { kind, id, fields };
+            Ok((mutation, on_duplicate.into(), placed(placement), note))
+        }
+        "propose_set_field" => {
+            let args::SetField {
+                item,
+                path,
+                value,
+                placement,
+                note,
+            } = args::parse(args)?;
+            asked(Mutation::SetField { item, path, value }, placement, note)
+        }
         "propose_set_asset" => {
-            let (item, slot, path) = (field("item")?, field("slot")?, field("path")?);
+            let args::SetAsset {
+                item,
+                slot,
+                path,
+                placement,
+                note,
+            } = args::parse(args)?;
             let bytes = wrote(run, &path)?;
             parts::holds_contract(run, (&item, &slot), &bytes)?;
-            Mutation::SetAsset { item, slot, path }
+            asked(Mutation::SetAsset { item, slot, path }, placement, note)
         }
         "propose_link" | "propose_unlink" => {
-            let (from, link, to) = (field("from")?, field("link")?, field("to")?);
-            match name == "propose_link" {
+            let args::Link {
+                from,
+                link,
+                to,
+                placement,
+                note,
+            } = args::parse(args)?;
+            let mutation = match name == "propose_link" {
                 true => Mutation::AddLink { from, link, to },
                 false => Mutation::RemoveLink { from, link, to },
-            }
+            };
+            asked(mutation, placement, note)
         }
-        "propose_annotate" => Mutation::Annotate {
-            item: field("item")?,
-            note: field("note")?,
-            region: match &args["region"] {
-                Value::Null => None,
-                region => Some(parse::<Region>(region)?),
-            },
-        },
-        "propose_layer" => Mutation::AddEditLayer {
-            item: field("item")?,
-            slot: field("slot")?,
-            layer: parse::<EditLayer>(&args["layer"])?,
-        },
-        _ => Mutation::RegisterType {
-            kind: field("kind")?,
-            definition: args["definition"].clone(),
-        },
-    };
-    Ok((
-        mutation,
-        on_duplicate(&args["on_duplicate"]),
-        placement,
-        note,
-    ))
+        "propose_annotate" => {
+            let args::Annotate {
+                item,
+                note,
+                region,
+                placement,
+            } = args::parse(args)?;
+            let mutation = Mutation::Annotate {
+                item,
+                note: note.clone(),
+                region,
+            };
+            asked(mutation, placement, note)
+        }
+        "propose_layer" => {
+            let args::Layer {
+                item,
+                slot,
+                layer,
+                placement,
+                note,
+            } = args::parse(args)?;
+            asked(
+                Mutation::AddEditLayer { item, slot, layer },
+                placement,
+                note,
+            )
+        }
+        _ => {
+            let args::RegisterType {
+                kind,
+                definition,
+                placement,
+                note,
+            } = args::parse(args)?;
+            asked(Mutation::RegisterType { kind, definition }, placement, note)
+        }
+    }
 }
 
 /// The file the run wrote at the project path `path`, when it wrote one:
@@ -777,19 +750,6 @@ fn wrote(run: &Run, path: &str) -> Result<Vec<u8>, PanelError> {
             ErrorCode::OutOfScope,
             format!("{path} isn't a file this run wrote: point a slot only at a file you made"),
         )),
-    }
-}
-
-/// The duplicate choice `value` names; ask when it names none.
-fn on_duplicate(value: &Value) -> OnDuplicate {
-    use polywright_context::store::Relation;
-    match value.as_str().unwrap_or_default() {
-        "reuse" => OnDuplicate::Reuse,
-        "create_anyway" => OnDuplicate::CreateAnyway,
-        other => Relation::ALL
-            .into_iter()
-            .find(|rel| rel.name() == other)
-            .map_or(OnDuplicate::Ask, |rel| OnDuplicate::Link { rel }),
     }
 }
 
@@ -945,7 +905,7 @@ fn notes_next(mut answer: Value) -> Value {
 /// What a panel spec in `args` checks to: the panel it is, its problems
 /// and its notes.
 fn check_panel(run: &Run, args: &Value) -> Result<Checked, PanelError> {
-    let text = string(args, "spec")?;
+    let args::PanelSpecText { spec: text } = args::parse(args)?;
     // A spec that isn't even a panel file is refused with the fix too.
     let file = polywright_core::panel::from_text(&text).map_err(|error| {
         let error = PanelError::new(ErrorCode::ParseError, error.to_string());
@@ -1086,7 +1046,7 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
 /// to `wait` for the verdict ([`look_desk::ask`]). A panel judged once
 /// already is not looked at again.
 fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Value, PanelError> {
-    let id = string(args, "panel")?;
+    let args::Look { panel: id, brief } = args::parse(args)?;
     if !polywright_core::panel::valid_panel_id(&id) {
         return Err(PanelError::new(
             ErrorCode::SchemaViolation,
@@ -1107,7 +1067,7 @@ fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Valu
         hash: panel_hash(&text),
         title: file.title,
         description: file.description,
-        brief: args["brief"].as_str().unwrap_or_default().to_owned(),
+        brief,
         round: 0,
         repairing: Vec::new(),
     };
@@ -1188,8 +1148,10 @@ fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
     }
 }
 
+mod args;
 mod model;
 mod parts;
+mod specs;
 
 #[cfg(test)]
 pub(crate) mod tests;
