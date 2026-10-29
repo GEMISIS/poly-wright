@@ -552,11 +552,12 @@ fn files(
 /// states the index cuts it into ([`states_of`]).
 fn sheet_cells(item: &SliceItem, part: &SlicePart) -> Option<(String, Vec<SheetState>)> {
     let (slot, _) = split_slot(&part.slot);
+    let index = item.index(slot)?;
     let sheet = item.sheet(slot)?;
     if sheet.path != part.path {
         return None;
     }
-    let states = states_of(item.index(slot)?);
+    let states = states_of(index);
     (!states.is_empty()).then(|| (crate::view::frame_key(&item.key, slot), states))
 }
 

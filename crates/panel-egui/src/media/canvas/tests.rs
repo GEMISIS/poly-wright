@@ -448,5 +448,8 @@ fn the_state_picked_of_the_part_is_ringed_on_its_sheet() {
     let mut empty = item.clone();
     empty.parts[0].value = Some(json!({"sheet": "frog.png", "states": []}));
     assert!(sheet_cells(&empty, &empty.parts[2]).is_none());
+    // Nor does an index that names no sheet.
+    empty.parts[0].value = Some(json!({"states": [{"name": "idle", "frames": 1}]}));
+    assert!(sheet_cells(&empty, &empty.parts[2]).is_none());
     assert_eq!(cell_at(&states, [200, 0]), None);
 }

@@ -829,8 +829,8 @@ fn status_of(entry: &panel_spec::ComponentInstance) -> Option<&str> {
     if entry.component.as_deref() != Some("view.agent_status") {
         return None;
     }
-    match &entry.bind.as_ref()?.source {
-        Source::Item(panel_spec::binding::ItemRef::Key(key)) => key.strip_prefix("agent/"),
+    match entry.bind.as_ref().map(|bind| &bind.source) {
+        Some(Source::Item(panel_spec::binding::ItemRef::Key(key))) => key.strip_prefix("agent/"),
         _ => None,
     }
 }
