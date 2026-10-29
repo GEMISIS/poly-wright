@@ -577,7 +577,7 @@ fn cell_at(states: &[SheetState], [x, y]: [i64; 2]) -> Option<FramePick> {
 
 /// How wide the picked frame's outline is on a sheet: a step past its
 /// state's ring, so it stands out without a fill.
-const PICKED_WIDTH: f32 = 3.5;
+const PICKED_WIDTH: f32 = 3.0;
 
 /// How much of the accent tints the picked frame: barely, so its art
 /// reads as it is.
