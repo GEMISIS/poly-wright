@@ -84,6 +84,33 @@ fn a_values_file_and_marked_constants_the_code_wrote_bind_the_items_values() {
     assert_eq!(level(&dir).constants.len(), 2);
 }
 
+#[test]
+fn a_map_the_task_wrote_that_copies_its_level_s_field_is_said() {
+    // Live run 10's level map held `flies_count: 5`, its level's `flies`.
+    let (unit, dir) = rig(None);
+    let store = FsStateStore::new(&dir);
+    let mut item = level(&dir);
+    item.fields.insert("flies".to_owned(), serde_json::json!(5));
+    store.save_item(&item).unwrap();
+    write(
+        &unit,
+        &dir,
+        &[(
+            "art/levels/frozen-spring-map.json",
+            br#"{"tiles": [[0]], "flies_count": 5}"#,
+        )],
+    );
+    let notes = keep(&unit, TaskStatus::Succeeded);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with(
+            "art/levels/frozen-spring-map.json holds `flies_count: 5`, a copy of \
+             level/frozen-spring's `flies`"
+        ),
+        "{notes:?}"
+    );
+}
+
 fn task() -> TaskId {
     TaskId("task_1".to_string())
 }
