@@ -49,8 +49,10 @@ use std::path::Path;
 use leviath_core::mime::MimeType;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning, STAGING, TILE_NAMES};
-use polywright_core::kind::{DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot};
+use polywright_core::kind::pieces::{
+    PieceShape, PiecesJob, Planning, STAGING, Sheet, TILE_NAMES, TILE_SIZE, tile_of,
+};
+use polywright_core::kind::{DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, Layout, PartSlot};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::MADE_REGION;
 use serde_json::{Value, json};
@@ -142,16 +144,16 @@ pub(crate) fn prepare(
             _ => None,
         },
     };
-    let Some((slot, ext)) = found
-        .filter(|slot| many_stills(slot))
-        .and_then(|slot| extension(slot).map(|ext| (slot, ext)))
-    else {
+    let Some((slot, ext)) = found.and_then(|slot| extension(slot).map(|ext| (slot, ext))) else {
         return Ok(None);
     };
     let kind = aim.kind.as_str();
     let layout = catalog.get(kind).and_then(|def| def.layout.clone());
     let layout = layout.unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
     let target = target.filter(|record| record.key() == *aim);
+    if !many_stills(slot) {
+        return packed((aim, slot), target, &layout);
+    }
     let names: Vec<String> = target
         .and_then(|record| record.fields.get(TILE_NAMES))
         .and_then(Value::as_array)
@@ -181,6 +183,70 @@ pub(crate) fn prepare(
         .as_ref()
         .map(|image| image.describe())
         .unwrap_or_default();
+    Ok(Some(job))
+}
+
+/// Whether `slot` keeps one still picture: one file, a picture, and no
+/// animation.
+fn one_still(slot: &PartSlot) -> bool {
+    !slot.many && slot.animation.is_none() && pictures(slot)
+}
+
+/// The job for `slot` of the item `aim`, whose record is `target`, when
+/// the slot keeps one still picture of a set size, a sheet of the item's
+/// tile size ([`TILE_SIZE`]), and the item names its tiles
+/// ([`TILE_NAMES`]): each tile drawn as a piece, then packed into the sheet
+/// at its file (the item's own PNG, else the one `layout` names). `None`
+/// for any other part; `Err` when the sheet can't hold the tiles named.
+fn packed(
+    (aim, slot): (&ItemKey, &PartSlot),
+    target: Option<&ItemRecord>,
+    layout: &Layout,
+) -> Result<Option<PiecesJob>, String> {
+    let Some(record) = target.filter(|_| one_still(slot)) else {
+        return Ok(None);
+    };
+    let Some(image) = &slot.image else {
+        return Ok(None);
+    };
+    let names: Vec<String> = record
+        .fields
+        .get(TILE_NAMES)
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let tile = record.fields.get(TILE_SIZE).and_then(tile_of);
+    let sheet = image
+        .dimensions()
+        .zip(tile)
+        .and_then(|(size, tile)| Sheet::new(size, tile));
+    let Some(sheet) = sheet.filter(|_| !names.is_empty()) else {
+        return Ok(None);
+    };
+    let held = record
+        .parts
+        .iter()
+        .find(|part| part.slot == slot.name && part.path.as_str().ends_with(".png"))
+        .map(|part| part.path.as_str().to_owned());
+    let path = match held {
+        Some(path) => path,
+        None => layout
+            .path_for(&aim.id.0, &slot.name, 1, "png")?
+            .as_str()
+            .to_owned(),
+    };
+    let mut job = PiecesJob::packed((&aim.kind, &slot.name), &path, &names, sheet)?;
+    let cell = ImageSpec {
+        size: Some(format!("{}x{}", sheet.tile.0, sheet.tile.1)),
+        ..image.clone()
+    };
+    job.rules = cell.describe();
     Ok(Some(job))
 }
 

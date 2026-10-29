@@ -338,3 +338,83 @@ fn names_fit_a_kind_unless_it_takes_no_field_it_does_not_list() {
     assert!(names_fit(&catalog, "tileset", &fields, &names));
     assert!(!names_fit(&catalog, "closed", &fields, &names));
 }
+
+#[test]
+fn a_sheet_is_cut_into_cells_left_to_right_and_top_to_bottom() {
+    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
+    assert_eq!((sheet.columns(), sheet.cells()), (8, 64));
+    assert_eq!(sheet.cell(1), (0, 0));
+    assert_eq!(sheet.cell(8), (112, 0));
+    assert_eq!(sheet.cell(9), (0, 16));
+    assert_eq!(sheet.cell(12), (48, 16));
+    // A picture of one cell, or with empty cells, is no sheet.
+    assert_eq!(Sheet::new((16, 16), (16, 16)), None);
+    assert_eq!(Sheet::new((128, 128), (0, 16)), None);
+    assert_eq!(Sheet::new((128, 128), (16, 0)), None);
+}
+
+#[test]
+fn a_tile_size_is_a_number_or_width_by_height() {
+    use serde_json::json;
+    assert_eq!(tile_of(&json!(16)), Some((16, 16)));
+    assert_eq!(tile_of(&json!("16x24")), Some((16, 24)));
+    assert_eq!(tile_of(&json!(" 8 X 8 ")), Some((8, 8)));
+    for none in [
+        json!(0),
+        json!(-4),
+        json!(1.5),
+        json!("16"),
+        json!("0x8"),
+        json!("ax8"),
+        json!(true),
+    ] {
+        assert_eq!(tile_of(&none), None, "{none}");
+    }
+}
+
+#[test]
+fn a_sheet_s_named_tiles_are_drawn_a_piece_each_and_packed_in_order() {
+    // Live run 12's tile set kept one 128x128 sheet and named twelve tiles;
+    // its brief asked a picture model for the sheet itself.
+    let kind = tiles();
+    let names: Vec<String> = ["grass-top", " dirt ", ""].map(str::to_owned).to_vec();
+    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
+    let job = PiecesJob::packed((&kind, "tiles"), "art/pond-tiles.png", &names, sheet).unwrap();
+    assert_eq!((job.count, job.sheet), (3, Some(sheet)));
+    assert_eq!(job.files, ["art/pond-tiles.png"]);
+    assert_eq!(paths(&job), ["art/pond-tiles.png"; 3]);
+    let named: Vec<Option<&str>> = job.pieces.iter().map(|p| p.name.as_deref()).collect();
+    assert_eq!(named, [Some("grass-top"), Some("dirt"), None]);
+    let brief = job.brief();
+    assert!(
+        brief.contains(
+            "PolyWright packs them into the part's one 128x128 sheet, in this order, left to \
+             right and top to bottom, one 16x16 cell a piece."
+        ),
+        "{brief}"
+    );
+    assert!(brief.contains("save it as .pw-pieces/2.png"), "{brief}");
+    // It round-trips; a job from before has no sheet.
+    let text = serde_json::to_string(&job).unwrap();
+    assert_eq!(serde_json::from_str::<PiecesJob>(&text).unwrap(), job);
+    let plain = PiecesJob::plan(planning(&layout(), &kind), &|_| false).unwrap();
+    assert_eq!(plain.sheet, None);
+    assert!(!plain.brief().contains("packs them"));
+}
+
+#[test]
+fn a_sheet_takes_no_more_tiles_than_it_has_cells_and_at_least_one() {
+    let kind = tiles();
+    let small = Sheet::new((32, 16), (16, 16)).unwrap();
+    let three: Vec<String> = ["a", "b", "c"].map(str::to_owned).to_vec();
+    let refused = PiecesJob::packed((&kind, "tiles"), "t.png", &three, small).unwrap_err();
+    assert_eq!(
+        refused,
+        "the tiles sheet of 32x16 pixels holds 2 tiles of 16x16, not the 3 its item names"
+    );
+    let none = PiecesJob::packed((&kind, "tiles"), "t.png", &[], small).unwrap_err();
+    assert!(none.contains("1 to 24 of a sheet's tiles"), "{none}");
+    let big = Sheet::new((1024, 1024), (16, 16)).unwrap();
+    let many: Vec<String> = (0..=MAX_PIECES).map(|n| format!("t{n}")).collect();
+    assert!(PiecesJob::packed((&kind, "tiles"), "t.png", &many, big).is_err());
+}

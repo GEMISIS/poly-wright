@@ -25,6 +25,13 @@
 //! their tiles' names: code and maps that point at a file keep working
 //! when a tile is renamed or redrawn, and the set's order is its index.
 //!
+//! **A sheet.** A job whose part keeps one sheet ([`Sheet`]) packs its
+//! pieces into it instead: each is cut to the sheet's cell (the item's
+//! tile size, the part's other picture rules) and put in its cell, over
+//! the sheet the item has when it is that size, else a clear one; the
+//! sheet is written once, at the part's file. The set's names are its
+//! item's, which named the pieces, so they stay as they are.
+//!
 //! The staging folder is removed, so only the part's files land; a task
 //! that didn't succeed has it removed too ([`clear`]).
 //!
@@ -35,12 +42,13 @@ use std::path::Path;
 use leviath_core::mime::MimeType;
 use panel_spec::path::ProjectPath;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::ImageSpec;
 use polywright_core::kind::pieces::{
-    Piece, PieceShape, PiecesJob, STAGING, TILE_NAMES, name_in, names_fit, shape_in, unnamed,
+    Piece, PieceShape, PiecesJob, STAGING, Sheet, TILE_NAMES, name_in, names_fit, shape_in, unnamed,
 };
 use serde_json::{Value, json};
 
-use super::{Landing, STILL_FORMATS, cutout, piece_to_fit, record, redraw};
+use super::{Landing, STILL_FORMATS, cutout, draw, piece_to_fit, record, redraw};
 use polywright_core::files;
 
 /// Remove the staging folder of the copy at `dir` (gone already is as
@@ -56,6 +64,64 @@ fn kept_as(path: &str) -> MimeType {
         false => STILL_FORMATS[0],
     };
     MimeType::parse(mime).expect("a still format is a mime type")
+}
+
+/// The sheet a job's pieces are packed into, as it is filled.
+struct Packing {
+    /// Its cells.
+    sheet: Sheet,
+    /// Its file.
+    path: String,
+    /// Its pixels so far.
+    pixels: image::RgbaImage,
+}
+
+impl Packing {
+    /// The sheet `sheet` at `path` in the copy at `dir`: the picture there
+    /// when it is the sheet's size, else a clear one.
+    fn start(dir: &Path, path: &str, sheet: Sheet) -> Self {
+        let (width, height) = sheet.size;
+        let there = std::fs::read(dir.join(path)).ok();
+        let pixels = there
+            .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            .map(|picture| picture.to_rgba8())
+            .filter(|pixels| pixels.dimensions() == sheet.size)
+            .unwrap_or_else(|| image::RgbaImage::new(width, height));
+        Self {
+            sheet,
+            path: path.to_owned(),
+            pixels,
+        }
+    }
+
+    /// The rules a piece is cut to: `spec`'s, at the size of a cell.
+    fn cell_spec(&self, spec: Option<&ImageSpec>) -> ImageSpec {
+        let (width, height) = self.sheet.tile;
+        ImageSpec {
+            size: Some(format!("{width}x{height}")),
+            ..spec.cloned().unwrap_or_default()
+        }
+    }
+
+    /// Put piece `n`, `bytes` cut to its cell, in its cell.
+    fn put(&mut self, n: u32, bytes: &[u8]) -> Result<(), String> {
+        let piece = image::load_from_memory(bytes)
+            .map_err(|error| format!("PolyWright couldn't read it: {error}"))?;
+        let (left, top) = self.sheet.cell(n);
+        image::imageops::replace(
+            &mut self.pixels,
+            &piece.to_rgba8(),
+            i64::from(left),
+            i64::from(top),
+        );
+        Ok(())
+    }
+
+    /// The sheet as a PNG.
+    fn encoded(self) -> Result<Vec<u8>, String> {
+        let png = MimeType::parse(STILL_FORMATS[0]).expect("a still format is a mime type");
+        draw(image::DynamicImage::ImageRgba8(self.pixels), &png)
+    }
 }
 
 /// What landing a job's pieces kept.
@@ -85,6 +151,14 @@ impl crate::service::Service {
             .catalog
             .slot(job.kind.as_str(), &job.slot)
             .and_then(|slot| slot.image.clone());
+        let mut packing = job
+            .sheet
+            .zip(job.files.first())
+            .map(|(sheet, path)| Packing::start(dir, path, sheet));
+        let spec = match &packing {
+            Some(packing) => Some(packing.cell_spec(spec.as_ref())),
+            None => spec,
+        };
         let mut item = match landing.load(&key) {
             Ok(found) => found.unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone())),
             Err(error) => {
@@ -124,21 +198,40 @@ impl crate::service::Service {
                 Some(spec) => piece_to_fit(&bytes, spec, (shape, &to)),
                 None => redraw(&bytes, &to),
             };
-            let written = fitted.and_then(|bytes| {
-                let path = ProjectPath::new(&piece.path)?;
-                files::write_atomic(&dir.join(&piece.path), &bytes)
-                    .map_err(|error| format!("PolyWright couldn't write {path}: {error}"))?;
-                Ok(PartRef::detect(&job.slot, path, bytes, &landing.registry))
-            });
-            match written {
-                Ok(part) => {
+            let written = match &mut packing {
+                Some(packing) => fitted.and_then(|bytes| packing.put(piece.n, &bytes)),
+                None => fitted.and_then(|bytes| {
+                    let part = write_part(landing, &job.slot, &piece.path, bytes)?;
                     item.parts.retain(|kept| kept.path != part.path);
                     item.parts.push(part);
-                    placed.push(piece);
-                }
+                    Ok(())
+                }),
+            };
+            match written {
+                Ok(()) => placed.push(piece),
                 Err(problem) => notes.push(format!("{called} wasn't kept: {problem}")),
             }
         }
+        let packed = match packing.filter(|_| !placed.is_empty()) {
+            Some(packing) => {
+                let path = packing.path.clone();
+                let written = packing
+                    .encoded()
+                    .and_then(|bytes| write_part(landing, &job.slot, &path, bytes));
+                match written {
+                    Ok(part) => {
+                        item.parts.retain(|kept| kept.slot != job.slot);
+                        item.parts.push(part);
+                        true
+                    }
+                    Err(problem) => {
+                        notes.push(format!("{key}'s {} sheet wasn't kept: {problem}", job.slot));
+                        return None;
+                    }
+                }
+            }
+            None => false,
+        };
         if placed.is_empty() {
             notes.push(format!(
                 "The run handed back none of the pieces of {key}'s {} (none in {STAGING}).",
@@ -148,7 +241,10 @@ impl crate::service::Service {
         }
         in_order(&mut item, job);
         let named = |piece: &Piece| said(piece).as_deref().and_then(name_in);
-        if let Some(names) = names_of(&item, job, (&placed, &before), &named) {
+        let names = (!packed)
+            .then(|| names_of(&item, job, (&placed, &before), &named))
+            .flatten();
+        if let Some(names) = names {
             let fits = names_fit(&landing.catalog, key.kind.as_str(), &item.fields, &names);
             match fits {
                 true => {
@@ -193,6 +289,20 @@ impl crate::service::Service {
             placed: count,
         })
     }
+}
+
+/// Write `bytes` at `path` in `landing`'s copy, as a file of its part
+/// `slot`.
+fn write_part(
+    landing: &Landing<'_>,
+    slot: &str,
+    path: &str,
+    bytes: Vec<u8>,
+) -> Result<PartRef, String> {
+    let at = ProjectPath::new(path)?;
+    files::write_atomic(&landing.workspace.dir.join(path), &bytes)
+        .map_err(|error| format!("PolyWright couldn't write {at}: {error}"))?;
+    Ok(PartRef::detect(slot, at, bytes, &landing.registry))
 }
 
 impl crate::service::Service {
