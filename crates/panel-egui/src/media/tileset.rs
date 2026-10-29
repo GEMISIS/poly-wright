@@ -161,18 +161,17 @@ pub fn tiles_of(
         .filter(|sheet| sheet.picture == Picture::Cut);
     let in_slot = sheet.filter(|sheet| panel_spec::slice::split_slot(&sheet.slot).0 == slot);
     if let Some(sheet) = in_slot {
+        let uvs = (0..sheet.spec.tiles.len()).filter_map(|at| sheet.uv(at));
         return sheet
             .spec
             .tiles
             .iter()
-            .enumerate()
-            .filter_map(|(at, tile)| {
-                Some(Tile {
-                    item: item.key.clone(),
-                    slot: sheet.slot.clone(),
-                    uv: sheet.uv(at)?,
-                    name: Some(tile.name.clone()),
-                })
+            .zip(uvs)
+            .map(|(tile, uv)| Tile {
+                item: item.key.clone(),
+                slot: sheet.slot.clone(),
+                uv,
+                name: Some(tile.name.clone()),
             })
             .collect();
     }

@@ -281,12 +281,13 @@ impl ControllerPack for TilePaint {
         let map = match map_of(slice, &props, cx) {
             Ok(map) => map,
             Err(Cannot::Unreadable(unreadable)) if response.fix => {
-                let permitted = |change: &panel_spec::slice::Mutation| match slice {
-                    ModelSlice::Item { item } => item.policy.permits(change.kind()),
-                    _ => false,
+                let policy = match slice {
+                    ModelSlice::Item { item } => item.policy,
+                    _ => panel_spec::EditPolicy::Locked,
                 };
                 let start = unreadable.start.map(|change| *change);
-                out.mutations.extend(start.filter(permitted));
+                out.mutations
+                    .extend(start.filter(|change| policy.permits(change.kind())));
                 return out;
             }
             Err(_) => return out,

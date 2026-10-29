@@ -137,6 +137,7 @@ fn a_tile_map_part_reads_as_its_one_shape() {
     assert_eq!(found.tip([1, 0]).as_deref(), Some("grass-top"));
     assert_eq!(found.tip([0, 1]), None);
     assert_eq!(found.name(9, 9), None);
+    assert_eq!(found.name(0, 9), None);
 }
 
 #[test]
@@ -339,6 +340,15 @@ fn a_cut_sheet_draws_each_tile_from_its_cell() {
     assert!(asked.contains(&format!("{SET}@{SHEET}")), "{asked:?}");
     let name = format!("{MAP}; on it: Start 1, Fly 1, Goal 1");
     assert!(harness.query_by_label(&name).is_some());
+    // Things of one kind are marked alike.
+    let mut flies = pond_map();
+    flies["entities"][2] = json!({"kind": "fly", "x": 3, "y": 0});
+    let slice = ModelSlice::Item {
+        item: level(Some(flies)),
+    };
+    let harness = grid(bench(slice, json!({"part": LAYOUT}), [128, 16]));
+    let name = format!("{MAP}; on it: Start 1, Fly 2");
+    assert!(harness.query_by_label(&name).is_some());
     // Tiny cells draw no marks.
     grid(bench(
         pond(),
@@ -414,8 +424,11 @@ fn the_link_is_the_props_else_the_maps_spec_else_tiles() {
     let part = props(json!({"part": LAYOUT}));
     assert_eq!(link_of(&one, &Props::new(&part)), "tileset");
     assert_eq!(link_of(&one, &Props::new(&Map::new())), "tileset");
-    let bare = item("level", "bare", json!({}));
+    let mut bare = item("level", "bare", json!({}));
     assert_eq!(link_of(&bare, &Props::new(&Map::new())), TILE_LINK);
+    bare.specs
+        .insert(LAYOUT.into(), spec(Contract::TileMap, json!({})));
+    assert_eq!(link_of(&bare, &Props::new(&part)), TILE_LINK);
 }
 
 #[test]

@@ -427,7 +427,7 @@ fn a_sprite_kept_as_files_plays_its_files() {
     let mut index = sprite_index();
     index["storage"] = json!("frames");
     index["states"] = json!([
-        {"name": "idle", "frames": [{"file": "idle-0.png"}, {"file": "idle-1.png"},
+        {"name": "idle", "frames": [{"x": 0, "file": "idle-0.png"}, {"file": "idle-1.png"},
                                     {"file": "idle-2.png"}, {"file": "gone.png"}]},
         {"name": "hop", "frames": [{"file": "hop-0.png"}, {"file": "hop-1.png"}]}
     ]);
@@ -444,8 +444,13 @@ fn a_sprite_kept_as_files_plays_its_files() {
         item: one,
         slot: "sprite".into(),
     };
-    // The file not there is left out.
-    let harness = strip(bench(slice, json!({})));
+    // The file not there is left out; each is drawn its own shape.
+    let mut bench = bench(slice, json!({}));
+    bench
+        .host
+        .sizes
+        .insert("character/hero@sprite#4".into(), [32, 16]);
+    let harness = strip(bench);
     assert!(harness.query_by_label("Frame 3").is_some());
     assert!(harness.query_by_label("Frame 4").is_none());
 }

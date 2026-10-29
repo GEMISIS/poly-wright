@@ -620,8 +620,7 @@ fn sheet_cells(item: &SliceItem, part: &SlicePart, size: Option<[u32; 2]>) -> Op
         return None;
     }
     let key = crate::view::frame_key(&item.key, slot);
-    let states = sprite_states(item, slot, size)?;
-    Some(states.map(|states| (key, states)))
+    sprite_states(item, slot, size).map(|states| states.map(|states| (key, states)))
 }
 
 /// A tile sheet's tile size and its tiles' cells, as fractions of the

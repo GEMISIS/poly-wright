@@ -606,6 +606,23 @@ fn a_tile_sheet_is_cut_by_its_spec_only_when_it_is_its_grid() {
             .is_some()
     );
     assert!(harness.query_by_label_contains("tiles of").is_none());
+    // A sheet of two rows is cut in both.
+    let mut tall = sheet_bench([64, 32]);
+    let ModelSlice::Asset { item, .. } = &mut tall.slice else {
+        unreachable!()
+    };
+    let mut two_rows = crate::tests::contracts::sheet_spec();
+    two_rows["columns"] = json!(4);
+    item.specs.insert(
+        SHEET.into(),
+        spec(panel_spec::contract::Contract::TileSheet, two_rows),
+    );
+    let harness = self::harness(tall);
+    assert!(
+        harness
+            .query_by_label_contains("64 x 32 px, 8 tiles of 16 x 16")
+            .is_some()
+    );
     // A picture with no tile sheet spec is a picture.
     let mut plain = sheet_bench([128, 16]);
     let ModelSlice::Asset { item, .. } = &mut plain.slice else {
@@ -614,4 +631,33 @@ fn a_tile_sheet_is_cut_by_its_spec_only_when_it_is_its_grid() {
     item.specs.clear();
     let harness = self::harness(plain);
     assert!(harness.query_by_label("128 x 16 px").is_some());
+}
+
+#[test]
+fn a_slot_of_several_pictures_picks_which_one_it_shows() {
+    let mut one = item("art", "tiles", json!({"title": "Tiles"}));
+    for name in ["a", "b", "c"] {
+        let path = format!("art/{name}.png");
+        one.parts.push(SlicePart::made("tiles", &path, "image/png"));
+    }
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: one,
+        slot: "tiles".into(),
+    });
+    let mut host = FakeHost::default();
+    // The third has no picture yet: its thumb is a well.
+    for address in ["tiles", "tiles#2"] {
+        host.images
+            .insert(format!("art/tiles@{address}"), egui::TextureId::Managed(1));
+    }
+    bench.host = host;
+    let mut harness = harness(bench);
+    harness.get_by_label("b.png").click();
+    harness.run_ok();
+    assert_eq!(crate::view::picked(&harness.state().state, "art/tiles"), 1);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Tiles (b.png)")
+            .is_some()
+    );
 }

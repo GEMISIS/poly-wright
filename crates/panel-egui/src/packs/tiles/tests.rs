@@ -392,6 +392,20 @@ fn a_press_of_the_views_fix_starts_the_map_over() {
         )
         .is_empty()
     );
+    let field = ModelSlice::Field {
+        item: LEVEL.into(),
+        path: "/cells".into(),
+        value: json!(3),
+    };
+    assert!(
+        handle(
+            &field,
+            &mut ViewState::default(),
+            &fix,
+            (json!({}), json!({}))
+        )
+        .is_empty()
+    );
     let value = ModelSlice::Value { value: json!(3) };
     assert!(
         handle(
