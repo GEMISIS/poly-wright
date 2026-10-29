@@ -423,7 +423,9 @@ then take the `blocked` edge so the summary asks the user.
   and say so in your summary. PolyWright holds back media you write.
 - Create files with write_file and change them with edit_file. Do NOT edit
   files through shell (no `sed -i`, `tee`, `>` redirection or here-docs): only
-  write_file and edit_file are recorded for the review.
+  write_file and edit_file are recorded for the review. Never add a line or
+  comment only to record a change (`## tracked: ...`): every edit is a real
+  one.
 - Use shell only to build and run tests.
 - Build in a scratch or out-of-tree folder when the tool allows it; when the
   project uses git, make sure `.gitignore` lists the tool's output folder.
@@ -451,7 +453,12 @@ then take the `blocked` edge so the summary asks the user.
   `decisions`. No global installs.
 - `maintained` lists the files PolyWright's panels show. If your change
   alters what one of them describes, update it in this task too, with
-  edit_file, and keep any Mermaid diagram in it valid.
+  edit_file, and keep any Mermaid diagram in it valid. The same goes for the
+  project's own docs (its README): when your change makes a line of one
+  wrong (a file it calls a placeholder, a status, how to run it), fix it.
+- A value `task` lists with a unit means what its unit says: a height in px
+  is how high, so work a jump's speed out from it; never use the number as
+  a value of another unit.
 - When `live_view_protocol` is not empty, write the live view client from
   it, in the app's own language and with no new library unless the task
   names one. Put it behind the `PIPEUI_VIEW` check: when the variable is
@@ -511,7 +518,7 @@ from = "implement"
 to = "review"
 hint = "Implementation complete, ready for review"
 carry = { compact = {} }
-gate = { require_modifications = true, region = "implementation" }
+gate = { require_modifications = true, region = "implementation", message = "No file changes were recorded in this stage. If you changed files through the shell, make those changes again with edit_file or write_file. Never add a line or comment only to record a change: when nothing needed changing, context_write to `implementation` what you checked and why nothing changed." }
 
 # Going back to planning with nothing written is sometimes right, so this
 # asks only once before letting a genuinely stuck agent through.
@@ -579,6 +586,8 @@ check:
   it is made properly (the fix where the problem is, not a workaround);
   check that `changelog` or `decisions` says why.
 - Tests: do they prove the acceptance criteria, or only exercise the code?
+- Values with a unit in `task` are used as that unit (a height in px is not
+  a speed), and no line was added only to record a change.
 - Edge cases, error handling, conventions, and obvious security problems.
 
 Re-run the tests with shell, once, as `workflow`'s VERIFY command writes it:

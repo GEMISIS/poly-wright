@@ -1792,6 +1792,51 @@ fn the_coder_binds_tuned_values_and_never_reads_polywrights_folder() {
 }
 
 #[test]
+fn the_coder_honours_values_units_keeps_docs_true_and_never_adds_a_line_to_record_a_change() {
+    // Live run 8's coder used a hop height in px as the jump's speed, left
+    // the README calling its scripts placeholders, and added
+    // `## tracked: re-registered via edit_file` to scripts/player.gd when
+    // Leviath's gate said no file change was recorded.
+    let catalog = catalog();
+    let graph = &specialist(&catalog, CODER_ID).graph;
+    let prompts: Vec<&str> = stages(graph)
+        .iter()
+        .filter_map(|stage| stage["system_prompt"].as_str())
+        .collect();
+    let writer = stages(graph)
+        .iter()
+        .find(|stage| tools_of(stage).contains(&"edit_file"))
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .expect("a stage that edits");
+    for words in [
+        "Never add a line or\n  comment only to record a change",
+        "project's own docs (its README)",
+        "a height in px\n  is how high",
+    ] {
+        assert!(writer.contains(words), "{words}");
+    }
+    let review = prompts
+        .iter()
+        .any(|prompt| prompt.contains("(a height in px is not\n  a speed)"));
+    assert!(review, "the review checks units");
+    let gated = graph["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .find(|edge| edge["from"] == "implement" && edge["to"] == "review")
+        .expect("implement goes to review");
+    let message = gated["gate"]["message"]
+        .as_str()
+        .expect("its own gate message");
+    for words in [
+        "make those changes again with edit_file",
+        "Never add a line or comment only to record a change",
+    ] {
+        assert!(message.contains(words), "{words}");
+    }
+}
+
+#[test]
 fn the_coder_keeps_its_throwaway_checks_in_the_scratch_folder_that_never_lands() {
     // Live run 7's coder left structural_checks.py in the project's root.
     let catalog = catalog();
