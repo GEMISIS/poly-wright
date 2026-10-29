@@ -11,9 +11,9 @@ use polywright_core::item::ItemRecord;
 use tempfile::TempDir;
 
 use super::*;
-use crate::look_desk::{LOOK_DIR, read_verdict};
+use crate::look_desk::{Judged, LOOK_DIR, read_verdict};
 use crate::tests::kinds::{key, part, with_story};
-use crate::tests::support::{Gate, Rig, Step, Unit, fails, panics, reply};
+use crate::tests::support::{Gate, Rig, Step, Unit, call, calls, fails, panics, reply};
 
 /// What one shot saw: how many of its components' bindings resolved to
 /// items, and whether the shot's picture was there.
@@ -137,18 +137,6 @@ fn asked(file: bool) -> (TempDir, LookRequest) {
     (work, request)
 }
 
-/// A request to look at the file `hash`, as a first look.
-fn at(hash: &str) -> LookRequest {
-    LookRequest {
-        hash: hash.to_owned(),
-        title: "Board".to_owned(),
-        description: String::new(),
-        brief: String::new(),
-        round: 1,
-        repairing: Vec::new(),
-    }
-}
-
 /// Judge the board in `work`, as `request` asks, and the verdict left.
 fn judged(unit: &Unit, work: &Path, request: &LookRequest) -> LookVerdict {
     unit.service
@@ -157,11 +145,34 @@ fn judged(unit: &Unit, work: &Path, request: &LookRequest) -> LookVerdict {
     read_verdict(work, "board").unwrap()
 }
 
-const REPAIR: &str = r#"Here: {"verdict": "repair", "problems": ["The badge fills the panel's height."], "summary": "The toolbar is stretched."}"#;
+/// Muse's call of submit_critique with `arguments`.
+fn critiqued(arguments: serde_json::Value) -> Step {
+    calls(vec![call("look", SUBMIT_CRITIQUE, arguments)])
+}
+
+/// Muse's critique sending the board back for its badge.
+fn repair() -> Step {
+    critiqued(serde_json::json!({
+        "ok": false,
+        "findings": [{
+            "severity": "blocking",
+            "component": "main",
+            "action": "rearrange",
+            "problem": "The badge fills the panel's height.",
+            "fix": "Put it in the header."
+        }],
+        "summary": "The toolbar is stretched."
+    }))
+}
+
+/// Muse's critique finding nothing.
+fn good() -> serde_json::Value {
+    serde_json::json!({"ok": true, "findings": [], "summary": "Clear."})
+}
 
 #[test]
 fn a_look_a_writer_asks_for_is_drawn_with_items_and_without_kept_and_judged() {
-    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![reply(REPAIR)]);
+    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![repair()]);
     let (work, request) = asked(true);
     let verdict = judged(&unit, work.path(), &request);
     // With items both bindings resolve, and Mira's sheet is read from its
@@ -175,12 +186,19 @@ fn a_look_a_writer_asks_for_is_drawn_with_items_and_without_kept_and_judged() {
     );
     assert_eq!(verdict.hash, request.hash);
     assert_eq!(verdict.judged, Judged::Repair);
-    assert_eq!(verdict.problems, ["The badge fills the panel's height."]);
+    assert_eq!(verdict.problems.len(), 1);
+    assert_eq!(
+        verdict.problems[0].said(),
+        "`main`: The badge fills the panel's height. Fix: Put it in the header."
+    );
     assert_eq!(verdict.summary, "The toolbar is stretched.");
     // Muse saw both pictures, the rubric, the brief and the components.
     let asked = unit.rig.reasoner.requests();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].instructions, RUBRIC);
+    // It answers through the tool whose schema closes its fields.
+    assert_eq!(asked[0].tools.len(), 1);
+    assert_eq!(asked[0].tools[0].name, SUBMIT_CRITIQUE);
     // Room to reason over two pictures and still answer.
     assert_eq!(asked[0].max_output_tokens, Some(LOOK_TOKENS));
     let TurnItem::User { text, parts } = &asked[0].history[0] else {
@@ -209,7 +227,7 @@ impl PartOf {
 fn a_look_sees_which_of_its_agents_can_t_run_as_the_app_shows_them() {
     // Live run 6's previews showed "Sound Designer: ready" for an agent no
     // model could run.
-    let (unit, camera) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
+    let (unit, camera) = story(Ok(b"png".to_vec()), vec![repair()]);
     *unit.service.backend_status.lock().unwrap() =
         polywright_backend::BackendStatus::NotInstalled {
             hint: "brew install leviath".to_owned(),
@@ -251,8 +269,7 @@ components:
 #[test]
 fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     let _t = polywright_testkit::tracing_guard();
-    let good = r#"{"verdict": "good", "problems": [], "summary": "Clear."}"#;
-    // A reply may carry reasoning items beside its text.
+    // A reply may carry reasoning items beside its call.
     let reasoned = Step {
         gate: Gate::Open,
         events: Vec::new(),
@@ -261,15 +278,15 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
                 TurnItem::Opaque {
                     item: serde_json::json!({"type": "reasoning"}),
                 },
-                TurnItem::Agent {
-                    text: good.to_owned(),
-                },
+                call("look", SUBMIT_CRITIQUE, good()),
             ],
             polywright_backend::StopReason::EndTurn,
         ),
     };
     let steps = vec![
         reasoned,
+        reply("I can't tell."),
+        reply("I can't tell."),
         reply("I can't tell."),
         fails(ReasonerError::Transport("down".to_owned())),
     ];
@@ -294,11 +311,11 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
         down.summary
     );
     assert!(down.summary.contains("down"), "{}", down.summary);
-    assert_eq!(unit.rig.reasoner.request_count(), 3);
+    assert_eq!(unit.rig.reasoner.request_count(), 1 + CRITIQUE_TRIES + 1);
     // A Muse that doesn't answer within the budget is given up on.
     unit.rig.reasoner.push(Step {
         gate: Gate::Cancel,
-        ..reply(REPAIR)
+        ..repair()
     });
     unit.service.look_budget_ms.store(20, Ordering::SeqCst);
     assert_eq!(
@@ -377,7 +394,7 @@ fn a_panel_that_can_t_be_drawn_or_kept_says_so() {
     assert_eq!(camera.seen.lock().unwrap().len(), 2);
     assert!(!unit.rig.project.root.join(PREVIEWS_DIR).exists());
     // A preview that can't be written is only logged.
-    let (unit, _) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
+    let (unit, _) = story(Ok(b"png".to_vec()), vec![repair()]);
     let local = unit.rig.project.root.join(".polywright/local");
     std::fs::create_dir_all(&local).unwrap();
     std::fs::write(local.join("panel-previews"), "in the way").unwrap();
@@ -412,94 +429,57 @@ fn a_bug_in_a_look_still_answers_its_writer() {
 }
 
 #[test]
-fn critiques_are_read_from_the_reply_s_json() {
-    let critique = critique_of(REPAIR).unwrap();
-    assert_eq!(critique.sorted().0.len(), 1);
-    assert!(critique_of("no json").is_none());
-    assert!(critique_of("} backwards {").is_none());
-    assert!(critique_of("{ never closed").is_none());
+fn a_critique_that_breaks_its_fields_is_refused_with_why_and_asked_again() {
+    let _t = polywright_testkit::tracing_guard();
+    let mut wrong = good();
+    wrong["ok"] = serde_json::json!(false);
+    let steps = vec![
+        reply("Looks fine to me."),
+        critiqued(wrong),
+        critiqued(good()),
+    ];
+    let (unit, _) = story(Ok(b"png".to_vec()), steps);
+    let (work, request) = asked(true);
+    let verdict = judged(&unit, work.path(), &request);
+    assert_eq!(verdict.judged, Judged::Good);
+    let requests = unit.rig.reasoner.requests();
+    assert_eq!(requests.len(), 3);
+    // Prose is no answer: it is asked for the tool.
     assert_eq!(
-        critique_of("{}").unwrap().sorted(),
-        (Vec::new(), Vec::new())
+        requests[1].history.last(),
+        Some(&TurnItem::user(CALL_THE_TOOL))
     );
-    // An answer in the older shape: its verdict says how severe it is.
-    let shouted = Critique {
-        verdict: "REPAIR".to_owned(),
-        problems: vec!["Wider.".to_owned()],
-        summary: "Cramped.".to_owned(),
-        ..Critique::default()
+    // A call that breaks its fields is refused with why.
+    let Some(TurnItem::ToolResult {
+        id,
+        output,
+        is_error,
+    }) = requests[2].history.last()
+    else {
+        panic!("a refusal: {:?}", requests[2].history.last());
     };
-    assert_eq!(
-        shouted.verdict(&at("h"), &board()),
-        LookVerdict {
-            hash: "h".to_owned(),
-            judged: Judged::Repair,
-            problems: vec!["Wider.".to_owned()],
-            polish: Vec::new(),
-            summary: "Cramped.".to_owned(),
-            round: 1,
-            repairing: Vec::new(),
-        }
+    assert_eq!((id.as_str(), *is_error), ("look", true));
+    assert!(
+        output.contains("`ok` is false, but no finding is blocking"),
+        "{output}"
     );
-    let fine = critique_of(r#"{"verdict": "good", "problems": ["Tighter."]}"#).unwrap();
-    assert_eq!(fine.verdict(&at("h"), &board()).judged, Judged::Good);
-    // Within the budget the check waits.
-    assert!(Duration::from_millis(look_desk::LOOK_BUDGET_MS) < look_desk::LOOK_WAIT);
-}
-
-/// What Muse said of a live run's Overview: a working panel, refused twice
-/// for a repeated heading and a button that didn't look primary, then lost.
-const POLISH_ONLY: &str = r#"{"findings": [
-    {"category": "heading", "problem": "`summary` duplicates its container title: change its `text` to start at the counts."},
-    {"category": "Emphasis", "problem": "`open-social-posts-button` does not look primary: change its `variant` to `primary`."}
-], "summary": "Overview content is correct and live but the summary heading is duplicated."}"#;
-
-/// What Muse said of a live run's Docs: tabs over a blank area.
-const BLOCKED: &str = r#"{"findings": [
-    {"category": "empty", "problem": "the whole panel shows no markdown content: show the docs in the tabs."},
-    {"category": "missing", "problem": "`index` table is not visible: show it beside the tabs."},
-    {"category": "layout", "problem": "the whole panel has no heading row: add one."},
-    "the tab labels could say the docs' own names"
-], "summary": "Wrong tabs on a blank area."}"#;
-
-#[test]
-fn only_a_blocking_finding_sends_a_panel_back_and_polish_is_kept() {
-    // Polish alone: the panel is good, and what would polish it is kept.
-    let polish = critique_of(POLISH_ONLY)
-        .unwrap()
-        .verdict(&at("h"), &board());
-    assert_eq!(polish.judged, Judged::Good);
-    assert!(polish.problems.is_empty());
-    assert_eq!(polish.polish.len(), 2);
-    assert!(polish.polish[0].starts_with("heading: `summary` duplicates"));
-    assert!(polish.polish[1].starts_with("emphasis: `open-social-posts-button`"));
-    assert_eq!(polish.polish_notes(), polish.polish.as_slice());
-    // A blank area or missing content: sent back for those alone, with the
-    // polish (and a finding that names no category) beside them.
-    let blocked = critique_of(BLOCKED).unwrap().verdict(&at("h"), &board());
-    assert_eq!(blocked.judged, Judged::Repair);
-    assert_eq!(
-        blocked.problems,
-        [
-            "empty: the whole panel shows no markdown content: show the docs in the tabs.",
-            "missing: `index` table is not visible: show it beside the tabs."
-        ]
+    // Wrong every time, the look is left unjudged with the last why.
+    let mut wrong = good();
+    wrong["verdict"] = serde_json::json!("good");
+    let steps: Vec<Step> = (0..CRITIQUE_TRIES)
+        .map(|_| critiqued(wrong.clone()))
+        .collect();
+    let (unit, _) = story(Ok(b"png".to_vec()), steps);
+    let (work, request) = asked(true);
+    let verdict = judged(&unit, work.path(), &request);
+    assert_eq!(verdict.judged, Judged::Unjudged);
+    assert!(
+        verdict
+            .summary
+            .contains("Muse's critique didn't hold to its fields: unknown field `verdict`"),
+        "{}",
+        verdict.summary
     );
-    assert_eq!(
-        blocked.polish,
-        [
-            "layout: the whole panel has no heading row: add one.",
-            "the tab labels could say the docs' own names"
-        ]
-    );
-    // A finding with no words is no finding.
-    let blank = critique_of(r#"{"findings": [{"category": "empty"}, ""]}"#).unwrap();
-    assert_eq!(blank.verdict(&at("h"), &board()).judged, Judged::Good);
-    // Each category the rubric names sorts as it says.
-    for category in BLOCKING {
-        assert!(RUBRIC.contains(&format!("- {category}: ")), "{category}");
-    }
-    assert!(RUBRIC.contains("Polish (kept with the panel"));
 }
 
 #[test]
@@ -519,7 +499,7 @@ fn the_look_is_told_which_components_the_panel_has() {
         .collect();
     assert_eq!(outline(&many).split(", ").count(), OUTLINE_CAP);
     // And is asked to name them.
-    assert!(RUBRIC.contains("names the component it is about by its slot"));
+    assert!(RUBRIC.contains("the component it is about by its slot"));
 }
 
 /// Live run 5's Level Maps panel, as its writer wrote it.
@@ -577,67 +557,6 @@ components:
       - ctl.field_edit
 "#;
 
-/// What Muse said of it, word for word, in live run 5.
-const LEVEL_MAPS_LOOK: &str = r#"{"findings": [
-    {"category": "empty", "problem": "`map` shows \"Nothing to show yet\" instead of the level map: bind `view.tile_grid` to the `$level` asset tilemap for pond-hop so the reachable hop route is painted"},
-    {"category": "wrong", "problem": "`header` shows Level Designer unknown: bind `view.agent_status` to the live agent/level-designer status instead of the static unknown placeholder"},
-    {"category": "controls", "problem": "`map` shows only Erase/Select paint tools: add `ctl.arrange` and `ctl.navigate` to `view.tile_grid` so the map can be arranged and navigated"},
-    {"category": "missing", "problem": "`fields` has no description field: add it to its fields"}
-], "summary": "The tile map never renders and the designer status is stuck."}"#;
-
-#[test]
-fn a_finding_the_catalog_can_t_do_never_sends_a_panel_back() {
-    // Live run 5: each of the three was what the validator refuses or
-    // the runtime decides, so the writer could do none of them, and the
-    // panel was added flagged as unrepaired.
-    let spec = panel_spec::yaml::parse_panel(LEVEL_MAPS).unwrap();
-    let verdict = critique_of(LEVEL_MAPS_LOOK)
-        .unwrap()
-        .verdict(&at("h"), &spec);
-    assert_eq!(
-        verdict.problems,
-        ["missing: `fields` has no description field: add it to its fields"],
-        "only what can be done blocks it"
-    );
-    assert_eq!(verdict.polish.len(), 3, "{:?}", verdict.polish);
-    assert!(
-        verdict.polish[0].starts_with(
-            "not doable as asked (`view.tile_grid` takes one_of(grid | record{}), never a file"
-        ),
-        "{}",
-        verdict.polish[0]
-    );
-    assert!(verdict.polish[1].contains("`view.agent_status` shows the agent's state"));
-    assert!(
-        verdict.polish[2].contains("`view.tile_grid` carries ctl.arrange and ctl.navigate already"),
-        "{}",
-        verdict.polish[2]
-    );
-    // What can be done stays blocking: a picture bound to a file it takes,
-    // or a pack it doesn't carry.
-    for doable in [
-        "`map` shows nothing: add `ctl.select_region` to it",
-        "`levels` shows no rows: bind it to every level",
-        "`fields` is cut off: give it more room",
-        "`ghost` shows nothing: bind it to the asset",
-    ] {
-        assert_eq!(
-            undoable(doable, &spec, &Catalog::builtin()),
-            None,
-            "{doable}"
-        );
-    }
-    let mut canvas = spec.clone();
-    canvas.components[1].component = Some("view.image_canvas".to_owned());
-    let picture = "`map` shows nothing: bind it to the asset art/map.png";
-    assert_eq!(undoable(picture, &canvas, &Catalog::builtin()), None);
-    // A component the catalog doesn't know, or none, is no reason.
-    canvas.components[1].component = Some("view.nothing".to_owned());
-    assert_eq!(undoable(picture, &canvas, &Catalog::builtin()), None);
-    canvas.components[1].component = None;
-    assert_eq!(undoable(picture, &canvas, &Catalog::builtin()), None);
-}
-
 #[test]
 fn the_judge_is_told_what_each_component_takes_and_what_a_repair_was_to_fix() {
     let spec = panel_spec::yaml::parse_panel(LEVEL_MAPS).unwrap();
@@ -669,7 +588,7 @@ fn the_judge_is_told_which_parts_are_not_made_yet() {
     // Live run 12's tile set had no tiles yet, and both looks at the level
     // editor sent it back for a tile gallery showing one card with the
     // set's initial: the runtime's placeholder, which no binding fixes.
-    let (unit, _) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
+    let (unit, _) = story(Ok(b"png".to_vec()), vec![repair()]);
     let (work, request) = asked(true);
     judged(&unit, work.path(), &request);
     let asked = unit.rig.reasoner.requests();
@@ -700,10 +619,17 @@ fn the_judge_is_told_which_parts_are_not_made_yet() {
 
 #[test]
 fn a_second_look_is_told_what_the_first_found_and_answers_its_round() {
-    let (unit, _) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
+    let (unit, _) = story(Ok(b"png".to_vec()), vec![repair()]);
     let (work, mut request) = asked(true);
     request.round = 2;
-    request.repairing = vec!["empty: `main` shows nothing.".to_owned()];
+    request.repairing = vec![crate::look_desk::LookFinding {
+        component: "main".to_owned(),
+        action: crate::look_desk::Action::BindItem,
+        pack: None,
+        problem: "It shows nothing.".to_owned(),
+        fix: "Bind it to every shot.".to_owned(),
+        not_doable: None,
+    }];
     let verdict = judged(&unit, work.path(), &request);
     assert_eq!((verdict.judged, verdict.round), (Judged::Repair, 2));
     assert_eq!(verdict.repairing, request.repairing);
@@ -713,7 +639,7 @@ fn a_second_look_is_told_what_the_first_found_and_answers_its_round() {
         _ => String::new(),
     };
     assert!(
-        text.contains("written again to fix what its last look found blocking:\n- empty: `main` shows nothing."),
+        text.contains("written again to fix what its last look found blocking:\n- `main`: It shows nothing. Fix: Bind it to every shot."),
         "{text}"
     );
     assert!(text.contains("What each takes, by the catalog"), "{text}");
@@ -858,7 +784,7 @@ fn every_tab_of_a_panel_is_open_in_one_of_the_ways_its_look_draws_it() {
 fn a_look_at_a_panel_with_tabs_draws_and_shows_every_tab() {
     // Live run 8's look saw only the Music tab, and sent the panel back
     // for the Sound Designer's header its Sound Effects tab shows.
-    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![reply(REPAIR)]);
+    let (unit, camera) = story(Ok(b"empty".to_vec()), vec![repair()]);
     let (work, request) = asked(true);
     let path = panel_path(work.path(), PanelStorage::Committed, "board");
     std::fs::write(path, MUSIC_AND_SFX).unwrap();

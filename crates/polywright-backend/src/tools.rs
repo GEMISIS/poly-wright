@@ -738,6 +738,7 @@ pub struct CheckCapabilityArgs {
 /// What the agent creator hands back: a project specialist's definition,
 /// before PolyWright validates it, routes it, and the user accepts it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpecialistDraft {
     /// A kebab-case id, such as `mesh-checker`.
     pub id: String,
@@ -770,6 +771,10 @@ pub struct SpecialistDraft {
     /// continued run should do with it.
     #[serde(default)]
     pub regions: Vec<RegionChoice>,
+    /// What each stage of its graph is for: its role, purpose and the media
+    /// it makes, one per stage. PolyWright routes, wires and picks models
+    /// from these, and refuses a design that leaves one out.
+    pub stages: Vec<polywright_core::specialist::StageDecl>,
     /// Its Leviath inline run graph, in the built-in graphs' format.
     pub graph: serde_json::Value,
 }
@@ -1207,10 +1212,20 @@ mod tests {
             "name": "Mesh checker",
             "description": "Checks meshes",
             "read_only": true,
+            "stages": [{"name": "check", "role": "work", "purpose": "prose", "outputs": []}],
             "graph": {"entry": "check"},
         }))
         .unwrap();
         assert_eq!(draft.needs, vec![]);
+        assert_eq!(draft.stages[0].name, "check");
+        // A draft that declares no stages, or a field of its own, is none.
+        for odd in [
+            json!({"id": "a", "name": "A", "description": "", "read_only": true, "graph": {}}),
+            json!({"id": "a", "name": "A", "description": "", "read_only": true, "stages": [],
+                   "graph": {}, "notes": "x"}),
+        ] {
+            assert!(serde_json::from_value::<SpecialistDraft>(odd).is_err());
+        }
         assert_eq!(draft.model_reason, "");
         assert_eq!(draft.graph, json!({"entry": "check"}));
         let report: ScoutReport =

@@ -103,6 +103,7 @@ fn sound_designer() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: "Lyria makes music.".to_string(),
         graph: graph(),
+        stages: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }
@@ -209,6 +210,13 @@ fn a_designed_sound_designer_is_saved_with_its_music_stage_repaired_and_its_need
         "consumes": [],
         "produces": produces(),
         "model_reason": "Lyria makes music.",
+        "stages": [
+            {"name": "brief", "role": "plan", "purpose": "prose", "outputs": []},
+            {"name": "music", "role": "make", "purpose": "music", "outputs": ["audio/*"],
+             "kind": {"kind": "level", "slot": "music"}},
+            {"name": "spell_sound", "role": "work", "purpose": "prose", "outputs": []},
+            {"name": "verify", "role": "report", "purpose": "prose", "outputs": []}
+        ],
         "graph": graph(),
     });
     let mut h = designing(rig, &draft);

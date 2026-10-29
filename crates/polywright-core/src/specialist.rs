@@ -18,6 +18,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
 use crate::kind::{KindCatalog, KindRef};
 
+pub mod stages;
+
+pub use stages::{EDGE_CONDITIONS, Purpose, StageDecl, StageRole};
+
 /// The project specialist file's current format version.
 pub const SPECIALIST_SCHEMA: u32 = 1;
 
@@ -110,6 +114,11 @@ pub struct ProjectSpecialist {
     /// survives a save.
     #[serde(serialize_with = "json_text", deserialize_with = "from_json_text")]
     pub graph: serde_json::Value,
+    /// What each stage of its graph is for, as its design declared it:
+    /// what PolyWright routes it and picks its models by. Empty for an
+    /// agent saved before stages were declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<StageDecl>,
     /// When it was accepted.
     pub created_at: DateTime<Utc>,
 }
@@ -323,6 +332,7 @@ mod tests {
                 "stages": [{"name": "check", "tools": ["read_file"]}],
                 "ratio": 0.5,
             }),
+            stages: Vec::new(),
             created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
         }
     }

@@ -3,7 +3,7 @@
 //! which consumes sprites and spells but had no region for their pictures.
 
 use polywright_core::kind::{KindDef, KindId};
-use polywright_core::specialist::ProjectSpecialist;
+use polywright_core::specialist::{ProjectSpecialist, Purpose, StageDecl, StageRole};
 use polywright_core::task::MADE_REGION;
 
 use super::*;
@@ -657,55 +657,115 @@ fn the_slots_of_the_kinds_an_agent_makes_say_what_the_media_is_for() {
     assert!(slot_purposes(&[kind("nope")], &track_kinds(), &registry).is_empty());
 }
 
-#[test]
-fn a_stage_that_makes_media_takes_the_purpose_a_need_names_else_the_words_say() {
-    let render = |purpose: Option<&str>| StageNeed {
-        purpose: purpose.map(str::to_string),
-        ..need("render", &[], &["audio/*"], false)
-    };
-    let known = |mime: &str, direction, purpose: Option<&str>| ContentNeed {
-        mime: mime.to_string(),
-        direction,
-        why: String::new(),
-        purpose: purpose.map(str::to_string),
-    };
-    let mut stages = [
-        need("plan", &[], &[], false),
-        render(None),
-        render(Some("speech")),
-        render(None),
-    ];
-    let needs = [
-        known("audio/*", Direction::Read, Some("ignored")),
-        known("image/*", Direction::Write, Some("sprite")),
-        known("audio/*", Direction::Write, Some("sound_effect")),
-    ];
-    assign_purposes(
-        &mut stages[..2],
-        &json!({}),
-        &needs[..2],
-        &["composes theme music"],
-    );
-    // The words say music; the plan stage and the named purpose are left.
-    assert_eq!(stages[0].purpose, None);
-    assert_eq!(stages[1].purpose.as_deref(), Some("music"));
-    assert_eq!(stages[2].purpose.as_deref(), Some("speech"));
-    // A need that names it wins over the words.
-    assign_purposes(
-        &mut stages[3..],
-        &json!({}),
-        &needs,
-        &["composes theme music"],
-    );
-    assert_eq!(stages[3].purpose.as_deref(), Some("sound_effect"));
-    // Nothing to go on: none.
-    let mut blank = [render(None)];
-    assign_purposes(&mut blank, &json!({}), &[], &["reads maps"]);
-    assert_eq!(blank[0].purpose, None);
+/// A declaration of stage `name` for `purpose`, making `outputs`.
+fn decl(name: &str, role: StageRole, purpose: Purpose, outputs: &[&str]) -> StageDecl {
+    StageDecl {
+        name: name.to_string(),
+        role,
+        purpose,
+        outputs: outputs.iter().map(|mime| mime.to_string()).collect(),
+        kind: None,
+    }
 }
 
 #[test]
-fn an_old_agent_s_purposes_come_from_its_needs_its_kinds_and_its_words() {
+fn each_stage_takes_the_purpose_its_declaration_says_never_its_words() {
+    // Live run 8's "Score composer" said no music word, and was routed by
+    // type alone; its declaration says music.
+    let mut stages = [
+        need("plan", &[], &[], false),
+        need("score", &[], &["audio/*"], false),
+        need("other", &[], &["audio/*"], false),
+    ];
+    let declared = [
+        decl("plan", StageRole::Plan, Purpose::Prose, &[]),
+        decl("score", StageRole::Make, Purpose::Music, &["audio/*"]),
+    ];
+    declared_purposes(&mut stages, &declared);
+    let purposes: Vec<Option<&str>> = stages
+        .iter()
+        .map(|stage| stage.purpose.as_deref())
+        .collect();
+    assert_eq!(purposes, [Some("prose"), Some("music"), None]);
+}
+
+#[test]
+fn a_design_s_declarations_must_agree_with_its_graph() {
+    let graph = json!({"stages": [
+        {"name": "plan"},
+        {"name": "draw"},
+        {"name": "check"},
+        {"name": "deliver", "mode": "output", "output": {"artifacts": [{"name": "art"}]}},
+    ]});
+    let needs = [
+        need("plan", &[], &[], false),
+        need("draw", &[], &["image/*"], false),
+        need("check", &["image/*"], &[], false),
+        need("deliver", &[], &[], false),
+    ];
+    let produces = [kind("character")];
+    let mut declared = vec![
+        decl("plan", StageRole::Plan, Purpose::Prose, &[]),
+        StageDecl {
+            kind: Some(kind("tileset")),
+            ..decl("draw", StageRole::Make, Purpose::Sprite, &["image/*"])
+        },
+        decl("check", StageRole::Check, Purpose::Prose, &[]),
+        decl("check", StageRole::Check, Purpose::Prose, &[]),
+        decl("ghost", StageRole::Work, Purpose::Code, &[]),
+    ];
+    assert_eq!(
+        stage_problems(&needs, &declared, &graph, &produces),
+        [
+            "Stage 'check' is declared more than once in `stages`.",
+            "Stage 'deliver' has no entry in `stages`: declare its role, purpose and outputs.",
+            "Stage 'draw' makes the kind tileset, which the specialist doesn't produce: name one \
+             of `produces`.",
+            "`stages` declares 'ghost', which the graph has no stage called.",
+            "Stage 'check' checks the work, but no report stage ends the run to hand its verdict \
+             back: end the run in an output stage that reports.",
+        ]
+    );
+    // Declared whole and true, with a report stage ending the run, it is
+    // clean; a declaration that says other than its stage makes is not.
+    let mut ended = graph.clone();
+    ended["stages"][3]["output"] = json!({"format": "markdown"});
+    declared.truncate(3);
+    declared[1].kind = Some(kind("character"));
+    declared.push(decl("deliver", StageRole::Report, Purpose::Prose, &[]));
+    assert!(stage_problems(&needs, &declared, &ended, &produces).is_empty());
+    declared[1].outputs.clear();
+    let said = stage_problems(&needs, &declared, &ended, &produces);
+    assert!(
+        said[0].starts_with("Stage 'draw' declares outputs none"),
+        "{said:?}"
+    );
+    assert!(stage_problems(&[], &[], &json!({}), &[]).is_empty());
+}
+
+#[test]
+fn the_declarations_follow_what_the_wiring_repairs_dropped_and_added() {
+    let before = ["plan".to_string(), "spare".to_string()];
+    let graph = json!({"stages": [{"name": "plan"}, {"name": "report"}]});
+    let mut stages = vec![
+        decl("plan", StageRole::Plan, Purpose::Prose, &[]),
+        decl("spare", StageRole::Check, Purpose::Prose, &[]),
+        decl("ghost", StageRole::Work, Purpose::Code, &[]),
+    ];
+    follow_wiring(&before, &graph, &mut stages);
+    let names: Vec<&str> = stages.iter().map(|decl| decl.name.as_str()).collect();
+    // The dropped stage's goes; one for a stage that never was stays, to be
+    // refused; the added report is declared.
+    assert_eq!(names, ["plan", "ghost", "report"]);
+    assert_eq!(
+        stages[2],
+        decl("report", StageRole::Report, Purpose::Prose, &[])
+    );
+    assert_eq!(stage_names(&json!({})), Vec::<String>::new());
+}
+
+#[test]
+fn an_old_agent_s_purposes_come_from_its_needs_and_its_kinds_never_its_words() {
     let registry = MimeRegistry::builtin();
     let mut graph = music_graph();
     media_stages(&mut graph, &registry);
@@ -722,19 +782,17 @@ fn an_old_agent_s_purposes_come_from_its_needs_its_kinds_and_its_words() {
             .map(|stage| stage.purpose)
             .collect()
     };
-    // Its name says music.
-    assert_eq!(purposes(&agent), [None, Some("music".to_string()), None]);
-    // Without that, the kinds it makes say so: the slot's purpose, or the
-    // words of a slot, or of the kind.
-    agent.name = "Maker".to_string();
+    // Its name says music, which is no purpose.
     assert_eq!(purposes(&agent), [None, None, None]);
-    agent.produces = vec![kind("track")];
-    assert_eq!(purposes(&agent), [None, Some("music".to_string()), None]);
+    // The kinds it makes say so in a slot's own purpose; a slot's words
+    // say nothing.
     agent.produces = vec![KindRef {
         kind: KindId::new("track").unwrap(),
         slot: Some("voice".to_string()),
     }];
-    assert_eq!(purposes(&agent), [None, Some("speech".to_string()), None]);
+    assert_eq!(purposes(&agent), [None, None, None]);
+    agent.produces = vec![kind("track")];
+    assert_eq!(purposes(&agent), [None, Some("music".to_string()), None]);
     // A need the agent names itself wins.
     agent.needs = vec![ContentNeed {
         mime: "audio/*".to_string(),
@@ -746,6 +804,14 @@ fn an_old_agent_s_purposes_come_from_its_needs_its_kinds_and_its_words() {
         purposes(&agent),
         [None, Some("sound_effect".to_string()), None]
     );
+    // A declared agent takes its declarations.
+    agent.stages = vec![decl(
+        "render",
+        StageRole::Make,
+        Purpose::Music,
+        &["audio/*"],
+    )];
+    assert_eq!(purposes(&agent), [None, Some("music".to_string()), None]);
 }
 
 #[test]
@@ -798,142 +864,6 @@ fn only_a_planner_s_failures_are_cut_from_a_media_stage_and_a_way_out_is_kept() 
         .map(|e| e["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["failed", "report", "render_on_seed"]);
-}
-
-#[test]
-fn each_media_stage_takes_its_purpose_from_its_own_words() {
-    let graph = json!({"stages": [
-        {"name": "theme", "description": "Writes the theme song"},
-        {"name": "voices", "description": "Records the narration"},
-        {"name": "other"},
-    ]});
-    let mut stages = [
-        need("theme", &[], &["audio/*"], false),
-        need("voices", &[], &["audio/*"], false),
-        need("other", &[], &["audio/*"], false),
-    ];
-    // The agent's words say music and speech, which would fit both; with
-    // several media stages they are not used.
-    assign_purposes(&mut stages, &graph, &[], &["makes music and narration"]);
-    assert_eq!(stages[0].purpose.as_deref(), Some("music"));
-    assert_eq!(stages[1].purpose.as_deref(), Some("speech"));
-    assert_eq!(stages[2].purpose, None);
-    // A lone media stage may take the agent's words.
-    let mut lone = [need("other", &[], &["audio/*"], false)];
-    assign_purposes(&mut lone, &graph, &[], &["makes music"]);
-    assert_eq!(lone[0].purpose.as_deref(), Some("music"));
-    // A word that only starts with a keyword says nothing.
-    let mut board = [need("other", &[], &["audio/*"], false)];
-    assign_purposes(&mut board, &graph, &[], &["keeps a scoreboard"]);
-    assert_eq!(board[0].purpose, None);
-}
-
-/// Live run 8's sound-effect kind: no slot names a purpose.
-fn sound_effect_kinds() -> KindCatalog {
-    let effect = r#"
-id = "sound-effect"
-name = "Sound Effect"
-description = "A short sound effect for a game action."
-[[parts]]
-name = "audio"
-accepts = ["audio/*"]
-description = "The short sound-effect clip."
-"#;
-    KindCatalog::with_project(vec![toml::from_str(effect).unwrap()]).0
-}
-
-#[test]
-fn a_sound_effect_maker_whose_words_say_never_music_is_for_sound_effects() {
-    // Live run 8: the Sound Designer's generate stage says nothing of its
-    // own, and its description "never makes music or speech": its words,
-    // with its kind's, said music first, and Lyria music models were added
-    // as its fallbacks.
-    let graph = json!({"stages": [
-        {"name": "brief", "description": "Write one generation brief per sound-effect item."},
-        {"name": "generate", "description": "Make one clip per brief; blocked with no placeholder until a fit model connects."},
-    ]});
-    let hints = purpose_hints(
-        (
-            "Sound Designer",
-            "Makes one short one-shot sound-effect clip per item for Hop's chiptune world; \
-             it never makes music or speech.",
-        ),
-        (&[kind("sound-effect")], &[]),
-        &sound_effect_kinds(),
-    );
-    assert_eq!(
-        hints,
-        [
-            "Sound Effect A short sound effect for a game action. The short sound-effect clip.",
-            "",
-            "Sound Designer Makes one short one-shot sound-effect clip per item for Hop's \
-             chiptune world; it never makes music or speech.",
-        ]
-    );
-    let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
-    let mut stages = [
-        need("brief", &[], &[], false),
-        need("generate", &[], &["audio/*"], false),
-    ];
-    assign_purposes(&mut stages, &graph, &[], &hints);
-    assert_eq!(stages[1].purpose.as_deref(), Some("sound_effect"));
-    // The agent's words alone say three purposes, so none.
-    let mut alone = [need("generate", &[], &["audio/*"], false)];
-    assign_purposes(&mut alone, &graph, &[], &hints[2..]);
-    assert_eq!(alone[0].purpose, None);
-    // Words that say one purpose, later in the order, still give it.
-    let mut later = [need("generate", &[], &["audio/*"], false)];
-    assign_purposes(&mut later, &graph, &[], &["", "makes the theme song"]);
-    assert_eq!(later[0].purpose.as_deref(), Some("music"));
-}
-
-#[test]
-fn a_sound_effect_stage_keeps_its_semantic_purpose_for_model_routing() {
-    let graph = json!({"stages": [
-        {"name": "sound_effect", "description": "Create a short sound effect"}
-    ]});
-    let mut stages = [need("sound_effect", &[], &["audio/*"], false)];
-    assign_purposes(&mut stages, &graph, &[], &["sound designer"]);
-    assert_eq!(stages[0].purpose.as_deref(), Some("sound_effect"));
-}
-
-#[test]
-fn a_stage_that_writes_text_is_for_code_or_prose_by_its_words_else_the_agent_s() {
-    let graph = json!({"stages": [
-        {"name": "implement", "description": "Make the change"},
-        {"name": "draft", "description": "Writes the chapter"},
-        {"name": "other", "description": "Does the work"},
-        {"name": "render", "description": "Fix the bug"},
-    ]});
-    let stage = |name: &str, tools: bool| need(name, &[], &[], tools);
-    let mut stages = [
-        stage("implement", true),
-        stage("draft", false),
-        stage("other", false),
-        need("render", &[], &["image/*"], false),
-    ];
-    // The agent's words are used only where a stage's own say nothing.
-    assign_purposes(&mut stages, &graph, &[], &["a coder for the crates"]);
-    assert_eq!(stages[0].purpose.as_deref(), Some("code"));
-    assert_eq!(stages[1].purpose.as_deref(), Some("prose"));
-    assert_eq!(stages[2].purpose.as_deref(), Some("code"));
-    // A stage that makes media is never given a text purpose.
-    assert_eq!(stages[3].purpose, None);
-    // A stage with a purpose keeps it, and nothing said means none.
-    let mut kept = [
-        StageNeed {
-            purpose: Some("prose".to_string()),
-            ..stage("implement", true)
-        },
-        stage("other", false),
-    ];
-    assign_purposes(&mut kept, &graph, &[], &["ponders the weather"]);
-    assert_eq!(kept[0].purpose.as_deref(), Some("prose"));
-    assert_eq!(kept[1].purpose, None);
-    // A stage the graph doesn't name falls back to the agent's words.
-    let mut unnamed = [stage("elsewhere", false)];
-    assign_purposes(&mut unnamed, &graph, &[], &["writes articles"]);
-    assert_eq!(unnamed[0].purpose.as_deref(), Some("prose"));
 }
 
 #[test]
@@ -1052,37 +982,6 @@ fn workflow_review_names_every_way_a_workflow_can_be_wrong() {
         "edges": [{"from": "plan", "to": "done"}, {"from": "plan", "to": "aside"}]
     }));
     assert_eq!(dead_end, ["stage 'aside' has no route to an output stage"]);
-}
-
-#[test]
-fn a_stage_that_makes_music_and_sound_effects_is_told_to_split_and_split_stages_each_get_theirs() {
-    let graph = json!({"stages": [
-        {"name": "audio", "description": "Makes the music and sound effects"},
-        {"name": "music", "description": "Composes the level's theme music"},
-        {"name": "sfx", "description": "Makes the sound effects for spells"},
-        {"name": "chime", "description": "Plays a sound when a level ends"},
-        {"name": "art", "description": "Draws music and sfx album covers"},
-    ]});
-    let mut stages = [
-        need("audio", &[], &["audio/*"], false),
-        need("music", &[], &["audio/mpeg"], false),
-        need("sfx", &[], &["audio/wav", "audio/*"], false),
-        need("chime", &[], &["audio/*"], false),
-        need("art", &[], &["image/*"], false),
-    ];
-    let issues = mixed_purposes(&stages, &graph);
-    assert_eq!(
-        issues,
-        vec![format!(
-            "Stage 'audio' makes audio for music and sound_effect: {SPLIT_AUDIO}, each with one \
-             purpose and a model made for it."
-        )]
-    );
-    assign_purposes(&mut stages, &graph, &[], &[""]);
-    assert_eq!(stages[1].purpose.as_deref(), Some("music"));
-    assert_eq!(stages[2].purpose.as_deref(), Some("sound_effect"));
-    // "sound" alone no longer says sound effects.
-    assert_eq!(stages[3].purpose, None);
 }
 
 #[test]

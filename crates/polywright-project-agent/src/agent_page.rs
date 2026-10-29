@@ -30,7 +30,7 @@ use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::worker::Event;
 
-use crate::designing::Unusable;
+use crate::designing::{By, Unusable};
 use crate::repair;
 use crate::service::Service;
 use crate::specialists::{RETRY, user_decision};
@@ -184,6 +184,7 @@ impl Service {
             return Err(vec![gone(&id)]);
         };
         let checked = ProjectSpecialist {
+            stages: Vec::new(),
             created_at: current.created_at,
             ..self.check_agent(agent)?
         };
@@ -240,12 +241,13 @@ impl Service {
             consumes: agent.consumes,
             produces: agent.produces,
             regions: agent.regions,
+            stages: agent.stages,
             graph: agent.graph,
         };
         let answer = serde_json::to_string(&draft).expect("a draft is JSON");
         // The user wrote this design: the models it names are theirs, and
         // the Muse check is not held against it ([`Design::by_creator`]).
-        match self.drafted(&args, Some(&draft.id), &answer, "") {
+        match self.drafted(&args, Some(&draft.id), &answer, By::User) {
             Ok(design) if design.issues.is_empty() => Ok(design.specialist),
             Ok(design) => Err(design.issues.iter().map(|issue| plain(issue)).collect()),
             Err(Unusable::Design(problem) | Unusable::Elsewhere(problem)) => {
@@ -316,6 +318,7 @@ fn built_in(definition: &SpecialistDefinition) -> ProjectSpecialist {
         route: None,
         model_reason: String::new(),
         graph: definition.graph.clone(),
+        stages: Vec::new(),
         created_at: DateTime::<Utc>::UNIX_EPOCH,
     }
 }

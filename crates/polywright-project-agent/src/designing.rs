@@ -51,6 +51,18 @@ use crate::tasks::{After, Caller};
 /// How many times a design with problems goes back to the agent creator.
 pub(crate) const DESIGN_ROUNDS: u32 = 2;
 
+/// Who wrote a design.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum By<'a> {
+    /// The agent creator, for a request whose user said these words, which
+    /// alone count as asking for a model ([`crate::muse_first`]). Its design
+    /// declares each stage.
+    Creator(&'a str),
+    /// The user, on an agent's page. An agent saved before stages were
+    /// declared keeps the purposes its saved needs give, as when it runs.
+    User,
+}
+
 /// A design, repaired and checked.
 pub(crate) struct Design {
     /// What accepting it saves.
@@ -112,7 +124,13 @@ impl Service {
         record: &TaskRecord,
         result: &TaskResult,
     ) {
-        let key = format!("{}#{}", caller.call, id.unwrap_or_default());
+        let key = crate::design_check::design_key(&caller.call, id);
+        // A run stopped for its refusals is not sent back: its task fails
+        // with what was still wrong, never with a design nothing checked.
+        if let Some(why) = self.refused_design(&key) {
+            self.state().design_rounds.remove(&key);
+            return self.design_failed(caller, why);
+        }
         let said = self.said_by_user(&caller.conversation);
         let problems = match self.design((args, id, &said), record, result) {
             Ok(design) if design.issues.is_empty() => {
@@ -144,7 +162,12 @@ impl Service {
              design it again, saying what it should do differently.",
             problems.join("; ")
         );
-        // An agent the project starts with is named by its notice.
+        self.design_failed(caller, why);
+    }
+
+    /// Say that the design `caller` asked for failed, for `why`: an agent
+    /// the project starts with is named by its notice.
+    fn design_failed(self: &Arc<Self>, caller: &Caller, why: String) {
         let text = match &caller.after {
             After::Starting(_) => why,
             _ => format!("The new agent couldn't be set up: {why}"),
@@ -256,7 +279,7 @@ impl Service {
                 "The agent creator {status}, so there is no new specialist. {RETRY}"
             )));
         }
-        self.drafted(args, id, &result.summary, said)
+        self.drafted(args, id, &result.summary, By::Creator(said))
             .map(Design::by_creator)
     }
 
@@ -274,9 +297,9 @@ impl Service {
         args: &CreateSpecialistArgs,
         id: Option<&str>,
         answer: &str,
-        user_words: &str,
+        by: By<'_>,
     ) -> Result<Design, Unusable> {
-        let mut draft: SpecialistDraft = first_value(answer).map_err(|error| {
+        let mut draft: SpecialistDraft = serde_json::from_str(answer.trim()).map_err(|error| {
             Unusable::Design(format!(
                 "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
             ))
@@ -296,12 +319,15 @@ impl Service {
         let consumes = merged_kinds(&args.consumes, &draft.consumes);
         let produces = merged_kinds(&args.produces, &draft.produces);
         let mut graph = draft.graph;
+        let mut stages = draft.stages;
         repair::region_shapes(&mut graph);
         let bared = crate::bare_names::bare_models(&mut graph);
         let mut repairs = repair::kind_fields(&mut graph);
+        let before = repair::stage_names(&graph);
         for note in repair::wiring(&mut graph) {
             tracing::info!(%note, "repaired the agent creator's graph");
         }
+        repair::follow_wiring(&before, &graph, &mut stages);
         keep_asking(&mut graph);
         open_ends(&mut graph);
         repairs.extend(repair::kind_regions(
@@ -321,23 +347,29 @@ impl Service {
         };
         repairs.extend(regions::enforce(&mut graph, &facts));
         repair::media_stages(&mut graph, &registry);
-        for note in repair::route_by_kind(&mut graph, (&produces, &kinds), &registry) {
+        for note in repair::route_by_kind(&mut graph, &stages, (&produces, &kinds)) {
             tracing::info!(%note, "routed the agent creator's graph by the task");
         }
-        crate::self_check::ask(&mut graph);
+        crate::self_check::hold(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
-        let mut known = declared.clone();
-        known.extend(repair::slot_purposes(&produces, &kinds, &registry));
-        let hints = repair::purpose_hints(
-            (&draft.name, &draft.description),
-            (&produces, &consumes),
-            &kinds,
-        );
-        let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
-        repair::assign_purposes(&mut needs, &graph, &known, &hints);
-        let mixed = repair::mixed_purposes(&needs, &graph);
+        let declarations = match (by, stages.is_empty()) {
+            (By::User, true) => {
+                let mut known = declared.clone();
+                known.extend(repair::slot_purposes(&produces, &kinds, &registry));
+                repair::known_purposes(&mut needs, &known);
+                Vec::new()
+            }
+            _ => {
+                repair::declared_purposes(&mut needs, &stages);
+                repair::stage_problems(&needs, &stages, &graph, &produces)
+            }
+        };
+        let user_words = match by {
+            By::Creator(words) => words,
+            By::User => "",
+        };
         let unfit = self.unfit_marks();
         let catalog = Catalog {
             models: &snapshot.0,
@@ -397,7 +429,7 @@ impl Service {
         issues.splice(0..0, repair::workflow_problems(&graph));
         issues.splice(0..0, repair::region_problems(&graph));
         issues.splice(0..0, model_issues);
-        issues.splice(0..0, mixed);
+        issues.splice(0..0, declarations);
         let read_only = !changes_things(&graph);
         let kinds_say: Vec<String> = consumes
             .iter()
@@ -421,6 +453,7 @@ impl Service {
             route: None,
             model_reason,
             graph,
+            stages,
             created_at: Utc::now(),
             consumes,
             produces,
@@ -496,7 +529,6 @@ impl Service {
             regions::fit_budgets(&mut definition.graph);
         }
         repair::media_stages(&mut definition.graph, &registry);
-        crate::self_check::ask(&mut definition.graph);
         let expects_output = definition.graph["stages"]
             .as_array()
             .into_iter()
@@ -576,17 +608,6 @@ impl Service {
             .iter()
             .any(|need| !need.writes.is_empty())
     }
-}
-
-/// The first complete JSON value in `answer`, as `T`: what follows it (a
-/// closing code fence, a note, a stray `}` the live creator added) is not
-/// part of the definition, and is passed over. A value that is broken, or
-/// not a `T`, is the error.
-pub(crate) fn first_value<T: serde::de::DeserializeOwned>(
-    answer: &str,
-) -> Result<T, serde_json::Error> {
-    let mut stream = serde_json::Deserializer::from_str(answer.trim());
-    T::deserialize(&mut stream)
 }
 
 /// Where a stage on `pick` stands when it has no model to run on yet.

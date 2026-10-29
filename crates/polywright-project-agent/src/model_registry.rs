@@ -142,6 +142,7 @@ impl Service {
                 args,
                 id: id.map(str::to_string),
                 said: self.said_by_user(&caller.conversation),
+                call: caller.call.clone(),
             })
         });
         self.watch_model_desk(desk, launch.conversation.clone(), asked);

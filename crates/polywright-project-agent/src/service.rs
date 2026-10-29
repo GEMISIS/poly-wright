@@ -117,6 +117,9 @@ pub(crate) struct State {
     /// How many times each design went back to the agent creator with its
     /// problems, by its call and agent ([`crate::designing`]).
     pub(crate) design_rounds: BTreeMap<String, u32>,
+    /// The designs whose run was stopped for its refusals, by their key:
+    /// the problems the last refusal listed ([`crate::design_check`]).
+    pub(crate) refused_designs: BTreeMap<String, Vec<String>>,
     /// The creator interviews whose proposal was already sent back once
     /// about a kind kept as free text where a structured format fits
     /// ([`crate::starting::Service::format_advice`]): the second proposal

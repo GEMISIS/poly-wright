@@ -75,7 +75,79 @@ pub(crate) struct LookRequest {
     /// What the look before found blocking, which this panel was written
     /// again to fix: empty on a first look.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) repairing: Vec<String>,
+    pub(crate) repairing: Vec<LookFinding>,
+}
+
+/// What a finding asks the panel's writer to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Action {
+    /// Bind the component to other items, or another item.
+    BindItem,
+    /// Bind the component to a file.
+    BindFile,
+    /// Set or change one of its props.
+    SetProp,
+    /// Put a controller pack on it.
+    AddPack,
+    /// Add a component the panel lacks.
+    AddComponent,
+    /// Move, regroup or resize what is there.
+    Rearrange,
+    /// Change words: a title, a label.
+    Reword,
+}
+
+impl Action {
+    /// Every action, as a critique spells it.
+    pub(crate) const NAMES: [&'static str; 7] = [
+        "bind_item",
+        "bind_file",
+        "set_prop",
+        "add_pack",
+        "add_component",
+        "rearrange",
+        "reword",
+    ];
+}
+
+/// One thing a look found, in the fields its writer acts on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LookFinding {
+    /// The component it is about, by its slot (`header` for the header's),
+    /// or `panel` for the whole panel.
+    pub(crate) component: String,
+    /// What it asks for.
+    pub(crate) action: Action,
+    /// The pack it asks for, when it asks to add one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pack: Option<String>,
+    /// What is wrong, as a user would notice it.
+    pub(crate) problem: String,
+    /// What to change, and to what.
+    pub(crate) fix: String,
+    /// Why it can't be done as asked, when PolyWright knows it can't: then
+    /// it is kept as polish, never a reason to send the panel back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) not_doable: Option<String>,
+}
+
+impl LookFinding {
+    /// It in a line: the component, the problem and the fix, and why it
+    /// can't be done when it can't.
+    pub(crate) fn said(&self) -> String {
+        let fix = format!(
+            "`{}`: {} Fix: {}",
+            self.component,
+            self.problem.trim(),
+            self.fix.trim()
+        );
+        match &self.not_doable {
+            Some(why) => format!("{fix} (not doable as asked: {why})"),
+            None => fix,
+        }
+    }
 }
 
 /// What came of a look.
@@ -97,14 +169,14 @@ pub(crate) struct LookVerdict {
     pub(crate) hash: String,
     /// What came of it.
     pub(crate) judged: Judged,
-    /// What blocks it, each in a sentence with what to change: a verdict
-    /// with any is a repair.
+    /// What blocks it, each with what to change: a verdict with any is a
+    /// repair.
     #[serde(default)]
-    pub(crate) problems: Vec<String>,
-    /// What would only polish it, each in a sentence with what to change:
-    /// never a reason to refuse it, kept with it for a later pass.
+    pub(crate) problems: Vec<LookFinding>,
+    /// What would only polish it, each with what to change: never a reason
+    /// to refuse it, kept with it for a later pass.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) polish: Vec<String>,
+    pub(crate) polish: Vec<LookFinding>,
     /// In a sentence.
     #[serde(default)]
     pub(crate) summary: String,
@@ -114,7 +186,7 @@ pub(crate) struct LookVerdict {
     /// What the look before found blocking, which this one checked again
     /// ([`LookRequest::repairing`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) repairing: Vec<String>,
+    pub(crate) repairing: Vec<LookFinding>,
 }
 
 /// How a verdict that couldn't be judged starts, before why.
@@ -145,7 +217,7 @@ impl LookVerdict {
 
     /// What would polish the panel it judged, when nothing blocks it: what
     /// is kept with the panel once it is accepted.
-    pub(crate) fn polish_notes(&self) -> &[String] {
+    pub(crate) fn polish_notes(&self) -> &[LookFinding] {
         match self.judged {
             Judged::Good => &self.polish,
             Judged::Repair | Judged::Unjudged => &[],
@@ -159,14 +231,14 @@ impl LookVerdict {
 /// to fix them); what its first look found when the look after its repair
 /// couldn't judge it. `None` when its last look found nothing blocking, or
 /// it had none.
-pub(crate) fn unrepaired(work: &Path, id: &str) -> Option<Vec<String>> {
+pub(crate) fn unrepaired(work: &Path, id: &str) -> Option<Vec<LookFinding>> {
     read_verdict(work, id).and_then(|verdict| verdict.left())
 }
 
 impl LookVerdict {
     /// What it leaves blocking, not known to be repaired
     /// ([`unrepaired`]).
-    pub(crate) fn left(&self) -> Option<Vec<String>> {
+    pub(crate) fn left(&self) -> Option<Vec<LookFinding>> {
         match self.judged {
             Judged::Repair => Some(self.problems.clone()),
             Judged::Unjudged if !self.repairing.is_empty() => Some(self.repairing.clone()),
@@ -181,12 +253,12 @@ pub(crate) enum Standing {
     /// Nothing they found blocking is left, or none looked.
     Clear,
     /// A look at it as it was finally written found these blocking.
-    Unrepaired(Vec<String>),
+    Unrepaired(Vec<LookFinding>),
     /// Written again after its last look found these blocking, or the look
     /// after its repair couldn't judge it: not looked at again after its
     /// last change, so not known either way (live run 9's designer fixed
     /// its panels in a last write, after its looks ran out).
-    Unlooked(Vec<String>),
+    Unlooked(Vec<LookFinding>),
 }
 
 /// How the looks at panel `id` in the workspace at `work` leave it as
@@ -323,4 +395,4 @@ pub(crate) fn ask(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

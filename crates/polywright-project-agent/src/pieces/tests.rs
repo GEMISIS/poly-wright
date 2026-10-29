@@ -72,6 +72,15 @@ pub(crate) fn sprite_artist() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: String::new(),
         graph: sprite_artist_graph(),
+        stages: serde_json::from_value(serde_json::json!([
+            {"name": "brief_and_style", "role": "plan", "purpose": "prose", "outputs": []},
+            {"name": "make_character_sheets", "role": "make", "purpose": "sprite",
+             "outputs": ["image/*"], "kind": {"kind": "character", "slot": "sprite"}},
+            {"name": "make_tiles", "role": "make", "purpose": "sprite",
+             "outputs": ["image/*"], "kind": {"kind": "tileset", "slot": "tiles"}},
+            {"name": "deliver", "role": "report", "purpose": "prose", "outputs": []}
+        ]))
+        .unwrap(),
         created_at: Utc::now(),
     }
 }

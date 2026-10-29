@@ -24,7 +24,7 @@ use polywright_core::panel::{self, PanelStorage};
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult, TaskStatus};
 
 use crate::fence::PANEL_DIRS;
-use crate::look_desk::Standing;
+use crate::look_desk::{LookFinding, Standing};
 use crate::service::Service;
 
 /// The panel designer's id.
@@ -156,8 +156,11 @@ impl Service {
             }
             match self.checked_panel(&workspace.dir, &id) {
                 Ok(title) => {
+                    let said = |found: &[LookFinding]| -> Vec<String> {
+                        found.iter().map(LookFinding::said).collect()
+                    };
                     let polish = crate::look_desk::read_verdict(&workspace.dir, &id)
-                        .map(|verdict| verdict.polish_notes().to_vec())
+                        .map(|verdict| said(verdict.polish_notes()))
                         .unwrap_or_default();
                     if !polish.is_empty() {
                         gathered.polish.insert(id.clone(), polish);
@@ -165,10 +168,10 @@ impl Service {
                     match self.standing(&workspace.dir, &id) {
                         Standing::Clear => {}
                         Standing::Unrepaired(blocking) => {
-                            gathered.unrepaired.insert(id.clone(), blocking);
+                            gathered.unrepaired.insert(id.clone(), said(&blocking));
                         }
                         Standing::Unlooked(found) => {
-                            gathered.unlooked.insert(id.clone(), found);
+                            gathered.unlooked.insert(id.clone(), said(&found));
                         }
                     }
                     gathered.added.push((id, title));
