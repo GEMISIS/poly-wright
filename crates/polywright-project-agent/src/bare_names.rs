@@ -32,11 +32,12 @@ pub(crate) fn bare_models(graph: &mut Value) -> Vec<(String, String)> {
                 None => model.to_owned(),
             };
             let bare = bare_id(model).to_owned();
+            // An entry with a model's name is a map.
             let mut entry = entry;
-            if let Some(fields) = entry.as_object_mut() {
-                fields.remove("provider");
-                fields.insert("model".to_owned(), json!(bare));
-            }
+            entry
+                .as_object_mut()
+                .map(|fields| fields.remove("provider"));
+            entry["model"] = json!(bare);
             let change = (named, bare.clone());
             if change.0 != change.1 && !changed.contains(&change) {
                 changed.push(change);

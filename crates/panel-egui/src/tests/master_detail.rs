@@ -403,6 +403,13 @@ fn a_created_item_stays_selected_until_the_list_that_feeds_it_changes() {
     assert!(harness.state_mut().view.item_created("brand_asset", made));
     harness.run_ok();
     assert_eq!(selected(&harness), [made]);
+    // While the lists are pending it waits for them.
+    let state = harness.state_mut();
+    state.host.pending = true;
+    state.view.refresh();
+    harness.run_ok();
+    assert_eq!(selected(&harness), [made]);
+    harness.state_mut().host.pending = false;
     // The lists come back with it: it stays, and is reconciled as usual
     // from then on.
     let state = harness.state_mut();

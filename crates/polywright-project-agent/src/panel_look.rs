@@ -742,7 +742,7 @@ impl Look {
         let blank = ModelSnapshot::default();
         let views = PresetLayers::builtin_ref()
             .expand_layout(&self.spec.layout)
-            .map_or_else(|_| vec![TabView::default()], |layout| tab_views(&layout));
+            .map_or(vec![TabView::default()], |layout| tab_views(&layout));
         let mut populated = Vec::new();
         let id = &self.id;
         let failed = |error: String| {

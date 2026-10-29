@@ -25,7 +25,9 @@ fn a_new_level_beside_level_1_is_level_2_numbered_2() {
     let schema = level_schema();
     let pond = map(json!({"title": "Level 1: Pondside Hop", "level_number": 1, "fly_count": 12}));
     let mut fields = map(json!({"title": "Level 1", "level_number": 1, "fly_count": 12}));
-    let changed = fresh_fields(&schema, &mut fields, &[&pond]);
+    // One with no level number counts for none.
+    let unnumbered = map(json!({"title": "Bonus"}));
+    let changed = fresh_fields(&schema, &mut fields, &[&pond, &unnumbered]);
     assert_eq!(changed, ["title", "level_number"]);
     assert_eq!(fields["title"], "Level 2");
     assert_eq!(fields["level_number"], 2);

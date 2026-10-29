@@ -105,13 +105,13 @@ pub fn fresh_fields(
         && let Some(base) = numbered(&name)
         && name_taken(&name, &labels)
     {
+        // Fewer labels than numbers: one is always free.
         let free = (1u64..)
             .map(|n| format!("{base} {n}"))
-            .find(|name| !name_taken(name, &labels));
-        if let Some(free) = free {
-            fields.insert((*field).to_owned(), Value::from(free));
-            changed.push((*field).to_owned());
-        }
+            .find(|name| !name_taken(name, &labels))
+            .unwrap_or_default();
+        fields.insert((*field).to_owned(), Value::from(free));
+        changed.push((*field).to_owned());
     }
     let properties = schema["properties"].as_object().into_iter().flatten();
     for (field, property) in properties {
