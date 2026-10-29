@@ -77,6 +77,7 @@ use crate::service::Service;
 
 mod animation;
 mod cutout;
+mod length;
 mod pieces;
 
 /// The extension of a file whose type names none.
@@ -355,6 +356,8 @@ impl Service {
                     let plan = landing.plan;
                     let at = plan.target.as_ref() == Some(&key);
                     aimed += u32::from(at && plan.slot.as_deref() == Some(slot.as_str()));
+                    let dir = &landing.workspace.dir;
+                    notes.extend(length::mismatch(&landing.catalog, item, &part, dir));
                     item.parts.push(part);
                     landed += 1;
                 }
