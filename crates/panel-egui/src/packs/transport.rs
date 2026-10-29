@@ -110,7 +110,7 @@ impl ControllerPack for Transport {
         let width = ui.available_width();
         let response = ui
             .add_enabled_ui(duration > 0, |ui| {
-                controls::slider_on_card(ui, Some(width), scrub)
+                controls::slider_on_card(ui, width, scrub)
             })
             .inner;
         let response = response.on_hover_text("Playhead");

@@ -210,6 +210,36 @@ fn a_length_its_file_does_not_run_says_so_on_the_field() {
 }
 
 #[test]
+fn a_video_length_in_ms_says_so_and_a_length_with_no_file_or_number_does_not() {
+    use panel_spec::slice::SlicePart;
+    let clip = |fields: serde_json::Value, parts: Vec<SlicePart>| {
+        let mut item = crate::tests::item("clip", "intro", fields);
+        item.parts = parts;
+        let mut bench = editable(ModelSlice::Item { item });
+        bench.host.schemas.insert(
+            "clip".into(),
+            json!({"type": "object", "properties": {
+                "length": {"type": "number", "format": "unit:ms"}
+            }}),
+        );
+        bench.host.durations.insert("clip/intro".into(), 5000);
+        view_harness(FieldGrid, bench, size())
+    };
+    let poster = SlicePart::made("poster", "art/intro.png", "image/png");
+    let video = SlicePart::made("video", "media/intro.mp4", "video/mp4");
+    let harness = clip(json!({"length": 2000}), vec![poster, video]);
+    let said = "The video runs 5000 ms, not the 2000 ms Length asks for: make it again, \
+                or set Length to 5000.";
+    assert!(harness.query_by_label(said).is_some());
+    // No sound or video made, or no number asked: nothing to say.
+    let harness = clip(json!({"length": 2000}), Vec::new());
+    assert!(harness.query_by_label_contains("runs").is_none());
+    let video = SlicePart::made("video", "media/intro.mp4", "video/mp4");
+    let harness = clip(json!({"length": null}), vec![video]);
+    assert!(harness.query_by_label_contains("runs").is_none());
+}
+
+#[test]
 fn a_field_the_form_cannot_edit_is_never_an_input() {
     let theme = crate::theme::Theme::default();
     let host = crate::tests::FakeHost::brand();

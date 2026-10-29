@@ -334,6 +334,41 @@ fn a_narrow_log_shows_each_entry_whole() {
 }
 
 #[test]
+fn an_entry_longer_than_its_lines_is_cut_and_whole_on_hover() {
+    let note = "word ".repeat(60);
+    let entries = vec![entry(
+        1,
+        Mutation::Annotate {
+            item: "k/one".into(),
+            note: note.clone(),
+            region: None,
+        },
+    )];
+    let mut harness = view_harness(
+        Log,
+        ViewBench::new(ModelSlice::Log { entries }),
+        egui::vec2(260.0, 300.0),
+    );
+    let cut = harness
+        .output()
+        .shapes
+        .iter()
+        .any(|shape| match &shape.shape {
+            egui::Shape::Text(text) => text.galley.elided,
+            _ => false,
+        });
+    assert!(cut, "a long note is cut to its lines");
+    let row = harness.get_by_role(Role::ListItem).rect();
+    harness.hover_at(row.center());
+    for _ in 0..90 {
+        harness.step();
+    }
+    // The entry itself and, over it, the tip with the whole of it.
+    let saying = harness.query_all_by_label_contains(note.trim_end()).count();
+    assert_eq!(saying, 2, "the whole note shows on hover");
+}
+
+#[test]
 fn an_empty_log_and_the_other_slices_say_so() {
     let harness = view_harness(
         Log,

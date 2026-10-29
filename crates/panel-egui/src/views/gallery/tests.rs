@@ -250,6 +250,9 @@ fn a_piece_has_a_role_only_in_an_animated_part() {
         .map(|(_, part)| piece_role(&hero, "sprite_sheet", part))
         .collect();
     assert_eq!(roles, [Some(KEY_POSE), Some(SHEET)]);
+    // A picture the index names neither way has no role.
+    let stray = panel_spec::slice::SlicePart::made("sprite_sheet", "art/stray.png", "image/png");
+    assert_eq!(piece_role(&hero, "sprite_sheet", &stray), None);
     // A tile set's pictures are pieces of no role: they are numbered.
     let mut tiles = crate::tests::item("tileset", "pond", json!({}));
     tiles.parts.push(panel_spec::slice::SlicePart::made(

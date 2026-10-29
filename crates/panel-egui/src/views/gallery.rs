@@ -37,13 +37,22 @@ pub const KEY_POSE: &str = "key pose";
 /// `view.gallery`.
 pub struct Gallery;
 
+/// One card of a gallery: the item, its tile (for one of several), the
+/// tile's number among them and its role in an animated part.
+type Card<'a> = (
+    &'a SliceItem,
+    Option<Tile>,
+    Option<usize>,
+    Option<&'static str>,
+);
+
 /// What `part`, a picture in `slot` of `item`, is to the animated part
 /// the slot holds: its sheet or its key pose, as the slot's JSON index
 /// names them; `None` in a slot with no index (a tile set's pictures),
 /// or for a picture it names neither.
 pub fn piece_role(item: &SliceItem, slot: &str, part: &SlicePart) -> Option<&'static str> {
     let index = item.index(slot)?;
-    let name = part.path.as_deref()?.rsplit('/').next()?;
+    let name = crate::media::file_name(part);
     let names = |field: &str| index.get(field).and_then(Value::as_str) == Some(name);
     match () {
         _ if names("sheet") => Some(SHEET),
@@ -97,7 +106,7 @@ impl ViewComponent for Gallery {
         let size = |item: &str, slot: &str| cx.host.image_size(item, slot);
         // An animated part's pictures are its key pose and sheet, called
         // so (live run 11's hero picker said "Hop 1", "Hop 2").
-        let cards: Vec<(&SliceItem, Option<Tile>, Option<usize>)> = items
+        let cards: Vec<Card<'_>> = items
             .iter()
             .flat_map(|item| {
                 let keys = [item.key.clone()];
@@ -105,26 +114,27 @@ impl ViewComponent for Gallery {
                     true => TileSet::default(),
                     false => TileSet::of(&keys, &[item], Some(slot), None, &size),
                 };
+                let pictures = item.pictures(slot);
+                let role = |tile: &Tile| {
+                    pictures
+                        .iter()
+                        .filter(|(address, _)| *address == tile.slot)
+                        .find_map(|(_, part)| piece_role(item, slot, part))
+                };
                 match set.tiles.len() {
-                    0 | 1 => vec![(item, None, None)],
+                    0 | 1 => vec![(item, None, None, None)],
                     _ => set
                         .tiles
                         .into_iter()
                         .enumerate()
-                        .map(|(n, tile)| (item, Some(tile), Some(n + 1)))
+                        .map(|(n, tile)| {
+                            let role = role(&tile);
+                            (item, Some(tile), Some(n + 1), role)
+                        })
                         .collect(),
                 }
             })
             .collect();
-        let pictures: Vec<Vec<(String, &SlicePart)>> =
-            items.iter().map(|item| item.pictures(slot)).collect();
-        let role = |item: &SliceItem, tile: &Tile| {
-            let at = items.iter().position(|have| have.key == item.key)?;
-            let (_, part) = pictures[at]
-                .iter()
-                .find(|(address, _)| *address == tile.slot)?;
-            piece_role(item, slot, part)
-        };
         let rows = cards.len().div_ceil(across);
         let busy = busy_items(cx);
         let mut out = ViewResponse::default();
@@ -137,7 +147,7 @@ impl ViewComponent for Gallery {
                 ui.spacing_mut().item_spacing = vec2(gap, 0.0);
                 for row in shown {
                     ui.horizontal_top(|ui| {
-                        for (at, &(item, ref tile, number)) in cards
+                        for (at, &(item, ref tile, number, played)) in cards
                             .iter()
                             .enumerate()
                             .take((row + 1) * across)
@@ -150,7 +160,6 @@ impl ViewComponent for Gallery {
                             // A tile by the name its set gives it, else its
                             // number.
                             let named = tile.as_ref().and_then(|tile| tile.name.clone());
-                            let played = tile.as_ref().and_then(|tile| role(item, tile));
                             let text = match (named, played, number) {
                                 (Some(name), _, _) => name,
                                 (None, Some(role), _) => format!("{text} · {role}"),

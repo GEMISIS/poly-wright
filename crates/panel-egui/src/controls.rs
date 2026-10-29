@@ -55,15 +55,13 @@ pub fn button(ui: &mut Ui, label: &str, style: ButtonStyle, enabled: bool) -> Re
     response
 }
 
-/// Add `slider`, `width` wide (egui's default when `None`), filled up to
+/// Add `slider`, `width` wide, filled up to
 /// its value, on a rail that shows on a card: egui draws the rail in the
 /// inactive widget fill, which a raised card shares, so it takes the
 /// hairline's color instead.
-pub fn slider_on_card(ui: &mut Ui, width: Option<f32>, slider: egui::Slider<'_>) -> Response {
+pub fn slider_on_card(ui: &mut Ui, width: f32, slider: egui::Slider<'_>) -> Response {
     ui.scope(|ui| {
-        if let Some(width) = width {
-            ui.spacing_mut().slider_width = width;
-        }
+        ui.spacing_mut().slider_width = width;
         let rail = ui.visuals().widgets.noninteractive.bg_stroke.color;
         ui.visuals_mut().widgets.inactive.bg_fill = rail;
         ui.add(slider.trailing_fill(true))
@@ -124,7 +122,7 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
                     true => slider.fixed_decimals(0),
                     false => slider,
                 };
-                slider_on_card(ui, Some(rail), slider)
+                slider_on_card(ui, rail, slider)
             }
             _ => {
                 let low = spec.min.unwrap_or(f64::NEG_INFINITY);

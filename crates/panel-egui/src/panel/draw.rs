@@ -286,12 +286,17 @@ impl PanelView {
 
     /// The one component in `slot`, when it holds just one.
     fn lone_instance(&self, slot: &str) -> Option<Arc<Instance>> {
-        let mut here = self
-            .instances
+        let here = self.in_slot(slot);
+        (here.len() == 1).then(|| Arc::clone(&here[0]))
+    }
+
+    /// The components in `slot`, in order.
+    fn in_slot(&self, slot: &str) -> Vec<Arc<Instance>> {
+        self.instances
             .iter()
-            .filter(|instance| !instance.header && instance.slot.as_deref() == Some(slot));
-        let first = here.next()?;
-        here.next().is_none().then(|| Arc::clone(first))
+            .filter(|instance| !instance.header && instance.slot.as_deref() == Some(slot))
+            .cloned()
+            .collect()
     }
 
     /// The components that fill `slot`, stacked; with `fill`, a lone one
@@ -305,12 +310,7 @@ impl PanelView {
         fill: bool,
         out: &mut FrameOutput,
     ) {
-        let here: Vec<Arc<Instance>> = self
-            .instances
-            .iter()
-            .filter(|instance| !instance.header && instance.slot.as_deref() == Some(slot))
-            .cloned()
-            .collect();
+        let here = self.in_slot(slot);
         let fill = fill && here.len() == 1;
         for instance in &here {
             self.framed(ui, host, instance, theme, fill, out);
