@@ -221,6 +221,35 @@ impl Service {
         if let Some(map) = mapped {
             self.keep_project_map(map);
         }
+        let tools = args.tools.join(", ");
+        let choice = format!("{}: {} ({tools})", args.name, args.kind);
+        self.decided(id, question, &choice, DecisionStatus::Accepted);
+        let proposal = Proposal { args, ..proposal };
+        // The model is designed and reviewed before anything is made from
+        // it ([`crate::model_design`]).
+        if self.designs_models() {
+            self.design_model(crate::model_design::PendingModel {
+                conversation: id.clone(),
+                call: call.to_string(),
+                proposal,
+            });
+            return Ok(());
+        }
+        self.after_model(id, call, proposal);
+        Ok(())
+    }
+
+    /// The project's model is in (the proposal's kinds, or the model
+    /// designer's once approved): design its agents, scaffold it and plan
+    /// its panels, or end the interview.
+    pub(crate) fn after_model(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        proposal: Proposal,
+    ) {
+        let scaffolds = proposal.scaffolds();
+        let args = proposal.args;
         // Set up slice first, the panels wait for the jobs; otherwise their
         // designer starts once the scaffold lands.
         if self.slice_first() {
@@ -229,9 +258,6 @@ impl Service {
             self.state().starting_panels = Some(starting_request(&args));
         }
         self.refresh_setup();
-        let tools = args.tools.join(", ");
-        let choice = format!("{}: {} ({tools})", args.name, args.kind);
-        self.decided(id, question, &choice, DecisionStatus::Accepted);
         // The kinds are in: the agents are designed while the project is
         // scaffolded and its panels are planned.
         self.start_agents(id, call, &args.agents);
@@ -242,8 +268,7 @@ impl Service {
                 args.name
             );
             let notice = (notice, NoticeTone::Success);
-            self.close_interview(id, call, SET_UP.to_string(), false, notice);
-            return Ok(());
+            return self.close_interview(id, call, SET_UP.to_string(), false, notice);
         }
         self.progress(CreationStep::Scaffold, StepState::Running, None);
         let problem = match self.dispatch_problem(SCAFFOLDER) {
@@ -267,7 +292,7 @@ impl Service {
                     missing: false,
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
-                    Ok(_) => return Ok(()),
+                    Ok(_) => return,
                     Err(problem) => problem,
                 }
             }
@@ -284,7 +309,6 @@ impl Service {
         );
         let notice = (notice, NoticeTone::Warning);
         self.close_interview(id, call, result, true, notice);
-        Ok(())
     }
 
     /// End the interview without a scaffolder task: give the proposal call

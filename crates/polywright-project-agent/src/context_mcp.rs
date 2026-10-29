@@ -74,13 +74,14 @@ pub const COMMAND: &str = "context-mcp";
 pub const SERVER: &str = "items";
 
 /// The tools that read.
-pub const READ_TOOLS: [&str; 6] = [
+pub const READ_TOOLS: [&str; 7] = [
     "describe_registry",
     "describe_catalog",
     "find_items",
     "read_item",
     "read_asset",
     "describe_part",
+    "check_model",
 ];
 
 /// The tools that stage a proposal.
@@ -264,6 +265,7 @@ fn all_specs() -> Vec<Value> {
         json!({"name": "read_item", "description": "One item whole: its version, fields, files and links. Your proposals about it are held if it changes after you read it.", "inputSchema": object(json!({"item": item}), &["item"])}),
         json!({"name": "read_asset", "description": "An item's file in a slot as it shows now, its working copy's visible layers on top, as a picture; with layers true, the layer stack instead.", "inputSchema": object(json!({"item": item, "slot": {"type": "string"}, "layers": {"type": "boolean"}}), &["item", "slot"])}),
         json!({"name": "describe_part", "description": "The contract an item's part holds to, as one JSON object: its spec (what to make, exactly), its file's JSON Schema and, for a tile map, its tile set's tiles by name. Read it before you make or write the part; a file you point the part at is checked against it.", "inputSchema": object(json!({"item": item, "slot": {"type": "string"}}), &["item", "slot"])}),
+        json!({"name": "check_model", "description": "Run PolyWright's kind design check on a model, {\"kinds\": [...]} with each kind as a proposal writes it: every problem, a line each. As a validator, `submission` is the model designer's whole answer.", "inputSchema": object(json!({"model": {"type": "object"}, "submission": {"type": "string"}}), &[])}),
         json!({"name": "propose_create", "description": "Propose a new item. Possible duplicates are checked when it is placed: say what to do about one with on_duplicate.", "inputSchema": object(proposal(json!({
             "kind": {"type": "string"}, "id": {"type": "string"}, "fields": {"type": "object"},
             "on_duplicate": {"type": "string", "enum": ["ask", "reuse", "variant_of", "derived_from", "related_to", "create_anyway"]}
@@ -416,6 +418,9 @@ fn core_view(project: &Path) -> Store {
 fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
     if name == "describe_catalog" {
         return answered(describe_catalog());
+    }
+    if name == "check_model" {
+        return answered(model::check_model(args));
     }
     let mut run = match Run::open(site) {
         Ok(run) => run,
@@ -1182,6 +1187,7 @@ fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
     }
 }
 
+mod model;
 mod parts;
 
 #[cfg(test)]

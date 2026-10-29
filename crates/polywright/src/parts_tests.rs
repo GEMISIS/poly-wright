@@ -84,6 +84,7 @@ fn catalog() -> AgentCatalog {
         project_explorer: specialist("project-explorer"),
         slice_planner: specialist("slice-planner"),
         job_deriver: specialist("job-deriver"),
+        model_designer: specialist("model-designer"),
     }
 }
 

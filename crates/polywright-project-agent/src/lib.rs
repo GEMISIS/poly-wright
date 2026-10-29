@@ -91,6 +91,7 @@ mod made;
 mod media;
 mod media_refusal;
 mod migrate;
+mod model_design;
 mod model_hint;
 mod model_registry;
 mod model_routing;

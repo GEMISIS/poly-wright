@@ -73,6 +73,7 @@ mod explorer;
 mod guide;
 mod instructions;
 pub mod media_reader;
+mod model;
 pub mod model_tools;
 mod panels;
 mod setup;
@@ -116,6 +117,9 @@ pub const SLICE_PLANNER_ID: &str = "slice-planner";
 /// The job deriver's id: lists the jobs that recur in a project, which its
 /// panels are planned from.
 pub const JOB_DERIVER_ID: &str = "job-deriver";
+
+/// The model designer's id.
+pub const MODEL_DESIGNER_ID: &str = "model-designer";
 /// The media reader's id: reads a picture or recording for a heavy
 /// transform.
 pub const MEDIA_READER_ID: &str = "media-reader";
@@ -233,5 +237,6 @@ pub fn catalog() -> AgentCatalog {
         project_explorer: explorer::project_explorer(),
         slice_planner: setup::slice_planner(),
         job_deriver: setup::job_deriver(),
+        model_designer: model::model_designer(),
     }
 }

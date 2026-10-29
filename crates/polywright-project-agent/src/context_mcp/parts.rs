@@ -89,3 +89,6 @@ pub(super) fn holds_contract(
         _ => Ok(()),
     }
 }
+
+#[cfg(test)]
+mod tests;

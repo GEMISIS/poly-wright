@@ -74,6 +74,12 @@ pub struct AgentCatalog {
     /// from. Not dispatchable itself. A catalog whose job deriver has no
     /// graph (`null`) plans panels from the proposal alone.
     pub job_deriver: SpecialistDefinition,
+    /// The model designer: designs the project's kinds (each part's
+    /// contract and spec) and reviews them against the request, before any
+    /// agent, media or panel is made from them. Not dispatchable itself. A
+    /// catalog whose model designer has no graph (`null`) keeps the kinds
+    /// the Project Creator proposed.
+    pub model_designer: SpecialistDefinition,
 }
 
 impl AgentCatalog {
@@ -119,6 +125,7 @@ mod tests {
             project_explorer: specialist("project-explorer", true),
             slice_planner: specialist("slice-planner", true),
             job_deriver: specialist("job-deriver", true),
+            model_designer: specialist("model-designer", true),
         }
     }
 

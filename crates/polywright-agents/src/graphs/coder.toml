@@ -546,6 +546,12 @@ then take the `blocked` edge so the summary asks the user.
   it is used; a copy you find in another file, remove and read the values
   file instead. Live run 9 tuned `fly_count` and only the HUD's total
   changed, and the beetle's speed and damage were copied into the tile map.
+- A part is read by its contract, as the task gives it (`its contract`):
+  a tile sheet's tile i is its spec's `tiles[i]`, in the grid's cell i,
+  row by row, `columns` to a row, each `tile_size` square; a map's cells
+  name those tiles, null for an empty cell, its `entities` placed at cell
+  x, y; a sprite's frames are where its index puts them. Never guess an
+  order or a shape: when the contract doesn't say it, say so.
 - A value drives only what its name says. A field that describes the
   item's own media (a track's tempo or duration, a sound's length) is
   a fact about that file, never a control: a tempo is not a playback speed

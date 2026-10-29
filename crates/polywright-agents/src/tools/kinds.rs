@@ -21,7 +21,7 @@ pub(super) const CONTRACTS: [&str; 10] = [
 ];
 
 /// A `ProposedKind`, as the model writes it.
-pub(super) fn proposed_kind() -> Value {
+pub(crate) fn proposed_kind() -> Value {
     let text = |description: &str| json!({"type": "string", "description": description});
     let many =
         json!({"type": "boolean", "description": "true when it holds any number rather than one."});

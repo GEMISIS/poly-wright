@@ -15,9 +15,9 @@ use polywright_backend::tools::{
 use serde_json::{Value, json};
 
 mod kinds;
+pub(crate) use kinds::proposed_kind;
 mod model;
 
-use kinds::proposed_kind;
 use model::{edit_panel, find_items, merge_items, place_output};
 
 /// `Door`, as serde writes it.

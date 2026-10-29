@@ -814,6 +814,47 @@ pub struct BugFiled {
     pub gist_url: Option<String>,
 }
 
+/// The model designer's answer: the project's kinds, designed and
+/// reviewed, and whether the review approved them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelDesigned {
+    /// What the review decided.
+    pub verdict: ModelVerdict,
+    /// The kinds, as a proposal writes them, each part with its contract
+    /// and spec.
+    pub kinds: Vec<ProposedKind>,
+    /// What the review found, when it sent the model back; empty when it
+    /// approved it.
+    #[serde(default)]
+    pub findings: Vec<ModelFinding>,
+}
+
+/// What a model review decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelVerdict {
+    /// The model fits the request and the contracts.
+    Approve,
+    /// The model has findings to fix.
+    Revise,
+}
+
+/// One thing a model review found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelFinding {
+    /// The kind it is about, by id.
+    pub kind: String,
+    /// Its part, when it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// What is wrong.
+    pub problem: String,
+    /// What to change.
+    pub fix: String,
+}
+
 /// What the slice planner hands back: the smallest working version of a
 /// new project, end to end, which PolyWright builds in small pieces once
 /// the user approves its cost.

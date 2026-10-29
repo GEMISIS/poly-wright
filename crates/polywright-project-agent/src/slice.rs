@@ -304,6 +304,9 @@ impl Service {
         if part == crate::gaps::REFRESH_JOBS {
             return self.jobs_refreshed(task);
         }
+        if part == polywright_core::creation::MODEL_TASK {
+            return self.model_designed(task);
+        }
         let Some(record) = self.creation_record() else {
             return;
         };

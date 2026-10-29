@@ -132,15 +132,7 @@ impl Service {
     /// What is wrong with `args`' kinds, workflow and agents, a sentence
     /// each; empty when they can be set up.
     pub(crate) fn proposal_problems(&self, args: &ProposeProjectArgs) -> Vec<String> {
-        let (defs, mut problems) = kind_defs(&args.kinds);
-        for def in &defs {
-            if let Err(why) = lint::reserved(def) {
-                problems.push(format!("The kind {:?}: {why}.", def.id.as_str()));
-            }
-        }
-        problems.extend(contracts::design_lines(&defs));
-        let (catalog, invalid) = KindCatalog::with_project(defs);
-        problems.extend(invalid.iter().map(ToString::to_string));
+        let (catalog, mut problems) = model_problems(&args.kinds);
         let mut agents: BTreeSet<&str> = BTreeSet::new();
         for agent in &args.agents {
             if let Some(problem) = self.id_problem(&agent.id) {
@@ -831,6 +823,23 @@ fn default_value(name: &str, field: &ProposedField, text: &str) -> Result<Value,
                 .collect::<Vec<_>>()
         )),
     }
+}
+
+/// `kinds` as a catalog, and what is wrong with them, a sentence each: the
+/// kind design check, every part held to its contract
+/// ([`contracts::design_lines`]), and the catalog's own checks. What a
+/// proposal and the model designer's model are both held to.
+pub(crate) fn model_problems(kinds: &[ProposedKind]) -> (KindCatalog, Vec<String>) {
+    let (defs, mut problems) = kind_defs(kinds);
+    for def in &defs {
+        if let Err(why) = lint::reserved(def) {
+            problems.push(format!("The kind {:?}: {why}.", def.id.as_str()));
+        }
+    }
+    problems.extend(contracts::design_lines(&defs));
+    let (catalog, invalid) = KindCatalog::with_project(defs);
+    problems.extend(invalid.iter().map(ToString::to_string));
+    (catalog, problems)
 }
 
 /// The lint's advice on `kinds`: what each wants changed that code can't

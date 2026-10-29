@@ -104,6 +104,8 @@ pub(crate) struct State {
     /// What a new project's panel designer is to be asked, from the proposal
     /// the user accepted, until the Project Agent's conversation opens.
     pub(crate) starting_panels: Option<String>,
+    /// The setup waiting on the model designer ([`crate::model_design`]).
+    pub(crate) pending_model: Option<crate::model_design::PendingModel>,
     /// A new project's panel designer task, while it makes the starting
     /// panels.
     pub(crate) starting_task: Option<TaskId>,

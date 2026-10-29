@@ -1,1 +1,168 @@
+use serde_json::json;
 
+use super::*;
+use crate::ids::ItemId;
+use crate::item::ItemRef;
+use crate::kind::{KindDef, KindId};
+
+/// A tile set kind of 16 pixel tiles, a level kind whose 3x2 map draws
+/// from it, and a note kind keeping data of a schema of its own.
+fn catalog() -> KindCatalog {
+    let kinds: Vec<KindDef> = [
+        r#"
+id = "tileset"
+name = "Tile set"
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+contract = "tile_sheet@1"
+spec = { tile_size = 16 }
+"#,
+        r#"
+id = "level"
+name = "Level"
+fields = { type = "object", properties = { speed = { type = "number" } } }
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+contract = "tile_map@1"
+spec = { width = 3, height = 2, tileset = "tileset" }
+[[parts]]
+name = "music"
+accepts = ["audio/*"]
+contract = "audio@1"
+[[refs]]
+name = "tileset"
+kind = "tileset"
+"#,
+        r#"
+id = "note"
+name = "Note"
+[[parts]]
+name = "data"
+accepts = ["application/json"]
+contract = "data@1"
+spec = { schema = { type = "object", required = ["beats"] } }
+"#,
+    ]
+    .iter()
+    .map(|text| toml::from_str(text).unwrap())
+    .collect();
+    let (catalog, problems) = KindCatalog::with_project(kinds);
+    assert!(problems.is_empty(), "{problems:?}");
+    catalog
+}
+
+fn record(key: &str) -> ItemRecord {
+    let key = ItemKey::parse(key).unwrap();
+    ItemRecord::new(key.kind, key.id)
+}
+
+/// The meadow set, naming grass and flower.
+fn meadow() -> ItemRecord {
+    let mut set = record("tileset/meadow");
+    set.fields.insert(
+        "tiles".to_owned(),
+        json!([{"name": "grass", "shape": "fill"}, {"name": "flower", "shape": "subject"}]),
+    );
+    set
+}
+
+/// A level linked to the meadow set.
+fn level() -> ItemRecord {
+    let mut level = record("level/one");
+    level.refs.push(ItemRef {
+        name: "tileset".to_owned(),
+        kind: KindId::new("tileset").unwrap(),
+        id: ItemId("meadow".to_owned()),
+    });
+    level
+}
+
+fn found(key: &ItemKey) -> Option<ItemRecord> {
+    (key.id.0 == "meadow").then(meadow)
+}
+
+const MAP: &str = r#"{"width":3,"height":2,"tileset":"meadow","grid":[[null,null,"flower"],["grass","grass","grass"]],"entities":[]}"#;
+
+#[test]
+fn a_map_is_read_by_its_spec_and_its_linked_sets_tiles() {
+    let catalog = catalog();
+    let checked = check_part(&catalog, &level(), "map", MAP.as_bytes(), &found);
+    assert_eq!(checked, Some(Ok("3x2 cells, 0 placed".to_owned())));
+    let lava = MAP.replace("flower", "lava");
+    let errors = check_part(&catalog, &level(), "map", lava.as_bytes(), &found)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(errors[0].pointer, "/grid/0/2");
+    // With the set gone, the cells' names go unchecked.
+    let alone = check_part(&catalog, &level(), "map", lava.as_bytes(), &|_| None);
+    assert!(alone.unwrap().is_ok());
+    let (id, sheet) = tiles_of(
+        &catalog,
+        &level(),
+        &catalog
+            .part_spec("level", "map", &level().fields)
+            .unwrap()
+            .unwrap()
+            .map()
+            .unwrap(),
+        &found,
+    )
+    .unwrap();
+    assert_eq!((id.as_str(), sheet.size()), ("meadow", (32, 16)));
+}
+
+#[test]
+fn a_values_file_and_a_data_part_hold_to_their_schemas() {
+    let catalog = catalog();
+    let level = level();
+    let ok = check_part(&catalog, &level, "values", br#"{"speed": 2}"#, &found);
+    assert_eq!(ok, Some(Ok("1 values".to_owned())));
+    let wrong = check_part(&catalog, &level, "values", br#"{"speed": "x"}"#, &found);
+    assert_eq!(wrong.unwrap().unwrap_err()[0].pointer, "/speed");
+    let note = record("note/a");
+    let ok = check_part(&catalog, &note, "data", br#"{"beats": []}"#, &found);
+    assert_eq!(ok, Some(Ok("1 values".to_owned())));
+    let wrong = check_part(&catalog, &note, "data", b"{}", &found);
+    assert!(wrong.unwrap().unwrap_err()[0].expected.contains("beats"));
+    let junk = check_part(&catalog, &note, "data", b"nope", &found);
+    assert_eq!(junk.unwrap().unwrap_err()[0].expected, "JSON");
+}
+
+#[test]
+fn only_a_json_part_is_checked_and_an_incomplete_spec_is_its_problems() {
+    let catalog = catalog();
+    assert_eq!(check_part(&catalog, &level(), "music", b"x", &found), None);
+    assert_eq!(check_part(&catalog, &level(), "nope", b"x", &found), None);
+    // A tile sheet's incomplete spec (no tiles) is no JSON part's problem.
+    let bare = record("tileset/bare");
+    assert_eq!(check_part(&catalog, &bare, "tiles", b"x", &found), None);
+    // A map whose item gives a size its schema refuses is the spec's.
+    let mut odd = level();
+    odd.fields.insert("width".to_owned(), json!("wide"));
+    let errors = check_part(&catalog, &odd, "map", MAP.as_bytes(), &found);
+    assert_eq!(errors.unwrap().unwrap_err()[0].pointer, "/width");
+}
+
+#[test]
+fn a_writer_is_told_the_contract_the_spec_and_the_tiles() {
+    let catalog = catalog();
+    let context = part_context(&catalog, &level(), "map", &found)
+        .unwrap()
+        .unwrap();
+    assert_eq!(context["contract"], "tile_map@1");
+    assert_eq!(
+        context["tileset"],
+        json!({"item": "meadow", "tiles": ["grass", "flower"]})
+    );
+    let unlinked = part_context(&catalog, &record("level/two"), "map", &found).unwrap();
+    assert!(unlinked.unwrap()["tileset"].is_null());
+    let sheet = part_context(&catalog, &meadow(), "tiles", &found)
+        .unwrap()
+        .unwrap();
+    assert!(sheet.get("tileset").is_none());
+    let bare = part_context(&catalog, &record("tileset/bare"), "tiles", &found).unwrap();
+    assert_eq!(bare.unwrap_err()[0].pointer, "/tiles");
+    assert!(part_context(&catalog, &level(), "nope", &found).is_none());
+}

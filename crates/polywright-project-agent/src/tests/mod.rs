@@ -13,7 +13,7 @@ mod capabilities;
 mod contain;
 mod control;
 mod conversations;
-mod creator;
+pub(crate) mod creator;
 mod decisions;
 pub(crate) mod designer;
 mod editor;

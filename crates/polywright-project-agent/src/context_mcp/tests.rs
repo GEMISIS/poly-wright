@@ -216,7 +216,7 @@ fn it_speaks_mcp_and_lists_the_tools_for_the_run() {
         &f.site,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
     );
-    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 9);
     assert_eq!(tool_names(Access::Read), READ_TOOLS);
     // Its tools are named as a stage lists them.
     assert_eq!(tool_name("read_item"), "items__read_item");
@@ -247,7 +247,7 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
     };
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Read);
     assert_eq!(graph["mcp_servers"][0]["name"], SERVER);
-    assert_eq!(graph["stages"][0]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(graph["stages"][0]["tools"].as_array().unwrap().len(), 8);
     assert_eq!(
         graph["stages"][1]["tools"],
         json!([]),
@@ -268,11 +268,11 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
         planned["stages"][0]["tools"],
         json!(["read_file", "items__find_items"])
     );
-    assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 8);
     // A second server goes beside the first.
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
     assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
-    assert_eq!(tool_specs(Access::Slice).len(), 8);
+    assert_eq!(tool_specs(Access::Slice).len(), 9);
 }
 
 #[test]
@@ -1195,7 +1195,7 @@ fn a_run_is_answered_only_the_tools_its_access_gives() {
         &f.site,
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
     );
-    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 6);
+    assert_eq!(listed[0]["result"]["tools"].as_array().unwrap().len(), 7);
 }
 
 #[test]
