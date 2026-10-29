@@ -137,8 +137,12 @@ impl Service {
             &desk.args(),
         );
         let asked = launch.caller.as_ref().and_then(|caller| {
-            let request = caller.after.design_request();
-            request.map(|(args, id)| (args, id.map(str::to_string)))
+            let (args, id) = caller.after.design_request()?;
+            Some(DesignAsk {
+                args,
+                id: id.map(str::to_string),
+                said: self.said_by_user(&caller.conversation),
+            })
         });
         self.watch_model_desk(desk, launch.conversation.clone(), asked);
     }

@@ -42,9 +42,14 @@ fn create(args: serde_json::Value) -> Rig {
 /// Start `rig`, ask for a specialist, and finish the agent creator's task
 /// with `answer_text`.
 fn designed(rig: Rig, answer_text: &str) -> Harness {
+    designed_saying(rig, "Check my meshes", answer_text)
+}
+
+/// [`designed`], the user asking in the words `said`.
+fn designed_saying(rig: Rig, said: &str, answer_text: &str) -> Harness {
     let mut h = rig.start();
     let conversation = h.open();
-    h.say(&conversation, "Check my meshes");
+    h.say(&conversation, said);
     let task = h.task_started();
     answer(&h, &task, TaskStatus::Succeeded, answer_text);
     h
@@ -334,14 +339,15 @@ fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
 #[test]
 fn a_created_specialist_keeps_the_ordered_model_choices_from_its_blueprint() {
     // A text stage keeps both candidates, in the order the blueprint
-    // wrote, the user having asked for the second.
+    // wrote, the user having asked for the second in their own words.
     for reason in ["", "The user asked for GPT-5.5 for its long context."] {
         let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
         let mut asked = creating(true, vec![]);
         asked["purpose"] = json!("Check the game's meshes for holes, on GPT-5.5");
         let rig = create(asked);
         rig.backend.inner.on_models(Ok(vec![muse()]));
-        let mut h = designed(rig, &on_models("mesh-checker", models, reason));
+        let said = "Check my meshes on GPT-5.5";
+        let mut h = designed_saying(rig, said, &on_models("mesh-checker", models, reason));
         let (text, is_error) = result(&mut h);
         assert!(!is_error, "{text}");
         let saved = h.rig.store.inner.load_specialists().unwrap();

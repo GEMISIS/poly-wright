@@ -243,7 +243,9 @@ impl Service {
             graph: agent.graph,
         };
         let answer = serde_json::to_string(&draft).expect("a draft is JSON");
-        match self.drafted(&args, Some(&draft.id), &answer) {
+        // The user wrote this design: the models it names are theirs, and
+        // the Muse check is not held against it ([`Design::by_creator`]).
+        match self.drafted(&args, Some(&draft.id), &answer, "") {
             Ok(design) if design.issues.is_empty() => Ok(design.specialist),
             Ok(design) => Err(design.issues.iter().map(|issue| plain(issue)).collect()),
             Err(Unusable::Design(problem) | Unusable::Elsewhere(problem)) => {
