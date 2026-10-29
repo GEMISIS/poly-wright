@@ -154,6 +154,27 @@ fn a_set_s_own_names_are_kept_and_a_redrawn_tile_keeps_its_place_s_name() {
         tile_names(&dir),
         Some(serde_json::json!(["a", "dirt", "c"]))
     );
+    // A name that is no text, or empty, names nothing: a tile redrawn
+    // that its plan named none of is called by its place.
+    let (unit, dir) = rig();
+    let mut pond = item("tileset/pond");
+    pond.fields
+        .insert(TILE_NAMES.to_owned(), serde_json::json!(["a", "", 3]));
+    std::fs::create_dir_all(dir.join("art/tiles")).unwrap();
+    for path in &held {
+        let bytes = drawn(16);
+        std::fs::write(dir.join(path), &bytes).unwrap();
+        pond.parts.push(part("tiles", path, "image/png", &bytes));
+    }
+    FsStateStore::new(&dir).save_item(&pond).unwrap();
+    let mut asked = job_named(&[], &held, false);
+    asked.pieces.retain(|piece| piece.n == 2);
+    stage(&dir, &[("2.png", drawn(64))]);
+    keep_as(&unit, &record(asked), TaskStatus::Succeeded);
+    assert_eq!(
+        tile_names(&dir),
+        Some(serde_json::json!(["a", "tiles-2", "tiles-3"]))
+    );
     // Named by none, a set keeps no names.
     let (unit, dir) = rig();
     stage(&dir, &[("1.png", drawn(64))]);
