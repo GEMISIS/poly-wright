@@ -912,37 +912,61 @@ pub(crate) fn slot_purposes(
 }
 
 /// The words that say what an agent called `name`, described as
-/// `description`, is for: those, and its kinds' (`produces`, then
-/// `consumes`) and their slots'.
+/// `description`, is for, best evidence first: the kinds it makes
+/// (`produces`) and their slots', then the kinds it reads (`consumes`) and
+/// theirs, then its own name and description. What an agent makes says
+/// what its media is for better than how it is described: live run 8's
+/// Sound Designer "never makes music or speech", and its words alone said
+/// music.
 pub(crate) fn purpose_hints(
     (name, description): (&str, &str),
     (produces, consumes): (&[KindRef], &[KindRef]),
     catalog: &KindCatalog,
-) -> String {
-    let mut words = vec![name.to_string(), description.to_string()];
-    for kind in produces.iter().chain(consumes) {
-        if let Some(def) = catalog.get(kind.kind.as_str()) {
-            words.push(def.name.clone());
-            words.push(def.description.clone());
+) -> Vec<String> {
+    let kinds_say = |kinds: &[KindRef]| {
+        let mut words = Vec::new();
+        for kind in kinds {
+            if let Some(def) = catalog.get(kind.kind.as_str()) {
+                words.push(def.name.clone());
+                words.push(def.description.clone());
+            }
+            let slots = kind.slots(catalog);
+            words.extend(slots.iter().map(|slot| slot.description.clone()));
         }
-        let slots = kind.slots(catalog);
-        words.extend(slots.iter().map(|slot| slot.description.clone()));
+        words.join(" ")
+    };
+    vec![
+        kinds_say(produces),
+        kinds_say(consumes),
+        format!("{name} {description}"),
+    ]
+}
+
+/// The one purpose `words` say the media `mime` is for; `None` when they
+/// say none, or several: words that say music and sound effects (or "never
+/// music") don't say which.
+pub(crate) fn one_purpose(mime: &str, words: &str) -> Option<String> {
+    let mut said = purposes::infer_all(mime, words);
+    match said.len() {
+        1 => said.pop(),
+        _ => None,
     }
-    words.join(" ")
 }
 
 /// Give each stage of `stages` that has no purpose one. A stage that makes
 /// media gets the one `known` gives its type (a design's need or a kind's
 /// slot says it), else the one the words of its own name and description in
 /// `graph` say, else, when it is the only stage that makes media, the one
-/// the agent's `hints` say. A stage that makes no media writes text and gets
-/// `code` or `prose` ([`text_purpose`]) from those same words, else the
-/// agent's.
+/// the agent's `hints` say: the first of them, best evidence first
+/// ([`purpose_hints`]), that says one purpose alone ([`one_purpose`]). A
+/// stage that makes no media writes text and gets `code` or `prose`
+/// ([`text_purpose`]) from those same words, else the first of the agent's
+/// that says one.
 pub(crate) fn assign_purposes(
     stages: &mut [StageNeed],
     graph: &Value,
     known: &[ContentNeed],
-    hints: &str,
+    hints: &[&str],
 ) {
     let makers = stages
         .iter()
@@ -951,7 +975,8 @@ pub(crate) fn assign_purposes(
     for stage in stages.iter_mut().filter(|stage| stage.purpose.is_none()) {
         let own = own_words(graph, &stage.stage);
         if stage.writes.is_empty() {
-            stage.purpose = text_purpose(&own).or_else(|| text_purpose(hints));
+            let agent = || hints.iter().find_map(|words| text_purpose(words));
+            stage.purpose = text_purpose(&own).or_else(agent);
             continue;
         }
         let named = known
@@ -965,7 +990,15 @@ pub(crate) fn assign_purposes(
                 .iter()
                 .find_map(|mime| purposes::infer(mime, words))
         };
-        let fallback = || (makers == 1).then_some(hints).and_then(inferred);
+        let agent = || {
+            hints.iter().find_map(|words| {
+                stage
+                    .writes
+                    .iter()
+                    .find_map(|mime| one_purpose(mime, words))
+            })
+        };
+        let fallback = || (makers == 1).then(agent).flatten();
         stage.purpose = named.or_else(|| inferred(&own)).or_else(fallback);
     }
 }
@@ -1036,6 +1069,7 @@ pub(crate) fn stage_needs_for(
         (&specialist.produces, &specialist.consumes),
         catalog,
     );
+    let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
     assign_purposes(&mut stages, graph, &known, &hints);
     stages
 }

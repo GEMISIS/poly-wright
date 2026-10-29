@@ -218,7 +218,9 @@ fn frame_steps(
                  {file}. With context_attach, put {STAGING}/{KEY} in the `reference` region \
                  under the key \"key\". {previous_step} Then write to `brief` with \
                  context_write what to draw: frame {n} and its pose from `task`, the same \
-                 subject as the key pose, the same size and place on the same plain \
+                 subject as the key pose, seen from the key pose's view and facing its way \
+                 (as `task` names them, never turned to face the viewer unless the pose \
+                 says so), in its colors, the same size and place on the same plain \
                  background, moved on from the frame before. You are done when they are \
                  attached and the brief is written."
             ),
@@ -352,11 +354,13 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
             frames, their poses and the files they are saved as. `task` and `items` say \
             what the subject is, and the regions of pictures show how it must look. Write \
             to `brief` with context_write the prompt for the key pose: the subject whole, \
-            centered, in a neutral pose, on a plain flat background, in the project's \
-            style, naming what must stay the same in every frame (shape, colors, size). \
-            For each state whose frames `animation` gives no pose, decide the poses through \
-            its motion and write them to `poses`, one line per frame. Never ask the user. \
-            You are done when `brief` is written.",
+            centered, in a neutral pose, seen from the view the project shows it in and \
+            facing one way, both named in words (a side view, facing right), on a plain \
+            flat background, in the project's style, naming what must stay the same in \
+            every frame (that view and facing, shape, colors, size). For each state whose \
+            frames `animation` gives no pose, decide the poses through its motion, each \
+            from that same view and facing, and write them to `poses`, one line per \
+            frame. Never ask the user. You are done when `brief` is written.",
     })];
     let mut edges = vec![
         json!({"name": "draw", "from": "plan", "to": after_plan,
@@ -420,14 +424,15 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
         "name": "states",
         "description": "Draw each state's frames, one worker a state",
         "model": step_model(),
-        "hide": hidden(&regions, &[ANIMATION, "poses", "conversation"]),
+        "hide": hidden(&regions, &[ANIMATION, "brief", "poses", "conversation"]),
         "mode": {"fan_out": {
             "stage": "states",
             "workers_available": workers,
             "split_prompt": "Call fan_out once, with one item per state in `animation`: its \
-                id and worker the state's name, and its inputs {\"task\": \"<the state's \
-                lines from animation, and its poses from poses: each frame's pose and the file \
-                it is saved as>\"}.",
+                id and worker the state's name, and its inputs {\"task\": \"<the key \
+                pose's view, facing and colors, from brief; then the state's lines from \
+                animation, and its poses from poses: each frame's pose and the file it is \
+                saved as>\"}.",
             "merge_stage": "report",
             "results_region": "worker_results",
             "max_items": job.states.len(),

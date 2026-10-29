@@ -144,8 +144,12 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
     .inner
 }
 
+/// How many lines a multiline text field grows to before it scrolls.
+pub const TEXT_ROWS: f32 = 14.0;
+
 /// A text field; `changed` on every edit, `lost_focus` on commit. Several
-/// lines when `multiline`, growing with its text up to a cap.
+/// lines when `multiline`, growing with its text up to a cap
+/// ([`TEXT_ROWS`]).
 pub fn text_field(
     ui: &mut Ui,
     id: Id,
@@ -154,19 +158,45 @@ pub fn text_field(
     multiline: bool,
     text: &mut String,
 ) -> Response {
+    field(ui, id, (label, placeholder), multiline, text, false)
+}
+
+/// A text area, unlabelled, that fills the height left in `ui` (a code
+/// editor in its pane), scrolling past it; [`text_field`]'s cap where
+/// that is less.
+pub fn text_area_filling(ui: &mut Ui, id: Id, text: &mut String) -> Response {
+    field(ui, id, ("", ""), true, text, true)
+}
+
+/// [`text_field`], filling the height left in `ui` when `fill`.
+fn field(
+    ui: &mut Ui,
+    id: Id,
+    (label, placeholder): (&str, &str),
+    multiline: bool,
+    text: &mut String,
+    fill: bool,
+) -> Response {
     ui.vertical(|ui| {
         let name = (!label.is_empty()).then(|| ui.label(label));
         let edit = match multiline {
             true => egui::TextEdit::multiline(text).desired_rows(4),
             false => egui::TextEdit::singleline(text),
         };
+        let row = ui.text_style_height(&egui::TextStyle::Body);
+        let cap = row * TEXT_ROWS;
+        // Filling, it is as tall as what is left, never less than its cap.
+        let room = ui.available_height().max(cap);
         let edit = edit
             .id(id)
             .hint_text(placeholder)
             .desired_width(f32::INFINITY);
+        let (edit, cap) = match fill {
+            true => (edit.min_size(egui::vec2(0.0, room)), room),
+            false => (edit, cap),
+        };
         let response = match multiline {
             true => {
-                let cap = ui.text_style_height(&egui::TextStyle::Body) * 14.0;
                 egui::ScrollArea::vertical()
                     .id_salt(id.with("scroll"))
                     .max_height(cap)

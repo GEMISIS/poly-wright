@@ -756,6 +756,41 @@ fn with_script(policy: EditPolicy, fields: serde_json::Value) -> FakeHost {
 }
 
 #[test]
+fn a_script_s_editor_fills_its_pane_and_a_stacked_one_keeps_its_cap() {
+    // Live run 8's Gameplay Code showed about 14 lines of a script, and
+    // empty space under them.
+    let beside = "
+panel_id: script
+title: Script
+layout: { split: { direction: horizontal, ratio: 0.3, a: side, b: code } }
+components:
+  - slot: side
+    component: view.field_grid
+    bind: { item: file/scripts/hop.gd }
+  - slot: code
+    component: view.text_doc
+    bind: { item: file/scripts/hop.gd }
+    props: { language: gdscript }
+    controllers: [ctl.text_edit]
+";
+    let host = with_script(EditPolicy::Authored, json!({"text": "extends Node"}));
+    let harness = run(beside, host, None);
+    let height = harness.get_text_input("extends Node").rect().height();
+    // The pane is the window's height, less the panel's title and the
+    // editor's mode tabs.
+    assert!(height > size().y * 0.7, "{height}");
+    // Stacked with another component, it keeps to its cap.
+    let stacked = beside.replace(
+        "layout: { split: { direction: horizontal, ratio: 0.3, a: side, b: code } }",
+        "layout: { template: editor, main: [side, code] }",
+    );
+    let host = with_script(EditPolicy::Authored, json!({"text": "extends Node"}));
+    let harness = run(&stacked, host, None);
+    let height = harness.get_text_input("extends Node").rect().height();
+    assert!(height < size().y * 0.5, "{height}");
+}
+
+#[test]
 fn a_project_file_s_text_is_saved_whole_and_a_locked_one_says_why() {
     let host = with_script(EditPolicy::Authored, json!({"text": "extends Node"}));
     let mut harness = run(SCRIPT, host, None);

@@ -736,6 +736,25 @@ fn a_part_a_panel_s_button_makes_is_not_made_yet_not_uncovered() {
             "nokind has no x file.",
         ]
     );
+    // Live run 8: a button whose agent can't run says why, and the fix.
+    let why = "no model you set up handles audio/* for its generate stage; nothing PolyWright \
+               knows of can yet";
+    let subjects = Subjects {
+        blocked: BTreeMap::from([("sound-designer".to_string(), why.to_string())]),
+        ..subjects
+    };
+    let lines = gaps(&subjects, &specs, &BTreeMap::new());
+    assert_eq!(
+        lines[0],
+        format!(
+            "sound-effect/hop-sound's audio is not made yet: the sound-designer agent can't run: \
+             {why}. Connect a model that makes it, then press Remake in Level Audio."
+        )
+    );
+    assert_eq!(
+        lines[2],
+        "level/two's tilemap is not made yet: Make it in Level Audio."
+    );
 }
 
 #[test]

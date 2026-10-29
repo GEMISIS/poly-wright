@@ -373,10 +373,11 @@ fn a_stage_that_needs_google_offers_to_connect_it_and_its_runs_wait() {
         unreachable!("{status:?}")
     };
     assert_eq!(offer.provider.id, "google");
+    // Saved by its bare name: the provider is Leviath's to pick.
     let clips = saved(&mut h, "clip-maker");
     assert_eq!(
         stage_model(&clips, 1)["models"],
-        json!([{"provider": "google", "model": "veo-3.1-fast"}])
+        json!([{"model": "veo-3.1-fast"}])
     );
     h.stop();
 }

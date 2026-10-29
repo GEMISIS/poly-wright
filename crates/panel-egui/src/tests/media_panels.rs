@@ -630,6 +630,19 @@ fn sprite_viewer() -> Harness<'static, Bench> {
 }
 
 #[test]
+fn the_sprite_viewer_rings_the_state_it_plays_from_the_start() {
+    // Live run 8: on first open nothing was ringed on the sheet until a
+    // state's tab was clicked.
+    let harness = sprite_viewer();
+    assert!(harness.query_all_by_label_contains("of 4").next().is_some());
+    let shared = &harness.state().view.view_state().components;
+    assert_eq!(
+        shared[crate::view::SHARED_FRAMES]["hero/frog@sprite"],
+        json!({"state": "idle"})
+    );
+}
+
+#[test]
 fn the_sprite_viewer_shares_its_picks_between_the_raw_sheet_and_its_playback() {
     let mut harness = sprite_viewer();
     // The raw sheet, never the key pose, beside the playback of idle.

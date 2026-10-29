@@ -196,13 +196,18 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     // No region of its graph takes the meshes it declared it reads, so no
     // stage needs a model for them: the need is not kept.
     assert_eq!(specialist.needs, Vec::new());
-    // The graph's own declared choices are saved verbatim; a project-wide
-    // route is not used to rewrite the individual stages.
+    // The graph's own declared choices are saved by bare name, the
+    // provider Leviath's to pick; a project-wide route is not used to
+    // rewrite the individual stages.
     assert_eq!(specialist.route, None);
-    assert_eq!(specialist.model_reason, "");
+    assert_eq!(
+        specialist.model_reason,
+        "PolyWright named acme/mesh-1 as mesh-1 by bare name: Leviath picks the provider, in \
+         your order."
+    );
     assert_eq!(
         specialist.graph["stages"][0]["model"]["models"][0],
-        json!({"provider": "acme", "model": "mesh-1"})
+        json!({"model": "mesh-1"})
     );
     // Nothing is saved before the user answers.
     h.sync();

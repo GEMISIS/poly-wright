@@ -3176,6 +3176,9 @@ fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
         "`suggestions`: the exact edit that fixes it",
         "Quote every string that holds `: `",
         "its `columns` start with the kind's title",
+        // Live run 8's `Apply frog tuning` started a paid run for values
+        // the game read from the frog's values file.
+        "Never add an agent button that applies, syncs or pushes such values",
     ] {
         assert!(guide.contains(syntax), "{syntax}");
     }

@@ -648,6 +648,131 @@ components:
     bind: { item: $asset }
 ";
 
+/// A panel with one agent's buttons in its header and in a view, and
+/// another agent's: live run 8's Make clip, for a Sound Designer no model
+/// could run.
+const AGENT_BUTTONS: &str = "\
+panel_id: brand
+title: Brand Assets
+layout: { split: { direction: horizontal, a: assets, b: details } }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+header:
+  - component: view.agent_status
+    bind: { item: agent/painter }
+  - controllers: [{ pack: ctl.invoke, agent: painter, item: $asset, slot: content, label: Make clip, prompt: Make it }]
+  - controllers: [{ pack: ctl.invoke, agent: writer, item: $asset, label: Describe, prompt: Describe it }]
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    controllers: [{ pack: ctl.invoke, agent: painter, label: Remake, prompt: Again }]
+";
+
+#[test]
+fn every_button_of_an_agent_that_can_t_run_is_off_in_the_header_and_in_its_view() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(AGENT_BUTTONS).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel, AGENT_BUTTONS);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    let disabled = |rig: &Rig, label: &str| rig.control(label).accesskit_node().is_disabled();
+    // While both can run, every button is on.
+    for label in ["Make clip", "Remake", "Describe"] {
+        assert!(!disabled(&rig, label), "{label}");
+    }
+    // The worker says the painter can't run: its buttons are off, in the
+    // header and in its view, each saying why; the writer's stays on.
+    let mut snapshot = rig.project_screen().model.panels.model.as_ref().clone();
+    snapshot
+        .unavailable
+        .insert("painter".to_owned(), "no model paints".to_owned());
+    rig.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot.clone()))));
+    settle(&mut rig);
+    assert!(disabled(&rig, "Make clip"));
+    assert!(disabled(&rig, "Remake"));
+    assert!(!disabled(&rig, "Describe"));
+    assert!(rig.has_label_containing("no model paints"));
+    // A press of an off button asks nothing of the worker.
+    panel_commands(&rig);
+    rig.control("Make clip").click();
+    settle(&mut rig);
+    let sent = panel_commands(&rig);
+    assert!(
+        !sent
+            .iter()
+            .any(|command| matches!(command, PanelCommand::Invoke { .. })),
+        "{sent:?}"
+    );
+    // Once it can run again, they are on again.
+    snapshot.unavailable.clear();
+    rig.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));
+    settle(&mut rig);
+    assert!(!disabled(&rig, "Make clip"));
+    assert!(!disabled(&rig, "Remake"));
+}
+
+#[test]
+fn a_new_item_is_selected_once_the_worker_says_it_was_made() {
+    // Live run 8: New level made a level, and the panel was to move to it.
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(GESTURES).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel, GESTURES);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    let selected = |rig: &Rig| {
+        rig.project_screen().panels.pages["brand"]
+            .view
+            .view_state()
+            .selected("asset")
+            .to_vec()
+    };
+    assert_eq!(selected(&rig), ["brand_asset/shore"]);
+    rig.click("New asset");
+    panel_commands(&rig);
+    rig.emit(Event::Panel(PanelEvent::Created {
+        panel: "brand".to_owned(),
+        kind: "brand_asset".to_owned(),
+        key: "brand_asset/new".to_owned(),
+    }));
+    settle(&mut rig);
+    assert_eq!(selected(&rig), ["brand_asset/new"]);
+    // The lists come back with it, and it stays picked.
+    let with_new = |bound: &str| match bound.contains("$asset") {
+        true => ModelSlice::Item {
+            item: asset("new", "Brand asset 1"),
+        },
+        false => ModelSlice::Collection {
+            items: vec![
+                asset("shore", "Honolulu shoreline"),
+                asset("logo", "Logo"),
+                asset("new", "Brand asset 1"),
+            ],
+        },
+    };
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &with_new);
+    }
+    assert_eq!(selected(&rig), ["brand_asset/new"]);
+}
+
 #[test]
 fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
     let _trace = tracing_guard();

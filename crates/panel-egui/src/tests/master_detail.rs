@@ -391,6 +391,58 @@ fn create_emits_create_item_then_selects_the_result_once_confirmed() {
 }
 
 #[test]
+fn a_created_item_stays_selected_until_the_list_that_feeds_it_changes() {
+    // Live run 8: the host says what it made before the lists come back
+    // with it; reconciled against the old lists, the selection went back
+    // to the first item.
+    let mut harness = brand_harness();
+    harness.get_by_label("New brand asset").click();
+    harness.run_ok();
+    harness.state_mut().taken();
+    let made = "brand_asset/fresh";
+    assert!(harness.state_mut().view.item_created("brand_asset", made));
+    harness.run_ok();
+    assert_eq!(selected(&harness), [made]);
+    // While the lists are pending it waits for them.
+    let state = harness.state_mut();
+    state.host.pending = true;
+    state.view.refresh();
+    harness.run_ok();
+    assert_eq!(selected(&harness), [made]);
+    harness.state_mut().host.pending = false;
+    // The lists come back with it: it stays, and is reconciled as usual
+    // from then on.
+    let state = harness.state_mut();
+    let mut fresh = state.host.items[LOGO].clone();
+    fresh.key = made.to_owned();
+    state.host.items.insert(made.to_owned(), fresh);
+    state.view.refresh();
+    harness.run_ok();
+    assert_eq!(selected(&harness), [made]);
+    // Made, but the lists come back without it (another change, or it is
+    // filtered out): the selection is reconciled, to the first.
+    harness.get_by_label("New brand asset").click();
+    harness.run_ok();
+    harness.state_mut().taken();
+    assert!(
+        harness
+            .state_mut()
+            .view
+            .item_created("brand_asset", "brand_asset/hidden")
+    );
+    harness.run_ok();
+    assert_eq!(selected(&harness), ["brand_asset/hidden"]);
+    let state = harness.state_mut();
+    state
+        .host
+        .apply(&Mutation::DeleteItem { item: LOGO.into() });
+    state.view.refresh();
+    harness.run_ok();
+    // The first in the list, which `fresh` now is.
+    assert_eq!(selected(&harness), [made]);
+}
+
+#[test]
 fn a_derived_kind_gets_a_create_button_only_if_its_policy_allows() {
     let mut host = FakeHost::brand();
     host.policies

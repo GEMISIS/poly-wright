@@ -78,9 +78,14 @@ impl Service {
                 }
             }
         }
+        // What the kind and its slot say it is comes before the piece's
+        // words: live run 8's sound effects ("Springy boing on jump") said
+        // nothing, so they ran on no model made for them.
+        let kind_words = format!("{} {} {}", kind.name, kind.description, slot.description);
         let purpose = slot
             .purpose
             .clone()
+            .or_else(|| crate::repair::one_purpose(mime, &kind_words))
             .or_else(|| purposes::infer(mime, &words))?;
         Some(StageNeed {
             stage: media.slot.trim().to_string(),

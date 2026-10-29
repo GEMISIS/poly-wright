@@ -209,6 +209,9 @@ pub(crate) struct Subjects {
     /// The gaps in the layouts: a legend naming tiles its tile set hasn't,
     /// a size other than the planned one ([`Service::layout_gaps`]).
     pub(crate) layouts: Vec<String>,
+    /// The agents the panels start that can't run now, by id, with why
+    /// (no model the user set up makes what they need).
+    pub(crate) blocked: BTreeMap<String, String>,
 }
 
 /// The pack of a Run button.
@@ -312,12 +315,21 @@ pub(crate) const NOT_MADE: &str = " is not made yet: ";
 /// `ctl.invoke` on its item, by key or by a selection of its kind, for
 /// that part or any) is not uncovered: it is said as
 /// `sound-effect/hop-sound's audio is not made yet: Remake in Level Audio.`
+/// When that button's agent can't run, it says why and what fixes it
+/// first: live run 8's sound effects had no model that makes them, and
+/// pressing Make clip would only fail again.
 fn empty_parts(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String> {
     subjects
         .empty
         .iter()
         .map(|(item, part)| match maker_button(specs, item, part) {
-            Some((label, panel)) => format!("{item}'s {part}{NOT_MADE}{label} in {panel}."),
+            Some((label, panel, agent)) => match subjects.blocked.get(&agent) {
+                Some(why) => format!(
+                    "{item}'s {part}{NOT_MADE}the {agent} agent can't run: {why}. Connect a \
+                     model that makes it, then press {label} in {panel}."
+                ),
+                None => format!("{item}'s {part}{NOT_MADE}{label} in {panel}."),
+            },
             None => format!("{item} has no {part} file."),
         })
         .collect()
@@ -331,7 +343,7 @@ fn short_frames(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<Strin
     let short = subjects.short.iter();
     short
         .map(|(item, part, has)| match maker_button(specs, item, part) {
-            Some((label, panel)) => {
+            Some((label, panel, _)) => {
                 format!("{item}'s {part} {has}; the rest{NOT_MADE}{label} in {panel}.")
             }
             None => format!("{item}'s {part} {has}."),
@@ -339,10 +351,15 @@ fn short_frames(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<Strin
         .collect()
 }
 
-/// The button in `specs` that makes `item`'s `part`, and its panel's
-/// title: a `ctl.invoke` whose `item` is the item's key, or a selection of
-/// its kind, and whose `slot`, when it names one, is the part.
-fn maker_button(specs: &[(PanelSpec, String)], item: &str, part: &str) -> Option<(String, String)> {
+/// The button in `specs` that makes `item`'s `part`, its panel's title
+/// and the agent it starts: a `ctl.invoke` whose `item` is the item's
+/// key, or a selection of its kind, and whose `slot`, when it names one,
+/// is the part.
+fn maker_button(
+    specs: &[(PanelSpec, String)],
+    item: &str,
+    part: &str,
+) -> Option<(String, String, String)> {
     let kind = item.split_once('/').map(|(kind, _)| kind)?;
     specs.iter().find_map(|(spec, _)| {
         let packs = spec.header.iter().chain(&spec.components);
@@ -363,7 +380,8 @@ fn maker_button(specs: &[(PanelSpec, String)], item: &str, part: &str) -> Option
             pack.id == INVOKE && aimed && slot
         })?;
         let label = found.param_str("label").unwrap_or("Make it").to_owned();
-        Some((label, spec.title.clone()))
+        let agent = found.param_str("agent").unwrap_or_default().to_owned();
+        Some((label, spec.title.clone(), agent))
     })
 }
 
@@ -784,7 +802,10 @@ impl Service {
             })
         });
         let missing = crate::references::missing(&self.project.root);
+        // Which of the agents the panels start can run, checked now.
+        self.check_agents(None);
         Subjects {
+            blocked: self.panels.availability.blocked(),
             unread: self.unread_fields(),
             bindings: self.binding_gaps(),
             layouts: self.layout_gaps(),
@@ -811,77 +832,6 @@ impl Service {
                 .collect(),
             ..subjects
         }
-    }
-
-    /// Each of the items of `kind` with a part of `kind` that holds no
-    /// file, by key and part, in the order the store lists them; none when
-    /// they can't be read.
-    fn empty_parts_of(&self, kind: &polywright_core::kind::KindDef) -> Vec<(String, String)> {
-        let items = self.model().backend().load_items(&kind.id);
-        let items = items.unwrap_or_default().into_iter();
-        let live = items.filter(|item| item.tombstone.is_none());
-        let mut empty = Vec::new();
-        for item in live {
-            for part in &kind.parts {
-                if !item.parts.iter().any(|held| held.slot == part.name) {
-                    empty.push((item.key().to_string(), part.name.clone()));
-                }
-            }
-        }
-        empty
-    }
-
-    /// Each of the items of `kind` with an animated part whose index lists
-    /// a state with fewer frames than even a first, cheap version draws of
-    /// it ([`Budget::Cheap`]): by key and part, with what it has. A state
-    /// the index leaves out is not counted: an item may have only some of
-    /// its kind's states (a beetle that only walks).
-    ///
-    /// [`Budget::Cheap`]: polywright_core::kind::animation::job::Budget::Cheap
-    pub(crate) fn short_frames_of(
-        &self,
-        kind: &polywright_core::kind::KindDef,
-    ) -> Vec<(String, String, String)> {
-        use polywright_core::kind::animation::{files, job::Budget};
-        let items = self.model().backend().load_items(&kind.id);
-        let items = items.unwrap_or_default().into_iter();
-        let live = items.filter(|item| item.tombstone.is_none());
-        let mut short = Vec::new();
-        for item in live {
-            for part in &kind.parts {
-                let Some(spec) = &part.animation else {
-                    continue;
-                };
-                let index = files::load_index(&self.project.root, &item, &part.name);
-                let states = index.into_iter().flat_map(|(_, index)| index.states);
-                for state in states {
-                    let Some(declared) = spec.state(&state.name) else {
-                        continue;
-                    };
-                    let (has, wants) = (state.frames.len(), Budget::Cheap.frames(declared.frames));
-                    if has < wants as usize {
-                        let what = format!("has {has} of {wants} {} frames", state.name);
-                        short.push((item.key().to_string(), part.name.clone(), what));
-                    }
-                }
-            }
-        }
-        short
-    }
-
-    /// The stub data parts of the items of `kind`, a line each
-    /// ([`crate::data_parts::stubs`]).
-    fn stub_parts_of(
-        &self,
-        catalog: &KindCatalog,
-        kind: &polywright_core::kind::KindDef,
-    ) -> Vec<String> {
-        let items = self.model().backend().load_items(&kind.id);
-        let items = items.unwrap_or_default().into_iter();
-        let live = items.filter(|item| item.tombstone.is_none());
-        let root = &self.project.root;
-        live.flat_map(|item| crate::data_parts::stubs(catalog, root, &item))
-            .collect()
     }
 
     /// What the project's panels leave uncovered, with `covers` the jobs
@@ -1188,5 +1138,6 @@ pub(crate) fn plural_gaps(count: usize) -> String {
     }
 }
 
+mod parts;
 #[cfg(test)]
 mod tests;

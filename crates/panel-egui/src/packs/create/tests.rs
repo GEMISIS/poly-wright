@@ -28,6 +28,14 @@ fn a_new_item_starts_at_its_kind_s_defaults_with_a_name_of_its_own() {
         Value::Object(starting_fields("track", Some(&by_name), &[])),
         json!({"name": "Track 1"})
     );
+    // Live run 8: `Level 1: Pondside Hop` takes `Level 1`; `Level 10`
+    // takes nothing it isn't.
+    let titled = json!({"properties": {"title": {"type": "string"}}});
+    let taken = vec!["Level 1: Pondside Hop".to_owned(), "Level 10".to_owned()];
+    assert_eq!(
+        Value::Object(starting_fields("level", Some(&titled), &taken)),
+        json!({"title": "Level 2"})
+    );
     // Nothing that names it, or no schema: nothing made up.
     let unnamed = json!({"properties": {"size": {"type": "integer"}}});
     assert!(starting_fields("tile", Some(&unnamed), &[]).is_empty());

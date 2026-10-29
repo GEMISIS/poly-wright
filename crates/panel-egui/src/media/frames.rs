@@ -297,7 +297,8 @@ struct Shown {
 /// the panel (in another view of it, such as a cell clicked on its raw
 /// sheet: [`frame_picked`]), else this view's own, else the `state` prop,
 /// else the first; picking a tab picks the state for every view of the
-/// part. `None` when the sheet has no index.
+/// part, and with nothing picked yet, the state it shows is. `None` when
+/// the sheet has no index.
 fn state_picker(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
@@ -315,6 +316,16 @@ fn state_picker(
         .or_else(|| state.get("state").and_then(Value::as_str))
         .or_else(|| props.str("state"));
     let mut at = pick_state(&states, wanted)?;
+    // What it plays is picked for every view of the part from the start,
+    // so the raw sheet rings it before any tab is clicked (live run 8's
+    // sheet had no ring on first open).
+    if shared.is_none() {
+        let playing = FramePick {
+            state: states[at].name.clone(),
+            frame: None,
+        };
+        pick_frame(state, &key, &playing);
+    }
     let mut frame = shared
         .filter(|pick| pick.state == states[at].name)
         .and_then(|pick| pick.frame);

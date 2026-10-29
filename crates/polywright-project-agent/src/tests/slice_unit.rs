@@ -513,6 +513,59 @@ fn a_sound_effect_no_model_makes_waits_for_a_model_asked_for_once() {
 }
 
 #[test]
+fn a_sound_effect_its_kind_says_is_held_when_only_unfit_models_make_audio() {
+    // Live run 8: the pieces said "Make hop boing clip." and the items
+    // "Springy boing on jump"; only the kind said sound effect. With a
+    // speech model (gpt-audio) and music models set up, both pieces ran,
+    // spent, and failed.
+    let mut speech = super::kinds::muse();
+    speech.provider = "acme".to_string();
+    speech.model = "gpt-audio".to_string();
+    speech.output_types = vec!["audio/*".to_string()];
+    let rig = sounds(vec![super::kinds::muse(), speech]);
+    let effect: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "sound"
+name = "Sound Effect"
+description = "A short sound effect for a game action."
+[[parts]]
+name = "audio"
+accepts = ["audio/*"]
+description = "The short sound-effect clip."
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&effect).unwrap();
+    rig.backend
+        .inner
+        .on_providers(Ok((vec![acme(true)], vec!["acme".to_string()])));
+    let plan = json!({
+        "summary": "s",
+        "media": [{"item": "sound/imp-hit", "slot": "audio", "agent": "composer",
+                   "what": "Make hop boing clip."}]
+    });
+    let record = approved(plan);
+    let unit = unit(rig, Some(record.clone()));
+    let done = built(&unit, &record);
+    assert_eq!(
+        done,
+        [(
+            format!("{SLICE_PART}media_0"),
+            "waiting for a model".to_string()
+        )]
+    );
+    assert!(!composed(&unit));
+    let asked: Vec<_> = unit
+        .service
+        .state()
+        .capabilities
+        .values()
+        .map(|open| open.needs.clone())
+        .collect();
+    assert_eq!(asked[0][0].purpose.as_deref(), Some("sound_effect"));
+}
+
+#[test]
 fn a_sound_effect_a_model_makes_runs() {
     let mut boom = super::kinds::muse();
     boom.provider = "acme".to_string();
