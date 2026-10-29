@@ -304,7 +304,7 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
     let sprite = "art/slime.png";
     drawn
         .parts
-        .push(super::kinds::part("sprite", sprite, "image/png", b"png"));
+        .push(super::kinds::part("sprite", sprite, "image/png", &png()));
     h.rig.store.inner.save_item(&drawn).unwrap();
     design(
         &mut h,

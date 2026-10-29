@@ -45,7 +45,7 @@ fn provider(id: &str, configured: bool) -> ProviderInfo {
 }
 
 fn region(name: &str) -> Value {
-    json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"})
+    pinned(name)
 }
 
 /// The Music Maker blueprint names a music-capable model explicitly, both of
@@ -71,21 +71,16 @@ fn music_maker() -> ProjectSpecialist {
             edge("compose_error", Some("error")),
             edge("compose_dead_end", Some("dead_end")),
         ],
-        "inputs": [{
-            "name": "task",
-            "type": {"kind": "text", "multiline": true},
-            "binds": [{"region": "task"}],
-            "required": true
-        }],
-        "layout": {"regions": [
+        "inputs": [task_input()],
+        "layout": layout(vec![
             region("task"),
             region("brief"),
             region("items"),
             region("media"),
             region("panel"),
             region("maintained"),
-            {"name": "clip", "kind": "pinned", "budget": "8%", "accepts": ["audio/*"]},
-        ]},
+            json!({"name": "clip", "kind": "pinned", "budget": "8%", "accepts": ["audio/*"]}),
+        ]),
         "stages": [
             {"name": "compose", "tools": ["context_write"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},
@@ -163,16 +158,16 @@ fn a_tool_required_audio_verifier_keeps_its_tool_capable_model() {
         direction: Direction::Write,
         why: "it makes spell sounds".to_string(),
     }];
+    let mut sound = region("sound");
+    sound["accepts"] = json!(["audio/*"]);
     designer.graph = json!({
         "entry": "brief",
         "edges": [
-            {"from": "brief", "to": "generate"},
-            {"from": "generate", "to": "verify"}
+            {"name": "briefed", "from": "brief", "to": "generate"},
+            {"name": "generated", "from": "generate", "to": "verify"}
         ],
-        "layout": {"regions": [
-            {"name": "task"}, {"name": "brief"},
-            {"name": "sound", "accepts": ["audio/*"]}
-        ]},
+        "inputs": [task_input()],
+        "layout": layout(vec![region("task"), region("brief"), sound]),
         "stages": [
             {"name": "brief", "tools": ["context_write"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},

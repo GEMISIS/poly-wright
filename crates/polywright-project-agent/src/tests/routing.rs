@@ -69,6 +69,8 @@ pub(crate) fn graph(tools: &[&str]) -> Value {
         "title": "Mesh checker",
         "entry": "inspect",
         "tool_permissions": {"read_file": "allow", "shell": "allow"},
+        "inputs": [task_input()],
+        "layout": layout(vec![pinned("task")]),
         "stages": [
             {"name": "inspect", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": tools},
             {"name": "report", "model": {"models": [{"model": "muse-spark-1.3"}]}, "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"]}

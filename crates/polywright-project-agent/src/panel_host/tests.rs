@@ -19,7 +19,7 @@ use polywright_testkit::wait_until;
 use serde_json::{Map, Value, json};
 
 use super::*;
-use crate::tests::support::{Rig, Unit};
+use crate::tests::support::{Rig, Unit, png};
 
 /// The owner's Brand Assets panel, master-detail.
 pub(crate) const BRAND_ASSETS: &str = "\
@@ -540,7 +540,7 @@ fn a_fixed_context_button_starts_once_on_its_one_item_and_shows_it_going() {
     assert_eq!(going.key, fixed.key());
     assert_eq!(going.state, panel_spec::ActionState::Running);
     assert_eq!(going.title, "coder on brand_asset/shore");
-    let started = unit.rig.backend.started();
+    let started = unit.rig.backend.wait_started(1);
     assert_eq!(started.len(), 1, "a double click starts one");
     // With no slot, the item is what it works from, not a fence.
     let scoped = started[0]
@@ -704,19 +704,6 @@ fn a_project_agent_starts_from_a_button_or_waits_for_its_model() {
         .service
         .invoke_once("brand-assets", "Brand", &ask_of("coder", &[]));
     assert!(refused.is_err());
-}
-
-/// A one-pixel PNG.
-fn png() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let pixel = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
-    pixel
-        .write_to(
-            &mut std::io::Cursor::new(&mut bytes),
-            image::ImageFormat::Png,
-        )
-        .unwrap();
-    bytes
 }
 
 #[test]

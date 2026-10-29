@@ -182,7 +182,7 @@ fn a_mentioned_item_and_what_it_links_to_are_in_focus_with_their_files() {
     let text = entries(&focus);
     assert!(text[0].1.contains("the user mentioned it"), "{}", text[0].1);
     assert!(text[1].1.contains("an item in focus links to it"));
-    let sheet = part("sheet", "art/mira.png", "image/png", b"mira").blob;
+    let sheet = part("sheet", "art/mira.png", "image/png", &png()).blob;
     assert_eq!(
         focus.paths.get(&sheet.sha256).map(ProjectPath::as_str),
         Some("art/mira.png")
@@ -370,7 +370,8 @@ fn an_item_over_the_text_budget_is_cut_and_the_region_stops_at_its_total() {
 fn bytes_come_from_the_recorded_file_while_it_holds_them_or_else_the_blob_cache() {
     let rig = rig();
     let unit = rig.unit();
-    let sheet = part("sheet", "art/mira.png", "image/png", b"mira").blob;
+    let picture = png();
+    let sheet = part("sheet", "art/mira.png", "image/png", &picture).blob;
     let cached = part("content", "x.png", "image/png", b"cached").blob;
     unit.service
         .store
@@ -387,7 +388,7 @@ fn bytes_come_from_the_recorded_file_while_it_holds_them_or_else_the_blob_cache(
         ),
     ]);
     let source = unit.service.blob_source(paths);
-    assert_eq!(source.fetch(&sheet).as_deref(), Some(&b"mira"[..]));
+    assert_eq!(source.fetch(&sheet).as_deref(), Some(&picture[..]));
     assert_eq!(source.fetch(&cached).as_deref(), Some(&b"cached"[..]));
     std::fs::write(unit.rig.project.root.join("art/mira.png"), b"changed").unwrap();
     assert_eq!(source.fetch(&sheet), None, "a changed file is not its part");

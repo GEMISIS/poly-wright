@@ -228,6 +228,12 @@ fn give(tools: &mut Vec<Value>, names: &[String]) {
     }
 }
 
+/// Every tool as `tools/list` describes it, whatever the access: what a
+/// check of a launch holds a graph's `items__*` names to.
+pub fn every_tool_spec() -> Vec<Value> {
+    specs::all_specs()
+}
+
 /// The tools as `tools/list` describes them, for a run with `access`.
 pub fn tool_specs(access: Access) -> Vec<Value> {
     let names = tool_names(access);

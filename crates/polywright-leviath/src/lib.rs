@@ -48,6 +48,8 @@ mod gql;
 mod inputs;
 mod inspect;
 mod messages;
+#[cfg(feature = "offline-check")]
+pub mod offline;
 mod ops;
 mod preference;
 mod preflight;
@@ -64,6 +66,7 @@ use crate::ops::{ANSWER, AnswerData, CANCEL, SPAWN, SpawnData, SpawnOutcome};
 use crate::sidecar::{Ctx, Live, Phase, Sidecar};
 use crate::watch::{Stream, Watcher, open, read_run};
 
+pub use catalog::WEB_TOOL_NAMES;
 pub use check::{check, check_now};
 pub use inputs::spawn_inputs;
 pub use isolate::Isolation;

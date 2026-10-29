@@ -1019,18 +1019,29 @@ async fn a_valid_graph_has_no_issues_and_an_invalid_one_says_why() {
         ] } }),
         ),
     );
-    let graph = json!({ "entry": "a" });
+    let graph = json!({ "entry": "a", "inputs": [{ "name": "task" }, { "name": "project" }] });
     assert_eq!(validate(&client, graph.clone(), "/p", T).await, Ok(vec![]));
+    // What Leviath finds wrong with the inputs is kept: the spawn carries
+    // a text for each declared one, as a launch does.
     assert_eq!(
         validate(&client, graph.clone(), "/p", T).await,
         Ok(vec![
+            "inputs.task: missing".to_string(),
+            "inputs: missing".to_string(),
             "graph.stages[0].model: no such model (configure a provider)".to_string(),
             "no entry stage".to_string(),
         ])
     );
     assert_eq!(
         mock.requests("PolywrightValidateSpawn")[0].variables,
-        json!({ "request": { "source": { "graph": graph }, "workdir": "/p" } })
+        json!({ "request": {
+            "source": { "graph": graph },
+            "inputs": [
+                { "name": "project", "value": { "text": "the project input" } },
+                { "name": "task", "value": { "text": "the task input" } },
+            ],
+            "workdir": "/p",
+        } })
     );
     let (_mock, client) = self::mock().await;
     assert!(validate(&client, json!({}), "/p", T).await.is_err());

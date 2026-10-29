@@ -461,10 +461,8 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
     mesh_need["mime"] = json!("model/x-mesh");
     let mut blueprint: serde_json::Value =
         serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).expect("draft is JSON");
-    blueprint["graph"]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/x-mesh"]}]);
-    blueprint["graph"]["stages"][0]["layout"]["regions"] =
-        blueprint["graph"]["layout"]["regions"].clone();
+    blueprint["graph"]["layout"]["regions"] = json!([taking("meshes", "model/x-mesh")]);
+    blueprint["graph"]["stages"][0]["layout"] = blueprint["graph"]["layout"].clone();
     let mut h = designed(
         create(creating(true, vec![mesh_need.clone()])),
         &blueprint.to_string(),
@@ -630,10 +628,8 @@ fn the_agents_list_has_routes_and_statuses() {
     let mut mesh_checker = mine("mesh-checker", vec![mesh_need], true);
     mesh_checker.graph["stages"][0]["model"]["models"] =
         json!([{"provider": "acme", "model": "mesh-1"}]);
-    mesh_checker.graph["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/x-mesh"]}]);
-    mesh_checker.graph["stages"][0]["layout"]["regions"] =
-        mesh_checker.graph["layout"]["regions"].clone();
+    mesh_checker.graph["layout"]["regions"] = json!([taking("meshes", "model/x-mesh")]);
+    mesh_checker.graph["stages"][0]["layout"] = mesh_checker.graph["layout"].clone();
     let mut tidy = mine("tidy", Vec::new(), false);
     tidy.route = Some(mesh_route());
     rig.store.inner.save_specialist(&mesh_checker).unwrap();
@@ -774,10 +770,39 @@ fn a_project_specialist_is_dispatched_with_its_own_graph() {
     h.say(&conversation, "Tidy up");
     let started = h.rig.backend.wait_started(1);
     assert_eq!(started[0].specialist, "tidy");
-    // Its report is held to the verdict's fields, and nothing else changes.
+    // Its report is held to the verdict's fields, what the launch sends is
+    // declared on it (an input and a region each), and nothing else
+    // changes.
+    let mut sent = started[0].graph.clone();
+    let declared: Vec<String> = sent["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["name"].as_str().unwrap().to_string())
+        .collect();
+    let regions: Vec<String> = sent["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|region| region["name"].as_str().unwrap().to_string())
+        .collect();
+    let context = started[0].context.iter().map(|(name, _)| name.clone());
+    for name in ["task", "constraints", "acceptance"]
+        .map(str::to_string)
+        .into_iter()
+        .chain(context)
+    {
+        assert!(declared.contains(&name), "{name} declared: {declared:?}");
+        assert!(regions.contains(&name), "{name} has a region: {regions:?}");
+    }
     let mut asked = graph(&["read_file"]);
     crate::self_check::hold(&mut asked);
-    assert_eq!(started[0].graph, asked);
+    for graph in [&mut sent, &mut asked] {
+        let graph = graph.as_object_mut().unwrap();
+        graph.remove("inputs");
+        graph.remove("layout");
+    }
+    assert_eq!(sent, asked);
     assert!(started[0].unattended, "it may change files");
     // The Project Agent was offered it, and told what it is.
     let request = &h.requests(1)[0];

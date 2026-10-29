@@ -550,6 +550,7 @@ impl Service {
             let what = (&specialist, &args);
             self.give_context(&task, what, &workdir, &mut context, &mut graph);
             crate::declared::declare_context(&mut graph, &context);
+            crate::declared::declare_brief(&mut graph, &args.constraints, &args.acceptance);
         }
         // However its context tools went, Leviath is sent no mark of
         // PolyWright's own.

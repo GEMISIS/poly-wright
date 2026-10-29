@@ -97,8 +97,7 @@ fn dispatching() -> Rig {
     for stage in specialist.graph["stages"].as_array_mut().unwrap() {
         stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
     }
-    specialist.graph["stages"][0]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/stl"]}]);
+    specialist.graph["stages"][0]["layout"] = layout(vec![taking("meshes", "model/stl")]);
     rig.store.inner.save_specialist(&specialist).unwrap();
     rig
 }

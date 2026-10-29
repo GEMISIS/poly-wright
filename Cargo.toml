@@ -244,8 +244,13 @@ apollo-compiler = "1"
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
 # release carries them; deny.toml allows this one git source.
 leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "7fa5496155746fea17fca21e824cabfe227b6be7" }
-# Tests only: the graph checker a design is held to, run in process.
+# Leviath's region kinds (polywright-project-agent), and its spawn-time
+# resolver, which polywright-leviath runs in process behind `offline-check`
+# so a test checks a launch the way Leviath checks it.
 leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "7fa5496155746fea17fca21e824cabfe227b6be7" }
+# Leviath's `ResolveEnv` is an async trait, so the offline check's machine
+# implements it with the crate Leviath declares it with.
+async-trait = "0.1"
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,

@@ -785,10 +785,7 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     );
     assert_eq!(
         request.graph["stages"][1]["layout"]["regions"],
-        json!([
-            {"name": "character", "kind": "pinned", "accepts": ["image/*"]},
-            {"name": "frames", "kind": "pinned", "accepts": ["image/*"]}
-        ])
+        json!([taking("character", "image/*"), taking("frames", "image/*")])
     );
     let inputs: Vec<&str> = request.graph["inputs"]
         .as_array()
@@ -801,6 +798,7 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     assert_eq!(
         inputs,
         [
+            "task",
             "items",
             "media",
             "panel",
@@ -1003,16 +1001,13 @@ fn sound_designer() -> polywright_core::specialist::ProjectSpecialist {
         produces: Vec::new(),
         graph: json!({
             "entry": "plan",
-            "layout": {"regions": [
-                {"name": "task", "kind": "pinned"},
-                {"name": "items", "kind": "pinned", "accepts": ["*/*"]},
-                {"name": "sounds", "kind": "pinned", "accepts": ["audio/*"]}
-            ]},
+            "inputs": [task_input()],
+            "layout": layout(vec![pinned("task"), taking("items", "*/*"), taking("sounds", "audio/*")]),
             "stages": [
                 {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": ["context_write"],
-                 "layout": {"regions": [{"name": "task"}, {"name": "items", "accepts": ["*/*"]}]}},
+                 "layout": layout(vec![pinned("task"), taking("items", "*/*")])},
                 {"name": "generate", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
-                 "layout": {"regions": [{"name": "task"}]},
+                 "layout": layout(vec![pinned("task")]),
                  "model": {"models": [{"provider": "acme", "model": "sfx-1"}]},
                  "output_routing": {"audio/*": "sounds"},
                  "output": {"artifacts": [{"name": "sound", "mime_type": "audio/*", "required": true}]}}

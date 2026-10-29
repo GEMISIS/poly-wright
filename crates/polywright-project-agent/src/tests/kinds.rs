@@ -110,10 +110,10 @@ pub(crate) fn with_story(rig: &Rig) {
     }
     let root = &rig.project.root;
     std::fs::create_dir_all(root.join("art")).unwrap();
-    std::fs::write(root.join("art/mira.png"), b"mira").unwrap();
+    std::fs::write(root.join("art/mira.png"), png()).unwrap();
     let mut mira = item("character/mira");
     mira.parts
-        .push(part("sheet", "art/mira.png", "image/png", b"mira"));
+        .push(part("sheet", "art/mira.png", "image/png", &png()));
     store.save_item(&mira).unwrap();
     let mut opening = item("shot/opening");
     opening
@@ -140,16 +140,17 @@ pub(crate) fn artist_graph() -> Value {
     json!({
         "title": "Storyboard artist",
         "entry": "plan",
-        "layout": {"regions": [
-            {"name": "task", "kind": "pinned"},
-            {"name": "character", "kind": "pinned", "accepts": ["image/*"]},
-            {"name": "shot", "kind": "pinned", "accepts": ["text/*"]},
-            {"name": "frames", "kind": "pinned", "accepts": ["image/*"]}
-        ]},
+        "inputs": [task_input()],
+        "layout": layout(vec![
+            pinned("task"),
+            taking("character", "image/*"),
+            taking("shot", "text/*"),
+            taking("frames", "image/*"),
+        ]),
         "stages": [
             {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": ["context_write"]},
             {"name": "draw", "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"],
-             "layout": {"regions": [{"name": "character", "accepts": ["image/*"]}, {"name": "frames", "accepts": ["image/*"]}]},
+             "layout": layout(vec![taking("character", "image/*"), taking("frames", "image/*")]),
              "model": {"models": [{"model": "brush-1"}]},
              "output_routing": {"image/*": "frames"},
              "output": {"artifacts": [{"name": "frame", "mime_type": "image/*", "required": true}]}}
