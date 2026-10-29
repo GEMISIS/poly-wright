@@ -33,6 +33,7 @@ pub mod panel;
 pub mod panel_versions;
 pub mod process;
 pub mod profile;
+pub mod programs;
 pub mod progress;
 pub mod project;
 pub mod project_dir;

@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use polywright_core::command::{CommandSpec, RunStatus};
-use polywright_core::{ActivityOutcome, process, project_file};
+use polywright_core::{ActivityOutcome, process, programs, project_file};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::jobs::Jobs;
@@ -85,17 +85,19 @@ impl Stop {
 /// What to do once a run ends.
 pub(crate) type Done = Box<dyn FnOnce(Exit, Output) + Send>;
 
-/// Start `spec`'s process in the project at `root`, awaited on `jobs`;
+/// Start `spec`'s process in the project at `root` (its program found as
+/// [`resolved`] finds it, in `apps`' app bundles too), awaited on `jobs`;
 /// `done` hears how it ended and what it said. Returns its handle, or why
 /// it could not start.
 pub(crate) fn start(
     root: &Path,
+    apps: &[PathBuf],
     spec: &CommandSpec,
     jobs: &Jobs,
     done: Done,
 ) -> Result<Arc<Stop>, String> {
     let started = Instant::now();
-    let mut child = spawn(root, spec, jobs)?;
+    let mut child = spawn(root, apps, spec, jobs)?;
     let pid = child.id().expect("a child that just started has an id");
     let stop = Arc::new(Stop {
         cancelled: AtomicBool::new(false),
@@ -153,60 +155,71 @@ pub(crate) fn start(
 }
 
 /// Where `spec` runs in the project at `root`, and the argv it runs
-/// there ([`through_interpreter`]); or why it can't.
-fn resolved(root: &Path, spec: &CommandSpec) -> Result<(PathBuf, Vec<String>), String> {
+/// there ([`through_interpreter`]): a program named bare that isn't on
+/// its `PATH` but is in an app bundle in `apps` runs from the bundle
+/// ([`programs::in_bundles`]); or why it can't.
+fn resolved(
+    root: &Path,
+    apps: &[PathBuf],
+    spec: &CommandSpec,
+) -> Result<(PathBuf, Vec<String>), String> {
     let cwd = match &spec.cwd {
         Some(cwd) => project_file::contained(root, cwd)?,
         None => root.to_path_buf(),
     };
-    let argv = through_interpreter(&cwd, &spec.argv);
-    if argv.is_empty() {
+    let mut argv = through_interpreter(&cwd, &spec.argv);
+    let Some(program) = argv.first_mut() else {
         return Err(format!("the command {:?} names no program", spec.label()));
+    };
+    let found = match program.contains('/') || on_path(spec, program) {
+        true => None,
+        false => programs::in_bundles(program, apps),
+    };
+    if let Some(found) = found {
+        *program = found.display().to_string();
     }
     Ok((cwd, argv))
 }
 
-/// Why `spec` can't start in the project at `root`, looked at without
-/// running anything: the program it names isn't installed (not on its
-/// `PATH`: the command's own, else PolyWright's), or isn't there (named by
-/// its path, from the folder it runs in), or it names none; `None` when it
-/// is there.
-pub(crate) fn unavailable(root: &Path, spec: &CommandSpec) -> Option<String> {
-    let (cwd, argv) = match resolved(root, spec) {
-        Ok(found) => found,
-        Err(why) => return Some(why),
-    };
-    let program = &argv[0];
-    if program.contains('/') {
-        return (!runnable(&cwd.join(program))).then(|| format!("{program} isn't there"));
-    }
+/// Whether `program` is on `spec`'s `PATH`: the command's own, else
+/// PolyWright's.
+fn on_path(spec: &CommandSpec, program: &str) -> bool {
     let path = spec
         .env
         .get("PATH")
         .map(OsString::from)
         .or_else(|| std::env::var_os("PATH"))
         .unwrap_or_default();
-    let installed = std::env::split_paths(&path).any(|dir| runnable(&dir.join(program)));
-    (!installed).then(|| format!("{program} isn't installed"))
+    let path: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    programs::on_path(program, &path).is_some()
 }
 
-/// Whether `path` is a file the system can run.
-#[cfg(unix)]
-fn runnable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
-}
-
-/// Whether `path` is a file the system can run.
-#[cfg(not(unix))]
-fn runnable(path: &Path) -> bool {
-    path.is_file() || path.with_extension("exe").is_file()
+/// Why `spec` can't start in the project at `root`, looked at without
+/// running anything: the program it names isn't installed (not on its
+/// `PATH`, nor in an app bundle in `apps`), or isn't there (named by its
+/// path, from the folder it runs in), or it names none; `None` when it is
+/// there.
+pub(crate) fn unavailable(root: &Path, apps: &[PathBuf], spec: &CommandSpec) -> Option<String> {
+    let (cwd, argv) = match resolved(root, apps, spec) {
+        Ok(found) => found,
+        Err(why) => return Some(why),
+    };
+    let program = &argv[0];
+    if program.contains('/') {
+        let there = programs::runnable(&cwd.join(program));
+        return (!there).then(|| format!("{program} isn't there"));
+    }
+    (!on_path(spec, program)).then(|| format!("{program} isn't installed"))
 }
 
 /// Start `spec`'s process in the project at `root`.
-fn spawn(root: &Path, spec: &CommandSpec, jobs: &Jobs) -> Result<tokio::process::Child, String> {
-    let (cwd, argv) = resolved(root, spec)?;
+fn spawn(
+    root: &Path,
+    apps: &[PathBuf],
+    spec: &CommandSpec,
+    jobs: &Jobs,
+) -> Result<tokio::process::Child, String> {
+    let (cwd, argv) = resolved(root, apps, spec)?;
     let (program, args) = argv
         .split_first()
         .expect("a resolved command names a program");

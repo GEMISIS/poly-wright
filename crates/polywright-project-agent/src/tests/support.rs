@@ -1096,6 +1096,7 @@ impl Rig {
         Surroundings {
             projects: home.join("Projects"),
             path: vec![home.join("bin")],
+            apps: vec![home.join("Applications")],
             home: Some(home),
         }
     }

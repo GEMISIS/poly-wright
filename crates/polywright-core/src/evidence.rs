@@ -9,7 +9,8 @@
 //! decides whether the thing is needed at all, and asks only when it is.
 //!
 //! Everything here reads the disk, so it runs on the worker. It never runs
-//! a program: tools are found by looking along `PATH`, and the git identity
+//! a program: tools are found by looking along `PATH` and in app bundles
+//! ([`crate::programs`]), and the git identity
 //! by reading git's global configuration files.
 
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use crate::MARKER_DIR;
 use crate::manifest::ProjectManifest;
+use crate::programs;
 use crate::store::MANIFEST_FILE;
 
 /// Where to look, beyond the project itself.
@@ -28,6 +30,9 @@ pub struct Surroundings {
     pub projects: PathBuf,
     /// The folders `PATH` lists, where installed tools are found.
     pub path: Vec<PathBuf>,
+    /// The folders apps are kept in, whose app bundles hold installed
+    /// tools too ([`crate::programs::app_folders`]).
+    pub apps: Vec<PathBuf>,
 }
 
 /// A version control system, by the folder it keeps beside the files.
@@ -190,7 +195,7 @@ pub fn gather(root: &Path, surroundings: &Surroundings) -> Evidence {
         here: around(root),
         others: others(root, &surroundings.projects),
         git_identity: surroundings.home.as_deref().is_some_and(git_identity),
-        tools: installed(&surroundings.path),
+        tools: installed(&surroundings.path, &surroundings.apps),
     }
 }
 
@@ -314,18 +319,12 @@ pub fn names_a_user(config: &str) -> bool {
     false
 }
 
-/// The tools of [`TOOLS`] found in `path`'s folders, as a program (or a
-/// Windows `.exe` or `.cmd`).
-fn installed(path: &[PathBuf]) -> Vec<&'static str> {
+/// The tools of [`TOOLS`] found in `path`'s folders (or a Windows `.exe`
+/// or `.cmd`), else in an app bundle in `apps`' ([`programs::find`]).
+fn installed(path: &[PathBuf], apps: &[PathBuf]) -> Vec<&'static str> {
     TOOLS
         .into_iter()
-        .filter(|tool| {
-            path.iter().any(|dir| {
-                ["", ".exe", ".cmd"]
-                    .iter()
-                    .any(|ext| dir.join(format!("{tool}{ext}")).is_file())
-            })
-        })
+        .filter(|tool| programs::find(tool, path, apps).is_some())
         .collect()
 }
 

@@ -151,6 +151,7 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
         },
         catalog: &polywright_agents::catalog,
         surroundings: Surroundings {
+            apps: polywright_core::programs::app_folders(dirs::home_dir().as_deref()),
             home: dirs::home_dir(),
             projects: profile.projects_folder(),
             path: std::env::var_os("PATH")

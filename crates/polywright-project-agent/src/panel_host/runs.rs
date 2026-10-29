@@ -369,6 +369,7 @@ impl Service {
                 .inspect(|service| service.end_run(&ended, &exit, &output));
         });
         let root = self.panels.runs.root.clone();
+        let apps = self.surroundings.apps.clone();
         let launched = match preview {
             Some(source) => self.open_preview(panel, source, run).map(|env| {
                 let mut spec = spec.clone();
@@ -382,7 +383,7 @@ impl Service {
         // a process that ends at once is never noted after its end.
         let mut going = lock(&runs.going);
         let started =
-            launched.and_then(|spec| runner::start(&root, &spec, &self.panels.jobs, done));
+            launched.and_then(|spec| runner::start(&root, &apps, &spec, &self.panels.jobs, done));
         #[cfg(test)]
         std::thread::sleep(*lock(&runs.pause));
         match started {
