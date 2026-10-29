@@ -395,3 +395,45 @@ fn a_run_s_scope_and_reads_that_fail_refuse_it_whole() {
         assert_eq!(on_disk, SCRIPT, "{what}");
     }
 }
+
+#[test]
+fn a_values_file_edited_as_text_takes_its_item_s_fields_with_it() {
+    let (temp, store, _) = project();
+    std::fs::create_dir_all(temp.path().join("data")).unwrap();
+    std::fs::write(temp.path().join("data/mira.json"), "{\"age\": 30}").unwrap();
+    store
+        .apply(env(Mutation::CreateItem {
+            kind: "character".into(),
+            id: Some("mira".into()),
+            fields: json!({"name": "Mira", "age": 30})
+                .as_object()
+                .cloned()
+                .unwrap(),
+        }))
+        .unwrap();
+    store
+        .apply(env(Mutation::SetAsset {
+            item: "character/mira".into(),
+            slot: crate::bound::VALUES_SLOT.into(),
+            path: "data/mira.json".into(),
+        }))
+        .unwrap();
+    let save = |text: &str, was: &str| {
+        store.apply(env(Mutation::SetFileText {
+            item: "file/data/mira.json".into(),
+            text: text.into(),
+            base_sha256: sha256_hex(was.as_bytes()),
+        }))
+    };
+    save("{\"age\": 31}", "{\"age\": 30}").unwrap();
+    let key = ItemKey::parse("character/mira").unwrap();
+    let mira = store.backend().load_item(&key).unwrap().unwrap();
+    assert_eq!(mira.fields["age"], 31);
+    let refused = save("{\"age\": \"x\"}", "{\"age\": 31}").unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("holds character/mira's values"),
+        "{refused}"
+    );
+}
