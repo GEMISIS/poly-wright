@@ -385,19 +385,27 @@ impl PanelView {
     /// The header's entries to draw now. An entry whose buttons work on
     /// selections only views in tabs show (`item: $hero`, `select: hero`)
     /// is drawn while a tab with one of those views is open: on another
-    /// tab, what it would work on is not on screen.
+    /// tab, what it would work on is not on screen. An agent's status
+    /// (`view.agent_status` on `agent/<id>`) goes with that agent's
+    /// buttons in the header: drawn while one of them is, always when it
+    /// has none (live run 7's Sound Designer showed on the Music tab).
     pub(crate) fn header_now(&self) -> Vec<Arc<Instance>> {
-        let header = self.instances.iter().filter(|instance| instance.header);
+        let header: Vec<&Arc<Instance>> = self
+            .instances
+            .iter()
+            .filter(|instance| instance.header)
+            .collect();
         let Ok(layout) = &self.layout else {
-            return header.cloned().collect();
+            return header.into_iter().cloned().collect();
         };
         let placed = layout.slots();
         let mut shown = Vec::new();
         self.on_screen(layout, "root", &mut shown);
         let components = &self.spec.components;
-        header
-            .zip(&self.spec.header)
-            .filter(|(_, entry)| {
+        let entries = &self.spec.header;
+        let drawn: Vec<bool> = entries
+            .iter()
+            .map(|entry| {
                 let targets = entry.button_targets();
                 let showing: Vec<&str> = components
                     .iter()
@@ -410,6 +418,23 @@ impl PanelView {
                         .iter()
                         .any(|slot| shown.contains(slot) || !placed.contains(slot))
             })
+            .collect();
+        let with_status = |at: usize| {
+            let Some(agent) = status_of(&entries[at]) else {
+                return drawn[at];
+            };
+            let buttons: Vec<bool> = entries
+                .iter()
+                .zip(&drawn)
+                .filter(|(entry, _)| invokes(entry, agent))
+                .map(|(_, drawn)| *drawn)
+                .collect();
+            buttons.is_empty() || buttons.contains(&true)
+        };
+        header
+            .into_iter()
+            .zip(0..entries.len())
+            .filter(|(_, at)| with_status(*at))
             .map(|(instance, _)| Arc::clone(instance))
             .collect()
     }
@@ -796,6 +821,26 @@ impl PanelView {
         out.selections_changed.extend(changed);
         true
     }
+}
+
+/// The agent a header entry shows the status of (`view.agent_status`
+/// bound to `agent/<id>`), by id.
+fn status_of(entry: &panel_spec::ComponentInstance) -> Option<&str> {
+    if entry.component.as_deref() != Some("view.agent_status") {
+        return None;
+    }
+    match &entry.bind.as_ref()?.source {
+        Source::Item(panel_spec::binding::ItemRef::Key(key)) => key.strip_prefix("agent/"),
+        _ => None,
+    }
+}
+
+/// Whether a header entry has a button that starts the agent `agent`.
+fn invokes(entry: &panel_spec::ComponentInstance, agent: &str) -> bool {
+    entry
+        .controllers
+        .iter()
+        .any(|pack| pack.id == "ctl.invoke" && pack.param_str("agent") == Some(agent))
 }
 
 #[cfg(test)]
