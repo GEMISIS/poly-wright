@@ -20,10 +20,12 @@
 
 use egui::{Color32, Painter, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, Mutation, Region, SliceItem};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::media::canvas::{controls_row, navigate, tool};
-use crate::media::tileset::{CONTENT, Legend, TileSet, tile_size, typed, value_text};
+use crate::media::tileset::{
+    CONTENT, Legend, TileSet, is_empty_name, tile_size, typed, value_text,
+};
 use crate::media::{NOT_MADE, is_made, well};
 use crate::states;
 use crate::theme::Theme;
@@ -37,8 +39,12 @@ pub const MAX_HEIGHT: f32 = 480.0;
 /// The members of a JSON part looked in for its rows, first found first,
 /// when `cells_from` names none.
 pub const GRID_MEMBERS: [&str; 6] = ["cells", "tiles", "grid", "rows", "layout", "map"];
-/// The members of a JSON part looked in for its legend.
+/// The members of a JSON part (or the fields of an item, for a grid
+/// field) looked in for its legend.
 pub const LEGEND_MEMBERS: [&str; 2] = ["legend", "tile_legend"];
+/// The members of a JSON part looked in for its tiles' names in tile
+/// order, when the tile set names none.
+pub const ORDER_MEMBERS: [&str; 2] = ["tile_order", "tile_names"];
 /// The link a map's tiles come through when `tiles_via_link` names none.
 pub const TILE_LINK: &str = "tiles";
 /// The smallest cell that is marked with its value.
@@ -150,6 +156,9 @@ pub struct Grid<'a> {
     pub legend: Legend,
     /// Its tiles.
     pub set: TileSet,
+    /// Its tiles' names, by place: the set's, else its part's own
+    /// (`tile_order`, `tile_names`); empty when neither names them.
+    pub names: Vec<String>,
     /// Whether its listed cells are numbers (so a value is written as one).
     pub numeric: bool,
 }
@@ -190,17 +199,29 @@ fn in_part<'a>(doc: &'a Value, props: &Props<'_>) -> (String, Option<&'a Value>)
     }
 }
 
-/// The names a part gives its tiles, in order (`tile_order`).
+/// The names a part gives its tiles, in order: the first of
+/// [`ORDER_MEMBERS`] it has.
 fn tile_order(doc: Option<&Value>) -> Vec<String> {
-    doc.and_then(|doc| doc.get("tile_order"))
-        .and_then(Value::as_array)
-        .map(|names| {
-            names
-                .iter()
-                .filter_map(|name| name.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+    doc.and_then(|doc| {
+        ORDER_MEMBERS
+            .into_iter()
+            .find_map(|name| doc.get(name).and_then(Value::as_array))
+    })
+    .map(|names| {
+        names
+            .iter()
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// The legend `member` finds: the first of [`LEGEND_MEMBERS`] that is a
+/// map.
+fn legend_in<'a>(member: &dyn Fn(&str) -> Option<&'a Value>) -> Option<&'a Map<String, Value>> {
+    LEGEND_MEMBERS
+        .into_iter()
+        .find_map(|name| member(name).and_then(Value::as_object))
 }
 
 /// The items `linked` holds (a tile map's tile set).
@@ -267,12 +288,15 @@ pub fn grid_of<'a>(
         &|item, slot| host.image_size(item, slot),
     );
     let rows = rows_of(value);
-    let given = props.object("legend").or_else(|| {
-        let doc = doc?;
-        LEGEND_MEMBERS
-            .into_iter()
-            .find_map(|name| doc.get(name).and_then(Value::as_object))
-    });
+    // The legend is the data's own, never the panel's: painting then
+    // writes only values the project's code reads.
+    let given = match (doc, item) {
+        (Some(doc), _) => legend_in(&|name| doc.get(name)),
+        (None, Some(item)) if props.str("part").is_none() => {
+            legend_in(&|name| item.fields.get(name))
+        }
+        _ => None,
+    };
     let names = set.names();
     let order = match names.is_empty() {
         true => tile_order(doc),
@@ -296,6 +320,7 @@ pub fn grid_of<'a>(
         rows,
         legend,
         set,
+        names: order,
         numeric,
     })
 }
@@ -334,7 +359,8 @@ impl Grid<'_> {
             None => Look::Unknown,
         };
         match (&self.rows, text) {
-            (Rows::Cells(rows), _) if rows[row][col].is_null() => Look::Empty,
+            // So is an empty name the legend gives no tile.
+            (Rows::Cells(rows), _) if self.is_empty_cell(&rows[row][col]) => Look::Empty,
             (Rows::Text(_), Some(text)) => named(&text),
             (Rows::Cells(_), Some(text)) if self.legend.given => named(&text),
             (Rows::Cells(rows), Some(text)) => self.unnamed(&rows[row][col], text),
@@ -342,24 +368,30 @@ impl Grid<'_> {
         }
     }
 
+    /// Whether a listed cell holding `cell` is empty: `null`, an empty
+    /// name ([`is_empty_name`]) the legend gives no tile, or, with no
+    /// legend, a number below 0.
+    fn is_empty_cell(&self, cell: &Value) -> bool {
+        match cell {
+            Value::Null => true,
+            Value::String(text) => is_empty_name(cell) && self.legend.get(text).is_none(),
+            Value::Number(number) => !self.legend.given && number.as_i64().is_some_and(|n| n < 0),
+            _ => false,
+        }
+    }
+
     /// What a listed cell holding `value` (`text`) is with no legend: a
-    /// whole number is a tile's place (empty below 0), a text a linked
-    /// tile's key, else a tile's name, else an item's key.
+    /// whole number is a tile's place, a text a linked tile's key, else a
+    /// tile's name ([`Grid::names`]), else an item's key.
     fn unnamed(&self, value: &Value, text: String) -> Look {
         match value {
-            Value::Number(number) => match number.as_i64() {
-                Some(at) if at < 0 => Look::Empty,
+            Value::Number(number) => match number.as_u64() {
                 Some(at) => Look::Tile(at as usize),
                 None => Look::Unknown,
             },
             _ => {
                 let at = self.set.tiles.iter().position(|tile| tile.item == text);
-                let named = || {
-                    self.set
-                        .tiles
-                        .iter()
-                        .position(|tile| tile.name.as_deref() == Some(text.as_str()))
-                };
+                let named = || self.names.iter().position(|name| *name == text);
                 at.or_else(named).map_or(Look::Item(text), Look::Tile)
             }
         }
@@ -367,13 +399,12 @@ impl Grid<'_> {
 
     /// The tiles a palette offers, each with what it writes: each tile the
     /// legend names (a map of characters always has one); with no legend,
-    /// each tile of the set, or `plain` numbered ones when it has none.
+    /// each tile of the set, or `plain` numbered ones when it has none,
+    /// each written as the map's cells are (its name in a map of names).
     pub fn palette(&self, plain: usize) -> Vec<Swatch> {
         let name_of = |tile: usize| {
-            self.set
-                .tiles
-                .get(tile)
-                .and_then(|known| known.name.clone())
+            let name = self.names.get(tile)?;
+            (!is_empty_name(&json!(name))).then(|| name.clone())
         };
         if matches!(self.rows, Rows::Text(_)) || self.legend.given {
             return self
@@ -394,10 +425,31 @@ impl Grid<'_> {
         (0..count)
             .map(|tile| Swatch {
                 tile,
-                value: json!(tile),
+                value: self.unnamed_value(tile, name_of(tile)),
                 name: name_of(tile),
             })
             .collect()
+    }
+
+    /// What a map with no legend writes for the tile at `tile`, called
+    /// `name`; the value's type follows the cells'. A map of numbers (or
+    /// of nothing yet) writes its place; a map of texts its name, else its
+    /// item's key when that item is one tile of the set (a map of keys),
+    /// else its place.
+    fn unnamed_value(&self, tile: usize, name: Option<String>) -> Value {
+        if self.numeric {
+            return json!(tile);
+        }
+        let tiles = &self.set.tiles;
+        let own = tiles
+            .get(tile)
+            .map(|known| &known.item)
+            .filter(|key| tiles.iter().filter(|other| other.item == **key).count() == 1);
+        match (name, own) {
+            (Some(name), _) => json!(name),
+            (None, Some(key)) => json!(key),
+            (None, None) => json!(tile),
+        }
     }
 
     /// A legend's value `text` as a cell is written with it.
@@ -409,13 +461,27 @@ impl Grid<'_> {
     }
 
     /// What erasing writes into a cell: the legend's empty value, else
-    /// `.` in a map of characters and `null` in a map of lists.
+    /// `.` in a map of characters; in a map of lists, the empty value its
+    /// cells already hold (the first, row by row: `"empty"`, `""`, `-1`,
+    /// `null`), else, in a map of texts, the empty name its tiles' names
+    /// list (`"empty"`), else `null`.
     pub fn eraser(&self) -> Value {
-        match (self.legend.value_of(None), &self.rows) {
-            (Some(text), _) => self.written(text),
-            (None, Rows::Text(_)) => json!(".".to_owned()),
-            (None, Rows::Cells(_)) => Value::Null,
+        let Rows::Cells(rows) = &self.rows else {
+            let text = self.legend.value_of(None).unwrap_or(".");
+            return json!(text);
+        };
+        if let Some(text) = self.legend.value_of(None) {
+            return self.written(text);
         }
+        let held = rows
+            .iter()
+            .flat_map(|row| row.iter())
+            .find(|cell| self.is_empty_cell(cell));
+        let listed = || {
+            let name = self.names.iter().find(|name| is_empty_name(&json!(name)));
+            name.filter(|_| !self.numeric).map(|name| json!(name))
+        };
+        held.cloned().or_else(listed).unwrap_or(Value::Null)
     }
 
     /// The one change that sets each of `cells` to `value` (a cell's

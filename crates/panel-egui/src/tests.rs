@@ -31,6 +31,7 @@ mod master_detail;
 pub(crate) mod media_panels;
 mod overflow;
 mod tile_maps;
+mod tile_names;
 
 /// The plan's Brand Assets panel, with a card where the image canvas goes
 /// (the media views come later).

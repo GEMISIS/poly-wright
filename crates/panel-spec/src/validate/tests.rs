@@ -749,6 +749,42 @@ fn a_binding_sets_only_the_props_its_component_declares() {
     assert_eq!(only(named).actual.as_deref(), Some("layer"));
 }
 
+#[test]
+fn a_tile_map_takes_no_legend_from_its_panel() {
+    // Run 7's repair: the map's legend set to hide its labels. The check
+    // refuses it, says where the legend is read from, and how to fix it.
+    let repair = only(&single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\" }\n    \
+         props: { part: layout, legend: { labels: hidden } }\n",
+    ));
+    assert_eq!(repair.code, ErrorCode::SchemaViolation);
+    assert!(
+        repair
+            .message
+            .starts_with("props/legend: the property \"legend\" is not allowed")
+            && repair.message.contains("reads its legend from its data"),
+        "{}",
+        repair.message
+    );
+    assert_eq!(repair.suggestions, ["delete props.legend"]);
+    // Set by a binding, the same.
+    let bound = only(&single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\", legend: {} }\n",
+    ));
+    assert!(
+        bound.message.contains("reads its legend from its data"),
+        "{}",
+        bound.message
+    );
+    // Another unknown prop says only that it isn't allowed.
+    let other = only(&single(
+        "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\" }\n    \
+         props: { labels: hidden }\n",
+    ));
+    assert!(other.suggestions.is_empty(), "{other:?}");
+    assert!(!other.message.contains("legend"), "{}", other.message);
+}
+
 /// Every problem with `yaml` against the fixture model knowing `agents`.
 fn errors_with_agents(yaml: &str, agents: &[&str]) -> Vec<(ErrorCode, String)> {
     let spec = parse_panel(yaml).unwrap();

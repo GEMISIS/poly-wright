@@ -303,6 +303,12 @@ fn near_keys<V>(id: &str, map: &BTreeMap<String, V>) -> Vec<String> {
         .collect()
 }
 
+/// Why a component takes no such prop, when a panel might well set it
+/// (a tile map's `legend`, say).
+pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
+    builtin::prop_note(component, prop)
+}
+
 /// The shape of one mutation log entry, as a log binding resolves it.
 pub fn log_entry_shape() -> Shape {
     builtin::log_entry()
