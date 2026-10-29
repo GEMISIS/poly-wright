@@ -698,7 +698,7 @@ fn draw_frames(
     }
 }
 
-/// Draw the lines between an atlas sheet's `tile`-sized cells over the
+/// Draw the lines between a tile sheet's `tile`-sized cells over the
 /// picture.
 fn draw_cells(ui: &Ui, cx: &ViewCx<'_>, viewport: &Viewport, tile: [u32; 2]) {
     let painter = ui.painter().with_clip_rect(viewport.well);

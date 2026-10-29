@@ -345,11 +345,7 @@ fn shown_states(
 
 /// The states `slice` shows, drawing its invalid state when its index
 /// can't be read: `None` then, and the view shows nothing else.
-fn readable(
-    ui: &mut Ui,
-    cx: &ViewCx<'_>,
-    slice: &ModelSlice,
-) -> Option<Vec<SheetState>> {
+fn readable(ui: &mut Ui, cx: &ViewCx<'_>, slice: &ModelSlice) -> Option<Vec<SheetState>> {
     match shown_states(ui, cx, slice) {
         None => Some(Vec::new()),
         Some(Ok(states)) => Some(states),

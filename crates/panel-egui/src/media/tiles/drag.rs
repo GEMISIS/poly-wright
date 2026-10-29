@@ -133,10 +133,7 @@ fn draw(
 ) {
     let found = held.and_then(|held| {
         let mut entities = grid.entities.iter();
-        Some((
-            held,
-            entities.find(|one| one.pointer() == held.pointer)?,
-        ))
+        Some((held, entities.find(|one| one.pointer() == held.pointer)?))
     });
     let Some((held, entity)) = found else {
         return;

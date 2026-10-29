@@ -1,9 +1,10 @@
 use egui::{Role, vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
-use panel_spec::slice::{Playback, SlicePart};
+use panel_spec::slice::{PartStatus, Playback, SlicePart};
 use serde_json::json;
 
 use super::*;
+use crate::tests::contracts::{hero, incomplete, spec, sprite_index};
 use crate::tests::{FakeHost, ViewBench, item, view_harness};
 
 fn frame_item(id: &str, fields: serde_json::Value) -> SliceItem {
@@ -253,6 +254,14 @@ fn indexed() -> ModelSlice {
         .push(SlicePart::made("sprite", "art/frog-key.png", "image/png"));
     one.parts
         .push(SlicePart::made("sprite", "art/frog.png", "image/png"));
+    let states = json!([{"name": "idle", "frames": 4}, {"name": "hop", "frames": 2}]);
+    one.specs.insert(
+        "sprite".into(),
+        spec(
+            Contract::SpriteAnimation,
+            json!({"frame_size": "32x32", "fps": 8, "states": states}),
+        ),
+    );
     ModelSlice::Asset {
         item: one,
         slot: "sprite".into(),
@@ -308,53 +317,137 @@ fn the_state_picker_switches_what_plays() {
 }
 
 #[test]
-fn a_cell_is_where_the_index_says_in_the_sheet() {
-    let cx_free = states_of(&json!({
-        "frame_size": "32X16",
-        "states": [
-            {"name": "walk", "frames": [{"x": 32, "y": 16}, {"x": 0, "y": 0, "w": 8, "h": 4}]},
-            {"name": "count", "frames": 3},
-            {"name": "bad", "frames": [{"x": 1}]},
-            {"frames": 2},
-            {"name": "none"},
-        ],
-    }));
-    assert_eq!(cx_free.len(), 2);
-    assert_eq!(cx_free[0].cells, vec![[32, 16, 32, 16], [0, 0, 8, 4]]);
-    assert_eq!(cx_free[0].fps, None);
-    // A count lays the frames out on the state's own row.
-    assert_eq!(
-        cx_free[1].cells,
-        vec![[0, 16, 32, 16], [32, 16, 32, 16], [64, 16, 32, 16]]
-    );
-    // No frame size: only cells that say their own size; a count can't be
-    // laid out.
-    let sized = states_of(&json!({"states": [
-        {"name": "a", "frames": [{"x": 0, "y": 0, "w": 4, "h": 4}, {"x": 4, "y": 0}]},
-        {"name": "b", "frames": 2},
-    ]}));
-    assert_eq!(sized.len(), 1);
-    assert_eq!(sized[0].cells, vec![[0, 0, 4, 4]]);
-    // A cell no wider or taller than nothing, or with no height to take.
-    let flat = states_of(&json!({"frame_size": "4x4", "states": [
-        {"name": "a", "frames": [{"x": 0, "y": 0, "w": 0}, {"x": 0, "y": 0, "h": 0}, {"y": 0}]},
-    ]}));
-    assert!(flat.is_empty());
-    let no_size =
-        states_of(&json!({"states": [{"name": "a", "frames": [{"x": 0, "y": 0, "w": 4}]}]}));
-    assert!(no_size.is_empty());
-    for bad in [
-        json!({}),
-        json!({"frame_size": "0x4", "states": [{"name": "z", "frames": 1}]}),
-    ] {
-        assert!(states_of(&bad).is_empty(), "{bad}");
-    }
-    assert_eq!(size_of("nope"), None);
-    assert_eq!(size_of("ax2"), None);
-    assert_eq!(size_of("2xb"), None);
-    assert_eq!(pick_state(&cx_free, Some("count")), Some(1));
-    assert_eq!(pick_state(&cx_free, Some("gone")), Some(0));
+fn a_sprite_is_read_by_its_contract_and_nothing_else() {
+    // The hero as its contract has it: a row per state, 32 px frames.
+    let one = hero(sprite_index());
+    let states = sprite_states(&one, "sprite", Some([128, 64]))
+        .unwrap()
+        .unwrap();
+    let names: Vec<&str> = states.iter().map(|state| state.name.as_str()).collect();
+    assert_eq!(names, ["idle", "hop"]);
+    assert_eq!(states[1].cells, vec![[0, 32, 32, 32], [32, 32, 32, 32]]);
+    assert_eq!(states[0].fps, Some(8.0));
+    assert_eq!(states[1].fps, Some(12.0));
+    assert_eq!(pick_state(&states, Some("hop")), Some(1));
+    assert_eq!(pick_state(&states, Some("gone")), Some(0));
     assert_eq!(pick_state(&[], None), None);
+    // A frame outside the sheet, the spec's states not the index's, or a
+    // frame size of its own: invalid, never cut some other way.
+    let errors = sprite_states(&one, "sprite#2", Some([64, 32]))
+        .unwrap()
+        .unwrap_err();
+    assert!(errors.iter().any(|e| e.pointer == "/states/0/frames/2"));
+    let mut walk = sprite_index();
+    walk["states"][1]["name"] = json!("walk");
+    walk["frame_size"] = json!("16x16");
+    let errors = sprite_states(&hero(walk), "sprite", None)
+        .unwrap()
+        .unwrap_err();
+    assert!(errors.iter().any(|e| e.pointer == "/states"));
+    assert!(errors.iter().any(|e| e.pointer == "/frame_size"));
+    // An old index, its frames a count: not its shape.
+    let mut counted = sprite_index();
+    counted["states"][0]["frames"] = json!(4);
+    assert!(
+        sprite_states(&hero(counted), "sprite", None)
+            .unwrap()
+            .is_err()
+    );
+}
+
+#[test]
+fn a_sprite_with_no_contract_another_or_no_index_is_invalid() {
+    let mut none = hero(sprite_index());
+    none.specs.clear();
+    let errors = sprite_states(&none, "sprite", None).unwrap().unwrap_err();
+    assert!(errors[0].actual.contains("names no contract"));
+    let mut other = hero(sprite_index());
+    other.specs.insert(
+        "sprite".into(),
+        spec(Contract::TileSheet, json!({"tile_size": 16})),
+    );
+    assert!(sprite_states(&other, "sprite", None).unwrap().is_err());
+    let mut partial = hero(sprite_index());
+    partial.specs.insert(
+        "sprite".into(),
+        incomplete(Contract::SpriteAnimation, "states"),
+    );
+    let errors = sprite_states(&partial, "sprite", None)
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(errors[0].pointer, "/states");
+    let mut odd = hero(sprite_index());
+    odd.specs.insert(
+        "sprite".into(),
+        spec(Contract::SpriteAnimation, json!({"frame_size": "big"})),
+    );
+    let errors = sprite_states(&odd, "sprite", None).unwrap().unwrap_err();
+    assert_eq!(errors[0].actual, "one it can't read");
+    // Held to the contract with no index beside its pictures.
+    let mut bare = hero(sprite_index());
+    bare.parts.remove(0);
+    let errors = sprite_states(&bare, "sprite", None).unwrap().unwrap_err();
+    assert_eq!(errors[0].actual, "no index");
+    // Not made, or a plain picture with no contract: nothing to read.
+    for part in &mut bare.parts {
+        part.status = PartStatus::Missing;
+    }
+    assert!(sprite_states(&bare, "sprite", None).is_none());
+    let plain = match sheet() {
+        ModelSlice::Asset { item, .. } => item,
+        _ => unreachable!(),
+    };
+    assert!(sprite_states(&plain, "content", None).is_none());
+}
+
+#[test]
+fn an_invalid_sprite_shows_why_in_both_views() {
+    let mut walk = sprite_index();
+    walk["states"][1]["name"] = json!("walk");
+    let slice = ModelSlice::Asset {
+        item: hero(walk),
+        slot: "sprite".into(),
+    };
+    let mut bench = bench(slice.clone(), json!({}));
+    bench.host.sizes.insert("character/hero".into(), [128, 64]);
+    let harness = strip(bench);
+    assert!(harness.query_by_label(INVALID_SPRITE).is_some());
+    assert!(harness.query_by_label("Frame 1").is_none());
+    let harness = animation(self::bench(slice, json!({})));
+    assert!(harness.query_by_label(INVALID_SPRITE).is_some());
+    assert!(
+        harness
+            .query_by_label(&format!("You can {}", crate::states::ASK_AGENT))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_sprite_kept_as_files_plays_its_files() {
+    let mut index = sprite_index();
+    index["storage"] = json!("frames");
+    index["states"] = json!([
+        {"name": "idle", "frames": [{"file": "idle-0.png"}, {"file": "idle-1.png"},
+                                    {"file": "idle-2.png"}, {"file": "gone.png"}]},
+        {"name": "hop", "frames": [{"file": "hop-0.png"}, {"file": "hop-1.png"}]}
+    ]);
+    let mut one = hero(index);
+    for name in ["idle-0", "idle-1", "idle-2", "hop-0", "hop-1"] {
+        let path = format!("art/hero/{name}.png");
+        one.parts
+            .push(SlicePart::made("sprite", &path, "image/png"));
+    }
+    let states = sprite_states(&one, "sprite", None).unwrap().unwrap();
+    assert!(states[0].cells.is_empty());
+    assert_eq!(states[0].files.len(), 4);
+    let slice = ModelSlice::Asset {
+        item: one,
+        slot: "sprite".into(),
+    };
+    // The file not there is left out.
+    let harness = strip(bench(slice, json!({})));
+    assert!(harness.query_by_label("Frame 3").is_some());
+    assert!(harness.query_by_label("Frame 4").is_none());
 }
 
 #[test]
@@ -364,9 +457,18 @@ fn a_sheet_of_one_state_plays_it_with_no_picker() {
     };
     item.parts[0].value = Some(json!({
         "frame_size": "32x32",
+        "fps": 8,
         "sheet": "frog.png",
         "states": [{"name": "flutter", "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0}]}],
     }));
+    let states = json!([{"name": "flutter", "frames": 2}]);
+    item.specs.insert(
+        "sprite".into(),
+        spec(
+            Contract::SpriteAnimation,
+            json!({"frame_size": "32x32", "states": states}),
+        ),
+    );
     let mut bench = frog_bench(json!({}));
     bench.slice = ModelSlice::Asset { item, slot };
     let harness = animation(bench);

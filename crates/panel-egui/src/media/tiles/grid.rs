@@ -193,7 +193,9 @@ fn linked_sheet(
             let said = match &sheet.picture {
                 Picture::NotItsGrid(errors) => {
                     let why = errors.first().map(ToString::to_string).unwrap_or_default();
-                    note(format!("its sheet is not its spec's grid, so it isn't cut: {why}"))
+                    note(format!(
+                        "its sheet is not its spec's grid, so it isn't cut: {why}"
+                    ))
                 }
                 Picture::NotMade => note("its sheet is not made yet".to_owned()),
                 Picture::Cut | Picture::Unknown => None,
@@ -271,7 +273,8 @@ fn rows_of(
     value: &Value,
     names: Option<&[String]>,
 ) -> Result<Vec<Vec<Option<String>>>, Vec<ContractError>> {
-    let schema = json!({"type": "array", "items": {"type": "array", "items": {"type": ["string", "null"]}}});
+    let schema =
+        json!({"type": "array", "items": {"type": "array", "items": {"type": ["string", "null"]}}});
     let errors = contract::from_schema(panel_spec::schema::validate(&schema, value), value);
     if !errors.is_empty() {
         return Err(errors

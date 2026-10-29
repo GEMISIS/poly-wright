@@ -62,7 +62,10 @@ pub fn entities_of(map: &TileMap) -> Vec<Entity> {
 pub fn summary(entities: &[Entity]) -> String {
     let mut groups: Vec<(&str, usize)> = Vec::new();
     for entity in entities {
-        match groups.iter_mut().find(|(group, _)| *group == entity.group()) {
+        match groups
+            .iter_mut()
+            .find(|(group, _)| *group == entity.group())
+        {
             Some((_, count)) => *count += 1,
             None => groups.push((entity.group(), 1)),
         }

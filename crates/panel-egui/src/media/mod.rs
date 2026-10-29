@@ -37,8 +37,8 @@ pub use composite::{fitted_size, shrink};
 pub use frames::{Animation, Frame, SpriteSheet, frame_at, frames_of};
 pub use surface::{Model3d, PreviewFrame, Video, Web};
 pub use tiles::{
-    CELL as TILE_CELL, CELLS, GRID, Grid, Look, Read, START_EMPTY, Swatch, TILE_LINK, Target,
-    TileGrid, Unreadable, grid_of, link_of,
+    CELL as TILE_CELL, CELLS, GRID, Grid, INVALID_MAP, INVALID_ROWS, Look, Read, START_EMPTY,
+    Swatch, TILE_LINK, Target, TileGrid, Unreadable, grid_of, link_of,
 };
 pub(crate) use tiles::{Drawn, draw_look, tile_hue, tile_picture};
 pub use tileset::{Picture, Sheet, Tile, tiles_of};

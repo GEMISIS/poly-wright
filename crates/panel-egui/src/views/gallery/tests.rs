@@ -245,13 +245,10 @@ fn an_animated_part_shows_its_pieces_by_role_never_by_number() {
 fn a_set_that_names_its_tiles_but_has_no_pictures_is_one_card() {
     // Live run 12's tile set named twelve tiles and made none: the set is
     // one card with its initial, not twelve empty ones.
-    let set = crate::tests::item(
-        "tileset",
-        "pond-bank",
-        json!({"tile_names": ["grass-top", "dirt", "reed"]}),
-    );
+    let mut set = crate::tests::contracts::tile_set();
+    set.parts.clear();
     let bench = ViewBench::new(ModelSlice::Collection { items: vec![set] })
-        .props(json!({"asset": "tiles"}));
+        .props(json!({"asset": "sheet"}));
     let harness = view_harness(Gallery, bench, size());
     assert_eq!(harness.query_all_by_role(Role::Button).count(), 1);
     assert!(harness.query_by_label("grass-top").is_none());
