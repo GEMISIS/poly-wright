@@ -21,6 +21,7 @@ pub mod binding;
 pub mod catalog;
 pub mod error;
 pub mod hash;
+pub mod length;
 pub mod mime;
 pub mod model;
 pub mod open;

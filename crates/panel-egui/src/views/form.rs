@@ -10,6 +10,7 @@
 //! [`ViewResponse`], never written here.
 
 use egui::{Id, Margin, Ui, vec2};
+use panel_spec::length;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
 use serde_json::{Value, json};
 
@@ -17,6 +18,7 @@ use crate::controls::{self, NumberSpec, settled};
 use crate::fields::{
     Field, FieldKind, from_schema, from_values, json_text, lookup, number_json, slider_step,
 };
+use crate::media::is_made;
 use crate::states;
 use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::{TITLE_FIELDS, item_title, picture_part, thumbnail};
@@ -350,6 +352,16 @@ impl Grid<'_> {
                     .color(theme.error),
             );
         }
+        // A length its sound or video doesn't run says so, beside the
+        // value (live run 11's track asked 16 seconds and got 30.7; only
+        // the task's notes said).
+        if let Some(note) = self.length_note(field) {
+            ui.label(
+                egui::RichText::new(note)
+                    .size(theme.caption_size)
+                    .color(theme.warn),
+            );
+        }
         if let Some(help) = &field.help {
             ui.label(
                 egui::RichText::new(help)
@@ -357,6 +369,41 @@ impl Grid<'_> {
                     .color(theme.text_secondary),
             );
         }
+    }
+
+    /// What to say of `field`, a length (in seconds or milliseconds), when
+    /// the item's sound or video runs off it ([`length::matches`]); `None`
+    /// when it matches, when the item has none made or the host can't
+    /// measure it yet.
+    fn length_note(&self, field: &Field) -> Option<String> {
+        let unit = field.unit.as_deref().and_then(length::unit_ms)?;
+        let wanted = stored(self.item, field).as_f64()?;
+        let part = self.item.parts.iter().find(|part| {
+            is_made(part)
+                && part
+                    .mime
+                    .as_deref()
+                    .is_some_and(|mime| mime.starts_with("audio/") || mime.starts_with("video/"))
+        })?;
+        let runs = self.cx.host.duration_ms(&self.item.key, &part.slot)? as f64;
+        if length::matches(wanted * unit, runs) {
+            return None;
+        }
+        let what = match part
+            .mime
+            .as_deref()
+            .is_some_and(|mime| mime.starts_with("audio/"))
+        {
+            true => "audio",
+            false => "video",
+        };
+        let word = if unit == 1.0 { "ms" } else { "s" };
+        let runs = length::in_unit(runs, unit);
+        let name = &field.label;
+        Some(format!(
+            "The {what} runs {runs} {word}, not the {wanted} {word} {name} asks for: make it \
+             again, or set {name} to {runs}."
+        ))
     }
 
     /// A label over the value as text.
