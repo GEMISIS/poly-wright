@@ -136,6 +136,30 @@ fn only_an_items_slice_of_a_known_kind_says_what_it_starts_from() {
 }
 
 #[test]
+fn a_finished_setups_kept_plan_still_says_the_size() {
+    // Live run 13: setup had ended, its record kept only on disk, and the
+    // level's map started 32 x 18, not the plan's 60 by 22.
+    let unit = ponds_edge();
+    apply(
+        &unit,
+        Mutation::DeleteItem {
+            item: "level/ponds-edge".to_owned(),
+        },
+    );
+    let record = CreationRecord {
+        slice: Some(
+            json!({"summary": "s", "media": [{"item": "level/kept", "slot": "layout",
+            "agent": "level-designer", "what": "Level1 tile map 60 by 22 grid"}]}),
+        ),
+        ..CreationRecord::default()
+    };
+    unit.service.store.save_creation(&record).unwrap();
+    assert!(unit.service.creation_record().is_none());
+    bare_level(&unit, "kept", json!({}));
+    assert_eq!(size_of(&start_of(&unit, "kept").unwrap()), [60, 22]);
+}
+
+#[test]
 fn a_size_is_said_as_wide_by_high() {
     assert_eq!(said_size("Level1 tile map 60 by 22 grid"), Some([60, 22]));
     assert_eq!(said_size("a 40x20 map"), Some([40, 20]));

@@ -241,10 +241,14 @@ impl Service {
         json!({"width": width, "height": height, "cells": vec![row; height as usize]})
     }
 
-    /// The size the slice plan's piece making `key`'s part `slot` says,
+    /// The size the slice plan's piece making `key`'s part `slot` says (the
+    /// setup's record as it goes, else as it was kept),
     /// `[width, height]` ([`said_size`]).
     fn sliced_size(&self, key: &str, slot: &str) -> Option<[u64; 2]> {
-        let plan = self.creation_record()?.slice?;
+        // Kept on disk once setup ended; in memory while it goes.
+        let record = self.creation_record();
+        let record = record.or_else(|| self.store.load_creation().ok().flatten())?;
+        let plan = record.slice?;
         let plan: SlicePlanned = serde_json::from_value(plan).ok()?;
         plan.media
             .iter()
