@@ -2359,6 +2359,59 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
 }
 
 #[test]
+fn the_coder_never_claims_a_run_it_did_not_make_and_confirms_the_apis_it_cannot_run() {
+    // Live run 10's coder set `loop_mode = AudioStreamMP3.LOOP_FORWARD` (a
+    // WAV stream's property; an MP3 stream has `loop`), checked its work
+    // with a script that read the files, and reported the slice "bound
+    // and verified in Godot 4" with no Godot on the machine. Its review
+    // approved the call.
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let prompt_of = |name: &str| {
+        stages(coder)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .and_then(|stage| stage["system_prompt"].as_str())
+            .unwrap_or_else(|| panic!("a {name} stage"))
+    };
+    for (stage, phrases) in [
+        (
+            "discover",
+            &[
+                "RUNS HERE:",
+                "never\nwrite or change a file here, through shell or otherwise",
+            ][..],
+        ),
+        (
+            "implement",
+            &[
+                "so confirm each one",
+                "proves the wiring, not that the engine accepts it",
+            ][..],
+        ),
+        (
+            "review",
+            &[
+                "property or constant of another type",
+                "a check that reads the files is not a run",
+            ][..],
+        ),
+        (
+            "summary",
+            &[
+                "Never say the change is verified, working\nor playable",
+                "what was not run (`workflow`'s RUNS HERE",
+            ][..],
+        ),
+    ] {
+        let prompt = prompt_of(stage);
+        for phrase in phrases {
+            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+        }
+    }
+}
+
+#[test]
 fn the_working_agents_report_what_they_changed_beyond_their_focus() {
     let catalog = catalog();
     let coder = &specialist(&catalog, CODER_ID).graph;
