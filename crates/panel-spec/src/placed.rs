@@ -13,8 +13,11 @@
 //!   on the map in pixels and one of them is past every side of the map
 //!   in cells (so a range like a patrol's `[12, 19]` is no position). A
 //!   pair that is the map's size either way round is its size;
-//! - **an object** with its cell (`tile_x`/`tile_y`, or `col`/`row`), else
-//!   its position `x`/`y`, in pixels when the tile size is said.
+//! - **an object** with its cell named so ([`CELL_NAMES`]: `tile_x`/
+//!   `tile_y`, `col`/`row`), else its position in pixels named so
+//!   ([`PIXEL_NAMES`]: `x_px`/`y_px`, `px`/`py`) when the part says its
+//!   tile size, else its position `x`/`y`: cells when every object of the
+//!   member is on the map so, else pixels when the tile size is said.
 //!
 //! Three numbers (a colour), a list of names, a number and anything off
 //! the map are no place.
@@ -120,14 +123,55 @@ fn side_of(pairs: &[[f64; 2]], tile: Option<f64>, size: [usize; 2]) -> f64 {
     pixels.unwrap_or(1.0)
 }
 
-/// The cell an object `one` names: its `tile_x`/`tile_y`, else its
-/// `col`/`row`, else its `x`/`y` in units `side` to a cell.
-fn object_cell(one: &Map<String, Value>, side: f64, size: [usize; 2]) -> Option<[usize; 2]> {
-    let pair = |x: &str, y: &str| Some([one.get(x)?.as_f64()?, one.get(y)?.as_f64()?]);
-    match pair("tile_x", "tile_y").or_else(|| pair("col", "row")) {
-        Some(cell) => on_map(cell, 1.0, size),
-        None => on_map(pair("x", "y")?, side, size),
+/// The names an object gives its cell, `x` then `y`.
+pub const CELL_NAMES: [[&str; 2]; 3] = [["tile_x", "tile_y"], ["col", "row"], ["cell_x", "cell_y"]];
+
+/// The names an object gives its position in pixels, `x` then `y`.
+pub const PIXEL_NAMES: [[&str; 2]; 4] = [
+    ["x_px", "y_px"],
+    ["px_x", "px_y"],
+    ["pixel_x", "pixel_y"],
+    ["px", "py"],
+];
+
+/// The first pair of `names` that `one` holds both of as numbers.
+fn named(one: &Map<String, Value>, names: &[[&str; 2]]) -> Option<[f64; 2]> {
+    names
+        .iter()
+        .find_map(|[x, y]| Some([one.get(*x)?.as_f64()?, one.get(*y)?.as_f64()?]))
+}
+
+/// An object's plain position, its `x`/`y`.
+fn position(one: &Map<String, Value>) -> Option<[f64; 2]> {
+    named(one, &[["x", "y"]])
+}
+
+/// How many units of the plain positions of `objects` (one member's)
+/// make a cell: 1 when they are all on the map as cells, else the tile
+/// size `tile` when there is one, else 1.
+fn object_side(objects: &[[f64; 2]], tile: Option<f64>, size: [usize; 2]) -> f64 {
+    match objects.iter().all(|one| on_map(*one, 1.0, size).is_some()) {
+        true => 1.0,
+        false => tile.unwrap_or(1.0),
     }
+}
+
+/// The cell an object `one` names: its cell ([`CELL_NAMES`]), else its
+/// position in pixels ([`PIXEL_NAMES`]) when the tile size `tile` is
+/// known, else its `x`/`y` in units `side` to a cell.
+fn object_cell(
+    one: &Map<String, Value>,
+    side: f64,
+    tile: Option<f64>,
+    size: [usize; 2],
+) -> Option<[usize; 2]> {
+    if let Some(cell) = named(one, &CELL_NAMES) {
+        return on_map(cell, 1.0, size);
+    }
+    if let Some(pixels) = named(one, &PIXEL_NAMES) {
+        return on_map(pixels, tile?, size);
+    }
+    on_map(position(one)?, side, size)
 }
 
 /// The things placed in `doc`, a tile map's part whose rows are at the
@@ -153,13 +197,15 @@ pub fn placed_in(doc: &Value, rows: &str, size: [usize; 2]) -> Vec<Placed> {
             continue;
         }
         let side = side_of(&pairs, tile, size);
+        let objects: Vec<[f64; 2]> = entries
+            .iter()
+            .filter_map(|one| position(one.as_object()?))
+            .collect();
+        let object_side = object_side(&objects, tile, size);
         for (at, one) in entries.into_iter().enumerate() {
             let (cell, side) = match (pair(one), one.as_object()) {
                 (Some(xy), _) => (on_map(xy, side, size), side),
-                (None, Some(object)) => {
-                    let side = tile.unwrap_or(1.0);
-                    (object_cell(object, side, size), side)
-                }
+                (None, Some(object)) => (object_cell(object, object_side, tile, size), object_side),
                 (None, None) => (None, 1.0),
             };
             let Some(cell) = cell else { continue };
@@ -205,14 +251,13 @@ pub fn moved(doc: &Value, placed: &Placed, to: [usize; 2]) -> Option<Value> {
     }
     let mut value = doc.pointer(&placed.pointer)?.clone();
     let side = placed.side;
-    let moves = [
-        ("tile_x", cols),
-        ("col", cols),
-        ("x", cols * side),
-        ("tile_y", rows),
-        ("row", rows),
-        ("y", rows * side),
-    ];
+    let tile = tile_size(doc).unwrap_or(1.0);
+    let cells = CELL_NAMES.iter().map(|[x, y]| [(*x, cols), (*y, rows)]);
+    let pixels = PIXEL_NAMES
+        .iter()
+        .map(|[x, y]| [(*x, cols * tile), (*y, rows * tile)]);
+    let plain = [[("x", cols * side), ("y", rows * side)]];
+    let moves: Vec<(&str, f64)> = cells.chain(pixels).chain(plain).flatten().collect();
     match &mut value {
         Value::Array(xy) => {
             for (at, by) in [cols * side, rows * side].into_iter().enumerate() {

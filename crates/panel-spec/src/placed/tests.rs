@@ -132,7 +132,10 @@ fn objects_name_their_cell_or_their_position() {
             ("/spawn", [6, 2]),
         ]
     );
-    assert_eq!(found[1].side, 16.0);
+    // The goal's position is past the map in cells: pixels. The door has
+    // only its cell, so no unit to its position.
+    assert_eq!(found[2].side, 16.0);
+    assert_eq!(found[1].side, 1.0);
 }
 
 #[test]
@@ -206,4 +209,118 @@ fn a_maps_size_is_its_rows_and_longest_row() {
     assert_eq!(size_of(&json!({}), "/t"), [0, 0]);
     assert_eq!(tile_size(&json!({"tile_size": 0})), None);
     assert_eq!(tile_size(&json!({"meta": {"tile_size": 8}})), Some(8.0));
+}
+
+/// Live run 12's Pond Bank Hop layout, its grid cut to two rows: objects
+/// whose `x`/`y` are cells though the file says its tile size.
+fn pond_bank() -> Value {
+    json!({
+        "tile_size": 16,
+        "width": 48,
+        "height": 14,
+        "tile_legend": ["grass-top", "dirt"],
+        "grid": [["empty"], ["dirt"]],
+        "start": {"x": 1, "y": 9},
+        "goal": {"x": 46, "y": 7},
+        "enemies": [{"character_id": "character/beetle", "x": 19, "y": 9,
+            "patrol_min_x": 17, "patrol_max_x": 21, "patrol_y": 9}],
+        "flies": [{"x": 13, "y": 8, "detour": false}, {"x": 44, "y": 4, "detour": true}],
+        "hop_envelope": {"max_horizontal_gap_tiles": 3},
+    })
+}
+
+#[test]
+fn objects_whose_positions_all_fit_as_cells_are_cells() {
+    let doc = pond_bank();
+    let found = placed_in(&doc, "/grid", [14, 48]);
+    assert_eq!(
+        cells(&found),
+        [
+            ("/enemies/0", [9, 19]),
+            ("/flies/0", [8, 13]),
+            ("/flies/1", [4, 44]),
+            ("/goal", [7, 46]),
+            ("/start", [9, 1]),
+        ]
+    );
+    assert!(found.iter().all(|one| one.side == 1.0));
+    // A drag writes cells back, not pixels.
+    let start = found.iter().find(|one| one.pointer == "/start").unwrap();
+    assert_eq!(moved(&doc, start, [10, 3]), Some(json!({"x": 3, "y": 10})));
+    let beetle = &found[0];
+    assert_eq!(
+        moved(&doc, beetle, [9, 20]),
+        Some(json!({"character_id": "character/beetle", "x": 20, "y": 9,
+            "patrol_min_x": 17, "patrol_max_x": 21, "patrol_y": 9}))
+    );
+}
+
+#[test]
+fn objects_past_the_map_in_cells_are_pixels_member_by_member() {
+    let doc = json!({
+        "tile_size": 16,
+        "tiles": [[0]],
+        // Pixels: one fly is past the map in cells, so all of them are.
+        "flies": [{"x": 8, "y": 8}, {"x": 136, "y": 40}],
+        // Cells: every one fits.
+        "keys": [{"x": 3, "y": 1}],
+    });
+    let found = placed_in(&doc, "/tiles", [10, 20]);
+    assert_eq!(
+        cells(&found),
+        [
+            ("/flies/0", [0, 0]),
+            ("/flies/1", [2, 8]),
+            ("/keys/0", [1, 3])
+        ]
+    );
+    assert_eq!(found[0].side, 16.0);
+    assert_eq!(found[2].side, 1.0);
+    assert_eq!(
+        moved(&doc, &found[0], [1, 1]),
+        Some(json!({"x": 24, "y": 24}))
+    );
+    // With no tile size, positions past the map are nowhere.
+    let bare = json!({"tiles": [[0]], "spawn": {"x": 40, "y": 104}});
+    assert!(placed_in(&bare, "/tiles", [10, 20]).is_empty());
+}
+
+#[test]
+fn a_named_unit_wins_over_the_guess() {
+    let doc = json!({
+        "tile_size": 16,
+        "tiles": [[0]],
+        // Named pixels, though they fit as cells.
+        "coin": {"x_px": 8, "y_px": 8},
+        "gem": {"pixel_x": 40, "pixel_y": 24},
+        "bat": {"px": 72, "py": 88},
+        // Named cells, though the file says its tile size.
+        "door": {"cell_x": 3, "cell_y": 1},
+    });
+    let found = placed_in(&doc, "/tiles", [10, 20]);
+    assert_eq!(
+        cells(&found),
+        [
+            ("/bat", [5, 4]),
+            ("/coin", [0, 0]),
+            ("/door", [1, 3]),
+            ("/gem", [1, 2]),
+        ]
+    );
+    let at = |pointer: &str| found.iter().find(|one| one.pointer == pointer).unwrap();
+    assert_eq!(
+        moved(&doc, at("/coin"), [1, 2]),
+        Some(json!({"x_px": 40, "y_px": 24}))
+    );
+    assert_eq!(
+        moved(&doc, at("/bat"), [0, 0]),
+        Some(json!({"px": 8, "py": 8}))
+    );
+    assert_eq!(
+        moved(&doc, at("/door"), [2, 4]),
+        Some(json!({"cell_x": 4, "cell_y": 2}))
+    );
+    // Named pixels with no tile size are nowhere.
+    let bare = json!({"tiles": [[0]], "coin": {"x_px": 8, "y_px": 8}});
+    assert!(placed_in(&bare, "/tiles", [10, 20]).is_empty());
 }

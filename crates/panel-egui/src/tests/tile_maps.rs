@@ -274,6 +274,54 @@ fn what_stands_on_a_map_is_marked_over_its_cells() {
 }
 
 #[test]
+fn a_marker_held_in_cells_is_drawn_on_its_cell_and_moved_in_cells() {
+    // Live run 12's layout said its tile size yet held its start and
+    // flies as `{x, y}` cells: they were read as pixels (every marker in
+    // row 0), and a drag wrote pixels over the cells.
+    let mut host = host_with(separate_set());
+    let level = host.items.get_mut("level/level-1").unwrap();
+    let doc = level.parts[0].value.as_mut().unwrap();
+    doc["start"] = json!({"x": 1, "y": 2});
+    doc["flies"] = json!([{"x": 3, "y": 1, "detour": false}]);
+    let mut harness = harness_of(LEVELS, host);
+    let map = harness
+        .get_by_role_and_label(
+            Role::Image,
+            "Tile map, 4 x 3 cells; on it: Flies 1, Start 1",
+        )
+        .rect();
+    let side = map.width().min(crate::media::TILE_CELL * 4.0) / 4.0;
+    let at = |[row, col]: [f32; 2]| map.min + egui::vec2(side * (col + 0.5), side * (row + 0.5));
+    // Each marker is drawn over its own cell.
+    let centres: Vec<Pos2> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Circle(circle) if map.contains(circle.center) => Some(circle.center),
+            _ => None,
+        })
+        .collect();
+    for cell in [[2.0, 1.0], [1.0, 3.0]] {
+        assert!(
+            centres.iter().any(|c| c.distance(at(cell)) < side / 2.0),
+            "no marker on {cell:?}: {centres:?}"
+        );
+    }
+    changes(&mut harness);
+    super::media_panels::drag(&mut harness, at([2.0, 1.0]), at([0.0, 2.0]));
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::SetPartValue {
+            item: "level/level-1".into(),
+            slot: "tilemap".into(),
+            path: "/start".into(),
+            value: json!({"x": 2, "y": 0}),
+        }]
+    );
+}
+
+#[test]
 fn a_marker_on_a_cell_too_small_to_read_is_a_dot() {
     let mut host = host_with(separate_set());
     let level = host.items.get_mut("level/level-1").unwrap();
