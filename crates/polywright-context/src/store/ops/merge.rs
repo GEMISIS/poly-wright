@@ -116,7 +116,7 @@ fn union_parts(ctx: &Ctx<'_>, merged: &mut ItemRecord, dup: &ItemRecord) {
         let many = ctx
             .catalog
             .slot(&kind, &part.slot)
-            .is_some_and(|slot| slot.many || slot.animation.is_some());
+            .is_some_and(|slot| slot.many || slot.animation().is_some());
         let empty = !merged.parts.iter().any(|own| own.slot == part.slot);
         if many || empty {
             merged.parts.push(part.clone());

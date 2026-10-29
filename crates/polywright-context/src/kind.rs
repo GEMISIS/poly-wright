@@ -31,9 +31,11 @@ use panel_spec::model::EditPolicy;
 use panel_spec::path::is_node_id;
 use panel_spec::schema::{self, FieldError};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 pub use animation::{AnimationSpec, AnimationState, AnimationStorage};
+pub use contracts::{PartSpec, spec_field};
+pub use panel_spec::contract::{Contract, ContractError, ContractRef};
 
 /// The core kind of any project file, in any format.
 pub const FILE: &str = "file";
@@ -202,14 +204,14 @@ pub struct PartSlot {
     /// `None` leaves it to the agent that makes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
-    /// What a picture in it must look like; `None` keeps pictures as they
-    /// come.
+    /// The contract its file holds to ([`panel_spec::contract`]), such as
+    /// `tile_sheet@1`; every project kind's part names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image: Option<ImageSpec>,
-    /// The named animation states its picture has, such as idle and walk;
-    /// `None` for a still picture.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation: Option<AnimationSpec>,
+    pub contract: Option<ContractRef>,
+    /// The kind's values of its contract's spec, which every item shares
+    /// unless it gives its own ([`contracts`]).
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub spec: Map<String, Value>,
 }
 
 /// The largest side, in pixels, an [`ImageSpec`] asks for.
@@ -247,18 +249,6 @@ impl ImageSpec {
                 .filter(|side| (1..=MAX_IMAGE_SIDE).contains(side))
         };
         Some((side(width)?, side(height)?))
-    }
-
-    /// `Err` saying what is wrong with `size`, when one is given and is
-    /// not `<width>x<height>`.
-    fn check(&self, slot: &str) -> Result<(), String> {
-        match (&self.size, self.dimensions()) {
-            (Some(size), None) => Err(format!(
-                "its part {slot:?} has the image size {size:?}: write it as <width>x<height> \
-                 in pixels, such as \"64x64\", each side 1 to {MAX_IMAGE_SIDE}"
-            )),
-            _ => Ok(()),
-        }
     }
 
     /// The spec in words, such as "64x64 pixels, pixel art, transparent
@@ -686,8 +676,8 @@ fn slot(name: &str, accepts: &[&str], many: bool, description: &str) -> PartSlot
         many,
         description: description.to_owned(),
         purpose: None,
-        image: None,
-        animation: None,
+        contract: None,
+        spec: Map::new(),
     }
 }
 
@@ -744,15 +734,11 @@ impl PartSlot {
                  type/* or */*",
                 self.name
             )),
-            None => {
-                if let Some(image) = &self.image {
-                    image.check(&self.name)?;
-                }
-                match &self.animation {
-                    Some(animation) => animation.check(&self.name, &self.accepts),
-                    None => Ok(()),
-                }
-            }
+            None if self.contract.is_none() => Ok(()),
+            None => match contracts::slot_errors(self).first() {
+                Some(error) => Err(format!("its part {:?}: {error}", self.name)),
+                None => Ok(()),
+            },
         }
     }
 
@@ -1023,7 +1009,19 @@ impl KindCatalog {
                 }
             }
         }
-        Ok(())
+        let kind_of = |id: &str| {
+            self.kinds
+                .get(id)
+                .or_else(|| pending.iter().find(|k| k.id.as_str() == id))
+                .cloned()
+        };
+        match contracts::design_errors(kind, &kind_of)
+            .into_iter()
+            .find(|error| error.pointer.ends_with("/spec/tileset"))
+        {
+            Some(error) => Err(format!("its tile map: {error}")),
+            None => Ok(()),
+        }
     }
 
     /// `kind` with what it inherits merged in: the base's parts and refs,
@@ -1031,7 +1029,7 @@ impl KindCatalog {
     /// ones; and the base's layout when it has none.
     fn resolve(&self, mut kind: KindDef) -> KindDef {
         let Some(base) = kind.extends.as_ref().and_then(|id| self.kinds.get(id)) else {
-            return kind;
+            return contracts::with_spec_fields(kind);
         };
         let mut parts: Vec<PartSlot> = base
             .parts
@@ -1045,12 +1043,26 @@ impl KindCatalog {
             .map(|r| take_named(&mut kind.refs, &r.name, |own| &own.name).unwrap_or(r.clone()))
             .collect();
         refs.append(&mut kind.refs);
-        KindDef {
+        contracts::with_spec_fields(KindDef {
             parts,
             refs,
             layout: kind.layout.or_else(|| base.layout.clone()),
             ..kind
-        }
+        })
+    }
+
+    /// The contract and spec of `kind`'s part `slot` for an item whose
+    /// fields are `fields` ([`contracts::part_spec`]); `None` when there is
+    /// no such slot or it names no contract.
+    pub fn part_spec(
+        &self,
+        kind: &str,
+        slot: &str,
+        fields: &serde_json::Map<String, Value>,
+    ) -> Option<Result<PartSpec, Vec<ContractError>>> {
+        let def = self.get(kind)?;
+        let part = def.parts.iter().find(|part| part.name == slot)?;
+        contracts::part_spec(def, part, fields)
     }
 
     /// The kind `id`, resolved, if the catalog has it.
@@ -1167,6 +1179,7 @@ pub fn leviath_registry(rows: &BTreeMap<String, MimeRow>) -> Result<MimeRegistry
 
 pub mod adopt;
 pub mod animation;
+pub mod contracts;
 pub mod lint;
 mod paths;
 pub mod pieces;

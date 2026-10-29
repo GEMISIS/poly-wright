@@ -20,7 +20,6 @@
 //! states = [{ name = "idle", frames = 4 }, { name = "walk", frames = 6 }]
 //! ```
 
-use panel_spec::path::is_node_id;
 use serde::{Deserialize, Serialize};
 
 use super::ImageSpec;
@@ -137,60 +136,6 @@ impl AnimationSpec {
             self.frame_size,
             self.fps
         )
-    }
-
-    /// `Err` saying what is wrong with the declaration on the part `slot`,
-    /// which takes `accepts`.
-    pub(crate) fn check(&self, slot: &str, accepts: &[String]) -> Result<(), String> {
-        let wrong = |why: String| Err(format!("its part {slot:?} is animated, but {why}"));
-        if self.frame_dimensions().is_none() {
-            return wrong(format!(
-                "its frame size {:?} is not <width>x<height> in pixels, such as \"64x64\"",
-                self.frame_size
-            ));
-        }
-        if !(1..=MAX_FPS).contains(&self.fps) {
-            return wrong(format!("its fps {} is not from 1 to {MAX_FPS}", self.fps));
-        }
-        if self.states.is_empty() {
-            return wrong("it names no states, such as idle and walk".to_owned());
-        }
-        if self.states.len() > MAX_STATES {
-            return wrong(format!("it has more than {MAX_STATES} states"));
-        }
-        let pictures = accepts
-            .iter()
-            .all(|pattern| pattern.trim().to_ascii_lowercase().starts_with("image/"));
-        if !pictures {
-            return wrong("it does not take only pictures: accept image/*".to_owned());
-        }
-        for (at, state) in self.states.iter().enumerate() {
-            if !is_node_id(&state.name) {
-                return wrong(format!(
-                    "the state {:?} needs a name of lowercase letters, digits, \"-\" and \"_\"",
-                    state.name
-                ));
-            }
-            if self.states[..at]
-                .iter()
-                .any(|other| other.name == state.name)
-            {
-                return wrong(format!("two states are named {:?}", state.name));
-            }
-            if !(1..=MAX_FRAMES).contains(&state.frames) {
-                return wrong(format!(
-                    "the state {:?} has {} frames, not 1 to {MAX_FRAMES}",
-                    state.name, state.frames
-                ));
-            }
-            if state.fps.is_some_and(|fps| !(1..=MAX_FPS).contains(&fps)) {
-                return wrong(format!(
-                    "the state {:?} has an fps outside 1 to {MAX_FPS}",
-                    state.name
-                ));
-            }
-        }
-        Ok(())
     }
 }
 

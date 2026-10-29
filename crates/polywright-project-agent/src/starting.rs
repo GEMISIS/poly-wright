@@ -43,16 +43,15 @@ use chrono::Utc;
 use leviath_core::mime::MimeRegistry;
 use polywright_backend::tools::{
     DispatchArgs, FieldType, ProposeProjectArgs, ProposedAgent, ProposedField, ProposedKind,
-    ProposedSlot, StepBy, WorkflowStep,
+    StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
-use polywright_core::kind::animation::DEFAULT_FPS;
 use polywright_core::kind::{
-    AnimationSpec, AnimationState, AnimationStorage, DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog,
-    KindDef, KindId, KindRef, Layout, PartSlot, RefDef, adopt, lint,
+    ContractRef, DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot,
+    RefDef, adopt, contracts, lint,
 };
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA, needs_a_model};
 use polywright_core::store::StoreError;
@@ -139,6 +138,7 @@ impl Service {
                 problems.push(format!("The kind {:?}: {why}.", def.id.as_str()));
             }
         }
+        problems.extend(contracts::design_lines(&defs));
         let (catalog, invalid) = KindCatalog::with_project(defs);
         problems.extend(invalid.iter().map(ToString::to_string));
         let mut agents: BTreeSet<&str> = BTreeSet::new();
@@ -621,13 +621,13 @@ fn kind_def(kind: &ProposedKind) -> Result<KindDef, String> {
                 many: slot.many,
                 description: slot.description.clone(),
                 purpose: None,
-                animation: animation_spec(slot)?,
-                image: (slot.image_size.is_some() || slot.image_alpha || slot.image_pixel_art)
-                    .then(|| ImageSpec {
-                        size: slot.image_size.as_ref().map(|size| size.trim().to_string()),
-                        alpha: slot.image_alpha,
-                        pixel_art: slot.image_pixel_art,
-                    }),
+                contract: match slot.contract.trim() {
+                    "" => None,
+                    named => Some(ContractRef::parse(named).map_err(|why| {
+                        format!("the part {:?} of {:?}: {why}", slot.name, kind.id)
+                    })?),
+                },
+                spec: slot.spec.clone(),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -831,57 +831,6 @@ fn default_value(name: &str, field: &ProposedField, text: &str) -> Result<Value,
                 .collect::<Vec<_>>()
         )),
     }
-}
-
-/// The animation a proposed slot declares, if it declares one.
-fn animation_spec(slot: &ProposedSlot) -> Result<Option<AnimationSpec>, String> {
-    let size = slot.animation_size.as_deref().map(str::trim).unwrap_or("");
-    let states = slot.animation_states.as_deref().unwrap_or_default();
-    if size.is_empty() && states.trim().is_empty() {
-        return Ok(None);
-    }
-    let storage = match slot.animation_storage.as_deref().map(str::trim) {
-        None | Some("" | "sheet") => AnimationStorage::Sheet,
-        Some("frames") => AnimationStorage::Frames,
-        Some(other) => {
-            return Err(format!(
-                "an animation's storage is \"sheet\" or \"frames\", not {other:?}"
-            ));
-        }
-    };
-    let states = states
-        .split(',')
-        .filter(|text| !text.trim().is_empty())
-        .map(|text| animation_state(&slot.name, text))
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(Some(AnimationSpec {
-        frame_size: size.to_string(),
-        fps: slot.animation_fps.unwrap_or(DEFAULT_FPS),
-        storage,
-        states,
-    }))
-}
-
-/// One animation state written `name:frames` or `name:frames:once`.
-fn animation_state(slot: &str, text: &str) -> Result<AnimationState, String> {
-    let wrong = || {
-        format!(
-            "the animation state {text:?} of the part {slot:?} is not name:frames, such as \
-             \"idle:4\", or name:frames:once, such as \"attack:3:once\""
-        )
-    };
-    let parts: Vec<&str> = text.split(':').map(str::trim).collect();
-    let (name, frames, looping) = match parts.as_slice() {
-        [name, frames] => (name, frames, true),
-        [name, frames, "once"] => (name, frames, false),
-        _ => return Err(wrong()),
-    };
-    Ok(AnimationState {
-        name: (*name).to_string(),
-        frames: frames.parse().map_err(|_| wrong())?,
-        looping,
-        fps: None,
-    })
 }
 
 /// The lint's advice on `kinds`: what each wants changed that code can't

@@ -1,0 +1,147 @@
+//! A part's file held to its contract: the checks every writer and reader
+//! of a JSON part shares, and what a writer is told of the part.
+//!
+//! A JSON part is checked by its contract and the item's spec, never by
+//! guesses at its members ([`check_json`]): a `tile_map@1` is read as the
+//! one shape its contract says, its size the spec's and its cells tiles of
+//! the tile set it links (that set's own spec, [`tiles_of`]); a `values@1`
+//! holds only the item's fields, each as its schema takes it.
+
+use serde_json::{Value, json};
+
+use panel_spec::contract::{
+    self, Contract, ContractError, tile_map, tile_sheet::SheetSpec, values,
+};
+
+use super::PartSpec;
+use crate::item::{ItemKey, ItemRecord};
+use crate::kind::KindCatalog;
+
+/// How an item is looked up by its key.
+pub type Lookup<'a> = &'a dyn Fn(&ItemKey) -> Option<ItemRecord>;
+
+/// `bytes`, a JSON part held to `spec`, checked: a short result when it
+/// holds to its contract, else every problem. `tiles` are the names of
+/// the tiles a map's linked set has, `None` when it links none; `fields`
+/// the item's kind's fields schema, for a values file. `None` for a part
+/// whose contract is not written as JSON.
+pub fn check_json(
+    spec: &PartSpec,
+    bytes: &[u8],
+    tiles: Option<&[String]>,
+    fields: Option<&Value>,
+) -> Option<Result<String, Vec<ContractError>>> {
+    let contract = spec.contract.contract;
+    if !contract.is_json() {
+        return None;
+    }
+    let doc: Value = match serde_json::from_slice(bytes) {
+        Ok(doc) => doc,
+        Err(error) => {
+            let error = ContractError::new("", "JSON", error.to_string())
+                .fix("write the part as one JSON value");
+            return Some(Err(vec![error]));
+        }
+    };
+    if contract == Contract::TileMap {
+        let map = spec.map()?;
+        return Some(tile_map::read(&doc, &map, tiles).map(|read| {
+            format!(
+                "{}x{} cells, {} placed",
+                read.width,
+                read.height,
+                read.entities.len()
+            )
+        }));
+    }
+    let errors = values::check(&doc, fields);
+    Some(match errors.is_empty() {
+        true => Ok(format!(
+            "{} values",
+            doc.as_object().map_or(0, serde_json::Map::len)
+        )),
+        false => Err(errors),
+    })
+}
+
+/// The tile sheet `record`'s map, held to `map`, draws from: the item its
+/// ref `map.tileset` links to, by its id, and that item's sheet spec.
+/// `None` when it links none, or the linked item's spec isn't complete.
+pub fn tiles_of(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    map: &tile_map::MapSpec,
+    load: Lookup<'_>,
+) -> Option<(String, SheetSpec)> {
+    let link = record.refs.iter().find(|link| link.name == map.tileset)?;
+    let set = load(&ItemKey {
+        kind: link.kind.clone(),
+        id: link.id.clone(),
+    })?;
+    let def = catalog.get(set.kind.as_str())?;
+    let slot = def
+        .parts
+        .iter()
+        .find(|slot| slot.holds(Contract::TileSheet))?;
+    let spec = catalog
+        .part_spec(set.kind.as_str(), &slot.name, &set.fields)?
+        .ok()?;
+    Some((set.id.0.clone(), spec.sheet()?))
+}
+
+/// `bytes` as `record`'s part `slot`, checked by its contract and its spec
+/// ([`check_json`]), linked items found with `load`; `None` when that is no
+/// JSON part. A JSON part whose spec isn't complete is the spec's problems.
+pub fn check_part(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    bytes: &[u8],
+    load: Lookup<'_>,
+) -> Option<Result<String, Vec<ContractError>>> {
+    let kind = record.kind.as_str();
+    let spec = match catalog.part_spec(kind, slot, &record.fields)? {
+        Ok(spec) => spec,
+        Err(errors) => {
+            let json = catalog
+                .slot(kind, slot)
+                .and_then(|part| part.contract)
+                .is_some_and(|c| c.contract.is_json());
+            return json.then_some(Err(errors));
+        }
+    };
+    let tiles = spec
+        .map()
+        .and_then(|map| tiles_of(catalog, record, &map, load))
+        .map(|(_, sheet)| sheet.names());
+    let fields = catalog.get(kind).and_then(|def| def.fields.as_ref());
+    check_json(&spec, bytes, tiles.as_deref(), fields)
+}
+
+/// What whoever makes or writes `record`'s part `slot` is told of it, as
+/// one JSON object: its contract, its spec, its file's schema and, for a
+/// map, the tile set it draws from (its item id and its tiles by name, in
+/// order). `Err` with the spec's problems when it isn't complete; `None`
+/// when the part names no contract.
+pub fn part_context(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    load: Lookup<'_>,
+) -> Option<Result<Value, Vec<ContractError>>> {
+    let spec = match catalog.part_spec(record.kind.as_str(), slot, &record.fields)? {
+        Ok(spec) => spec,
+        Err(errors) => return Some(Err(errors)),
+    };
+    let mut context = contract::context(spec.contract, slot, &spec.spec);
+    if let Some(map) = spec.map() {
+        context["tileset"] = match tiles_of(catalog, record, &map, load) {
+            Some((id, sheet)) => json!({"item": id, "tiles": sheet.names()}),
+            None => Value::Null,
+        };
+    }
+    Some(Ok(context))
+}
+
+#[cfg(test)]
+mod tests;

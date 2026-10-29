@@ -286,7 +286,7 @@ impl Contract {
                  tile sheet or null, and the entities placed on it"
             }
             Self::Values => "the item's values for the project's code: a JSON object of its fields",
-            Self::Audio => "a sound, made for its purpose",
+            Self::Audio => "a sound (its slot's purpose says what for)",
             Self::Video => "a clip of width x height pixels",
             Self::Model3d => "a 3D model",
             Self::Text => "text read as text, such as a script or notes",
@@ -328,8 +328,6 @@ impl Contract {
             Self::TileMap => tile_map::spec_properties(),
             Self::Values | Self::Model3d => json!({}),
             Self::Audio => json!({
-                "purpose": {"enum": ["music", "sound_effect", "speech", "ambience"],
-                            "description": "What the sound is for."},
                 "loop": switch(false, "Whether it loops seamlessly."),
                 "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600,
                             "description": "About how long it lasts."},
@@ -363,7 +361,15 @@ impl Contract {
             (Self::TileSheet, Need::Make) => &["tile_size", "tiles"],
             (Self::SpriteAnimation, _) => &["frame_size", "states"],
             (Self::TileMap, _) => &["width", "height", "tileset"],
-            (Self::Audio, _) => &["purpose"],
+            _ => &[],
+        }
+    }
+
+    /// The parameters only a kind gives, never an item: what links the
+    /// part to others (a map's `tileset` names one of the kind's refs).
+    pub const fn kind_only(self) -> &'static [&'static str] {
+        match self {
+            Self::TileMap => &["tileset"],
             _ => &[],
         }
     }

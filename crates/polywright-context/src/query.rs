@@ -21,7 +21,7 @@ use std::path::Path;
 
 use panel_spec::binding::{Binding, ItemRef, LogFilter, Source};
 use panel_spec::error::{ErrorCode, PanelError};
-use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart, ViewState};
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart, SliceSpec, ViewState};
 use serde_json::Value;
 
 use crate::bus::Changed;
@@ -64,6 +64,33 @@ fn locked(
         }
     }
     out
+}
+
+/// Each contracted part of `record`'s kind in `catalog`, by slot, with the
+/// item's spec of it.
+fn specs(record: &ItemRecord, catalog: &KindCatalog) -> BTreeMap<String, SliceSpec> {
+    let Some(def) = catalog.get(record.kind.as_str()) else {
+        return BTreeMap::new();
+    };
+    def.parts
+        .iter()
+        .filter_map(|slot| {
+            let found = catalog.part_spec(record.kind.as_str(), &slot.name, &record.fields)?;
+            let spec = match found {
+                Ok(spec) => SliceSpec {
+                    contract: spec.contract,
+                    spec: spec.spec,
+                    problems: Vec::new(),
+                },
+                Err(problems) => SliceSpec {
+                    contract: slot.contract?,
+                    spec: Value::Null,
+                    problems,
+                },
+            };
+            Some((slot.name.clone(), spec))
+        })
+        .collect()
 }
 
 /// `record` as a view sees it, its parts' status and working copies read
@@ -130,6 +157,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         pending: false,
         locked: locked(record, catalog, root),
         starts: BTreeMap::new(),
+        specs: specs(record, catalog),
     };
     let key = record.key();
     for (at, (now, address)) in now.iter().zip(item.addresses()).enumerate() {

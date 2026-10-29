@@ -6,8 +6,7 @@
 //! A part keeps one file per piece ([`super::PartSlot::many`]), so each
 //! piece is its own picture, drawn on its own and saved as its own file.
 //! How many there are is what the dispatch asks for (its count), else the
-//! names the item gives its pieces ([`TILE_NAMES`]), else the files the
-//! part has (a remake redraws each), else one. Each piece's file is the
+//! files the part has (a remake redraws each), else one. Each piece's file is the
 //! part's file of that place: the item's own file there, when it has one,
 //! else the next name the kind's layout gives the part's pieces that no
 //! file of it holds, every one numbered from 1 (`<id>-tiles-1.png` to
@@ -21,32 +20,26 @@
 //! project ([`STAGING`]), `<n>.png` for piece `n` (from 1); PolyWright
 //! cuts each to the part's picture rules and puts it at its file.
 //!
-//! **A sheet.** A part that keeps one picture bigger than a tile (a tile
-//! set's atlas) is made the same way when its item names its tiles: an
-//! image model draws one picture well and a precise grid of them never
-//! (live run 12's model drew twelve tiles as a 4 by 3 grid on a 1600 pixel
-//! square, for a 128 pixel sheet of 16 pixel cells). So each named tile is
-//! drawn as a piece of its own, and PolyWright packs them into the sheet
-//! ([`Sheet`], [`PiecesJob::packed`]): piece `n` is the sheet's `n`th cell
-//! of the item's tile size, read left to right, top to bottom, the order
-//! the tile editor and a game engine's atlas cut it in.
+//! **A sheet.** A `tile_sheet@1` part keeps one picture, the grid of the
+//! tiles its spec names ([`panel_spec::contract::tile_sheet`]). An image
+//! model draws one picture well and a precise grid of them never (live run
+//! 12's model drew twelve tiles as a 4 by 3 grid on a 1600 pixel square,
+//! for a 128 pixel sheet of 16 pixel cells; run 14's drew a 4646x468
+//! strip), so each tile is drawn as a piece of its own, told its shape and
+//! its look from the spec, and PolyWright packs them into the sheet
+//! ([`Sheet`], [`PiecesJob::packed`]): piece `n` is the spec's `n`th tile
+//! and the sheet's `n`th cell, row by row.
 
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use panel_spec::contract::tile_sheet::TileSpec;
+
 use super::{KindId, Layout};
 
 /// The folder of its copy of the project a run hands its pieces back in.
 pub const STAGING: &str = ".pw-pieces";
-
-/// The item field that names a set's pieces, in order: the names a tile
-/// map's legend and a tile set's panels call its tiles by.
-pub const TILE_NAMES: &str = "tile_names";
-
-/// The item field that says a set's tile size: a number of pixels (`16`)
-/// or `<width>x<height>`.
-pub const TILE_SIZE: &str = "tile_size";
 
 /// The most pieces one task draws.
 pub const MAX_PIECES: u32 = 24;
@@ -63,11 +56,11 @@ pub struct Sheet {
 
 impl Sheet {
     /// The sheet of `size` cut into `tile` cells; `None` when a cell is
-    /// empty or the sheet holds fewer than two.
+    /// empty or the sheet holds none.
     #[must_use]
     pub fn new(size: (u32, u32), tile: (u32, u32)) -> Option<Self> {
         let sheet = Self { size, tile };
-        (tile.0 > 0 && tile.1 > 0 && sheet.cells() > 1).then_some(sheet)
+        (tile.0 > 0 && tile.1 > 0 && sheet.cells() > 0).then_some(sheet)
     }
 
     /// How many cells a row holds.
@@ -91,22 +84,6 @@ impl Sheet {
     }
 }
 
-/// The tile size a [`TILE_SIZE`] field's `value` says, as width and
-/// height; `None` when it says none.
-#[must_use]
-pub fn tile_of(value: &serde_json::Value) -> Option<(u32, u32)> {
-    let side = |side: u64| u32::try_from(side).ok().filter(|side| *side > 0);
-    match value {
-        serde_json::Value::Number(number) => number.as_u64().and_then(side).map(|s| (s, s)),
-        serde_json::Value::String(text) => {
-            let (width, height) = text.split_once(['x', 'X'])?;
-            let parse = |text: &str| text.trim().parse::<u64>().ok().and_then(side);
-            Some((parse(width)?, parse(height)?))
-        }
-        _ => None,
-    }
-}
-
 /// One piece to draw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Piece {
@@ -117,6 +94,12 @@ pub struct Piece {
     pub name: Option<String>,
     /// The project file it lands as.
     pub path: String,
+    /// Whether it fills its cell or stands on it, when its spec says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<PieceShape>,
+    /// How it looks, as its spec says it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub look: String,
 }
 
 /// Making some of a part's pieces.
@@ -226,6 +209,8 @@ impl PiecesJob {
                     .map(|name| name.trim().to_owned())
                     .filter(|name| !name.is_empty()),
                 path,
+                shape: None,
+                look: String::new(),
             })
             .collect();
         if pieces.is_empty() {
@@ -251,18 +236,18 @@ impl PiecesJob {
         })
     }
 
-    /// The job of drawing each of the tiles `names` names as a piece, for
-    /// `part`, a kind's slot that keeps them packed in one `sheet` at
-    /// `path`: piece `n` is the `n`th name and the sheet's `n`th cell.
-    /// Every piece is drawn: a sheet is remade whole.
+    /// The job of drawing each of the tiles `tiles` (a sheet's spec's) as
+    /// a piece, for `part`, a kind's slot that keeps them packed in one
+    /// `sheet` at `path`: piece `n` is the `n`th tile and the sheet's `n`th
+    /// cell. Every piece is drawn: a sheet is remade whole.
     pub fn packed(
         part: (&KindId, &str),
         path: &str,
-        names: &[String],
+        tiles: &[TileSpec],
         sheet: Sheet,
     ) -> Result<Self, String> {
         let (kind, slot) = part;
-        let count = u32::try_from(names.len()).unwrap_or(u32::MAX);
+        let count = u32::try_from(tiles.len()).unwrap_or(u32::MAX);
         if !(1..=MAX_PIECES).contains(&count) {
             return Err(format!(
                 "one task draws 1 to {MAX_PIECES} of a sheet's tiles, one a piece, not {count}"
@@ -272,17 +257,19 @@ impl PiecesJob {
             let ((width, height), (tw, th)) = (sheet.size, sheet.tile);
             return Err(format!(
                 "the {slot} sheet of {width}x{height} pixels holds {} tiles of {tw}x{th}, not \
-                 the {count} its item names",
+                 the {count} its spec names",
                 sheet.cells()
             ));
         }
-        let pieces = names
+        let pieces = tiles
             .iter()
             .zip(1..)
-            .map(|(name, n)| Piece {
+            .map(|(tile, n)| Piece {
                 n,
-                name: Some(name.trim().to_owned()).filter(|name| !name.is_empty()),
+                name: Some(tile.name.clone()),
                 path: path.to_owned(),
+                shape: Some(tile.shape),
+                look: tile.look.clone(),
             })
             .collect();
         Ok(Self {
@@ -336,10 +323,17 @@ impl PiecesJob {
             Some(name) => format!("the {name} piece of the {} part", self.slot),
             None => format!("the one piece of the {} part described below", self.slot),
         };
+        let told = match piece.shape {
+            Some(shape) => format!("It is a {}. ", shape.word()),
+            None => format!(
+                "Its words below say whether it is a {} or a {}. ",
+                PieceShape::Fill.word(),
+                PieceShape::Subject.word()
+            ),
+        };
         format!(
             "Draw exactly one picture of {what}, and none of the set's other pieces: never a \
-             sheet, a grid, a row or a set of several pieces. Its words below say whether it \
-             is a {FILL} or a {SUBJECT}. A {FILL} (ground, dirt, stone, water, sky: a surface \
+             sheet, a grid, a row or a set of several pieces. {told}A {FILL} (ground, dirt, stone, water, sky: a surface \
              the set repeats side by side) covers the whole picture edge to edge and tiles \
              seamlessly, with no frame, border, outline or margin around it. A {SUBJECT} (a \
              leaf, a sign, a platform: a thing placed on a surface) is drawn alone on a plain \
@@ -383,9 +377,14 @@ impl PiecesJob {
                 (None, false) => ", new to the set (give it a name of its own, none of those)",
                 _ => "",
             };
+            let what = match (piece.shape, piece.look.is_empty()) {
+                (Some(shape), true) => format!(", a {}", shape.word()),
+                (Some(shape), false) => format!(", a {}: {}", shape.word(), piece.look),
+                (None, _) => String::new(),
+            };
             let _ = writeln!(
                 text,
-                "- {}{new}: save it as {}",
+                "- {}{what}{new}: save it as {}",
                 Self::called(piece),
                 Self::staged(piece.n)
             );
@@ -457,107 +456,12 @@ impl PiecesAsk {
     }
 }
 
-/// The most words a piece's name has.
-pub const MAX_NAME_WORDS: usize = 4;
-
-/// The name the words written for a piece begin with: what is before the
-/// first colon of their first line, past a leading `piece 3`, in lowercase
-/// words joined by dashes (`grass-top: a full ground tile` is
-/// `grass-top`, as is `piece 1 (grass top): ...`). `None` when there is no
-/// colon, or what is before it is no short name (1 to
-/// [`MAX_NAME_WORDS`] words of letters and digits, one a letter).
-#[must_use]
-pub fn name_in(text: &str) -> Option<String> {
-    let line = text.lines().find(|line| !line.trim().is_empty())?;
-    let (head, _) = line.split_once(':')?;
-    let head = head.trim();
-    let head = match (head.get(..5), head.get(5..)) {
-        (Some(word), Some(rest)) if word.eq_ignore_ascii_case("piece") => rest
-            .trim_start()
-            .trim_start_matches(|c: char| c.is_ascii_digit()),
-        _ => head,
-    };
-    let words: Vec<String> = head
-        .split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '(' | ')'))
-        .filter(|word| !word.is_empty())
-        .map(str::to_lowercase)
-        .collect();
-    let plain = words
-        .iter()
-        .all(|word| word.chars().all(|c| c.is_ascii_alphanumeric()));
-    let lettered = words
-        .iter()
-        .any(|word| word.chars().any(|c| c.is_ascii_alphabetic()));
-    ((1..=MAX_NAME_WORDS).contains(&words.len()) && plain && lettered).then(|| words.join("-"))
-}
-
 /// What a piece is: a surface its set repeats side by side, or a thing
-/// placed on one. The plan says which in the words it writes for the
-/// piece ([`shape_in`]), so the picture model draws a [`PieceShape::Fill`]
-/// edge to edge and a [`PieceShape::Subject`] on a plain background, and
-/// landing cuts each as it is: a fill cropped of any frame drawn around
-/// it, a subject cut out of its background.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PieceShape {
-    /// A surface that tiles edge to edge: ground, dirt, stone, water, sky.
-    Fill,
-    /// A thing placed on a surface: a leaf, a flower, a sign, a platform.
-    Subject,
-}
-
-impl PieceShape {
-    /// The word the plan writes for it.
-    #[must_use]
-    pub const fn word(self) -> &'static str {
-        match self {
-            Self::Fill => "fill",
-            Self::Subject => "subject",
-        }
-    }
-}
-
-/// What the words written for a piece say it is: the first word after the
-/// colon that ends its name (`dirt: fill. Packed earth ...`), when that is
-/// [`PieceShape::word`] of one; `None` otherwise.
-#[must_use]
-pub fn shape_in(text: &str) -> Option<PieceShape> {
-    let line = text.lines().find(|line| !line.trim().is_empty())?;
-    let (_, rest) = line.split_once(':')?;
-    let word = rest
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .find(|word| !word.is_empty())?
-        .to_ascii_lowercase();
-    [PieceShape::Fill, PieceShape::Subject]
-        .into_iter()
-        .find(|shape| shape.word() == word)
-}
-
-/// The name a piece gets when nothing names it, so that a set whose
-/// other pieces are named names every piece: its part and place
-/// (`tiles-7`).
-#[must_use]
-pub fn unnamed(slot: &str, n: usize) -> String {
-    format!("{slot}-{n}")
-}
-
-/// Whether an item of `kind` in `catalog`, its fields `fields`, may keep
-/// `names` as its [`TILE_NAMES`] field: they break its kind's field schema
-/// no more than its fields do (a kind whose fields take nothing they
-/// don't list, `additionalProperties: false`, and list no `tile_names`,
-/// refuses them).
-#[must_use]
-pub fn names_fit(
-    catalog: &super::KindCatalog,
-    kind: &str,
-    fields: &serde_json::Map<String, serde_json::Value>,
-    names: &[String],
-) -> bool {
-    let mut named = fields.clone();
-    named.insert(TILE_NAMES.to_owned(), serde_json::json!(names));
-    let before = catalog.field_errors(kind, &serde_json::Value::Object(fields.clone()));
-    let after = catalog.field_errors(kind, &serde_json::Value::Object(named));
-    after.len() <= before.len()
-}
+/// placed on one, as a tile sheet's spec says each tile is. The picture
+/// model draws a fill edge to edge and a subject on a plain background,
+/// and landing cuts each as it is: a fill cropped of any frame drawn
+/// around it, a subject cut out of its background.
+pub use panel_spec::contract::tile_sheet::Shape as PieceShape;
 
 #[cfg(test)]
 mod tests;

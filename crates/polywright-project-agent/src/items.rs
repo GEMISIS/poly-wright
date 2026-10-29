@@ -375,7 +375,7 @@ impl Service {
         for named in produces {
             let slots = named.slots(&catalog).into_iter();
             for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
-                let Some(image) = &slot.image else { continue };
+                let Some(image) = slot.image() else { continue };
                 pieces |= crate::pieces::many_stills(slot);
                 // A sheet packed from its tiles is drawn a tile at a time:
                 // live run 12's brief asked for the 128x128 sheet itself.
@@ -590,11 +590,13 @@ fn kind_line(text: &mut String, kind: &KindDef) {
             slot.name,
             slot.accepts.join(", ")
         );
-        if let Some(image) = &slot.image {
-            let _ = write!(text, " (kept as {})", image.describe());
-        }
-        if let Some(animation) = &slot.animation {
-            let _ = write!(text, " (animated: {})", animation.describe());
+        if let Some(contract) = slot.contract {
+            let _ = write!(text, " ({contract}");
+            if !slot.spec.is_empty() {
+                let spec = serde_json::Value::Object(slot.spec.clone());
+                let _ = write!(text, ": {}", panel_spec::contract::describe(&spec));
+            }
+            text.push(')');
         }
     }
     for link in &kind.refs {

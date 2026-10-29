@@ -63,6 +63,7 @@ use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::animation::job::STAGING;
 use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
+use polywright_core::kind::{Contract, PartSpec};
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
@@ -424,13 +425,26 @@ impl Service {
             Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
         };
         let made = sniffed.or_else(|| MimeType::parse(&output.mime).ok());
-        let spec = landing
-            .catalog
-            .slot(key.kind.as_str(), slot)
-            .and_then(|slot| slot.image.as_ref());
+        // The part is made to its spec: the item's own values over its
+        // kind's.
+        let fields = landing
+            .load(key)
+            .ok()
+            .flatten()
+            .map(|record| record.fields)
+            .unwrap_or_default();
+        let part = landing.catalog.part_spec(key.kind.as_str(), slot, &fields);
+        let part = part.and_then(Result::ok);
+        if let Some(part) = &part {
+            contract_holds(part, &bytes)?;
+        }
+        let spec = part.as_ref().and_then(PartSpec::picture_rules).or_else(|| {
+            let found = landing.catalog.slot(key.kind.as_str(), slot);
+            found.and_then(PartSlot::image)
+        });
         // A picture is redrawn or cut to fit when it can be; bytes that
         // aren't a picture stay as they are, and the part says what they are.
-        let converted = match spec {
+        let converted = match &spec {
             Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
                 Some(made_to_fit(&bytes, spec, &mime))
             }
@@ -659,10 +673,43 @@ fn place<'a>(
     let found = fits(&mime).or_else(|| (mime.kind() == "image").then(redrawn).flatten());
     // A picture its slot makes demands of is kept as PNG, which has alpha.
     match found {
-        Some((_, slot, ref made)) if slot.image.is_some() && made.kind() == "image" => {
+        Some((_, slot, ref made)) if slot.image().is_some() && made.kind() == "image" => {
             redrawn().or(found)
         }
         other => other,
+    }
+}
+
+/// `Err` when `bytes`, a file handed back for a part held to `part`, can
+/// never be kept as it: a tile sheet is packed by PolyWright from its tiles,
+/// each drawn alone ([`crate::pieces`]), so a whole sheet a model drew is
+/// refused (live run 14's 4646x468 strip, sliced by every reader into 1536
+/// "tiles"); a JSON part is checked against its contract's file schema.
+fn contract_holds(part: &PartSpec, bytes: &[u8]) -> Result<(), String> {
+    match part.contract.contract {
+        Contract::TileSheet => Err(format!(
+            "a tile sheet ({}) is packed by PolyWright from its tiles, each drawn alone; a \
+             whole sheet handed back is never kept",
+            part.contract
+        )),
+        Contract::TileMap | Contract::Values => {
+            let schema = part.contract.contract.file_schema().unwrap_or_default();
+            let doc: serde_json::Value = serde_json::from_slice(bytes)
+                .map_err(|error| format!("it isn't JSON ({error})"))?;
+            let errors = panel_spec::contract::from_schema(
+                panel_spec::schema::validate(&schema, &doc),
+                &doc,
+            );
+            match errors.is_empty() {
+                true => Ok(()),
+                false => Err(format!(
+                    "it breaks its contract {}:\n{}",
+                    part.contract,
+                    panel_spec::contract::lines(&errors)
+                )),
+            }
+        }
+        _ => Ok(()),
     }
 }
 

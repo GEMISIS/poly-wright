@@ -9,7 +9,8 @@
 //! writes in `.polywright/local/staged/<run>/` before the run starts.
 //!
 //! - **Read:** `describe_registry`, `describe_catalog`, `find_items`,
-//!   `read_item`, `read_asset` (the composite picture, or its layer stack).
+//!   `read_item`, `read_asset` (the composite picture, or its layer stack),
+//!   `describe_part` (a part's contract and spec, [`parts`]).
 //!   Reading an item pins the version the run saw: what it proposes about
 //!   the item is held if the item changes after.
 //! - **Propose:** `propose_create`, `propose_set_field`, `propose_set_asset`,
@@ -20,7 +21,7 @@
 //!   rehearsed on top of the run's earlier proposals
 //!   ([`polywright_context::store::rehearse`]), so an `OutOfScope` or a
 //!   `SchemaViolation` comes back as a structured error the agent can act
-//!   on; one that passes is staged with its base version pinned, and
+//!   on (a JSON part's file is held to its contract first); one that passes is staged with its base version pinned, and
 //!   placed when the run is over.
 //! - **Panels:** `check_panel_spec` checks a spec against the catalog and
 //!   the model, each problem with the edit that fixes it and, while there
@@ -73,12 +74,13 @@ pub const COMMAND: &str = "context-mcp";
 pub const SERVER: &str = "items";
 
 /// The tools that read.
-pub const READ_TOOLS: [&str; 5] = [
+pub const READ_TOOLS: [&str; 6] = [
     "describe_registry",
     "describe_catalog",
     "find_items",
     "read_item",
     "read_asset",
+    "describe_part",
 ];
 
 /// The tools that stage a proposal.
@@ -261,6 +263,7 @@ fn all_specs() -> Vec<Value> {
         }), &[])}),
         json!({"name": "read_item", "description": "One item whole: its version, fields, files and links. Your proposals about it are held if it changes after you read it.", "inputSchema": object(json!({"item": item}), &["item"])}),
         json!({"name": "read_asset", "description": "An item's file in a slot as it shows now, its working copy's visible layers on top, as a picture; with layers true, the layer stack instead.", "inputSchema": object(json!({"item": item, "slot": {"type": "string"}, "layers": {"type": "boolean"}}), &["item", "slot"])}),
+        json!({"name": "describe_part", "description": "The contract an item's part holds to, as one JSON object: its spec (what to make, exactly), its file's JSON Schema and, for a tile map, its tile set's tiles by name. Read it before you make or write the part; a file you point the part at is checked against it.", "inputSchema": object(json!({"item": item, "slot": {"type": "string"}}), &["item", "slot"])}),
         json!({"name": "propose_create", "description": "Propose a new item. Possible duplicates are checked when it is placed: say what to do about one with on_duplicate.", "inputSchema": object(proposal(json!({
             "kind": {"type": "string"}, "id": {"type": "string"}, "fields": {"type": "object"},
             "on_duplicate": {"type": "string", "enum": ["ask", "reuse", "variant_of", "derived_from", "related_to", "create_anyway"]}
@@ -428,6 +431,7 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "find_items" => find_items(&run, args),
         "read_item" => read_item(&mut run, args),
         "read_asset" => read_asset(&run, args),
+        "describe_part" => parts::describe_part(&run, args),
         "check_panel_spec" => check_panel(&run, args).map(|checked| {
             let clean = checked.errors.is_empty();
             let mut answer = json!({"errors": checked.errors});
@@ -706,7 +710,8 @@ fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
         },
         "propose_set_asset" => {
             let (item, slot, path) = (field("item")?, field("slot")?, field("path")?);
-            wrote(run, &path)?;
+            let bytes = wrote(run, &path)?;
+            parts::holds_contract(run, (&item, &slot), &bytes)?;
             Mutation::SetAsset { item, slot, path }
         }
         "propose_link" | "propose_unlink" => {
@@ -742,11 +747,11 @@ fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
     ))
 }
 
-/// Whether the run wrote the file at the project path `path`: it is in
-/// its copy of the project, and not as the project has it. A slot is
-/// pointed only at a file the run made, never at another of the
+/// The file the run wrote at the project path `path`, when it wrote one:
+/// it is in its copy of the project, and not as the project has it. A slot
+/// is pointed only at a file the run made, never at another of the
 /// project's.
-fn wrote(run: &Run, path: &str) -> Result<(), PanelError> {
+fn wrote(run: &Run, path: &str) -> Result<Vec<u8>, PanelError> {
     let at = panel_spec::path::ProjectPath::new(path)
         .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))?;
     let copy = run
@@ -761,7 +766,7 @@ fn wrote(run: &Run, path: &str) -> Result<(), PanelError> {
         .root()
         .and_then(|root| std::fs::read(root.join(at.as_str())).ok());
     match copy {
-        Some(bytes) if project.as_ref() != Some(&bytes) => Ok(()),
+        Some(bytes) if project.as_ref() != Some(&bytes) => Ok(bytes),
         _ => Err(PanelError::new(
             ErrorCode::OutOfScope,
             format!("{path} isn't a file this run wrote: point a slot only at a file you made"),
@@ -1176,6 +1181,8 @@ fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
         }
     }
 }
+
+mod parts;
 
 #[cfg(test)]
 pub(crate) mod tests;

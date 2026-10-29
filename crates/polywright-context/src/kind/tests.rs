@@ -212,8 +212,8 @@ fn mime_patterns_are_exact_types_families_or_anything() {
             many: false,
             description: String::new(),
             purpose: None,
-            animation: None,
-            image: None,
+            contract: None,
+            spec: serde_json::Map::new(),
         };
         assert_eq!(slot.check(), Ok(()), "{good}");
     }
@@ -224,8 +224,8 @@ fn mime_patterns_are_exact_types_families_or_anything() {
             many: false,
             description: String::new(),
             purpose: None,
-            animation: None,
-            image: None,
+            contract: None,
+            spec: serde_json::Map::new(),
         };
         let error = slot.check().unwrap_err();
         assert!(error.contains("is not a mime pattern"), "{error}");
@@ -629,26 +629,21 @@ accepts = ["video/*"]
 }
 
 #[test]
-fn a_slot_may_say_what_its_pictures_look_like() {
+fn a_slot_says_what_its_pictures_look_like_by_its_contract() {
     let def: KindDef = toml::from_str(
         "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
-         accepts = [\"image/*\"]\nimage = { size = \"64x32\", alpha = true, pixel_art = true }\n\
-         [[parts]]\nname = \"icon\"\naccepts = [\"image/*\"]\nimage = { alpha = true }\n\
+         accepts = [\"image/*\"]\ncontract = \"image@1\"\n\
+         spec = { width = 64, height = 32, alpha = true, pixel_art = true }\n\
          [[parts]]\nname = \"photo\"\naccepts = [\"image/*\"]\n",
     )
     .unwrap();
-    let spec = def.parts[0].image.as_ref().unwrap();
+    let spec = def.parts[0].image().unwrap();
     assert_eq!(spec.dimensions(), Some((64, 32)));
     assert_eq!(
         spec.describe(),
         "64x32 pixels, pixel art, transparent background"
     );
-    let icon = def.parts[1].image.as_ref().unwrap();
-    assert_eq!(
-        (icon.dimensions(), icon.describe().as_str()),
-        (None, "transparent background")
-    );
-    assert_eq!(def.parts[2].image, None);
+    assert_eq!(def.parts[1].image(), None);
     let sized = ImageSpec {
         size: Some("8x8".to_owned()),
         ..ImageSpec::default()
@@ -659,7 +654,7 @@ fn a_slot_may_say_what_its_pictures_look_like() {
     // It round-trips, leaving out what is not set.
     let text = toml::to_string(&def).unwrap();
     assert_eq!(toml::from_str::<KindDef>(&text).unwrap(), def);
-    assert!(!text.contains("size = \"\""), "{text}");
+    assert!(!text.contains("spec = {}"), "{text}");
 }
 
 #[test]
@@ -670,27 +665,28 @@ fn an_image_size_must_be_width_by_height_in_pixels() {
             ..ImageSpec::default()
         };
         assert!(spec.dimensions().is_some(), "{good}");
-        assert_eq!(spec.check("frame"), Ok(()), "{good}");
     }
-    for bad in [
-        "64", "0x8", "8x0", "4097x8", "axb", "-1x4", "8x", "x8", "8x8x8", "",
-    ] {
-        let slot = PartSlot {
-            name: "frame".to_owned(),
-            accepts: vec!["image/*".to_owned()],
-            many: false,
-            description: String::new(),
-            purpose: None,
-            animation: None,
-            image: Some(ImageSpec {
-                size: Some(bad.to_owned()),
-                ..ImageSpec::default()
-            }),
+    for bad in ["64", "0x8", "8x0", "4097x8", "axb", "8x", ""] {
+        let spec = ImageSpec {
+            size: Some(bad.to_owned()),
+            ..ImageSpec::default()
         };
-        let error = slot.check().unwrap_err();
-        assert!(error.contains("<width>x<height>"), "{bad}: {error}");
-        assert!(error.contains(&format!("{bad:?}")), "{bad}: {error}");
+        assert_eq!(spec.dimensions(), None, "{bad}");
     }
+    let slot = PartSlot {
+        name: "frame".to_owned(),
+        accepts: vec!["image/*".to_owned()],
+        many: false,
+        description: String::new(),
+        purpose: None,
+        contract: Some(ContractRef::current(Contract::Image)),
+        spec: json!({"width": 0, "height": 8})
+            .as_object()
+            .cloned()
+            .unwrap(),
+    };
+    let error = slot.check().unwrap_err();
+    assert!(error.contains("/spec/width"), "{error}");
 }
 
 #[test]

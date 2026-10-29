@@ -39,8 +39,8 @@ fn image_slot() -> Vec<PartSlot> {
         many: false,
         description: "The computed picture.".to_owned(),
         purpose: None,
-        image: None,
-        animation: None,
+        contract: None,
+        spec: serde_json::Map::new(),
     }]
 }
 

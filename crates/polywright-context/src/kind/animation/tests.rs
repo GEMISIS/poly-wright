@@ -10,14 +10,6 @@ states = [{ name = "idle", frames = 4 }, { name = "attack", frames = 3, loop = f
     .unwrap()
 }
 
-fn images() -> Vec<String> {
-    vec!["image/*".to_owned()]
-}
-
-fn problem(spec: &AnimationSpec, accepts: &[String]) -> String {
-    spec.check("sprite", accepts).unwrap_err()
-}
-
 #[test]
 fn a_declaration_reads_with_its_defaults() {
     let spec = spec();
@@ -25,7 +17,6 @@ fn a_declaration_reads_with_its_defaults() {
     assert_eq!(spec.storage, AnimationStorage::Sheet);
     assert!(spec.states[0].looping);
     assert!(!spec.states[1].looping);
-    assert_eq!(spec.check("sprite", &images()), Ok(()));
 }
 
 #[test]
@@ -58,56 +49,6 @@ fn its_parts_are_read_from_the_declaration() {
     assert!(folder.describe().ends_with("a folder of frames"));
 }
 
-#[test]
-fn a_bad_frame_size_is_refused() {
-    for bad in ["64", "0x8", "axb", ""] {
-        let mut spec = spec();
-        spec.frame_size = bad.to_owned();
-        assert!(problem(&spec, &images()).contains("frame size"), "{bad}");
-        assert_eq!(spec.frame_dimensions(), None);
-    }
-}
-
-#[test]
-fn the_speed_and_the_states_are_bounded() {
-    for fps in [0, MAX_FPS + 1] {
-        let mut spec = spec();
-        spec.fps = fps;
-        assert!(problem(&spec, &images()).contains("fps"));
-    }
-    let mut none = spec();
-    none.states.clear();
-    assert!(problem(&none, &images()).contains("no states"));
-    let mut many = spec();
-    many.states = (0..=MAX_STATES)
-        .map(|n| AnimationState {
-            name: format!("s{n}"),
-            frames: 1,
-            looping: true,
-            fps: None,
-        })
-        .collect();
-    assert!(problem(&many, &images()).contains("more than"));
-}
-
-#[test]
-fn a_state_needs_a_name_frames_and_a_sane_speed() {
-    let mut named = spec();
-    named.states[0].name = "Idle Pose".to_owned();
-    assert!(problem(&named, &images()).contains("needs a name"));
-    let mut twice = spec();
-    twice.states[1].name = "idle".to_owned();
-    assert!(problem(&twice, &images()).contains("two states"));
-    for frames in [0, MAX_FRAMES + 1] {
-        let mut spec = spec();
-        spec.states[0].frames = frames;
-        assert!(problem(&spec, &images()).contains("frames, not"));
-    }
-    let mut fast = spec();
-    fast.states[1].fps = Some(0);
-    assert!(problem(&fast, &images()).contains("outside"));
-}
-
 fn character(animation: &str) -> crate::kind::KindDef {
     toml::from_str(&format!(
         r#"
@@ -118,9 +59,8 @@ fields = {{ type = "object", properties = {{ health = {{ type = "integer" }} }} 
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-
-[parts.animation]
-{animation}
+contract = "sprite_animation@1"
+spec = {{ {animation} }}
 "#
     ))
     .unwrap()
@@ -128,9 +68,9 @@ accepts = ["image/*"]
 
 #[test]
 fn a_kind_keeps_an_animated_part_and_the_catalog_checks_it() {
-    let good = character("frame_size = \"32x32\"\nstates = [{ name = \"idle\", frames = 2 }]");
+    let good = character("frame_size = \"32x32\", states = [{ name = \"idle\", frames = 2 }]");
     let sprite = &good.parts[0];
-    assert_eq!(sprite.animation.as_ref().unwrap().fps, DEFAULT_FPS);
+    assert_eq!(sprite.animation().unwrap().fps, DEFAULT_FPS);
     let text = toml::to_string_pretty(&good).unwrap();
     assert_eq!(toml::from_str::<crate::kind::KindDef>(&text).unwrap(), good);
     let (catalog, problems) = crate::kind::KindCatalog::with_project(vec![good]);
@@ -139,20 +79,23 @@ fn a_kind_keeps_an_animated_part_and_the_catalog_checks_it() {
         catalog
             .slot("character", "sprite")
             .unwrap()
-            .animation
+            .animation()
             .is_some()
     );
-    let bad = character("frame_size = \"big\"\nstates = [{ name = \"idle\", frames = 2 }]");
+    let bad = character("frame_size = \"big\", states = [{ name = \"idle\", frames = 2 }]");
     let (_, problems) = crate::kind::KindCatalog::with_project(vec![bad]);
     assert_eq!(problems.len(), 1);
-    assert!(problems[0].message.contains("frame size"), "{problems:?}");
+    assert!(
+        problems[0].message.contains("/spec/frame_size"),
+        "{problems:?}"
+    );
 }
 
 #[test]
 fn a_stored_kind_with_a_reserved_field_name_still_loads() {
     // Field values live under a record's `fields`, so nothing collides:
     // only a proposal is advised against the name.
-    let mut taken = character("frame_size = \"32x32\"\nstates = [{ name = \"idle\", frames = 2 }]");
+    let mut taken = character("frame_size = \"32x32\", states = [{ name = \"idle\", frames = 2 }]");
     taken.fields =
         Some(serde_json::json!({"type": "object", "properties": {"id": {"type": "string"}}}));
     let (catalog, problems) = crate::kind::KindCatalog::with_project(vec![taken]);
@@ -162,12 +105,8 @@ fn a_stored_kind_with_a_reserved_field_name_still_loads() {
 
 #[test]
 fn only_a_picture_part_may_be_animated() {
-    let spec = spec();
-    for accepts in [
-        vec!["audio/*".to_owned()],
-        vec!["image/*".into(), "*/*".into()],
-    ] {
-        assert!(problem(&spec, &accepts).contains("accept image/*"));
-    }
-    assert_eq!(spec.check("sprite", &["Image/PNG".to_owned()]), Ok(()));
+    let mut audio = character("frame_size = \"32x32\", states = [{ name = \"idle\", frames = 2 }]");
+    audio.parts[0].accepts = vec!["audio/*".to_owned()];
+    let (_, problems) = crate::kind::KindCatalog::with_project(vec![audio]);
+    assert!(problems[0].message.contains("/accepts/0"), "{problems:?}");
 }

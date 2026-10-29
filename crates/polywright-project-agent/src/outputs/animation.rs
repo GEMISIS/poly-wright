@@ -250,26 +250,6 @@ impl crate::service::Service {
         notes: &mut Vec<String>,
     ) -> Option<Landed> {
         let dir = &landing.workspace.dir;
-        let slot = landing.catalog.slot(job.kind.as_str(), &job.slot);
-        let Some((slot, spec)) = slot.and_then(|slot| slot.animation.as_ref().map(|a| (slot, a)))
-        else {
-            clear(dir);
-            notes.push(format!(
-                "{}'s part {} is no longer animated, so its frames weren't kept.",
-                job.kind, job.slot
-            ));
-            return None;
-        };
-        let rules = frame_rules(spec, slot.image.as_ref());
-        let drawn = drawn(dir, job, &rules, notes);
-        clear(dir);
-        if drawn.key.is_none() && drawn.frames.is_empty() {
-            notes.push(format!(
-                "The run handed back no frames for {}'s {} (none in {STAGING}).",
-                job.kind, job.slot
-            ));
-            return None;
-        }
         let output = RunOutput {
             name: String::new(),
             path: String::new(),
@@ -282,10 +262,40 @@ impl crate::service::Service {
         let mut item = match landing.load(&key) {
             Ok(found) => found.unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone())),
             Err(error) => {
+                clear(dir);
                 notes.push(format!("PolyWright couldn't read {key}: {error}"));
                 return None;
             }
         };
+        // The item's spec: its own states and frame size over the kind's.
+        let part = landing
+            .catalog
+            .part_spec(job.kind.as_str(), &job.slot, &item.fields)
+            .and_then(Result::ok);
+        let found = landing.catalog.slot(job.kind.as_str(), &job.slot);
+        let Some((slot, part, spec)) = found
+            .zip(part)
+            .and_then(|(slot, part)| part.animation().map(|spec| (slot, part, spec)))
+        else {
+            clear(dir);
+            notes.push(format!(
+                "{}'s part {} is no longer animated by a complete spec, so its frames weren't \
+                 kept.",
+                job.kind, job.slot
+            ));
+            return None;
+        };
+        let spec = &spec;
+        let rules = frame_rules(spec, part.picture_rules().as_ref());
+        let drawn = drawn(dir, job, &rules, notes);
+        clear(dir);
+        if drawn.key.is_none() && drawn.frames.is_empty() {
+            notes.push(format!(
+                "The run handed back no frames for {}'s {} (none in {STAGING}).",
+                job.kind, job.slot
+            ));
+            return None;
+        }
         let mut animation = files::read(dir, &item, &slot.name, spec);
         let (placed, undrawn, short) = place(&mut animation, (job, spec), drawn, notes);
         let kind = key.kind.as_str();

@@ -333,7 +333,7 @@ impl ItemRecord {
         let one_file = |name: &str| {
             catalog
                 .slot(kind, name)
-                .is_some_and(|s| !s.many && s.animation.is_none())
+                .is_some_and(|s| !s.many && s.animation().is_none())
         };
         for (name, held) in crowded(&slots, &one_file) {
             out.push(format!(

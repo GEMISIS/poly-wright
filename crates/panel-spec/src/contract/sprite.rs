@@ -78,6 +78,12 @@ pub struct SpriteSpec {
     /// Which way it faces.
     #[serde(default)]
     pub facing: Facing,
+    /// Whether its frames stand on a transparent background.
+    #[serde(default = "yes")]
+    pub alpha: bool,
+    /// Whether it is pixel art.
+    #[serde(default)]
+    pub pixel_art: bool,
     /// `sheet` or `frames`.
     #[serde(default = "sheet")]
     pub storage: String,
@@ -102,6 +108,10 @@ pub(super) fn spec_properties() -> Value {
                 "description": "Frames per second of a state with none of its own."},
         "facing": {"enum": ["right", "left", "front", "none"], "default": "right",
                    "description": "Which way it faces as drawn."},
+        "alpha": {"type": "boolean", "default": true,
+                  "description": "Whether its frames stand on a transparent background."},
+        "pixel_art": {"type": "boolean", "default": false,
+                      "description": "Whether it is pixel art, scaled with hard edges."},
         "storage": {"enum": ["sheet", "frames"], "default": "sheet",
                     "description": "sheet: one picture, a row per state; frames: a file per frame."},
         "states": {

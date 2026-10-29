@@ -50,11 +50,11 @@ use std::path::Path;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::files::write_atomic;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::files;
 use polywright_core::kind::animation::job::{
     AnimationJob, KEY, KeyPose, PREVIOUS, STAGING, StatePlan,
 };
+use polywright_core::kind::{Contract, KindCatalog};
 use polywright_core::specialist::ProjectSpecialist;
 use serde_json::{Value, json};
 
@@ -103,22 +103,36 @@ pub(crate) fn prepare(
             .slots(catalog)
             .into_iter()
             .filter(|slot| only.is_none_or(|only| only == slot.name))
-            .find_map(|slot| slot.animation.as_ref().map(|spec| (named, slot, spec)))
+            .find(|slot| slot.holds(Contract::SpriteAnimation))
+            .map(|slot| (named, slot))
     });
-    let Some((named, slot, spec)) = found else {
+    let Some((named, slot)) = found else {
         return Ok(None);
     };
     // The target's part, when the target is of the animated kind.
     let target = target.filter(|record| record.kind == named.kind);
+    // What it is made by is the item's spec: its own states and frame size
+    // over the kind's.
+    let fields = target
+        .map(|record| record.fields.clone())
+        .unwrap_or_default();
+    let part = match catalog.part_spec(named.kind.as_str(), &slot.name, &fields) {
+        Some(Ok(part)) => part,
+        Some(Err(errors)) => return Err(crate::pieces::spec_problem(&slot.name, &errors)),
+        None => return Ok(None),
+    };
+    let Some(spec) = part.animation() else {
+        return Ok(None);
+    };
+    let spec = &spec;
     let index = target
         .and_then(|record| files::load_index(root, record, &slot.name))
         .map(|(_, index)| index);
     let ask = args.animation.clone().unwrap_or_default();
     let mut job = AnimationJob::plan((&named.kind, &slot.name), spec, &ask, index.as_ref())?;
-    job.rules = slot
-        .image
-        .as_ref()
-        .map(|image| image.describe())
+    job.rules = part
+        .picture_rules()
+        .map(|rules| rules.describe())
         .unwrap_or_default();
     let animation = target.map(|record| files::read(root, record, &slot.name, spec));
     // A key pose its index names but whose file is gone is drawn anew.
