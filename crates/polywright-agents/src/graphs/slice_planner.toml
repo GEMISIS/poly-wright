@@ -135,7 +135,9 @@ anything: PolyWright shows them the plan and its cost.
    ("water-top" and "water"). Links go to items made before them. A data part of an item
    (JSON or text, such as a level's tile map) that an agent in `kinds`
    makes is a piece of media for that agent (a level's layout for the
-   level designer), with "every cell filled" in what it makes. Only a short
+   level designer), with "every cell written, an empty one as `null`" in
+   what it makes: a tile map's cell names its tile, and an empty cell is
+   `null`, never a word of your own such as "empty". Only a short
    one no agent makes is planned with its item, as its `text` (the slot and
    the whole content, in the format the part takes: a tile map's every
    row of cells, never only its size), so it lands on its item; never

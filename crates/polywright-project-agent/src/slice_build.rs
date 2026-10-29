@@ -395,7 +395,8 @@ pub(crate) fn code_brief(
         task.push_str(&format!("\n\n{LAID_OUT}\n{}", laid_out.join("\n")));
         acceptance.push(
             "Each item's part listed that the code makes or needs is written whole at its \
-             listed path: a grid such as a tile map with every cell filled, never only its size"
+             listed path: a grid such as a tile map with every cell written (an empty one as \
+             `null`), never only its size"
                 .to_string(),
         );
         if laid_out.iter().any(|line| line.contains(LAYOUT_SAID)) {

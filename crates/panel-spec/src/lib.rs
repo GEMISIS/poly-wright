@@ -35,6 +35,7 @@ pub mod shape;
 pub mod slice;
 pub mod spec;
 pub mod suggest;
+pub mod tiles;
 pub mod validate;
 pub mod yaml;
 

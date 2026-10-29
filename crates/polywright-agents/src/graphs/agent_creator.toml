@@ -507,6 +507,17 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   from nothing spends money on a generic result. When a media stage is the
   only output stage, the working stages before it have just the gated edge
   and a failed plan fails the run.
+- A stage that writes an item's data part (a tile map, a table, a config)
+  writes it in the format `task` states for that part: PolyWright states
+  each part's contract there on every dispatch (a tile map's cells and its
+  empty cell, a sheet's index). Never fix a format of your own for a part
+  in a prompt, where it can contradict what `task` says. A stage that
+  checks the work checks it against that statement in `task` as well as
+  the brief, and has an edge back to the stage that makes it, so a failure
+  is fixed within the run: the report stage that ends the run cannot send
+  work back, so it reports what the checks found and judges nothing anew.
+  Live run 13's level layout was checked against its brief alone, passed,
+  and its report then failed the task over a contract the check never read.
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
   and "output": {"format": "markdown", "instructions": "<its sections, in

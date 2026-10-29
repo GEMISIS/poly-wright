@@ -163,7 +163,13 @@ fn a_stub_in_the_plan_goes_to_the_agent_that_makes_it_and_a_real_one_stays() {
         ),
         ("level/pond-hop", "tilemap", "level-designer")
     );
-    assert!(piece.what.contains("every cell filled"), "{}", piece.what);
+    assert!(
+        piece
+            .what
+            .contains("every cell written, an empty one as `null`"),
+        "{}",
+        piece.what
+    );
     assert!(piece.what.contains("has no cells"), "{}", piece.what);
 }
 
@@ -210,7 +216,7 @@ fn save_item_refuses_a_stub_data_part() {
     let refused = unit.service.save_item(&planned(STUB)).unwrap_err();
     assert_eq!(
         refused,
-        "level/pond-hop's tilemap has no cells: write it whole (every cell filled), or leave \
+        "level/pond-hop's tilemap has no cells: write it whole (every cell written, an empty one as `null`), or leave \
          the part out for the agent that makes it."
     );
     assert!(unit.service.data_slot("level", "tilemap"));

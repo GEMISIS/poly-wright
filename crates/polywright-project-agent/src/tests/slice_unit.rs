@@ -1535,8 +1535,8 @@ fn the_code_writing_a_layout_is_told_its_tile_set_s_names_and_its_planned_size()
     let laid = unit.service.laid_out_parts(&plan);
     assert_eq!(laid.len(), 1, "{laid:?}");
     for said in [
-        "- level/one's map: levels/one-map.json It is drawn from tile-set/pond: its legend names \
-         each tile exactly as tile-set/pond does (or by its place from 0)",
+        "- level/one's map: levels/one-map.json It is drawn from tile-set/pond: each cell (or \
+         its legend) names its tile exactly as tile-set/pond does, or by its place from 0",
         "0 grass-top (art/tiles/pond-tiles-1.png), 1 dirt-fill (art/tiles/pond-tiles-2.png)",
         "6 sandy-shore (art/tiles/pond-tiles-7.png).",
         "It is 16 cells wide (its description places things up to column 15, counting from 0).",
@@ -1721,8 +1721,9 @@ fn a_level_map_drawn_by_its_own_agent_waits_for_its_tile_set_and_is_told_its_til
         crate::slice_landed::LANDED,
         "- tile-set/pond's tiles: art/tiles/pond-tiles-1.png (image/png, 16x16, tile 0: \
          grass-top)",
-        "It is drawn from tile-set/pond: its legend names each tile exactly as tile-set/pond \
-         does",
+        "It is drawn from tile-set/pond: each cell (or its legend) names its tile exactly as \
+         tile-set/pond does",
+        panel_spec::tiles::EMPTY_CELL_WORDS,
         "0 grass-top (art/tiles/pond-tiles-1.png), 1 dirt-fill (art/tiles/pond-tiles-2.png)",
         "It is 16 cells wide",
     ] {

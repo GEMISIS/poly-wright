@@ -2202,6 +2202,41 @@ fn the_creator_s_agents_gather_without_working_and_never_copy_a_field_or_paint_a
 }
 
 #[test]
+fn the_creator_s_checks_read_the_part_s_contract_in_the_task_and_send_failures_back() {
+    // Live run 13's Level Designer fixed its own map format in a prompt
+    // (`null` for an empty cell) while its task said a legend gives an
+    // empty cell "empty". Its validate stage checked the map against its
+    // brief alone and passed; its report stage, which cannot send work
+    // back, read the task, said FAIL, and the level never got a map. The
+    // slice planner had written "every cell as tile name or empty".
+    let catalog = catalog();
+    let design = stages(&catalog.agent_creator.graph)
+        .iter()
+        .find(|stage| stage["name"] == "design")
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .expect("a design stage");
+    for phrase in [
+        "writes it in the format `task` states for that part",
+        "Never fix a format of your own for a part",
+        "checks it against that statement in `task`",
+        "has an edge back to the stage that makes it",
+        "judges nothing anew",
+    ] {
+        assert!(design.contains(phrase), "says {phrase:?}");
+    }
+    let planner: String = stages(&catalog.slice_planner.graph)
+        .iter()
+        .filter_map(|stage| stage["system_prompt"].as_str())
+        .collect();
+    for phrase in [
+        "an empty cell is\n   `null`",
+        "never a word of your own such as \"empty\"",
+    ] {
+        assert!(planner.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
 fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
     let catalog = catalog();
     let creator = &catalog.agent_creator;

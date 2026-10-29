@@ -43,8 +43,9 @@ use std::collections::HashMap;
 use panel_spec::slice::SliceItem;
 use serde_json::{Map, Value, json};
 
-/// The legend names that are an empty cell, besides `null` and `""`.
-pub const EMPTY_NAMES: [&str; 4] = ["empty", "none", "blank", "air"];
+/// The empty cell's contract, the one every map's writer and reader is
+/// held to ([`panel_spec::tiles`]).
+pub use panel_spec::tiles::{EMPTY_NAMES, is_empty_name};
 /// The characters that are empty cells when no legend says otherwise.
 pub const BLANKS: [char; 2] = ['.', ' '];
 /// The slot a tile's picture is in when nothing names one.
@@ -235,18 +236,6 @@ impl TileSet {
             .iter()
             .map(|tile| tile.name.clone().unwrap_or_default())
             .collect()
-    }
-}
-
-/// Whether a legend's `value` makes a cell empty.
-pub fn is_empty_name(value: &Value) -> bool {
-    match value {
-        Value::Null => true,
-        Value::String(name) => {
-            let name = name.trim().to_lowercase();
-            name.is_empty() || EMPTY_NAMES.contains(&name.as_str())
-        }
-        _ => false,
     }
 }
 

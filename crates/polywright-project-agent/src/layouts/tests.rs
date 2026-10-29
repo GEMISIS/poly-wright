@@ -192,7 +192,8 @@ fn the_code_is_told_the_tile_set_s_names_in_order_and_the_planned_size() {
     let told = tiles_words(&pond_tiles());
     for said in [
         "drawn from tile-set/pondside-tiles",
-        "names each tile exactly as tile-set/pondside-tiles does (or by its place from 0)",
+        "each cell (or its legend) names its tile exactly as tile-set/pondside-tiles does, \
+         or by its place from 0",
         "0 grass-top (art/tiles/pondside-tiles-tiles-1.png), 1 dirt-fill (",
         "6 sandy-shore (art/tiles/pondside-tiles-tiles-7.png).",
     ] {
@@ -204,6 +205,14 @@ fn the_code_is_told_the_tile_set_s_names_in_order_and_the_planned_size() {
         ..pond_tiles()
     };
     assert!(tiles_words(&unnamed).contains("which names no tiles"));
+    // Live run 13: the brief said a legend gives an empty cell "empty", the
+    // map its agent wrote had `null` cells and no legend, and its report
+    // failed the task over it. Both the map's writer and the code that
+    // reads it are told the one contract the level editor reads by.
+    for told in [told.clone(), tiles_words(&unnamed)] {
+        assert!(told.contains(panel_spec::tiles::EMPTY_CELL_WORDS), "{told}");
+        assert!(!told.contains("an empty cell \"empty\""), "{told}");
+    }
     assert!(tiles_words(&unnamed).contains("0 (a.png)."));
     let more_names = TileSetOf {
         names: vec!["a".to_string(), String::new()],

@@ -39,14 +39,16 @@ pub(crate) const GRID_MEMBERS: [&str; 6] = ["cells", "tiles", "grid", "rows", "l
 /// The words that say a part is laid out on a grid.
 const GRID_WORDS: [&str; 7] = ["tile", "tilemap", "map", "grid", "layout", "cell", "board"];
 
-/// What a piece that lays out a data part is held to.
-pub(crate) const EVERY_CELL: &str = "every cell filled";
+/// What a piece that lays out a data part is held to: every cell there,
+/// an empty one as the map's empty cell ([`panel_spec::tiles`]), so "filled"
+/// is never read as "no empty cell".
+pub(crate) const EVERY_CELL: &str = "every cell written, an empty one as `null`";
 
 /// What a slice's piece that makes a data part is told, instead of the
 /// cheap-media hint: data is small already, so it is made whole.
 pub(crate) const WHOLE_DATA: &str = "This is the project's first working slice: keep it \
-    small, but write the part whole, in the JSON it takes: a grid with every cell filled, \
-    never only its size.";
+    small, but write the part whole, in the JSON it takes: a grid with every cell written, \
+    an empty one as `null`, never only its size.";
 
 /// Whether a part taking `accepts` keeps JSON.
 pub(crate) fn is_json(accepts: &[String]) -> bool {
