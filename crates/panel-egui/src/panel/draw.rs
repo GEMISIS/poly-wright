@@ -58,18 +58,27 @@ pub const MIN_HALF_HEIGHT: f32 = 180.0;
 /// little for two. A pane that needs more than its share (`least`, each
 /// pane's: an editor's pinned controls over the least of its view) takes
 /// it from the other, as far as the other keeps its own least; when both
-/// can't, the second (under, and so the one to fall out of view) wins.
+/// can't, the second (under, and so the one to fall out of view) wins,
+/// squeezing the first down to [`MIN_SQUEEZED_HEIGHT`] (live run 13's
+/// animation under its sheet, at 1200 x 800, was cropped with its
+/// transport out of its pane while the sheet kept 180 points).
 pub fn pane_heights(room: f32, gap: f32, ratio: f32, least: [f32; 2]) -> Option<(f32, f32)> {
     let left = room - gap;
     if !left.is_finite() || left < MIN_HALF_HEIGHT * 2.0 {
         return None;
     }
     let most = left - MIN_HALF_HEIGHT;
-    let [a, b] = least.map(|least| least.clamp(MIN_HALF_HEIGHT, most));
+    let a = least[0].clamp(MIN_HALF_HEIGHT, most);
+    let b = least[1].clamp(MIN_HALF_HEIGHT, left - MIN_SQUEEZED_HEIGHT);
+    let floor = MIN_HALF_HEIGHT.min(left - b);
     let share = left * ratio.clamp(0.1, 0.9);
-    let first = share.max(a).min(left - b).clamp(MIN_HALF_HEIGHT, most);
+    let first = share.max(a).min(left - b).clamp(floor, most);
     Some((first, left - first))
 }
+
+/// The least the first half of a vertical split keeps when the second
+/// needs more than [`MIN_HALF_HEIGHT`] leaves it.
+pub const MIN_SQUEEZED_HEIGHT: f32 = 120.0;
 
 /// The least height a view keeps in a pane over its pinned controls when
 /// the pane is sized: a row over its picture, the least picture and the

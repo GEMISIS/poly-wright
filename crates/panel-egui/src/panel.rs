@@ -15,7 +15,10 @@
 
 mod draw;
 
-pub use draw::{LAYOUT_STATE, LEAST_VIEW, pane_least, set_tab};
+pub use draw::{
+    LAYOUT_STATE, LEAST_VIEW, MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights, pane_least,
+    set_tab,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

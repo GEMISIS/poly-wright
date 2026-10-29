@@ -185,6 +185,10 @@ components:
 /// The brand host with the hero's frames and a script.
 fn playtest_host() -> FakeHost {
     let mut host = build_host();
+    let media = media_panels::media_host();
+    host.items.extend(media.items);
+    host.images.extend(media.images);
+    host.sizes.extend(media.sizes);
     let sprites = media_panels::sprite_host();
     host.items.extend(sprites.items);
     host.images.extend(sprites.images);
@@ -210,8 +214,16 @@ fn card_around(harness: &Harness<'static, Bench>, rect: egui::Rect) -> egui::Rec
 
 #[test]
 fn an_animation_under_its_sheet_shows_whole_with_its_transport() {
-    for size in SIZES {
-        let harness = panel_harness(view_of(PLAYTEST, None), playtest_host(), size);
+    // Its sheet as a strip of frames, and as the live panel had it: the
+    // sheet's picture on a canvas.
+    let canvas = PLAYTEST.replace(
+        "    component: view.sprite_sheet\n    bind: { linked: [\"sprite/hero\", frames] }",
+        "    component: view.image_canvas\n    bind: { item: \"brand_asset/honolulu\", asset: content }\n    controllers: [ctl.navigate]",
+    );
+    assert_ne!(canvas, PLAYTEST);
+    let specs = [PLAYTEST.to_owned(), canvas];
+    for (spec, size) in specs.iter().flat_map(|spec| SIZES.map(|size| (spec, size))) {
+        let harness = panel_harness(view_of(spec, None), playtest_host(), size);
         let play = harness.get_by_label(crate::packs::transport::PLAY).rect();
         let card = card_around(&harness, play);
         assert!(
@@ -235,6 +247,18 @@ fn an_animation_under_its_sheet_shows_whole_with_its_transport() {
             "at {size:?} the stage {stage:?} is not whole over Play {play:?} in {card:?}"
         );
     }
+}
+
+#[test]
+fn a_second_half_that_needs_more_squeezes_the_first_to_its_least() {
+    use crate::panel::{MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights};
+    // Live run 13's sheet over its animation at 1200 x 800.
+    let (first, second) = pane_heights(385.0, 8.0, 0.55, [220.0, 330.0]).unwrap();
+    assert_eq!(first, MIN_SQUEEZED_HEIGHT);
+    assert_eq!(second, 377.0 - MIN_SQUEEZED_HEIGHT);
+    // Asking for no more than the floor leaves the first its share.
+    let (first, _) = pane_heights(600.0, 0.0, 0.2, [0.0, 0.0]).unwrap();
+    assert_eq!(first, MIN_HALF_HEIGHT);
 }
 
 #[test]
