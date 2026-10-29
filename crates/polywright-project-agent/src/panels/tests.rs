@@ -418,3 +418,62 @@ fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
     let flagged = format!("{UNREPAIRED}\n- shots: unreadable: the title is cut off.");
     assert!(result.summary.contains(&flagged), "{}", result.summary);
 }
+
+#[test]
+fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
+    // Live run 9: the designer's last write fixed what its looks found,
+    // after they ran out; the summary called the panels unrepaired.
+    let unit = unit();
+    let lander = &unit.rig.lander;
+    let work = lander.open(&TaskId("task_d".to_string())).unwrap().dir;
+    let record = designer_task(&work, "shots, cards");
+    put(&work, "shots", &shots_spec("shots"));
+    put(&work, "cards", &shots_spec("cards"));
+    let problem = "unreadable: the title is cut off.".to_string();
+    // The shots' second look found the problem left, on an earlier write;
+    // the cards' look after their repair couldn't judge them.
+    let left = LookVerdict {
+        hash: "the shots as looked at".to_string(),
+        judged: Judged::Repair,
+        problems: vec![problem.clone()],
+        polish: Vec::new(),
+        summary: "Cut off.".to_string(),
+        round: 2,
+        repairing: vec![problem.clone()],
+    };
+    write_verdict(&work, "shots", &left);
+    let unjudged = LookVerdict::unjudged(
+        &crate::look_desk::panel_hash(&shots_spec("cards")),
+        "no answer",
+    );
+    let unjudged = LookVerdict {
+        repairing: vec![problem.clone()],
+        round: 2,
+        ..unjudged
+    };
+    write_verdict(&work, "cards", &unjudged);
+    let changed = |id: &str| Landed::Added(format!(".polywright/panels/{id}.yaml"));
+    lander.set_changes(&record.id, vec![changed("shots"), changed("cards")]);
+    let mut result = TaskResult::default();
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    assert_eq!(gathered.added.len(), 2);
+    assert!(gathered.unrepaired.is_empty(), "{:?}", gathered.unrepaired);
+    assert_eq!(
+        gathered.unlooked,
+        BTreeMap::from([
+            ("cards".to_string(), vec![problem.clone()]),
+            ("shots".to_string(), vec![problem.clone()]),
+        ])
+    );
+    gathered.report(&mut result);
+    let summary = &result.summary;
+    assert!(!summary.contains(UNREPAIRED), "{summary}");
+    for line in [
+        format!("{UNLOOKED}\n- cards: {problem}\n- shots: {problem}"),
+        "All 2 panels added are ready to use; cards and shots weren't looked at again after \
+         their last change."
+            .to_string(),
+    ] {
+        assert!(summary.contains(&line), "{line:?} in {summary}");
+    }
+}

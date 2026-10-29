@@ -24,6 +24,7 @@ use polywright_core::panel::{self, PanelStorage};
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult, TaskStatus};
 
 use crate::fence::PANEL_DIRS;
+use crate::look_desk::Standing;
 use crate::service::Service;
 
 /// The panel designer's id.
@@ -64,6 +65,11 @@ pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWr
 pub(crate) const UNREPAIRED: &str = "Added unrepaired (its look found these blocking, and no \
     look after a repair found them gone; ask the panel designer to make them):";
 
+/// What the summary says before what an earlier look found blocking a
+/// panel that was written again after its last look.
+pub(crate) const UNLOOKED: &str = "Not looked at again after their last change (an earlier look \
+    found these; the panels check, and may have fixed them):";
+
 /// What a designer task's run came to.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Gathered {
@@ -79,6 +85,10 @@ pub(crate) struct Gathered {
     /// submitted unrepaired, by id: the panel works, and is flagged in the
     /// summary with what is still to fix.
     pub(crate) unrepaired: BTreeMap<String, Vec<String>>,
+    /// What an earlier look found blocking each panel added that was
+    /// written again after its last look, by id
+    /// ([`crate::look_desk::Standing::Unlooked`]): not known either way.
+    pub(crate) unlooked: BTreeMap<String, Vec<String>>,
     /// Where the run's panels are kept.
     pub(crate) storage: PanelStorage,
     /// The panels written that could not be used: their id, and why.
@@ -152,8 +162,14 @@ impl Service {
                     if !polish.is_empty() {
                         gathered.polish.insert(id.clone(), polish);
                     }
-                    if let Some(blocking) = self.unrepaired(&workspace.dir, &id) {
-                        gathered.unrepaired.insert(id.clone(), blocking);
+                    match self.standing(&workspace.dir, &id) {
+                        Standing::Clear => {}
+                        Standing::Unrepaired(blocking) => {
+                            gathered.unrepaired.insert(id.clone(), blocking);
+                        }
+                        Standing::Unlooked(found) => {
+                            gathered.unlooked.insert(id.clone(), found);
+                        }
                     }
                     gathered.added.push((id, title));
                 }
@@ -176,11 +192,13 @@ impl Service {
         Some(gathered)
     }
 
-    /// What the looks at the panel `id` written in the workspace at `work`
-    /// found blocking it that is not known to be repaired
-    /// ([`crate::look_desk::unrepaired`]).
-    fn unrepaired(&self, work: &Path, id: &str) -> Option<Vec<String>> {
-        crate::look_desk::unrepaired(work, id)
+    /// How the looks at the panel `id` written in the workspace at `work`
+    /// leave it as finally written ([`crate::look_desk::standing`]): its
+    /// spec has just checked, so only a look at that very file can call it
+    /// unrepaired.
+    fn standing(&self, work: &Path, id: &str) -> Standing {
+        let text = std::fs::read_to_string(self.panel_file(work, id)).unwrap_or_default();
+        crate::look_desk::standing(work, id, &text)
     }
 
     /// The file of the panel `id` written in the workspace at `work`:
@@ -283,6 +301,14 @@ impl Gathered {
         if !unrepaired.is_empty() {
             parts.push(format!("{UNREPAIRED}\n{}", unrepaired.join("\n")));
         }
+        let unlooked: Vec<String> = self
+            .unlooked
+            .iter()
+            .flat_map(|(id, notes)| notes.iter().map(move |note| format!("- {id}: {note}")))
+            .collect();
+        if !unlooked.is_empty() {
+            parts.push(format!("{UNLOOKED}\n{}", unlooked.join("\n")));
+        }
         let mut missing: Vec<String> = self
             .refused
             .iter()
@@ -360,6 +386,17 @@ impl Gathered {
                 if flagged.len() == 1 { "its" } else { "their" },
             ),
         };
+        let unlooked: Vec<&str> = self.unlooked.keys().map(String::as_str).collect();
+        if !unlooked.is_empty() {
+            let one = unlooked.len() == 1;
+            line.pop();
+            line.push_str(&format!(
+                "; {} {} looked at again after {} last change.",
+                join(&unlooked),
+                if one { "wasn't" } else { "weren't" },
+                if one { "its" } else { "their" },
+            ));
+        }
         match missing {
             0 => {}
             1 => line.push_str(" 1 planned panel was not added."),
