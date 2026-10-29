@@ -13,6 +13,7 @@ use crate::decision::{
 use crate::task::{TaskDisposition, TaskStatus};
 use crate::workspace::ViewSpec;
 use crate::{DecisionId, MessageId, TaskId};
+use polywright_context::bound::reads::ReadSite;
 use polywright_testkit::{TempProject, tracing_guard, with_silenced_panics};
 
 fn at(seconds: i64) -> DateTime<Utc> {
@@ -1128,6 +1129,47 @@ fn memory_keeps_the_jobs_too() {
     assert_eq!(memory.load_jobs().unwrap(), None);
     memory.save_jobs(&jobs()).unwrap();
     assert_eq!(memory.load_jobs().unwrap(), Some(jobs()));
+}
+
+/// A binding manifest of one read site.
+fn reads() -> CodeReads {
+    let mut reads = CodeReads::default();
+    reads.keep(&[ReadSite {
+        item: "character/frog".to_owned(),
+        field: "speed".to_owned(),
+        path: panel_spec::path::ProjectPath::new("src/frog.src").unwrap(),
+        line: 3,
+    }]);
+    reads
+}
+
+#[test]
+fn the_binding_manifest_is_kept_with_the_project() {
+    let temp = TempProject::new();
+    let store = FsStateStore::new(temp.path());
+    assert_eq!(
+        store.load_reads().unwrap(),
+        CodeReads::default(),
+        "none yet"
+    );
+    assert_eq!(
+        variant(&store.save_reads(&reads()).unwrap_err()),
+        "NotInitialized"
+    );
+    store.init(&manifest()).unwrap();
+    store.save_reads(&reads()).unwrap();
+    assert_eq!(store.load_reads().unwrap(), reads());
+    let path = store.dir().join(READS_FILE);
+    assert!(path.is_file());
+    std::fs::write(&path, "{ not json").unwrap();
+    assert_eq!(variant(&store.load_reads().unwrap_err()), "Invalid");
+    replace_with_dir(&path);
+    assert_eq!(variant(&store.load_reads().unwrap_err()), "Io");
+    assert_eq!(variant(&store.save_reads(&reads()).unwrap_err()), "Io");
+    let memory = MemoryStateStore::default();
+    assert_eq!(memory.load_reads().unwrap(), CodeReads::default());
+    memory.save_reads(&reads()).unwrap();
+    assert_eq!(memory.load_reads().unwrap(), reads());
 }
 
 /// Each store's kinds, items, blobs and mime rows, through its

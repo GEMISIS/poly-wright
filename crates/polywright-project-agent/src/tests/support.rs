@@ -19,6 +19,7 @@ use polywright_backend::{
     SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent,
     TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
+use polywright_context::bound::reads::CodeReads;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
 use polywright_core::creation::CreationRecord;
@@ -253,6 +254,14 @@ impl StateStore for TestStore {
     fn save_jobs(&self, jobs: &polywright_core::jobs::Jobs) -> Result<(), StoreError> {
         self.check("save_jobs")?;
         self.inner.save_jobs(jobs)
+    }
+    fn load_reads(&self) -> Result<CodeReads, StoreError> {
+        self.check("load_reads")?;
+        self.inner.load_reads()
+    }
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError> {
+        self.check("save_reads")?;
+        self.inner.save_reads(reads)
     }
 }
 

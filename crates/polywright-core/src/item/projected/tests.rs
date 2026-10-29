@@ -534,6 +534,15 @@ impl StateStore for Failing {
     fn save_jobs(&self, jobs: &crate::jobs::Jobs) -> Result<(), StoreError> {
         self.inner.save_jobs(jobs)
     }
+    fn load_reads(&self) -> Result<polywright_context::bound::reads::CodeReads, StoreError> {
+        self.inner.load_reads()
+    }
+    fn save_reads(
+        &self,
+        reads: &polywright_context::bound::reads::CodeReads,
+    ) -> Result<(), StoreError> {
+        self.inner.save_reads(reads)
+    }
 }
 
 #[test]

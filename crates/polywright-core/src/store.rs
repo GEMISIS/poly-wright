@@ -10,6 +10,8 @@
 //!   kinds/                one YAML file per project kind (commit it)
 //!   items/<kind>/         one YAML record per item of that kind (commit it)
 //!   mime_types.toml       the project's own mime rows, `[mime_types]` (commit it)
+//!   reads.json            where the code reads each bound value, the binding
+//!                         manifest (polywright_context::bound::reads; commit it)
 //!   .gitignore            ignores the entries below, and worktrees/
 //!   conversations/        transcripts, append-only JSONL (may hold sensitive text)
 //!   tasks/                one JSON record per task
@@ -58,6 +60,7 @@ use crate::{ConversationId, MARKER_DIR};
 use panel_spec::path::ProjectPath;
 use polywright_context::backend::{FsItems, MemoryItems, WriteToken, file_stem, invalid, io};
 pub(crate) use polywright_context::backend::{is_record_id, list_files};
+use polywright_context::bound::reads::{CodeReads, READS_FILE};
 
 mod panels;
 
@@ -181,6 +184,11 @@ pub trait StateStore: ItemStore + Send + Sync {
     fn load_jobs(&self) -> Result<Option<Jobs>, StoreError>;
     /// Write or replace the project's jobs.
     fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError>;
+    /// The project's binding manifest: where its code reads each bound
+    /// value (empty before any is kept).
+    fn load_reads(&self) -> Result<CodeReads, StoreError>;
+    /// Write or replace the project's binding manifest.
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError>;
 }
 
 /// The manifest's file name in `.polywright/`.
@@ -475,6 +483,23 @@ impl StateStore for FsStateStore {
         text.push('\n');
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
     }
+
+    fn load_reads(&self) -> Result<CodeReads, StoreError> {
+        let path = self.file(READS_FILE);
+        match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => serde_json::from_str(&text).map_err(|e| invalid(&path, &e)),
+            None => Ok(CodeReads::default()),
+        }
+    }
+
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError> {
+        self.require()?;
+        let path = self.file(READS_FILE);
+        // Strings and numbers: nothing in it can fail.
+        let mut text = serde_json::to_string_pretty(reads).expect("read sites always serialize");
+        text.push('\n');
+        files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
+    }
 }
 
 fn manifest_toml(manifest: &ProjectManifest) -> String {
@@ -518,6 +543,7 @@ struct Memory {
     specialists: BTreeMap<String, ProjectSpecialist>,
     creation: Option<CreationRecord>,
     jobs: Option<Jobs>,
+    reads: CodeReads,
 }
 
 /// State held in memory: for tests, and for a session the user chose not to
@@ -630,6 +656,13 @@ impl StateStore for MemoryStateStore {
     }
     fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError> {
         self.with(|m| m.jobs = Some(jobs.clone()));
+        Ok(())
+    }
+    fn load_reads(&self) -> Result<CodeReads, StoreError> {
+        Ok(self.with(|m| m.reads.clone()))
+    }
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError> {
+        self.with(|m| m.reads = reads.clone());
         Ok(())
     }
 }
