@@ -150,6 +150,13 @@ pub fn summary(mutation: &Mutation, effects: usize) -> String {
             Some(id) => format!("Created {kind}/{id}"),
             None => format!("Created a {kind}"),
         },
+        // A command's newest run, which its record keeps as `last_run`.
+        Mutation::SetField { item, path, value } if path == "/last_run" => {
+            match value.get("status").and_then(serde_json::Value::as_str) {
+                Some(status) => format!("Ran {item}: {status}"),
+                None => format!("Ran {item}"),
+            }
+        }
         Mutation::SetField { item, path, .. } => format!("Set {path} of {item}"),
         Mutation::SetAsset { item, slot, path } => format!("Set {slot} of {item} to {path}"),
         Mutation::SetPartValue {

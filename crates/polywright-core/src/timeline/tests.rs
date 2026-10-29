@@ -173,6 +173,22 @@ fn every_origin_and_mutation_says_itself() {
             "Set /tiles/0 in note/a's content",
         ),
         (
+            Mutation::SetField {
+                item: "command/check".to_owned(),
+                path: "/last_run".to_owned(),
+                value: json!({"status": "failed", "exit": 1}),
+            },
+            "Ran command/check: failed",
+        ),
+        (
+            Mutation::SetField {
+                item: "command/check".to_owned(),
+                path: "/last_run".to_owned(),
+                value: json!({}),
+            },
+            "Ran command/check",
+        ),
+        (
             Mutation::SetFileText {
                 item: "file/scripts/hop.gd".to_owned(),
                 text: "extends Node".to_owned(),
