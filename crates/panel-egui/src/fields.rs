@@ -5,6 +5,7 @@
 //! without a window.
 
 use panel_spec::schema::LINK_MARK;
+pub use panel_spec::schema::humanize;
 use serde_json::{Map, Value};
 
 /// What a field edits.
@@ -184,30 +185,6 @@ fn ordered<'a>(schema: &Value, properties: &'a Map<String, Value>) -> Vec<(&'a S
         }
     }
     out
-}
-
-/// A property name as a label: `movement_speed` and `movementSpeed` as
-/// "Movement speed".
-pub fn humanize(key: &str) -> String {
-    let mut words = String::new();
-    let mut before = ' ';
-    for letter in key.chars() {
-        match letter {
-            '_' | '-' | ' ' => words.push(' '),
-            upper if upper.is_uppercase() && before.is_lowercase() => {
-                words.push(' ');
-                words.extend(upper.to_lowercase());
-            }
-            other => words.push(other),
-        }
-        before = letter;
-    }
-    let words = words.trim();
-    let mut chars = words.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => key.to_owned(),
-    }
 }
 
 /// The plural of a noun phrase, for "No brand assets yet": its last word

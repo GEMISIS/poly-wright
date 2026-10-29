@@ -1136,6 +1136,22 @@ impl KindCatalog {
             .flat_map(|schema| schema::validate(schema, fields))
             .collect()
     }
+
+    /// `kind`'s field `field` as people see it: its `title` in the kind's
+    /// fields schema, or the schema of the kind it extends, else its name
+    /// in words, as a form labels it ([`schema::humanize`]).
+    pub fn field_label(&self, kind: &str, field: &str) -> String {
+        let def = self.get(kind);
+        let base = def
+            .and_then(|def| def.extends.as_ref())
+            .and_then(|id| self.get(id.as_str()));
+        [def, base]
+            .into_iter()
+            .flatten()
+            .filter_map(|k| k.fields.as_ref())
+            .find_map(|fields| fields.get("properties")?.get(field)?.get("title")?.as_str())
+            .map_or_else(|| schema::humanize(field), str::to_owned)
+    }
 }
 
 /// The item in `items` named `name`, taken out of it.

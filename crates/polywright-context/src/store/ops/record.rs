@@ -1,7 +1,7 @@
 //! Saving a whole record at once, for in-process writers that hold one.
 //! It is checked like any change and logged as the changes it makes: the
 //! fields it sets, the files it points slots at, the links it adds and
-//! removes.
+//! removes, the constants it binds elsewhere or unbinds.
 
 use panel_spec::slice::{Mutation, MutationKind};
 use serde_json::Value;
@@ -102,7 +102,8 @@ pub(super) fn plan(
 }
 
 /// The changes from `before` (nothing, for a new item) to `after`, in
-/// order: fields set, slots pointed at files, links added and removed.
+/// order: fields set, slots pointed at files, links added and removed,
+/// constant bindings moved or dropped.
 pub fn effects(before: Option<&ItemRecord>, after: &ItemRecord) -> Vec<Mutation> {
     let item = after.key().to_string();
     let empty = ItemRecord::new(after.kind.clone(), after.id.clone());
@@ -144,6 +145,21 @@ pub fn effects(before: Option<&ItemRecord>, after: &ItemRecord) -> Vec<Mutation>
             link: link.name.clone(),
             to: link.key().to_string(),
         });
+    }
+    // A field's constant bound elsewhere, or no longer bound.
+    for old in &before.constants {
+        let now = after
+            .constants
+            .iter()
+            .find(|binding| binding.field == old.field && binding.name == old.name);
+        if now != Some(old) {
+            out.push(Mutation::Rebind {
+                item: item.clone(),
+                field: old.field.clone(),
+                name: old.name.clone(),
+                path: now.map(|binding| binding.path.to_string()),
+            });
+        }
     }
     out
 }

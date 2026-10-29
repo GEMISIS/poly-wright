@@ -10,7 +10,7 @@ use panel_spec::{ErrorCode, PanelError, Where};
 use polywright_context::bound::ConstantBinding;
 use polywright_context::item::ItemKey;
 use polywright_core::Event;
-use polywright_core::worker::{ConflictCard, PanelEvent, SettleOption};
+use polywright_core::worker::{ConflictCard, PanelEvent, SettleOption, bindings};
 use serde_json::json;
 
 use super::Scene;
@@ -163,30 +163,9 @@ fn broken_binding(stage: &mut Stage) {
         .apply_record(record, Actor::User, Origin::System, None)
         .expect("bound");
     model.store.check_files();
+    // The card the host sends, built where the host builds it.
     for broken in model.store.broken_bindings() {
-        let mut options: Vec<SettleOption> = broken
-            .candidates
-            .iter()
-            .map(|path| SettleOption {
-                choice: format!("use:{path}"),
-                label: format!("Bind it to {} in {path}", broken.name),
-                loses: "Panel edits change that file's constant from now on.".to_owned(),
-            })
-            .collect();
-        options.push(SettleOption {
-            choice: "agent".to_owned(),
-            label: "Ask the Project Agent to fix it".to_owned(),
-            loses: "Nothing until the agent proposes a fix.".to_owned(),
-        });
-        model.conflicts.push(ConflictCard {
-            id: format!("binding:{}#{}", broken.item, broken.field),
-            item: broken.item.clone(),
-            title: broken.reason(),
-            why: "PolyWright won't change a constant it can't find exactly once, so the field \
-                  can't be edited until its binding is fixed."
-                .to_owned(),
-            options,
-        });
+        model.conflicts.push(bindings::card(&broken));
     }
     let yaml = single(
         "frog",

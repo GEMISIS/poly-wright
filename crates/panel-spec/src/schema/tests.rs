@@ -534,3 +534,12 @@ fn arrays_without_item_schemas_take_anything() {
         vec![]
     );
 }
+
+#[test]
+fn humanize_reads_snake_kebab_and_camel_case() {
+    assert_eq!(humanize("movement_speed"), "Movement speed");
+    assert_eq!(humanize("movementSpeed"), "Movement speed");
+    assert_eq!(humanize("brand-asset"), "Brand asset");
+    assert_eq!(humanize("x"), "X");
+    assert_eq!(humanize(""), "");
+}

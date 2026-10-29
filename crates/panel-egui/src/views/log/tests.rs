@@ -194,6 +194,24 @@ fn every_mutation_reads_in_words() {
             "kept the edits to s of k/a as a variant",
         ),
         (
+            Mutation::Rebind {
+                item: "k/a".into(),
+                field: "speed".into(),
+                name: "SPEED".into(),
+                path: Some("a.gd".into()),
+            },
+            "made speed of k/a follow SPEED in a.gd",
+        ),
+        (
+            Mutation::Rebind {
+                item: "k/a".into(),
+                field: "speed".into(),
+                name: "SPEED".into(),
+                path: None,
+            },
+            "unbound speed of k/a from SPEED",
+        ),
+        (
             Mutation::SetPartValue {
                 item: "k/a".into(),
                 slot: "layout".into(),

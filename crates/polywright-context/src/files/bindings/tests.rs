@@ -1,6 +1,8 @@
 use serde_json::json;
 
 use super::*;
+use panel_spec::path::ProjectPath;
+
 use crate::bound::ConstantBinding;
 use crate::fixture_tests::{Project, create, env, project};
 use crate::log::Entry;
@@ -60,6 +62,13 @@ fn a_constant_moved_to_one_other_file_is_bound_there_as_one_undoable_change() {
         panic!("{entries:?}")
     };
     assert_eq!(last.actor, Actor::External);
+    // Logged as what it did, the binding following its constant, not as
+    // a blank field set.
+    assert_eq!(
+        serde_json::to_value(&last.mutation).unwrap(),
+        json!({"op": "Rebind", "item": "character/mira", "field": "age", "name": "AGE",
+               "path": "scripts/people/mira.gd"})
+    );
     p.store.undo(last.seq, Actor::User, false).unwrap();
     assert_eq!(mira(&p).constants[0].path.as_str(), "scripts/mira.gd");
 }
@@ -74,8 +83,8 @@ fn a_constant_gone_or_defined_twice_is_broken_until_the_user_rebinds_it() {
     let broken = p.store.broken_bindings();
     assert_eq!(
         broken[0].reason(),
-        "age's constant AGE is no longer in scripts/mira.gd as a plain value, and no code of \
-         the project defines it"
+        "Age (years)'s constant AGE is no longer in scripts/mira.gd as a plain value, and no \
+         code of the project defines it"
     );
     assert!(broken[0].candidates.is_empty());
     // A field set is refused, with why; nothing is written.
@@ -206,8 +215,38 @@ fn a_field_bound_to_a_constant_the_code_lost_is_locked_in_its_slice_with_why() {
     p.file("scripts/mira.gd", b"AGE = 1\nAGE = 2\n");
     assert_eq!(
         slice(Some(p.root())).locked["age"],
-        "age's constant AGE is defined 2 times in scripts/mira.gd, so which one is bound is \
-         unclear"
+        "Age (years)'s constant AGE is defined 2 times in scripts/mira.gd, so which one is \
+         bound is unclear"
     );
     assert!(slice(None).locked.is_empty());
+}
+
+#[test]
+fn a_rebind_names_the_constant_it_moves_and_an_unbind_logs_no_file() {
+    let p = project();
+    bound_mira(&p);
+    let rebind = |name: &str| {
+        p.store.apply(env(Mutation::Rebind {
+            item: "character/mira".into(),
+            field: "age".into(),
+            name: name.into(),
+            path: None,
+        }))
+    };
+    // A constant the field is not bound to is refused, with what it is.
+    let refused = rebind("YEARS").unwrap_err().to_string();
+    assert!(refused.contains("bound to no constant YEARS"), "{refused}");
+    rebind("AGE").unwrap();
+    assert!(mira(&p).constants.is_empty());
+    let entries = p.store.log().entries().unwrap();
+    let Some(Entry::Mutation(last)) = entries.last() else {
+        panic!("{entries:?}")
+    };
+    assert_eq!(
+        serde_json::to_value(&last.mutation).unwrap(),
+        json!({"op": "Rebind", "item": "character/mira", "field": "age", "name": "AGE"})
+    );
+    // Undone, the field is bound again.
+    p.store.undo(last.seq, Actor::User, false).unwrap();
+    assert_eq!(mira(&p).constants[0].name, "AGE");
 }

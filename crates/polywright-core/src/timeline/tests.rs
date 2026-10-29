@@ -297,6 +297,24 @@ fn every_origin_and_mutation_says_itself() {
             },
             "Kept the edits to note/a's content as a variant",
         ),
+        (
+            Mutation::Rebind {
+                item: "character/beetle".to_owned(),
+                field: "speed".to_owned(),
+                name: "MOVE_SPEED".to_owned(),
+                path: Some("scripts/tuning.gd".to_owned()),
+            },
+            "speed of character/beetle now follows MOVE_SPEED in scripts/tuning.gd",
+        ),
+        (
+            Mutation::Rebind {
+                item: "character/beetle".to_owned(),
+                field: "speed".to_owned(),
+                name: "MOVE_SPEED".to_owned(),
+                path: None,
+            },
+            "speed of character/beetle no longer follows MOVE_SPEED",
+        ),
     ];
     for (mutation, said) in cases {
         assert_eq!(summary(&mutation, 1), said);

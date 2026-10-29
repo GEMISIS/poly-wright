@@ -132,15 +132,6 @@ fn plurals_read_as_english() {
 }
 
 #[test]
-fn humanize_reads_snake_kebab_and_camel_case() {
-    assert_eq!(humanize("movement_speed"), "Movement speed");
-    assert_eq!(humanize("movementSpeed"), "Movement speed");
-    assert_eq!(humanize("brand-asset"), "Brand asset");
-    assert_eq!(humanize("x"), "X");
-    assert_eq!(humanize(""), "");
-}
-
-#[test]
 fn slider_steps_are_powers_of_ten() {
     assert_eq!(slider_step(0.0, 1.0), 0.01);
     assert_eq!(slider_step(0.0, 100.0), 1.0);

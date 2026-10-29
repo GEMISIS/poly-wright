@@ -16,13 +16,12 @@
 use std::collections::BTreeMap;
 
 use panel_spec::error::ErrorCode;
-use panel_spec::path::ProjectPath;
-use panel_spec::slice::{Actor, Origin};
+use panel_spec::slice::{Actor, Mutation, Origin};
 use serde::{Deserialize, Serialize};
 
 use crate::bound::{self, Standing};
 use crate::item::{ItemKey, ItemRecord};
-use crate::store::{Applied, Refusal, Store};
+use crate::store::{Applied, Envelope, Refusal, Store};
 
 /// A constant binding that can't be found once.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -31,21 +30,24 @@ pub struct BrokenBinding {
     pub item: String,
     /// The field bound.
     pub field: String,
+    /// The field as people see it: its title in its kind's schema, else
+    /// its name in words ([`crate::kind::KindCatalog::field_label`]).
+    pub label: String,
     /// The constant.
     pub name: String,
     /// The file it is bound to.
     pub path: String,
-    /// Why it is broken, said after `<field>'s constant <name>`.
+    /// Why it is broken, said after `<label>'s constant <name>`.
     pub why: String,
     /// The files that define the constant once, to bind it to instead.
     pub candidates: Vec<String>,
 }
 
 impl BrokenBinding {
-    /// What is wrong, in a sentence: `speed's constant MOVE_SPEED is no
+    /// What is wrong, in a sentence: `Speed's constant MOVE_SPEED is no
     /// longer in scripts/player.gd`.
     pub fn reason(&self) -> String {
-        format!("{}'s constant {} {}", self.field, self.name, self.why)
+        format!("{}'s constant {} {}", self.label, self.name, self.why)
     }
 }
 
@@ -71,6 +73,11 @@ impl Store {
             return checked;
         };
         let mut found: Broken = BTreeMap::new();
+        let catalog = std::cell::OnceCell::new();
+        let label = |kind: &str, field: &str| {
+            let catalog = catalog.get_or_init(|| self.catalog().unwrap_or_default());
+            catalog.field_label(kind, field)
+        };
         for record in items.iter().filter(|item| item.tombstone.is_none()) {
             let key = record.key().to_string();
             let mut moved = record.clone();
@@ -82,6 +89,7 @@ impl Store {
                         let broken = BrokenBinding {
                             item: key.clone(),
                             field: binding.field.clone(),
+                            label: label(record.kind.as_str(), &binding.field),
                             name: binding.name.clone(),
                             path: binding.path.to_string(),
                             why,
@@ -116,8 +124,8 @@ impl Store {
 
     /// Bind `item`'s `field` to its constant in `path` instead, which must
     /// define it once; with no `path`, unbind it. As `actor` from
-    /// `origin`, one logged, undoable change; the item's bindings are
-    /// checked again after.
+    /// `origin`, one logged, undoable [`Mutation::Rebind`]; the item's
+    /// bindings are checked again after.
     pub fn rebind(
         &self,
         item: &str,
@@ -136,33 +144,20 @@ impl Store {
             .map_err(|message| Refusal::rejected(ErrorCode::BindingUnresolvable, message))?;
         let found = self.backend().load_item(&key).ok().flatten();
         let record = found.ok_or_else(not_bound)?;
-        let at = record
+        let binding = record
             .constants
             .iter()
-            .position(|binding| binding.field == field)
-            .ok_or_else(not_bound)?;
-        let mut changed = record.clone();
-        match path {
-            None => {
-                changed.constants.remove(at);
-            }
-            Some(path) => {
-                let path = ProjectPath::new(path)
-                    .map_err(|message| Refusal::rejected(ErrorCode::AssetUnavailable, message))?;
-                let name = changed.constants[at].name.clone();
-                let here = self
-                    .root()
-                    .and_then(|root| bound::defined_here(&root, &path, &name));
-                if let Some(why) = bound::broken_here(&path, here) {
-                    return Err(Refusal::rejected(
-                        ErrorCode::BindingUnresolvable,
-                        format!("{field}'s constant {name} {why}, so it can't be bound there"),
-                    ));
-                }
-                changed.constants[at].path = path;
-            }
-        }
-        let applied = self.apply_record(changed, actor, origin, Some(record.version))?;
+            .find(|binding| binding.field == field);
+        let name = binding.ok_or_else(not_bound)?.name.clone();
+        let mutation = Mutation::Rebind {
+            item: item.to_owned(),
+            field: field.to_owned(),
+            name,
+            path: path.map(str::to_owned),
+        };
+        let mut envelope = Envelope::new(mutation, actor, origin);
+        envelope.base_version = Some(record.version);
+        let applied = self.apply(envelope)?;
         let now = self.backend().load_item(&key).ok().flatten();
         self.check_bindings(now.as_slice());
         Ok(applied)

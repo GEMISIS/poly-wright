@@ -264,7 +264,7 @@ fn applying_a_write_reports_whether_it_changed_anything() {
     assert!(state.selections.is_empty());
     assert!(!apply_write(&mut state, write("asset", items(&[]))));
     assert!(apply_write(&mut state, write("region", region())));
-    assert_eq!(MutationKind::ALL.len(), 21);
+    assert_eq!(MutationKind::ALL.len(), 22);
 }
 
 #[test]

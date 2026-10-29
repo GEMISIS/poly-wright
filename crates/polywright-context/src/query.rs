@@ -44,8 +44,13 @@ const MAX_TOMBSTONES: usize = 8;
 
 /// The fields of `record` that can't be edited now, read from the project
 /// at `root`: each bound to a constant its file no longer defines once
-/// ([`crate::bound::broken_here`]), with why.
-fn locked(record: &ItemRecord, root: Option<&Path>) -> BTreeMap<String, String> {
+/// ([`crate::bound::broken_here`]), with why, the field named as its kind
+/// in `catalog` labels it.
+fn locked(
+    record: &ItemRecord,
+    catalog: &KindCatalog,
+    root: Option<&Path>,
+) -> BTreeMap<String, String> {
     let Some(root) = root else {
         return BTreeMap::new();
     };
@@ -53,7 +58,8 @@ fn locked(record: &ItemRecord, root: Option<&Path>) -> BTreeMap<String, String> 
     for binding in &record.constants {
         let here = crate::bound::defined_here(root, &binding.path, &binding.name);
         if let Some(why) = crate::bound::broken_here(&binding.path, here) {
-            let reason = format!("{}'s constant {} {why}", binding.field, binding.name);
+            let label = catalog.field_label(record.kind.as_str(), &binding.field);
+            let reason = format!("{label}'s constant {} {why}", binding.name);
             out.insert(binding.field.clone(), reason);
         }
     }
@@ -122,7 +128,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         policy,
         derived: record.derivation.is_some(),
         pending: false,
-        locked: locked(record, root),
+        locked: locked(record, catalog, root),
     };
     let key = record.key();
     for (at, (now, address)) in now.iter().zip(item.addresses()).enumerate() {

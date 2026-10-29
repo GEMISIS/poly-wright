@@ -1,70 +1,19 @@
 //! A field bound to a constant the code no longer defines once
 //! ([`BrokenBinding`]): the field can't be edited (its slice says why),
-//! and its item carries a decision card with the ways to fix it: bind it
-//! to one of the files that define the constant once, ask the Project
-//! Agent to fix it, or unbind the field. Each is carried out only when the
-//! user picks it; PolyWright never writes to a guessed place.
+//! and its item carries a decision card
+//! ([`polywright_core::worker::bindings::card`]) with the ways to fix it:
+//! bind it to one of the files that define the constant once, ask the
+//! Project Agent to fix it, or unbind the field. Each is carried out only
+//! when the user picks it; PolyWright never writes to a guessed place.
 
 use std::sync::Arc;
 
 use panel_spec::slice::{Actor, Origin};
 use polywright_context::files::BrokenBinding;
-use polywright_core::worker::{ConflictCard, Event, NoticeLevel, SettleOption};
+use polywright_core::worker::bindings::{AGENT, UNBIND, USE, card};
+use polywright_core::worker::{ConflictCard, Event, NoticeLevel};
 
 use crate::service::Service;
-
-/// How a binding's card id starts: `binding:<item>#<field>`.
-pub(crate) const PREFIX: &str = "binding:";
-
-/// How a choice that binds the constant to a file starts: `use:<path>`.
-pub(crate) const USE: &str = "use:";
-
-/// Ask the Project Agent to fix the binding.
-pub(crate) const AGENT: &str = "agent";
-
-/// Unbind the field.
-pub(crate) const UNBIND: &str = "unbind";
-
-/// Why a binding's card is open.
-pub(crate) const WHY: &str = "PolyWright won't change a constant it can't find exactly once, so \
-    the field can't be edited until its binding is fixed.";
-
-/// The card `broken` shows.
-pub(crate) fn card(broken: &BrokenBinding) -> ConflictCard {
-    let option = |choice: String, label: String, loses: &str| SettleOption {
-        choice,
-        label,
-        loses: loses.to_owned(),
-    };
-    let mut options: Vec<SettleOption> = broken
-        .candidates
-        .iter()
-        .map(|path| {
-            option(
-                format!("{USE}{path}"),
-                format!("Bind it to {} in {path}", broken.name),
-                "Panel edits change that file's constant from now on.",
-            )
-        })
-        .collect();
-    options.push(option(
-        AGENT.to_owned(),
-        "Ask the Project Agent to fix it".to_owned(),
-        "Nothing until the agent proposes a fix.",
-    ));
-    options.push(option(
-        UNBIND.to_owned(),
-        format!("Unbind {}", broken.field),
-        "Editing the field no longer changes the code.",
-    ));
-    ConflictCard {
-        id: format!("{PREFIX}{}#{}", broken.item, broken.field),
-        item: broken.item.clone(),
-        title: broken.reason(),
-        why: WHY.to_owned(),
-        options,
-    }
-}
 
 impl Service {
     /// The broken bindings, as their items' decision cards.

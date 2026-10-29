@@ -731,3 +731,21 @@ fn a_kinds_view_schema_shows_its_links_as_item_pickers() {
     level.fields = Some(json!({"properties": 3}));
     assert_eq!(level.view_schema(), Some(json!({"properties": 3})));
 }
+
+#[test]
+fn a_field_is_labelled_by_its_title_else_its_name_in_words() {
+    let mut hero = character();
+    hero.fields = Some(json!({"type": "object", "properties": {
+        "name": {"type": "string", "title": "Full name"},
+        "move_speed": {"type": "number"},
+    }}));
+    let (catalog, problems) = build(vec![hero, scene(), bare("plain")]);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(catalog.field_label("character", "name"), "Full name");
+    assert_eq!(catalog.field_label("character", "move_speed"), "Move speed");
+    assert_eq!(catalog.field_label("character", "age"), "Age");
+    // A kind's own fields first, then those of the kind it extends.
+    assert_eq!(catalog.field_label("scene", "truncated"), "Truncated");
+    assert_eq!(catalog.field_label("plain", "hit_points"), "Hit points");
+    assert_eq!(catalog.field_label("nothing", "hp"), "Hp");
+}

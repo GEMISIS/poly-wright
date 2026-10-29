@@ -191,6 +191,15 @@ pub fn summary(mutation: &Mutation, effects: usize) -> String {
         Mutation::ForkWorkingCopy { item, slot, .. } => {
             format!("Kept the edits to {item}'s {slot} as a variant")
         }
+        Mutation::Rebind {
+            item,
+            field,
+            name,
+            path,
+        } => match path {
+            Some(path) => format!("{field} of {item} now follows {name} in {path}"),
+            None => format!("{field} of {item} no longer follows {name}"),
+        },
     };
     match effects {
         0 | 1 => said,

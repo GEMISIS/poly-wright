@@ -36,6 +36,7 @@ use crate::{
     QuestionId, SpecialistProposalId, TaskId, TurnId,
 };
 
+pub mod bindings;
 mod browse;
 mod media;
 mod panels;

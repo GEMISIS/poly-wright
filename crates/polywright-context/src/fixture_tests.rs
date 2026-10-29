@@ -24,7 +24,7 @@ fields:
   properties:
     name: { type: string }
     role: { type: string }
-    age: { type: integer }
+    age: { type: integer, title: Age (years) }
     town: { type: string }
 parts:
   - { name: sheet, accepts: ["image/*"] }

@@ -113,6 +113,12 @@ fn every_mutation() -> Vec<Mutation> {
             slot: slot(),
             id: Some("2".into()),
         },
+        Mutation::Rebind {
+            item: item(),
+            field: "speed".into(),
+            name: "SPEED".into(),
+            path: Some("a.gd".into()),
+        },
     ]
 }
 
@@ -143,7 +149,7 @@ fn mutations_know_their_kind_and_subject() {
         .into_iter()
         .filter(|k| k.edits_authored())
         .collect();
-    assert_eq!(authored.len(), 12);
+    assert_eq!(authored.len(), 13);
 }
 
 #[test]

@@ -783,6 +783,21 @@ pub enum Mutation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
     },
+    /// Bind a field bound to a constant in the project's code to that
+    /// constant in another file, which must define it exactly once; with
+    /// no `path`, unbind it, so the field is the item's alone. The file
+    /// watcher makes it when a constant moved to one other file.
+    Rebind {
+        /// The item's key.
+        item: String,
+        /// The field bound.
+        field: String,
+        /// The constant it is bound to.
+        name: String,
+        /// The project-relative file to bind it in; none unbinds it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
 }
 
 /// A mutation's kind, for `emits` whitelists.
@@ -830,11 +845,13 @@ pub enum MutationKind {
     RebaseWorkingCopy,
     /// [`Mutation::ForkWorkingCopy`].
     ForkWorkingCopy,
+    /// [`Mutation::Rebind`].
+    Rebind,
 }
 
 impl MutationKind {
     /// Every kind, in declaration order.
-    pub const ALL: [MutationKind; 21] = [
+    pub const ALL: [MutationKind; 22] = [
         MutationKind::CreateItem,
         MutationKind::SetField,
         MutationKind::SetAsset,
@@ -856,6 +873,7 @@ impl MutationKind {
         MutationKind::ExternalEdit,
         MutationKind::RebaseWorkingCopy,
         MutationKind::ForkWorkingCopy,
+        MutationKind::Rebind,
     ];
 
     /// Whether it edits an item's authored content (fields or assets),
@@ -875,6 +893,7 @@ impl MutationKind {
                 | MutationKind::DiscardWorkingCopy
                 | MutationKind::RebaseWorkingCopy
                 | MutationKind::ForkWorkingCopy
+                | MutationKind::Rebind
         )
     }
 }
@@ -904,6 +923,7 @@ impl Mutation {
             Mutation::ExternalEdit { .. } => MutationKind::ExternalEdit,
             Mutation::RebaseWorkingCopy { .. } => MutationKind::RebaseWorkingCopy,
             Mutation::ForkWorkingCopy { .. } => MutationKind::ForkWorkingCopy,
+            Mutation::Rebind { .. } => MutationKind::Rebind,
         }
     }
 
@@ -929,7 +949,8 @@ impl Mutation {
             | Mutation::DiscardWorkingCopy { item, .. }
             | Mutation::ExternalEdit { item, .. }
             | Mutation::RebaseWorkingCopy { item, .. }
-            | Mutation::ForkWorkingCopy { item, .. } => item,
+            | Mutation::ForkWorkingCopy { item, .. }
+            | Mutation::Rebind { item, .. } => item,
         }
     }
 }

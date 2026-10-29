@@ -21,6 +21,7 @@ pub(super) mod items;
 mod kinds;
 mod merge;
 mod part;
+mod rebind;
 pub(super) mod record;
 pub(crate) mod text;
 mod values;
@@ -167,6 +168,12 @@ impl<'a> Ctx<'a> {
             Mutation::ForkWorkingCopy { item, slot, id } => {
                 external::fork(self, item, slot, id.as_deref())
             }
+            Mutation::Rebind {
+                item,
+                field,
+                name,
+                path,
+            } => rebind::rebind(self, item, field, name, path.as_deref()),
         }
     }
 

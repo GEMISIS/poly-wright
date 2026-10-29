@@ -77,6 +77,15 @@ pub fn describe(mutation: &Mutation) -> String {
         Mutation::ForkWorkingCopy { item, slot, .. } => {
             format!("kept the edits to {slot} of {item} as a variant")
         }
+        Mutation::Rebind {
+            item,
+            field,
+            name,
+            path,
+        } => match path {
+            Some(path) => format!("made {field} of {item} follow {name} in {path}"),
+            None => format!("unbound {field} of {item} from {name}"),
+        },
     }
 }
 

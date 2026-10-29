@@ -911,5 +911,29 @@ fn bounds(n: &Map<String, Value>, w: &Map<String, Value>, at: &str) -> Result<()
     Ok(())
 }
 
+/// A property name as a label: `movement_speed` and `movementSpeed` as
+/// "Movement speed".
+pub fn humanize(key: &str) -> String {
+    let mut words = String::new();
+    let mut before = ' ';
+    for letter in key.chars() {
+        match letter {
+            '_' | '-' | ' ' => words.push(' '),
+            upper if upper.is_uppercase() && before.is_lowercase() => {
+                words.push(' ');
+                words.extend(upper.to_lowercase());
+            }
+            other => words.push(other),
+        }
+        before = letter;
+    }
+    let words = words.trim();
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => key.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests;

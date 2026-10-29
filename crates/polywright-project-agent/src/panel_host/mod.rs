@@ -559,7 +559,7 @@ impl Service {
                 self.spawn(Box::new(move |service| {
                     if conflict.starts_with(texts::PREFIX) {
                         service.settle_text(&conflict, &choice);
-                    } else if conflict.starts_with(bindings::PREFIX) {
+                    } else if conflict.starts_with(polywright_core::worker::bindings::PREFIX) {
                         service.settle_binding(&conflict, &choice);
                     } else {
                         service.settle_by_user(&conflict, &choice);
