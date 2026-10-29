@@ -24,7 +24,8 @@ use std::path::Path;
 use panel_spec::spec::PanelSpec;
 use serde_json::Value;
 
-use polywright_context::bound::{self, VALUES_SLOT};
+use polywright_context::bound;
+use polywright_context::bound::reads::{CodeReads, ReadSite};
 use polywright_core::item::ItemRecord;
 use polywright_core::kind::KindCatalog;
 
@@ -66,31 +67,26 @@ pub(crate) fn code_texts(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The fields of `record` the code (`texts`, under `root`) reads: the
-/// members of its values file when some code names that file or its
-/// folder, and the fields bound to a constant the code defines once.
+/// The fields of `record` the code (`texts`, under `root`) reads: each
+/// with a read site in the binding manifest (`reads`) that reads it now
+/// ([`crate::code_reads`]), and each bound to a constant the code defines
+/// once. A values file the code loads is no read of its members: live run
+/// 14's beetle had `jump_velocity` in its loaded values file, and nothing
+/// read it.
 pub(crate) fn read_fields(
     root: &Path,
     record: &ItemRecord,
     texts: &[(String, String)],
+    reads: &CodeReads,
 ) -> BTreeSet<String> {
-    let mut read = BTreeSet::new();
-    let values = record.parts.iter().filter(|part| part.slot == VALUES_SLOT);
-    for part in values {
-        let path = part.path.as_str();
-        let folder = path
-            .rsplit_once('/')
-            .map(|(folder, _)| format!("{folder}/"));
-        let named = texts.iter().any(|(_, text)| {
-            text.contains(path) || folder.as_ref().is_some_and(|folder| text.contains(folder))
-        });
-        let members = std::fs::read(root.join(path))
-            .ok()
-            .and_then(|bytes| bound::values_of(&bytes).ok());
-        if let (true, Some(members)) = (named, members) {
-            read.extend(members.keys().cloned());
-        }
-    }
+    let key = record.key().to_string();
+    let sites: Vec<ReadSite> = reads.of(&key).cloned().collect();
+    let checked = crate::code_reads::checked(root, record, texts, &sites);
+    let mut read: BTreeSet<String> = checked
+        .into_iter()
+        .flatten()
+        .map(|site| site.field)
+        .collect();
     for binding in &record.constants {
         if bound::defined_here(root, &binding.path, &binding.name) == Some(1) {
             read.insert(binding.field.clone());
@@ -101,11 +97,13 @@ pub(crate) fn read_fields(
 
 /// The fields of `fields` (each kind's tunable ones) that some item of
 /// that kind among `items` doesn't have read by the code under `root`
-/// ([`read_fields`]), by kind: none when the project has no code.
+/// ([`read_fields`], by `reads`), by kind: none when the project has no
+/// code.
 pub(crate) fn unread(
     root: &Path,
     items: &[ItemRecord],
     fields: &BTreeMap<String, BTreeSet<String>>,
+    reads: &CodeReads,
 ) -> BTreeMap<String, BTreeSet<String>> {
     let texts = code_texts(root);
     if texts.is_empty() {
@@ -116,7 +114,7 @@ pub(crate) fn unread(
         let Some(tunable) = fields.get(item.kind.as_str()) else {
             continue;
         };
-        let left = tunable - &read_fields(root, item, &texts);
+        let left = tunable - &read_fields(root, item, &texts, reads);
         if !left.is_empty() {
             out.entry(item.kind.to_string()).or_default().extend(left);
         }
@@ -317,7 +315,8 @@ impl Service {
     /// ([`unread`]).
     pub(crate) fn unread_fields(&self) -> BTreeMap<String, BTreeSet<String>> {
         let items = self.store.load_all_items().unwrap_or_default();
-        unread(&self.project.root, &items, &self.tunable_fields())
+        let reads = self.store.load_reads().unwrap_or_default();
+        unread(&self.project.root, &items, &self.tunable_fields(), &reads)
     }
 
     /// The gaps in how the project's values are bound, a line each: which
@@ -332,9 +331,20 @@ impl Service {
         let catalog = self.kinds().map(|(catalog, _)| catalog).unwrap_or_default();
         let read =
             |path: &panel_spec::path::ProjectPath| std::fs::read(root.join(path.as_str())).ok();
+        let reads = self.store.load_reads().unwrap_or_default();
+        let tunable = self.tunable_fields();
+        let none = BTreeSet::new();
         for item in self.store.load_all_items().unwrap_or_default() {
             let drift = bound::drift(&catalog, &item, &read);
             lines.extend(drift.into_iter().map(|line| format!("{line}.")));
+            // Where the code reads its values, once there is code.
+            if texts.is_empty() || item.tombstone.is_some() {
+                continue;
+            }
+            let fields = tunable.get(item.kind.as_str()).unwrap_or(&none);
+            lines.extend(crate::code_reads::read_gaps(
+                root, &item, texts, &reads, fields,
+            ));
         }
         lines
     }

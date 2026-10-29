@@ -731,6 +731,7 @@ fn code_report() -> TaskReport {
             recommendation: "MIT, like the rest.".to_string(),
         }],
         caveats: vec!["The year is the machine's.".to_string()],
+        bindings: Vec::new(),
     }))
 }
 

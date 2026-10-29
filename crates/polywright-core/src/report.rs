@@ -15,6 +15,7 @@
 //! [`CodeReport::parse`] and [`CheckedReport::parse`], which refuse unknown
 //! fields, so an answer that is not one is never half-read.
 
+use polywright_context::bound::reads::ReadSite;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -156,6 +157,12 @@ pub struct CodeReport {
     pub blocked: Vec<Blocked>,
     /// What it decided, could not verify, or left loose.
     pub caveats: Vec<String>,
+    /// Where its code reads each item value it binds: the project's binding
+    /// manifest, as the coder fills it in ([`ReadSite`]). Each is checked
+    /// against the code before it is kept; one that doesn't read is left
+    /// out, with why.
+    #[serde(default)]
+    pub bindings: Vec<ReadSite>,
 }
 
 /// A check's schema: its outcome, command and detail.
@@ -234,9 +241,24 @@ impl CodeReport {
                         "additionalProperties": false
                     }
                 },
-                "caveats": texts("What you decided, could not verify, or left loose, one each.")
+                "caveats": texts("What you decided, could not verify, or left loose, one each."),
+                "bindings": {
+                    "type": "array",
+                    "description": "Each item value the code reads (a field `task` lists among the items' values): the item, the field, and the file and line of the code that reads it, by its key from the item's values file or as its marked constant. A value no code reads is listed nowhere here; say why in caveats.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "item": {"type": "string", "description": "The item, kind/id."},
+                            "field": {"type": "string"},
+                            "path": {"type": "string", "description": "The code file, from the project's root."},
+                            "line": {"type": "integer", "minimum": 1, "description": "The line that reads it."}
+                        },
+                        "required": ["item", "field", "path", "line"],
+                        "additionalProperties": false
+                    }
+                }
             },
-            "required": ["outcome", "files", "verified", "beyond_focus", "blocked", "caveats"],
+            "required": ["outcome", "files", "verified", "beyond_focus", "blocked", "caveats", "bindings"],
             "additionalProperties": false
         })
     }

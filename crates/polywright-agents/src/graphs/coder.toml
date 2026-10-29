@@ -541,6 +541,12 @@ then take the `blocked` edge so the summary asks the user.
   literal, its line ending in a comment `polywright: <item>.<field>`
   (`const MOVE_SPEED := 120.0 # polywright: character/frog-hero.speed`).
   PolyWright rewrites that file or literal when the user changes the value.
+  Each value the code reads is read where it is used, for its own item:
+  the line quotes its key as it reads that item's values file
+  (`speed = values["move_speed"]`), or is its marked constant. Your
+  summary's `bindings` names that line; a key only another item's code
+  reads is not read for this one (run 14's beetle kept the frog's
+  `jump_velocity` in its values file, and nothing of the beetle's read it).
 - A tuned value drives the behaviour its name says, at run time: a count
   is how many are placed or spawned (a level's `fly_count` of 8 puts 8
   flies in it, placing the extra ones where the level has room, not just a
@@ -1020,6 +1026,13 @@ what you ran and decided.
 - caveats: details you decided (`decisions`), anything you could not
   verify, what was not run (`workflow`'s RUNS HERE: the app, its engine),
   each call nothing here confirmed, and loose ends.
+- bindings: each item value the code reads (`task` lists the items'
+  values), as {item, field, path, line}: the code file and the line that
+  reads it, quoting its key where the item's values file is read, or the
+  marked constant's own line. PolyWright checks each line against the code
+  and keeps only those that read; a value only loaded with its file, or
+  read for another item, is not read. A value no code reads is in no
+  binding: say why in caveats.
 
 Never claim a test passed that you did not see pass. Never say the change
 is verified, working or playable in a tool that did not run it (an engine,

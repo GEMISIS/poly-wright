@@ -52,6 +52,7 @@ mod budget;
 mod bugs;
 mod calls;
 mod capabilities;
+mod code_reads;
 mod context;
 pub mod context_mcp;
 mod context_regions;
