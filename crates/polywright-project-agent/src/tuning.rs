@@ -29,6 +29,7 @@ use polywright_core::item::ItemRecord;
 use polywright_core::kind::KindCatalog;
 
 use crate::gaps::{Subjects, bound_kind};
+use crate::roots::Roots;
 use crate::service::Service;
 
 /// The pack that edits an item's fields.
@@ -141,7 +142,8 @@ const OWN_ENTRIES: [&str; 9] = [
 const COMMENTS: [&str; 6] = ["#", "//", "--", ";", "/*", "*"];
 
 /// `line` without its trailing comment: cut at the first `#` or `//` that
-/// is outside a string and starts a comment (not the `//` of `res://`).
+/// is outside a string and starts a comment (not the `//` of a scheme's
+/// `asset://`).
 fn code_of(line: &str) -> &str {
     let mut quote: Option<char> = None;
     let mut last = ' ';
@@ -165,15 +167,18 @@ fn code_of(line: &str) -> &str {
 }
 
 /// Whether `code` (a line of code, its comment cut) names a path into
-/// PolyWright's own folder: `res://.polywright`, the folder's name with a
+/// PolyWright's own folder: the folder from the project's root in its
+/// prefix (`roots`: `asset://.polywright`), the folder's name with a
 /// path under it (`.polywright/items/x.yaml`, `.polywright/{kind}`), or
 /// its name as a string joined to one of its entries
 /// (`join(".polywright", "items")`, `Path(".polywright") / "kinds"`). A
 /// mention is none: the name alone, or ending a text
 /// (`"never reads .polywright/"`), as a check on the code says it.
-fn reads_own_folder(code: &str) -> bool {
+fn reads_own_folder(code: &str, roots: &Roots) -> bool {
     let name = polywright_context::MARKER_DIR;
-    if code.contains(&format!("res://{name}")) {
+    if let Some(prefix) = &roots.prefix
+        && code.contains(&format!("{prefix}{name}"))
+    {
         return true;
     }
     let under = code.match_indices(&format!("{name}/")).any(|(at, found)| {
@@ -201,21 +206,21 @@ fn reads_own_folder(code: &str) -> bool {
 
 /// Whether `text`, a code file, reads PolyWright's own folder: a line of
 /// it, not a comment, names a path into it ([`reads_own_folder`]).
-pub(crate) fn reads_own(text: &str) -> bool {
+pub(crate) fn reads_own(text: &str, roots: &Roots) -> bool {
     text.lines().any(|line| {
         let line = line.trim_start();
         let comment = COMMENTS.iter().any(|mark| line.starts_with(mark));
-        !comment && reads_own_folder(code_of(line))
+        !comment && reads_own_folder(code_of(line), roots)
     })
 }
 
 /// The code files among `texts` that read PolyWright's own folder
 /// ([`reads_own`]), a gap line each.
-pub(crate) fn own_folder_reads(texts: &[(String, String)]) -> Vec<String> {
+pub(crate) fn own_folder_reads(texts: &[(String, String)], roots: &Roots) -> Vec<String> {
     let marker = format!("{}/", polywright_context::MARKER_DIR);
     texts
         .iter()
-        .filter(|(_, text)| reads_own(text))
+        .filter(|(_, text)| reads_own(text, roots))
         .map(|(file, _)| {
             format!(
                 "{file} reads PolyWright's own {marker} folder, which the project's code never \
@@ -315,12 +320,15 @@ impl Service {
         unread(&self.project.root, &items, &self.tunable_fields())
     }
 
-    /// The gaps in how the project's values are bound, a line each: code
-    /// that reads PolyWright's own folder, and each place an item and the
-    /// files its values are bound to disagree ([`bound::drift`]).
-    pub(crate) fn binding_gaps(&self) -> Vec<String> {
+    /// The gaps in how the project's values are bound, a line each: which
+    /// of the ways its code (`texts`) names files from the root is its root,
+    /// when that is the user's to say ([`Roots::ask`]); code that reads
+    /// PolyWright's own folder; and each place an item and the files its
+    /// values are bound to disagree ([`bound::drift`]).
+    pub(crate) fn binding_gaps(&self, texts: &[(String, String)], roots: &Roots) -> Vec<String> {
         let root = &self.project.root;
-        let mut lines = own_folder_reads(&code_texts(root));
+        let mut lines: Vec<String> = roots.ask().into_iter().collect();
+        lines.extend(own_folder_reads(texts, roots));
         let catalog = self.kinds().map(|(catalog, _)| catalog).unwrap_or_default();
         let read =
             |path: &panel_spec::path::ProjectPath| std::fs::read(root.join(path.as_str())).ok();

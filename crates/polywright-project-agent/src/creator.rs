@@ -201,6 +201,7 @@ impl Service {
                 categories: BTreeMap::new(),
             },
             panel_storage: None,
+            root_prefix: None,
         };
         self.progress(CreationStep::SaveConfig, StepState::Running, None);
         // A new project's kinds get their folders; an existing project's

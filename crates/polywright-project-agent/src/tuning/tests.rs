@@ -62,7 +62,7 @@ fn a_field_the_code_only_names_is_not_read_and_one_bound_to_it_is() {
     );
     std::fs::write(
         root.join("player.gd"),
-        "var s = read(\"res://.polywright/items/character/frog.yaml\")[\"move_speed\"]\n",
+        "var s = read(\"asset://.polywright/items/character/frog.yaml\")[\"move_speed\"]\n",
     )
     .unwrap();
     assert_eq!(
@@ -84,7 +84,11 @@ fn a_field_the_code_only_names_is_not_read_and_one_bound_to_it_is() {
         "{\"hop_strength\": 2}",
     )
     .unwrap();
-    std::fs::write(root.join("load.gd"), "load(\"res://data/character/\" + id)").unwrap();
+    std::fs::write(
+        root.join("load.gd"),
+        "load(\"asset://data/character/\" + id)",
+    )
+    .unwrap();
     let left: Vec<String> = unread(root, &items, &fields)["character"]
         .iter()
         .cloned()
@@ -114,7 +118,7 @@ fn code_that_reads_polywrights_folder_is_a_gap() {
     let texts = [
         (
             "scripts/enemy.gd".to_string(),
-            "load(\"res://.polywright/items/x.yaml\")".to_string(),
+            "load(\"asset://.polywright/items/x.yaml\")".to_string(),
         ),
         (
             "scripts/ok.gd".to_string(),
@@ -122,7 +126,7 @@ fn code_that_reads_polywrights_folder_is_a_gap() {
         ),
     ];
     assert_eq!(
-        own_folder_reads(&texts),
+        own_folder_reads(&texts, &Roots::of("asset://")),
         [
             "scripts/enemy.gd reads PolyWright's own .polywright/ folder, which the project's code \
           never may: bind the values it needs through a values file or marked constants instead."
@@ -134,7 +138,12 @@ fn code_that_reads_polywrights_folder_is_a_gap() {
 fn only_a_path_into_polywrights_folder_reads_it_never_a_mention() {
     // Live run 8's slice check `check(".polywright" not in allcode, "no code
     // reads .polywright/")` was flagged as code that reads the folder.
-    let read = |text: &str| own_folder_reads(&[("src/game.py".to_string(), text.to_string())]);
+    let read = |text: &str| {
+        own_folder_reads(
+            &[("src/game.py".to_string(), text.to_string())],
+            &Roots::of("asset://"),
+        )
+    };
     let mentions = [
         "check(\".polywright\" not in allcode, \"no code reads .polywright/\")",
         "assert '.polywright/' not in text, 'never read .polywright/ at run time'",
@@ -151,8 +160,8 @@ fn only_a_path_into_polywrights_folder_reads_it_never_a_mention() {
         assert!(read(text).is_empty(), "{text}");
     }
     let reads = [
-        "load(\"res://.polywright/items/x.yaml\")",
-        "var base := \"res://.polywright/\"",
+        "load(\"asset://.polywright/items/x.yaml\")",
+        "var base := \"asset://.polywright/\"",
         "open(\".polywright/items/hero/frog.yaml\")",
         "fs.readFileSync('.polywright/local/creation.json')",
         "os.path.join(root, \".polywright\", \"items\")",
@@ -244,7 +253,7 @@ fn the_gap_review_flags_code_reading_polywright_and_values_that_drifted() {
     let root = rig.project.root.clone();
     std::fs::write(
         root.join("player.gd"),
-        "const MOVE_SPEED = 90\nvar r = \"res://.polywright/items\"\n",
+        "const MOVE_SPEED = 90\nvar r = \"asset://.polywright/items\"\n",
     )
     .unwrap();
     let unit = rig.unit();

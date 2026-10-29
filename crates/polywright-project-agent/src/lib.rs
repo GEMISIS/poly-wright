@@ -117,6 +117,7 @@ mod resolve;
 mod restart;
 mod resume;
 mod retired;
+mod roots;
 mod routing;
 mod scaffold_items;
 mod scene_media;
