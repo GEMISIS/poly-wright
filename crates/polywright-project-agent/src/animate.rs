@@ -116,22 +116,16 @@ pub(crate) fn prepare(
     let fields = target
         .map(|record| record.fields.clone())
         .unwrap_or_default();
-    let part = catalog
-        .part_spec(named.kind.as_str(), &slot.name, &fields)
-        .unwrap_or(Err(Vec::new()))
+    let (spec, rules) = catalog
+        .animation_spec(named.kind.as_str(), &slot.name, &fields)
         .map_err(|errors| crate::pieces::spec_problem(&slot.name, &errors))?;
-    let spec = &part
-        .animation()
-        .ok_or(format!("the {} part is no sprite", slot.name))?;
+    let spec = &spec;
     let index = target
         .and_then(|record| files::load_index(root, record, &slot.name))
         .map(|(_, index)| index);
     let ask = args.animation.clone().unwrap_or_default();
     let mut job = AnimationJob::plan((&named.kind, &slot.name), spec, &ask, index.as_ref())?;
-    job.rules = part
-        .picture_rules()
-        .map(|rules| rules.describe())
-        .unwrap_or_default();
+    job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
     let animation = target.map(|record| files::read(root, record, &slot.name, spec));
     // A key pose its index names but whose file is gone is drawn anew.
     if job.key == KeyPose::Keep && animation.as_ref().is_none_or(|a| a.key.is_none()) {

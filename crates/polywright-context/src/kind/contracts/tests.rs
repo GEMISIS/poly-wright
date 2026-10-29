@@ -262,3 +262,37 @@ fn every_kind_s_design_problems_are_said_after_its_name() {
     assert!(lines[1].starts_with("The kind \"level\" at /parts/0/spec/tileset"));
     assert!(design_lines(&[tileset(), level("tileset")]).is_empty());
 }
+
+#[test]
+fn a_sheet_or_an_animation_is_read_only_from_a_part_that_holds_to_it() {
+    let (catalog, _) = KindCatalog::with_project(vec![tileset(), level("tileset")]);
+    let fields = json!({"tiles": [{"name": "grass", "shape": "fill"}]});
+    let fields = fields.as_object().cloned().unwrap();
+    let (sheet, rules) = catalog.sheet_spec("tileset", "tiles", &fields).unwrap();
+    assert_eq!(sheet.size(), (16, 16));
+    assert_eq!(rules.unwrap().size.as_deref(), Some("16x16"));
+    // Not complete, another contract, or no such part: each says why.
+    let empty = Map::new();
+    assert_eq!(
+        catalog.sheet_spec("tileset", "tiles", &empty).unwrap_err()[0].pointer,
+        "/tiles"
+    );
+    let wrong = catalog.sheet_spec("level", "tilemap", &empty).unwrap_err();
+    assert_eq!(wrong[0].expected, "a part that holds to tile_sheet@1");
+    assert!(catalog.sheet_spec("level", "nope", &empty).is_err());
+    let not_sprite = catalog
+        .animation_spec("tileset", "tiles", &fields)
+        .unwrap_err();
+    assert!(not_sprite[0].expected.contains("sprite_animation@1"));
+    let mut hero = KindDef::new(KindId::new("hero").unwrap(), "Hero");
+    hero.parts = vec![slot(
+        "sprite",
+        "image/*",
+        Contract::SpriteAnimation,
+        json!({"frame_size": "8x8", "states": [{"name": "idle", "frames": 2}]}),
+    )];
+    let (catalog, _) = KindCatalog::with_project(vec![hero]);
+    let (animation, rules) = catalog.animation_spec("hero", "sprite", &empty).unwrap();
+    assert_eq!(animation.states[0].name, "idle");
+    assert!(rules.unwrap().alpha);
+}

@@ -1180,3 +1180,32 @@ fn a_whole_tile_sheet_a_model_hands_back_is_never_kept() {
     let kept = saved(&dir, "sprite/strip").map(|item| item.parts.len());
     assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
 }
+
+#[test]
+fn a_json_part_that_breaks_its_contract_is_never_kept() {
+    let (unit, dir) = rig();
+    let text = "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+                accepts = [\"application/json\"]\ncontract = \"data@1\"\n\
+                spec = { schema = { type = \"object\", required = [\"beats\"] } }\n";
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(text).unwrap())
+        .unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(b"{}".to_vec()));
+    let mut wrote = plan(&[("sprite", None)], None);
+    wrote.makes = vec!["application/json".to_owned()];
+    let notes = keep(
+        &unit,
+        &record(wrote),
+        vec![output("beats", "b.json", "application/json")],
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("breaks its contract data@1")),
+        "{notes:?}"
+    );
+    let kept = saved(&dir, "sprite/beats").map(|item| item.parts.len());
+    assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
+}

@@ -54,8 +54,8 @@ fn refusal(what: &str, errors: &[ContractError]) -> PanelError {
 pub(super) fn describe_part(run: &Run, args: &Value) -> Result<Value, PanelError> {
     let key = item_arg(args)?;
     let slot = string(args, "slot")?;
-    let record = record_of(run, &key)?;
     let catalog = run.store.catalog().map_err(failed)?;
+    let record = record_of(run, &key)?;
     match files::part_context(&catalog, &record, &slot, &|key| lookup(run, key)) {
         Some(Ok(context)) => Ok(answered(context)),
         Some(Err(errors)) => Err(refusal(
@@ -77,8 +77,8 @@ pub(super) fn holds_contract(
     (item, slot): (&str, &str),
     bytes: &[u8],
 ) -> Result<(), PanelError> {
-    let record = record_of(run, item)?;
     let catalog = run.store.catalog().map_err(failed)?;
+    let record = record_of(run, item)?;
     match files::check_part(&catalog, &record, slot, bytes, &|key| lookup(run, key)) {
         Some(Err(errors)) => Err(refusal(
             &format!("the file breaks the contract of {item}'s {slot}; fix it and propose again"),

@@ -209,13 +209,9 @@ fn packed(
     let fields = target
         .map(|record| record.fields.clone())
         .unwrap_or_default();
-    let spec = catalog
-        .part_spec(aim.kind.as_str(), &slot.name, &fields)
-        .unwrap_or(Err(Vec::new()))
+    let (sheet, rules) = catalog
+        .sheet_spec(aim.kind.as_str(), &slot.name, &fields)
         .map_err(|errors| spec_problem(&slot.name, &errors))?;
-    let sheet = spec
-        .sheet()
-        .ok_or(format!("the {} part is no tile sheet", slot.name))?;
     let held = target.and_then(|record| {
         record
             .parts
@@ -231,10 +227,7 @@ fn packed(
             .to_owned(),
     };
     let mut job = PiecesJob::packed((&aim.kind, &slot.name), &path, &sheet);
-    job.rules = spec
-        .picture_rules()
-        .map(|rules| rules.describe())
-        .unwrap_or_default();
+    job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
     Ok(job)
 }
 

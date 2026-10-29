@@ -24,8 +24,9 @@ use serde_json::{Map, Value, json};
 
 use panel_spec::contract::{
     self, Contract, ContractError, ContractRef, Need, image, sprite::SpriteSpec, tile_map::MapSpec,
-    tile_sheet::SheetSpec,
 };
+
+pub use panel_spec::contract::tile_sheet::SheetSpec;
 
 use super::{AnimationSpec, AnimationState, AnimationStorage, ImageSpec, KindDef, PartSlot};
 
@@ -146,6 +147,68 @@ impl PartSlot {
     pub fn holds(&self, contract: Contract) -> bool {
         self.contract.is_some_and(|c| c.contract == contract)
     }
+}
+
+impl super::KindCatalog {
+    /// The tile sheet `kind`'s part `slot` is for an item whose fields are
+    /// `fields`, with its picture rules; `Err` with what is wrong when its
+    /// spec isn't complete or the part is no `tile_sheet@1`.
+    pub fn sheet_spec(
+        &self,
+        kind: &str,
+        slot: &str,
+        fields: &Map<String, Value>,
+    ) -> Result<(SheetSpec, Option<ImageSpec>), Vec<ContractError>> {
+        let spec = self.made_spec(kind, slot, fields, Contract::TileSheet)?;
+        let sheet = spec
+            .sheet()
+            .ok_or_else(|| not_a(slot, Contract::TileSheet))?;
+        Ok((sheet, spec.picture_rules()))
+    }
+
+    /// The animation `kind`'s part `slot` is for an item whose fields are
+    /// `fields`, with its frames' picture rules; `Err` with what is wrong
+    /// when its spec isn't complete or the part is no `sprite_animation@1`.
+    pub fn animation_spec(
+        &self,
+        kind: &str,
+        slot: &str,
+        fields: &Map<String, Value>,
+    ) -> Result<(AnimationSpec, Option<ImageSpec>), Vec<ContractError>> {
+        let spec = self.made_spec(kind, slot, fields, Contract::SpriteAnimation)?;
+        let animation = spec
+            .animation()
+            .ok_or_else(|| not_a(slot, Contract::SpriteAnimation))?;
+        Ok((animation, spec.picture_rules()))
+    }
+
+    /// `kind`'s part `slot`'s spec for an item whose fields are `fields`,
+    /// when it holds to `contract`; `Err` with what is wrong otherwise.
+    fn made_spec(
+        &self,
+        kind: &str,
+        slot: &str,
+        fields: &Map<String, Value>,
+        contract: Contract,
+    ) -> Result<PartSpec, Vec<ContractError>> {
+        let spec = self
+            .part_spec(kind, slot, fields)
+            .ok_or_else(|| not_a(slot, contract))??;
+        match spec.contract.contract == contract {
+            true => Ok(spec),
+            false => Err(not_a(slot, contract)),
+        }
+    }
+}
+
+/// What is wrong with the part `slot` asked for as one holding to
+/// `contract` when it holds to none, or another.
+pub(crate) fn not_a(slot: &str, contract: Contract) -> Vec<ContractError> {
+    vec![ContractError::new(
+        "",
+        format!("a part that holds to {}", ContractRef::current(contract)),
+        format!("the part {slot:?}"),
+    )]
 }
 
 /// The parameters of `slot`'s contract an item may give: those the kind

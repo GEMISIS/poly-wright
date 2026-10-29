@@ -101,9 +101,8 @@ impl Service {
         let proposal = &pending.proposal.args;
         let sketch = serde_json::to_string_pretty(&proposal.kinds).unwrap_or_default();
         let mut request = starting_request(proposal);
-        if let Some(workflow) = crate::starting::workflow_words(proposal) {
-            request.push_str(&format!("\n\n{workflow}"));
-        }
+        let workflow = crate::starting::workflow_words(proposal);
+        request.push_str(&workflow.map(|w| format!("\n\n{w}")).unwrap_or_default());
         let context = vec![
             ("request".to_string(), request),
             ("sketch".to_string(), sketch),
