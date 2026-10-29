@@ -189,16 +189,21 @@ pub fn layer_mutation(
 }
 
 /// The layer the pack last wrote and its ops, while `item` is still at
-/// the version it was then.
+/// the version it was then and the picture painted is the file `slot`
+/// it wrote to: a stroke on another tile of a set is that tile's own,
+/// never added to the last tile's layer (every tile moves the one item's
+/// version, so the version alone can't tell them apart).
 fn pending(
     state: &mut ViewState,
     cx: &PackCx<'_>,
     item: &SliceItem,
+    slot: &str,
 ) -> Option<(String, StrokesPayload)> {
     let mine = pack_state(state, cx);
     let then = mine.get("version").and_then(Value::as_u64)?;
     let id = mine.get("layer").and_then(Value::as_str)?.to_owned();
-    (then == item.version).then(|| (id, StrokesPayload::of(&mine["payload"])))
+    let same = mine.get("slot").and_then(Value::as_str) == Some(slot);
+    (then == item.version && same).then(|| (id, StrokesPayload::of(&mine["payload"])))
 }
 
 /// What a layer is called in the list.
@@ -447,12 +452,13 @@ impl ControllerPack for PixelEdit {
         let Some(op) = op else {
             return out;
         };
-        let last = pending(state, cx, item);
+        let last = pending(state, cx, item, &part.slot);
         let (mutation, id, ops) = layer_mutation(item, &part, last, op);
         let mine = pack_state(state, cx);
         mine["layer"] = json!(id);
         mine["payload"] = ops.to_value();
         mine["version"] = json!(item.version);
+        mine["slot"] = json!(part.slot);
         out.mutations.push(mutation);
         out
     }

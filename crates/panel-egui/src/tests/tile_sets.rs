@@ -133,3 +133,27 @@ fn a_tile_picked_in_the_gallery_is_the_one_its_canvas_paints() {
     assert_eq!((slot.as_str(), layer.as_str()), ("tiles#6", "user-1"));
     assert_eq!(payload["ops"].as_array().map(Vec::len), Some(2));
 }
+
+#[test]
+fn a_stroke_on_another_tile_starts_that_tiles_own_layer() {
+    let mut harness = editor();
+    // The first tile, the slot's own file, is on the canvas until another
+    // is picked.
+    stroke(&mut harness, 1);
+    let first = changes(&mut harness);
+    assert!(
+        matches!(first.as_slice(), [Mutation::AddEditLayer { slot, .. }] if slot == "tiles"),
+        "{first:?}"
+    );
+    // Before the store has caught up, another tile is picked and painted:
+    // its stroke is its own, never added to the first tile's layer.
+    harness.get_by_role_and_label(Role::Button, "dirt").click();
+    harness.run_ok();
+    stroke(&mut harness, 2);
+    let second = changes(&mut harness);
+    let [Mutation::AddEditLayer { slot, layer, .. }] = second.as_slice() else {
+        panic!("a new layer on the second tile: {second:?}");
+    };
+    assert_eq!(slot, "tiles#2");
+    assert_eq!(layer.payload["ops"].as_array().map(Vec::len), Some(1));
+}
