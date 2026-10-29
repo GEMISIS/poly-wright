@@ -20,6 +20,8 @@
 //! out of its color and its opacity.
 
 use image::imageops::FilterType;
+use std::ops::Range;
+
 use image::{DynamicImage, Rgba, RgbaImage};
 use polywright_core::kind::ImageSpec;
 
@@ -283,14 +285,165 @@ fn trim(pixels: &RgbaImage) -> Option<RgbaImage> {
     )
 }
 
+/// A band of drawn columns (or rows) narrower than the picture's width
+/// (or height) over this is a speck, not a picture of a sheet.
+const SPECK_SHARE: usize = 20;
+
+/// The most a sheet's largest picture is, over its smallest, across or
+/// down: twice.
+const UNEVEN: usize = 2;
+
+/// The least share, in percent, of a picture's cell of a sheet that is
+/// drawn.
+const MIN_CELL_FILL: usize = 5;
+
+/// How `picture`, drawn as one piece, is a sheet of several instead: how
+/// many pictures it holds, when it is.
+///
+/// Once its background is cleared, a sheet's pictures stand apart. Live
+/// run 7's dirt and stone tiles each came back as a 3 by 2 sheet of all
+/// six tiles on the magenta key: rows of nothing ran between its two rows
+/// of tiles, and columns of nothing between the tiles of each row (not
+/// always down the whole sheet: a wide leaf below reached under the next
+/// column's gap). A picture is a sheet when such gaps split what is drawn
+/// into at least two rows, each of at least two pictures (or the same
+/// down its columns), specks narrower than [`SPECK_SHARE`] of their line
+/// aside, the pictures of a size ([`UNEVEN`]) and each drawn in
+/// ([`MIN_CELL_FILL`]). A single subject in parts (a fly's body and
+/// wings, tufts of grass in a row) is one row or one column, so it is
+/// never taken for one; one whose parts stand in a grid of their own
+/// could be, and nothing else is.
+pub(crate) fn sheet(picture: &DynamicImage) -> Option<usize> {
+    let mut pixels = picture.to_rgba8();
+    clear_background(&mut pixels);
+    let pixels = trim(&pixels)?;
+    let solid = |x: usize, y: usize| pixels.get_pixel(x as u32, y as u32)[3] >= SOLID;
+    let (width, height) = pixels.dimensions();
+    let (width, height) = (width as usize, height as usize);
+    // Rows of pictures first, then columns of them.
+    let across = |x: usize, y: usize| solid(x, y);
+    let down = |x: usize, y: usize| solid(y, x);
+    [
+        (&across as &dyn Fn(usize, usize) -> bool, width, height),
+        (&down, height, width),
+    ]
+    .into_iter()
+    .find_map(|(solid, long, short)| cells(solid, (long, short)))
+}
+
+/// One picture of a sheet: its lines along its row, and its row's lines.
+type Cell = (Range<usize>, Range<usize>);
+
+/// The pictures of a sheet `solid` (at `x` along a row and `y` down it)
+/// holds, `size` its length along and down: its rows of pictures, split
+/// by lines of nothing, then each row's pictures; `None` unless there are
+/// two rows or more, each of two pictures or more, of a size, each drawn
+/// in.
+fn cells(solid: &dyn Fn(usize, usize) -> bool, (long, short): (usize, usize)) -> Option<usize> {
+    let lines: Vec<bool> = (0..short).map(|y| (0..long).any(|x| solid(x, y))).collect();
+    let rows = bands(&lines);
+    let mut found: Vec<Cell> = Vec::new();
+    for row in rows.iter().filter(|_| rows.len() >= 2) {
+        let drawn: Vec<bool> = (0..long)
+            .map(|x| row.clone().any(|y| solid(x, y)))
+            .collect();
+        let pictures = bands(&drawn);
+        if pictures.len() < 2 {
+            return None;
+        }
+        found.extend(pictures.into_iter().map(|along| (along, row.clone())));
+    }
+    let even = |side: &dyn Fn(&Cell) -> usize| {
+        let largest = found.iter().map(side).max().unwrap_or_default();
+        let smallest = found.iter().map(side).min().unwrap_or_default();
+        largest <= smallest * UNEVEN
+    };
+    let filled = |(along, row): &Cell| {
+        let area = along.len() * row.len();
+        let cell = row.clone().flat_map(|y| along.clone().map(move |x| (x, y)));
+        cell.filter(|&(x, y)| solid(x, y)).count() * 100 >= area * MIN_CELL_FILL
+    };
+    let sheet = !found.is_empty()
+        && even(&|(along, _)| along.len())
+        && even(&|(_, row)| row.len())
+        && found.iter().all(filled);
+    sheet.then_some(found.len())
+}
+
+/// The runs of `drawn` lines (columns or rows) between lines of nothing,
+/// each at least [`SPECK_SHARE`] of them wide.
+fn bands(drawn: &[bool]) -> Vec<Range<usize>> {
+    let least = (drawn.len() / SPECK_SHARE).max(1);
+    let mut found = Vec::new();
+    let mut start = None;
+    for (at, &line) in drawn.iter().chain([&false]).enumerate() {
+        match (line, start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                if at - from >= least {
+                    found.push(from..at);
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The width of the buckets colors are counted in when pixel art is
+/// scaled down ([`majority`]).
+const ART_BUCKET: u8 = 24;
+
+/// `pixels` scaled to `size` as pixel art: each pixel is what most of its
+/// square of `pixels` is, see-through or a color (counted in buckets of
+/// [`ART_BUCKET`], and given as the mean of the bucket that wins), never a
+/// mix. A model draws pixel art large, each of its pixels a square of many,
+/// with a band where the subject meets the background blended into it: a
+/// pixel taken from one point of each square (nearest) sometimes landed on
+/// that band, and live run 7's leaf tile kept nine dark purple pixels of
+/// outline blended with the magenta key.
+fn majority(pixels: &RgbaImage, (width, height): (u32, u32)) -> RgbaImage {
+    let (source_width, source_height) = pixels.dimensions();
+    let span = |at: u32, of: u32, from: u32| {
+        let start = u64::from(at) * u64::from(from) / u64::from(of);
+        let end = (u64::from(at) + 1) * u64::from(from) / u64::from(of);
+        (start as u32)..(end as u32).max(start as u32 + 1).min(from)
+    };
+    RgbaImage::from_fn(width, height, |x, y| {
+        let mut counts: Vec<(Option<[u8; 3]>, u64, [u64; 3])> = Vec::new();
+        for sy in span(y, height, source_height) {
+            for sx in span(x, width, source_width) {
+                let pixel = pixels.get_pixel(sx, sy);
+                let key = (pixel[3] >= SOLID).then(|| [0, 1, 2].map(|c| pixel[c] / ART_BUCKET));
+                let rgb = [0, 1, 2].map(|c| u64::from(pixel[c]));
+                match counts.iter_mut().find(|(known, _, _)| *known == key) {
+                    Some((_, count, sum)) => {
+                        *count += 1;
+                        for (total, channel) in sum.iter_mut().zip(rgb) {
+                            *total += channel;
+                        }
+                    }
+                    None => counts.push((key, 1, rgb)),
+                }
+            }
+        }
+        let won = counts.iter().max_by_key(|(_, count, _)| *count);
+        match won {
+            Some((Some(_), count, sum)) => {
+                let [r, g, b] = sum.map(|total| (total / count) as u8);
+                Rgba([r, g, b, 255])
+            }
+            _ => Rgba([0, 0, 0, 0]),
+        }
+    })
+}
+
 /// `pixels` scaled to `size`: a cut-out picture fits it, centered on a
-/// transparent canvas, and any other fills it. Pixel art keeps hard edges.
+/// transparent canvas, and any other fills it. Pixel art keeps hard edges
+/// ([`majority`]).
 fn scale(pixels: &RgbaImage, size: (u32, u32), spec: &ImageSpec) -> RgbaImage {
     let (width, height) = size;
-    let filter = match spec.pixel_art {
-        true => FilterType::Nearest,
-        false => FilterType::Lanczos3,
-    };
     let (source_width, source_height) = pixels.dimensions();
     let (fit_width, fit_height) = match spec.alpha {
         true => {
@@ -305,12 +458,10 @@ fn scale(pixels: &RgbaImage, size: (u32, u32), spec: &ImageSpec) -> RgbaImage {
         }
         false => (width, height),
     };
-    let mut resized = image::imageops::resize(pixels, fit_width, fit_height, filter);
-    if spec.pixel_art {
-        for pixel in resized.pixels_mut() {
-            pixel[3] = if pixel[3] >= SOLID { 255 } else { 0 };
-        }
-    }
+    let resized = match spec.pixel_art {
+        true => majority(pixels, (fit_width, fit_height)),
+        false => image::imageops::resize(pixels, fit_width, fit_height, FilterType::Lanczos3),
+    };
     let mut canvas = RgbaImage::new(width, height);
     image::imageops::overlay(
         &mut canvas,

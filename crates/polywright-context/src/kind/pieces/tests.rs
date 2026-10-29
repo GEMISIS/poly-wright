@@ -1,4 +1,5 @@
 use super::*;
+use crate::kind::KindDef;
 
 fn tiles() -> KindId {
     KindId::new("tileset").unwrap()
@@ -159,4 +160,76 @@ fn staged_files_name_their_piece() {
     ] {
         assert_eq!(PiecesJob::unstage(other), None, "{other}");
     }
+}
+
+#[test]
+fn each_draw_is_told_to_draw_its_one_piece_alone() {
+    let (layout, kind) = (layout(), tiles());
+    let names = ["grass".to_owned()];
+    let ask = Planning {
+        count: Some(2),
+        names: &names,
+        ..planning(&layout, &kind)
+    };
+    let job = PiecesJob::plan(ask, &|_| false).unwrap();
+    let named = job.alone(&job.pieces[0]);
+    assert!(
+        named.starts_with("Draw exactly one picture of the grass piece of the tiles part:"),
+        "{named}"
+    );
+    assert!(named.contains("Never a sheet, a grid"), "{named}");
+    let unnamed = job.alone(&job.pieces[1]);
+    assert!(
+        unnamed.contains("the one piece of the tiles part described below"),
+        "{unnamed}"
+    );
+}
+
+#[test]
+fn a_piece_s_name_is_what_its_words_begin_with() {
+    // Live run 7's plan wrote each piece's region this way.
+    for (text, name) in [
+        ("piece 1 grass-top: full 16x16 ground tile", "grass-top"),
+        ("piece 6 fly marker: a tiny black fly", "fly-marker"),
+        ("Piece 3 (Wooden Platform): planks", "wooden-platform"),
+        ("\n  leaf_decor : a lily pad", "leaf-decor"),
+    ] {
+        assert_eq!(name_in(text).as_deref(), Some(name), "{text}");
+    }
+    for text in [
+        "a full ground tile with no name",
+        "piece 2: dirt",
+        "one two three four five: too long",
+        "grass, top: not a name",
+        "12: digits only",
+        "",
+    ] {
+        assert_eq!(name_in(text), None, "{text}");
+    }
+    assert_eq!(unnamed("tiles", 7), "tiles-7");
+}
+
+#[test]
+fn names_fit_a_kind_unless_it_takes_no_field_it_does_not_list() {
+    let open = KindDef {
+        fields: Some(serde_json::json!({
+            "type": "object",
+            "properties": {"title": {"type": "string"}}
+        })),
+        ..KindDef::new(tiles(), "Tileset")
+    };
+    let closed = KindDef {
+        fields: Some(serde_json::json!({
+            "type": "object",
+            "properties": {"title": {"type": "string"}},
+            "additionalProperties": false
+        })),
+        ..KindDef::new(KindId::new("closed").unwrap(), "Closed")
+    };
+    let (catalog, problems) = crate::kind::KindCatalog::with_project(vec![open, closed]);
+    assert!(problems.is_empty(), "{problems:?}");
+    let fields = serde_json::Map::new();
+    let names = ["grass".to_owned()];
+    assert!(names_fit(&catalog, "tileset", &fields, &names));
+    assert!(!names_fit(&catalog, "closed", &fields, &names));
 }
