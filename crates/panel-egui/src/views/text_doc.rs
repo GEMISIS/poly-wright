@@ -227,7 +227,11 @@ fn edit(
     if code {
         ui.style_mut().override_font_id = Some(cx.theme.mono());
     }
-    let response = controls::text_field(ui, id, "", "", true, &mut text);
+    // In a slot of its own, the editor is the slot's height.
+    let response = match cx.fill {
+        true => controls::text_area_filling(ui, id, &mut text),
+        false => controls::text_field(ui, id, "", "", true, &mut text),
+    };
     if response.changed() {
         if state.get("draft").is_none() {
             state["from"] = json!(source.file);
