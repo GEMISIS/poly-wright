@@ -561,4 +561,15 @@ fn a_sheet_is_packed_only_when_its_item_names_tiles_of_a_size_it_cuts_into() {
         refused.contains("holds 2 tiles of 16x16, not the 3"),
         "{refused}"
     );
+    // An item whose sheet would be no project file is refused too.
+    let outside = polywright_core::ItemId("../../../away".to_owned());
+    let mut far = named_set(&["a"], json!(16));
+    far.id = outside.clone();
+    let aim = ItemKey {
+        kind: kind("tileset"),
+        id: outside,
+    };
+    let at = (&catalog, Some(&aim), Some(&far));
+    let refused = prepare((&agent, &agent.graph), &tiles_task(None), at, root.path());
+    assert!(refused.is_err(), "{refused:?}");
 }

@@ -872,9 +872,7 @@ impl Look {
             outline(&self.spec),
             shapes(&self.spec, &Catalog::builtin())
         );
-        if let Some(unmade) = unmade_words(&self.unmade) {
-            text.push_str(&unmade);
-        }
+        text.push_str(&unmade_words(&self.unmade).unwrap_or_default());
         if !self.request.repairing.is_empty() {
             let listed: Vec<String> = self
                 .request

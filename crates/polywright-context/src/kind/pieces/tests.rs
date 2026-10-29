@@ -366,6 +366,7 @@ fn a_tile_size_is_a_number_or_width_by_height() {
         json!("16"),
         json!("0x8"),
         json!("ax8"),
+        json!("8xa"),
         json!(true),
     ] {
         assert_eq!(tile_of(&none), None, "{none}");

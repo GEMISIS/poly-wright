@@ -48,7 +48,7 @@ use polywright_core::kind::pieces::{
 };
 use serde_json::{Value, json};
 
-use super::{Landing, STILL_FORMATS, cutout, draw, piece_to_fit, record, redraw};
+use super::{Landing, STILL_FORMATS, cutout, draw, piece_fitted, piece_to_fit, record, redraw};
 use polywright_core::files;
 
 /// Remove the staging folder of the copy at `dir` (gone already is as
@@ -72,14 +72,17 @@ struct Packing {
     sheet: Sheet,
     /// Its file.
     path: String,
+    /// The rules a piece is cut to: the part's, at the size of a cell.
+    spec: ImageSpec,
     /// Its pixels so far.
     pixels: image::RgbaImage,
 }
 
 impl Packing {
-    /// The sheet `sheet` at `path` in the copy at `dir`: the picture there
-    /// when it is the sheet's size, else a clear one.
-    fn start(dir: &Path, path: &str, sheet: Sheet) -> Self {
+    /// The sheet `sheet` at `path` in the copy at `dir`, of a part whose
+    /// pictures follow `spec`: the picture there when it is the sheet's
+    /// size, else a clear one.
+    fn start(dir: &Path, path: &str, sheet: Sheet, spec: Option<&ImageSpec>) -> Self {
         let (width, height) = sheet.size;
         let there = std::fs::read(dir.join(path)).ok();
         let pixels = there
@@ -87,26 +90,23 @@ impl Packing {
             .map(|picture| picture.to_rgba8())
             .filter(|pixels| pixels.dimensions() == sheet.size)
             .unwrap_or_else(|| image::RgbaImage::new(width, height));
+        let (tw, th) = sheet.tile;
+        let spec = ImageSpec {
+            size: Some(format!("{tw}x{th}")),
+            ..spec.cloned().unwrap_or_default()
+        };
         Self {
             sheet,
             path: path.to_owned(),
+            spec,
             pixels,
         }
     }
 
-    /// The rules a piece is cut to: `spec`'s, at the size of a cell.
-    fn cell_spec(&self, spec: Option<&ImageSpec>) -> ImageSpec {
-        let (width, height) = self.sheet.tile;
-        ImageSpec {
-            size: Some(format!("{width}x{height}")),
-            ..spec.cloned().unwrap_or_default()
-        }
-    }
-
-    /// Put piece `n`, `bytes` cut to its cell, in its cell.
-    fn put(&mut self, n: u32, bytes: &[u8]) -> Result<(), String> {
-        let piece = image::load_from_memory(bytes)
-            .map_err(|error| format!("PolyWright couldn't read it: {error}"))?;
+    /// Put piece `n`, the picture `bytes` (`shape`, what its plan says it
+    /// is) cut to its cell, in its cell.
+    fn put(&mut self, n: u32, bytes: &[u8], shape: Option<PieceShape>) -> Result<(), String> {
+        let piece = piece_fitted(bytes, &self.spec, (shape, &kept_as(&self.path)))?;
         let (left, top) = self.sheet.cell(n);
         image::imageops::replace(
             &mut self.pixels,
@@ -154,11 +154,7 @@ impl crate::service::Service {
         let mut packing = job
             .sheet
             .zip(job.files.first())
-            .map(|(sheet, path)| Packing::start(dir, path, sheet));
-        let spec = match &packing {
-            Some(packing) => Some(packing.cell_spec(spec.as_ref())),
-            None => spec,
-        };
+            .map(|(sheet, path)| Packing::start(dir, path, sheet, spec.as_ref()));
         let mut item = match landing.load(&key) {
             Ok(found) => found.unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone())),
             Err(error) => {
@@ -194,18 +190,20 @@ impl crate::service::Service {
                 continue;
             }
             let to = kept_as(&piece.path);
-            let fitted = match &spec {
-                Some(spec) => piece_to_fit(&bytes, spec, (shape, &to)),
-                None => redraw(&bytes, &to),
-            };
             let written = match &mut packing {
-                Some(packing) => fitted.and_then(|bytes| packing.put(piece.n, &bytes)),
-                None => fitted.and_then(|bytes| {
-                    let part = write_part(landing, &job.slot, &piece.path, bytes)?;
-                    item.parts.retain(|kept| kept.path != part.path);
-                    item.parts.push(part);
-                    Ok(())
-                }),
+                Some(packing) => packing.put(piece.n, &bytes, shape),
+                None => {
+                    let fitted = match &spec {
+                        Some(spec) => piece_to_fit(&bytes, spec, (shape, &to)),
+                        None => redraw(&bytes, &to),
+                    };
+                    fitted.and_then(|bytes| {
+                        let part = write_part(landing, &job.slot, &piece.path, bytes)?;
+                        item.parts.retain(|kept| kept.path != part.path);
+                        item.parts.push(part);
+                        Ok(())
+                    })
+                }
             };
             match written {
                 Ok(()) => placed.push(piece),
