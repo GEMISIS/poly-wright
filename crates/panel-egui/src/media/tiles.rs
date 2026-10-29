@@ -222,28 +222,83 @@ fn in_part<'a>(doc: &'a Value, props: &Props<'_>) -> (String, Option<&'a Value>)
 }
 
 /// The names a part gives its tiles, in order: the first of
-/// [`ORDER_MEMBERS`] it has.
+/// [`ORDER_MEMBERS`] it has, else the ids of a legend that lists its
+/// tiles ([`listed_legend`]), in its order.
 fn tile_order(doc: Option<&Value>) -> Vec<String> {
-    doc.and_then(|doc| {
-        ORDER_MEMBERS
-            .into_iter()
-            .find_map(|name| doc.get(name).and_then(Value::as_array))
-    })
-    .map(|names| {
-        names
+    let Some(doc) = doc else {
+        return Vec::new();
+    };
+    let names = ORDER_MEMBERS
+        .into_iter()
+        .find_map(|name| doc.get(name).and_then(Value::as_array));
+    if let Some(names) = names {
+        return names
             .iter()
             .filter_map(|name| name.as_str().map(str::to_owned))
-            .collect()
-    })
-    .unwrap_or_default()
+            .collect();
+    }
+    let listed = LEGEND_MEMBERS
+        .into_iter()
+        .find_map(|name| doc.get(name).and_then(Value::as_array));
+    listed
+        .and_then(|entries| listed_legend(entries))
+        .map(|legend| {
+            legend
+                .order
+                .into_iter()
+                .filter(|id| {
+                    legend
+                        .map
+                        .get(id)
+                        .is_some_and(|means| !is_empty_name(means))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The legend `member` finds: the first of [`LEGEND_MEMBERS`] that is a
-/// map.
-fn legend_in<'a>(member: &dyn Fn(&str) -> Option<&'a Value>) -> Option<&'a Map<String, Value>> {
+/// map, or a list of tiles by id ([`listed_legend`]).
+fn legend_in<'a>(member: &dyn Fn(&str) -> Option<&'a Value>) -> Option<Map<String, Value>> {
     LEGEND_MEMBERS
         .into_iter()
-        .find_map(|name| member(name).and_then(Value::as_object))
+        .find_map(|name| match member(name)? {
+            Value::Object(map) => Some(map.clone()),
+            Value::Array(entries) => listed_legend(entries).map(|legend| legend.map),
+            _ => None,
+        })
+}
+
+/// A legend kept as a list of tiles, each an object with its `id` (else
+/// `name`), the value a cell holds for it (live run 9's levels): each id
+/// is the tile of that name, and one whose `kind` is `empty` (or whose id
+/// is an empty name) is an empty cell, so erasing writes its id. `None`
+/// when no entry has an id.
+fn listed_legend(entries: &[Value]) -> Option<Listed> {
+    let mut legend = Map::new();
+    let mut order = Vec::new();
+    for entry in entries {
+        let Some(id) = ["id", "name"]
+            .into_iter()
+            .find_map(|key| entry.get(key)?.as_str())
+        else {
+            continue;
+        };
+        let empty = entry.get("kind").and_then(Value::as_str) == Some("empty");
+        let means = match empty {
+            true => Value::Null,
+            false => json!(id),
+        };
+        legend.insert(id.to_owned(), means);
+        order.push(id.to_owned());
+    }
+    (!legend.is_empty()).then_some(Listed { map: legend, order })
+}
+
+/// A legend kept as a list: as a legend map, and its ids in its order.
+struct Listed {
+    map: Map<String, Value>,
+    order: Vec<String>,
 }
 
 /// The items `linked` holds (a tile map's tile set).
@@ -327,12 +382,12 @@ pub fn grid_of<'a>(
     let (legend, numeric) = match &rows {
         Rows::Text(text) => {
             let mut cells = text.iter().flatten().map(char::to_string);
-            (Legend::of(given, &order, &mut cells, true), false)
+            (Legend::of(given.as_ref(), &order, &mut cells, true), false)
         }
         Rows::Cells(cells) => {
             let all = || cells.iter().flat_map(|row| row.iter());
             let numeric = all().any(Value::is_number) || !all().any(Value::is_string);
-            let legend = Legend::of(given, &order, &mut std::iter::empty(), false);
+            let legend = Legend::of(given.as_ref(), &order, &mut std::iter::empty(), false);
             (legend, numeric)
         }
     };

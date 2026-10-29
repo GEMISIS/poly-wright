@@ -12,7 +12,10 @@
 //! `tile_names` member); when neither names them, the names are its tiles
 //! in the legend's order: the legend's first name (by value, numbers in
 //! number order) is the set's first tile, the next new name its second,
-//! and so on. In a map of characters a character no legend names is a
+//! and so on. A legend may instead list its tiles by id
+//! (`[{id: sky, ...}, {id: empty, kind: empty}]`): each id is the value a
+//! cell holds for the tile of that name, named in the list's order, and
+//! one of kind `empty` is an empty cell. In a map of characters a character no legend names is a
 //! tile of its own (`.` and a space are empty); in a map of lists a value
 //! the legend does not name is unknown, except an empty name, which is
 //! empty. With no legend, a listed number is a tile's place, `null`, an

@@ -678,3 +678,24 @@ fn cells_panned_out_of_the_well_are_not_drawn() {
     let harness = grid(bench);
     assert!(harness.query_by_label(MAP).is_some());
 }
+
+#[test]
+fn a_legend_listing_its_tiles_by_id_erases_to_its_empty_id() {
+    // Live run 9's level: a legend of tiles by id, its last entry the
+    // empty one; the grid holds ids.
+    let legend = json!([
+        {"id": "sky", "file": "art/tiles/t-1.png", "kind": "background"},
+        {"id": "dirt", "file": "art/tiles/t-2.png", "kind": "solid"},
+        {"id": "empty", "file": null, "kind": "empty"}
+    ]);
+    let slice = laid_out(json!({"grid": [["sky", "dirt"], ["dirt", "dirt"]], "legend": legend}));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(found.eraser(), json!("empty"));
+    assert_eq!(looks(&found)[..2], [Look::Tile(0), Look::Tile(1)]);
+    // An entry kept empty by its kind, whatever its id.
+    let legend = json!([{"id": "sky"}, {"id": "void", "kind": "empty"}, {"name": "dirt"}, 7]);
+    let slice = laid_out(json!({"grid": [["dirt", "void"]], "legend": legend}));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(found.eraser(), json!("void"));
+    assert_eq!(looks(&found), [Look::Tile(1), Look::Empty]);
+}
