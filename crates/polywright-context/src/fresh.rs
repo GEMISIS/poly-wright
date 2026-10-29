@@ -16,6 +16,9 @@
 //!   keeps the default. Two items with one ordinal are ambiguous (which is
 //!   level 1?), while two with one speed are fine: any other field keeps its
 //!   default.
+//! - **Both**: a numbered name and the kind's first such ordinal agree.
+//!   Live run 9's New level beside `Pondside Hop` was `Level 1` (free)
+//!   with level number 2, so they take the first number free for both.
 //!
 //! A name or ordinal the user or an agent chose is kept: only a numbered
 //! name and a value equal to the default are what a New button fills in.
@@ -71,12 +74,13 @@ pub fn name_taken(name: &str, labels: &[String]) -> bool {
     })
 }
 
-/// `name` as a numbered name: its words before the number, when it ends in
-/// one after a space.
-fn numbered(name: &str) -> Option<&str> {
+/// `name` as a numbered name: its words before the number, and the
+/// number, when it ends in one after a space.
+fn numbered(name: &str) -> Option<(&str, i64)> {
     let (base, number) = name.rsplit_once(' ')?;
     let digits = !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit());
-    (digits && !base.trim().is_empty()).then_some(base)
+    let number = number.parse().ok().filter(|_| digits)?;
+    (!base.trim().is_empty()).then_some((base, number))
 }
 
 /// What an item is called, by its `fields`: its first name field.
@@ -86,10 +90,72 @@ fn label(fields: &Map<String, Value>) -> Option<String> {
         .find_map(|field| fields.get(*field)?.as_str().map(str::to_owned))
 }
 
+/// An ordinal a New button filled in: an integer ordinal field still at
+/// its schema's default.
+struct Ordinal {
+    /// The field.
+    field: String,
+    /// Its default, where the numbers start.
+    default: i64,
+    /// The least and most it may be.
+    range: (i64, i64),
+    /// The numbers the kind's other items have.
+    used: Vec<i64>,
+}
+
+impl Ordinal {
+    /// The ordinals of `schema` that `fields` holds at their default, with
+    /// the numbers `others` use.
+    fn all(
+        schema: &Value,
+        fields: &Map<String, Value>,
+        others: &[&Map<String, Value>],
+    ) -> Vec<Self> {
+        let properties = schema["properties"].as_object().into_iter().flatten();
+        properties
+            .filter_map(|(field, property)| {
+                let default = property["default"].as_i64()?;
+                let filled = property["type"] == "integer"
+                    && ordinal(field)
+                    && fields.get(field) == Some(&Value::from(default));
+                filled.then(|| Self {
+                    field: field.clone(),
+                    default,
+                    range: (
+                        property["minimum"]
+                            .as_i64()
+                            .unwrap_or(i64::MIN)
+                            .max(default),
+                        property["maximum"].as_i64().unwrap_or(i64::MAX),
+                    ),
+                    used: others
+                        .iter()
+                        .filter_map(|other| other.get(field)?.as_i64())
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// The first number from its default, within its range, that `free`
+    /// says is free, looking no further than `blocked` numbers past what
+    /// its items use: past them, every number is.
+    fn first(&self, blocked: usize, free: impl Fn(i64) -> bool) -> Option<i64> {
+        let (least, most) = self.range;
+        (least..=most)
+            .take(self.used.len() + blocked + 1)
+            .find(|n| !self.used.contains(n) && free(*n))
+    }
+}
+
 /// Make `fields`, a new item's of a kind whose fields `schema` describes,
 /// its own among `others` (the kind's other items' fields): a numbered
 /// name taken is renumbered, and an ordinal still at its default another
-/// item has takes the first free one. Returns what changed, by field.
+/// item has takes the first free one. A numbered name and the first
+/// ordinal go together: both take the first number free for both, the
+/// name keeping its offset from the ordinal's default (live run 9's New
+/// level beside `Pondside Hop` was `Level 1`, level number 2). Returns
+/// what changed, by field.
 pub fn fresh_fields(
     schema: &Value,
     fields: &mut Map<String, Value>,
@@ -97,49 +163,63 @@ pub fn fresh_fields(
 ) -> Vec<String> {
     let mut changed = Vec::new();
     let labels: Vec<String> = others.iter().filter_map(|other| label(other)).collect();
+    let mut ordinals = Ordinal::all(schema, fields, others);
     let named = NAME_FIELDS
         .iter()
-        .find(|field| fields.contains_key(**field));
-    if let Some(field) = named
-        && let Some(name) = fields[*field].as_str().map(str::to_owned)
-        && let Some(base) = numbered(&name)
-        && name_taken(&name, &labels)
-    {
-        // Fewer labels than numbers: one is always free.
-        let free = (1u64..)
-            .map(|n| format!("{base} {n}"))
-            .find(|name| !name_taken(name, &labels))
-            .unwrap_or_default();
-        fields.insert((*field).to_owned(), Value::from(free));
-        changed.push((*field).to_owned());
-    }
-    let properties = schema["properties"].as_object().into_iter().flatten();
-    for (field, property) in properties {
-        let integer = property["type"] == "integer";
-        let Some(default) = property["default"].as_i64() else {
-            continue;
+        .find(|field| fields.contains_key(**field))
+        .and_then(|field| {
+            let name = fields[*field].as_str()?;
+            let (base, number) = numbered(name)?;
+            Some((
+                (*field).to_owned(),
+                name.to_owned(),
+                base.to_owned(),
+                number,
+            ))
+        });
+    if let Some((field, name, base, number)) = named {
+        let called = |n: i64| format!("{base} {n}");
+        // The name's number for each of the ordinal's.
+        let paired = ordinals.first().and_then(|first| {
+            let offset = number.checked_sub(first.default)?;
+            let free = |n: i64| {
+                n.checked_add(offset)
+                    .is_some_and(|at| !name_taken(&called(at), &labels))
+            };
+            let n = first.first(labels.len(), free)?;
+            Some((n, n + offset))
+        });
+        let renamed = match paired {
+            Some((n, at)) => {
+                let first = ordinals.remove(0);
+                let moved = (n != first.default).then(|| {
+                    fields.insert(first.field.clone(), Value::from(n));
+                    first.field
+                });
+                Some((called(at), moved))
+            }
+            // Fewer labels than numbers: one is always free.
+            None if name_taken(&name, &labels) => (1i64..)
+                .map(called)
+                .find(|name| !name_taken(name, &labels))
+                .map(|to| (to, None)),
+            None => None,
         };
-        if !integer || !ordinal(field) || fields.get(field) != Some(&Value::from(default)) {
+        if let Some((to, ordinal)) = renamed {
+            if to != name {
+                fields.insert(field.clone(), Value::from(to));
+                changed.push(field);
+            }
+            changed.extend(ordinal);
+        }
+    }
+    for ordinal in ordinals {
+        if !ordinal.used.contains(&ordinal.default) {
             continue;
         }
-        let used: Vec<i64> = others
-            .iter()
-            .filter_map(|other| other.get(field)?.as_i64())
-            .collect();
-        if !used.contains(&default) {
-            continue;
-        }
-        let least = property["minimum"]
-            .as_i64()
-            .unwrap_or(i64::MIN)
-            .max(default);
-        let most = property["maximum"].as_i64().unwrap_or(i64::MAX);
-        let free = (least..=most)
-            .take(used.len() + 1)
-            .find(|n| !used.contains(n));
-        if let Some(free) = free {
-            fields.insert(field.clone(), Value::from(free));
-            changed.push(field.clone());
+        if let Some(free) = ordinal.first(0, |_| true) {
+            fields.insert(ordinal.field.clone(), Value::from(free));
+            changed.push(ordinal.field);
         }
     }
     changed
