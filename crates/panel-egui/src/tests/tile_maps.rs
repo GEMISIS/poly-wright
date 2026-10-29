@@ -650,6 +650,37 @@ fn a_map_alone_in_its_pane_fits_the_pane_with_square_cells() {
 }
 
 #[test]
+fn a_map_narrower_than_its_well_sits_in_the_middle() {
+    // A short window: the map is bound by its height, narrower than its
+    // well.
+    let mut harness = panel_harness(
+        view_of(MAP_IN_A_PANE, None),
+        host_with(separate_set()),
+        egui::vec2(1200.0, 600.0),
+    );
+    let well = harness
+        .get_by_role_and_label(Role::Image, "Tile map, 4 x 3 cells")
+        .rect();
+    changes(&mut harness);
+    // At the well's left edge there is no cell.
+    tap(&mut harness, well.left_top() + egui::vec2(3.0, 5.0));
+    assert!(changes(&mut harness).is_empty());
+    // Just left of its middle is the second of the four columns.
+    tap(
+        &mut harness,
+        egui::pos2(well.center().x - 2.0, well.top() + 5.0),
+    );
+    let painted: Vec<String> = changes(&mut harness)
+        .into_iter()
+        .filter_map(|change| match change {
+            Mutation::SetPartValue { path, .. } => Some(path),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(painted, ["/grid/0/1"]);
+}
+
+#[test]
 fn a_map_alone_in_its_pane_still_zooms() {
     let mut harness = panel_harness(
         view_of(MAP_IN_A_PANE, None),

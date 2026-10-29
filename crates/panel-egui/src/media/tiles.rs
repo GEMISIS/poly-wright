@@ -881,8 +881,14 @@ impl ViewComponent for TileGrid {
         let height = (size[0] as f32 * cell).clamp(MIN_WELL, most);
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
         well(ui, theme, rect);
+        // A map fitted to its pane but narrower than it (its height bound
+        // it) sits in the middle of its well.
+        let spare = match cx.alone {
+            true => (width - size[1] as f32 * cell).max(0.0) / 2.0,
+            false => 0.0,
+        };
         let layout = Layout {
-            origin: rect.min + vec2(pan[0], pan[1]),
+            origin: rect.min + vec2(spare + pan[0], pan[1]),
             cell,
             size,
         };
