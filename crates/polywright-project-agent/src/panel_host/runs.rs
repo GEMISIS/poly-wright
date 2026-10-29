@@ -166,6 +166,13 @@ impl Service {
             Ok(spec) => spec,
             Err(why) => return self.refused(panel, vec![run_error(panel, why)]),
         };
+        // A press is a moment to look again whether its program is there;
+        // one that isn't is never asked about or started.
+        self.check_agents(Some(&[command.to_owned()]));
+        if let Some(why) = self.panels.availability.blocked().get(command) {
+            let why = format!("“{}” can't run: {why}", spec.label());
+            return self.refused(panel, vec![run_error(panel, why)]);
+        }
         let runs = &self.panels.runs;
         if !runs.claim(panel, command) {
             return self.emit(Event::Notice {
