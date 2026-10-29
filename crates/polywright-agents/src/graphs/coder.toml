@@ -27,6 +27,11 @@
 #   riskiest assumption at the baseline step of `implement`.
 # - Each stage declares its ordered model candidates and reasoning effort in
 #   the graph. Muse models name no provider; Leviath resolves their route.
+# - VERIFY is how a developer checks a change: build, the tests, a bounded
+#   headless run of the app, and the change exercised, each recorded in
+#   `verify_result` by key. Any error line fails a step whatever its exit
+#   status, and each failure is an item in the `failures` checklist that
+#   holds review and approval back until a later run clears it.
 # - No compaction model. Leviath runs one only on the provider it names, which
 #   would send summaries past the user's preference, so full regions evict
 #   instead and `compact` edges carry their regions as written.
@@ -171,9 +176,18 @@ regions = [
     # The test state before any change, so a regression can be told apart
     # from a failure that was there already.
     { name = "baseline", kind = "pinned", budget = "3%" },
-    # implement's last VERIFY: the command, its exit status and its error
-    # and warning lines. The edge into review waits for it.
-    { name = "verify_result", kind = "pinned", budget = "2%" },
+    # implement's last VERIFY, one entry per step, keyed `build`, `tests`,
+    # `run` and `exercise`: the command, its exit status and its error and
+    # warning lines, or NOT RUN and why. The edge into review waits for all
+    # four, and a pass back from review clears them, so each fix is
+    # verified whole again.
+    { name = "verify_result", kind = { kind = "keyed", max_entries = 4 }, budget = { percent = "3%", max = 24000 } },
+    # Every failure a VERIFY or review run showed (an error line, a non-zero
+    # exit, a crash), one checklist item each. implement ticks one off only
+    # once a later run of its step is clean; neither review nor approval
+    # goes ahead while one is open. Live run 13's game printed an engine
+    # ERROR on every solid tile and exited 0.
+    { name = "failures", kind = "checklist", budget = { percent = "2%", max = 24000 } },
     # review's own VERIFY run. The edge into summary waits until review has
     # run it in this visit.
     { name = "review_run", kind = "clearable", budget = { percent = "4%", max = 24000 } },
@@ -269,9 +283,15 @@ Write `discovery` (context_write) covering:
 - the directory layout and where the code for this task lives
 - conventions worth obeying that `conventions` does not already state
 - whether the tools that build and run the project (its engine, compiler,
-  interpreter or runtime) are on this machine: `project` or the README may
-  say a tool is not installed; otherwise check the one that matters with
-  the one read-only command above
+  interpreter or runtime) are on this machine. `project` says how a shell
+  here calls each program the project names, found the way PolyWright's
+  own Run buttons find it: on PATH, or by its full path where the
+  platform installs programs. Call each exactly as it says, in every
+  command you write: a program installed off PATH is not found by its bare
+  name or by `command -v`, so a bare-name probe that fails proves nothing;
+  check it by its path (`test -x <path>`). A program `project` doesn't
+  list, check with the one read-only command above
+- whether the project has a test framework, and which
 - where the engine's or library's API can be checked here: its docs, class
   reference or type stubs on disk, its source (a vendored copy, an installed
   package), the project's own code that already works with it, or the
@@ -293,24 +313,40 @@ Before them, `workflow` holds one line on what can run here:
   the list above, or "none on this machine": then nothing catches a call
   to a member its type doesn't have, and the plan keeps to the calls the
   task needs>
-  LOAD CHECK: <when RUNS HERE found the engine or compiler: the one command
-  that loads the whole project with it, headless, and prints its parse
-  errors and its deprecation or compatibility warnings (an engine's
-  headless import or script check, a compiler's check or build, a type
-  checker); "none" only when no such tool is here>
   DOC DUMP: <when the engine is here and can write out its own class
   reference (a doc-dump or doc-tool option, its `--help` says which), the
   command that writes it into `.pw-scratch/`; that dump is then the API
   REFERENCE. "none" when it has no such option>
+Then how a developer checks a change here, one line per step, each the
+command (called as `project` says) or "NOT RUN - <why it can't run here>"
+when it can't (no engine, no toolchain, no display it can do without):
+  BUILD: <build, compile, type-check or import the whole project with its
+  own toolchain, headless, printing its errors and warnings (an engine's
+  headless import, a compiler's build or check, a type checker)>
+  TESTS: <run the existing tests (the whole suite when it is quick, else
+  the area's); "none - no test framework" when the project has none>
+  RUN: <launch the app or its entry point briefly and headless, bounded so
+  it ends by itself (the engine's quit-after option, a timeout), and print
+  its log: the main scene or binary, after BUILD in the same command line,
+  since an engine that has not imported a fresh checkout's files can't load
+  them yet>
+  EXERCISE: <drive the thing the task changes and check what it does, not
+  only that its files parse: a test, or a small scripted harness in
+  `.pw-scratch/` that loads it and checks the result (for a level, that the
+  player stands on its ground after a second)>
 Name in `workflow` only the engine calls you have checked against a source
 listed there; never write a guessed call into it for later stages to copy.
 `workflow` must end with three literal lines the later stages execute:
   BASELINE: <command to run BEFORE any edit>
-  VERIFY: <command to re-run after a change>. VERIFY includes LOAD CHECK
-  whenever LOAD CHECK is not "none": a check that only reads the files
-  never stands in for loading the project with the tool that is here
+  VERIFY: <the steps above that can run here, as one command line where
+  you can>. VERIFY runs BUILD, TESTS, RUN and EXERCISE, each that is not NOT
+  RUN: a check that only reads the files never stands in for building and
+  running the project with the tools that are here. implement records each
+  step in `verify_result` under its key: `build`, `tests`, `run`,
+  `exercise`
   DONE WHEN: <the bar: the acceptance criteria met, the new or changed tests
-  passing, and no regressions against the baseline>
+  passing, every VERIFY step clean (no error line, whatever its exit
+  status), and no regressions against the baseline>
 Each run of BASELINE or VERIFY is one prompt for the user, so make them one
 and the same command where you can: the tests for the area, or the whole
 suite when it is quick.
@@ -401,9 +437,14 @@ Otherwise write the plan to `plan` (context_write, key "plan"):
 <numbered steps: the files to create or modify and what each change does>
 
 ## Tests
-<the tests to add or update, and the VERIFY command that runs them. When
-`workflow`'s LOAD CHECK is not "none", VERIFY runs it: the project loaded
-by the engine or compiler that is here, never only a check of the files>
+<the tests to add or update for the behaviour that changes, the harness
+that exercises it (EXERCISE), and the VERIFY command. VERIFY runs each of
+`workflow`'s BUILD, TESTS, RUN and EXERCISE that can run here: the project
+built and run by the tools that are here, never only a check of the files.
+When the project has no test framework, say so, and name
+a cheap one for this stack (the engine's or language's usual one); add it only when the
+task asks for tests or a dependency, and otherwise exercise the change with
+a harness in `.pw-scratch/`, recording the choice under Decisions>
 
 ## Decisions
 <each detail you chose, and why>
@@ -442,7 +483,7 @@ when = "dead_end"
 name = "implement"
 description = "Make the planned change, with tests"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
-tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read"]
+tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read", "todo_add", "todo_done"]
 max_iterations = 60
 max_revisits = 5
 # write_file and edit_file confirmations persist in `implementation`: a record
@@ -558,6 +599,13 @@ then take the `blocked` edge so the summary asks the user.
   ground or falls to some.
   Read the layout's cells to check it; when a spawn cell is not free, start
   the entity in the nearest free cell and say so in `decisions`.
+- An engine object that takes its settings from what it is attached to (a
+  layer, a channel or a slot its parent declares) has them only once it
+  is attached: create what it depends on, attach it first, then set what
+  depends on them. A tile's collision needs its tile set's physics layer,
+  and a tile source's tiles get the set's layers only once the source is
+  added to the set; a run's error line about an index out of bounds is
+  usually this.
 - Check that a project resource exists the way the engine loads it, with
   the engine's resource loader, never with a file-system check: once the
   project is exported or packed its resources are no plain files, and a
@@ -596,9 +644,20 @@ Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
    command line, so the class reference is in `.pw-scratch/` before you
    write a call.
 2. Run VERIFY when a logical change is complete, not after every edit, and
-   not only at the end. VERIFY's LOAD CHECK passes only with no parse
-   error, no missing resource and no deprecation or compatibility warning
-   in its output, whatever its exit status.
+   not only at the end, calling each program as `project` says. Read its
+   output, not only its exit status: a step fails on a non-zero exit, and
+   on any line the engine, compiler or runtime prints as an error,
+   whatever its exit status: ERROR, SCRIPT ERROR, a panic, an uncaught
+   exception or traceback, a failed assertion, a missing resource or "No
+   loader found", a parse error, a deprecation or compatibility warning.
+   An engine logs a runtime error and goes on, exiting 0: live run 13's
+   game printed `ERROR: Index p_layer_id = 0 is out of bounds` for every
+   solid tile and exited 0, and its ground had no collision. For each
+   failure you see, todo_add it to `failures` (region "failures"; the line
+   itself, or the step and its exit status), then fix it where it starts
+   and run the step again. todo_done an item only once a later run of its
+   step shows it gone. The run cannot leave this stage while `failures`
+   holds an open item.
 3. Compare every VERIFY with `baseline`. If a test that passed there now
    fails, you broke it: say so, and fix it before anything else.
 4. Before finishing, run the full suite once, unless VERIFY already is the
@@ -606,10 +665,13 @@ Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
 5. Never delete or move what VERIFY runs (a check script in `.pw-scratch/`
    included): the review runs VERIFY again as written, and PolyWright
    removes `.pw-scratch/` itself before the change lands.
-6. After your last VERIFY, context_write `verify_result`: the command as you
-   ran it, its exit status, and every error and warning line it printed
-   ("none" when there were none). The run cannot leave this stage until
-   `baseline`, `decisions` and `verify_result` hold something.
+6. After your last VERIFY, context_write `verify_result` once per step,
+   with the step as its key: `build`, `tests`, `run`, `exercise`. Each
+   says the command as you ran it, its exit status, and every error and
+   warning line it printed ("none" when there were none), or "NOT RUN -
+   <why>" for a step that can't run here (`workflow` says which), never
+   left out. The run cannot leave this stage until `baseline` and
+   `decisions` hold something and `verify_result` holds all four steps.
 
 Tests are part of the change: add or update tests that prove each line of
 `acceptance`, unless the task says otherwise. You are done when DONE WHEN is
@@ -636,7 +698,7 @@ from = "implement"
 to = "review"
 hint = "Implementation complete, ready for review"
 carry = { compact = {} }
-gate = { require_modifications = true, region = "implementation", require_regions = ["baseline", "decisions", "verify_result"], message = "Before review, this stage leaves three records and a recorded change. `baseline`: BASELINE's result before your first edit. `decisions`: each engine or library member you call, with the class file or other source here that confirms it (or that the change calls none), and each choice you made. `verify_result`: your last VERIFY, its exit status and its error and warning lines. Write whichever is empty with context_write or context_append. No file changes were recorded? If you changed files through the shell, make those changes again with edit_file or write_file. Never add a line or comment only to record a change: when nothing needed changing, context_write to `implementation` what you checked and why nothing changed." }
+gate = { require_modifications = true, region = "implementation", require_regions = ["baseline", "decisions", "verify_result"], require_region_entries = { region = "verify_result", at_least = 4 }, require_no_open_items = "failures", message = "Before review, this stage leaves three records and a recorded change. `baseline`: BASELINE's result before your first edit. `decisions`: each engine or library member you call, with the class file or other source here that confirms it (or that the change calls none), and each choice you made. `verify_result`: your last VERIFY, one entry per step keyed `build`, `tests`, `run` and `exercise`, each with its command, exit status and error and warning lines, or NOT RUN and why. And no open item in `failures`: fix each failure, run its step again, and todo_done it only once that run is clean. Write whichever is empty with context_write or context_append. No file changes were recorded? If you changed files through the shell, make those changes again with edit_file or write_file. Never add a line or comment only to record a change: when nothing needed changing, context_write to `implementation` what you checked and why nothing changed." }
 
 # Going back to planning with nothing written is sometimes right, so this
 # asks only once before letting a genuinely stuck agent through.
@@ -681,7 +743,7 @@ gate = { require_regions = ["blockers"], message = "Stop before the one-way-door
 name = "review"
 description = "Review the change against the task and re-run the tests"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
-tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
+tools = ["read_file", "read_files", "list_dir", "shell", "context_read", "todo_add"]
 max_iterations = 20
 max_revisits = 3
 tool_permissions = { shell = "ask" }
@@ -746,12 +808,22 @@ check:
   is playable that no run showed.
 - Edge cases, error handling, conventions, and obvious security problems.
 
-A VERIFY that exits non-zero, that can't find what it runs (a check script
-deleted), or whose LOAD CHECK prints a parse error, a missing resource, or
-a deprecation or compatibility warning, is NEEDS CHANGES: name the line.
-The run cannot reach the summary until you have run VERIFY in this stage.
+A VERIFY step that exits non-zero, that can't find what it runs (a check
+script deleted, a program called by a name the shell doesn't find), or
+that prints any error line, whatever its exit status (ERROR, SCRIPT ERROR,
+a panic, an uncaught exception or traceback, a failed assertion, a missing
+resource or "No loader found", a parse error,
+a deprecation or compatibility warning), is NEEDS CHANGES: name the line. An engine logs a
+runtime error and exits 0. When your run shows failures,
+todo_add each one to `failures` (region "failures"; the line itself), then take 'implement':
+the run cannot reach the summary while `failures` holds an open item, nor
+until you have run VERIFY in this stage. `verify_result` must hold every
+step, `build`, `tests`, `run` and `exercise`, each run or NOT RUN with a
+reason that holds: a step NOT RUN that `project` shows could run here is
+NEEDS CHANGES.
 
-Re-run the tests with shell, once, as `workflow`'s VERIFY command writes it:
+Re-run VERIFY with shell, once, as `workflow`'s VERIFY command writes it
+(the build, the tests, the bounded run and the exercise):
 each shell command outside Leviath's read-only list waits for the user to
 approve it, so say in one sentence what it runs and why just before the call,
 and run nothing else you do not need. If the user denies it, do not run it
@@ -783,7 +855,7 @@ to = "summary"
 hint = "The change is done and reviewed"
 # Approved only after review ran VERIFY itself in this visit: live run 12's
 # review approved on a VERIFY that exited 2.
-gate = { require_region_updated = "review_run", message = "Run VERIFY with shell, as `workflow` writes it, before approving: the change is approved only on a VERIFY run of this stage. When it fails, take 'implement' and name what to fix. When the user denied it, never run it again: say in your verdict that the tests were not re-run." }
+gate = { require_region_updated = "review_run", require_no_open_items = "failures", message = "Run VERIFY with shell, as `workflow` writes it, before approving: the change is approved only on a VERIFY run of this stage, with no open item in `failures`. When it fails, todo_add each failure to `failures` and take 'implement' and name what to fix. When the user denied it, never run it again: say in your verdict that the tests were not re-run." }
 
 [[graph.edges]]
 name = "implement"
@@ -794,7 +866,7 @@ hint = "Issues found - needs another implementation pass"
 [graph.edges.carry.custom]
 carry = ["task", "constraints", "acceptance", "project", "request", "architecture", "plan", "codebase", "changelog", "decisions", "discovery", "workflow", "baseline"]
 compact = ["conversation"]
-clear = ["scratch", "test_results", "review_run"]
+clear = ["scratch", "test_results", "review_run", "verify_result"]
 compact_prompt = "Summarize the review findings as a numbered list of required fixes."
 
 # ─── Stage 4b: Reassess ──────────────────────────────────────────────────────
@@ -921,9 +993,12 @@ They will see the diff; what they cannot see is what you ran and decided.
    blocked, and why.
 2. Files: each file you created, modified or deleted, one line each on what it
    does now. `changelog` and `implementation` are the record.
-3. Tests: the commands you ran and their results, the tests you added or
-   changed, and whether anything regressed against `baseline`. Say plainly if
-   tests were not run, or failed, and name any command the user denied.
+3. Tests: what was built, tested, run and exercised, step by step from
+   `verify_result` (`build`, `tests`, `run`, `exercise`): each command and
+   its result, the tests you added or changed, and whether anything
+   regressed against `baseline`. Name each step NOT RUN and why it couldn't
+   run here, each item still open in `failures`, and any command the user
+   denied. Say plainly if tests were not run, or failed.
 4. Beyond the focus: what you changed outside `focus`, and why the task
    needed it, one line each; "Nothing." when you stayed within it.
 5. Caveats: details you decided (`decisions`), anything you could not verify,

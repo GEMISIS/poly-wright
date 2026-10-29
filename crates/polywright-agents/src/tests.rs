@@ -2574,9 +2574,16 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
     for (stage, phrases) in [
         (
             "discover",
-            &["LOAD CHECK:", "DOC DUMP:", "VERIFY includes LOAD CHECK"][..],
+            &[
+                "BUILD:",
+                "DOC DUMP:",
+                "VERIFY runs BUILD, TESTS, RUN and EXERCISE",
+            ][..],
         ),
-        ("plan", &["LOAD CHECK is not \"none\", VERIFY runs it"][..]),
+        (
+            "plan",
+            &["`workflow`'s BUILD, TESTS, RUN and EXERCISE that can run here"][..],
+        ),
         (
             "implement",
             &[
@@ -2589,7 +2596,7 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
         (
             "review",
             &[
-                "A VERIFY that exits non-zero",
+                "A VERIFY step that exits non-zero",
                 "a deprecation or compatibility warning",
                 "against the dump in `.pw-scratch/`",
             ][..],
@@ -2601,6 +2608,103 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
         }
     }
 }
+
+#[test]
+fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() {
+    // Live run 13's coder never ran the game: its engine was off PATH, and
+    // its VERIFY was a load check that only imports. Run headless, the game
+    // printed `ERROR: Index p_layer_id = 0 is out of bounds` on every solid
+    // tile and exited 0, so its ground had no collision; review approved a
+    // VERIFY that exited 127. So VERIFY is a developer's loop (build, the
+    // tests, a bounded run, the change exercised), each step recorded by
+    // key, and every failure is a checklist item that blocks review and
+    // approval until a later run clears it.
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let region = |name: &str| {
+        coder["layout"]["regions"]
+            .as_array()
+            .expect("regions")
+            .iter()
+            .find(|region| region["name"] == name)
+            .unwrap_or_else(|| panic!("the layout holds {name}"))
+            .clone()
+    };
+    assert_eq!(
+        region("verify_result")["kind"],
+        json!({"kind": "keyed", "max_entries": VERIFY_STEPS.len()})
+    );
+    assert_eq!(region("failures")["kind"], "checklist");
+    let leave = &coder_edge(coder, "implement", "review")["gate"];
+    assert_eq!(
+        leave["require_region_entries"],
+        json!({"region": "verify_result", "at_least": VERIFY_STEPS.len()})
+    );
+    assert_eq!(leave["require_no_open_items"], "failures");
+    let approve = &coder_edge(coder, "review", "summary")["gate"];
+    assert_eq!(approve["require_no_open_items"], "failures");
+    assert_eq!(approve["require_region_updated"], "review_run");
+    // A pass back to implement records every step again.
+    let again = &coder_edge(coder, "review", "implement")["carry"]["custom"]["clear"];
+    assert!(again.as_array().unwrap().contains(&json!("verify_result")));
+    let tools = |name: &str| {
+        stages(coder)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .and_then(|stage| stage["tools"].as_array())
+            .unwrap_or_else(|| panic!("a {name} stage"))
+            .clone()
+    };
+    for tool in ["todo_add", "todo_done"] {
+        assert!(
+            tools("implement").contains(&json!(tool)),
+            "implement has {tool}"
+        );
+    }
+    assert!(tools("review").contains(&json!("todo_add")));
+    assert!(!tools("review").contains(&json!("todo_done")));
+    for (stage, phrases) in [
+        (
+            "discover",
+            &["TESTS:", "RUN:", "EXERCISE:", "`project` says how a shell"][..],
+        ),
+        (
+            "plan",
+            &["no test framework", "a cheap one for this stack"][..],
+        ),
+        (
+            "implement",
+            &[
+                "whatever its exit status",
+                "SCRIPT ERROR",
+                "todo_add it to `failures`",
+                "NOT RUN",
+                "attach it first",
+            ][..],
+        ),
+        ("review", &["todo_add each one to `failures`"][..]),
+        (
+            "summary",
+            &["what was built, tested, run and exercised"][..],
+        ),
+    ] {
+        let prompt = coder_prompt(coder, stage);
+        for phrase in phrases {
+            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+        }
+    }
+    for step in VERIFY_STEPS {
+        for stage in ["discover", "implement"] {
+            assert!(
+                coder_prompt(coder, stage).contains(&format!("`{step}`")),
+                "{stage} names the {step} key"
+            );
+        }
+    }
+}
+
+/// The keys of the coder's `verify_result`: one per step of its VERIFY.
+const VERIFY_STEPS: [&str; 4] = ["build", "tests", "run", "exercise"];
 
 #[test]
 fn the_coder_fits_bodies_to_the_tiles_and_spawns_them_in_free_cells() {
