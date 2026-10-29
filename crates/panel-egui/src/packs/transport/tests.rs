@@ -90,3 +90,29 @@ fn a_seek_moves_the_playhead_and_a_timeline_is_remembered_once() {
     Transport.configure(&attached, &mut needs);
     assert!(needs.transport);
 }
+
+#[test]
+fn a_view_that_has_nothing_to_play_now_forgets_the_last_length() {
+    // Live run 10: a new level's player showed the old level's 0:30.6.
+    let theme = Theme::default();
+    let host = FakeHost::default();
+    let decls = BTreeMap::new();
+    let attached = PackRef::new("ctl.transport");
+    let cx = pack_cx(&theme, &host, &attached, &decls, None);
+    let mut state = ViewState::default();
+    let music = ViewResponse {
+        timeline: Some(Timeline {
+            duration_ms: 30_600,
+            step_ms: 100,
+        }),
+        seek: Some(5_000),
+        ..ViewResponse::default()
+    };
+    Transport.handle_input(&cx, &mut state, &ModelSlice::Pending, &music);
+    let kept = &state.components["main/ctl.transport"];
+    assert_eq!(kept["duration"], json!(30_600));
+    let nothing = ViewResponse::default();
+    Transport.handle_input(&cx, &mut state, &ModelSlice::Pending, &nothing);
+    assert_eq!(state.components["main/ctl.transport"]["duration"], json!(0));
+    assert_eq!(state.playback["main"], Playback::default());
+}
