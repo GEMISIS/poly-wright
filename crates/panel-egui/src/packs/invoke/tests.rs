@@ -336,6 +336,12 @@ fn an_agent_button_no_model_runs_is_off_with_why_and_asks_again_on_a_press() {
     // Both buttons ask the same agent: both say why.
     let said = h.query_all_by_label_contains("Can't run: no model you set up handles image/*");
     assert_eq!(said.count(), 2);
+    // One Check again for the one agent (live run 12's header had two),
+    // frame after frame.
+    for _ in 0..2 {
+        assert_eq!(h.query_all_by_label(CHECK_AGAIN).count(), 1);
+        h.run_ok();
+    }
     h.get_by_label("Regenerate logo").click();
     h.run_ok();
     assert!(h.state_mut().taken().invokes.is_empty());

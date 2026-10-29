@@ -443,6 +443,13 @@ impl Grid<'_> {
                     one => label(one),
                 }
             }
+            // A number in its unit, as a table shows it (live run 12's
+            // sound effect's Length read a bare 0.4).
+            (_, Value::Number(number)) => match (field.unit.as_deref(), number.as_u64()) {
+                (Some("bytes"), Some(bytes)) => crate::views::table::human_size(bytes),
+                (Some(unit), _) => format!("{} {unit}", json_text(value)),
+                (None, _) => json_text(value),
+            },
             (_, value) => json_text(value),
         }
     }

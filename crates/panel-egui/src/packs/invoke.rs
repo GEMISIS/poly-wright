@@ -383,7 +383,9 @@ impl ControllerPack for Invoke {
                 out.stop = Some(key.clone());
             }
             // Once a model is connected, a press asks again; nothing starts.
+            // One Check again an agent, however many of its buttons can't.
             let check = unavailable.is_some()
+                && first_this_pass(ui, &agent)
                 && controls::button(ui, CHECK_AGAIN, ButtonStyle::Secondary, true).clicked();
             if check {
                 out.recheck = Some(agent.clone());
@@ -399,6 +401,18 @@ impl ControllerPack for Invoke {
         }
         out
     }
+}
+
+/// Whether this is the first button of `agent` to ask in this pass of
+/// the frame (a panel's buttons draw in one pass, top to bottom).
+fn first_this_pass(ui: &Ui, agent: &str) -> bool {
+    let key = egui::Id::NULL.with((CHECK_AGAIN, agent));
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.ctx().data_mut(|data| {
+        let before: Option<u64> = data.get_temp(key);
+        data.insert_temp(key, pass);
+        before != Some(pass)
+    })
 }
 
 impl ControllerPack for Run {
