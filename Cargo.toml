@@ -213,7 +213,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 wasmtime = { version = "49.0.4", default-features = false, features = ["runtime", "std", "component-model", "cranelift", "cache", "pooling-allocator", "wat"] }
 # The guest's WASI imports, linked to an empty context: no preopened
 # directories, environment, arguments or sockets. Preview 2 only.
-wasmtime-wasi = { version = "49.0.4", default-features = false, features = ["p2"] }
+wasmtime-wasi = { version = "50.0.0", default-features = false, features = ["p2"] }
 # The OS credential store (Keychain, Credential Manager, Secret Service), the
 # same crate and default stores Leviath uses, so a shared key is one item.
 keyring = "4"
