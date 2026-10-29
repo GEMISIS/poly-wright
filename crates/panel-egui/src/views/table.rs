@@ -22,6 +22,10 @@ use crate::views::{
     running_badge, share_leading,
 };
 
+/// The kind of a project's files.
+pub const FILE_KIND: &str = "file";
+/// The kind of an agent's tasks.
+pub const TASK_KIND: &str = "task";
 /// A row's height.
 pub const ROW: f32 = 30.0;
 /// The header's height.
@@ -190,6 +194,17 @@ pub fn cell(item: &SliceItem, spec: &str) -> String {
         "key" => item.key.clone(),
         "kind" => item.kind.clone(),
         "title" if !item.fields.contains_key("title") => item_title(item),
+        // A file by its path, so its folder shows (live run 12's code
+        // list read "player.gd").
+        "name" if item.kind == FILE_KIND => {
+            let field = |name: &str| item.fields.get(name).and_then(Value::as_str);
+            match (field("name"), field("path")) {
+                (Some(name), Some(path)) if path.rsplit('/').next() == Some(name) => {
+                    path.to_owned()
+                }
+                (name, _) => name.unwrap_or_default().to_owned(),
+            }
+        }
         _ => match item.fields.get(spec) {
             Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
             Some(value) => json_text(value),
@@ -198,11 +213,15 @@ pub fn cell(item: &SliceItem, spec: &str) -> String {
     }
 }
 
-/// The row order: by the sort's column (numbers as numbers), else as given.
-/// Each row's sort key is made once, never per comparison.
+/// The row order: by the sort's column (numbers as numbers), else as given
+/// (tasks newest first: their ids are made in time order). Each row's sort
+/// key is made once, never per comparison.
 pub fn sorted(items: &[SliceItem], columns: &[Column], sort: Option<(usize, bool)>) -> Vec<usize> {
     let mut order: Vec<usize> = (0..items.len()).collect();
     let Some((column, descending)) = sort.filter(|(column, _)| *column < columns.len()) else {
+        if items.iter().all(|item| item.kind == TASK_KIND) {
+            order.sort_by(|a, b| items[*b].key.cmp(&items[*a].key));
+        }
         return order;
     };
     let texts: Vec<String> = items
