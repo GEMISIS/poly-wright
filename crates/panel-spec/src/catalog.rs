@@ -304,7 +304,7 @@ fn near_keys<V>(id: &str, map: &BTreeMap<String, V>) -> Vec<String> {
 }
 
 /// Why a component takes no such prop, when a panel might well set it
-/// (a tile map's `legend`, say).
+/// (a tile map's `legend` or `tile_size`, say).
 pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
     builtin::prop_note(component, prop)
 }

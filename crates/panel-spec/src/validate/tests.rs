@@ -762,7 +762,9 @@ fn a_tile_map_takes_no_legend_from_its_panel() {
         repair
             .message
             .starts_with("props/legend: the property \"legend\" is not allowed")
-            && repair.message.contains("reads its legend from its data"),
+            && repair
+                .message
+                .contains("its cells name the linked tile set's tiles"),
         "{}",
         repair.message
     );
@@ -772,7 +774,9 @@ fn a_tile_map_takes_no_legend_from_its_panel() {
         "    component: view.tile_grid\n    bind: { item: \"game.sprite/hero\", legend: {} }\n",
     ));
     assert!(
-        bound.message.contains("reads its legend from its data"),
+        bound
+            .message
+            .contains("its cells name the linked tile set's tiles"),
         "{}",
         bound.message
     );

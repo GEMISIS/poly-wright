@@ -10,7 +10,8 @@
 //!
 //! - **Read:** `describe_registry`, `describe_catalog`, `find_items`,
 //!   `read_item`, `read_asset` (the composite picture, or its layer stack),
-//!   `describe_part` (a part's contract and spec, [`parts`]).
+//!   `describe_part` (a part's contract and spec) and `check_model` (the
+//!   kind design check, for the model designer).
 //!   Reading an item pins the version the run saw: what it proposes about
 //!   the item is held if the item changes after.
 //! - **Propose:** `propose_create`, `propose_set_field`, `propose_set_asset`,
