@@ -349,6 +349,10 @@ fn candidate(
     }
 }
 
+/// The most models whose provider isn't connected an answer lists in
+/// words ([`Answer::words`]); the rest are counted.
+pub const MAX_UNCONNECTED: usize = 8;
+
 impl Answer {
     /// The answer in words, for the agent that asked.
     pub fn words(&self) -> String {
@@ -378,14 +382,30 @@ impl Answer {
                     .map(|purpose| format!(" for {purpose}"))
                     .unwrap_or_default();
                 let mut lines = vec![format!("Models that {verb} {mime}{what}, best first:")];
-                lines.extend(candidates.iter().map(|candidate| {
-                    format!(
+                // Every connected model, and only the best few of those
+                // whose provider isn't: live run 9's answer for image/*
+                // listed 456 lines, mostly "connect bedrock to use", and
+                // the agent creator's review carried two copies of it.
+                let mut unconnected = 0;
+                for candidate in candidates {
+                    if !candidate.configured {
+                        unconnected += 1;
+                        if unconnected > MAX_UNCONNECTED {
+                            continue;
+                        }
+                    }
+                    lines.push(format!(
                         "- {} ({}): {}",
                         candidate.name,
                         candidate.route.provider,
                         candidate.reasons.join("; ")
-                    )
-                }));
+                    ));
+                }
+                if let Some(more) = unconnected.checked_sub(MAX_UNCONNECTED).filter(|n| *n > 0) {
+                    lines.push(format!(
+                        "- and {more} more whose providers aren't connected, not listed"
+                    ));
+                }
                 if candidates.is_empty() {
                     lines.push("- none PolyWright knows of".to_string());
                 }

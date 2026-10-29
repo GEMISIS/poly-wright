@@ -86,6 +86,48 @@ fn lyria_is_unfit_for_sound_effects_and_listed_last() {
 }
 
 #[test]
+fn an_answer_lists_every_connected_model_and_counts_most_unconnected_ones() {
+    // Live run 9's answer for image/* ran to 456 lines, mostly models whose
+    // provider wasn't connected, and the agent creator carried two copies.
+    let mut models = vec![model("google", "imagen-4", &["image/*"], true)];
+    for n in 0..MAX_UNCONNECTED + 3 {
+        models.push(model(
+            "bedrock",
+            &format!("painter-{n}"),
+            &["image/*"],
+            false,
+        ));
+    }
+    let snap = snapshot(
+        models,
+        vec![provider("google", true), provider("bedrock", false)],
+    );
+    let words = snap.find(&write("image/*", None)).words();
+    assert!(words.contains("- imagen-4 (google)"), "{words}");
+    let listed = words
+        .lines()
+        .filter(|line| line.contains("(bedrock)"))
+        .count();
+    assert_eq!(listed, MAX_UNCONNECTED, "{words}");
+    assert!(words.contains("- and 3 more whose providers aren't connected, not listed"));
+    // At the cap, nothing is counted.
+    let mut few = vec![model("google", "imagen-4", &["image/*"], true)];
+    few.extend(
+        (0..MAX_UNCONNECTED).map(|n| model("bedrock", &format!("p-{n}"), &["image/*"], false)),
+    );
+    let snap = snapshot(
+        few,
+        vec![provider("google", true), provider("bedrock", false)],
+    );
+    assert!(
+        !snap
+            .find(&write("image/*", None))
+            .words()
+            .contains("more whose")
+    );
+}
+
+#[test]
 fn a_tts_model_is_unfit_for_music_and_lyria_is_verified() {
     let snap = snapshot(
         vec![
