@@ -763,16 +763,20 @@ impl Check<'_> {
         };
         let Some((kind, info)) = kind.and_then(|kind| self.model.kind(&kind).map(|i| (kind, i)))
         else {
-            if attached.param_str("item").is_none() && resolved.is_none() {
-                self.push(
-                    PanelError::new(
-                        ErrorCode::BindingUnresolvable,
-                        "slot: names a part, but the button has no item to fill it",
-                    )
-                    .expected("item: a key (kind/id) or a $selection"),
-                    at.clone(),
-                );
-            }
+            // An `item:` that names no item of a kind was reported already.
+            let why = match (attached.param_str("item"), resolved) {
+                (Some(_), _) => return,
+                (None, None) => "slot: names a part, but the button has no item to fill it",
+                (None, Some(_)) => {
+                    "slot: names a part, but the bound items are of no declared kind, so it \
+                     can't be checked"
+                }
+            };
+            self.push(
+                PanelError::new(ErrorCode::BindingUnresolvable, why)
+                    .expected("item: a key (kind/id) or a $selection of a kind"),
+                at.clone(),
+            );
             return;
         };
         if !info.parts.contains_key(slot) {
@@ -822,6 +826,9 @@ impl Check<'_> {
                     at.clone(),
                 );
                 return None;
+            }
+            if decl.kind.is_none() {
+                self.kindless(name, at);
             }
             return decl.kind.clone();
         }
