@@ -762,3 +762,51 @@ fn a_wide_short_pane_of_fields_shows_them_all() {
         );
     }
 }
+
+#[test]
+fn a_scrolled_pane_keeps_its_card_and_scrolls_inside_it() {
+    // Live run 11's Level Editor at 1200 x 800: its fields' pane scrolled
+    // card and all, so the card's top edge left and the fields ran up to
+    // the pane's edge with nothing round them.
+    let size = egui::vec2(1200.0, 420.0);
+    let mut harness = panel_harness(view_of(TOP_AND_BOTTOM, None), FakeHost::brand(), size);
+    let lowest = |harness: &Harness<'static, Bench>| {
+        cards(harness)
+            .into_iter()
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("the fields' card")
+    };
+    let card = lowest(&harness);
+    let title = harness
+        .get_text_input("Honolulu shoreline reference")
+        .rect();
+    harness.hover_at(card.center());
+    for _ in 0..8 {
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        harness.step();
+    }
+    harness.run_ok();
+    let moved = harness
+        .get_text_input("Honolulu shoreline reference")
+        .rect();
+    assert!(moved.top() < title.top(), "the fields scrolled: {moved:?}");
+    let after = lowest(&harness);
+    assert_eq!(after, card, "the card stays where the pane is");
+    // What scrolls is clipped inside the card.
+    let clipped = harness
+        .output()
+        .shapes
+        .iter()
+        .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
+        .filter(|shape| {
+            shape.clip_rect.top() > card.top() - 1.0 && shape.clip_rect.top() < card.bottom()
+        })
+        .all(|shape| shape.clip_rect.top() >= card.top());
+    assert!(clipped, "text is clipped inside the card");
+}
