@@ -435,10 +435,9 @@ fn a_picture_without_transparency_has_its_holes_filled_from_beside_them() {
 
 mod drawn;
 
-/// The margin each of run 9's tiles was drawn on, by name (the sky's is
-/// its frame's dark umber).
+/// The margin each of run 9's tiles was drawn on, by name.
 const MARGINS: [(&str, Color); 8] = [
-    ("sky", [51, 36, 26]),
+    ("sky", [190, 180, 160]),
     ("grass-top", [153, 163, 175]),
     ("dirt", [254, 244, 211]),
     ("floating-platform", [165, 160, 182]),
@@ -484,11 +483,14 @@ fn landed_as(name: &str, fill: bool, fitted: &RgbaImage) {
     match fill {
         true => {
             assert_eq!(solid.len(), 256, "{name}: a fill is solid edge to edge");
-            let dark = solid.iter().filter(|p| near(rgb(p), [51, 36, 26])).count();
-            assert!(
-                dark <= 2,
-                "{name}: {dark} pixels of a frame's outline are left"
-            );
+            // Nothing of a frame, an outline or a bevel round it is left.
+            for frame in [[51, 36, 26], [254, 244, 211], [60, 40, 110]] {
+                let left = solid.iter().filter(|p| near(rgb(p), frame)).count();
+                assert!(
+                    left <= 2,
+                    "{name}: {left} pixels of its frame {frame:?} are left"
+                );
+            }
             // Most of it is its own body, not what is left of its specks.
             let body = BODIES.iter().find(|(own, _)| *own == name).unwrap().1;
             let own = solid.iter().filter(|p| near(rgb(p), body)).count();
@@ -530,10 +532,7 @@ fn a_surface_drawn_edge_to_edge_is_kept_as_drawn() {
     // A dirt tile drawn as the brief asks, specks and all: its brown is
     // its middle's, so it is no margin, and nothing of it is cleared.
     let dirt = drawn::bare_dirt();
-    assert_eq!(
-        peel(&dirt.to_rgba8(), OUTLINE_LINE).colors,
-        Vec::<Color>::new()
-    );
+    assert_eq!(peel(&dirt.to_rgba8(), OUTLINE).colors, Vec::<Color>::new());
     assert_eq!(shape_of(&dirt.to_rgba8()), PieceShape::Fill);
     let tile = spec(Some("16x16"), false, true);
     let fitted = fit_piece(&dirt, &tile, (None, true)).unwrap().to_rgba8();
@@ -576,14 +575,14 @@ fn a_band_is_peeled_only_round_three_sides_and_never_past_a_third() {
             grass.put_pixel(x, y, Rgba([90, 180, 70, 255]));
         }
     }
-    assert_eq!(peel(&grass, OUTLINE_LINE).colors, Vec::<Color>::new());
+    assert_eq!(peel(&grass, OUTLINE).colors, Vec::<Color>::new());
     // A block on a margin is peeled to the block, side by side as each
     // side reaches it.
     let block = square(30, 30, [255, 255, 255, 255], [0, 0, 0, 255], (6, 9), 14);
-    assert_eq!(peel(&block.to_rgba8(), BAND_LINE).at, (6, 9, 20, 23));
+    assert_eq!(peel(&block.to_rgba8(), MARGIN).at, (6, 9, 20, 23));
     // A picture too small to peel keeps all of itself, and a line of
     // nothing has no main color.
     let tiny = square(2, 2, [255, 255, 255, 255], [0, 0, 0, 255], (0, 0), 1);
-    assert_eq!(peel(&tiny.to_rgba8(), BAND_LINE).at, (0, 0, 2, 2));
+    assert_eq!(peel(&tiny.to_rgba8(), MARGIN).at, (0, 0, 2, 2));
     assert_eq!(main_color(&[]), None);
 }

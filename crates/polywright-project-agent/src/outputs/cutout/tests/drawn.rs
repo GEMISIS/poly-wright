@@ -95,14 +95,16 @@ fn framed(body: [u8; 3], speck: [u8; 3], (outer, inner): (u32, u32)) -> RgbaImag
     pixels
 }
 
-/// Run 9's sky: blue with two clouds, a dark frame on its left, bottom and
-/// right sides and none along its top.
+/// Run 9's sky: blue with two clouds on a beige margin, outlined dark,
+/// bevelled as its brief asked: a cream highlight along its top and left,
+/// a purple shade along its bottom and right.
 pub(crate) fn sky() -> DynamicImage {
-    let mut pixels = canvas([94, 153, 226]);
+    let mut pixels = canvas([190, 180, 160]);
     let side = SIDE / PX;
-    block(&mut pixels, (0, 0), (2, side), OUTLINE);
-    block(&mut pixels, (side - 1, 0), (side, side), OUTLINE);
-    block(&mut pixels, (0, side - 2), (side, side), OUTLINE);
+    block(&mut pixels, (1, 1), (side - 1, side - 1), OUTLINE);
+    block(&mut pixels, (2, 2), (side - 2, side - 2), [60, 40, 110]);
+    block(&mut pixels, (2, 2), (side - 3, side - 3), CREAM);
+    block(&mut pixels, (3, 3), (side - 3, side - 3), [94, 153, 226]);
     block(&mut pixels, (3, 9), (7, 10), [250, 250, 250]);
     block(&mut pixels, (4, 8), (6, 9), [250, 250, 250]);
     block(&mut pixels, (10, 5), (13, 6), [250, 250, 250]);

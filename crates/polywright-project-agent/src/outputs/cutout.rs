@@ -226,22 +226,31 @@ const MIN_FRAMED_SPAN: u32 = 50;
 /// it fills for it to be a tile drawn on a frame: a block, not a shape.
 const MIN_FRAMED_FILL: usize = 85;
 
-/// The least share, in percent, of a line of pixels within [`TOLERANCE`]
-/// of its main color for the line to be one color: a band of a margin or
-/// a frame round a picture.
-const BAND_LINE: usize = 80;
+/// What makes a line of pixels round a picture a band ([`peel`]): the
+/// least share of it, in percent, within [`TOLERANCE`] of its main color,
+/// and the fewest sides whose outer lines are bands of one color.
+#[derive(Debug, Clone, Copy)]
+struct Bands {
+    /// The share of a line.
+    line: usize,
+    /// The sides.
+    sides: usize,
+}
 
-/// The least share, in percent, of a line of a piece said to be a fill
-/// ([`fill_frame`]) of one color for the line to be a band: an outline
-/// drawn round a grass block runs beside its turf, not all along a side.
-const OUTLINE_LINE: usize = 60;
+/// A margin or a frame round a picture: lines of one color by four in
+/// five, round at least three sides. A drawn frame runs round the picture,
+/// and a model sometimes leaves one side of it off (live run 9's sky). A
+/// grass top, a band of one color on one side, is the tile's own; so is an
+/// outline along two sides of a picture that is not said to be a fill.
+const MARGIN: Bands = Bands { line: 80, sides: 3 };
 
-/// The fewest sides of a picture whose outer lines are bands of one color
-/// for that color to be a frame or a margin around it: a drawn frame runs
-/// round the picture, and a model sometimes leaves one side of it off
-/// (live run 9's sky had its dark frame on three). A grass top, a band of
-/// one color on one side, is the tile's own.
-const BAND_SIDES: usize = 3;
+/// The bands round a piece said to be a fill ([`fill_frame`]): lines of
+/// one color by three in five, round at least two sides. An outline drawn
+/// round a grass block runs beside its turf, not all along a side; and live
+/// run 9's brief gave every tile a cream highlight along its top and left
+/// and a dark shade along its bottom and right, a bevel that showed as a
+/// grid once its sky, stone and grass were tiled side by side.
+const OUTLINE: Bands = Bands { line: 60, sides: 2 };
 
 /// A side of a picture is peeled ([`peel`]) by at most its length over
 /// this: a third.
@@ -319,8 +328,8 @@ impl Peeled {
 /// drawn on, a frame or outline drawn round it), peeled off line by line
 /// from each side: what is left inside them, and their colors.
 ///
-/// A color is a band when the outer lines of at least [`BAND_SIDES`] sides
-/// are each, by `share` percent ([`BAND_LINE`], [`OUTLINE_LINE`]), of it,
+/// A color is a band when the outer lines of at least `bands.sides` sides
+/// are each, by `bands.line` percent ([`MARGIN`], [`OUTLINE`]), of it,
 /// and it isn't the picture's own: the main color of its middle (a sky's
 /// blue, a dirt's brown: a picture of a surface is that color through and
 /// through) that the side keeps a few lines further in too ([`MIN_BAND`],
@@ -330,7 +339,7 @@ impl Peeled {
 /// color found and not the picture's own, by at most [`MAX_PEEL`] of the
 /// picture, and the colors inside are looked for in turn: a pastel margin,
 /// then the dark frame inside it.
-fn peel(pixels: &RgbaImage, share: usize) -> Peeled {
+fn peel(pixels: &RgbaImage, bands: Bands) -> Peeled {
     let (width, height) = pixels.dimensions();
     let middle: Vec<Color> = pixels
         .enumerate_pixels()
@@ -374,14 +383,14 @@ fn peel(pixels: &RgbaImage, share: usize) -> Peeled {
                 .zip(center)
                 .is_some_and(|((color, _), center)| near(color, center))
         };
-        // Each side's band, when its outer line is one color by `share`
+        // Each side's band, when its outer line is one color by `bands.line`
         // and not the picture's own.
         let lines: Vec<Option<Color>> = outer
             .iter()
             .zip(further)
             .map(|(&line, further)| {
                 let own = is_center(line) && is_center(further);
-                line.filter(|(_, line)| *line >= share && !own)
+                line.filter(|(_, line)| *line >= bands.line && !own)
                     .map(|(color, _)| color)
             })
             .collect();
@@ -389,7 +398,7 @@ fn peel(pixels: &RgbaImage, share: usize) -> Peeled {
         for &color in banded.clone() {
             let sides = banded.clone().filter(|&&other| near(other, color)).count();
             let known = colors.iter().any(|&known| near(known, color));
-            if sides >= BAND_SIDES && !known {
+            if sides >= bands.sides && !known {
                 colors.push(color);
             }
         }
@@ -435,7 +444,7 @@ fn peel(pixels: &RgbaImage, share: usize) -> Peeled {
 /// background too: both keep it, as does a picture all of one color. With
 /// the tile, its box in `pixels` (left, top, width and height).
 fn frame(pixels: &RgbaImage) -> Option<Framed> {
-    let (tile, at) = inside(pixels, BAND_LINE)?;
+    let (tile, at) = inside(pixels, MARGIN)?;
     let (width, height) = pixels.dimensions();
     let (across, down) = tile.dimensions();
     let spans = across * 100 >= width * MIN_FRAMED_SPAN && down * 100 >= height * MIN_FRAMED_SPAN;
@@ -450,14 +459,14 @@ fn frame(pixels: &RgbaImage) -> Option<Framed> {
 /// and any frame round it shows as a grid in a map. `None` when nothing
 /// runs round it.
 fn fill_frame(pixels: &RgbaImage) -> Option<Framed> {
-    inside(pixels, OUTLINE_LINE)
+    inside(pixels, OUTLINE)
 }
 
 /// What is inside the bands round `pixels`, peeled at `share` ([`peel`]),
 /// what of their colors it holds from its border in cleared, cut to what
 /// is left; `None` when no band runs round it, or nothing is left.
-fn inside(pixels: &RgbaImage, share: usize) -> Option<Framed> {
-    let peeled = peel(pixels, share);
+fn inside(pixels: &RgbaImage, bands: Bands) -> Option<Framed> {
+    let peeled = peel(pixels, bands);
     if peeled.colors.is_empty() {
         return None;
     }
@@ -491,9 +500,9 @@ fn shape_of(pixels: &RgbaImage) -> PieceShape {
 
 /// The colors that run round `pixels`: those of its bands ([`peel`]),
 /// else those of its border ([`background_colors`]) that at least
-/// [`BAND_SIDES`] of its sides hold some of.
+/// [`MARGIN`]'s sides hold some of.
 fn around(pixels: &RgbaImage) -> Vec<Color> {
-    let peeled = peel(pixels, BAND_LINE).colors;
+    let peeled = peel(pixels, MARGIN).colors;
     if !peeled.is_empty() {
         return peeled;
     }
@@ -512,7 +521,7 @@ fn around(pixels: &RgbaImage) -> Vec<Color> {
         let holding = sides
             .iter()
             .filter(|side| side.iter().any(|&c| near(c, color)));
-        holding.count() >= BAND_SIDES
+        holding.count() >= MARGIN.sides
     };
     background_colors(pixels)
         .into_iter()
@@ -547,7 +556,7 @@ pub(crate) fn fit_piece(
     };
     let alpha = shape == PieceShape::Subject && clear;
     let bands = match alpha {
-        true => peel(&pixels, BAND_LINE).clearing(),
+        true => peel(&pixels, MARGIN).clearing(),
         false => Vec::new(),
     };
     let cut = Cut {
