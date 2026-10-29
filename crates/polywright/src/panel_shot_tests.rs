@@ -176,6 +176,10 @@ fn the_item_presets_are_drawn_empty_and_with_items() {
             "item-sprite-editor",
             json!({"item": "entry/a", "sheet": "picture"}),
         ),
+        (
+            "sprite-viewer",
+            json!({"item": "entry/a", "part": "picture"}),
+        ),
         ("item-map-editor", json!({"item": "entry/a"})),
         ("item-clip-timeline", json!({"item": "entry/a"})),
         ("task-board", json!({})),
