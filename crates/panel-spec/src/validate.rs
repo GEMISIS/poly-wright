@@ -24,6 +24,7 @@
 //!
 //! Unknown ids come with near-match suggestions.
 
+mod names;
 mod notes;
 mod resolve;
 
@@ -526,6 +527,10 @@ impl Check<'_> {
         if let (Some(component), Some(resolved)) = (component, &resolved) {
             self.fits(component, resolved, &at.clone().binding("bind"));
         }
+        if let Some(component) = component {
+            let given = self.given_props(instance);
+            self.names(&component.props, &given, resolved.as_ref(), "props", &at);
+        }
         for pack in &instance.controllers {
             self.pack(pack, instance, component, resolved.as_ref(), &at);
         }
@@ -608,6 +613,23 @@ impl Check<'_> {
         }
     }
 
+    /// What `instance`'s component is told: its binding's extras (a named
+    /// binding's too) under its props.
+    fn given_props(&self, instance: &ComponentInstance) -> serde_json::Map<String, Value> {
+        let binding = instance.bind.as_ref();
+        let named = binding.and_then(|binding| match &binding.source {
+            Source::Named(name) => self.spec.bindings.get(name),
+            _ => None,
+        });
+        let mut given: serde_json::Map<String, Value> = named
+            .into_iter()
+            .chain(binding)
+            .flat_map(|binding| binding.props.clone())
+            .collect();
+        given.extend(instance.props.clone());
+        given
+    }
+
     /// Whether the binding's shape fits what `component` accepts.
     fn fits(&mut self, component: &ComponentSpec, resolved: &Resolved, at: &Where) {
         if let Err(miss) = shape::matches(&component.accepts, &resolved.shape) {
@@ -684,6 +706,7 @@ impl Check<'_> {
                 at.clone(),
             );
         }
+        self.names(&pack.params, &attached.params, resolved, "params", &at);
         if let (Some(requires), Some(resolved)) = (&pack.requires, resolved)
             && let Err(miss) = shape::matches(requires, &resolved.shape)
         {

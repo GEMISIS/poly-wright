@@ -71,6 +71,7 @@ pub fn model() -> MemoryModel {
                 ),
             ]))
             .part("frames", "image/png")
+            .part("layout", "application/json")
             .link("frames", Some("game.frame")),
         )
         .with_kind(
@@ -90,7 +91,11 @@ pub fn model() -> MemoryModel {
         .with_kind("agent", KindInfo::new(Shape::record([("name", text())])))
         .with_kind(
             "task",
-            KindInfo::new(Shape::record([("title", text()), ("status", text())])),
+            KindInfo::new(Shape::record([
+                ("title", text()),
+                ("status", text()),
+                ("points", Shape::Number),
+            ])),
         )
         .with_kind(
             "level",

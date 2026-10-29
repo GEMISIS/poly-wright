@@ -45,7 +45,7 @@ pub const AUTO_COLUMNS: usize = 5;
 /// What marks the sorted column, ascending and descending.
 pub const SORT_MARKS: [&str; 2] = [" ^", " v"];
 /// The prefix of a column that shows a file's status.
-pub const PART_STATUS: &str = "part_status:";
+pub const PART_STATUS: &str = panel_spec::catalog::PART_STATUS_COLUMN;
 
 /// `view.table`.
 pub struct Table;

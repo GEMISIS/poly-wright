@@ -415,7 +415,7 @@ fn bindings_that_resolve() {
         ),
         (
             "view.chart",
-            "{ items: [task], transform: [{ tf: tf.series_extract, x: title, y: status }] }",
+            "{ items: [task], transform: [{ tf: tf.series_extract, x: title, y: points }] }",
         ),
         (
             "view.gallery",

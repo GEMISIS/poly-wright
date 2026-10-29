@@ -62,6 +62,13 @@ impl Check<'_> {
                     at.clone(),
                 );
             }
+            self.names(
+                &transform.params,
+                &step.params,
+                Some(&resolved),
+                "params",
+                &at,
+            );
             if let Err(miss) = shape::matches(&transform.input, &resolved.shape) {
                 self.push(
                     PanelError::new(

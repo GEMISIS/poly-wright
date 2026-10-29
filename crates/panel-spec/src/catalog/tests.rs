@@ -214,3 +214,36 @@ fn hosts_extend_and_describe() {
     assert_eq!(pixel["emits"][0], json!("AddEditLayer"));
     assert_eq!(log_entry_shape().field_names().len(), 5);
 }
+
+#[test]
+fn names_are_read_from_a_propertys_format() {
+    let of = |schema: serde_json::Value| Names::of(&schema);
+    assert_eq!(of(json!({"format": "field"})), Some(Names::Field(None)));
+    assert_eq!(
+        of(json!({"items": {"format": "field:number"}})),
+        Some(Names::Field(Some(FieldSort::Number)))
+    );
+    assert_eq!(
+        of(json!({"format": "field:text"})),
+        Some(Names::Field(Some(FieldSort::Text)))
+    );
+    assert_eq!(
+        of(json!({"format": "field:rows"})),
+        Some(Names::Field(Some(FieldSort::Rows)))
+    );
+    assert_eq!(of(json!({"format": "column"})), Some(Names::Column));
+    assert_eq!(of(json!({"format": "part"})), Some(Names::Part));
+    assert_eq!(of(json!({"format": "link"})), Some(Names::Link));
+    // Anything else names nothing of the kind.
+    for other in ["selection", "field:colour", "part:image", "date"] {
+        assert_eq!(of(json!({"format": other})), None, "{other}");
+    }
+    assert_eq!(of(json!({"type": "string"})), None);
+    assert_eq!(FieldSort::Rows.name(), "rows");
+    // The built-in props and params that name a field say so.
+    let catalog = Catalog::builtin();
+    let marked = |schema: &Value, key: &str| Names::of(&schema["properties"][key]);
+    assert!(marked(&catalog.component("view.table").unwrap().props, "columns").is_some());
+    assert!(marked(&catalog.pack("ctl.arrange").unwrap().params, "field").is_some());
+    assert!(marked(&catalog.transform("tf.tabulate").unwrap().params, "columns").is_some());
+}
