@@ -30,12 +30,21 @@
 //! ([`Sheet`], [`PiecesJob::packed`]): piece `n` is the sheet's `n`th cell
 //! of the item's tile size, read left to right, top to bottom, the order
 //! the tile editor and a game engine's atlas cut it in.
+//!
+//! The sheet's size is the part's own, when its picture rules give one,
+//! else it is worked out from the tiles ([`sheet_of`]): one row of as many
+//! cells as the item names, so it never hangs on the kind's author
+//! remembering to declare a size (live run 14's kind declared none, and
+//! its sheet landed as the picture model drew it, 4646 by 468 pixels). A
+//! picture handed back for a sheet any other way is held to the same grid
+//! when it lands ([`sheet_fit`]), and code that cuts the sheet is given
+//! where each tile is ([`Sheet::index`]).
 
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use super::{KindId, Layout};
+use super::{KindId, Layout, MAX_IMAGE_SIDE};
 
 /// The folder of its copy of the project a run hands its pieces back in.
 pub const STAGING: &str = ".pw-pieces";
@@ -89,6 +98,133 @@ impl Sheet {
         let columns = self.columns().max(1);
         ((at % columns) * self.tile.0, (at / columns) * self.tile.1)
     }
+
+    /// The sheet `count` tiles of `tile` are packed into when nothing
+    /// says its size: one row, left to right, so a tile added later goes
+    /// on the end and every other tile keeps its cell; a row wider than
+    /// [`MAX_IMAGE_SIDE`] goes on below. `None` for no tiles, an empty
+    /// tile, or a sheet that would be taller than [`MAX_IMAGE_SIDE`].
+    #[must_use]
+    pub fn laid_out(tile: (u32, u32), count: u32) -> Option<Self> {
+        let (width, height) = tile;
+        if count == 0 || width == 0 || height == 0 || width > MAX_IMAGE_SIDE {
+            return None;
+        }
+        let columns = count.min(MAX_IMAGE_SIDE / width);
+        let rows = count.div_ceil(columns);
+        let size = (columns * width, rows.checked_mul(height)?);
+        (size.1 <= MAX_IMAGE_SIDE).then_some(Self { size, tile })
+    }
+
+    /// How a picture of `size` is this sheet: `Ok(1)` when it is its
+    /// size, `Ok(k)` when it is it drawn `k` times as big (each pixel a `k`
+    /// by `k` block, as pixel art is shown), so scaled down `k` times it
+    /// is; `Err` saying why not, for any other size.
+    pub fn fit(&self, size: (u32, u32)) -> Result<u32, String> {
+        let (width, height) = self.size;
+        let times = (width > 0 && size.0 % width == 0 && size.1 == size.0 / width * height)
+            .then(|| size.0 / width)
+            .filter(|times| *times > 0);
+        times.ok_or_else(|| {
+            let (tw, th) = self.tile;
+            format!(
+                "it is {}x{} pixels, and a sheet of {} tiles of {tw}x{th} is {width}x{height}",
+                size.0,
+                size.1,
+                self.cells()
+            )
+        })
+    }
+
+    /// Where each tile of the sheet is, for code that cuts it: its tile
+    /// size, columns and rows, and each tile in order (named by `names`,
+    /// `""` for one it doesn't name) with its cell's left and top edges.
+    #[must_use]
+    pub fn index(&self, names: &[String]) -> serde_json::Value {
+        let (tw, th) = self.tile;
+        let tiles: Vec<serde_json::Value> = names
+            .iter()
+            .zip(1..=self.cells())
+            .map(|(name, n)| {
+                let (x, y) = self.cell(n);
+                serde_json::json!({"name": name, "x": x, "y": y})
+            })
+            .collect();
+        serde_json::json!({
+            "tile_size": format!("{tw}x{th}"),
+            "columns": self.columns(),
+            "rows": self.size.1 / th,
+            "tiles": tiles,
+        })
+    }
+}
+
+/// The names an item's `fields` give its tiles ([`TILE_NAMES`]), in order,
+/// trimmed (`""` for one that isn't text); empty when it gives none.
+#[must_use]
+pub fn names_of(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<String> {
+    let names = fields.get(TILE_NAMES).and_then(serde_json::Value::as_array);
+    names
+        .into_iter()
+        .flatten()
+        .map(|name| name.as_str().unwrap_or_default().trim().to_owned())
+        .collect()
+}
+
+/// The sheet an item whose fields are `fields` keeps its tiles in, in a
+/// part that keeps one picture whose rules give it the size `declared`:
+/// that size cut into the item's tile size ([`TILE_SIZE`]), else, with
+/// none declared, the layout of as many tiles as it names
+/// ([`Sheet::laid_out`]). The size is never left to the kind's author:
+/// live run 14's tile set kind declared none, and its sheet landed as the
+/// image model drew it. `None` when the item says no tile size, when the
+/// size declared holds fewer than two tiles (the picture is one tile), and,
+/// with no size declared, when it names no tiles.
+#[must_use]
+pub fn sheet_of(
+    fields: &serde_json::Map<String, serde_json::Value>,
+    declared: Option<(u32, u32)>,
+) -> Option<Sheet> {
+    let tile = fields.get(TILE_SIZE).and_then(tile_of)?;
+    match declared {
+        Some(size) => Sheet::new(size, tile),
+        None => {
+            let count = names_of(fields).len();
+            Sheet::laid_out(tile, u32::try_from(count).ok()?)
+        }
+    }
+}
+
+/// Whether a picture of `size` can be kept as the sheet of an item whose
+/// fields are `fields`, in a part whose rules declare the size
+/// `declared`: `None` when the item keeps no sheet (it says no tile size,
+/// or the size declared is one tile's, a picture cut to fit as any is);
+/// `Some(Ok(k))` when it is the sheet drawn `k` times as big
+/// ([`Sheet::fit`]), or, for an item that names no tiles and a part of no
+/// declared size, any whole number of tiles (`k` is 1); `Some(Err)`
+/// saying why it can't be, for any other picture. A picture of any size is
+/// never a sheet: code that cuts it by its tile size would cut nonsense.
+#[must_use]
+pub fn sheet_fit(
+    fields: &serde_json::Map<String, serde_json::Value>,
+    declared: Option<(u32, u32)>,
+    size: (u32, u32),
+) -> Option<Result<u32, String>> {
+    let tile = fields.get(TILE_SIZE).and_then(tile_of)?;
+    if let Some(sheet) = sheet_of(fields, declared) {
+        return Some(sheet.fit(size));
+    }
+    if declared.is_some() {
+        return None;
+    }
+    let whole = size.0 > 0 && size.1 > 0 && size.0 % tile.0 == 0 && size.1 % tile.1 == 0;
+    Some(match whole {
+        true => Ok(1),
+        false => Err(format!(
+            "it is {}x{} pixels, which is no whole number of tiles of {}x{}",
+            size.0, size.1, tile.0, tile.1
+        )),
+    })
 }
 
 /// The tile size a [`TILE_SIZE`] field's `value` says, as width and

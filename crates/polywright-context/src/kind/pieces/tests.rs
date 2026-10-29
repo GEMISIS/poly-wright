@@ -419,3 +419,107 @@ fn a_sheet_takes_no_more_tiles_than_it_has_cells_and_at_least_one() {
     let many: Vec<String> = (0..=MAX_PIECES).map(|n| format!("t{n}")).collect();
     assert!(PiecesJob::packed((&kind, "tiles"), "t.png", &many, big).is_err());
 }
+
+#[test]
+fn a_sheet_of_no_declared_size_is_laid_out_as_one_row_of_its_tiles() {
+    // Live run 14: the tile set kind declared no sheet size, eight tiles
+    // were named at 16 pixels, and the sheet landed as the model drew it.
+    let sheet = Sheet::laid_out((16, 16), 8).unwrap();
+    assert_eq!((sheet.size, sheet.tile), ((128, 16), (16, 16)));
+    assert_eq!((sheet.columns(), sheet.cells()), (8, 8));
+    assert_eq!(sheet.cell(8), (112, 0));
+    // One tile is a sheet of one cell; a row too wide goes on below.
+    assert_eq!(Sheet::laid_out((16, 24), 1).unwrap().size, (16, 24));
+    let wide = Sheet::laid_out((1024, 16), 5).unwrap();
+    assert_eq!((wide.size, wide.cell(5)), ((4096, 32), (0, 16)));
+    for none in [
+        Sheet::laid_out((16, 16), 0),
+        Sheet::laid_out((0, 16), 3),
+        Sheet::laid_out((16, 0), 3),
+        Sheet::laid_out((4097, 16), 1),
+        Sheet::laid_out((4096, 4096), 2),
+        Sheet::laid_out((1, u32::MAX), 2),
+        Sheet::laid_out((4096, u32::MAX), 2),
+    ] {
+        assert_eq!(none, None);
+    }
+}
+
+#[test]
+fn a_picture_fits_a_sheet_only_at_its_size_or_a_whole_multiple() {
+    let sheet = Sheet::laid_out((16, 16), 8).unwrap();
+    assert_eq!(sheet.fit((128, 16)), Ok(1));
+    assert_eq!(sheet.fit((1024, 128)), Ok(8));
+    // Live run 14's strip, as drawn and as trimmed.
+    for size in [(4752, 528), (4646, 468), (128, 32), (0, 0), (64, 8)] {
+        let refused = sheet.fit(size).unwrap_err();
+        assert!(refused.contains(&format!("it is {}x{} pixels", size.0, size.1)));
+        assert!(
+            refused.ends_with("a sheet of 8 tiles of 16x16 is 128x16"),
+            "{refused}"
+        );
+    }
+    let empty = Sheet {
+        size: (0, 16),
+        tile: (16, 16),
+    };
+    assert!(empty.fit((0, 16)).is_err());
+}
+
+#[test]
+fn a_sheet_s_index_places_each_named_tile_in_its_cell() {
+    let names: Vec<String> = ["grass-top", "dirt", ""].map(str::to_owned).to_vec();
+    let sheet = Sheet::new((32, 32), (16, 16)).unwrap();
+    assert_eq!(
+        sheet.index(&names),
+        serde_json::json!({
+            "tile_size": "16x16", "columns": 2, "rows": 2,
+            "tiles": [{"name": "grass-top", "x": 0, "y": 0}, {"name": "dirt", "x": 16, "y": 0},
+                      {"name": "", "x": 0, "y": 16}],
+        })
+    );
+    // More names than cells places only the cells it has.
+    let one = Sheet::laid_out((16, 16), 1).unwrap();
+    assert_eq!(one.index(&names)["tiles"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn an_item_s_sheet_comes_from_its_tile_size_and_names_never_its_kind_alone() {
+    use serde_json::json;
+    let fields = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let named = fields(json!({"tile_size": 16, "tile_names": [" grass ", 3, "dirt"]}));
+    assert_eq!(names_of(&named), ["grass", "", "dirt"]);
+    assert_eq!(names_of(&fields(json!({}))), Vec::<String>::new());
+    let laid = sheet_of(&named, None).unwrap();
+    assert_eq!(laid.size, (48, 16));
+    // A declared size is kept, whatever it holds.
+    assert_eq!(sheet_of(&named, Some((64, 64))).unwrap().size, (64, 64));
+    let unnamed = fields(json!({"tile_size": "16x8"}));
+    assert_eq!(sheet_of(&unnamed, None), None);
+    assert_eq!(sheet_of(&unnamed, Some((32, 8))).unwrap().tile, (16, 8));
+    assert_eq!(sheet_of(&fields(json!({"tile_names": ["a"]})), None), None);
+    // Landing holds a picture to it.
+    assert_eq!(sheet_fit(&named, None, (96, 32)), Some(Ok(2)));
+    let refused = sheet_fit(&named, None, (4646, 468)).unwrap().unwrap_err();
+    assert!(
+        refused.contains("a sheet of 3 tiles of 16x16 is 48x16"),
+        "{refused}"
+    );
+    // A set that names no tiles takes any whole number of them.
+    assert_eq!(sheet_fit(&unnamed, None, (64, 16)), Some(Ok(1)));
+    for size in [(4646, 468), (0, 8), (16, 0)] {
+        let refused = sheet_fit(&unnamed, None, size).unwrap().unwrap_err();
+        assert!(
+            refused.contains("no whole number of tiles of 16x8"),
+            "{refused}"
+        );
+    }
+    // An item with no tile size keeps no sheet, nor does a part declared
+    // one tile's size: its picture is cut to fit as any is.
+    assert_eq!(sheet_fit(&fields(json!({})), None, (5, 5)), None);
+    assert_eq!(sheet_of(&named, Some((16, 16))), None);
+    assert_eq!(sheet_fit(&named, Some((16, 16)), (1600, 1600)), None);
+    // A declared sheet holds a model's picture to its size.
+    let declared = sheet_fit(&named, Some((128, 128)), (1600, 1600)).unwrap();
+    assert!(declared.unwrap_err().contains("is 128x128"));
+}
