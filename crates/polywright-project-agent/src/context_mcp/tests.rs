@@ -1231,7 +1231,7 @@ fn a_look_at_a_panel_id_that_escapes_its_folder_is_refused() {
     f.desk(|desk| desk.panels = vec!["shots".to_owned()]);
     let outside = f.workspace.path().join("x.yaml");
     std::fs::write(&outside, spec("x")).unwrap();
-    let args = json!({"panel": "../../x"});
+    let args = json!({"panel": "../../x", "brief": "b"});
     assert_eq!(f.refused(LOOK_TOOL, args), "SchemaViolation");
     assert!(!f.workspace.path().join("x.request.json").exists());
 }

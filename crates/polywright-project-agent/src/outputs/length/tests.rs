@@ -138,8 +138,14 @@ fn a_sound_s_contract_says_its_length_in_typed_seconds() {
         "name": "audio", "accepts": ["audio/*"], "contract": "audio@1", "spec": {"seconds": 1}
     }))
     .unwrap();
-    song.parts.push(part);
-    let catalog = KindCatalog::with_project(vec![song]).0;
+    song.parts.push(part.clone());
+    // A sound whose contract says no length.
+    let mut noise = KindDef::new(KindId::new("noise").unwrap(), "Noise");
+    noise.parts.push(polywright_core::kind::PartSlot {
+        spec: serde_json::Map::new(),
+        ..part
+    });
+    let catalog = KindCatalog::with_project(vec![song, noise]).0;
     let project = TempProject::new();
     let dir = project.path();
     let (item, part) = landed(dir, "song", json!({}), ("a.wav", wav(3)));
@@ -155,5 +161,7 @@ fn a_sound_s_contract_says_its_length_in_typed_seconds() {
     assert_eq!(mismatch(&catalog, &item, &part, dir), None);
     // An item of a kind the catalog hasn't asks for nothing.
     let (item, part) = landed(dir, "ghost", json!({}), ("d.wav", wav(3)));
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+    let (item, part) = landed(dir, "noise", json!({}), ("e.wav", wav(3)));
     assert_eq!(mismatch(&catalog, &item, &part, dir), None);
 }

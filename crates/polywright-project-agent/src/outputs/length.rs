@@ -54,7 +54,7 @@ fn contract_length(
     let spec = catalog
         .part_spec(item.kind.as_str(), slot, &item.fields)?
         .ok()?;
-    let seconds = spec.spec.get(SECONDS)?.as_f64()?;
+    let seconds = spec.spec[SECONDS].as_f64()?;
     let field = polywright_core::kind::spec_field(def, slot, SECONDS);
     Some((field, seconds, 1000.0))
 }

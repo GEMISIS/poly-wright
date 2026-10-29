@@ -122,3 +122,43 @@ fn typed_arguments_refuse_what_they_dont_name() {
     let model: CheckModel = parse(&json!({})).unwrap();
     assert!(model.model.is_none() && model.submission.is_none());
 }
+
+#[test]
+fn each_tool_reads_its_arguments_whole_or_refuses_them() {
+    // Past the schema, each tool still reads its arguments into its type:
+    // what its schema let through but its type can't hold is refused.
+    use super::super::*;
+    let f = super::super::tests::fixture();
+    f.desk(|_| {});
+    let run = Run::open(&f.site).unwrap();
+    let junk = json!({"junk": true});
+    let code = |result: Result<Value, PanelError>| result.unwrap_err().code;
+    assert_eq!(code(read_asset(&run, &junk)), ErrorCode::SchemaViolation);
+    assert_eq!(code(write_panel(&run, &junk)), ErrorCode::SchemaViolation);
+    assert_eq!(
+        code(look_panel(&run, &junk, std::time::Duration::ZERO)),
+        ErrorCode::SchemaViolation
+    );
+    assert_eq!(
+        code(parts::describe_part(&run, &json!({"item": "shot/opening"}))),
+        ErrorCode::SchemaViolation
+    );
+    for tool in PROPOSE_TOOLS {
+        let refused = mutation(&run, tool, &junk).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::SchemaViolation, "{tool}");
+    }
+    // A name the schema lets through but names nothing.
+    assert_eq!(
+        named(&json!(3), "kind").unwrap_err().code,
+        ErrorCode::SchemaViolation
+    );
+    let (item, error) = f.call("read_item", json!({"item": {"kind": "a/b", "id": "c"}}));
+    assert!(error, "{item}");
+    let (found, error) = f.call("find_items", json!({"id": ""}));
+    assert!(error, "{found}");
+    // No arguments are none; a catalog asked with some is refused.
+    let none = call(&f.site, "describe_registry", &Value::Null);
+    assert_eq!(none["isError"], false, "{none}");
+    let (catalog, error) = f.call("describe_catalog", json!({"x": 1}));
+    assert!(error, "{catalog}");
+}
