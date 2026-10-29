@@ -32,7 +32,13 @@ fn rig() -> Rig {
         },
     )
     .manifest(ProjectManifest {
-        tools: vec!["Zebra 4".into(), "ZebraScript".into(), "C++ 20".into()],
+        // A tool listed blank names no program.
+        tools: vec![
+            "Zebra 4".into(),
+            "ZebraScript".into(),
+            "C++ 20".into(),
+            " ".into(),
+        ],
         ..ProjectManifest::named("demo")
     });
     let surroundings = rig.surroundings();
