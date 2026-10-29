@@ -38,16 +38,14 @@ use chrono::{DateTime, Duration, Local, Utc};
 use polywright_backend::CredentialProvider;
 use polywright_core::MARKER_DIR;
 use polywright_core::Secret;
-use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::diagnostics::{
     BundleItem, BundleItemKind, BundleRequest, BundleResult, CrashReport, Redactor,
 };
+use polywright_core::item::projected::conversation_title;
 use polywright_core::profile::Profile;
 use polywright_core::settings::CredentialSource;
 use polywright_core::store::FsStateStore;
-use polywright_core::store::{
-    CONVERSATIONS_DIR, MANIFEST_FILE, StateStore, TranscriptRecord, WORKSPACE_FILE,
-};
+use polywright_core::store::{CONVERSATIONS_DIR, MANIFEST_FILE, StateStore, WORKSPACE_FILE};
 use polywright_leviath::Rage;
 
 use crate::crash::{self, CrashFacts, KeyReader};
@@ -385,36 +383,11 @@ fn conversations(store: &dyn StateStore) -> Vec<BundleItemKind> {
         .map(|id| {
             let records = store.load_transcript(&id).unwrap_or_default();
             BundleItemKind::Conversation {
-                title: conversation_title(&records),
+                title: conversation_title(&records, MAX_TITLE),
                 id,
             }
         })
         .collect()
-}
-
-/// A conversation's name: its first message from the user, cut short; or
-/// what kind of conversation it is.
-fn conversation_title(records: &[TranscriptRecord]) -> String {
-    let first = records.iter().find_map(|record| match record {
-        TranscriptRecord::Message {
-            message:
-                Message {
-                    role: Role::User,
-                    content: MessageContent::Text { text },
-                    ..
-                },
-        } => text.lines().next().map(str::to_string),
-        _ => None,
-    });
-    let creator = records
-        .first()
-        .and_then(TranscriptRecord::kind)
-        .is_some_and(|kind| kind != polywright_core::conversation::ConversationKind::ProjectAgent);
-    match first {
-        Some(text) if !text.trim().is_empty() => format!("“{}”", truncate(text.trim(), MAX_TITLE)),
-        _ if creator => "Project Creator interview".to_string(),
-        _ => "Conversation with the Project Agent".to_string(),
-    }
 }
 
 /// The files `kind` adds to a report, redacted, or why it adds none, in

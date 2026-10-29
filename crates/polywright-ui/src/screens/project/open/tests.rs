@@ -153,3 +153,27 @@ fn settings_open_at_the_section_named() {
         assert_eq!(SettingsSection::from_slug(section.slug()), Some(section));
     }
 }
+
+#[test]
+fn a_clicked_item_opens_where_polywright_keeps_it() {
+    // Live run 11's Build Progress: a task's row clicked did nothing.
+    let at = |key: &str| item_request(key).map(|request| serde_json::to_value(request).unwrap());
+    assert_eq!(at("task/t1"), Some(json!({"target": "task", "id": "t1"})));
+    assert_eq!(
+        at("decision/d1"),
+        Some(json!({"target": "decision", "id": "d1"}))
+    );
+    assert_eq!(
+        at("panel/todos"),
+        Some(json!({"target": "panel", "id": "todos"}))
+    );
+    assert_eq!(at("agent/sprite-artist"), Some(json!({"target": "agents"})));
+    assert_eq!(
+        at("file/src/a.rs"),
+        Some(json!({"target": "file", "path": "src/a.rs"}))
+    );
+    // Nothing PolyWright has a place for, and no key at all.
+    assert_eq!(at("hero/hop"), None);
+    assert_eq!(at("file/../etc/passwd"), None);
+    assert_eq!(at("loose"), None);
+}

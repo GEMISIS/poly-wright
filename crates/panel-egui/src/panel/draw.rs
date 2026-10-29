@@ -892,6 +892,13 @@ impl PanelView {
                 surface.component = instance.id.clone();
                 out.surfaces.push(surface);
             }
+            // A click no pack takes asks the host to open what was
+            // clicked (live run 11's Build Progress tasks did nothing).
+            if instance.packs.is_empty()
+                && let Some(key) = &response.clicked
+            {
+                out.opens.push(key.clone());
+            }
             let mut outputs: Vec<(usize, PackOutput)> = Vec::new();
             for (at, attached) in instance.packs.iter().enumerate() {
                 let cx = PackCx {

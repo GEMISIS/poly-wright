@@ -4,6 +4,34 @@ use panel_spec::{ErrorCode, Where};
 use super::*;
 
 #[test]
+fn a_task_clicked_in_a_panel_opens_in_the_drawer_and_other_items_are_left() {
+    // Live run 11's Build Progress: a task's row clicked did nothing.
+    let project = polywright_core::Project {
+        root: "/nowhere".into(),
+        name: "nowhere".to_owned(),
+    };
+    let mut parts = crate::tests::fixtures::Parts::default();
+    parts.model.tasks.loaded(vec![crate::tests::fixtures::task(
+        "t1",
+        "Slice: code",
+        polywright_core::TaskStatus::Succeeded,
+    )]);
+    let egui = Context::default();
+    let clicked = ["hero/hop".to_owned(), "task/t1".to_owned()];
+    open_clicked(&egui, &mut parts.ctx(&project), &clicked);
+    assert!(parts.ui_state.drawer_open);
+    assert_eq!(parts.ui_state.drawer_tab, crate::views::DrawerTab::Tasks);
+    assert_eq!(
+        parts.ui_state.chat.task,
+        Some(polywright_core::TaskId("t1".to_owned()))
+    );
+    assert!(
+        parts.model.take_alerts().is_empty(),
+        "the hero is left quietly"
+    );
+}
+
+#[test]
 fn stops_go_to_the_worker_by_key() {
     let key = panel_spec::ActionKey::command("command/tests");
     let sent = stop_commands("checks", vec![key.clone()]);
