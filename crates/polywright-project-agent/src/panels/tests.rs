@@ -468,6 +468,21 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     gathered.report(&mut result);
     let summary = &result.summary;
     assert!(!summary.contains(UNREPAIRED), "{summary}");
+    // One such panel, alone.
+    let one = Gathered {
+        added: vec![("shots".to_string(), "Shots".to_string())],
+        unlooked: BTreeMap::from([("shots".to_string(), vec![problem.clone()])]),
+        ..Gathered::default()
+    };
+    let mut alone = TaskResult::default();
+    one.report(&mut alone);
+    assert!(
+        alone.summary.ends_with(
+            "The panel added is ready to use; shots wasn't looked at again after its last change."
+        ),
+        "{}",
+        alone.summary
+    );
     for line in [
         format!("{UNLOOKED}\n- cards: {problem}\n- shots: {problem}"),
         "All 2 panels added are ready to use; cards and shots weren't looked at again after \

@@ -387,11 +387,7 @@ impl ControllerPack for Invoke {
         let draft = pack_state(state, cx);
         draft["prompt"] = json!(typed);
         draft["asking"] = json!(asking_now);
-        if reveal_now {
-            draft["reveal"] = json!(true);
-        } else if let Some(map) = draft.as_object_mut() {
-            map.remove("reveal");
-        }
+        draft["reveal"] = json!(reveal_now);
         if let Some(prompt) = send {
             pressed(cx, state, &key);
             out.invoke = Some(InvokeRequest { prompt, ..request });

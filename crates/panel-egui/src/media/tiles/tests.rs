@@ -698,4 +698,9 @@ fn a_legend_listing_its_tiles_by_id_erases_to_its_empty_id() {
     let found = of(&slice, &part_props(json!({})));
     assert_eq!(found.eraser(), json!("void"));
     assert_eq!(looks(&found), [Look::Tile(1), Look::Empty]);
+    // A legend that is neither, or a list naming no id, is none.
+    for legend in [json!("sky, dirt"), json!([1, {"kind": "empty"}])] {
+        let slice = laid_out(json!({"grid": [["dirt", 0]], "legend": legend}));
+        assert_eq!(of(&slice, &part_props(json!({}))).eraser(), Value::Null);
+    }
 }

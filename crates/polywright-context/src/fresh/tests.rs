@@ -39,6 +39,48 @@ fn a_new_level_beside_level_1_is_level_2_numbered_2() {
 }
 
 #[test]
+fn an_ordinal_with_no_numbered_name_beside_it_moves_on_alone() {
+    let schema = level_schema();
+    let pond = map(json!({"title": "Pondside Hop", "level_number": 1}));
+    // A name of its own keeps it; the ordinal takes the first free, and
+    // stays when it is free.
+    let mut swamp = map(json!({"title": "Swamp", "level_number": 1}));
+    assert!(fresh_fields(&schema, &mut swamp.clone(), &[]).is_empty());
+    assert_eq!(
+        fresh_fields(&schema, &mut swamp, &[&pond]),
+        ["level_number"]
+    );
+    assert_eq!(
+        (&swamp["title"], &swamp["level_number"]),
+        (&json!("Swamp"), &json!(2))
+    );
+    // No number free for both, and the name free: the name stays, as
+    // does the ordinal with every number taken.
+    let taken: Vec<Map<String, Value>> = (1..=3)
+        .map(|n| map(json!({"title": format!("Stage {n}"), "level_number": n})))
+        .collect();
+    let others: Vec<&Map<String, Value>> = taken.iter().collect();
+    let mut five = map(json!({"title": "Level 5", "level_number": 1}));
+    assert!(fresh_fields(&schema, &mut five, &others).is_empty());
+    // A name's number too far from the ordinal's default to pair is
+    // renumbered on its own.
+    let low = json!({"type": "object", "properties": {
+        "index": {"type": "integer", "default": -1},
+    }});
+    let far = format!("Scene {}", i64::MAX);
+    let mut fields = map(json!({"title": far, "index": -1}));
+    let first = map(json!({"title": far, "index": -1}));
+    assert_eq!(
+        fresh_fields(&low, &mut fields, &[&first]),
+        ["title", "index"]
+    );
+    assert_eq!(
+        (&fields["title"], &fields["index"]),
+        (&json!("Scene 1"), &json!(0))
+    );
+}
+
+#[test]
 fn a_new_level_beside_one_named_otherwise_is_named_by_its_number() {
     let schema = level_schema();
     // Live run 9: the first level was called `Pondside Hop`, so `Level 1`
