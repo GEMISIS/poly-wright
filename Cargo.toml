@@ -210,7 +210,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 # on-disk compile cache, the pooling allocator (fast per-node instances) and
 # `wat`, so tests write components as text with no wasm toolchain. No GC,
 # threads, profiling or debugger support.
-wasmtime = { version = "49.0.4", default-features = false, features = ["runtime", "std", "component-model", "cranelift", "cache", "pooling-allocator", "wat"] }
+wasmtime = { version = "50.0.0", default-features = false, features = ["runtime", "std", "component-model", "cranelift", "cache", "pooling-allocator", "wat"] }
 # The guest's WASI imports, linked to an empty context: no preopened
 # directories, environment, arguments or sockets. Preview 2 only.
 wasmtime-wasi = { version = "49.0.4", default-features = false, features = ["p2"] }
