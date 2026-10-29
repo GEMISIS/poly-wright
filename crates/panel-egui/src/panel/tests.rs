@@ -409,3 +409,41 @@ components:
     }
     assert!(!view.item_created("brand_asset", "brand_asset/logo"));
 }
+
+#[test]
+fn a_filtered_tree_defaults_to_the_first_file_it_shows() {
+    // Live run 7's Build & Playtest: a tree of the project's code
+    // (`extensions`) opened on README.md, the first file overall, which it
+    // doesn't list. `first` is the first row it shows: folders first.
+    let yaml = r#"
+panel_id: code
+title: Code
+layout: { split: { direction: horizontal, a: files, b: card } }
+selections:
+  file: { kind: file, default: first }
+components:
+  - slot: files
+    component: view.tree
+    bind: { items: [file] }
+    props: { extensions: [gd, tscn, godot] }
+    controllers: [{ pack: ctl.select, into: file }]
+  - slot: card
+    component: view.item_card
+    bind: { item: $file }
+"#;
+    let mut host = FakeHost::default();
+    for path in [
+        "README.md",
+        "project.godot",
+        "scripts/player.gd",
+        "scenes/main.tscn",
+    ] {
+        let file = crate::tests::item("file", path, serde_json::json!({ "path": path }));
+        host.items.insert(file.key.clone(), file);
+    }
+    let harness = panel_harness(view_of(yaml, None), host, egui::vec2(900.0, 600.0));
+    assert_eq!(
+        harness.state().view.view_state().selected("file"),
+        ["file/scenes/main.tscn"]
+    );
+}

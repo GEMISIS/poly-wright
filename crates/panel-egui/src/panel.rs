@@ -34,6 +34,7 @@ use crate::registry::Registry;
 use crate::selection::{self, Pools};
 use crate::states;
 use crate::theme::Theme;
+use crate::view::Props;
 
 /// The most a named binding may chain through other named bindings.
 const MAX_ALIASES: usize = 8;
@@ -426,26 +427,43 @@ impl PanelView {
     fn pools(&self) -> Pools {
         let mut pools = Pools::new();
         for (name, feed) in self.feeds() {
-            let slices: Vec<Option<&ModelSlice>> = match feed {
+            let none = Map::new();
+            // The keys each list shows, in its order: what it filters out
+            // is not there to select. `None` for one not a collection, or
+            // still pending: not known.
+            let shown = |slice: Option<&ModelSlice>, component, props| match slice {
+                Some(ModelSlice::Collection { items }) => Some(crate::views::shown_keys(
+                    component,
+                    items,
+                    &Props::new(props),
+                )),
+                _ => None,
+            };
+            let lists: Vec<Option<Vec<String>>> = match feed {
                 Feed::Lists(instances) => instances
                     .iter()
-                    .map(|instance| self.slices.get(&instance.id).map(Arc::as_ref))
+                    .map(|instance| {
+                        let slice = self.slices.get(&instance.id).map(Arc::as_ref);
+                        shown(slice, instance.component.as_deref(), &instance.props)
+                    })
                     .collect(),
-                Feed::Kind(kind) => vec![self.kind_items.get(kind).map(Arc::as_ref)],
+                Feed::Kind(kind) => {
+                    vec![shown(
+                        self.kind_items.get(kind).map(Arc::as_ref),
+                        None,
+                        &none,
+                    )]
+                }
             };
             let entry = pools.entry(name).or_insert_with(|| None);
-            for slice in slices {
-                // Not a collection, or still pending: not known.
-                if let Some(ModelSlice::Collection { items }) = slice {
-                    let keys = entry.get_or_insert_with(Vec::new);
-                    let mut seen: BTreeSet<&str> = keys.iter().map(String::as_str).collect();
-                    let fresh: Vec<String> = items
-                        .iter()
-                        .filter(|item| seen.insert(item.key.as_str()))
-                        .map(|item| item.key.clone())
-                        .collect();
-                    keys.extend(fresh);
-                }
+            for list in lists.into_iter().flatten() {
+                let keys = entry.get_or_insert_with(Vec::new);
+                let mut seen: BTreeSet<String> = keys.iter().cloned().collect();
+                let fresh: Vec<String> = list
+                    .into_iter()
+                    .filter(|key| seen.insert(key.clone()))
+                    .collect();
+                keys.extend(fresh);
             }
         }
         pools
