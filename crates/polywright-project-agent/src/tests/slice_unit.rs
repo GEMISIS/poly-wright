@@ -1567,3 +1567,90 @@ fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.layout_gaps().is_empty());
 }
+
+#[test]
+fn a_level_map_drawn_by_its_own_agent_waits_for_its_tile_set_and_is_told_its_tiles() {
+    // The pond's map is made by a level designer, and its level links the
+    // tile set the slice also draws: the map waits for the tiles, and its
+    // brief names them as the coder's does, with the files that landed.
+    let (rig, _) = pond();
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    let mut designer = artist();
+    designer.id = "level-designer".to_string();
+    rig.store.inner.save_specialist(&designer).unwrap();
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    rig.backend.inner.on_models(Ok(models));
+    let mut record = approved(json!({
+        "summary": "s",
+        "items": [
+            {"kind": "tile-set", "item": "pond"},
+            {"kind": "level", "item": "one",
+             "links": [{"name": "tileset", "items": ["tile-set/pond"]}]}
+        ],
+        "media": [
+            {"item": "level/one", "slot": "map", "agent": "level-designer",
+             "what": "The pond's map."},
+            {"item": "tile-set/pond", "slot": "tiles", "agent": "storyboard-artist",
+             "what": "Seven tiles.", "units": 7}
+        ],
+        "code": [{"what": "Load the level."}]
+    }));
+    record
+        .slice_done
+        .insert("slice_items".to_string(), "made 2 of 2 items".to_string());
+    let unit = unit(rig, Some(record.clone()));
+    let backend = &unit.rig.backend;
+    let titled = |title: &str| {
+        backend
+            .started()
+            .into_iter()
+            .filter(|request| request.title == title)
+            .collect::<Vec<_>>()
+    };
+    built(&unit, &record);
+    polywright_testkit::wait_until("the tiles to start", &mut || {
+        !titled("Slice: tile-set/pond").is_empty()
+    });
+    assert!(titled("Slice: level/one").is_empty(), "the map waits");
+    // The tiles' brief is told of nothing landed: it waits for nothing.
+    let tiles = &titled("Slice: tile-set/pond")[0];
+    assert!(!tiles.instructions.contains(crate::slice_landed::LANDED));
+
+    unit.service.change_record(&mut |record| {
+        let parts: Vec<String> = record.tasks.keys().cloned().collect();
+        for part in parts.into_iter().filter(|part| part.contains("media_1")) {
+            record.slice_done.insert(part, "done".to_string());
+        }
+    });
+    let record = unit.service.creation_record().unwrap();
+    built(&unit, &record);
+    polywright_testkit::wait_until("the map to start", &mut || {
+        !titled("Slice: level/one").is_empty()
+    });
+    let map = &titled("Slice: level/one")[0];
+    for said in [
+        crate::slice_landed::LANDED,
+        "- tile-set/pond's tiles: art/tiles/pond-tiles-1.png (image/png, 16x16, tile 0: \
+         grass-top)",
+        "It is drawn from tile-set/pond: its legend names each tile exactly as tile-set/pond \
+         does",
+        "0 grass-top (art/tiles/pond-tiles-1.png), 1 dirt-fill (art/tiles/pond-tiles-2.png)",
+        "It is 16 cells wide",
+    ] {
+        assert!(
+            map.instructions.contains(said),
+            "{said}\n{}",
+            map.instructions
+        );
+    }
+    // Only what it waited for is told: no values, no other item's files.
+    assert!(!map.instructions.contains(crate::slice_landed::VALUES));
+    let held = crate::slice_build::LAYOUT_HELD.to_string();
+    assert!(map.acceptance.contains(&held), "{:?}", map.acceptance);
+    let uses = crate::slice_build::USES_LANDED.to_string();
+    assert!(map.acceptance.contains(&uses), "{:?}", map.acceptance);
+    assert!(
+        titled("Slice: code").is_empty(),
+        "the code waits for the map"
+    );
+}

@@ -27,7 +27,7 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
     // All of its code, with its wiring and smoke run, is one piece, after
     // the media it loads.
     assert_eq!(parts(&all), ["slice_items", "slice_media_0", "slice_code"]);
-    let waves: Vec<u8> = all.iter().map(|piece| piece.wave).collect();
+    let waves: Vec<usize> = all.iter().map(|piece| piece.wave).collect();
     assert_eq!(waves, [0, 1, 2]);
     assert_eq!(all[1].work, Work::Media(0));
     assert_eq!(all[2].work, Work::Code);
@@ -43,7 +43,7 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
         parts(&all),
         ["slice_items", "slice_media_0", "slice_wire", "slice_smoke"]
     );
-    let waves: Vec<u8> = all.iter().map(|piece| piece.wave).collect();
+    let waves: Vec<usize> = all.iter().map(|piece| piece.wave).collect();
     assert_eq!(waves, [0, 1, 2, 3]);
     assert_eq!(all[3].work, Work::Smoke);
 
@@ -343,4 +343,80 @@ fn a_media_piece_made_one_file_a_run_is_that_many_pieces() {
     assert!(all[1..5].iter().all(|piece| piece.wave == 1));
     let told = one_of("tiles", 2, 3);
     assert!(told.contains("piece 2 of 3, and only it"), "{told}");
+}
+
+/// A plan making `media` (each its item's key and the keys its item
+/// links to), every item saved by the plan with those links.
+fn linked(media: &[(&str, &[&str])]) -> SlicePlanned {
+    let items = media
+        .iter()
+        .map(|(key, links)| {
+            let (kind, item) = key.split_once('/').unwrap();
+            serde_json::from_value(serde_json::json!({
+                "kind": kind, "item": item,
+                "links": [{"name": "uses", "items": links}]
+            }))
+            .unwrap()
+        })
+        .collect();
+    let media = media
+        .iter()
+        .map(|(key, _)| SliceMedia {
+            item: key.to_string(),
+            ..SliceMedia::default()
+        })
+        .collect();
+    SlicePlanned {
+        items,
+        media,
+        code: vec![SliceCode::default()],
+        ..SlicePlanned::default()
+    }
+}
+
+/// `pieces`' waves.
+fn waves(pieces: &[Piece]) -> Vec<usize> {
+    pieces.iter().map(|piece| piece.wave).collect()
+}
+
+#[test]
+fn a_media_piece_whose_item_links_to_another_slice_media_item_waits_for_it() {
+    // A level map drawn by its own agent links the tile set the slice also
+    // draws: it waits for the tiles, and the code waits for both.
+    let plan = linked(&[("level/one", &["tile-set/pond"]), ("tile-set/pond", &[])]);
+    let all = pieces(&plan, false);
+    assert_eq!(
+        parts(&all),
+        [
+            "slice_items",
+            "slice_media_0",
+            "slice_media_1",
+            "slice_code"
+        ]
+    );
+    assert_eq!(waves(&all), [0, 2, 1, 3]);
+    assert_eq!(waited_for(&plan), [vec![1], vec![]]);
+    // Fanned pieces keep their piece's wave.
+    let fan = fanned(all, &|at| (at == 1).then_some(2));
+    assert_eq!(waves(&fan), [0, 2, 1, 1, 3]);
+    // A chain waits link by link; a link to an item no media piece makes,
+    // or to its own item, waits for nothing.
+    let chain = linked(&[
+        ("scene/a", &["level/b", "scene/a", "tile-set/none"]),
+        ("level/b", &["tile-set/c"]),
+        ("tile-set/c", &[]),
+    ]);
+    assert_eq!(waves(&pieces(&chain, false)), [0, 3, 2, 1, 4]);
+    // A cycle is broken where it closes: the first piece met waits for the
+    // other, never the other way round, and neither waits forever.
+    let cycle = linked(&[("level/a", &["level/b"]), ("level/b", &["level/a"])]);
+    assert_eq!(waves(&pieces(&cycle, false)), [0, 2, 1, 3]);
+    assert_eq!(waited_for(&cycle), [vec![1], vec![]]);
+    // With no code, the wiring and smoke run come after the last wave.
+    let wired = SlicePlanned {
+        code: Vec::new(),
+        wire: "Join.".to_string(),
+        ..plan
+    };
+    assert_eq!(waves(&pieces(&wired, true)), [0, 2, 1, 3, 4]);
 }

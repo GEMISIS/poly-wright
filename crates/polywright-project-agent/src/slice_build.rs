@@ -3,9 +3,12 @@
 //!
 //! 1. Its items, saved by PolyWright itself as `save_item` saves one: no
 //!    model, no cost.
-//! 2. At once, each piece of media, made by the project's own agent for
-//!    that kind, with its target item, at cheap quality ([`CHEAP`]): media
-//!    is never made as code.
+//! 2. Each piece of media, made by the project's own agent for that kind,
+//!    with its target item, at cheap quality ([`CHEAP`]): media is never
+//!    made as code. They start at once, but for a piece whose item links to
+//!    another item the slice makes media for: it waits for that piece
+//!    ([`media_depths`]), and is told what it landed, as the code is (a
+//!    level's map drawn by its own agent names its tile set's tiles).
 //! 3. Once the media is in: all of its code and files, with the wiring that
 //!    joins them up, as one coder task ([`code_brief`]): each piece of code
 //!    is a goal of its own with its own acceptance, and the smoke commands
@@ -114,7 +117,7 @@ pub(crate) struct Piece {
     pub(crate) part: String,
     /// The wave it runs in: every piece of a wave waits for the waves
     /// before it.
-    pub(crate) wave: u8,
+    pub(crate) wave: usize,
     /// What it does.
     pub(crate) work: Work,
 }
@@ -130,26 +133,119 @@ pub(crate) enum Step {
     Done,
 }
 
-/// The pieces of building `plan`, with a smoke run when `smoke`.
+/// What a media piece that waited for others is told before what they
+/// landed.
+pub(crate) const GOES_WITH: &str = "It goes with media this slice made before it, for the \
+    items its item links to. Use what they landed exactly as listed (their files, and a tile \
+    set's tiles by its names), never a guess of your own.";
+
+/// What a media piece that waited for others is held to when something
+/// landed for it.
+pub(crate) const USES_LANDED: &str = "What it makes uses the media of the items its item links \
+    to as listed as landed: their files at their paths, a tile set's tiles by its names";
+
+/// The media pieces each media piece of `plan` links to, by their places:
+/// those whose item the plan saves its item linked to (by any of its
+/// links), other than its own item.
+pub(crate) fn links_of(plan: &SlicePlanned) -> Vec<Vec<usize>> {
+    plan.media
+        .iter()
+        .map(|media| {
+            let linked: Vec<&String> = plan
+                .items
+                .iter()
+                .filter(|item| format!("{}/{}", item.kind, item.item) == media.item)
+                .flat_map(|item| &item.links)
+                .flat_map(|links| &links.items)
+                .collect();
+            let made = |other: &SliceMedia| {
+                other.item != media.item && linked.iter().any(|key| key.trim() == other.item)
+            };
+            plan.media
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| made(other))
+                .map(|(at, _)| at)
+                .collect()
+        })
+        .collect()
+}
+
+/// How many media pieces each media piece of `plan` waits for, one after
+/// another ([`links_of`]): 0 for one that links to none. A cycle of links
+/// is broken where it closes, so the piece met first waits for the rest
+/// and none waits forever.
+pub(crate) fn media_depths(plan: &SlicePlanned) -> Vec<usize> {
+    /// The depth of the piece `at`, by `links`, with the pieces `open`
+    /// being worked out now passed over.
+    fn depth(
+        at: usize,
+        links: &[Vec<usize>],
+        depths: &mut [Option<usize>],
+        open: &mut [bool],
+    ) -> usize {
+        if let Some(known) = depths[at] {
+            return known;
+        }
+        open[at] = true;
+        let mut deepest = 0;
+        for &other in &links[at] {
+            if !open[other] {
+                deepest = deepest.max(depth(other, links, depths, open) + 1);
+            }
+        }
+        open[at] = false;
+        depths[at] = Some(deepest);
+        deepest
+    }
+    let links = links_of(plan);
+    let mut depths = vec![None; links.len()];
+    let mut open = vec![false; links.len()];
+    (0..links.len())
+        .map(|at| depth(at, &links, &mut depths, &mut open))
+        .collect()
+}
+
+/// The media pieces each media piece of `plan` waits for, by their places:
+/// those it links to ([`links_of`]) in a wave before its own.
+pub(crate) fn waited_for(plan: &SlicePlanned) -> Vec<Vec<usize>> {
+    let depths = media_depths(plan);
+    links_of(plan)
+        .into_iter()
+        .enumerate()
+        .map(|(at, links)| {
+            let before = |other: &usize| depths[*other] < depths[at];
+            links.into_iter().filter(before).collect()
+        })
+        .collect()
+}
+
+/// The pieces of building `plan`, with a smoke run when `smoke`. A media
+/// piece waits for the media of the slice's items its item links to
+/// ([`media_depths`]): a level's map drawn by its own agent, after the
+/// tile set it is drawn from.
 pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
-    let piece = |part: String, wave: u8, work: Work| Piece { part, wave, work };
+    let piece = |part: String, wave: usize, work: Work| Piece { part, wave, work };
     let mut pieces = Vec::new();
     if !plan.items.is_empty() {
         pieces.push(piece(ITEMS_PIECE.to_string(), 0, Work::Items));
     }
-    for at in 0..plan.media.len() {
-        pieces.push(piece(format!("{SLICE_PART}media_{at}"), 1, Work::Media(at)));
+    let depths = media_depths(plan);
+    for (at, depth) in depths.iter().enumerate() {
+        let part = format!("{SLICE_PART}media_{at}");
+        pieces.push(piece(part, 1 + depth, Work::Media(at)));
     }
     // The code loads what the media agents landed, so it waits for them.
+    let after = 2 + depths.into_iter().max().unwrap_or_default();
     let code = !plan.code.is_empty();
     if code {
-        pieces.push(piece(format!("{SLICE_PART}code"), 2, Work::Code));
+        pieces.push(piece(format!("{SLICE_PART}code"), after, Work::Code));
     }
     if !code && !plan.wire.trim().is_empty() {
-        pieces.push(piece(format!("{SLICE_PART}wire"), 2, Work::Wire));
+        pieces.push(piece(format!("{SLICE_PART}wire"), after, Work::Wire));
     }
     if !code && smoke {
-        pieces.push(piece(format!("{SLICE_PART}smoke"), 3, Work::Smoke));
+        pieces.push(piece(format!("{SLICE_PART}smoke"), after + 1, Work::Smoke));
     }
     pieces
 }
@@ -616,9 +712,9 @@ impl Service {
                 let brief = code_brief(plan, commands, &self.laid_out_parts(plan), &landed);
                 self.start_coder((&piece.part, true), "Slice: code", brief, plan)
             }
-            Work::Media(at) => self.start_media(&piece.part, &plan.media[at], None),
+            Work::Media(at) => self.start_media(&piece.part, (plan, at), None, record),
             Work::MediaPiece(at, index, count) => {
-                self.start_media(&piece.part, &plan.media[at], Some((index, count)))
+                self.start_media(&piece.part, (plan, at), Some((index, count)), record)
             }
             Work::Wire => {
                 let task = format!(
@@ -697,15 +793,19 @@ impl Service {
         }
     }
 
-    /// Start the agent that makes `media`, cheaply, on its item, as
-    /// `part`: all of it, or the one file of it `one` names (its place, of
-    /// how many). Err says why it could not start.
+    /// Start the agent that makes the media piece at `at` of `plan`,
+    /// cheaply, on its item, as `part`: all of it, or the one file of it
+    /// `one` names (its place, of how many). It is told what landed for the
+    /// pieces it waited for, by `record` ([`Self::tell_linked`]). Err says
+    /// why it could not start.
     fn start_media(
         self: &Arc<Self>,
         part: &str,
-        media: &SliceMedia,
+        (plan, at): (&SlicePlanned, usize),
         one: Option<(u32, u32)>,
+        record: &CreationRecord,
     ) -> Result<(), String> {
+        let media = &plan.media[at];
         let agent = self
             .project_specialist(&media.agent)
             .ok_or_else(|| self.no_agent(&media.agent))?;
@@ -758,6 +858,7 @@ impl Service {
         });
         args.target = Some(media.item.clone());
         args.slot = Some(media.slot.trim().to_string()).filter(|slot| !slot.is_empty());
+        self.tell_linked(&mut args, (plan, at), record);
         if let (Some(slot), Some((index, count))) = (args.slot.clone(), one) {
             args.task.push_str(&one_of(&slot, index, count));
             args.acceptance.push(format!(
@@ -774,6 +875,49 @@ impl Service {
         self.launch_part(part, args, definition, Vec::new())
             .map(drop)
             .map_err(|why| format!("couldn't start: {why}"))
+    }
+
+    /// Tell `args`, the media piece at `at` of `plan`, what the slice's
+    /// media pieces it waited for ([`waited_for`]) landed by `record`, as
+    /// the code task is told ([`Self::media_landed`]); and, when it fills a
+    /// grid such as a level's map, what that is drawn from and the size it
+    /// is planned at, as the code task is told of one it writes
+    /// ([`Self::layout_words`]).
+    fn tell_linked(
+        &self,
+        args: &mut polywright_backend::tools::DispatchArgs,
+        (plan, at): (&SlicePlanned, usize),
+        record: &CreationRecord,
+    ) {
+        let waited = waited_for(plan).swap_remove(at);
+        if !waited.is_empty() {
+            let landed = self.media_landed(plan, record, &waited);
+            args.task
+                .push_str(&format!("\n\n{GOES_WITH}\n\n{}", landed.words()));
+            if !landed.parts.is_empty() {
+                args.acceptance.push(USES_LANDED.to_string());
+            }
+        }
+        let media = &plan.media[at];
+        let slot = media.slot.trim();
+        let grid = self.kinds().ok().is_some_and(|(catalog, _)| {
+            let (kind, _) = media.item.split_once('/').unwrap_or_default();
+            catalog.slot(kind, slot).is_some_and(|part| {
+                crate::data_parts::is_json(&part.accepts) && crate::data_parts::is_grid(part)
+            })
+        });
+        let item = ItemKey::parse(&media.item)
+            .ok()
+            .and_then(|key| self.store.load_item(&key).ok().flatten());
+        let words = item
+            .filter(|_| grid)
+            .map(|item| self.layout_words(&item))
+            .unwrap_or_default();
+        if !words.is_empty() {
+            args.task
+                .push_str(&format!("\n\nThe item's {slot} part:{words}"));
+            args.acceptance.push(LAYOUT_HELD.to_string());
+        }
     }
 
     /// How many files `media` makes for the item's `slot`: its units, when

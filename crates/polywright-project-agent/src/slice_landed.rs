@@ -147,10 +147,47 @@ impl Service {
     /// What landed of `plan`'s media, by its items now, with how each
     /// piece went in `record`.
     pub(crate) fn slice_landed(&self, plan: &SlicePlanned, record: &CreationRecord) -> Landed {
+        let every: Vec<usize> = (0..plan.media.len()).collect();
+        let mut landed = self.media_landed(plan, record, &every);
+        let catalog = self.kinds().ok().map(|(catalog, _)| catalog);
+        for planned in &plan.items {
+            let key = format!("{}/{}", planned.kind, planned.item);
+            let item = ItemKey::parse(&key)
+                .ok()
+                .and_then(|key| self.store.load_item(&key).ok().flatten());
+            let fields = item.as_ref().map(|item| item.fields.clone());
+            let schema = catalog
+                .as_ref()
+                .and_then(|catalog| catalog.get(&planned.kind))
+                .and_then(|kind| kind.fields.clone());
+            let values = tuned(&fields.unwrap_or_default(), schema.as_ref());
+            if !values.is_empty() {
+                let file = values_file(item.as_ref(), &key);
+                landed.values.push(format!(
+                    "- {key} (values file: {file}): {}",
+                    values.join(", ")
+                ));
+            }
+        }
+        landed
+    }
+
+    /// What landed of the media pieces of `plan` at the places `which`, by
+    /// their items now, with how each piece went in `record`: their parts
+    /// and what is missing, never the items' values.
+    pub(crate) fn media_landed(
+        &self,
+        plan: &SlicePlanned,
+        record: &CreationRecord,
+        which: &[usize],
+    ) -> Landed {
         let catalog = self.kinds().ok().map(|(catalog, _)| catalog);
         let mut landed = Landed::default();
         let mut seen = Vec::new();
         for (at, media) in plan.media.iter().enumerate() {
+            if !which.contains(&at) {
+                continue;
+            }
             let slot = media.slot.trim().to_string();
             if seen.contains(&(media.item.clone(), slot.clone())) {
                 continue;
@@ -218,25 +255,6 @@ impl Service {
             landed
                 .parts
                 .push(format!("- {named}: {}", files.join("; ")));
-        }
-        for planned in &plan.items {
-            let key = format!("{}/{}", planned.kind, planned.item);
-            let item = ItemKey::parse(&key)
-                .ok()
-                .and_then(|key| self.store.load_item(&key).ok().flatten());
-            let fields = item.as_ref().map(|item| item.fields.clone());
-            let schema = catalog
-                .as_ref()
-                .and_then(|catalog| catalog.get(&planned.kind))
-                .and_then(|kind| kind.fields.clone());
-            let values = tuned(&fields.unwrap_or_default(), schema.as_ref());
-            if !values.is_empty() {
-                let file = values_file(item.as_ref(), &key);
-                landed.values.push(format!(
-                    "- {key} (values file: {file}): {}",
-                    values.join(", ")
-                ));
-            }
         }
         landed
     }
