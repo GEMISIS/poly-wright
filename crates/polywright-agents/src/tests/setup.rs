@@ -17,7 +17,7 @@ fn full_slice() -> Value {
             "links": [{"name": "level", "items": ["level/one"]}],
             "text": {"slot": "notes", "content": "Slow, bouncy."}
         }],
-        "media": [{"item": "enemy/slime", "slot": "sprite", "agent": "sprite-artist", "what": "A green slime, idle and hop.", "units": 4}],
+        "media": [{"item": "enemy/slime", "slot": "sprite", "agent": "sprite-artist", "what": "A green slime, idle and hop.", "units": 4, "states": ["idle", "hop"]}],
         "code": [{"what": "The level scene and its spawn points.", "files": ["level.tscn"]}],
         "wire": "Load the slime's sheet in the enemy scene.",
         "checks": ["godot --headless --quit"],

@@ -135,6 +135,16 @@ impl Landing<'_> {
 }
 
 impl Service {
+    /// Remove the scratch folder of `record`'s workspace
+    /// ([`polywright_core::landing::SCRATCH`]): what its agents made only
+    /// to check their work, which never lands (gone already is as good as
+    /// removed).
+    pub(crate) fn clear_scratch(&self, record: &TaskRecord) {
+        if let Some(workspace) = self.lander.find(&record.id) {
+            let _ = std::fs::remove_dir_all(workspace.dir.join(polywright_core::landing::SCRATCH));
+        }
+    }
+
     /// Land the files `record`'s run handed back as the items its plan
     /// says, in its workspace, before the workspace's changes are read.
     /// Nothing happens unless the task succeeded with a plan, a run and a
@@ -201,8 +211,10 @@ impl Service {
             registry,
         };
         let outputs = result.outputs.clone();
+        let mut misnamed = Vec::new();
         let (mut kept, mut landed, aimed) =
-            self.land_outputs(&landing, &outputs, &mut result.notes);
+            self.land_outputs(&landing, &outputs, (&mut result.notes, &mut misnamed));
+        result.summary = restated(&result.summary, &misnamed);
         // Fewer files than were asked for is said, never taken as done.
         if let Some(short) = short(plan, aimed) {
             result.notes.push(short.clone());
@@ -250,12 +262,14 @@ impl Service {
     /// Land each of `outputs` a produced kind takes, then record the items
     /// they made; a line for each item recorded, saying its files, how
     /// many files landed, and how many of them landed in the slot of the
-    /// target the plan aims at.
+    /// target the plan aims at. A file kept as another type than the run
+    /// said it was (not a picture, which is redrawn to it) is listed in
+    /// `misnamed`, as the type said and the type it is.
     fn land_outputs(
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
-        notes: &mut Vec<String>,
+        (notes, misnamed): (&mut Vec<String>, &mut Vec<(String, String)>),
     ) -> (Vec<String>, usize, u32) {
         let mut landed = 0;
         let mut aimed = 0;
@@ -330,6 +344,10 @@ impl Service {
             };
             match self.land_output(landing, output, (&key, &slot, held), mime) {
                 Ok(part) => {
+                    let real = part.blob.mime_type.to_string();
+                    if real != output.mime && !real.starts_with("image/") {
+                        misnamed.push((output.mime.clone(), real));
+                    }
                     if one {
                         item.parts.retain(|kept| kept.slot != slot);
                     }
@@ -497,6 +515,20 @@ impl Kept {
             false => format!("{said}\n\n{kept}"),
         };
     }
+}
+
+/// `summary`, what the run said, with each type in `misnamed` that a file
+/// was said to be, where it names a file (`(audio/wav, 724 KB)`), said as
+/// the type the file really is: live run 7's composer said "audio/wav"
+/// of the MP3 it made.
+fn restated(summary: &str, misnamed: &[(String, String)]) -> String {
+    let mut summary = summary.to_owned();
+    for (said, real) in misnamed {
+        for close in [",", ")"] {
+            summary = summary.replace(&format!("({said}{close}"), &format!("({real}{close}"));
+        }
+    }
+    summary
 }
 
 /// The type a file whose bytes are `real` is kept as in `key`'s `slot`,

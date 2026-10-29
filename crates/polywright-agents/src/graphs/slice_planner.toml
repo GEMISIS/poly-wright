@@ -139,7 +139,10 @@ anything: PolyWright shows them the plan and its cost.
 2. Which media it needs: each picture, animation, sound or clip, made by
    the agent `kinds` and `media` say makes that kind's part. It is made at
    cheap quality (few frames, short loops, small sizes): count its units
-   (pictures, frames, seconds). Never media as code or text.
+   (pictures, frames, seconds). For an animated part, settle which of its
+   kind's states this item has (a hero's idle and hop; a beetle's idle and
+   walk, its hit shown in code) and list them.
+   Never media as code or text.
 3. Which code or files make it run: a few small pieces, each a task a
    coder can take on alone, with the files it makes. For work that is not
    software (writing, film, research) the files it drafts instead.
@@ -194,8 +197,11 @@ Hand back the slice from `outline`, as one JSON object (submit_output):
   tile map as its JSON with every cell (leave it out otherwise, and
   whenever an agent makes that part).
 - media: each piece, as {"item": "kind/id", "slot", "agent", "what",
-  "units"}: the item it fills (one of items), its part, the agent's id,
-  what to make in a sentence, and how many units it takes.
+  "units", "states"}: the item it fills (one of items), its part, the
+  agent's id, what to make in a sentence, how many units it takes, and,
+  for an animated part, the states this item has, by the names its kind
+  declares (a frog hero's ["idle", "hop"] of a kind whose beetles also
+  walk): only these are drawn, whatever `what` mentions.
 - code: each piece, as {"what", "files"}: a task a coder takes on alone,
   and the files it makes. At most three.
 - wire: how the pieces join up once made, in a sentence or two; "" when

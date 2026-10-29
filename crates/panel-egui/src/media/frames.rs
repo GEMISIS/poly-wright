@@ -13,9 +13,15 @@
 //! more than one state, tabs above pick which plays (the `state` prop
 //! first).
 //!
+//! The state shown and the frame picked are shared by every view of the
+//! part on the panel ([`crate::view::FRAMES`]): a tab picked in one picks
+//! it in the others, and a cell clicked on the raw sheet
+//! (`view.image_canvas`) plays its state here, the animation going to its
+//! frame.
+//!
 //! The strip highlights the selected frame (and, while it plays, the one
-//! playing), reports a click on a frame, and with `ctl.sprite_frames`
-//! drags to reorder. The animation plays by itself, or with
+//! playing, and the one picked), reports a click on a frame, and with
+//! `ctl.sprite_frames` drags to reorder. The animation plays by itself, or with
 //! `ctl.transport` follows its playhead. Both report their length for the
 //! transport.
 
@@ -29,7 +35,10 @@ use crate::media::{
 use crate::playback::{self, clock};
 use crate::states;
 use crate::theme::Theme;
-use crate::view::{ComponentState, Props, Timeline, ViewComponent, ViewCx, ViewResponse};
+use crate::view::{
+    ComponentState, FramePick, Props, Timeline, ViewComponent, ViewCx, ViewResponse, frame_key,
+    frame_picked, pick_frame,
+};
 use crate::views::drag_item;
 
 /// Frames per second when neither a frame nor the `fps` prop says.
@@ -38,6 +47,8 @@ pub const DEFAULT_FPS: f64 = 8.0;
 pub const TILE: f32 = 72.0;
 /// The largest an animation is drawn.
 pub const STAGE: f32 = 320.0;
+/// Where an animation keeps the picked frame it last went to.
+const SEEN: &str = "seen";
 
 /// `view.sprite_sheet`.
 pub struct SpriteSheet;
@@ -269,33 +280,62 @@ fn pick_state(states: &[SheetState], wanted: Option<&str>) -> Option<usize> {
     named.or((!states.is_empty()).then_some(0))
 }
 
+/// The state shown of a sheet with an index, and the key its picks are
+/// shared by ([`frame_key`]).
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    /// The state's name.
+    state: String,
+    /// The part's key among the panel's picked frames.
+    key: String,
+    /// The frame picked of it, from 0, when one is.
+    frame: Option<usize>,
+}
+
 /// The state picker over a sheet whose index names more than one: tabs of
-/// the states' names, the one picked kept in `state`. The name of the
-/// state to show, when the sheet has an index.
+/// the states' names. The state shown is the one picked of the part on
+/// the panel (in another view of it, such as a cell clicked on its raw
+/// sheet: [`frame_picked`]), else this view's own, else the `state` prop,
+/// else the first; picking a tab picks the state for every view of the
+/// part. `None` when the sheet has no index.
 fn state_picker(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     slice: &ModelSlice,
     props: &Props<'_>,
     state: &mut ComponentState,
-) -> Option<String> {
-    let states = file_of(slice, "image/")
-        .and_then(|(item, part)| item.index(&part.slot))
-        .map(states_of)
-        .unwrap_or_default();
-    let wanted = state
-        .get("state")
-        .and_then(Value::as_str)
+) -> Option<Shown> {
+    let (item, part) = file_of(slice, "image/")?;
+    let states = item.index(&part.slot).map(states_of).unwrap_or_default();
+    let key = frame_key(&item.key, &part.slot);
+    let shared = frame_picked(state, &key);
+    let wanted = shared
+        .as_ref()
+        .map(|pick| pick.state.as_str())
+        .or_else(|| state.get("state").and_then(Value::as_str))
         .or_else(|| props.str("state"));
     let mut at = pick_state(&states, wanted)?;
+    let mut frame = shared
+        .filter(|pick| pick.state == states[at].name)
+        .and_then(|pick| pick.frame);
     if states.len() > 1 {
         let names: Vec<String> = states.iter().map(|state| state.name.clone()).collect();
         if crate::controls::tabs(ui, cx.id.with("state"), &names, &mut at).changed() {
             state["state"] = Value::String(names[at].clone());
+            let pick = FramePick {
+                state: names[at].clone(),
+                frame: None,
+            };
+            pick_frame(state, &key, &pick);
+            frame = None;
         }
         ui.add_space(cx.theme.gap / 2.0);
     }
-    Some(states[at].name.clone())
+    Some(Shown {
+        state: states[at].name.clone(),
+        key,
+        frame,
+    })
 }
 
 /// The frame showing `position_ms` into the loop of `frames`.
@@ -369,13 +409,16 @@ impl ViewComponent for SpriteSheet {
             return out;
         }
         let shown = state_picker(ui, cx, slice, props, state);
-        let frames = frames_of(ui, cx, slice, props, shown.as_deref());
+        let name = shown.as_ref().map(|shown| shown.state.as_str());
+        let frames = frames_of(ui, cx, slice, props, name);
         if frames.is_empty() {
             states::empty(ui, cx.theme, empty_hint(cx, slice));
             return out;
         }
         let playing = (cx.needs.transport && cx.playback.playing)
             .then(|| frame_at(&frames, cx.playback.position_ms));
+        let chosen = shown.as_ref().and_then(|shown| shown.frame);
+        let mut clicked = None;
         let theme = cx.theme;
         ui.horizontal_wrapped(|ui| {
             for (index, frame) in frames.iter().enumerate() {
@@ -385,7 +428,9 @@ impl ViewComponent for SpriteSheet {
                             ui.allocate_exact_size(vec2(TILE, TILE), Sense::click_and_drag());
                         well(ui, theme, rect);
                         draw_frame(ui, cx, frame, index, rect.shrink(4.0));
-                        let picked = cx.selected.contains(&frame.key) || playing == Some(index);
+                        let picked = cx.selected.contains(&frame.key)
+                            || playing == Some(index)
+                            || chosen == Some(index);
                         if picked {
                             ui.painter().rect_stroke(
                                 rect,
@@ -409,10 +454,20 @@ impl ViewComponent for SpriteSheet {
                     .inner;
                 if response.clicked() {
                     out.clicked = Some(frame.key.clone());
+                    clicked = Some(index);
                 }
                 drag_item(ui, cx, state, &frame.key, index, &response, &mut out);
             }
         });
+        // A frame clicked of a sheet's state is picked for every view of
+        // the part: its cell is ringed on the raw sheet.
+        if let (Some(index), Some(shown)) = (clicked, &shown) {
+            let pick = FramePick {
+                state: shown.state.clone(),
+                frame: Some(index),
+            };
+            pick_frame(state, &shown.key, &pick);
+        }
         out.timeline = Some(timeline(&frames));
         out
     }
@@ -436,7 +491,8 @@ impl ViewComponent for Animation {
             return out;
         }
         let shown = state_picker(ui, cx, slice, props, state);
-        let frames = frames_of(ui, cx, slice, props, shown.as_deref());
+        let name = shown.as_ref().map(|shown| shown.state.as_str());
+        let frames = frames_of(ui, cx, slice, props, name);
         let side = ui.available_width().min(STAGE);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
@@ -461,7 +517,25 @@ impl ViewComponent for Animation {
                 .request_repaint_after(std::time::Duration::from_millis(tick.max(1)));
             (now * 1000.0) as u64
         };
-        let index = frame_at(&frames, position);
+        // A frame picked in another view of the part (a cell clicked on
+        // its raw sheet): with a transport, the playhead goes to it once;
+        // on its own, it holds on it until a state's tab is picked.
+        let picked = shown
+            .as_ref()
+            .and_then(|shown| shown.frame)
+            .filter(|frame| *frame < frames.len());
+        let seen = state.get(SEEN).cloned().unwrap_or(Value::Null);
+        let now = picked.map_or(Value::Null, Value::from);
+        if seen != now {
+            if let (true, Some(frame)) = (cx.needs.transport, picked) {
+                out.seek = Some(frames[..frame].iter().map(|f| f.duration_ms).sum());
+            }
+            state[SEEN] = now;
+        }
+        let index = match (cx.needs.transport, picked) {
+            (false, Some(frame)) => frame,
+            _ => frame_at(&frames, position),
+        };
         let stage = Rect::from_center_size(rect.center(), vec2(side, side));
         draw_frame(ui, cx, &frames[index], index, stage.shrink(8.0));
         let line = format!("Frame {} of {}", index + 1, frames.len());

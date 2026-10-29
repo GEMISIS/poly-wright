@@ -4,6 +4,23 @@ use serde_json::{Map, json};
 use super::*;
 
 #[test]
+fn a_frame_pick_reads_back_only_when_it_names_a_state() {
+    let mut state = json!(null);
+    let pick = FramePick {
+        state: "walk".into(),
+        frame: Some(2),
+    };
+    pick_frame(&mut state, &frame_key("hero/knight", "sprite#2"), &pick);
+    assert_eq!(frame_picked(&state, "hero/knight@sprite"), Some(pick));
+    // Another part, or a pick with no state's name, is none.
+    assert_eq!(frame_picked(&state, "hero/other@sprite"), None);
+    for bad in [json!({"frame": 1}), json!({"state": 3})] {
+        let state = json!({ FRAMES: { "a@b": bad } });
+        assert_eq!(frame_picked(&state, "a@b"), None);
+    }
+}
+
+#[test]
 fn props_read_text_lists_and_numbers() {
     let mut map = Map::new();
     map.insert("a".into(), json!("text"));

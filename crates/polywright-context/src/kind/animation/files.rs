@@ -15,6 +15,17 @@
 //!  "states": [{"name": "walk", "loop": true, "frames": [{"x": 0, "y": 0}, {"x": 64, "y": 0}]}]}
 //! ```
 //!
+//! This index is the one contract for an animated part, whoever reads it:
+//! the panel's views (the raw sheet's cells outlined, its playback a tab
+//! per state), the project's code, and any other tool. `frame_size` is
+//! every frame's `<width>x<height>` in pixels and `fps` the speed of a
+//! state without its own; each state has a `name`, `loop` (whether it plays
+//! over and over, `true` when left out), maybe its own `fps`, and its
+//! `frames` in play order, each the top left of its frame-sized cell in
+//! the sheet (`x`, `y`, in pixels), or, when the frames are files, the
+//! frame's `file`. `sheet` and `key` name the
+//! sheet and the key pose beside the index.
+//!
 //! An editor is sent the same index with project paths ([`editor_doc`]),
 //! and saves a bundle: the states and one sheet picture holding them, in
 //! base64 ([`from_bundle`]). Whatever comes in, [`write()`] lays the frames

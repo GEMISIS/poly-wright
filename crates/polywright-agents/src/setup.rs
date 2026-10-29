@@ -89,7 +89,8 @@ pub(crate) fn slice_planned() -> Value {
                         "slot": text("The item's part it fills."),
                         "agent": text("The id of the agent that makes it."),
                         "what": text("What to make, in a sentence."),
-                        "units": {"type": "integer", "minimum": 1, "description": "How many units it takes: pictures, frames, seconds."}
+                        "units": {"type": "integer", "minimum": 1, "description": "How many units it takes: pictures, frames, seconds."},
+                        "states": texts("For an animated part: the states this item has, by the names its kind declares (a frog's idle and hop of a kind whose beetles also walk). Leave it out for a part that isn't animated.")
                     },
                     "required": ["item", "agent", "what"],
                     "additionalProperties": false

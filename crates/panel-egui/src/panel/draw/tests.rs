@@ -500,3 +500,59 @@ fn a_header_button_on_what_only_a_tab_shows_shows_with_that_tab() {
     view.on_screen(&template, "root", &mut shown);
     assert!(shown.is_empty());
 }
+
+#[test]
+fn an_agent_s_status_shows_with_its_buttons() {
+    // Live run 7's Music & Sound Effects: the Sound Designer's status
+    // showed on the Music tab, beside none of its buttons.
+    let yaml = r#"
+panel_id: audio
+title: Audio
+layout: { tabs: [{ title: Music, content: music }, { title: Effects, content: effects }] }
+selections:
+  track: { kind: brand_asset, default: first }
+  sfx: { kind: brand_asset, default: first }
+header:
+  - component: view.agent_status
+    bind: { item: agent/composer }
+  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose }]
+  - component: view.agent_status
+    bind: { item: agent/designer }
+  - controllers: [{ pack: ctl.invoke, agent: designer, item: $sfx, slot: content, label: Design }]
+  - component: view.agent_status
+    bind: { item: agent/helper }
+  - component: view.agent_status
+    bind: { item: $track }
+components:
+  - slot: music
+    component: view.item_card
+    bind: { item: $track }
+  - slot: effects
+    component: view.item_card
+    bind: { item: $sfx }
+"#;
+    let mut harness = panel_harness(
+        view_of(yaml, None),
+        FakeHost::brand(),
+        egui::vec2(800.0, 600.0),
+    );
+    let ids = |harness: &egui_kittest::Harness<'static, Bench>| -> Vec<String> {
+        let view = &harness.state().view;
+        view.header_now()
+            .iter()
+            .map(|instance| instance.id.clone())
+            .collect()
+    };
+    let music = ids(&harness);
+    assert_eq!(music.len(), 4, "{music:?}");
+    harness.get_by_label("Effects").click();
+    harness.run_ok();
+    let effects = ids(&harness);
+    assert_eq!(effects.len(), 4, "{effects:?}");
+    // The composer's status and button on Music, the designer's on
+    // Effects; a status with no buttons, and one not of an agent, on both.
+    assert_ne!(music[..2], effects[..2]);
+    assert_eq!(music[2..], effects[2..]);
+    assert!(harness.query_by_label("Design").is_some());
+    assert!(harness.query_by_label("Compose").is_none());
+}

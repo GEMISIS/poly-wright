@@ -22,6 +22,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::TaskId;
 
+/// The folder of a task's workspace its agents keep what they make only to
+/// check their own work (a throwaway script, a build's output), which never
+/// lands: PolyWright removes it before the task's changes are gathered.
+/// Live run 7's coder left `structural_checks.py` in the project's root.
+pub const SCRATCH: &str = ".pw-scratch";
+
 /// A task's private workspace: a copy of the project as it was when the task
 /// started, which the task's agents change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

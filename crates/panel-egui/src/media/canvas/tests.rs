@@ -308,3 +308,148 @@ fn badges_count_the_layers_and_say_when_the_file_changed() {
     assert!(shown.query_by_label(STALE).is_some());
     assert!(shown.query_by_label_contains("Unsaved").is_none());
 }
+
+const FROG: &str = "hero/frog";
+const FROG_PART: &str = "hero/frog@sprite";
+const SHEET_LABEL: &str = "Frog (frog.png)";
+
+/// A frog as its artist writes it (live run 7's): its index, its key pose,
+/// then its 128 x 64 sheet, idle on the top row and hop below.
+fn frog() -> ViewBench {
+    let mut one = item("hero", "frog", json!({"title": "Frog"}));
+    let mut index = SlicePart::made("sprite", "art/frog.json", "application/json");
+    index.value = Some(json!({
+        "frame_size": "32x32",
+        "fps": 8,
+        "sheet": "frog.png",
+        "key": "frog-key.png",
+        "states": [
+            {"name": "idle", "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0},
+                                        {"x": 64, "y": 0}, {"x": 96, "y": 0}]},
+            {"name": "hop", "frames": [{"x": 0, "y": 32}, {"x": 32, "y": 32}]},
+        ],
+    }));
+    one.parts.push(index);
+    for file in ["art/frog-key.png", "art/frog.png"] {
+        one.parts.push(SlicePart::made("sprite", file, "image/png"));
+    }
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: one,
+        slot: "sprite".into(),
+    });
+    bench
+        .host
+        .images
+        .insert(FROG.into(), egui::TextureId::Managed(0));
+    bench.host.sizes.insert(FROG.into(), [128, 64]);
+    bench
+}
+
+/// Where the sheet's pixel `at` is on screen.
+fn on_sheet(harness: &egui_kittest::Harness<'static, ViewBench>, at: [f64; 2]) -> Pos2 {
+    let well = harness
+        .get_by_role_and_label(Role::Image, SHEET_LABEL)
+        .rect();
+    Viewport::new(well, [128, 64], [0.0, 0.0], 1.0).to_screen(at)
+}
+
+/// Press and let go at `at`, as a click.
+fn click_on(harness: &mut egui_kittest::Harness<'static, ViewBench>, at: Pos2) {
+    harness.hover_at(at);
+    harness.run_ok();
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+}
+
+#[test]
+fn an_animated_part_s_canvas_opens_on_its_sheet_not_its_key_pose() {
+    // Live run 7: the key pose is listed first in the part, and the canvas
+    // opened on it.
+    let harness = harness(frog());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, SHEET_LABEL)
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("2 of 2").is_some());
+    // A file picked is shown, the key pose too.
+    let mut picked = frog();
+    crate::view::pick(&mut picked.state, FROG, 0);
+    let harness = self::harness(picked);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "Frog (frog-key.png)")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_cell_clicked_on_the_raw_sheet_picks_its_state_and_frame() {
+    let mut harness = harness(frog());
+    // Hop's second frame: x 32-64, y 32-64.
+    let at = on_sheet(&harness, [48.0, 48.0]);
+    click_on(&mut harness, at);
+    let pick = crate::view::frame_picked(&harness.state().state, FROG_PART);
+    assert_eq!(
+        pick,
+        Some(FramePick {
+            state: "hop".into(),
+            frame: Some(1)
+        })
+    );
+    // Past every cell, nothing more is picked.
+    let off = on_sheet(&harness, [127.0, 63.0]);
+    click_on(&mut harness, off);
+    let still = crate::view::frame_picked(&harness.state().state, FROG_PART);
+    assert_eq!(still.and_then(|pick| pick.frame), Some(1));
+}
+
+#[test]
+fn with_a_brush_in_hand_or_no_grid_a_click_picks_no_cell() {
+    let mut painting = frog();
+    painting.needs.paint = true;
+    let mut plain = frog().props(json!({"grid": false}));
+    plain.needs.paint = false;
+    for bench in [painting, plain] {
+        let mut harness = harness(bench);
+        let at = on_sheet(&harness, [48.0, 48.0]);
+        click_on(&mut harness, at);
+        assert_eq!(
+            crate::view::frame_picked(&harness.state().state, FROG_PART),
+            None
+        );
+    }
+}
+
+#[test]
+fn the_state_picked_of_the_part_is_ringed_on_its_sheet() {
+    let mut bench = frog();
+    let pick = FramePick {
+        state: "idle".into(),
+        frame: Some(2),
+    };
+    crate::view::pick_frame(&mut bench.state, FROG_PART, &pick);
+    let harness = harness(bench);
+    // Drawn, and the pick kept as it was.
+    assert_eq!(
+        crate::view::frame_picked(&harness.state().state, FROG_PART),
+        Some(pick)
+    );
+    // The key pose, a file of the part but not its sheet, has no cells.
+    let ModelSlice::Asset { item, .. } = frog().slice else {
+        unreachable!()
+    };
+    assert!(sheet_cells(&item, &item.parts[1]).is_none());
+    let (key, states) = sheet_cells(&item, &item.parts[2]).unwrap();
+    assert_eq!((key.as_str(), states.len()), (FROG_PART, 2));
+    // A sheet whose index cuts nothing has none either.
+    let mut empty = item.clone();
+    empty.parts[0].value = Some(json!({"sheet": "frog.png", "states": []}));
+    assert!(sheet_cells(&empty, &empty.parts[2]).is_none());
+    // Nor does an index that names no sheet.
+    empty.parts[0].value = Some(json!({"states": [{"name": "idle", "frames": 1}]}));
+    assert!(sheet_cells(&empty, &empty.parts[2]).is_none());
+    assert_eq!(cell_at(&states, [200, 0]), None);
+}

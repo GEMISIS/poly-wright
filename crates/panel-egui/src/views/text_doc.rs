@@ -2,8 +2,10 @@
 //!
 //! The text is a field of the bound item (the `field` prop, else the first
 //! of the usual names), a single field, or a plain value. With a
-//! `language` prop it is code, in mono on an inset well; otherwise it is
-//! Markdown. With `ctl.text_edit` attached, and an item whose edit policy
+//! `language` prop it is code, in mono on an inset well, as is a project
+//! file whose extension isn't prose's (`scripts/player.gd`, not
+//! `README.md`: live run 7's scripts read in a proportional font);
+//! otherwise it is Markdown. With `ctl.text_edit` attached, and an item whose edit policy
 //! permits it, it can be edited in a text area; the edit is committed
 //! when the area loses focus and reported, never written here.
 
@@ -57,6 +59,30 @@ fn file_sha(item: &SliceItem) -> Option<String> {
         .iter()
         .find(is_file)
         .and_then(|part| part.sha256.clone())
+}
+
+/// The extensions of files that are prose, shown as Markdown.
+pub const PROSE: [&str; 7] = ["md", "markdown", "mdx", "txt", "text", "rst", "adoc"];
+
+/// Whether `slice` is a project file of code (or data): one read as an
+/// item (`file/<path>`) whose name has an extension, not prose's
+/// ([`PROSE`]).
+fn is_code_file(slice: &ModelSlice) -> bool {
+    let (ModelSlice::Item { item } | ModelSlice::Asset { item, .. }) = slice else {
+        return false;
+    };
+    let Some(path) = item
+        .key
+        .strip_prefix("file/")
+        .filter(|_| item.kind == "file")
+    else {
+        return false;
+    };
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ext = name
+        .rsplit_once('.')
+        .map(|(stem, ext)| (stem, ext.to_ascii_lowercase()));
+    ext.is_some_and(|(stem, ext)| !stem.is_empty() && !PROSE.contains(&ext.as_str()))
 }
 
 /// Where `slice` keeps its text, or `None` if it has none.
@@ -151,13 +177,13 @@ impl ViewComponent for TextDoc {
             }
             ui.add_space(cx.theme.gap);
         }
+        let code = props.str("language").is_some() || is_code_file(slice);
         if let (true, 0, Some(target)) = (editable, mode, source.target.clone()) {
-            let code = props.str("language").is_some();
             return edit(ui, cx, &source, target, code, state);
         }
-        match props.str("language") {
-            Some(_) => code_block(ui, cx.theme, &source.text),
-            None => markdown(ui, cx.theme, &source.text),
+        match code {
+            true => code_block(ui, cx.theme, &source.text),
+            false => markdown(ui, cx.theme, &source.text),
         }
         ViewResponse::default()
     }

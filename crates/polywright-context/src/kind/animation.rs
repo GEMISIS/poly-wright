@@ -112,30 +112,6 @@ impl AnimationSpec {
         state.fps.unwrap_or(self.fps)
     }
 
-    /// The states `text` names, in the order they are declared: whole
-    /// words, any case, a `-` or `_` in a name read as a space (`walk-left`
-    /// is named by "walk left"). What an item asks of a part declared for
-    /// many items, such as a hero's "idle and hop" of a kind whose
-    /// characters also walk; empty when it names none.
-    #[must_use]
-    pub fn named_in(&self, text: &str) -> Vec<String> {
-        let words = |text: &str| -> Vec<String> {
-            text.split(|c: char| !c.is_alphanumeric())
-                .filter(|word| !word.is_empty())
-                .map(str::to_lowercase)
-                .collect()
-        };
-        let said = words(text);
-        self.states
-            .iter()
-            .filter(|state| {
-                let name = words(&state.name);
-                said.windows(name.len()).any(|run| run == name.as_slice())
-            })
-            .map(|state| state.name.clone())
-            .collect()
-    }
-
     /// How many frames the whole animation has.
     #[must_use]
     pub fn total_frames(&self) -> u32 {

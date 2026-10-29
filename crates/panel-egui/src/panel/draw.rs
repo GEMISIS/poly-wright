@@ -23,7 +23,7 @@ use crate::pack::{PackCx, PackOutput, RunRequest};
 use crate::playback;
 use crate::states;
 use crate::theme::Theme;
-use crate::view::{PICKED, Props, SHARED_PICKS, ViewCx, ViewNeeds, ViewResponse, panel_origin};
+use crate::view::{Props, SHARED, ViewCx, ViewNeeds, ViewResponse, panel_origin};
 use crate::views::card;
 
 /// The narrowest a pane of a split is allowed to be before it stacks.
@@ -385,19 +385,27 @@ impl PanelView {
     /// The header's entries to draw now. An entry whose buttons work on
     /// selections only views in tabs show (`item: $hero`, `select: hero`)
     /// is drawn while a tab with one of those views is open: on another
-    /// tab, what it would work on is not on screen.
+    /// tab, what it would work on is not on screen. An agent's status
+    /// (`view.agent_status` on `agent/<id>`) goes with that agent's
+    /// buttons in the header: drawn while one of them is, always when it
+    /// has none (live run 7's Sound Designer showed on the Music tab).
     pub(crate) fn header_now(&self) -> Vec<Arc<Instance>> {
-        let header = self.instances.iter().filter(|instance| instance.header);
+        let header: Vec<&Arc<Instance>> = self
+            .instances
+            .iter()
+            .filter(|instance| instance.header)
+            .collect();
         let Ok(layout) = &self.layout else {
-            return header.cloned().collect();
+            return header.into_iter().cloned().collect();
         };
         let placed = layout.slots();
         let mut shown = Vec::new();
         self.on_screen(layout, "root", &mut shown);
         let components = &self.spec.components;
-        header
-            .zip(&self.spec.header)
-            .filter(|(_, entry)| {
+        let entries = &self.spec.header;
+        let drawn: Vec<bool> = entries
+            .iter()
+            .map(|entry| {
                 let targets = entry.button_targets();
                 let showing: Vec<&str> = components
                     .iter()
@@ -410,6 +418,23 @@ impl PanelView {
                         .iter()
                         .any(|slot| shown.contains(slot) || !placed.contains(slot))
             })
+            .collect();
+        let with_status = |at: usize| {
+            let Some(agent) = status_of(&entries[at]) else {
+                return drawn[at];
+            };
+            let buttons: Vec<bool> = entries
+                .iter()
+                .zip(&drawn)
+                .filter(|(entry, _)| invokes(entry, agent))
+                .map(|(_, drawn)| *drawn)
+                .collect();
+            buttons.is_empty() || buttons.contains(&true)
+        };
+        header
+            .into_iter()
+            .zip(0..entries.len())
+            .filter(|(_, at)| with_status(*at))
             .map(|(instance, _)| Arc::clone(instance))
             .collect()
     }
@@ -640,20 +665,24 @@ impl PanelView {
                     linked,
                     fill,
                 };
-                // The panel's picked tiles, handed in for the frame.
-                let shared = self.state.components.get(SHARED_PICKS).cloned();
-                let lent = match (&shared, state.is_null()) {
-                    (Some(_), true) => Some(Map::new()),
-                    _ => state.as_object().cloned(),
-                };
-                if let (Some(mut view), Some(picks)) = (lent, &shared) {
-                    view.insert(PICKED.to_owned(), picks.clone());
+                // The panel's picked tiles and frames, handed in for the
+                // frame.
+                let shared: Vec<Option<Value>> = SHARED
+                    .iter()
+                    .map(|(kept, _)| self.state.components.get(*kept).cloned())
+                    .collect();
+                for ((_, lent), value) in SHARED.iter().zip(&shared) {
+                    let Some(value) = value else { continue };
+                    let mut view = state.as_object().cloned().unwrap_or_default();
+                    view.insert((*lent).to_owned(), value.clone());
                     state = Value::Object(view);
                 }
                 response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
-                let picks = state.as_object_mut().and_then(|view| view.remove(PICKED));
-                if let Some(picks) = picks.filter(|picks| Some(picks) != shared.as_ref()) {
-                    self.state.components.insert(SHARED_PICKS.to_owned(), picks);
+                for ((kept, lent), before) in SHARED.iter().zip(&shared) {
+                    let now = state.as_object_mut().and_then(|view| view.remove(*lent));
+                    if let Some(now) = now.filter(|now| Some(now) != before.as_ref()) {
+                        self.state.components.insert((*kept).to_owned(), now);
+                    }
                 }
                 if state == Value::Object(Map::new()) {
                     state = Value::Null;
@@ -792,6 +821,26 @@ impl PanelView {
         out.selections_changed.extend(changed);
         true
     }
+}
+
+/// The agent a header entry shows the status of (`view.agent_status`
+/// bound to `agent/<id>`), by id.
+fn status_of(entry: &panel_spec::ComponentInstance) -> Option<&str> {
+    if entry.component.as_deref() != Some("view.agent_status") {
+        return None;
+    }
+    match entry.bind.as_ref().map(|bind| &bind.source) {
+        Some(Source::Item(panel_spec::binding::ItemRef::Key(key))) => key.strip_prefix("agent/"),
+        _ => None,
+    }
+}
+
+/// Whether a header entry has a button that starts the agent `agent`.
+fn invokes(entry: &panel_spec::ComponentInstance, agent: &str) -> bool {
+    entry
+        .controllers
+        .iter()
+        .any(|pack| pack.id == "ctl.invoke" && pack.param_str("agent") == Some(agent))
 }
 
 #[cfg(test)]

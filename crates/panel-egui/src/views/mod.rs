@@ -78,6 +78,22 @@ pub fn item_title(item: &SliceItem) -> String {
         )
 }
 
+/// The keys of `items` as the list `component` (with `props`) shows them,
+/// in its order: what a selection it feeds can take, and its `first`. A
+/// list with `extensions` shows only those files; a tree shows its folders
+/// first, each by name (live run 7's Build & Playtest, a tree of the
+/// project's code, opened on the README it didn't list).
+pub fn shown_keys(component: Option<&str>, items: &[SliceItem], props: &Props<'_>) -> Vec<String> {
+    let kept = with_extensions(items, props);
+    match component {
+        Some("view.tree") => tree::rows(&tree::build(&kept, props.str("path")), &[])
+            .into_iter()
+            .filter_map(|row| row.key)
+            .collect(),
+        _ => kept.into_iter().map(|item| item.key).collect(),
+    }
+}
+
 /// The items of `items` whose file has one of the `extensions` prop's
 /// extensions (`[gd, tscn]`, with or without the dot, in any case), by its
 /// `path` field, else its `name`, else its key; all of them when the prop

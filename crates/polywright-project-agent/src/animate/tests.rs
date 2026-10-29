@@ -123,6 +123,25 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     );
 }
 
+#[test]
+fn a_panel_s_remake_of_a_part_redraws_the_states_it_has() {
+    // A panel's Regenerate names no states (live run 7): the knight's walk
+    // is remade, never the idle its kind declares and it never had.
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let knight = knight(root.path());
+    let job = prepare(
+        &animator("hero"),
+        &asking(None),
+        (&catalog(), Some(&knight.key()), Some(&knight)),
+        (root.path(), copy.path()),
+    )
+    .unwrap()
+    .unwrap();
+    let states: Vec<&str> = job.states.iter().map(|state| state.name.as_str()).collect();
+    assert_eq!(states, ["walk"]);
+    assert_eq!(job.key, KeyPose::Draw);
+}
+
 /// An agent that makes both `kinds`, in that order, as one illustrator
 /// draws a level's background and a spell's effect.
 fn of_two(kinds: [&str; 2]) -> ProjectSpecialist {

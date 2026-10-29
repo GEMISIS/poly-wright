@@ -321,3 +321,35 @@ fn a_saved_draft_whose_file_moved_on_disk_gives_way_to_the_file() {
     assert!(harness.text_input("theirs").is_some());
     assert!(harness.text_input("one two").is_none());
 }
+
+#[test]
+fn a_code_file_is_code_without_a_language_and_prose_files_are_markdown() {
+    // Live run 7: a script with no `language` read as Markdown, in a
+    // proportional font.
+    let harness = view_harness(
+        TextDoc,
+        ViewBench::new(script("# not a heading", "v1")),
+        size(),
+    );
+    assert!(harness.query_by_label("# not a heading").is_some());
+    let file = |path: &str| ModelSlice::Item {
+        item: item("file", path, json!({"text": "# Title"})),
+    };
+    let harness = view_harness(TextDoc, ViewBench::new(file("README.md")), size());
+    assert!(harness.query_by_label("Title").is_some());
+    for (path, code) in [
+        ("scripts/player.gd", true),
+        ("project.godot", true),
+        ("docs/NOTES.TXT", false),
+        ("LICENSE", false),
+        (".gitignore", false),
+    ] {
+        assert_eq!(is_code_file(&file(path)), code, "{path}");
+    }
+    // Only a project file: another item's text, or a value, is prose.
+    let other = ModelSlice::Item {
+        item: item("doc", "x.gd", json!({"text": "t"})),
+    };
+    assert!(!is_code_file(&other));
+    assert!(!is_code_file(&ModelSlice::Value { value: json!("t") }));
+}

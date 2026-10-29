@@ -882,6 +882,11 @@ pub struct SliceMedia {
     /// seconds of audio or video.
     #[serde(default = "one")]
     pub units: u32,
+    /// The states it draws, by the names its kind declares, when it fills
+    /// an animated part: the item's own (a frog's idle and hop of a kind
+    /// whose beetles walk); every state declared when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<String>,
 }
 
 /// One unit, a [`SliceMedia`]'s default.
@@ -1499,7 +1504,8 @@ mod tests {
             "items": [{"kind": "enemy", "item": "slime", "fields": {"hp": 3}}],
             "media": [
                 {"item": "enemy/slime", "slot": "sprite", "agent": "artist", "what": "A slime."},
-                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.", "units": 4}
+                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.", "units": 4,
+                 "states": ["walk"]}
             ],
             "code": [{"what": "The level scene.", "files": ["level.tscn"]}],
         }))
@@ -1507,6 +1513,9 @@ mod tests {
         assert_eq!(planned.items[0].kind, "enemy");
         let units: Vec<u32> = planned.media.iter().map(|media| media.units).collect();
         assert_eq!(units, [1, 4]);
+        // Its states are said outright, none when it says none.
+        assert!(planned.media[0].states.is_empty());
+        assert_eq!(planned.media[1].states, ["walk"]);
         assert_eq!(planned.code[0].files, ["level.tscn"]);
         assert_eq!(planned.wire, "");
         assert!(serde_json::from_value::<SlicePlanned>(json!({"summary": "x", "y": 1})).is_err());

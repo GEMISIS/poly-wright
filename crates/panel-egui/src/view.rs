@@ -242,11 +242,81 @@ pub const SHARED_PICKS: &str = "$picked";
 /// The place of the picked tile of `item`'s set, in a view's `state`
 /// ([`PICKED`]); the first until one is picked.
 pub fn picked(state: &Value, item: &str) -> usize {
+    picked_at(state, item).unwrap_or_default()
+}
+
+/// The place of the picked tile of `item`'s set, in a view's `state`
+/// ([`PICKED`]); `None` until one is picked.
+pub fn picked_at(state: &Value, item: &str) -> Option<usize> {
     state
         .get(PICKED)
         .and_then(|picks| picks.get(item))
         .and_then(Value::as_u64)
-        .unwrap_or_default() as usize
+        .map(|at| at as usize)
+}
+
+/// Where a view's own state holds the panel's picked frames of animated
+/// parts: `item@slot` ([`frame_key`]) -> `{"state": name, "frame": n}`
+/// (the frame from 0, absent when only the state is picked). The panel
+/// keeps one map for all its views (under [`SHARED_FRAMES`]) and hands
+/// each view it here while it draws, as it does [`PICKED`]: a state picked
+/// in an animation's tabs rings its cells on the raw sheet, and a cell
+/// clicked on the sheet plays its state.
+pub const FRAMES: &str = "frames";
+
+/// Where the panel's view state keeps the picked frames between frames.
+pub const SHARED_FRAMES: &str = "$frames";
+
+/// The views' shared maps: where the panel keeps each between frames, and
+/// where a view's own state holds it while it draws.
+pub const SHARED: [(&str, &str); 2] = [(SHARED_PICKS, PICKED), (SHARED_FRAMES, FRAMES)];
+
+/// A state, and maybe one of its frames, picked of an animated part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FramePick {
+    /// The state, such as `walk`.
+    pub state: String,
+    /// Its frame, from 0, when one is picked.
+    pub frame: Option<usize>,
+}
+
+/// The key the picked frames of `item`'s animated part `slot` are kept
+/// by: `item@slot`, the slot without a file's place (`sprite#2` is
+/// `sprite`), so every view of the part shares it.
+pub fn frame_key(item: &str, slot: &str) -> String {
+    let (slot, _) = panel_spec::slice::split_slot(slot);
+    format!("{item}@{slot}")
+}
+
+/// What is picked of the animated part `key` ([`frame_key`]), in a view's
+/// `state` ([`FRAMES`]).
+pub fn frame_picked(state: &Value, key: &str) -> Option<FramePick> {
+    let pick = state.get(FRAMES)?.get(key)?;
+    Some(FramePick {
+        state: pick.get("state")?.as_str()?.to_owned(),
+        frame: pick
+            .get("frame")
+            .and_then(Value::as_u64)
+            .map(|n| n as usize),
+    })
+}
+
+/// Pick `pick` of the animated part `key`, in a view's `state`.
+pub fn pick_frame(state: &mut Value, key: &str, pick: &FramePick) {
+    let mut view = state.as_object().cloned().unwrap_or_default();
+    let mut picks = view
+        .get(FRAMES)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut value = Map::new();
+    value.insert("state".to_owned(), Value::String(pick.state.clone()));
+    if let Some(frame) = pick.frame {
+        value.insert("frame".to_owned(), Value::from(frame));
+    }
+    picks.insert(key.to_owned(), Value::Object(value));
+    view.insert(FRAMES.to_owned(), Value::Object(picks));
+    *state = Value::Object(view);
 }
 
 /// Pick the tile at `place` of `item`'s set, in a view's `state`.

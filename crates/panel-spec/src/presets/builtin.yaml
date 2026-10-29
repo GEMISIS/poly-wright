@@ -97,6 +97,27 @@ bundles:
           bind: { item: "${item}" }
           controllers: [ctl.field_edit]
 
+  sprite-viewer:
+    summary: "An animated part: its raw sheet, cells outlined, beside it played with state tabs; a pick in one shows in the other"
+    params:
+      type: object
+      required: [item]
+      properties:
+        item: { type: string }
+        part: { type: string, default: sprite }
+      additionalProperties: false
+    spec:
+      layout: { split: { direction: horizontal, ratio: 0.55, a: sheet, b: playback } }
+      components:
+        - slot: sheet
+          component: view.image_canvas
+          bind: { item: "${item}", asset: "${part}" }
+          controllers: [ctl.navigate]
+        - slot: playback
+          component: view.animation
+          bind: { item: "${item}", asset: "${part}" }
+          controllers: [ctl.transport]
+
   item-map-editor:
     summary: "A tile map: paint cells from its linked tiles"
     params:

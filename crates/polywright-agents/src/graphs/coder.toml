@@ -427,6 +427,11 @@ then take the `blocked` edge so the summary asks the user.
 - Use shell only to build and run tests.
 - Build in a scratch or out-of-tree folder when the tool allows it; when the
   project uses git, make sure `.gitignore` lists the tool's output folder.
+- A file you write only to check this change (a throwaway check script, a
+  scratch build) goes in `.pw-scratch/`: PolyWright removes that folder
+  before your change lands. A test the project keeps goes where its tests
+  go, in its own language and test runner. Never leave a loose script in
+  the project's root.
 - Stay inside this working copy. Never edit anything under `.polywright/`:
   it is PolyWright's own state. The files `maintained` names are the one
   exception. The project's code never reads `.polywright/` either, at run

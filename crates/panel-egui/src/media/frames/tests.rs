@@ -378,3 +378,126 @@ fn a_sheet_of_one_state_plays_it_with_no_picker() {
     );
     assert!(harness.query_by_label("flutter").is_none());
 }
+
+const FROG_PART: &str = "hero/frog@sprite";
+
+fn picked(harness: &egui_kittest::Harness<'static, ViewBench>) -> Option<FramePick> {
+    crate::view::frame_picked(&harness.state().state, FROG_PART)
+}
+
+#[test]
+fn a_cell_picked_on_the_sheet_plays_its_state_and_holds_its_frame() {
+    // A cell of hop clicked on the raw sheet, in another view of the part.
+    let mut bench = frog_bench(json!({}));
+    let pick = FramePick {
+        state: "hop".into(),
+        frame: Some(1),
+    };
+    crate::view::pick_frame(&mut bench.state, FROG_PART, &pick);
+    let mut harness = animation(bench);
+    // On its own, it holds on the frame picked.
+    assert!(
+        harness
+            .query_all_by_label_contains("Frame 2 of 2")
+            .next()
+            .is_some()
+    );
+    // A state's tab plays it again, and picks it for every view.
+    harness.get_by_label("idle").click();
+    harness.run_ok();
+    harness.run_ok();
+    assert_eq!(
+        picked(&harness),
+        Some(FramePick {
+            state: "idle".into(),
+            frame: None
+        })
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 4 ")
+            .next()
+            .is_some()
+    );
+}
+
+#[test]
+fn with_a_transport_a_picked_frame_moves_the_playhead_once() {
+    let mut bench = frog_bench(json!({}));
+    bench.needs.transport = true;
+    let pick = FramePick {
+        state: "hop".into(),
+        frame: Some(1),
+    };
+    crate::view::pick_frame(&mut bench.state, FROG_PART, &pick);
+    let mut harness = animation(bench);
+    // Hop plays at 4 fps: its second frame starts at 250 ms.
+    let seeks: Vec<u64> = harness
+        .state()
+        .responses
+        .iter()
+        .filter_map(|response| response.seek)
+        .collect();
+    assert_eq!(seeks, [250]);
+    harness.run_ok();
+    let again = harness
+        .state()
+        .responses
+        .iter()
+        .filter(|r| r.seek.is_some());
+    assert_eq!(
+        again.count(),
+        1,
+        "it goes there once, then follows its playhead"
+    );
+    // A frame past the state's end is no pick.
+    let mut past = frog_bench(json!({}));
+    let pick = FramePick {
+        state: "hop".into(),
+        frame: Some(9),
+    };
+    crate::view::pick_frame(&mut past.state, FROG_PART, &pick);
+    let harness = animation(past);
+    assert!(
+        harness
+            .query_all_by_label_contains(" of 2 ")
+            .next()
+            .is_some()
+    );
+}
+
+#[test]
+fn a_frame_clicked_in_a_strip_is_picked_for_every_view_of_the_part() {
+    let mut harness = strip(frog_bench(json!({})));
+    harness.get_by_label("Frame 3").click();
+    harness.run_ok();
+    assert_eq!(
+        picked(&harness),
+        Some(FramePick {
+            state: "idle".into(),
+            frame: Some(2)
+        })
+    );
+    // The frame picked is lit; a pick of another state is not this one's.
+    let lit = |harness: &egui_kittest::Harness<'static, ViewBench>, name: &str| {
+        harness
+            .get_by_role_and_label(Role::Button, name)
+            .accesskit_node()
+            .toggled()
+    };
+    assert_eq!(
+        lit(&harness, "Frame 3"),
+        Some(egui::accesskit::Toggled::True)
+    );
+    let mut other = frog_bench(json!({}));
+    let pick = FramePick {
+        state: "nope".into(),
+        frame: Some(0),
+    };
+    crate::view::pick_frame(&mut other.state, FROG_PART, &pick);
+    let harness = strip(other);
+    assert_eq!(
+        lit(&harness, "Frame 1"),
+        Some(egui::accesskit::Toggled::False)
+    );
+}
