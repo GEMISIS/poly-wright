@@ -224,6 +224,9 @@ fn a_change_of_a_command_and_check_again_look_again() {
     wait_until("checked on open", &mut || {
         blocked().contains_key("command/playtest")
     });
+    // Checking something else keeps what was found of it.
+    unit.service.check_agents(Some(&["scout".to_owned()]));
+    assert!(blocked().contains_key("command/playtest"));
     // Its program changed to one that is there: checked again.
     apply(
         &unit,
