@@ -344,7 +344,7 @@ fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
     finish(
         &h,
         &task,
-        "Verdict: PASS\n\nA loop.",
+        "Verdict: PASS\n\nProduced audio (audio/wav, 724 KB).",
         vec![said_to_be_wav()],
     );
     let record = ended(&mut h, &task);
@@ -369,6 +369,12 @@ fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
         ),
         "{summary}"
     );
+    // What the run said it made is said as what it is (live run 7).
+    assert!(
+        summary.contains("Produced audio (audio/mpeg, 724 KB)."),
+        "{summary}"
+    );
+    assert!(!summary.contains("audio/wav"), "{summary}");
     h.stop();
 }
 
