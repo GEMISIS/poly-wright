@@ -424,3 +424,158 @@ fn a_grids_rows_share_the_room_so_every_cell_is_on_screen() {
         }
     }
 }
+
+/// Live run 10's Level Editor: a map over the level's fields, the last of
+/// them below the fold.
+const MAP_OVER_FIELDS: &str = r#"
+panel_id: levels
+title: "Levels"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+layout:
+  split:
+    direction: vertical
+    ratio: 0.65
+    a: preview
+    b: details
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.navigate]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    props: { fields: [title, rights_notes, type, weight] }
+    controllers: [ctl.field_edit]
+"#;
+
+/// Live run 10's Level Editor's right column: tiles over a music player.
+const TILES_OVER_MUSIC: &str = r#"
+panel_id: levels
+title: "Levels"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+layout:
+  split:
+    direction: horizontal
+    ratio: 0.27
+    a: picker
+    b:
+      split:
+        direction: vertical
+        ratio: 0.65
+        a:
+          split:
+            direction: horizontal
+            ratio: 0.65
+            a: preview
+            b: { split: { direction: vertical, ratio: 0.6, a: assets, b: music } }
+        b: details
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.navigate]
+  - slot: picker
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+  - slot: music
+    component: view.audio
+    bind: { item: sfx/song, asset: audio }
+    controllers: [ctl.transport]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    props: { fields: [title, rights_notes, type, weight] }
+    controllers: [ctl.field_edit]
+"#;
+
+/// The studio's host with a 30.6 second song.
+fn music_host() -> FakeHost {
+    let mut host = studio_host();
+    let mut song = item("sfx", "song", json!({}));
+    song.parts.push(panel_spec::slice::SlicePart::made(
+        "audio",
+        "music/song.mp3",
+        "audio/mpeg",
+    ));
+    host.items.insert(song.key.clone(), song);
+    host.durations.insert("sfx/song".into(), 30_600);
+    host.waves.insert("sfx/song".into(), vec![0.5; 64]);
+    host
+}
+
+/// A list over a music player in a short window: the player's pane is
+/// as short as live run 10's Level Editor's at 1200 x 800.
+const LIST_OVER_MUSIC: &str = r#"
+panel_id: music
+title: "Music"
+layout: { split: { direction: vertical, ratio: 0.6, a: assets, b: music } }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+  - slot: music
+    component: view.audio
+    bind: { item: sfx/song, asset: audio }
+    controllers: [ctl.transport]
+"#;
+
+#[test]
+fn a_short_music_player_shrinks_its_waveform_to_keep_its_transport() {
+    let size = egui::vec2(1200.0, 400.0);
+    let harness = panel_harness(view_of(LIST_OVER_MUSIC, None), music_host(), size);
+    let playhead = harness.get_by_label("Playhead").rect();
+    assert!(
+        playhead.bottom() < size.y - 12.0,
+        "the playhead ends at {}, past its pane",
+        playhead.bottom()
+    );
+}
+
+#[test]
+fn a_music_player_under_a_list_keeps_its_transport_in_its_pane() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(TILES_OVER_MUSIC, None), music_host(), size);
+        let fields = harness
+            .get_text_input("Honolulu shoreline reference")
+            .rect();
+        let playhead = harness.get_by_label("Playhead").rect();
+        // The fields' pane starts a label and a card's edge over them;
+        // the player's pane ends a gap over that.
+        assert!(
+            playhead.bottom() < fields.top() - 56.0,
+            "at {size:?} the playhead ends at {}, past its pane (the fields start at {})",
+            playhead.bottom(),
+            fields.top()
+        );
+    }
+}
+
+#[test]
+fn a_wide_short_pane_of_fields_shows_them_all() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(MAP_OVER_FIELDS, None), studio_host(), size);
+        let last = harness.get_by_role(egui::Role::Slider).rect();
+        assert!(
+            last.bottom() < size.y - 8.0,
+            "at {size:?} the last field ends at {}, below the fold",
+            last.bottom()
+        );
+    }
+}

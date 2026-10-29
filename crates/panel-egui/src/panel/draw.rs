@@ -984,7 +984,7 @@ impl PanelView {
 /// bound to `agent/<id>`), by id.
 /// The least height a view keeps over its pinned controls: in less, the
 /// view takes its natural height and the pane scrolls.
-pub const MIN_PINNED_VIEW: f32 = 120.0;
+pub const MIN_PINNED_VIEW: f32 = 64.0;
 
 /// The height a view alone in a pane gets over its packs' controls, when
 /// it has `controls` and the room has an end: the room less what the

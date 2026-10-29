@@ -600,3 +600,11 @@ fn the_card_shows_only_the_fields_it_is_asked_for() {
     assert!(harness.query_by_label("Rights notes").is_some());
     assert!(harness.query_by_label("Type").is_none());
 }
+
+#[test]
+fn fields_sit_side_by_side_when_wide() {
+    assert_eq!(field_columns(1000.0, 16.0, 4), 2);
+    assert_eq!(field_columns(1000.0, 16.0, 1), 1);
+    assert_eq!(field_columns(500.0, 16.0, 4), 1);
+    assert_eq!(field_columns(3000.0, 16.0, 6), MAX_FIELD_COLUMNS);
+}
