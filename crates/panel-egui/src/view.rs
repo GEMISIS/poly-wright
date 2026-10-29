@@ -241,6 +241,28 @@ pub struct ViewCx<'a> {
     pub alone: bool,
 }
 
+/// Where egui's memory keeps the least height a view said it needs, under
+/// its instance's id.
+const LEAST_HEIGHT: &str = "least height";
+
+/// Say that the view drawing with `cx` needs at least `height` over its
+/// pane's pinned controls (a canvas: what stands over its picture, the
+/// least picture and the row under it), for the pane to be sized by it
+/// next frame; drawn again when it changed.
+pub fn keep_least_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
+    let id = cx.id.with(LEAST_HEIGHT);
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    if known.is_none_or(|known| (known - height).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(id, height));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The least height the view of the instance `id` last said it needs.
+pub fn least_height(ui: &Ui, id: Id) -> Option<f32> {
+    ui.data(|data| data.get_temp(id.with(LEAST_HEIGHT)))
+}
+
 /// Where a view's own state holds the panel's picked tiles: item key ->
 /// the place (from 0) of the tile of its set that is picked, the one a
 /// canvas shows and a gallery rings. The panel keeps one map for all its

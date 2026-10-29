@@ -913,7 +913,11 @@ impl PanelView {
                 if alone {
                     let height = controls.response.rect.height() + theme.gap;
                     remember_height(ui, under, height);
-                    self.pane_least = self.pane_least.max(height + LEAST_VIEW + CARD_CHROME);
+                    // The view's own least, when it says (a canvas with a
+                    // row of pictures over it needs more than most).
+                    let view = crate::view::least_height(ui, id)
+                        .map_or(LEAST_VIEW, |least| least.max(LEAST_VIEW));
+                    self.pane_least = self.pane_least.max(height + view + CARD_CHROME);
                 }
             }
             let bound = Bound {

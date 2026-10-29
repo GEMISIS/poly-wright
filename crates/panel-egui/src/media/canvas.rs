@@ -98,10 +98,21 @@ pub struct Viewport {
 
 impl Viewport {
     /// The picture fitted in `well`, then panned by `pan` points and
-    /// zoomed by `zoom` about its center.
+    /// zoomed by `zoom` about its center. A picture smaller than the well
+    /// is fitted at a whole scale on whole points, so each of its pixels
+    /// is as wide as the next (live run 11's sprite sheet, at 1.25, drew
+    /// them one and two points wide).
     pub fn new(well: Rect, size: [u32; 2], pan: [f32; 2], zoom: f32) -> Self {
-        let shape = aspect(vec2(size[0] as f32, size[1] as f32));
-        let fitted = contained(shape, well.shrink(PAD));
+        let pixels = vec2(size[0] as f32, size[1] as f32);
+        let fitted = contained(aspect(pixels), well.shrink(PAD));
+        let scale = fitted.width() / pixels.x.max(1.0);
+        let fitted = match scale >= 1.0 {
+            true => {
+                let whole = pixels * scale.floor();
+                Rect::from_min_size((fitted.center() - whole / 2.0).round(), whole)
+            }
+            false => fitted,
+        };
         let shown =
             Rect::from_center_size(fitted.center() + vec2(pan[0], pan[1]), fitted.size() * zoom);
         Self { well, shown, size }
@@ -405,25 +416,23 @@ impl ViewComponent for ImageCanvas {
             return out;
         };
         let part = part.as_ref();
-        let place = files(ui, cx, slice, part, state);
-        let layers = part
-            .working
-            .as_ref()
-            .map_or(0, |working| working.layers.len());
-        if part.is_stale() || layers > 0 {
+        let top = ui.cursor().top();
+        let badges = badges(cx, part);
+        // The badges sit beside the row of the slot's pictures, when it
+        // has one: a row of their own pushed live run 11's Save out of
+        // its pane at 1200 x 800.
+        let place = files(ui, cx, slice, part, state, &badges);
+        if place.is_none() && !badges.is_empty() {
             ui.horizontal_wrapped(|ui| {
-                if part.is_stale() {
-                    badge(ui, cx.theme, STALE, cx.theme.warn);
-                }
-                if layers > 0 {
-                    let text = match layers {
-                        1 => "Unsaved edits: 1 layer".to_owned(),
-                        n => format!("Unsaved edits: {n} layers"),
-                    };
-                    badge(ui, cx.theme, &text, cx.theme.info);
+                for (text, color) in &badges {
+                    badge(ui, cx.theme, text, *color);
                 }
             });
         }
+        // What the view needs at least over its pane's pinned controls:
+        // what stands over the picture, the least picture and its row.
+        let above = ui.cursor().top() - top;
+        crate::view::keep_least_height(ui, cx, above + MIN_FILLED + FILLED_UNDER);
         let made = is_made(part);
         let texture = made
             .then(|| composite::picture(ui, cx, item, part))
@@ -498,19 +507,40 @@ impl ViewComponent for ImageCanvas {
     }
 }
 
+/// The badges over a picture: its working copy out of date, its unsaved
+/// edits; each with its color.
+fn badges(cx: &ViewCx<'_>, part: &SlicePart) -> Vec<(String, Color32)> {
+    let layers = part
+        .working
+        .as_ref()
+        .map_or(0, |working| working.layers.len());
+    let mut badges = Vec::new();
+    if part.is_stale() {
+        badges.push((STALE.to_owned(), cx.theme.warn));
+    }
+    let text = match layers {
+        0 => None,
+        1 => Some("Unsaved edits: 1 layer".to_owned()),
+        n => Some(format!("Unsaved edits: {n} layers")),
+    };
+    badges.extend(text.map(|text| (text, cx.theme.info)));
+    badges
+}
+
 /// The side of a file's thumbnail in the row of a slot's files.
 pub const FILE_THUMB: f32 = 32.0;
 
 /// For a slot that holds several pictures, a row of them to pick which
 /// one the canvas shows (kept as `file` in its view state), the one shown
-/// ringed; its place in the slot and how many there are. `None` for a
-/// slot of one picture.
+/// ringed, `badges` after them; its place in the slot and how many there
+/// are. `None` for a slot of one picture.
 fn files(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     slice: &ModelSlice,
     shown: &SlicePart,
     state: &mut ComponentState,
+    badges: &[(String, Color32)],
 ) -> Option<(usize, usize)> {
     let ModelSlice::Asset { item, slot } = slice else {
         return None;
@@ -543,6 +573,9 @@ fn files(
             if press.clicked() {
                 picked = Some(at);
             }
+        }
+        for (text, color) in badges {
+            badge(ui, cx.theme, text, *color);
         }
     });
     if let Some(at) = picked {
