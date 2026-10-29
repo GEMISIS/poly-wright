@@ -25,8 +25,12 @@ fn layout() -> Value {
 }
 
 /// A project with run 10's level and tile set kinds, and Pond's Edge.
-fn ponds_edge() -> Unit {
-    let unit = Rig::new(Vec::new()).unit();
+pub(super) fn ponds_edge() -> Unit {
+    ponds_edge_in(Rig::new(Vec::new()).unit())
+}
+
+/// [`ponds_edge`] in `unit`.
+pub(super) fn ponds_edge_in(unit: Unit) -> Unit {
     let model = unit.service.model();
     let apply = |mutation| {
         let envelope = Envelope::new(mutation, Actor::User, Origin::System);
@@ -142,13 +146,13 @@ fn a_new_level_starts_with_an_empty_map_like_its_siblings() {
 }
 
 /// Apply `mutation` to `unit`'s project as the user.
-fn apply(unit: &Unit, mutation: Mutation) {
+pub(super) fn apply(unit: &Unit, mutation: Mutation) {
     let envelope = Envelope::new(mutation, Actor::User, Origin::System);
     unit.service.model().apply(envelope).unwrap();
 }
 
 /// The record of `key` in `unit`'s project.
-fn record(unit: &Unit, key: &str) -> ItemRecord {
+pub(super) fn record(unit: &Unit, key: &str) -> ItemRecord {
     let key = ItemKey::parse(key).unwrap();
     unit.service
         .model()

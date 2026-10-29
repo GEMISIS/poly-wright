@@ -27,6 +27,7 @@ use crate::view::{
     ComponentState, Props, ViewComponent, ViewCx, ViewHost, ViewNeeds, ViewResponse,
 };
 
+mod map_starts;
 mod master_detail;
 pub(crate) mod media_panels;
 mod overflow;

@@ -162,6 +162,7 @@ pub fn summary(mutation: &Mutation, effects: usize) -> String {
         Mutation::SetPartValue {
             item, slot, path, ..
         } => format!("Set {path} in {item}'s {slot}"),
+        Mutation::StartPart { item, slot, .. } => format!("Started {item}'s {slot} empty"),
         Mutation::SetFileText { item, .. } => {
             format!("Edited {}", item.strip_prefix("file/").unwrap_or(item))
         }

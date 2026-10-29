@@ -14,18 +14,27 @@
 //! file and not theirs (run 11's level 2 had none). And it links, through
 //! each one-item link, what every sibling links there. All of it is the
 //! user's, from their press, and undone like any edit.
+//!
+//! An item whose grid part is not made yet says, in its slice, what that
+//! part starts from ([`Service::with_starts`]): a sibling's map emptied,
+//! else an empty map of the size its fields, else the slice plan, plan
+//! ([`said_size`]), else [`UNPLANNED_SIZE`]. Its map view offers to start
+//! it by hand, at that size or another the user picks; the start is one
+//! `StartPart` change, theirs, logged and undone like any other.
 
 use panel_spec::path::ProjectPath;
 use panel_spec::placed;
-use panel_spec::slice::{Actor, Mutation, Origin};
-use panel_spec::tiles::EMPTY_NAMES;
+use panel_spec::slice::{Actor, ModelSlice, Mutation, Origin};
+use panel_spec::tiles::{EMPTY_CELL, EMPTY_NAMES};
+use polywright_backend::tools::SlicePlanned;
 use polywright_context::Envelope;
 use polywright_context::bound::{self, VALUES_SLOT};
 use polywright_core::files::write_atomic;
 use polywright_core::item::{ItemKey, ItemRecord};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::data_parts::{GRID_MEMBERS, is_grid, is_json};
+use crate::layouts::planned_size;
 use crate::service::Service;
 
 /// The members a map keeps its legend in, at its top or under `meta`.
@@ -156,6 +165,107 @@ impl Service {
     }
 }
 
+/// How big a map started by hand is when nothing plans its size:
+/// `[width, height]` in cells.
+pub(crate) const UNPLANNED_SIZE: [u64; 2] = [32, 18];
+
+impl Service {
+    /// `slice`, with, on an item's, the content each of its grid parts not
+    /// made yet starts from ([`SliceItem::starts`]), so its map view can
+    /// offer to start one by hand: live run 13's level had no map, only a
+    /// palette, and the only way to one was the paid "Lay out tile map".
+    pub(crate) fn with_starts(&self, slice: ModelSlice) -> ModelSlice {
+        let ModelSlice::Item { mut item } = slice else {
+            return slice;
+        };
+        let model = self.model();
+        let def = model
+            .catalog()
+            .ok()
+            .and_then(|catalog| catalog.get(&item.kind).cloned());
+        let record = ItemKey::parse(&item.key)
+            .ok()
+            .and_then(|key| model.backend().load_item(&key).ok().flatten());
+        let (Some(def), Some(record)) = (def, record) else {
+            return ModelSlice::Item { item };
+        };
+        let unmade: Vec<&str> = def
+            .parts
+            .iter()
+            .filter(|slot| is_grid(slot) && is_json(&slot.accepts))
+            .filter(|slot| item.part(&slot.name).is_none())
+            .filter(|slot| !record.parts.iter().any(|part| part.slot == slot.name))
+            .map(|slot| slot.name.as_str())
+            .collect();
+        for slot in unmade {
+            item.starts
+                .insert(slot.to_owned(), self.start_of(&record, slot));
+        }
+        ModelSlice::Item { item }
+    }
+
+    /// The empty map `record`'s grid part `slot` starts from: a live
+    /// sibling's, emptied ([`emptied`]: its size and form, so the code
+    /// that reads them reads it), else, of the size its item's fields plan
+    /// ([`planned_size`]), else the slice plan's piece for it says
+    /// ("60 by 22 grid"), else [`UNPLANNED_SIZE`], every cell
+    /// [`EMPTY_CELL`] (the tile maps' one contract).
+    fn start_of(&self, record: &ItemRecord, slot: &str) -> Value {
+        let siblings = self
+            .model()
+            .backend()
+            .load_items(&record.kind)
+            .unwrap_or_default();
+        let copied = siblings
+            .iter()
+            .filter(|item| item.tombstone.is_none() && item.key() != record.key())
+            .find_map(|sibling| self.sibling_map(sibling, slot, record));
+        if let Some(doc) = copied {
+            return doc;
+        }
+        let planned = planned_size(&record.fields);
+        let said = self.sliced_size(&record.key().to_string(), slot);
+        let [width, height] = [
+            planned.width.map(|want| want.most),
+            planned.height.map(|want| want.most),
+        ];
+        let [width, height] = match (width, height, said) {
+            (Some(width), Some(height), _) => [width, height],
+            (width, height, Some([w, h])) => [width.unwrap_or(w), height.unwrap_or(h)],
+            (width, height, None) => [
+                width.unwrap_or(UNPLANNED_SIZE[0]),
+                height.unwrap_or(UNPLANNED_SIZE[1]),
+            ],
+        };
+        let row = vec![EMPTY_CELL; width as usize];
+        json!({"width": width, "height": height, "cells": vec![row; height as usize]})
+    }
+
+    /// The size the slice plan's piece making `key`'s part `slot` says,
+    /// `[width, height]` ([`said_size`]).
+    fn sliced_size(&self, key: &str, slot: &str) -> Option<[u64; 2]> {
+        let plan = self.creation_record()?.slice?;
+        let plan: SlicePlanned = serde_json::from_value(plan).ok()?;
+        plan.media
+            .iter()
+            .filter(|piece| piece.item == key && piece.slot.trim() == slot)
+            .find_map(|piece| said_size(&piece.what))
+    }
+}
+
+/// The size `text` says a grid is, `[width, height]`: two numbers with
+/// `by` or `x` between them ("60 by 22 grid", "40x20 tiles"), wide then
+/// high; `None` when it says none.
+pub(crate) fn said_size(text: &str) -> Option<[u64; 2]> {
+    let lower = text.to_lowercase().replace(['×', 'x'], " x ");
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    let number = |word: &str| word.parse::<u64>().ok().filter(|n| (1..=1000).contains(n));
+    words.windows(3).find_map(|three| match three {
+        [width, "by" | "x", height] => Some([number(width)?, number(height)?]),
+        _ => None,
+    })
+}
+
 /// What every one of `siblings` links through their one-item link
 /// `link`, as `kind/id`, when they all link the same; none otherwise.
 fn shared_link(siblings: &[ItemRecord], link: &str) -> Option<String> {
@@ -264,3 +374,6 @@ fn empty_value(doc: &Value, rows: &str) -> Option<Value> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod starts;

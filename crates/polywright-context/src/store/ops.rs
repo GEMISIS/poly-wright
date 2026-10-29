@@ -124,6 +124,7 @@ impl<'a> Ctx<'a> {
                 path,
                 value,
             } => part::set_part_value(self, item, slot, path, value),
+            Mutation::StartPart { item, slot, value } => part::start_part(self, item, slot, value),
             Mutation::SetFileText {
                 item,
                 text,

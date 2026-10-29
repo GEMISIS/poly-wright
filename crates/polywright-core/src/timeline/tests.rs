@@ -173,6 +173,14 @@ fn every_origin_and_mutation_says_itself() {
             "Set /tiles/0 in note/a's content",
         ),
         (
+            Mutation::StartPart {
+                item: item(),
+                slot: slot(),
+                value: json!({}),
+            },
+            "Started note/a's content empty",
+        ),
+        (
             Mutation::SetField {
                 item: "command/check".to_owned(),
                 path: "/last_run".to_owned(),

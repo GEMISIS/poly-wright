@@ -52,6 +52,7 @@ pub fn describe(mutation: &Mutation) -> String {
         Mutation::SetPartValue {
             item, slot, path, ..
         } => format!("set {path} in the {slot} file of {item}"),
+        Mutation::StartPart { item, slot, .. } => format!("started the {slot} of {item} empty"),
         Mutation::SetFileText { item, .. } => {
             format!("edited {}", item.strip_prefix("file/").unwrap_or(item))
         }

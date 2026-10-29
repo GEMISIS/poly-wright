@@ -129,6 +129,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         derived: record.derivation.is_some(),
         pending: false,
         locked: locked(record, catalog, root),
+        starts: BTreeMap::new(),
     };
     let key = record.key();
     for (at, (now, address)) in now.iter().zip(item.addresses()).enumerate() {

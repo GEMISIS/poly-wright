@@ -261,7 +261,7 @@ pub fn packs() -> Vec<PackSpec> {
             "ctl.tile_paint",
             "Paint a tile map's cells with its tiles",
             &["view.tile_grid"],
-            &[SetField, SetPartValue],
+            &[SetField, SetPartValue, StartPart],
             Some(one_of(vec![Shape::Grid, record()])),
             object(
                 json!({"field": {"type": "string"}, "link": {"type": "string"}, "asset": {"type": "string"}}),

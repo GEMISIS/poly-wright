@@ -261,6 +261,14 @@ fn every_mutation_reads_in_words() {
             },
             "ran command/check: ended",
         ),
+        (
+            Mutation::StartPart {
+                item: "level/a".into(),
+                slot: "tile_map".into(),
+                value: serde_json::json!({}),
+            },
+            "started the tile_map of level/a empty",
+        ),
     ];
     for (mutation, words) in cases {
         assert_eq!(describe(&mutation), words);
