@@ -29,17 +29,11 @@
 //!   30.8 s file; a field that describes the file is left unread instead.
 //! - a tile set's pictures with their tiles' names (its `tile_names`, in
 //!   order, from 0), so a layout the code writes names its tiles as the
-//!   set does ([`crate::layouts`]); a set kept as one sheet, with its
-//!   index ([`sheet_index`]: its tile size, columns and rows, and each
-//!   tile's name and cell), so the code cuts each tile where it is. Live
-//!   run 14's coder was told only the sheet's path and size, wrote that
-//!   "no landed tileset index defines a tile_names order", and ordered the
-//!   tiles by where its map first used them.
+//!   set does ([`crate::layouts`]).
 
 use polywright_backend::tools::SlicePlanned;
 use polywright_core::creation::CreationRecord;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::pieces::{Sheet, TILE_SIZE, names_of, tile_of};
 use serde_json::Value;
 
 use crate::service::Service;
@@ -48,8 +42,7 @@ use crate::service::Service;
 pub(crate) const LANDED: &str = "Made by the project's own agents before this task, and \
     landed on their items. Load each file from exactly the path listed, never a path of your \
     own, as the type listed (an audio/mpeg file is an MP3, so loop it as one). A sprite sheet's \
-    frames and a tile sheet's tiles are where its index puts them: cut them by the index, \
-    never by a guess:";
+    frames are where its index puts them: cut them by the index, never by a guess:";
 
 /// What the code task is told before the parts that did not land.
 pub(crate) const MISSING: &str = "Planned, but not made, so no file is there: name no path \
@@ -133,27 +126,6 @@ pub(crate) fn tile_named(names: &[String], place: usize) -> String {
         .filter(|name| !name.is_empty())
         .map(|name| format!(", tile {place}: {name}"))
         .unwrap_or_default()
-}
-
-/// The index of a tile set's one picture, `dims` big, when it is a sheet
-/// of the tiles the item's `fields` name ([`names_of`]) at its tile size
-/// ([`TILE_SIZE`]): compact JSON of where each tile is ([`Sheet::index`]).
-/// `None` when the item names no tiles or says no tile size, and when the
-/// picture isn't a whole grid of tiles holding every one named.
-pub(crate) fn sheet_index(
-    fields: &serde_json::Map<String, Value>,
-    dims: Option<(u32, u32)>,
-) -> Option<String> {
-    let tile = fields.get(TILE_SIZE).and_then(tile_of)?;
-    let names = names_of(fields);
-    let (width, height) = dims?;
-    let sheet = Sheet {
-        size: (width, height),
-        tile,
-    };
-    let whole = width % tile.0 == 0 && height % tile.1 == 0;
-    let holds = !names.is_empty() && names.len() <= sheet.cells() as usize;
-    (whole && holds).then(|| sheet.index(&names).to_string())
 }
 
 /// Where the values file of the item `key` (`kind/id`) goes: the one its
@@ -274,12 +246,6 @@ impl Service {
                         file.push_str(&tile_named(&names, place));
                     }
                     file.push(')');
-                    let fields = item.as_ref().map(|item| &item.fields);
-                    let sheet = fields.filter(|_| place.is_some() && pictures.len() == 1);
-                    let tiles = sheet.and_then(|fields| sheet_index(fields, part.blob.dims()));
-                    if let Some(tiles) = tiles {
-                        file.push_str(&format!(", its index: {tiles}"));
-                    }
                     let json = part.blob.mime_type.as_str() == "application/json";
                     let index = (json && animated(&part.slot))
                         .then(|| {

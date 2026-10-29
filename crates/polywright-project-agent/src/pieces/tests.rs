@@ -1,5 +1,4 @@
 use chrono::Utc;
-use polywright_core::kind::pieces::TILE_SIZE;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::specialist::SPECIALIST_SCHEMA;
 
@@ -528,41 +527,6 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_for_packing() {
 }
 
 #[test]
-fn a_sheet_of_no_declared_size_is_still_drawn_a_tile_at_a_time_and_packed() {
-    // Live run 14: the tile set kind's part said only alpha and pixel art,
-    // its item named eight tiles of 16 pixels, and no job was planned: the
-    // model drew one 4752x528 strip, which landed as the sheet.
-    let names = [
-        "grass-top",
-        "dirt",
-        "stone",
-        "wood-platform",
-        "water-top",
-        "water",
-        "leaf",
-        "flower",
-    ];
-    let free = sheet_catalog("image = { alpha = true, pixel_art = true }");
-    let job = sheet_job(&free, &named_set(&names, json!(16)))
-        .unwrap()
-        .expect("a packed job");
-    let sheet = job.sheet.expect("a sheet");
-    assert_eq!(
-        (sheet.size, sheet.tile, job.count),
-        ((128, 16), (16, 16), 8)
-    );
-    assert_eq!(job.files, ["art/tilesets/pond-tiles-tiles.png"]);
-    assert_eq!(job.rules, "16x16 pixels, pixel art, transparent background");
-    // A part with no picture rules at all is packed the same way.
-    let plain = sheet_catalog("");
-    let job = sheet_job(&plain, &named_set(&["a", "b"], json!("16x8")))
-        .unwrap()
-        .expect("a packed job");
-    assert_eq!(job.sheet.map(|sheet| sheet.size), Some((32, 8)));
-    assert_eq!(job.rules, "16x8 pixels");
-}
-
-#[test]
 fn a_sheet_is_packed_only_when_its_item_names_tiles_of_a_size_it_cuts_into() {
     let catalog = sheet_catalog(SHEET);
     let none = |set: &ItemRecord| sheet_job(&catalog, set).unwrap();
@@ -572,6 +536,17 @@ fn a_sheet_is_packed_only_when_its_item_names_tiles_of_a_size_it_cuts_into() {
     let mut no_size = named_set(&["a"], json!(16));
     no_size.fields.remove(TILE_SIZE);
     assert_eq!(none(&no_size), None);
+    // A sheet with no size, or a picture without rules, packs nothing.
+    let free = sheet_catalog("image = { alpha = true }");
+    assert_eq!(
+        sheet_job(&free, &named_set(&["a"], json!(16))).unwrap(),
+        None
+    );
+    let plain = sheet_catalog("");
+    assert_eq!(
+        sheet_job(&plain, &named_set(&["a"], json!(16))).unwrap(),
+        None
+    );
     // Nor does a dispatch aimed at no item's record.
     let root = tempfile::tempdir().unwrap();
     let agent = sprite_artist();

@@ -50,7 +50,7 @@ use leviath_core::mime::MimeType;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::pieces::{
-    PieceShape, PiecesJob, Planning, STAGING, TILE_NAMES, names_of, sheet_of,
+    PieceShape, PiecesJob, Planning, STAGING, Sheet, TILE_NAMES, TILE_SIZE, tile_of,
 };
 use polywright_core::kind::{DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, Layout, PartSlot};
 use polywright_core::specialist::ProjectSpecialist;
@@ -88,8 +88,7 @@ pub(crate) fn many_stills(slot: &PartSlot) -> bool {
     slot.many && slot.animation.is_none() && pictures(slot)
 }
 
-/// Whether `slot` takes pictures.
-pub(crate) fn pictures(slot: &PartSlot) -> bool {
+fn pictures(slot: &PartSlot) -> bool {
     slot.accepts.iter().any(|mime| mime.starts_with("image/"))
 }
 
@@ -189,20 +188,16 @@ pub(crate) fn prepare(
 
 /// Whether `slot` keeps one still picture: one file, a picture, and no
 /// animation.
-pub(crate) fn one_still(slot: &PartSlot) -> bool {
+fn one_still(slot: &PartSlot) -> bool {
     !slot.many && slot.animation.is_none() && pictures(slot)
 }
 
 /// The job for `slot` of the item `aim`, whose record is `target`, when
-/// the slot keeps one still picture, the item says its tile size
-/// ([`TILE_SIZE`](polywright_core::kind::pieces::TILE_SIZE)) and names
-/// its tiles ([`TILE_NAMES`]): each tile drawn as a piece, then packed into the sheet ([`sheet_of`]: the slot's size
-/// when its picture rules give one, else one row of the tiles named) at
-/// its file (the item's own PNG, else the one `layout` names). The sheet
-/// never hangs on the kind declaring a size: live run 14's kind declared
-/// none, no job was planned, and the picture model's 4752x528 strip landed
-/// as the sheet. `None` for any other part; `Err` when the sheet can't
-/// hold the tiles named.
+/// the slot keeps one still picture of a set size, a sheet of the item's
+/// tile size ([`TILE_SIZE`]), and the item names its tiles
+/// ([`TILE_NAMES`]): each tile drawn as a piece, then packed into the sheet
+/// at its file (the item's own PNG, else the one `layout` names). `None`
+/// for any other part; `Err` when the sheet can't hold the tiles named.
 fn packed(
     (aim, slot): (&ItemKey, &PartSlot),
     target: Option<&ItemRecord>,
@@ -211,9 +206,26 @@ fn packed(
     let Some(record) = target.filter(|_| one_still(slot)) else {
         return Ok(None);
     };
-    let image = slot.image.clone().unwrap_or_default();
-    let names = names_of(&record.fields);
-    let sheet = sheet_of(&record.fields, image.dimensions());
+    let Some(image) = &slot.image else {
+        return Ok(None);
+    };
+    let names: Vec<String> = record
+        .fields
+        .get(TILE_NAMES)
+        .and_then(Value::as_array)
+        .map(|names| {
+            names
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let tile = record.fields.get(TILE_SIZE).and_then(tile_of);
+    let sheet = image
+        .dimensions()
+        .zip(tile)
+        .and_then(|(size, tile)| Sheet::new(size, tile));
     let Some(sheet) = sheet.filter(|_| !names.is_empty()) else {
         return Ok(None);
     };
@@ -232,7 +244,7 @@ fn packed(
     let mut job = PiecesJob::packed((&aim.kind, &slot.name), &path, &names, sheet)?;
     let cell = ImageSpec {
         size: Some(format!("{}x{}", sheet.tile.0, sheet.tile.1)),
-        ..image
+        ..image.clone()
     };
     job.rules = cell.describe();
     Ok(Some(job))
