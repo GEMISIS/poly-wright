@@ -9,9 +9,13 @@
 //! names the item gives its pieces ([`TILE_NAMES`]), else the files the
 //! part has (a remake redraws each), else one. Each piece's file is the
 //! part's file of that place: the item's own file there, when it has one,
-//! else the next name the kind's layout gives the part that no file of it
-//! holds. A dispatch that asks only for what is missing draws just the
-//! pieces whose file isn't there.
+//! else the next name the kind's layout gives the part's pieces that no
+//! file of it holds, every one numbered from 1 (`<id>-tiles-1.png` to
+//! `<id>-tiles-7.png`, [`Layout::piece_path_for`]); an item that holds its
+//! first piece under the layout's bare name (`<id>-tiles.png`, from before)
+//! keeps that scheme, so its files stay one set of names. A dispatch that
+//! asks only for what is missing draws just the pieces whose file isn't
+//! there.
 //!
 //! The run hands its pictures back in a staging folder of its copy of the
 //! project ([`STAGING`]), `<n>.png` for piece `n` (from 1); PolyWright
@@ -110,6 +114,12 @@ impl PiecesJob {
             ));
         }
         let suffix = format!(".{ext}");
+        let bare = layout.path_for(id, slot, 1, ext)?;
+        let numbered = !held.iter().any(|path| path == bare.as_str());
+        let place = |n: usize| match numbered {
+            true => layout.piece_path_for(id, slot, n, ext),
+            false => layout.path_for(id, slot, n, ext),
+        };
         let mut planned: Vec<String> = Vec::new();
         let mut next = 1;
         for n in 1..=count as usize {
@@ -117,7 +127,7 @@ impl PiecesJob {
             let path = match own {
                 Some(path) => path.clone(),
                 None => loop {
-                    let path = layout.path_for(id, slot, next, ext)?.as_str().to_owned();
+                    let path = place(next)?.as_str().to_owned();
                     next += 1;
                     if !held.contains(&path) && !planned.contains(&path) {
                         break path;

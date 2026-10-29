@@ -125,7 +125,7 @@ fn live_run_6_s_tile_set_task_draws_a_tile_a_piece_and_they_land_in_order() {
     assert_eq!(
         paths,
         [
-            "art/tiles/pond-tiles-tiles.png",
+            "art/tiles/pond-tiles-tiles-1.png",
             "art/tiles/pond-tiles-tiles-2.png",
             "art/tiles/pond-tiles-tiles-3.png"
         ]

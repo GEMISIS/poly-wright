@@ -1,3 +1,4 @@
+use panel_spec::path::ProjectPath;
 use serde_json::json;
 
 use super::*;
@@ -158,6 +159,18 @@ fn a_layout_places_each_item_s_files_in_its_folder() {
     let path = |n, ext| plain.path_for("forest", "background", n, ext).unwrap();
     assert_eq!(path(1, "webp").as_str(), "levels/forest-background.webp");
     assert_eq!(path(2, "webp").as_str(), "levels/forest-background-2.webp");
+    // A part's pieces are numbered from the first (live run 8's tiles were
+    // `-tiles.png`, then `-tiles-2.png` to `-tiles-7.png`).
+    let piece = |n| plain.piece_path_for("pond", "tiles", n, "png").unwrap();
+    assert_eq!(piece(1).as_str(), "levels/pond-tiles-1.png");
+    assert_eq!(piece(2).as_str(), "levels/pond-tiles-2.png");
+    assert_eq!(
+        layout
+            .piece_path_for("s1", "frame", 1, "png")
+            .unwrap()
+            .as_str(),
+        "art/shots/s1/frame-1.png"
+    );
     let bare = Layout::new("levels", "{id}/{slot}");
     let path = bare.path_for("forest", "map", 3, "json").unwrap();
     assert_eq!(path.as_str(), "levels/forest/map-3");

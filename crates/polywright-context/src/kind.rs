@@ -28,7 +28,7 @@ use std::fmt;
 use leviath_core::mime::registry::{MimeRow, RegistryError};
 use leviath_core::mime::{MimeRegistry, MimeType, parse_pattern};
 use panel_spec::model::EditPolicy;
-use panel_spec::path::{ProjectPath, is_node_id};
+use panel_spec::path::is_node_id;
 use panel_spec::schema::{self, FieldError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -349,53 +349,6 @@ impl Layout {
             discover: None,
             parts: BTreeMap::new(),
         }
-    }
-
-    /// The project file for part `n` of `slot` of the item `id`, with the
-    /// extension `ext`; the message says why the result is not a project
-    /// path. An adopting layout puts a new item's part in the item's own
-    /// folder, when it knows where that is ([`Layout::item_dir`]), at a
-    /// path its slot's glob matches, so the item store finds it there: one
-    /// named file as it is (`manifest = "Cargo.toml"`), and a glob filled
-    /// in (`src/**/*.rs` is `src/<id>.rs`, `{id}.*` is `<id>.<ext>`).
-    /// Each `n` has a path of its own: a file pattern without `{n}` names
-    /// the second file `<name>-2.<ext>`, as an adopting layout does.
-    pub fn path_for(
-        &self,
-        id: &str,
-        slot: &str,
-        n: usize,
-        ext: &str,
-    ) -> Result<ProjectPath, String> {
-        let named = self
-            .parts
-            .get(slot)
-            .map(|glob| glob.replace("{id}", id))
-            .and_then(|glob| adopt::fill(&glob, &adopt::numbered(id, n), ext))
-            .zip(self.item_dir(id));
-        if let Some((name, dir)) = named {
-            return ProjectPath::new(&format!("{dir}/{name}"));
-        }
-        let mut file = self
-            .file
-            .replace("{id}", id)
-            .replace("{slot}", slot)
-            .replace("{n}", &n.to_string())
-            .replace("{ext}", ext);
-        // A pattern that numbers nothing still gives each file of a slot
-        // that holds many its own name: the second is `<name>-2.<ext>`.
-        if n > 1 && !self.file.contains("{n}") {
-            let (dir, name) = match file.rsplit_once('/') {
-                Some((dir, name)) => (format!("{dir}/"), name),
-                None => (String::new(), file.as_str()),
-            };
-            let name = match name.rsplit_once('.') {
-                Some((stem, ext)) if !stem.is_empty() => format!("{stem}-{n}.{ext}"),
-                _ => format!("{name}-{n}"),
-            };
-            file = format!("{dir}{name}");
-        }
-        ProjectPath::new(&format!("{}/{file}", self.folder))
     }
 
     /// Whether the layout can place files: a folder in the project, and a
@@ -1193,6 +1146,7 @@ pub fn leviath_registry(rows: &BTreeMap<String, MimeRow>) -> Result<MimeRegistry
 pub mod adopt;
 pub mod animation;
 pub mod lint;
+mod paths;
 pub mod pieces;
 mod view;
 

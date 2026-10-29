@@ -345,7 +345,7 @@ fn each_staged_piece_lands_cut_to_size_at_its_file_and_a_missing_one_is_said() {
     let paths: Vec<&str> = pond.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(
         paths,
-        ["art/tiles/pond-tiles.png", "art/tiles/pond-tiles-2.png"]
+        ["art/tiles/pond-tiles-1.png", "art/tiles/pond-tiles-2.png"]
     );
     let tile = image::open(dir.join("art/tiles/pond-tiles-2.png")).unwrap();
     assert_eq!(
@@ -473,7 +473,7 @@ fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lan
     stage(&dir, &[("1.png", drawn(32))]);
     let (_, kept) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
     assert_eq!(kept.missing, None);
-    let tile = image::open(dir.join("art/tiles/pond-tiles.png")).unwrap();
+    let tile = image::open(dir.join("art/tiles/pond-tiles-1.png")).unwrap();
     assert_eq!((tile.width(), tile.height()), (32, 32), "kept as drawn");
     // A record that can't be read, in a task of its own.
     let (unit, dir) = rig();

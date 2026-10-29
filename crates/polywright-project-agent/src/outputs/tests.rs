@@ -227,7 +227,8 @@ fn files_for_a_slot_that_holds_many_each_land_under_a_name_of_their_own() {
         let boards = item.parts.iter().filter(|part| part.slot == "boards");
         boards.map(|part| part.path.as_str().to_owned()).collect()
     };
-    assert_eq!(paths(&dir), ["art/shots/opening-boards.png"]);
+    // Numbered from the first, so the slot's files read in order.
+    assert_eq!(paths(&dir), ["art/shots/opening-boards-1.png"]);
     // The second task's workspace was opened before the first landed.
     let second = TaskId("task_2".to_string());
     let workspace = unit.rig.lander.open(&second).unwrap();
@@ -246,7 +247,7 @@ fn files_for_a_slot_that_holds_many_each_land_under_a_name_of_their_own() {
     let (unit, dir) = rig();
     let root = &unit.rig.project.root;
     std::fs::create_dir_all(root.join("art/shots")).unwrap();
-    std::fs::write(root.join("art/shots/opening-boards.png"), PNG).unwrap();
+    std::fs::write(root.join("art/shots/opening-boards-1.png"), PNG).unwrap();
     for _ in 0..2 {
         unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
     }
@@ -1054,8 +1055,7 @@ fn a_slot_whose_every_name_is_taken_says_so() {
     let (unit, _dir) = rig();
     let shots = unit.rig.project.root.join("art/shots");
     std::fs::create_dir_all(&shots).unwrap();
-    std::fs::write(shots.join("opening-boards.png"), PNG).unwrap();
-    for n in 2..=MAX_TRIES {
+    for n in 1..=MAX_TRIES {
         std::fs::write(shots.join(format!("opening-boards-{n}.png")), PNG).unwrap();
     }
     unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));

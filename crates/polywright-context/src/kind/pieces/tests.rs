@@ -39,7 +39,7 @@ fn a_count_plans_a_file_a_piece_at_the_layout_s_names() {
     assert_eq!(
         paths(&job),
         [
-            "art/tiles/pond-tiles.png",
+            "art/tiles/pond-tiles-1.png",
             "art/tiles/pond-tiles-2.png",
             "art/tiles/pond-tiles-3.png"
         ]
@@ -89,7 +89,7 @@ fn the_names_count_and_name_the_pieces_and_a_remake_keeps_the_files() {
     .unwrap();
     assert_eq!(
         paths(&job),
-        ["art/tiles/pond-tiles-2.png", "art/tiles/pond-tiles.png"]
+        ["art/tiles/pond-tiles-2.png", "art/tiles/pond-tiles-1.png"]
     );
     job.rules = "pixel art".to_owned();
     assert!(job.brief().contains("one a piece, each kept as pixel art."));
@@ -113,6 +113,8 @@ fn only_the_missing_pieces_are_drawn_when_asked() {
     let job = PiecesJob::plan(ask, &there).unwrap();
     let drawn: Vec<u32> = job.pieces.iter().map(|piece| piece.n).collect();
     assert_eq!(drawn, [2, 3, 4]);
+    // Its first file has the bare name, from before: its new files keep
+    // that scheme, so the set is one set of names.
     assert_eq!(job.piece(3).unwrap().path, "art/tiles/pond-tiles-3.png");
     assert_eq!(job.piece(1), None);
     assert_eq!(job.files[..2], held);

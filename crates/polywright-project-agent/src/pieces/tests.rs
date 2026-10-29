@@ -97,7 +97,7 @@ fn a_tile_set_s_tiles_are_six_pieces_at_the_layout_s_files() {
     let job = planned(&tiles_task(Some(6)), None).unwrap();
     assert_eq!(job.count, 6);
     assert_eq!(job.rules, "16x16 pixels, pixel art, transparent background");
-    assert_eq!(job.pieces[0].path, "art/tiles/pond-tiles-tiles.png");
+    assert_eq!(job.pieces[0].path, "art/tiles/pond-tiles-tiles-1.png");
     assert_eq!(job.pieces[5].path, "art/tiles/pond-tiles-tiles-6.png");
     // With no slot named, the one picture part of the kind is filled.
     let mut unnamed = tiles_task(Some(2));
