@@ -153,6 +153,12 @@ fn a_layout_wider_than_its_level_places_things_is_a_gap() {
     assert!(size_gaps(&json!({"tiles": [[1]]}), "m", &PlannedSize::default()).is_empty());
     assert!(size_gaps(&json!({"tiles": [1, 2]}), "m", &planned).is_empty());
     assert!(size_gaps(&json!({}), "m", &planned).is_empty());
+    assert!(size_gaps(&json!({"tiles": []}), "m", &planned).is_empty());
+    // A width without a height is read from the rows.
+    assert_eq!(
+        layout_size(&json!({"width": 9, "tiles": [[1, 2]]})),
+        Some((2, 1))
+    );
 }
 
 #[test]

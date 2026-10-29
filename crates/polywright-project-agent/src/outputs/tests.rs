@@ -1051,6 +1051,38 @@ fn result_of(outputs: Vec<RunOutput>) -> TaskResult {
 }
 
 #[test]
+fn an_item_that_holds_its_first_file_under_the_bare_name_keeps_that_scheme() {
+    // Landed before pieces were numbered from 1: its next file is `-2`.
+    let (unit, dir) = rig();
+    let mut opening = item("shot/opening");
+    opening.parts.push(part(
+        "boards",
+        "art/shots/opening-boards.png",
+        "image/png",
+        PNG,
+    ));
+    unit.rig.store.inner.save_item(&opening).unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    boards.slot = Some("boards".to_string());
+    let notes = keep(
+        &unit,
+        &record(boards),
+        vec![output("far", "far.png", "image/png")],
+    );
+    assert_eq!(notes, Vec::<String>::new());
+    let item = saved(&dir, "shot/opening").unwrap();
+    let paths: Vec<&str> = item.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "art/shots/opening-boards.png",
+            "art/shots/opening-boards-2.png"
+        ]
+    );
+}
+
+#[test]
 fn a_slot_whose_every_name_is_taken_says_so() {
     let (unit, _dir) = rig();
     let shots = unit.rig.project.root.join("art/shots");

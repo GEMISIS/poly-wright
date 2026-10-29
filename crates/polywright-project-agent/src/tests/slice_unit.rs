@@ -1400,6 +1400,10 @@ folder = "levels"
         json!("Frog starts col 1; platforms cols 3-4, 11-12; goal col 15."),
     );
     level.fields.insert("fly_count".to_string(), json!(3));
+    // A link to an item that isn't there is passed over.
+    level
+        .refs
+        .push(super::kinds::link("tileset", "tile-set/gone"));
     level
         .refs
         .push(super::kinds::link("tileset", "tile-set/pond"));

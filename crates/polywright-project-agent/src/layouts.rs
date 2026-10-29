@@ -366,7 +366,10 @@ impl Service {
     /// one ([`TileSetOf::of`]).
     pub(crate) fn tile_set_of(&self, item: &ItemRecord) -> Option<TileSetOf> {
         item.refs.iter().find_map(|link| {
-            let key = ItemKey::parse(&format!("{}/{}", link.kind, link.id.0)).ok()?;
+            let key = ItemKey {
+                kind: link.kind.clone(),
+                id: link.id.clone(),
+            };
             let set = self.store.load_item(&key).ok().flatten()?;
             TileSetOf::of(&set)
         })
