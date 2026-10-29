@@ -564,6 +564,7 @@ pub(crate) fn view_harness(
                     playback: bench.playback,
                     linked: bench.linked.as_ref(),
                     fill: bench.fill,
+                    alone: bench.fill,
                 };
                 let props = Props::new(&bench.props);
                 let response = view.render(ui, &cx, &bench.slice, &props, &mut bench.state);

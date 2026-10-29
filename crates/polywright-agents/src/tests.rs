@@ -3179,6 +3179,10 @@ fn the_panel_guide_shows_the_exact_layout_and_selection_syntax() {
         // Live run 8's `Apply frog tuning` started a paid run for values
         // the game read from the frog's values file.
         "Never add an agent button that applies, syncs or pushes such values",
+        // Live run 9's Level Editor gave its level list 45% of the width
+        // and its 48-column map a third, a strip of 6 px cells.
+        "a list to pick from is narrow (`ratio` 0.25-0.3)",
+        "a map wider than tall spans the width",
     ] {
         assert!(guide.contains(syntax), "{syntax}");
     }

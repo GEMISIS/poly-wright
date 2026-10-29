@@ -72,6 +72,7 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
         region: None,
         playback: Default::default(),
         fill: false,
+        alone: false,
     };
     let items = items();
     let named = columns_for(

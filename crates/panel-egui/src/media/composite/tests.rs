@@ -53,6 +53,7 @@ fn pictures(host: FakeHost, part: SlicePart) -> Vec<Option<TextureId>> {
             region: None,
             playback: Default::default(),
             fill: false,
+            alone: false,
         };
         out.lock()
             .unwrap()

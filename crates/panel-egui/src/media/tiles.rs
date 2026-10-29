@@ -22,7 +22,7 @@ use egui::{Color32, Painter, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2,
 use panel_spec::slice::{ModelSlice, Mutation, Region, SliceItem};
 use serde_json::{Map, Value, json};
 
-use crate::media::canvas::{controls_row, navigate, tool};
+use crate::media::canvas::{UNDER, controls_row, navigate, tool};
 use crate::media::tileset::{
     CONTENT, Legend, TileSet, is_empty_name, tile_size, typed, value_text,
 };
@@ -52,6 +52,28 @@ pub const MIN_MARKED: f32 = 12.0;
 /// How long a painted cell is drawn painted while the map does not show
 /// the change yet, in seconds: past that, the change was not made.
 pub const PAINTED_FOR: f64 = 3.0;
+
+/// The shortest the grid's well gets.
+pub const MIN_WELL: f32 = 60.0;
+
+/// A square cell's side at zoom 1 for a map `[rows, cols]` big in a room
+/// `room` big, and the tallest its well gets. Alone in a pane with an end
+/// (`alone`), the map fits the pane, as big as its width and height allow,
+/// leaving [`UNDER`] for the zoom row and the tiles to paint with (live
+/// run 9's level was a strip of 6 px cells); otherwise its cells are the
+/// `natural` size, or less to fit the width.
+pub fn fitted_cell(
+    [rows, cols]: [f32; 2],
+    room: egui::Vec2,
+    natural: f32,
+    alone: bool,
+) -> (f32, f32) {
+    if alone && room.y.is_finite() {
+        let most = (room.y - UNDER).max(MIN_WELL);
+        return ((room.x / cols).min(most / rows), most);
+    }
+    (natural.min(room.x / cols), MAX_HEIGHT)
+}
 
 /// `view.tile_grid`.
 pub struct TileGrid;
@@ -794,8 +816,14 @@ impl ViewComponent for TileGrid {
         let width = ui.available_width();
         let (pan, zoom) = flow::view_of(state);
         let natural = props.f64("cell_size").map_or(CELL, |side| side as f32);
-        let cell = (natural.min(width / size[1] as f32) * zoom).max(2.0);
-        let height = (size[0] as f32 * cell).clamp(60.0, MAX_HEIGHT);
+        let (cell, most) = fitted_cell(
+            [size[0] as f32, size[1] as f32],
+            vec2(width, ui.available_height()),
+            natural,
+            cx.alone,
+        );
+        let cell = (cell * zoom).max(2.0);
+        let height = (size[0] as f32 * cell).clamp(MIN_WELL, most);
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
         well(ui, theme, rect);
         let layout = Layout {

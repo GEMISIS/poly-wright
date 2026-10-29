@@ -602,3 +602,69 @@ fn a_tile_the_set_names_is_called_by_its_name() {
             .is_some()
     );
 }
+
+/// Live run 9's Level Editor shape: the map in a pane beside its tiles.
+const MAP_IN_A_PANE: &str = r#"
+panel_id: levels
+title: "Levels"
+layout: { split: { direction: horizontal, ratio: 0.7, a: map, b: tiles } }
+components:
+  - slot: map
+    component: view.tile_grid
+    bind: { item: "level/level-1" }
+    props: { part: tilemap, tiles_via_link: tileset }
+    controllers: [ctl.tile_paint, ctl.navigate]
+  - slot: tiles
+    component: view.gallery
+    bind: { linked: ["level/level-1", tileset] }
+"#;
+
+#[test]
+fn a_map_alone_in_its_pane_fits_the_pane_with_square_cells() {
+    let size = egui::vec2(1200.0, 800.0);
+    let harness = panel_harness(
+        view_of(MAP_IN_A_PANE, None),
+        host_with(separate_set()),
+        size,
+    );
+    let map = harness
+        .get_by_role_and_label(Role::Image, "Tile map, 4 x 3 cells")
+        .rect();
+    // A 4 x 3 map in a pane about 800 wide and 780 high: its cells are
+    // square and as big as the pane allows, with room under it for the
+    // zoom row and the tiles to paint with.
+    assert!(
+        map.height() > size.y * 0.6,
+        "the map is only {} high in a pane {} high",
+        map.height(),
+        size.y
+    );
+    assert!(
+        map.bottom() < size.y - 100.0,
+        "{map:?} leaves no room under it"
+    );
+    for label in ["Zoom in", "Fit"] {
+        let button = harness.get_by_role_and_label(Role::Button, label).rect();
+        assert!(button.bottom() <= size.y, "{label} at {button:?}");
+    }
+}
+
+#[test]
+fn a_map_alone_in_its_pane_still_zooms() {
+    let mut harness = panel_harness(
+        view_of(MAP_IN_A_PANE, None),
+        host_with(separate_set()),
+        egui::vec2(1200.0, 800.0),
+    );
+    let label = "Tile map, 4 x 3 cells";
+    let before = harness.get_by_role_and_label(Role::Image, label).rect();
+    harness
+        .get_by_role_and_label(Role::Button, "Zoom out")
+        .click();
+    harness.run_ok();
+    let after = harness.get_by_role_and_label(Role::Image, label).rect();
+    assert!(
+        after.height() < before.height(),
+        "{after:?} after {before:?}"
+    );
+}

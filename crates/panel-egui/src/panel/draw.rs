@@ -709,6 +709,7 @@ impl PanelView {
                 .collect();
             // A view filling its pane leaves the packs' controls under it
             // in view: with any, it takes what it needs instead.
+            let alone = fill;
             let fill = fill && wanted.is_empty();
             let mut response = ViewResponse::default();
             // A heavy transform with nothing yet waits on a person: only
@@ -746,6 +747,7 @@ impl PanelView {
                     playback,
                     linked,
                     fill,
+                    alone,
                 };
                 // The panel's picked tiles and frames, handed in for the
                 // frame.

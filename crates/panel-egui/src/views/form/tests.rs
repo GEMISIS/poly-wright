@@ -171,6 +171,7 @@ fn a_field_the_form_cannot_edit_is_never_an_input() {
                 region: None,
                 playback: Default::default(),
                 fill: false,
+                alone: false,
             };
             let mut out = ViewResponse::default();
             sync_drafts(state, &item);
