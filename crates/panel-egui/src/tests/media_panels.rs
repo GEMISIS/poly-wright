@@ -349,7 +349,7 @@ fn a_stale_working_copy_is_badged_and_cannot_be_saved() {
     );
 }
 
-/// A level: a tile map with two linked tiles.
+/// A level: a tile map whose `grid` field names its linked set's tiles.
 const LEVEL: &str = r#"
 panel_id: level
 title: "Level 1"
@@ -368,15 +368,15 @@ fn level_host() -> FakeHost {
     let mut level = item(
         "level",
         "one",
-        json!({"grid": [[0, 1, null], [null, 0, 1]]}),
+        json!({"grid": [["grass-top", "dirt", null], [null, "grass-top", "dirt"]]}),
     );
-    level.refs.insert(
-        "tiles".into(),
-        vec!["tile/grass".into(), "tile/water".into()],
-    );
+    let set = super::contracts::tile_set();
+    level.refs.insert("tiles".into(), vec![set.key.clone()]);
     host.items.insert(level.key.clone(), level);
     host.images
-        .insert("tile/grass".into(), egui::TextureId::Managed(0));
+        .insert(format!("{}@sheet", set.key), egui::TextureId::Managed(0));
+    host.sizes.insert(format!("{}@sheet", set.key), [128, 16]);
+    host.items.insert(set.key.clone(), set);
     host
 }
 
@@ -384,13 +384,13 @@ fn level_host() -> FakeHost {
 fn painting_a_cell_sets_that_cell_to_the_tile_in_hand() {
     let mut harness = panel_harness(view_of(LEVEL, None), level_host(), egui::vec2(600.0, 600.0));
     harness
-        .get_by_role_and_label(Role::Button, "Tile 2")
+        .get_by_role_and_label(Role::Button, "Tile dirt")
         .click();
     harness.run_ok();
     let map = harness
         .get_by_role_and_label(Role::Image, "Tile map, 3 x 2 cells")
         .rect();
-    // The top left cell holds tile 1; paint it with tile 2.
+    // The top left cell holds grass-top; paint it with dirt.
     harness.get_by_role_and_label(Role::Image, "Tile map, 3 x 2 cells");
     let cell = map.width().min(32.0 * 3.0) / 3.0;
     let at = map.min + egui::vec2(cell / 2.0, cell / 2.0);
@@ -404,7 +404,7 @@ fn painting_a_cell_sets_that_cell_to_the_tile_in_hand() {
     assert!(taken.mutations().contains(&&Mutation::SetField {
         item: "level/one".into(),
         path: "/grid/0/0".into(),
-        value: json!(1),
+        value: json!("dirt"),
     }));
     assert!(taken.errors.is_empty());
 }
@@ -617,6 +617,14 @@ fn sprite_viewer() -> Harness<'static, Bench> {
         ],
     }));
     frog.parts.push(index);
+    let states = json!([{"name": "idle", "frames": 4}, {"name": "hop", "frames": 2}]);
+    frog.specs.insert(
+        "sprite".into(),
+        super::contracts::spec(
+            panel_spec::contract::Contract::SpriteAnimation,
+            json!({"frame_size": "32x32", "fps": 8, "states": states}),
+        ),
+    );
     for file in ["art/frog-key.png", "art/frog.png"] {
         frog.parts
             .push(SlicePart::made("sprite", file, "image/png"));

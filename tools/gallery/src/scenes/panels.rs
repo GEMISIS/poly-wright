@@ -99,7 +99,7 @@ components:
   - slot: tiles
     component: view.gallery
     bind: { linked: [level/beach, tiles] }
-    props: { asset: content, caption: name }
+    props: { asset: sheet, caption: name }
   - slot: fields
     component: view.field_grid
     bind: { item: level/beach }
@@ -220,6 +220,7 @@ fn check_runner(stage: &mut Stage) {
             env: [("RUST_BACKTRACE".to_owned(), "1".to_owned())].into(),
             timeout_s: Some(600),
             scripts: Vec::new(),
+            before: Vec::new(),
             category: "check".to_owned(),
             can_remember: true,
         },

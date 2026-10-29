@@ -1,5 +1,5 @@
 //! Northstar's model, as the panels' scenes see it: brand assets with
-//! pictures, a slime sprite and its frames, tiles and a level, sounds, a
+//! pictures, a slime sprite and its frames, a tile set and a level, sounds, a
 //! video, a 3D model, notes and a diagram, a long issue list, daily
 //! metrics, a cast of characters, docs pages, an agent and a command.
 
@@ -50,11 +50,21 @@ parts:
   - { name: content, accepts: ["image/*"] }
 "#,
     r#"
-id: tile
-name: Tile
+id: tile-set
+name: Tile set
 fields: { type: object, properties: { name: { type: string } } }
 parts:
-  - { name: content, accepts: ["image/*"] }
+  - name: sheet
+    accepts: ["image/*"]
+    contract: tile_sheet@1
+    spec:
+      tile_size: 16
+      columns: 4
+      tiles:
+        - { name: grass, shape: fill }
+        - { name: sand, shape: fill }
+        - { name: water, shape: fill }
+        - { name: stone, shape: fill }
 "#,
     r#"
 id: level
@@ -65,7 +75,7 @@ fields:
     title: { type: string }
     grid: { type: array }
 refs:
-  - { name: tiles, kind: tile, many: true }
+  - { name: tiles, kind: tile-set }
 "#,
     r#"
 id: sound
@@ -255,18 +265,17 @@ pub fn sprite(m: &Model) {
     }
 }
 
-/// Level 1: a beach, 12 by 8 cells of grass, sand, water and stone.
+/// Level 1: a beach, 12 by 8 cells of grass, sand, water and stone, its
+/// cells naming the tiles of the beach tile set's one sheet.
 pub fn level(m: &Model) {
     let names = ["grass", "sand", "water", "stone"];
-    for name in names {
-        m.create("tile", name, json!({"name": name}));
-        m.asset(
-            &format!("tile/{name}"),
-            "content",
-            &format!("tiles/{name}.png"),
-            &art::png(&art::tile(name)),
-        );
-    }
+    m.create("tile-set", "beach", json!({"name": "Beach"}));
+    m.asset(
+        "tile-set/beach",
+        "sheet",
+        "tiles/beach.png",
+        &art::png(&art::tile_sheet(&names)),
+    );
     let grid: Vec<Vec<serde_json::Value>> = (0..8)
         .map(|row| {
             (0..12)
@@ -281,7 +290,7 @@ pub fn level(m: &Model) {
                     } else {
                         0
                     };
-                    json!(cell)
+                    json!(names[cell])
                 })
                 .collect()
         })
@@ -291,9 +300,7 @@ pub fn level(m: &Model) {
         "beach",
         json!({"title": "Level 1: the beach", "grid": grid}),
     );
-    for name in names {
-        m.link("level/beach", "tiles", &format!("tile/{name}"));
-    }
+    m.link("level/beach", "tiles", "tile-set/beach");
 }
 
 /// A theme tune, and cues on lanes.

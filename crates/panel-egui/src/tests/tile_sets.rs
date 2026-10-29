@@ -1,6 +1,7 @@
 //! A tile set's tiles painted one by one, shaped like live run 11's
 //! project: a `tileset` item whose `tiles` part keeps one 16 x 16 file
-//! per tile, named by its `tile_names`. Its Sprites & Tiles panel showed
+//! per tile (no `tile_sheet@1` sheet: each file is a card of its own, by
+//! its number). Its Sprites & Tiles panel showed
 //! the tiles in a gallery with nothing to open a clicked tile in; the
 //! tileset-editor preset puts a canvas beside the gallery that paints the
 //! tile picked there.
@@ -13,17 +14,8 @@ use serde_json::json;
 use super::media_panels::drag;
 use super::*;
 
-/// Run 11's tiles, in their order.
-const NAMES: [&str; 8] = [
-    "grass-top",
-    "dirt",
-    "leaf-platform",
-    "stone-platform",
-    "water-top",
-    "water",
-    "flower",
-    "grass-tuft",
-];
+/// How many tiles run 11's set had.
+const TILES: usize = 8;
 
 /// The set's key.
 const SET: &str = "tileset/pondside-tiles";
@@ -33,9 +25,9 @@ fn pondside() -> SliceItem {
     let mut set = item(
         "tileset",
         "pondside-tiles",
-        json!({"name": "Pondside Tiles", "tile_names": NAMES}),
+        json!({"name": "Pondside Tiles"}),
     );
-    for n in 1..=NAMES.len() {
+    for n in 1..=TILES {
         let path = format!("art/tiles/pondside-tiles-tiles-{n}.png");
         set.parts.push(SlicePart::made("tiles", &path, "image/png"));
     }
@@ -103,7 +95,9 @@ fn apply(harness: &mut Harness<'static, Bench>, mutations: &[Mutation]) {
 #[test]
 fn a_tile_picked_in_the_gallery_is_the_one_its_canvas_paints() {
     let mut harness = editor();
-    harness.get_by_role_and_label(Role::Button, "water").click();
+    harness
+        .get_by_role_and_label(Role::Button, "Pondside Tiles 6")
+        .click();
     harness.run_ok();
     changes(&mut harness);
     // One stroke on the picked tile is one change, to that tile's file.
@@ -147,7 +141,9 @@ fn a_stroke_on_another_tile_starts_that_tiles_own_layer() {
     );
     // Before the store has caught up, another tile is picked and painted:
     // its stroke is its own, never added to the first tile's layer.
-    harness.get_by_role_and_label(Role::Button, "dirt").click();
+    harness
+        .get_by_role_and_label(Role::Button, "Pondside Tiles 2")
+        .click();
     harness.run_ok();
     stroke(&mut harness, 2);
     let second = changes(&mut harness);

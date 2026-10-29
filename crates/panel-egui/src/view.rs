@@ -484,6 +484,10 @@ pub struct ViewResponse {
     /// A thing on a tile map dragged to another cell, when cells are
     /// wanted: reported once, when the drag ends.
     pub marker: Option<MarkerMove>,
+    /// The fix of a part that can't be shown was pressed (a tile map not
+    /// made, or not held to its contract, started over empty), when cells
+    /// are wanted: the pack that paints writes it.
+    pub fix: bool,
     /// Where the user asked the playhead to go, when transport is wanted.
     pub seek: Option<u64>,
     /// How long the content runs, from a timeline view, for the transport.

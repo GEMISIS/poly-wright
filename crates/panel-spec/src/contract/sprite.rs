@@ -215,7 +215,7 @@ impl SpriteSpec {
     pub fn sheet_size(&self) -> Option<(u32, u32)> {
         let (width, height) = self.frame()?;
         let most = self.states.iter().map(|state| state.frames).max()?;
-        let rows = u32::try_from(self.states.len()).ok()?;
+        let rows = u32::try_from(self.states.len()).unwrap_or(u32::MAX);
         Some((most * width, rows * height))
     }
 }

@@ -13,8 +13,8 @@
 //! formats every file.
 //!
 //! The reusable [`schema`] (a JSON Schema subset), [`mime`], [`path`],
-//! [`open`], [`hash`], [`placed`] and [`mod@pointer`] modules are shared by the crates
-//! built on this one.
+//! [`open`], [`hash`], [`contract`] and [`mod@pointer`] modules are shared by the
+//! crates built on this one.
 
 pub mod action;
 pub mod binding;
@@ -27,7 +27,6 @@ pub mod mime;
 pub mod model;
 pub mod open;
 pub mod path;
-pub mod placed;
 pub mod pointer;
 pub mod presets;
 pub mod raster;
@@ -36,7 +35,6 @@ pub mod shape;
 pub mod slice;
 pub mod spec;
 pub mod suggest;
-pub mod tiles;
 pub mod validate;
 pub mod yaml;
 

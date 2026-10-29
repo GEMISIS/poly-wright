@@ -17,6 +17,7 @@
 
 mod canvas;
 mod composite;
+pub(crate) mod contracted;
 mod frames;
 mod surface;
 mod tiles;
@@ -33,13 +34,16 @@ use crate::view::{ViewComponent, ViewCx};
 
 pub use canvas::{ImageCanvas, MAX_HEIGHT, MIN_HEIGHT, STALE, Viewport};
 pub use composite::{fitted_size, shrink};
-pub use frames::{Animation, Frame, SpriteSheet, frame_at, frames_of};
+pub use frames::{
+    Animation, Frame, INVALID_SPRITE, SheetState, SpriteSheet, frame_at, frames_of, sprite_states,
+};
 pub use surface::{Model3d, PreviewFrame, Video, Web};
 pub use tiles::{
-    CELL as TILE_CELL, GRID_MEMBERS, Grid, Look, Rows, Swatch, TILE_LINK, Target, TileGrid, grid_of,
+    CELL as TILE_CELL, CELLS, GRID, Grid, INVALID_MAP, INVALID_ROWS, Look, Read, START_EMPTY,
+    Swatch, TILE_LINK, Target, TileGrid, Unreadable, grid_of, link_of,
 };
 pub(crate) use tiles::{Drawn, draw_look, tile_hue, tile_picture};
-pub use tileset::{Legend, Tile, TileSet};
+pub use tileset::{Picture, Sheet, Tile, tiles_of};
 pub use timeline::{Audio, Lanes};
 
 /// Every media view.

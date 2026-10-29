@@ -1,30 +1,28 @@
 use egui::{Pos2, Role, vec2};
 use egui_kittest::kittest::Queryable;
-use panel_spec::slice::{ModelSlice, SlicePart};
+use panel_spec::slice::ModelSlice;
 use serde_json::{Value, json};
 
 use crate::media::tiles::{CELL, TileGrid};
-use crate::tests::{ViewBench, item, view_harness};
+use crate::tests::contracts::{LAYOUT, level as map_level};
+use crate::tests::{ViewBench, view_harness};
 use crate::view::MarkerMove;
 
-const MAP: &str = "Tile map, 4 x 3 cells; on it: Flies 1, Goal 1";
+const MAP: &str = "Tile map, 4 x 3 cells; on it: Fly 1, Goal 1";
 
-/// A level whose layout part places a fly and a goal as bare cells.
+/// A level whose map places a fly and a goal.
 fn level() -> ModelSlice {
-    let mut one = item("level", "one", json!({"title": "One"}));
-    let mut part = SlicePart::made("layout", "levels/one.json", "application/json");
-    part.value = Some(json!({
-        "rows": [[0, 0, 0, 0], [0, 0, 0, 0], [1, 1, 1, 1]],
-        "flies": [[1, 0]],
-        "goal": [3, 1],
-    }));
-    one.parts.push(part);
-    ModelSlice::Item { item: one }
+    let map = json!({"width": 4, "height": 3, "tileset": "pond",
+        "grid": [[null, null, null, null], [null, null, null, null], ["dirt", "dirt", "dirt", "dirt"]],
+        "entities": [{"kind": "fly", "x": 1, "y": 0}, {"kind": "goal", "x": 3, "y": 1}]});
+    ModelSlice::Item {
+        item: map_level(Some(map)),
+    }
 }
 
 fn harness(state: Value) -> egui_kittest::Harness<'static, ViewBench> {
     let mut bench = ViewBench::new(level());
-    bench.props.insert("part".into(), json!("layout"));
+    bench.props.insert("part".into(), json!(LAYOUT));
     bench.needs.cells = true;
     bench.state = state;
     view_harness(TileGrid, bench, vec2(400.0, 400.0))
@@ -55,7 +53,7 @@ fn dragging_a_marker_moves_it_once_and_paints_nothing() {
     assert_eq!(
         moves(&harness),
         [MarkerMove {
-            pointer: "/flies/0".into(),
+            pointer: "/entities/0".into(),
             to: [1, 3]
         }]
     );
@@ -70,7 +68,7 @@ fn dragging_a_marker_moves_it_once_and_paints_nothing() {
     // A fly gone from the map before it shows the move is drawn nowhere.
     let mut gone = level();
     if let ModelSlice::Item { item } = &mut gone {
-        item.parts[0].value.as_mut().unwrap()["flies"] = json!([]);
+        item.parts[0].value.as_mut().unwrap()["entities"] = json!([]);
     }
     harness.state_mut().slice = gone;
     harness.run_ok();
