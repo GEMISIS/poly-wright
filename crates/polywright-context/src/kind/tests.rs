@@ -739,7 +739,9 @@ fn a_field_is_labelled_by_its_title_else_its_name_in_words() {
         "name": {"type": "string", "title": "Full name"},
         "move_speed": {"type": "number"},
     }}));
-    let (catalog, problems) = build(vec![hero, scene(), bare("plain")]);
+    let mut loose = bare("loose");
+    loose.fields = Some(json!({"type": "object"}));
+    let (catalog, problems) = build(vec![hero, scene(), bare("plain"), loose]);
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(catalog.field_label("character", "name"), "Full name");
     assert_eq!(catalog.field_label("character", "move_speed"), "Move speed");
@@ -748,4 +750,5 @@ fn a_field_is_labelled_by_its_title_else_its_name_in_words() {
     assert_eq!(catalog.field_label("scene", "truncated"), "Truncated");
     assert_eq!(catalog.field_label("plain", "hit_points"), "Hit points");
     assert_eq!(catalog.field_label("nothing", "hp"), "Hp");
+    assert_eq!(catalog.field_label("loose", "max_hp"), "Max hp");
 }

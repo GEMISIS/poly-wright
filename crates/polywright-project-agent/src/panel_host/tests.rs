@@ -640,6 +640,17 @@ fn a_button_that_adds_a_picture_asks_for_one_more_than_the_part_holds() {
         ..crate::tests::routing::mine("brand-maker", Vec::new(), false)
     };
     unit.rig.store.inner.save_specialist(&maker).unwrap();
+    // The shore keeps one picture in the part, and another file elsewhere.
+    {
+        use polywright_context::testing::Seed;
+        let key = polywright_core::item::ItemKey::parse("brand_asset/shore").unwrap();
+        let mut shore = service.item(&key).unwrap().unwrap();
+        for (slot, path) in [("content", "art/shore.png"), ("notes", "art/shore.txt")] {
+            let file = crate::tests::kinds::part(slot, path, "image/png", path.as_bytes());
+            shore.parts.push(file);
+        }
+        service.store.save_item(&shore).unwrap();
+    }
     let variant = InvokeAsk {
         agent: "brand-maker".to_owned(),
         prompt: "One more".to_owned(),

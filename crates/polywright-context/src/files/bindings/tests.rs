@@ -250,3 +250,23 @@ fn a_rebind_names_the_constant_it_moves_and_an_unbind_logs_no_file() {
     p.store.undo(last.seq, Actor::User, false).unwrap();
     assert_eq!(mira(&p).constants[0].name, "AGE");
 }
+
+#[test]
+fn a_whole_record_that_keeps_its_bindings_logs_only_what_it_changed() {
+    let p = project();
+    bound_mira(&p);
+    let mut record = mira(&p);
+    record.fields.insert("town".into(), json!("Bergen"));
+    p.store
+        .apply_record(record, Actor::User, Origin::System, None)
+        .unwrap();
+    let entries = p.store.log().entries().unwrap();
+    let Some(Entry::Mutation(last)) = entries.last() else {
+        panic!("{entries:?}")
+    };
+    assert_eq!(last.effects.len(), 1, "{:?}", last.effects);
+    assert_eq!(
+        serde_json::to_value(&last.mutation).unwrap()["path"],
+        json!("/town")
+    );
+}
