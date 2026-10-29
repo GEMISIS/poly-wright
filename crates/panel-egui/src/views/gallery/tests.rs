@@ -242,6 +242,22 @@ fn an_animated_part_shows_its_pieces_by_role_never_by_number() {
 }
 
 #[test]
+fn a_set_that_names_its_tiles_but_has_no_pictures_is_one_card() {
+    // Live run 12's tile set named twelve tiles and made none: the set is
+    // one card with its initial, not twelve empty ones.
+    let set = crate::tests::item(
+        "tileset",
+        "pond-bank",
+        json!({"tile_names": ["grass-top", "dirt", "reed"]}),
+    );
+    let bench = ViewBench::new(ModelSlice::Collection { items: vec![set] })
+        .props(json!({"asset": "tiles"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert_eq!(harness.query_all_by_role(Role::Button).count(), 1);
+    assert!(harness.query_by_label("grass-top").is_none());
+}
+
+#[test]
 fn a_piece_has_a_role_only_in_an_animated_part() {
     let hero = animated_hero();
     let pictures = hero.pictures("sprite_sheet");

@@ -660,3 +660,111 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
     );
     assert_eq!(host.command_unavailable("command/test"), None);
 }
+
+/// A task of `agent` called `title`, made at minute `at`, that ended as
+/// `state` and filled `target` (`kind`, `id`) when it names one.
+fn task_about(
+    title: &str,
+    at: u32,
+    state: serde_json::Value,
+    target: Option<(&str, &str)>,
+) -> polywright_core::task::TaskRecord {
+    let mut task = serde_json::json!({
+        "id": format!("task_{at}"),
+        "specialist": "pixel-artist",
+        "title": title,
+        "instructions": "Make it",
+        "workdir": "/p",
+        "created_at": format!("2026-10-29T12:{at:02}:00Z"),
+        "status": state,
+        "disposition": "pending",
+    });
+    if let Some((kind, id)) = target {
+        task["landing"] = serde_json::json!({
+            "files": [],
+            "items": {"agent": "pixel-artist", "produces": [], "target": {"kind": kind, "id": id}},
+        });
+    }
+    serde_json::from_value(task).unwrap()
+}
+
+#[test]
+fn a_failure_about_items_the_panel_never_shows_is_not_its_agents_state_there() {
+    // Live run 12's Character Sprites header said the Pixel Artist failed:
+    // its newest task, the tileset's, which that panel never shows.
+    let failed = serde_json::json!({"state": "failed", "message": "bad grid"});
+    let done = serde_json::json!({"state": "succeeded"});
+    let tasks = [
+        task_about(
+            "Slice: character/beetle",
+            1,
+            done,
+            Some(("character", "beetle")),
+        ),
+        task_about(
+            "Slice: tileset/pond-bank",
+            2,
+            failed.clone(),
+            Some(("tileset", "pond-bank")),
+        ),
+    ];
+    let mut cache = SliceCache::default();
+    let binding = items("character");
+    let state = ViewState::default();
+    let beetle = SliceItem::new("character", "beetle");
+    cache.arrived(
+        0,
+        vec![(
+            slice_key(&binding, &state),
+            ModelSlice::Collection {
+                items: vec![beetle],
+            },
+        )],
+    );
+    let (pictures, media) = (Pictures::default(), Media::default());
+    let (model, live, frames) = (
+        ModelSnapshot::default(),
+        LiveFrames::default(),
+        VideoFrames::default(),
+    );
+    let host_of = |cache, tasks| UiHost {
+        panel: "characters",
+        cache,
+        pictures: &pictures,
+        media: &media,
+        frames: &frames,
+        web_live: false,
+        live: &live,
+        model: &model,
+        actions: &[],
+        tasks,
+    };
+    let host = host_of(&cache, &tasks);
+    assert_eq!(host.agent_state("pixel-artist"), Some(ActionState::Done));
+    assert_eq!(
+        host.agent_last_task("pixel-artist").as_deref(),
+        Some("Slice: character/beetle")
+    );
+    // A panel showing the tileset says it failed.
+    let mut both = SliceCache::default();
+    let pond = SliceItem::new("tileset", "pond-bank");
+    both.arrived(
+        0,
+        vec![(
+            slice_key(&items("tileset"), &state),
+            ModelSlice::Collection { items: vec![pond] },
+        )],
+    );
+    let host = host_of(&both, &tasks);
+    assert!(matches!(
+        host.agent_state("pixel-artist"),
+        Some(ActionState::Failed { .. })
+    ));
+    // A failure whose items aren't known still says so.
+    let unknown = [task_about("Slice: code", 3, failed, None)];
+    let host = host_of(&cache, &unknown);
+    assert!(matches!(
+        host.agent_state("pixel-artist"),
+        Some(ActionState::Failed { .. })
+    ));
+}

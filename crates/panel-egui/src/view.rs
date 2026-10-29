@@ -155,8 +155,9 @@ pub trait ViewHost {
 
     /// Where the agent `agent` stands, by its newest task wherever it was
     /// started (a panel's button, the conversation): going, waiting on the
-    /// user, or how it last ended; `None` when it has done nothing yet, or
-    /// the host doesn't know.
+    /// user, or how it last ended (a failure about items the panel shows
+    /// none of is another panel's, and left out); `None` when it has done
+    /// nothing yet, or the host doesn't know.
     fn agent_state(&self, _agent: &str) -> Option<ActionState> {
         None
     }

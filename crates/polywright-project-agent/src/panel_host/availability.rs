@@ -122,7 +122,7 @@ impl Service {
         let commands = self.command_items();
         let root = &self.project.root;
         for (key, spec) in commands.iter().filter(|(key, _)| wanted(key)) {
-            if let Some(why) = super::runner::unavailable(root, spec) {
+            if let Some(why) = super::runner::unavailable(root, &self.surroundings.apps, spec) {
                 found.insert(key.clone(), why);
             }
         }

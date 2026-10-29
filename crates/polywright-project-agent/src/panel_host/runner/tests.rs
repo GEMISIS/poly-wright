@@ -39,7 +39,7 @@ fn spec(argv: &[&str]) -> CommandSpec {
 fn run(rig: &Rig, spec: &CommandSpec) -> (Arc<Stop>, mpsc::Receiver<(Exit, Output)>) {
     let (sent, ended) = mpsc::channel();
     let done: Done = Box::new(move |exit, output| sent.send((exit, output)).unwrap());
-    let stop = start(rig.temp.path(), spec, &rig.jobs, done).unwrap();
+    let stop = start(rig.temp.path(), &[], spec, &rig.jobs, done).unwrap();
     (stop, ended)
 }
 
@@ -175,17 +175,52 @@ fn a_run_that_cant_start_says_why() {
     let rig = rig();
     let done = || -> Done { Box::new(|_, _| panic!("nothing ran")) };
     let empty = spec(&[]);
-    let error = start(rig.temp.path(), &empty, &rig.jobs, done()).unwrap_err();
+    let error = start(rig.temp.path(), &[], &empty, &rig.jobs, done()).unwrap_err();
     assert!(error.contains("names no program"), "{error}");
     let missing = spec(&["polywright-no-such-program"]);
-    let error = start(rig.temp.path(), &missing, &rig.jobs, done()).unwrap_err();
+    let error = start(rig.temp.path(), &[], &missing, &rig.jobs, done()).unwrap_err();
     assert!(
         error.starts_with("polywright-no-such-program couldn't start"),
         "{error}"
     );
     let mut elsewhere = spec(&["true"]);
     elsewhere.cwd = Some("../outside".to_owned());
-    assert!(start(rig.temp.path(), &elsewhere, &rig.jobs, done()).is_err());
+    assert!(start(rig.temp.path(), &[], &elsewhere, &rig.jobs, done()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_installed_as_an_app_is_there_and_runs_from_its_bundle() {
+    use std::os::unix::fs::PermissionsExt;
+    // Live run 12: Godot in /Applications, on no PATH; its Run button said
+    // "godot isn't installed".
+    let rig = rig();
+    let apps = rig.temp.path().join("Applications");
+    let macos = apps.join("Godot.app/Contents/MacOS");
+    std::fs::create_dir_all(&macos).unwrap();
+    std::fs::write(
+        macos.join("Godot"),
+        "#!/bin/sh\necho \"from the app: $1\"\n",
+    )
+    .unwrap();
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(macos.join("Godot"), mode).unwrap();
+    let mut godot = spec(&["godot", "--path"]);
+    godot
+        .env
+        .insert("PATH".to_owned(), "/usr/bin:/bin".to_owned());
+    let root = rig.temp.path();
+    assert_eq!(unavailable(root, std::slice::from_ref(&apps), &godot), None);
+    assert_eq!(
+        unavailable(root, &[], &godot).as_deref(),
+        Some("godot isn't installed")
+    );
+    let (sent, done) = mpsc::channel();
+    let told: Done = Box::new(move |exit, output| sent.send((exit, output)).unwrap());
+    start(root, &[apps], &godot, &rig.jobs, told).unwrap();
+    let (exit, output) = ended(&done);
+    assert!(exit.success, "{output:?}");
+    assert_eq!(output.stdout, "from the app: --path\n");
 }
 
 #[cfg(unix)]
@@ -199,7 +234,7 @@ fn a_command_whose_program_is_missing_says_so_without_running_it() {
     let root = temp.path();
     let mode = std::fs::Permissions::from_mode(0o755);
     std::fs::set_permissions(root.join("bin/godot"), mode).unwrap();
-    let why = |spec: &CommandSpec| unavailable(root, spec);
+    let why = |spec: &CommandSpec| unavailable(root, &[], spec);
     assert_eq!(
         why(&spec(&["polywright-no-such-program", "--path", "."])).as_deref(),
         Some("polywright-no-such-program isn't installed")

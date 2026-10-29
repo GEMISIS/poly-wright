@@ -531,3 +531,48 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
     assert_eq!(human_size(1), "1 byte");
     assert_eq!(human_size(3_000_000_000), "2.8 GB");
 }
+
+#[test]
+fn a_files_name_says_its_folder() {
+    // Live run 12's Playtest list read "player.gd", "level_1.tscn": which
+    // folder each was in, it never said.
+    let player = item(
+        "file",
+        "scripts/player.gd",
+        json!({"name": "player.gd", "path": "scripts/player.gd"}),
+    );
+    assert_eq!(cell(&player, "name"), "scripts/player.gd");
+    let top = item(
+        "file",
+        "project.godot",
+        json!({"name": "project.godot", "path": "project.godot"}),
+    );
+    assert_eq!(cell(&top, "name"), "project.godot");
+    // Another kind's name, or a name that isn't its path's, is as it is.
+    let other = item("doc", "a", json!({"name": "a.md", "path": "docs/a.md"}));
+    assert_eq!(cell(&other, "name"), "a.md");
+    let renamed = item("file", "x", json!({"name": "Main", "path": "src/main.rs"}));
+    assert_eq!(cell(&renamed, "name"), "Main");
+}
+
+#[test]
+fn tasks_are_listed_newest_first_until_sorted() {
+    // Live run 12's Playtest task list led with its setup's "Design the
+    // ... agent" tasks, the oldest. Task ids are made in time order.
+    let tasks = vec![
+        item(
+            "task",
+            "task_0001",
+            json!({"title": "Design the Pixel Artist agent"}),
+        ),
+        item("task", "task_0002", json!({"title": "Build scenes"})),
+        item("task", "task_0003", json!({"title": "Fix the hop"})),
+    ];
+    let columns = columns_of(&["title"]);
+    assert_eq!(sorted(&tasks, &columns, None), [2, 1, 0]);
+    assert_eq!(sorted(&tasks, &columns, Some((0, false))), [1, 0, 2]);
+    // Other kinds keep the order given.
+    let mut mixed = tasks.clone();
+    mixed.push(item("file", "a", json!({"title": "A"})));
+    assert_eq!(sorted(&mixed, &columns, None), [0, 1, 2, 3]);
+}

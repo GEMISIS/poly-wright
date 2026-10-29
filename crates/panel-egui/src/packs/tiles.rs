@@ -26,7 +26,9 @@ use panel_spec::slice::{ModelSlice, MutationKind, ViewState};
 use serde_json::{Map, Value, json};
 
 use crate::fields::humanize;
-use crate::media::{Drawn, Grid, Look, Swatch, Target, draw_look, grid_of, tileset};
+use crate::media::{
+    Drawn, Grid, Look, Swatch, Target, draw_look, grid_of, tile_hue, tile_picture, tileset,
+};
 use crate::pack::{ControllerPack, PackCx, PackOutput, refusal};
 use crate::packs::{pack_state, reason};
 use crate::view::{Props, ViewNeeds, ViewResponse};
@@ -35,6 +37,8 @@ use crate::view::{Props, ViewNeeds, ViewResponse};
 pub const PLAIN: usize = 8;
 /// A palette swatch's side.
 pub const SWATCH: f32 = 32.0;
+/// Room either side of the name on a tile with no picture.
+pub const CHIP_PAD: f32 = 8.0;
 /// What the eraser is called.
 pub const ERASE: &str = "Erase";
 /// What the hand-back-to-selecting tool is called.
@@ -132,22 +136,42 @@ fn view_state<'a>(state: &'a mut ViewState, cx: &PackCx<'_>) -> &'a mut Value {
 
 /// Draw one swatch of the palette; whether it was clicked.
 fn swatch(ui: &mut Ui, cx: &PackCx<'_>, map: &Grid<'_>, one: &Swatch, picked: bool) -> bool {
-    let (rect, press) = ui.allocate_exact_size(vec2(SWATCH, SWATCH), Sense::click());
-    let drawn = Drawn {
-        set: &map.set,
-        asset: tileset::CONTENT,
-        rounding: 4.0,
-    };
+    let theme = cx.theme;
+    let pictured = tile_picture(cx.host, &map.set, one.tile, (SWATCH * 2.0) as u32).is_some();
+    // A named tile with no picture (yet) is a chip with its name on it,
+    // whole (live run 12's set was made with no pictures).
+    let chip = one.name.clone().filter(|_| !pictured).map(|name| {
+        let font = theme.font(theme.caption_size);
+        ui.painter().layout_no_wrap(name, font, theme.text)
+    });
+    let width = chip
+        .as_ref()
+        .map_or(SWATCH, |name| (name.size().x + 2.0 * CHIP_PAD).max(SWATCH));
+    let (rect, press) = ui.allocate_exact_size(vec2(width, SWATCH), Sense::click());
     let mark = tileset::value_text(&one.value);
-    ui.painter().rect_filled(rect, 4.0, cx.theme.inset);
-    draw_look(
-        ui.painter(),
-        cx.host,
-        cx.theme,
-        &drawn,
-        (&Look::Tile(one.tile), rect),
-        mark.as_deref(),
-    );
+    ui.painter().rect_filled(rect, 4.0, theme.inset);
+    match chip {
+        Some(name) => {
+            let painter = ui.painter();
+            painter.rect_filled(rect.shrink(1.0), 4.0, tile_hue(theme, one.tile));
+            painter.galley(rect.center() - name.size() / 2.0, name, theme.text);
+        }
+        None => {
+            let drawn = Drawn {
+                set: &map.set,
+                asset: tileset::CONTENT,
+                rounding: 4.0,
+            };
+            draw_look(
+                ui.painter(),
+                cx.host,
+                theme,
+                &drawn,
+                (&Look::Tile(one.tile), rect),
+                mark.as_deref(),
+            );
+        }
+    }
     let stroke = match picked {
         true => egui::Stroke::new(2.0, cx.theme.accent),
         false => egui::Stroke::new(1.0, cx.theme.hairline),

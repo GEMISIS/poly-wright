@@ -38,6 +38,7 @@ impl World {
             home: Some(self.home.clone()),
             projects: self.projects.clone(),
             path: vec![self.home.join("missing"), self.bin.clone()],
+            apps: vec![self.home.join("Applications")],
         }
     }
 
@@ -351,9 +352,9 @@ fn projects_of_any_kind_give_their_tools_away() {
 #[test]
 fn installed_tools_are_found_along_path() {
     let world = world();
-    fs::write(world.bin.join("git"), "").unwrap();
-    fs::write(world.bin.join("cargo.exe"), "").unwrap();
-    fs::write(world.bin.join("pnpm.cmd"), "").unwrap();
+    for name in ["git", "cargo.exe", "pnpm.cmd"] {
+        installed_program(&world.bin.join(name));
+    }
     fs::create_dir_all(world.bin.join("node")).unwrap();
     let evidence = world.gather();
     assert_eq!(evidence.tools, ["git", "cargo", "pnpm"]);
@@ -366,6 +367,30 @@ fn installed_tools_are_found_along_path() {
         report.contains("Installed tools: git, cargo, pnpm\n"),
         "{report}"
     );
+}
+
+/// Write a program at `path`, one the system can run.
+fn installed_program(path: &Path) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn a_tool_installed_as_an_app_is_installed() {
+    // Live run 12: Godot in /Applications, on no PATH, read as "not found".
+    let world = world();
+    installed_program(
+        &world
+            .home
+            .join("Applications/Godot.app/Contents/MacOS/Godot"),
+    );
+    let report = world.gather().report(&world.projects);
+    assert!(report.contains("Installed tools: godot\n"), "{report}");
 }
 
 #[test]

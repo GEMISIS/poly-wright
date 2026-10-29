@@ -224,3 +224,102 @@ fn each_named_cell_draws_its_tile_and_empty_cells_draw_none() {
         }
     }
 }
+
+/// Live run 12's shape: the layout's `tile_legend` a list of the names,
+/// its tile set made with no pictures at all; `named` gives the set its
+/// own `tile_names` too, as run 12's did.
+fn pictureless(named: bool) -> FakeHost {
+    let mut level = level(false);
+    let layout = level.parts[0].value.as_mut().unwrap();
+    layout["tile_legend"] = json!(NAMES);
+    let mut fields = json!({"title": "Hop Tileset", "tile_size": 16});
+    if named {
+        fields["tile_names"] = json!(NAMES);
+    }
+    host_with(level, item("tileset", "hop-tileset", fields))
+}
+
+/// Every text drawn, with where.
+fn texts(harness: &Harness<'static, Bench>) -> Vec<(String, egui::Rect)> {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) => Some((
+                text.galley.text().to_owned(),
+                text.galley.rect.translate(text.pos.to_vec2()),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn with_no_pictures_the_palette_offers_every_named_tile_by_name() {
+    for named in [false, true] {
+        let mut harness = harness_of(pictureless(named));
+        let drawn = texts(&harness);
+        for name in NAMES {
+            let button = harness
+                .query_by_role_and_label(Role::Button, &format!("Tile {name}"))
+                .unwrap_or_else(|| panic!("no {name} in the palette (named set: {named})"))
+                .rect();
+            // Its name is written on it, whole and inside it.
+            assert!(
+                drawn
+                    .iter()
+                    .any(|(text, at)| text == name && button.contains_rect(*at)),
+                "{name} not written inside {button:?}: {drawn:?}"
+            );
+        }
+        harness.get_by_label("Tile stone-platform").click();
+        harness.run_ok();
+        changes(&mut harness);
+        let at = cell(&harness, [0.0, 0.0]);
+        tap(&mut harness, at);
+        assert_eq!(
+            changes(&mut harness),
+            one_cell("/grid/0/0", json!("stone-platform"))
+        );
+    }
+}
+
+#[test]
+fn a_cells_name_is_written_only_where_it_fits() {
+    // Live run 12's map wrote each cell's name across its neighbours.
+    let mut level = level(false);
+    let layout = level.parts[0].value.as_mut().unwrap();
+    layout["tile_legend"] = json!(NAMES);
+    layout["grid"] = json!([vec!["stone-platform"; 30], vec!["dirt"; 30]]);
+    let set = item("tileset", "hop-tileset", json!({"tile_size": 16}));
+    let harness = harness_with(CHECK, host_with(level, set));
+    let map = harness
+        .get_by_role_and_label(Role::Image, "Tile map, 30 x 2 cells")
+        .rect();
+    let side = map.width().min(crate::media::TILE_CELL * 30.0) / 30.0;
+    let written: Vec<(String, egui::Rect)> = texts(&harness)
+        .into_iter()
+        .filter(|(_, at)| map.contains(at.center()))
+        .collect();
+    assert!(!written.is_empty(), "no cell says what it is");
+    for (text, at) in &written {
+        assert!(
+            at.width() <= side,
+            "{text} is {} wide in a {side} cell",
+            at.width()
+        );
+    }
+    // Hovered, a cell says its whole name.
+    let mut harness = harness;
+    harness.hover_at(map.min + egui::vec2(side * 2.5, side * 0.5));
+    for _ in 0..40 {
+        harness.step();
+    }
+    assert!(
+        texts(&harness)
+            .iter()
+            .any(|(text, at)| text == "stone-platform" && at.width() > side),
+        "no whole name on hover"
+    );
+}

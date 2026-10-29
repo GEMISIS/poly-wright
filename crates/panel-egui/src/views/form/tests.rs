@@ -72,6 +72,30 @@ fn a_read_only_grid_shows_every_field_as_text() {
 }
 
 #[test]
+fn a_number_read_only_says_its_unit() {
+    // Live run 12's Sound Effects panel read "Length 0.4", no unit.
+    let effect = crate::tests::item(
+        "sound_effect",
+        "hop",
+        json!({"duration": 0.4, "size": 2048, "count": 3, "label": "4"}),
+    );
+    let mut bench = ViewBench::new(ModelSlice::Item { item: effect });
+    bench.host.schemas.insert(
+        "sound_effect".into(),
+        json!({"type": "object", "properties": {
+            "duration": {"type": "number", "format": "unit:seconds", "title": "Length"},
+            "size": {"type": "integer", "format": "unit:bytes"},
+            "count": {"type": "integer"},
+            "label": {"type": "string", "format": "unit:seconds"}
+        }}),
+    );
+    let harness = view_harness(FieldGrid, bench, size());
+    for shown in ["0.4 seconds", "2.0 KB", "3", "4"] {
+        assert!(harness.query_by_label(shown).is_some(), "no {shown}");
+    }
+}
+
+#[test]
 fn a_schema_gives_booleans_and_lists_and_refs_their_words() {
     let mut bench = pet_bench();
     bench.needs = ViewNeeds::default();

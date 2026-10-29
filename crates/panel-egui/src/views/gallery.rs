@@ -121,8 +121,10 @@ impl ViewComponent for Gallery {
                         .filter(|(address, _)| *address == tile.slot)
                         .find_map(|(_, part)| piece_role(item, slot, part))
                 };
-                match set.tiles.len() {
-                    0 | 1 => vec![(item, None, None, None)],
+                // One card for an item with no pictures, however many
+                // tiles its set names.
+                match (set.tiles.len(), pictures.is_empty()) {
+                    (0 | 1, _) | (_, true) => vec![(item, None, None, None)],
                     _ => set
                         .tiles
                         .into_iter()

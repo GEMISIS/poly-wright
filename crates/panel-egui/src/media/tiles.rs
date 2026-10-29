@@ -227,8 +227,9 @@ fn in_part<'a>(doc: &'a Value, props: &Props<'_>) -> (String, Option<&'a Value>)
 }
 
 /// The names a part gives its tiles, in order: the first of
-/// [`ORDER_MEMBERS`] it has, else the ids of a legend that lists its
-/// tiles ([`listed_legend`]), in its order.
+/// [`ORDER_MEMBERS`] it has, else a legend kept as a list of names (live
+/// run 12's `tile_legend`) less its empty one, else the ids of a legend
+/// that lists its tiles ([`listed_legend`]), in its order.
 fn tile_order(doc: Option<&Value>) -> Vec<String> {
     let Some(doc) = doc else {
         return Vec::new();
@@ -245,6 +246,15 @@ fn tile_order(doc: Option<&Value>) -> Vec<String> {
     let listed = LEGEND_MEMBERS
         .into_iter()
         .find_map(|name| doc.get(name).and_then(Value::as_array));
+    let names: Option<Vec<&str>> =
+        listed.and_then(|entries| entries.iter().map(Value::as_str).collect());
+    if let Some(names) = names {
+        return names
+            .into_iter()
+            .filter(|name| !is_empty_name(&json!(name)))
+            .map(str::to_owned)
+            .collect();
+    }
     listed
         .and_then(|entries| listed_legend(entries))
         .map(|legend| {
@@ -439,6 +449,28 @@ impl Grid<'_> {
         }
     }
 
+    /// What hovering the cell `[row, col]` says: its tile's name (else
+    /// what it holds) and what stands on it; none for an empty cell with
+    /// nothing on it.
+    pub fn tip(&self, [row, col]: [usize; 2]) -> Option<String> {
+        let look = match col < self.width(row) {
+            true => self.look(row, col),
+            false => Look::Empty,
+        };
+        let named = |at: usize| self.names.get(at).filter(|name| !name.is_empty()).cloned();
+        let name = match look {
+            Look::Empty => None,
+            Look::Tile(at) => named(at).or_else(|| self.text(row, col)),
+            _ => self.text(row, col),
+        };
+        let on = self.entities.iter().filter(|one| one.cell == [row, col]);
+        let all: Vec<String> = name
+            .into_iter()
+            .chain(on.map(|one| one.label.clone()))
+            .collect();
+        (!all.is_empty()).then(|| all.join(" · "))
+    }
+
     /// What the cell `[row, col]` (one that is there) holds.
     pub fn look(&self, row: usize, col: usize) -> Look {
         let text = self.text(row, col);
@@ -487,7 +519,8 @@ impl Grid<'_> {
 
     /// The tiles a palette offers, each with what it writes: each tile the
     /// legend names (a map of characters always has one); with no legend,
-    /// each tile of the set, or `plain` numbered ones when it has none,
+    /// each tile of the set or each name, whichever are more, or `plain`
+    /// numbered ones when there are none,
     /// each written as the map's cells are (its name in a map of names).
     pub fn palette(&self, plain: usize) -> Vec<Swatch> {
         let name_of = |tile: usize| {
@@ -506,9 +539,11 @@ impl Grid<'_> {
                 })
                 .collect();
         }
-        let count = match self.set.tiles.len() {
-            0 => plain,
-            linked => linked,
+        // A set made with no pictures yet stands as one tile: the names
+        // say how many there are.
+        let count = match (self.set.tiles.len(), self.names.len()) {
+            (0, 0) => plain,
+            (linked, named) => linked.max(named),
         };
         (0..count)
             .map(|tile| Swatch {
@@ -679,14 +714,10 @@ pub(crate) fn draw_look(
     let max = (rect.width() * 2.0).ceil() as u32;
     let (picture, hue) = match look {
         Look::Empty => return,
-        Look::Tile(at) => {
-            let tile = drawn.set.tiles.get(*at);
-            let picture = tile.and_then(|tile| {
-                let texture = host.image(&tile.item, &tile.slot, max)?;
-                Some((texture, tile.uv()))
-            });
-            (picture, theme.series(*at).gamma_multiply(0.7))
-        }
+        Look::Tile(at) => (
+            tile_picture(host, drawn.set, *at, max),
+            tile_hue(theme, *at),
+        ),
         Look::Item(key) => {
             let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             let picture = host.image(key, drawn.asset, max).map(|id| (id, full));
@@ -701,17 +732,64 @@ pub(crate) fn draw_look(
         }
         None => {
             painter.rect_filled(rect.shrink(1.0), drawn.rounding, hue);
-            if let Some(label) = label.filter(|_| rect.width() >= MIN_MARKED) {
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    theme.font((rect.width() * 0.5).min(theme.body_size)),
-                    theme.text,
-                );
+            let font = theme.font((rect.width() * 0.5).min(theme.body_size));
+            let fits = label
+                .filter(|_| rect.width() >= MIN_MARKED)
+                .and_then(|label| fitting(painter, label, font, theme.text, rect.width() - 2.0));
+            if let Some(galley) = fits {
+                let at = rect.center() - galley.size() / 2.0;
+                painter.galley(at, galley, theme.text);
             }
         }
     }
+}
+
+/// The picture of the tile at `at` of `set`, at most `max` pixels, and
+/// the part of it the tile is; none when it has none (yet).
+pub(crate) fn tile_picture(
+    host: &dyn ViewHost,
+    set: &TileSet,
+    at: usize,
+    max: u32,
+) -> Option<(egui::TextureId, Rect)> {
+    let tile = set.tiles.get(at)?;
+    let texture = host.image(&tile.item, &tile.slot, max)?;
+    Some((texture, tile.uv()))
+}
+
+/// The colour a tile with no picture is filled with, by its place.
+pub(crate) fn tile_hue(theme: &Theme, at: usize) -> Color32 {
+    theme.series(at).gamma_multiply(0.7)
+}
+
+/// `label` laid out in `font` no wider than `width`: whole, else its
+/// words' initials (`stone-platform` is `sp`), else its first three
+/// letters, else its first; none when not even that fits.
+fn fitting(
+    painter: &Painter,
+    label: &str,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+) -> Option<std::sync::Arc<egui::Galley>> {
+    let words: Vec<&str> = label
+        .split(['-', '_', ' '])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let initials: String = words
+        .iter()
+        .filter_map(|word| word.chars().next())
+        .collect();
+    let mut tries = vec![label.to_owned()];
+    if words.len() > 1 {
+        tries.push(initials);
+    }
+    tries.push(label.chars().take(3).collect());
+    tries.push(label.chars().take(1).collect());
+    tries.into_iter().find_map(|text| {
+        let galley = painter.layout_no_wrap(text, font.clone(), color);
+        (galley.size().x <= width).then_some(galley)
+    })
 }
 
 /// Where the grid's cells are on screen.
@@ -910,17 +988,24 @@ impl ViewComponent for TileGrid {
             cx.alone,
         );
         let cell = (cell * zoom).max(2.0);
-        let height = (size[0] as f32 * cell).clamp(MIN_WELL, most);
+        let drawn_size = vec2(size[1] as f32, size[0] as f32) * cell;
+        // Alone in a pane with an end, the well fills the pane (live run
+        // 12's wide map left the pane's lower half empty under it).
+        let fills = cx.alone && ui.available_height().is_finite();
+        let height = match fills {
+            true => most,
+            false => drawn_size.y.clamp(MIN_WELL, most),
+        };
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
         well(ui, theme, rect);
-        // A map fitted to its pane but narrower than it (its height bound
-        // it) sits in the middle of its well.
+        // A map fitted to its pane but smaller than its well sits in the
+        // middle of it.
         let spare = match cx.alone {
-            true => (width - size[1] as f32 * cell).max(0.0) / 2.0,
-            false => 0.0,
+            true => (rect.size() - drawn_size).max(vec2(0.0, 0.0)) / 2.0,
+            false => vec2(0.0, 0.0),
         };
         let layout = Layout {
-            origin: rect.min + vec2(spare + pan[0], pan[1]),
+            origin: rect.min + spare + vec2(pan[0], pan[1]),
             cell,
             size,
         };
@@ -996,6 +1081,13 @@ impl ViewComponent for TileGrid {
         }
         response
             .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
+        // A cell too small for its name says it when hovered.
+        let hovered = response.hover_pos().and_then(|at| layout.cell_at(at));
+        let tip = hovered.and_then(|[row, col]| grid.tip([row as usize, col as usize]));
+        let response = match tip {
+            Some(tip) if !response.dragged() => response.on_hover_text_at_pointer(tip),
+            _ => response,
+        };
         let at = response.interact_pointer_pos();
         let key = cx.id.with("cells");
         if dragged {

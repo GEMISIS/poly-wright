@@ -70,6 +70,13 @@ fn the_question_shows_what_was_found_and_git_is_set_up_on_yes() {
     std::fs::write(home.join(".gitconfig"), "[user]\n\tname = Ada\n").unwrap();
     std::fs::create_dir_all(home.join("bin")).unwrap();
     std::fs::write(home.join("bin/git"), "").unwrap();
+    // A program, one the system can run.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(home.join("bin/git"), mode).unwrap();
+    }
     let mut h = rig.start();
     let (creator, question) = asked(&mut h);
     assert_eq!(question.prompt.lines().next(), Some(VCS_TITLE));

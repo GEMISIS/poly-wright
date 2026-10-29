@@ -274,6 +274,54 @@ fn what_stands_on_a_map_is_marked_over_its_cells() {
 }
 
 #[test]
+fn a_marker_held_in_cells_is_drawn_on_its_cell_and_moved_in_cells() {
+    // Live run 12's layout said its tile size yet held its start and
+    // flies as `{x, y}` cells: they were read as pixels (every marker in
+    // row 0), and a drag wrote pixels over the cells.
+    let mut host = host_with(separate_set());
+    let level = host.items.get_mut("level/level-1").unwrap();
+    let doc = level.parts[0].value.as_mut().unwrap();
+    doc["start"] = json!({"x": 1, "y": 2});
+    doc["flies"] = json!([{"x": 3, "y": 1, "detour": false}]);
+    let mut harness = harness_of(LEVELS, host);
+    let map = harness
+        .get_by_role_and_label(
+            Role::Image,
+            "Tile map, 4 x 3 cells; on it: Flies 1, Start 1",
+        )
+        .rect();
+    let side = map.width().min(crate::media::TILE_CELL * 4.0) / 4.0;
+    let at = |[row, col]: [f32; 2]| map.min + egui::vec2(side * (col + 0.5), side * (row + 0.5));
+    // Each marker is drawn over its own cell.
+    let centres: Vec<Pos2> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Circle(circle) if map.contains(circle.center) => Some(circle.center),
+            _ => None,
+        })
+        .collect();
+    for cell in [[2.0, 1.0], [1.0, 3.0]] {
+        assert!(
+            centres.iter().any(|c| c.distance(at(cell)) < side / 2.0),
+            "no marker on {cell:?}: {centres:?}"
+        );
+    }
+    changes(&mut harness);
+    super::media_panels::drag(&mut harness, at([2.0, 1.0]), at([0.0, 2.0]));
+    assert_eq!(
+        changes(&mut harness),
+        [Mutation::SetPartValue {
+            item: "level/level-1".into(),
+            slot: "tilemap".into(),
+            path: "/start".into(),
+            value: json!({"x": 2, "y": 0}),
+        }]
+    );
+}
+
+#[test]
 fn a_marker_on_a_cell_too_small_to_read_is_a_dot() {
     let mut host = host_with(separate_set());
     let level = host.items.get_mut("level/level-1").unwrap();
@@ -729,6 +777,22 @@ fn a_map_narrower_than_its_well_sits_in_the_middle() {
     assert_eq!(painted, ["/grid/0/1"]);
 }
 
+/// Where the cells of the map in `well` are drawn: every cell's outline
+/// inside it, together.
+fn cells_drawn(harness: &Harness<'static, Bench>, well: egui::Rect) -> egui::Rect {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) if rect.rect != well && well.contains_rect(rect.rect) => {
+                Some(rect.rect)
+            }
+            _ => None,
+        })
+        .fold(egui::Rect::NOTHING, |all, one| all.union(one))
+}
+
 #[test]
 fn a_map_alone_in_its_pane_still_zooms() {
     let mut harness = panel_harness(
@@ -737,14 +801,38 @@ fn a_map_alone_in_its_pane_still_zooms() {
         egui::vec2(1200.0, 800.0),
     );
     let label = "Tile map, 4 x 3 cells";
-    let before = harness.get_by_role_and_label(Role::Image, label).rect();
+    let well = harness.get_by_role_and_label(Role::Image, label).rect();
+    let before = cells_drawn(&harness, well);
     harness
         .get_by_role_and_label(Role::Button, "Zoom out")
         .click();
     harness.run_ok();
-    let after = harness.get_by_role_and_label(Role::Image, label).rect();
+    let well = harness.get_by_role_and_label(Role::Image, label).rect();
+    let after = cells_drawn(&harness, well);
     assert!(
         after.height() < before.height(),
         "{after:?} after {before:?}"
     );
+}
+
+#[test]
+fn a_wide_map_alone_in_its_pane_sits_in_the_middle_of_a_well_that_fills_it() {
+    // Live run 12's 48 x 14 map filled its pane's width and left the
+    // pane's lower half empty under the palette.
+    let mut host = host_with(separate_set());
+    let level = host.items.get_mut("level/level-1").unwrap();
+    level.parts[0].value.as_mut().unwrap()["grid"] = json!([vec![1; 30], vec![2; 30]]);
+    let size = egui::vec2(1200.0, 800.0);
+    let harness = panel_harness(view_of(MAP_IN_A_PANE, None), host, size);
+    let well = harness
+        .get_by_role_and_label(Role::Image, "Tile map, 30 x 2 cells")
+        .rect();
+    assert!(well.height() > size.y * 0.6, "the well is only {well:?}");
+    let map = cells_drawn(&harness, well);
+    assert!(
+        (map.center().y - well.center().y).abs() < 2.0,
+        "{map:?} is not in the middle of {well:?}"
+    );
+    let button = harness.get_by_role_and_label(Role::Button, "Fit").rect();
+    assert!(button.bottom() <= size.y, "Fit at {button:?}");
 }

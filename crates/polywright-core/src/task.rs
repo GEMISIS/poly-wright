@@ -80,6 +80,47 @@ pub fn newest_task<'a>(tasks: &'a [TaskRecord], agent: &str) -> Option<&'a TaskR
         .max_by_key(|task| task.created_at)
 }
 
+/// The items `task` is about, as `kind/id`: the one its output fills and
+/// those it was handed; none when it says none.
+pub fn task_items(task: &TaskRecord) -> Vec<String> {
+    let Some(plan) = task
+        .landing
+        .as_ref()
+        .and_then(|landing| landing.items.as_ref())
+    else {
+        return Vec::new();
+    };
+    plan.target
+        .iter()
+        .chain(&plan.from)
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// The agent `agent`'s newest task as a panel showing the items `shows`
+/// says yes to tells it ([`newest_task`]), unless that one failed about
+/// items the panel shows none of (live run 12's characters panel said
+/// its artist failed, over a tileset's task): then its newest task that
+/// isn't so, or none.
+pub fn newest_task_shown<'a>(
+    tasks: &'a [TaskRecord],
+    agent: &str,
+    shows: &dyn Fn(&str) -> bool,
+) -> Option<&'a TaskRecord> {
+    let elsewhere = |task: &TaskRecord| {
+        let items = task_items(task);
+        !items.is_empty() && !items.iter().any(|key| shows(key))
+    };
+    let newest = newest_task(tasks, agent)?;
+    if !matches!(newest.status, TaskStatus::Failed { .. }) || !elsewhere(newest) {
+        return Some(newest);
+    }
+    tasks
+        .iter()
+        .filter(|task| task.specialist == agent && !elsewhere(task))
+        .max_by_key(|task| task.created_at)
+}
+
 /// What happened to the work a task produced.
 ///
 /// A task works in a private workspace ([`crate::landing`]), and its
@@ -579,6 +620,58 @@ mod tests {
         assert_eq!(agent_state(&tasks, "nobody"), None);
         let newest = newest_task(&tasks, "coder").map(|task| task.created_at);
         assert_eq!(newest, Some(tasks[0].created_at));
+    }
+
+    /// A task made `at` seconds in, filling `target` and handed `from`.
+    fn about(at: i64, status: TaskStatus, target: Option<&str>, from: &[&str]) -> TaskRecord {
+        let key = |text: &str| crate::item::ItemKey::parse(text).unwrap();
+        let mut task = record();
+        task.created_at += chrono::Duration::seconds(at);
+        task.status = status;
+        task.landing = Some(TaskLanding {
+            items: Some(ItemPlan {
+                target: target.map(key),
+                from: from.iter().map(|text| key(text)).collect(),
+                ..ItemPlan::default()
+            }),
+            ..TaskLanding::default()
+        });
+        task
+    }
+
+    #[test]
+    fn a_failure_about_items_a_panel_never_shows_gives_way_there() {
+        let failed = TaskStatus::Failed {
+            message: "bad grid".to_string(),
+        };
+        let beetle = about(1, TaskStatus::Succeeded, Some("character/beetle"), &[]);
+        let pond = about(2, failed.clone(), Some("tileset/pond-bank"), &["level/one"]);
+        assert_eq!(task_items(&pond), ["tileset/pond-bank", "level/one"]);
+        assert!(task_items(&record()).is_empty());
+        let tasks = [beetle, pond];
+        let characters = |key: &str| key.starts_with("character/");
+        let shown = newest_task_shown(&tasks, "coder", &characters);
+        assert_eq!(shown.map(|task| task.created_at), Some(tasks[0].created_at));
+        // Shown where the level is, or with nothing else to show: failed.
+        let levels = |key: &str| key == "level/one";
+        let shown = newest_task_shown(&tasks, "coder", &levels);
+        assert_eq!(shown.map(|task| &task.status), Some(&failed));
+        // Newest and fine: that one, wherever its items are.
+        let fine = [
+            tasks[1].clone(),
+            about(3, TaskStatus::Succeeded, Some("tileset/pond-bank"), &[]),
+        ];
+        let shown = newest_task_shown(&fine, "coder", &characters);
+        assert_eq!(shown.map(|task| task.created_at), Some(fine[1].created_at));
+        let only = [tasks[1].clone()];
+        assert_eq!(newest_task_shown(&only, "coder", &characters), None);
+        assert_eq!(newest_task_shown(&only, "nobody", &characters), None);
+        // A failure not about items is the agent's wherever.
+        let mut loose = record();
+        loose.status = failed.clone();
+        let loose = [loose];
+        let shown = newest_task_shown(&loose, "coder", &characters);
+        assert_eq!(shown.map(|task| &task.status), Some(&failed));
     }
 
     fn record() -> TaskRecord {
