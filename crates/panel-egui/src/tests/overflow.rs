@@ -359,3 +359,68 @@ fn canvas(harness: &Harness<'static, Bench>) -> egui::Rect {
         )
         .rect()
 }
+
+/// Live run 10's Code & Data tab: two rows of four files, the first two
+/// long scripts.
+const FILES: &str = r#"
+panel_id: files
+title: "Files"
+layout:
+  grid:
+    cols: 4
+    rows: 2
+    cells: [s1, s2, d1, d2, d3, d4, d5, d6]
+components:
+  - { slot: s1, component: view.text_doc, bind: { item: file/scripts/one.gd } }
+  - { slot: s2, component: view.text_doc, bind: { item: file/scripts/two.gd } }
+  - { slot: d1, component: view.text_doc, bind: { item: file/data/d1.json } }
+  - { slot: d2, component: view.text_doc, bind: { item: file/data/d2.json } }
+  - { slot: d3, component: view.text_doc, bind: { item: file/data/d3.json } }
+  - { slot: d4, component: view.text_doc, bind: { item: file/data/d4.json } }
+  - { slot: d5, component: view.text_doc, bind: { item: file/data/d5.json } }
+  - { slot: d6, component: view.text_doc, bind: { item: file/data/d6.json } }
+"#;
+
+/// Two long scripts and six short data files, as items.
+fn files_host() -> FakeHost {
+    let mut host = FakeHost::default();
+    let long: String = (0..200).map(|n| format!("line {n}\n")).collect();
+    for (path, text) in [("scripts/one.gd", long.clone()), ("scripts/two.gd", long)] {
+        let file = item("file", path, json!({ "text": text }));
+        host.items.insert(file.key.clone(), file);
+    }
+    for at in 1..=6 {
+        let path = format!("data/d{at}.json");
+        let file = item(
+            "file",
+            &path,
+            json!({ "text": format!("{{\"cell\": {at}}}") }),
+        );
+        host.items.insert(file.key.clone(), file);
+    }
+    host
+}
+
+#[test]
+fn a_grids_rows_share_the_room_so_every_cell_is_on_screen() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(FILES, None), files_host(), size);
+        for at in 1..=6 {
+            let cell = harness
+                .query_by_label_contains(&format!("\"cell\": {at}"))
+                .unwrap_or_else(|| panic!("no cell {at}"))
+                .rect();
+            assert!(
+                cell.bottom() < size.y,
+                "at {size:?} cell {at} is at {cell:?}, below the fold"
+            );
+        }
+        // Each cell names its file.
+        for path in ["scripts/one.gd", "data/d1.json", "data/d6.json"] {
+            assert!(
+                harness.query_by_label(path).is_some(),
+                "no cell names {path}"
+            );
+        }
+    }
+}

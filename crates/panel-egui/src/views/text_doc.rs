@@ -48,6 +48,17 @@ struct Source {
     file: Option<String>,
 }
 
+/// The project path of the file `slice` is, when it is a project file
+/// read as an item (`file/<path>`).
+pub fn file_path(slice: &ModelSlice) -> Option<&str> {
+    let (ModelSlice::Item { item } | ModelSlice::Asset { item, .. }) = slice else {
+        return None;
+    };
+    item.key
+        .strip_prefix("file/")
+        .filter(|_| item.kind == "file")
+}
+
 /// The SHA-256 of the file `item` is, when it is a project file read as
 /// an item (`file/<path>`, its part that file).
 fn file_sha(item: &SliceItem) -> Option<String> {
@@ -68,14 +79,7 @@ pub const PROSE: [&str; 7] = ["md", "markdown", "mdx", "txt", "text", "rst", "ad
 /// item (`file/<path>`) whose name has an extension, not prose's
 /// ([`PROSE`]).
 fn is_code_file(slice: &ModelSlice) -> bool {
-    let (ModelSlice::Item { item } | ModelSlice::Asset { item, .. }) = slice else {
-        return false;
-    };
-    let Some(path) = item
-        .key
-        .strip_prefix("file/")
-        .filter(|_| item.kind == "file")
-    else {
+    let Some(path) = file_path(slice) else {
         return false;
     };
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -164,6 +168,15 @@ impl ViewComponent for TextDoc {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
+        // A project file says which it is: in a grid of files, nothing
+        // else does (live run 10's Code & Data tab).
+        if let Some(path) = file_path(slice) {
+            ui.label(
+                egui::RichText::new(path)
+                    .size(cx.theme.caption_size)
+                    .color(cx.theme.text_secondary),
+            );
+        }
         let editable = cx.needs.edits && source.permitted && source.target.is_some();
         if state.get("base") != Some(&source.base) {
             *state = json!({"base": source.base, "mode": 0});

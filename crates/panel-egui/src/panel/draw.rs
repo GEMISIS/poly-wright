@@ -580,7 +580,11 @@ impl PanelView {
         }
     }
 
-    /// Cells in rows, as many columns as fit.
+    /// Cells in rows, as many columns as fit. In a room with an end, the
+    /// rows share it, each cell a pane that scrolls on its own, so a long
+    /// cell never pushes the next row below the fold (live run 10's Code
+    /// & Data tab); in a room too short for that, each row takes its
+    /// natural height.
     fn grid(
         &mut self,
         ui: &mut Ui,
@@ -594,6 +598,27 @@ impl PanelView {
         let width = ui.available_width();
         let across = columns_that_fit(grid.cols.max(1) as usize, width, gap, MIN_CELL);
         let cell = (width - gap * (across - 1) as f32) / across as f32;
+        let rows = grid.cells.len().div_ceil(across);
+        if let Some(height) = row_height(ui.available_height() - PANE_INSET, gap, rows) {
+            let top = ui.cursor().min;
+            let mut bottom = top.y;
+            for (at, layout) in grid.cells.iter().enumerate() {
+                let (row, column) = ((at / across) as f32, (at % across) as f32);
+                let min = top + vec2(column * (cell + gap), row * (height + gap));
+                let pane = Pane {
+                    rect: egui::Rect::from_min_size(min, vec2(cell, height)),
+                    scroll: Some(height),
+                    layout,
+                    path: format!("{path}/{at}"),
+                };
+                bottom = bottom.max(self.pane_in(ui, host, pane, theme, out));
+            }
+            ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+                top,
+                egui::pos2(top.x + width, bottom),
+            ));
+            return;
+        }
         for (row, cells) in grid.cells.chunks(across).enumerate() {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -973,6 +998,14 @@ fn pinned_room(ui: &Ui, theme: &Theme, controls: bool, under: Id) -> Option<f32>
     let below: f32 = ui.data(|data| data.get_temp(under)).unwrap_or(0.0);
     let left = room - below - theme.gap;
     (left >= MIN_PINNED_VIEW).then_some(left)
+}
+
+/// The height each of `rows` rows of a grid gets in `room` with `gap`
+/// between: an equal share, when that is at least [`MIN_HALF_HEIGHT`];
+/// none in a room with no end or too short.
+pub fn row_height(room: f32, gap: f32, rows: usize) -> Option<f32> {
+    let share = (room - gap * rows.saturating_sub(1) as f32) / rows.max(1) as f32;
+    (share.is_finite() && share >= MIN_HALF_HEIGHT).then_some(share)
 }
 
 /// Where the least height of the pane at `path` of `panel` is kept.
