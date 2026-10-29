@@ -102,9 +102,12 @@ fn only_one_whole_definition_passes_and_anything_around_it_is_refused() {
         json!({"ok": true})
     );
     let asked = asked();
-    let drafted = unit
-        .service
-        .drafted(&asked.args, None, &format!("{design}}}"), &asked.said);
+    let drafted = unit.service.drafted(
+        &asked.args,
+        None,
+        &format!("{design}}}"),
+        crate::designing::By::Creator(&asked.said),
+    );
     assert!(drafted.is_err());
     // A field the schema doesn't have is refused, never dropped.
     let mut extra: Value = serde_json::from_str(&design).unwrap();
@@ -148,7 +151,12 @@ fn only_the_user_s_own_words_ask_for_a_model_never_the_request_s_purpose() {
     assert_eq!(verdict, json!({"ok": true}));
     let drafted = unit
         .service
-        .drafted(&asked.args, None, &design, &asked.said)
+        .drafted(
+            &asked.args,
+            None,
+            &design,
+            crate::designing::By::Creator(&asked.said),
+        )
         .map(Design::by_creator)
         .unwrap_or_else(|_| panic!("the design is read"));
     assert_eq!(
@@ -254,12 +262,18 @@ fn a_design_making_two_kinds_one_after_another_branches_by_the_task() {
         "description": agent.description,
         "read_only": false,
         "produces": agent.produces,
+        "stages": agent.stages,
         "graph": agent.graph,
     });
     let asked = asked();
     let drafted = unit
         .service
-        .drafted(&asked.args, None, &design.to_string(), &asked.said)
+        .drafted(
+            &asked.args,
+            None,
+            &design.to_string(),
+            crate::designing::By::Creator(&asked.said),
+        )
         .unwrap_or_else(|_| panic!("the design is read"));
     let edges = drafted.specialist.graph["edges"]
         .as_array()

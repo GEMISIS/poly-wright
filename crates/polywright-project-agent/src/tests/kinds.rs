@@ -180,6 +180,11 @@ pub(crate) fn artist() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: "Its draw stage makes pictures, which Muse Spark can't.".to_string(),
         graph: artist_graph(),
+        stages: serde_json::from_value(json!([
+            {"name": "plan", "role": "plan", "purpose": "prose", "outputs": []},
+            {"name": "draw", "role": "make", "purpose": "illustration", "outputs": ["image/*"]}
+        ]))
+        .unwrap(),
         created_at: Utc::now(),
     }
 }

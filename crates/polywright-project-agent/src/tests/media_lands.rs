@@ -94,6 +94,7 @@ fn composer() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: "Lyria makes music.".to_string(),
         graph: composer_graph(),
+        stages: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }

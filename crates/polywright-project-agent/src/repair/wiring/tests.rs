@@ -65,54 +65,16 @@ fn edges_of(graph: &Value) -> Vec<(String, String, String)> {
         .collect()
 }
 
-/// The level designer's draft: `inputs[3]` had no name, so Leviath
-/// refused the graph with "inputs[3]: missing field `name`".
+/// The level designer's draft bound no region for its `project` input. Its
+/// name and type, and every edge's condition, the draft's schema holds, so
+/// nothing here guesses them from words.
 #[test]
-fn an_unnamed_input_takes_the_region_it_binds() {
+fn an_input_that_binds_nothing_binds_the_region_of_its_name() {
     let mut graph = json!({
         "inputs": [
             text_input("task"),
-            text_input("constraints"),
-            text_input("acceptance"),
-            {
-                "binds": [{"region": "project"}],
-                "description": "The PolyWright project manifest with kind, tools and preferences.",
-            },
-            text_input("request"),
-        ],
-        "layout": {"regions": input_regions()},
-    });
-    let notes = inputs(&mut graph);
-    assert_eq!(
-        graph["inputs"][3],
-        json!({
-            "name": "project",
-            "binds": [{"region": "project"}],
-            "description": "The PolyWright project manifest with kind, tools and preferences.",
-            "type": {"kind": "text", "multiline": true},
-        })
-    );
-    assert_eq!(
-        notes,
-        vec![
-            "Named inputs[3] \"project\".".to_string(),
-            "Gave the input project the text type.".to_string(),
-        ]
-    );
-    // Nothing left to fix, nothing said.
-    assert_eq!(inputs(&mut graph), Vec::<String>::new());
-}
-
-#[test]
-fn an_unnamed_input_with_no_binds_takes_the_input_its_description_names() {
-    let mut graph = json!({
-        "inputs": [
-            text_input("task"),
-            {"description": "How much the user wants to be consulted: their autonomy level.", "type": {"kind": "text"}},
-            // Its words name only an input that is taken, so it stays
-            // unnamed for Leviath to report.
-            {"description": "The task, again."},
-            // No words name any input.
+            {"name": "project", "type": {"kind": "text"}},
+            {"name": "elsewhere", "type": {"kind": "text"}},
             {"type": {"kind": "text"}},
         ],
         "layout": {"regions": input_regions()},
@@ -120,66 +82,21 @@ fn an_unnamed_input_with_no_binds_takes_the_input_its_description_names() {
     let notes = inputs(&mut graph);
     assert_eq!(
         graph["inputs"][1],
-        json!({
-            "name": "autonomy",
-            "description": "How much the user wants to be consulted: their autonomy level.",
-            "type": {"kind": "text"},
-            "binds": [{"region": "autonomy"}],
-        })
+        json!({"name": "project", "type": {"kind": "text"}, "binds": [{"region": "project"}]})
     );
     assert_eq!(
-        graph["inputs"][2],
-        json!({"description": "The task, again."})
+        graph["inputs"][2].get("binds"),
+        None,
+        "no region of its name"
     );
-    assert_eq!(graph["inputs"][3], json!({"type": {"kind": "text"}}));
     assert_eq!(
-        notes,
-        vec![
-            "Named inputs[1] \"autonomy\".".to_string(),
-            "Bound the input autonomy to its region.".to_string(),
-        ]
+        graph["inputs"][3].get("name"),
+        None,
+        "never named from words"
     );
-}
-
-/// "edges[2].when (relayout): unknown variant `structural flaw`", and the
-/// `rework` and `retry` of other runs: each a loop back the model chooses.
-#[test]
-fn an_edge_condition_leviath_does_not_know_becomes_the_one_it_means() {
-    let mut graph = json!({"edges": [
-        {"name": "relayout", "from": "validate", "to": "design", "when": "structural flaw",
-         "hint": "Validation found a structural flaw."},
-        {"name": "regenerate", "from": "check", "to": "make", "when": "retry"},
-        {"name": "failed", "from": "make", "to": "report", "when": "Failure"},
-        {"name": "stranded", "from": "make", "to": "report", "when": "dead-end"},
-        {"name": "on", "from": "plan", "to": "make", "when": "success"},
-        {"name": "fine", "from": "plan", "to": "report", "when": "error"},
-        {"name": "plain", "from": "plan", "to": "report"},
-    ]});
-    let notes = conditions(&mut graph);
-    let edges = graph["edges"].as_array().unwrap();
-    assert_eq!(
-        edges[0],
-        json!({"name": "relayout", "from": "validate", "to": "design", "when": "llm_choice",
-               "hint": "Validation found a structural flaw. Take it when: structural flaw"})
-    );
-    assert_eq!(edges[1]["when"], "llm_choice");
-    assert_eq!(edges[1]["hint"], "Take this edge when: retry");
-    assert_eq!(edges[2]["when"], "error");
-    assert_eq!(edges[2].get("hint"), None);
-    assert_eq!(edges[3]["when"], "dead_end");
-    assert_eq!(edges[4]["when"], "always");
-    assert_eq!(edges[5]["when"], "error");
-    assert_eq!(edges[6].get("when"), None);
-    assert_eq!(notes.len(), 5);
-    assert_eq!(
-        notes[0],
-        "Made edges[0]'s when \"structural flaw\" llm_choice."
-    );
-    for known in CONDITIONS {
-        assert_eq!(condition(known), known);
-    }
-    assert_eq!(condition("  MAX ITERATIONS "), "max_iterations");
-    assert_eq!(condition("blocked"), "dead_end");
+    assert_eq!(notes, ["Bound the input project to its region."]);
+    // Nothing left to fix, nothing said.
+    assert_eq!(inputs(&mut graph), Vec::<String>::new());
 }
 
 #[test]

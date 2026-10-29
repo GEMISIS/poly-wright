@@ -2105,7 +2105,11 @@ fn the_answers_schemas_match_their_types() {
             "consumes": [{"kind": "level"}],
             "produces": [{"kind": "report", "slot": "content"}],
             "regions": [{"name": "findings", "reason": "what the run learned", "on_continue": "keep"}],
-            "graph": {"entry": "inspect"}
+            "stages": [
+                {"name": "inspect", "role": "work", "purpose": "prose", "outputs": []},
+                {"name": "draw", "role": "make", "purpose": "sprite", "outputs": ["image/*"], "kind": {"kind": "report"}}
+            ],
+            "graph": {"entry": "inspect", "inputs": [{"name": "task", "type": {"kind": "text"}}], "edges": [{"when": "error"}]}
         }),
     );
     holds::<ScoutReport>(
@@ -3769,4 +3773,56 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         region(&designer, "guide")["seed"]["literal"],
         guide.as_str()
     );
+}
+
+#[test]
+fn the_draft_declares_each_stage_s_purpose_and_closes_its_graph_s_words() {
+    // A stage's purpose, an edge's condition and an input's name were
+    // guessed from words; now the schema holds each, and Leviath refuses a
+    // draft that leaves one out or says it in words of its own.
+    let schema = tools::specialist_draft();
+    let draft = |stages: Value, graph: Value| {
+        json!({
+            "id": "composer",
+            "name": "Composer",
+            "description": "Composes the game's music.",
+            "read_only": true,
+            "stages": stages,
+            "graph": graph
+        })
+    };
+    let compose =
+        json!({"name": "compose", "role": "make", "purpose": "music", "outputs": ["audio/*"]});
+    let graph = json!({"inputs": [{"name": "task", "type": {"kind": "text"}}], "edges": [{"when": "error"}]});
+    assert_eq!(
+        check(&schema, &draft(json!([compose]), graph.clone()), "$"),
+        Ok(())
+    );
+    for (stages, graph) in [
+        // A stage without a purpose, or one of its own words.
+        (
+            json!([{"name": "compose", "role": "make", "outputs": []}]),
+            graph.clone(),
+        ),
+        (
+            json!([{"name": "compose", "role": "make", "purpose": "bgm", "outputs": []}]),
+            graph.clone(),
+        ),
+        (
+            json!([{"name": "compose", "role": "composer", "purpose": "music", "outputs": []}]),
+            graph.clone(),
+        ),
+        // An edge's condition in words, or an input with no name.
+        (json!([compose]), json!({"edges": [{"when": "failure"}]})),
+        (
+            json!([compose]),
+            json!({"inputs": [{"type": {"kind": "text"}}]}),
+        ),
+    ] {
+        let bad = draft(stages, graph);
+        assert!(check(&schema, &bad, "$").is_err(), "accepted {bad}");
+    }
+    let mut none = draft(json!([]), graph);
+    none.as_object_mut().unwrap().remove("stages");
+    assert!(check(&schema, &none, "$").is_err(), "stages are required");
 }

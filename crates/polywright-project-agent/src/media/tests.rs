@@ -100,6 +100,7 @@ pub(crate) fn agent(
             {"name": "render", "model": {"models": [{"model": model}]},
              "output_routing": {"image/*": "frames"}}
         ]}),
+        stages: Vec::new(),
         created_at: Utc::now(),
     }
 }

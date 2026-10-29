@@ -533,9 +533,9 @@ impl Service {
             crate::regions::keep_dialogue(&mut graph);
             // And its media stages for different kinds may run one after
             // another: they branch by the task, as a new design's do.
-            if let (false, Ok((catalog, registry))) = (replaced, self.kinds()) {
+            if let (false, Ok((catalog, _))) = (replaced, self.kinds()) {
                 let made = (specialist.produces.as_slice(), &catalog);
-                crate::repair::route_by_kind(&mut graph, made, &registry);
+                crate::repair::route_by_kind(&mut graph, &specialist.stages, made);
             }
             // Its report, a job's included, hands back its verdict in
             // fields.

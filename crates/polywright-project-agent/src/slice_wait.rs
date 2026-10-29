@@ -85,7 +85,7 @@ impl Service {
         let purpose = slot
             .purpose
             .clone()
-            .or_else(|| crate::repair::one_purpose(mime, &kind_words))
+            .or_else(|| one_purpose(mime, &kind_words))
             .or_else(|| purposes::infer(mime, &words))?;
         Some(StageNeed {
             stage: media.slot.trim().to_string(),
@@ -93,6 +93,16 @@ impl Service {
             purpose: Some(purpose),
             ..StageNeed::default()
         })
+    }
+}
+
+/// The one purpose `words` say the media `mime` is for; `None` when they
+/// say none, or several.
+fn one_purpose(mime: &str, words: &str) -> Option<String> {
+    let mut said = purposes::infer_all(mime, words);
+    match said.len() {
+        1 => said.pop(),
+        _ => None,
     }
 }
 

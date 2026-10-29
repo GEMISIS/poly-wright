@@ -604,7 +604,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         "produces": [{"kind": "prop"}, {"kind": "shot", "slot": "nope"}],
         "graph": artist_graph()
     });
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     // Kinds the project doesn't have go back to the creator to fix.
     let fix = h.task_started();
     let again = h.rig.backend.wait_started(2)[1].clone();
@@ -618,7 +623,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     );
     let mut fixed = draft.clone();
     fixed["produces"] = json!([]);
-    answer(&h, &fix, TaskStatus::Succeeded, &fixed.to_string());
+    answer(
+        &h,
+        &fix,
+        TaskStatus::Succeeded,
+        &super::routing::declared(fixed).to_string(),
+    );
     // It only reads and draws, so Balanced saves it as an assumption.
     let (text, is_error) = result(&mut h, "Done.", "c");
     assert!(!is_error, "{text}");
@@ -664,7 +674,12 @@ fn a_design_over_kinds_that_can_t_be_read_says_why() {
         "model_reason": "Its draw stage makes pictures.",
         "graph": artist_graph()
     });
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     // Not the design's fault: the user and the call hear why at once.
     let notice = h.notice_message();
     assert!(
@@ -1004,6 +1019,8 @@ fn sound_designer() -> polywright_core::specialist::ProjectSpecialist {
             ],
             "edges": [{"name": "generate", "from": "plan", "to": "generate"}]
         }),
+        // Saved before stages were declared: its needs say what it makes.
+        stages: Vec::new(),
         ..artist()
     }
 }

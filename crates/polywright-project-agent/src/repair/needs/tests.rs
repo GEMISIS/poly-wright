@@ -8,7 +8,9 @@ use polywright_core::capability::{ContentNeed, Direction};
 use serde_json::json;
 
 use super::*;
-use crate::repair::{assign_purposes, stage_needs, stage_needs_with};
+use polywright_core::specialist::{Purpose, StageDecl, StageRole};
+
+use crate::repair::{declared_purposes, stage_needs, stage_needs_with};
 
 fn want(mime: &str, direction: Direction, purpose: Option<&str>) -> ContentNeed {
     ContentNeed {
@@ -59,7 +61,14 @@ fn a_music_agent_keeps_only_its_audio_write_need() {
         want("audio/mpeg", Direction::Write, Some("music")),
     ];
     let mut stages = stage_needs_with(&graph, &registry, &declared);
-    assign_purposes(&mut stages, &graph, &declared, &["Music composer"]);
+    let compose = StageDecl {
+        name: "compose".to_string(),
+        role: StageRole::Make,
+        purpose: Purpose::Music,
+        outputs: vec!["audio/*".to_string()],
+        kind: None,
+    };
+    declared_purposes(&mut stages, &[compose]);
     // The kinds it consumes (levels, story chapters) keep pictures.
     let kept = own_needs(&declared, &stages, &["image/*".to_string()]);
     assert_eq!(

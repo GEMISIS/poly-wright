@@ -51,6 +51,18 @@ use crate::tasks::{After, Caller};
 /// How many times a design with problems goes back to the agent creator.
 pub(crate) const DESIGN_ROUNDS: u32 = 2;
 
+/// Who wrote a design.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum By<'a> {
+    /// The agent creator, for a request whose user said these words, which
+    /// alone count as asking for a model ([`crate::muse_first`]). Its design
+    /// declares each stage.
+    Creator(&'a str),
+    /// The user, on an agent's page. An agent saved before stages were
+    /// declared keeps the purposes its saved needs give, as when it runs.
+    User,
+}
+
 /// A design, repaired and checked.
 pub(crate) struct Design {
     /// What accepting it saves.
@@ -266,7 +278,7 @@ impl Service {
                 "The agent creator {status}, so there is no new specialist. {RETRY}"
             )));
         }
-        self.drafted(args, id, &result.summary, said)
+        self.drafted(args, id, &result.summary, By::Creator(said))
             .map(Design::by_creator)
     }
 
@@ -284,7 +296,7 @@ impl Service {
         args: &CreateSpecialistArgs,
         id: Option<&str>,
         answer: &str,
-        user_words: &str,
+        by: By<'_>,
     ) -> Result<Design, Unusable> {
         let mut draft: SpecialistDraft = serde_json::from_str(answer.trim()).map_err(|error| {
             Unusable::Design(format!(
@@ -306,12 +318,15 @@ impl Service {
         let consumes = merged_kinds(&args.consumes, &draft.consumes);
         let produces = merged_kinds(&args.produces, &draft.produces);
         let mut graph = draft.graph;
+        let mut stages = draft.stages;
         repair::region_shapes(&mut graph);
         let bared = crate::bare_names::bare_models(&mut graph);
         let mut repairs = repair::kind_fields(&mut graph);
+        let before = repair::stage_names(&graph);
         for note in repair::wiring(&mut graph) {
             tracing::info!(%note, "repaired the agent creator's graph");
         }
+        repair::follow_wiring(&before, &graph, &mut stages);
         keep_asking(&mut graph);
         open_ends(&mut graph);
         repairs.extend(repair::kind_regions(
@@ -331,23 +346,29 @@ impl Service {
         };
         repairs.extend(regions::enforce(&mut graph, &facts));
         repair::media_stages(&mut graph, &registry);
-        for note in repair::route_by_kind(&mut graph, (&produces, &kinds), &registry) {
+        for note in repair::route_by_kind(&mut graph, &stages, (&produces, &kinds)) {
             tracing::info!(%note, "routed the agent creator's graph by the task");
         }
         crate::self_check::hold(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
-        let mut known = declared.clone();
-        known.extend(repair::slot_purposes(&produces, &kinds, &registry));
-        let hints = repair::purpose_hints(
-            (&draft.name, &draft.description),
-            (&produces, &consumes),
-            &kinds,
-        );
-        let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
-        repair::assign_purposes(&mut needs, &graph, &known, &hints);
-        let mixed = repair::mixed_purposes(&needs, &graph);
+        let declarations = match (by, stages.is_empty()) {
+            (By::User, true) => {
+                let mut known = declared.clone();
+                known.extend(repair::slot_purposes(&produces, &kinds, &registry));
+                repair::known_purposes(&mut needs, &known);
+                Vec::new()
+            }
+            _ => {
+                repair::declared_purposes(&mut needs, &stages);
+                repair::stage_problems(&needs, &stages, &graph, &produces)
+            }
+        };
+        let user_words = match by {
+            By::Creator(words) => words,
+            By::User => "",
+        };
         let unfit = self.unfit_marks();
         let catalog = Catalog {
             models: &snapshot.0,
@@ -407,7 +428,7 @@ impl Service {
         issues.splice(0..0, repair::workflow_problems(&graph));
         issues.splice(0..0, repair::region_problems(&graph));
         issues.splice(0..0, model_issues);
-        issues.splice(0..0, mixed);
+        issues.splice(0..0, declarations);
         let read_only = !changes_things(&graph);
         let kinds_say: Vec<String> = consumes
             .iter()
@@ -431,6 +452,7 @@ impl Service {
             route: None,
             model_reason,
             graph,
+            stages,
             created_at: Utc::now(),
             consumes,
             produces,

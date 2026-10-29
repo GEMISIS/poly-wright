@@ -18,20 +18,23 @@
 //!   that failed never renders from nothing.
 //! - **Routes by kind** ([`route_by_kind`]): media stages for different
 //!   kinds designed one after another branch from their planning stage by
-//!   the task instead, so a task for one kind never makes another's.
-//! - **Purposes** ([`assign_purposes`]): what each media-making stage's
-//!   media is for, from the design's needs, the kinds' slots, the words of
-//!   the stage's own name and description, or (for a lone media stage) the
-//!   agent's and kinds' descriptions, which the resolver picks its model
-//!   by; and whether each text-writing stage writes `code` or `prose`, from
-//!   the stage's words, else the agent's.
+//!   the task instead, so a task for one kind never makes another's: each
+//!   stage's kind is the one its declaration names.
+//! - **Purposes** ([`declared_purposes`]): what each stage's output is for,
+//!   as the design declares it in its `stages` ([`stage_problems`] holds
+//!   each declaration to what the graph makes), which the resolver picks
+//!   its model by. An agent saved before stages were declared keeps the
+//!   purposes its saved needs give its types ([`stage_needs_for`]); nothing
+//!   is read from a stage's words.
 
 use leviath_core::mime::MimeRegistry;
 use leviath_runtime::spec::graph::RegionKind;
 use polywright_core::capability::resolve::StageNeed;
-use polywright_core::capability::{ContentNeed, Direction, overlaps, purposes};
+use polywright_core::capability::{ContentNeed, Direction, overlaps};
 use polywright_core::kind::{KindCatalog, KindRef};
-use polywright_core::specialist::{ProjectSpecialist, needs_a_model};
+use polywright_core::specialist::{
+    ProjectSpecialist, Purpose, StageDecl, StageRole, needs_a_model,
+};
 use serde_json::{Map, Value, json};
 
 use crate::regions::DECLARED_INPUTS;
@@ -767,18 +770,14 @@ pub(crate) fn media_stages(graph: &mut Value, registry: &MimeRegistry) -> bool {
 
 /// Branch `graph` by the task where one of its media stages leads straight
 /// on to another making a different one of `produces`'s kinds of
-/// `catalog` ([`routes`]); a line for each branch made.
+/// `catalog`, each stage's kind the one its declaration in `stages` names
+/// ([`routes`]); a line for each branch made.
 pub(crate) fn route_by_kind(
     graph: &mut Value,
+    stages: &[StageDecl],
     (produces, catalog): (&[KindRef], &KindCatalog),
-    registry: &MimeRegistry,
 ) -> Vec<String> {
-    let makers: Vec<String> = stage_needs(graph, registry)
-        .into_iter()
-        .filter(|need| !need.writes.is_empty())
-        .map(|need| need.stage)
-        .collect();
-    routes::route_by_kind(graph, &makers, (produces, catalog))
+    routes::route_by_kind(graph, stages, (produces, catalog))
 }
 
 /// The regions that carry the brief of the stage at `at` in `graph`, of
@@ -911,150 +910,130 @@ pub(crate) fn slot_purposes(
     found
 }
 
-/// The words that say what an agent called `name`, described as
-/// `description`, is for, best evidence first: the kinds it makes
-/// (`produces`) and their slots', then the kinds it reads (`consumes`) and
-/// theirs, then its own name and description. What an agent makes says
-/// what its media is for better than how it is described: live run 8's
-/// Sound Designer "never makes music or speech", and its words alone said
-/// music.
-pub(crate) fn purpose_hints(
-    (name, description): (&str, &str),
-    (produces, consumes): (&[KindRef], &[KindRef]),
-    catalog: &KindCatalog,
-) -> Vec<String> {
-    let kinds_say = |kinds: &[KindRef]| {
-        let mut words = Vec::new();
-        for kind in kinds {
-            if let Some(def) = catalog.get(kind.kind.as_str()) {
-                words.push(def.name.clone());
-                words.push(def.description.clone());
-            }
-            let slots = kind.slots(catalog);
-            words.extend(slots.iter().map(|slot| slot.description.clone()));
-        }
-        words.join(" ")
-    };
-    vec![
-        kinds_say(produces),
-        kinds_say(consumes),
-        format!("{name} {description}"),
-    ]
+/// The names of `graph`'s stages, in order.
+pub(crate) fn stage_names(graph: &Value) -> Vec<String> {
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    stages
+        .filter_map(|stage| stage["name"].as_str().map(str::to_string))
+        .collect()
 }
 
-/// The one purpose `words` say the media `mime` is for; `None` when they
-/// say none, or several: words that say music and sound effects (or "never
-/// music") don't say which.
-pub(crate) fn one_purpose(mime: &str, words: &str) -> Option<String> {
-    let mut said = purposes::infer_all(mime, words);
-    match said.len() {
-        1 => said.pop(),
-        _ => None,
+/// Keep the declarations `stages` true to `graph` after its wiring
+/// repairs, whose stages were `before`: a stage the repairs dropped loses
+/// its declaration, and the report stage they added gets one. A design
+/// that declares nothing is left so, for its check to refuse.
+pub(crate) fn follow_wiring(before: &[String], graph: &Value, stages: &mut Vec<StageDecl>) {
+    if stages.is_empty() {
+        return;
+    }
+    let after = stage_names(graph);
+    stages.retain(|decl| !before.contains(&decl.name) || after.contains(&decl.name));
+    for added in after.iter().filter(|name| !before.contains(name)) {
+        stages.push(StageDecl {
+            name: added.clone(),
+            role: StageRole::Report,
+            purpose: Purpose::Prose,
+            outputs: Vec::new(),
+            kind: None,
+        });
     }
 }
 
-/// Give each stage of `stages` that has no purpose one. A stage that makes
-/// media gets the one `known` gives its type (a design's need or a kind's
-/// slot says it), else the one the words of its own name and description in
-/// `graph` say, else, when it is the only stage that makes media, the one
-/// the agent's `hints` say: the first of them, best evidence first
-/// ([`purpose_hints`]), that says one purpose alone ([`one_purpose`]). A
-/// stage that makes no media writes text and gets `code` or `prose`
-/// ([`text_purpose`]) from those same words, else the first of the agent's
-/// that says one.
-pub(crate) fn assign_purposes(
-    stages: &mut [StageNeed],
-    graph: &Value,
-    known: &[ContentNeed],
-    hints: &[&str],
-) {
-    let makers = stages
-        .iter()
-        .filter(|stage| !stage.writes.is_empty())
-        .count();
-    for stage in stages.iter_mut().filter(|stage| stage.purpose.is_none()) {
-        let own = own_words(graph, &stage.stage);
-        if stage.writes.is_empty() {
-            let agent = || hints.iter().find_map(|words| text_purpose(words));
-            stage.purpose = text_purpose(&own).or_else(agent);
-            continue;
-        }
-        let named = known
+/// Give each stage of `stages` the purpose its declaration in `declared`
+/// says.
+pub(crate) fn declared_purposes(stages: &mut [StageNeed], declared: &[StageDecl]) {
+    for stage in stages {
+        let decl = declared.iter().find(|decl| decl.name == stage.stage);
+        stage.purpose = decl.map(|decl| decl.purpose.as_str().to_string());
+    }
+}
+
+/// Give each stage of `stages` that makes media the purpose `known` gives
+/// one of its types, as needs carry them: an agent saved before stages
+/// were declared.
+pub(crate) fn known_purposes(stages: &mut [StageNeed], known: &[ContentNeed]) {
+    for stage in stages.iter_mut().filter(|stage| !stage.writes.is_empty()) {
+        stage.purpose = known
             .iter()
             .filter(|want| want.direction == Direction::Write)
             .filter(|want| stage.writes.iter().any(|mime| overlaps(&want.mime, mime)))
             .find_map(|want| want.purpose.clone());
-        let inferred = |words: &str| {
-            stage
-                .writes
-                .iter()
-                .find_map(|mime| purposes::infer(mime, words))
-        };
-        let agent = || {
-            hints.iter().find_map(|words| {
-                stage
-                    .writes
-                    .iter()
-                    .find_map(|mime| one_purpose(mime, words))
-            })
-        };
-        let fallback = || (makers == 1).then(agent).flatten();
-        stage.purpose = named.or_else(|| inferred(&own)).or_else(fallback);
     }
 }
 
-/// The words of stage `name` in `graph`: its name and description.
-fn own_words(graph: &Value, name: &str) -> String {
-    graph["stages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|candidate| candidate["name"] == name)
-        .map(|found| {
-            let said = |field: &str| found[field].as_str().unwrap_or_default().to_string();
-            format!("{} {}", said("name"), said("description"))
-        })
-        .unwrap_or_default()
-}
-
-/// What a design is told when one stage makes audio for two purposes.
-pub(crate) const SPLIT_AUDIO: &str = "split sound effects and music into separate stages";
-
-/// The issues of `stages` that make audio for two purposes or more, by the
-/// words of their own name and description in `graph` (every purpose they
-/// say, [`purposes::infer_all`]): one model is made for one purpose, so a
-/// stage that makes music and sound effects goes back to be split.
-pub(crate) fn mixed_purposes(stages: &[StageNeed], graph: &Value) -> Vec<String> {
-    let mut issues = Vec::new();
-    for stage in stages {
-        let own = own_words(graph, &stage.stage);
-        let audio = stage.writes.iter().filter(|mime| overlaps("audio/*", mime));
-        let mut said: Vec<String> = Vec::new();
-        for purpose in audio.flat_map(|mime| purposes::infer_all(mime, &own)) {
-            if !said.contains(&purpose) {
-                said.push(purpose);
-            }
+/// What is wrong with the declarations `declared` of `graph`'s stages,
+/// whose needs are `needs`, for a specialist producing `produces`, each in
+/// a sentence: each stage is declared once, and only stages the graph has;
+/// each declaration agrees with what its stage makes
+/// ([`StageDecl::problems`]); a kind it names is one the specialist
+/// produces; and a stage that checks the work has a report stage to hand
+/// its verdict back through.
+pub(crate) fn stage_problems(
+    needs: &[StageNeed],
+    declared: &[StageDecl],
+    graph: &Value,
+    produces: &[KindRef],
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let stages = graph["stages"].as_array().cloned().unwrap_or_default();
+    let named = |stage: &Value| stage["name"].as_str().unwrap_or_default().to_string();
+    for stage in &stages {
+        let name = named(stage);
+        match declared.iter().filter(|decl| decl.name == name).count() {
+            0 => problems.push(format!(
+                "Stage '{name}' has no entry in `stages`: declare its role, purpose and outputs."
+            )),
+            1 => {}
+            _ => problems.push(format!(
+                "Stage '{name}' is declared more than once in `stages`."
+            )),
         }
-        if said.len() > 1 {
-            issues.push(format!(
-                "Stage '{}' makes audio for {}: {SPLIT_AUDIO}, each with one purpose and a model \
-                 made for it.",
-                stage.stage,
-                said.join(" and ")
+    }
+    for decl in declared {
+        if !stages.iter().any(|stage| named(stage) == decl.name) {
+            problems.push(format!(
+                "`stages` declares '{}', which the graph has no stage called.",
+                decl.name
+            ));
+            continue;
+        }
+        let writes = needs
+            .iter()
+            .find(|need| need.stage == decl.name)
+            .map(|need| need.writes.clone())
+            .unwrap_or_default();
+        problems.extend(decl.problems(&writes));
+        let kind = decl.kind.as_ref();
+        if let Some(kind) = kind.filter(|kind| !produces.iter().any(|made| made.kind == kind.kind))
+        {
+            problems.push(format!(
+                "Stage '{}' makes the kind {}, which the specialist doesn't produce: name one \
+                 of `produces`.",
+                decl.name, kind.kind
             ));
         }
     }
-    issues
-}
-
-/// What the text a stage writes is for, from `words`: `code` for code work
-/// (a coder, a fix, a test, an implementation), `prose` for writing.
-fn text_purpose(words: &str) -> Option<String> {
-    purposes::infer("text/plain", words)
+    let reports = stages.iter().any(|stage| {
+        let makes = stage["output"]["artifacts"]
+            .as_array()
+            .is_some_and(|declared| !declared.is_empty());
+        stage["mode"] == "output" && !makes
+    });
+    let checks = declared.iter().find(|decl| decl.role == StageRole::Check);
+    if let (Some(check), false) = (checks, reports) {
+        problems.push(format!(
+            "Stage '{}' checks the work, but no report stage ends the run to hand its verdict \
+             back: end the run in an output stage that reports.",
+            check.name
+        ));
+    }
+    problems
 }
 
 /// [`stage_needs_with`] for a saved agent, with the purposes of what its
-/// stages make ([`assign_purposes`]).
+/// stages make: as its stages are declared ([`declared_purposes`]), or for
+/// an agent saved before they were, those its saved needs and its kinds'
+/// slots give its types ([`known_purposes`]).
 pub(crate) fn stage_needs_for(
     specialist: &ProjectSpecialist,
     graph: &Value,
@@ -1062,15 +1041,13 @@ pub(crate) fn stage_needs_for(
     registry: &MimeRegistry,
 ) -> Vec<StageNeed> {
     let mut stages = stage_needs_with(graph, registry, &specialist.needs);
+    if !specialist.stages.is_empty() {
+        declared_purposes(&mut stages, &specialist.stages);
+        return stages;
+    }
     let mut known = specialist.needs.clone();
     known.extend(slot_purposes(&specialist.produces, catalog, registry));
-    let hints = purpose_hints(
-        (&specialist.name, &specialist.description),
-        (&specialist.produces, &specialist.consumes),
-        catalog,
-    );
-    let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
-    assign_purposes(&mut stages, graph, &known, &hints);
+    known_purposes(&mut stages, &known);
     stages
 }
 

@@ -378,7 +378,7 @@ require_output = true
 # PolyWright sets the SpecialistDraft schema here, which Leviath checks on
 # each submission: one whole JSON object of that shape, nothing before or
 # after it. PolyWright's check_design then runs its whole check on it.
-output = { format = "json", instructions = "One JSON object, and nothing else: id, name, description, read_only, focus, needs, model_reason, consumes, produces, regions and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
+output = { format = "json", instructions = "One JSON object, and nothing else: id, name, description, read_only, focus, needs, model_reason, consumes, produces, regions, stages and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
 system_prompt = """
 Design one specialist for this project and submit its definition as one JSON
 object (submit_output). `task` says what it is for, whether it must only
@@ -423,9 +423,7 @@ format written out in full.
   does not say which model can do it: a model that speaks audio cannot
   compose a song. PolyWright checks that at least one declared model is made
   for the purpose, and asks the user to connect a provider when none is set
-  up. Name the purpose even when the need comes from the kinds (state it in
-  the output stage's description): "Composes theme music" is "music", not
-  "audio". Reads never have one. Text formats (toml, yaml, json, xml, csv,
+  up. Reads never have one. Text formats (toml, yaml, json, xml, csv,
   source code and the like) need no model: never list them as needs.
 - model_reason: briefly explain why the ordered models and effort fit the
   workflow, including any output purpose or capability constraint, and,
@@ -446,6 +444,19 @@ format written out in full.
   what it holds and why that kind and size>", "on_continue": "keep",
   "clear" or "compact"}. See "Context regions" below. PolyWright reads the
   kind and budget from the graph and records your reason beside them.
+- stages: one entry per stage of the graph, saying what it is for:
+  {"name": "<the stage>", "role": "plan", "work", "make", "check" or
+  "report", "purpose": "music", "speech", "sound_effect", "sprite",
+  "illustration", "video", "3d_model", "code" or "prose", "outputs": [the
+  media types it makes, such as "image/*"; empty for text]}, and for a make
+  stage of a specialist that produces several kinds, "kind": {"kind":
+  "<one of produces>"}. PolyWright routes the task, wires the stages and
+  picks each stage's models from these, never from a stage's name or
+  description, and sends back a design whose entries disagree with its
+  graph: a make stage's outputs are exactly what it makes, its purpose
+  of their family ("Composes theme music" is "music", not "audio"); a
+  stage that makes no media has code or prose. A check stage needs a
+  report stage to end the run.
 - graph: its run graph, as below.
 
 # The graph
@@ -646,8 +657,8 @@ same. Build it as Leviath runs media:
   offers the user to connect it. Design the stage anyway so the user can
   connect one before running it.
 - Exactly one purpose per stage that makes media: sound effects and music
-  are separate stages, each with its own model. PolyWright sends back a
-  stage whose words say both.
+  are separate stages, each with its own model and its own entry in
+  `stages`.
 - A produced kind whose slot is animated (its states in `kinds`): design
   the same planning stage and picture stage. For each task PolyWright runs
   it on a graph it builds from your design: a key pose, then each state's
@@ -663,8 +674,8 @@ same. Build it as Leviath runs media:
   never design a loop of your own over pieces.
 - Several produced kinds, each with its own media stage: branch from the
   planning stage, one edge to each media stage, each hinted with the kind it
-  makes ("The task is for a tile set's tiles"), each going on to the check
-  or report. Never run one kind's media stage into another's: a task for
+  makes ("The task is for a tile set's tiles") and declared with that kind
+  in `stages`, each going on to the check or report. Never run one kind's media stage into another's: a task for
   one kind would make both.
 - needs stays empty: consumes and produces say what its models handle, and
   PolyWright checks the models the graph names against them.
@@ -719,6 +730,8 @@ project's 3D meshes (.stl) for holes, flipped normals and stray vertices, by
 reading them, and reports each problem with its file and face. Give it the
 meshes to check. It never changes a file.", "read_only": true, "needs":
 [{"mime": "model/stl", "direction": "read", "why": "it reads the meshes"}],
+"stages": [{"name": "inspect", "role": "work", "purpose": "prose", "outputs":
+[]}, {"name": "report", "role": "report", "purpose": "prose", "outputs": []}],
 "graph": {"title": "Mesh checker", "entry": "inspect", ...}}
 Its graph has the shape of `examples`: an "inspect" stage that reads the
 meshes into a "meshes" region taking ["model/stl"] and appends each problem
