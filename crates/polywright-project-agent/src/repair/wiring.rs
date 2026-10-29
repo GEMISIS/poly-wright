@@ -93,8 +93,8 @@ const KNOWN_INPUTS: [&str; 6] = [
 const REPORT: &str = "report";
 
 /// What the added report stage hands back.
-const REPORT_INSTRUCTIONS: &str = "Sections, in order: Done; Files; Beyond the focus (what it \
-    changed outside its focus, and why, or \"Nothing.\"); Not done. At most about 300 words.";
+const REPORT_INSTRUCTIONS: &str = "Sections, in order: Done; Files; Not done. At most about \
+    300 words.";
 
 /// The added report stage's prompt.
 const REPORT_PROMPT: &str = "You work for PolyWright. Report what this run did, from the \

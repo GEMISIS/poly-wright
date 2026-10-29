@@ -23,6 +23,7 @@ use super::designer::running_in;
 use super::kinds::*;
 use super::support::*;
 use crate::self_check::VERDICT_RULE;
+use polywright_core::report::CheckedReport;
 
 /// The project's sound kind, as the setup made it.
 const SOUND: &str = r#"
@@ -163,6 +164,23 @@ fn finish(h: &Harness, task: &TaskId, summary: &str, outputs: Vec<RunOutput>) {
     );
 }
 
+/// A report whose check passed, with `report` its words.
+fn passed(report: &str) -> String {
+    serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
+        .to_string()
+}
+
+/// A report whose check failed on `(part, problem, fix)`.
+fn failed((part, problem, fix): (&str, &str, &str), report: &str) -> String {
+    serde_json::json!({
+        "verdict": "fail",
+        "findings": [{"part": part, "problem": problem, "fix": fix}],
+        "report": report,
+        "beyond_focus": [],
+    })
+    .to_string()
+}
+
 /// What Leviath's result reads for the run: the mp3 its compose stage made
 /// into PolyWright's region, which the report named nowhere.
 fn the_mp3() -> RunOutput {
@@ -210,8 +228,11 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
     let regions = request.graph["layout"]["regions"].as_array().unwrap();
     let made = regions.iter().find(|region| region["name"] == MADE_REGION);
     assert_eq!(made.unwrap()["accepts"], json!(["audio/*"]));
-    // Its report is asked for its verdict, before its own sections.
-    let said = stage("report")["output"]["instructions"].clone();
+    // Its report is held to the verdict's fields, told of them before its
+    // own sections.
+    let output = stage("report")["output"].clone();
+    assert_eq!(output["schema"], CheckedReport::schema());
+    let said = &output["instructions"];
     assert!(said.as_str().unwrap().starts_with(VERDICT_RULE), "{said}");
     // And Leviath takes the graph as it is sent.
     let mut sent = request.graph.clone();
@@ -223,7 +244,7 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
     finish(
         &h,
         &task,
-        "Verdict: PASS\n\n## Composed\nWhispering Gate forest music loop.",
+        &passed("## Composed\nWhispering Gate forest music loop."),
         vec![the_mp3()],
     );
     let record = ended(&mut h, &task);
@@ -264,10 +285,11 @@ fn a_media_task_whose_run_handed_back_no_file_fails_saying_what_is_missing() {
     assert_eq!(
         record.status,
         TaskStatus::Failed {
-            message: "Nothing landed: the run handed back no file, so \
-                      sound/whispering-gate-theme got no audio/*. Its workflow made \
-                      none, or the run kept what it made."
-                .to_string()
+            message: format!(
+                "Nothing landed: the run handed back no file, so sound/whispering-gate-theme \
+                 got no audio/*. Its workflow made none, or the run kept what it made. {}",
+                crate::self_check::NO_VERDICT
+            )
         }
     );
     assert!(!h.rig.project.root.join("sounds").exists());
@@ -281,7 +303,7 @@ fn a_media_task_that_landed_nothing_says_so_first_whatever_its_verdict() {
                    none, or the run kept what it made.";
     // A PASS with no file for its slot fails.
     let (mut h, task) = composing();
-    finish(&h, &task, "Verdict: PASS\n\nHonestly blocked.", Vec::new());
+    finish(&h, &task, &passed("Honestly blocked."), Vec::new());
     let record = ended(&mut h, &task);
     assert_eq!(
         record.status,
@@ -292,12 +314,19 @@ fn a_media_task_that_landed_nothing_says_so_first_whatever_its_verdict() {
     h.stop();
     // A FAIL says what landed before what its own check said.
     let (mut h, task) = composing();
-    finish(&h, &task, "Verdict: FAIL - blocked\n\nNo file.", Vec::new());
+    let blocked = failed(
+        ("the music", "Blocked.", "Connect a music model."),
+        "No file.",
+    );
+    finish(&h, &task, &blocked, Vec::new());
     let record = ended(&mut h, &task);
     assert_eq!(
         record.status,
         TaskStatus::Failed {
-            message: format!("{missing} The agent's own check of its work failed: blocked")
+            message: format!(
+                "{missing} The agent's own check of its work failed: the music: Blocked (fix: \
+                 Connect a music model)."
+            )
         }
     );
     h.stop();
@@ -310,14 +339,18 @@ fn a_report_whose_own_check_failed_fails_the_task_even_when_its_file_landed() {
     finish(
         &h,
         &task,
-        "Verdict: FAIL - the loop has a gap at 0:30\n\n## Composed\nA loop.",
+        &failed(
+            ("the loop", "It has a gap at 0:30.", "Close the gap."),
+            "## Composed\nA loop.",
+        ),
         vec![the_mp3()],
     );
     let record = ended(&mut h, &task);
     assert_eq!(
         record.status,
         TaskStatus::Failed {
-            message: "The agent's own check of its work failed: the loop has a gap at 0:30"
+            message: "The agent's own check of its work failed: the loop: It has a gap at \
+                      0:30 (fix: Close the gap)."
                 .to_string()
         }
     );
@@ -344,7 +377,7 @@ fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
     finish(
         &h,
         &task,
-        "Verdict: PASS\n\nProduced audio (audio/wav, 724 KB).",
+        &passed("Produced audio (audio/wav, 724 KB)."),
         vec![said_to_be_wav()],
     );
     let record = ended(&mut h, &task);
@@ -388,12 +421,7 @@ fn music_whose_bytes_its_slot_takes_none_of_is_not_kept_and_says_why() {
     let only_wav = SOUND.replace(r#"accepts = ["audio/*"]"#, r#"accepts = ["audio/wav"]"#);
     let (mut h, task) = composing_into(&only_wav);
     h.rig.backend.inner.on_run_file(Ok(MP3.to_vec()));
-    finish(
-        &h,
-        &task,
-        "Verdict: PASS\n\nA loop.",
-        vec![said_to_be_wav()],
-    );
+    finish(&h, &task, &passed("A loop."), vec![said_to_be_wav()]);
     let record = ended(&mut h, &task);
     let failed = matches!(&record.status,
         TaskStatus::Failed { message } if message.starts_with("Nothing landed"));

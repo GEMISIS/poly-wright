@@ -1611,3 +1611,10 @@ pub(crate) fn block_staged(unit: &Unit, task: &str) {
     // Read, it holds nothing; written, it refuses.
     std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o555)).unwrap();
 }
+
+/// A project agent's report whose own check passed, `report` its words, as
+/// its report stage's schema has it answer.
+pub(crate) fn passed_report(report: &str) -> String {
+    serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
+        .to_string()
+}

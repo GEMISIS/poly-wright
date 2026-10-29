@@ -264,7 +264,7 @@ fn results_carry_summary_artifacts_and_cost() {
                 part: false,
             }],
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }
     );
     assert_eq!(

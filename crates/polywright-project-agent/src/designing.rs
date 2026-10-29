@@ -324,7 +324,7 @@ impl Service {
         for note in repair::route_by_kind(&mut graph, (&produces, &kinds), &registry) {
             tracing::info!(%note, "routed the agent creator's graph by the task");
         }
-        crate::self_check::ask(&mut graph);
+        crate::self_check::hold(&mut graph);
         let region_choices = regions::choices(&graph, &draft.regions, &repairs);
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
@@ -496,7 +496,6 @@ impl Service {
             regions::fit_budgets(&mut definition.graph);
         }
         repair::media_stages(&mut definition.graph, &registry);
-        crate::self_check::ask(&mut definition.graph);
         let expects_output = definition.graph["stages"]
             .as_array()
             .into_iter()

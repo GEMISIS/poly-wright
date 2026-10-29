@@ -127,7 +127,7 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Drew it".to_string(),
+                summary: passed_report("Drew it"),
                 outputs: vec![RunOutput {
                     name: "frame".to_string(),
                     path: "image-1.png".to_string(),
@@ -203,7 +203,13 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Drew it.\n## Beyond the focus\nA note on the frame.".to_string(),
+                summary: serde_json::json!({
+                    "verdict": "pass",
+                    "findings": [],
+                    "report": "Drew it.",
+                    "beyond_focus": [{"path": "notes.md", "why": "A note on the frame."}],
+                })
+                .to_string(),
                 outputs: vec![RunOutput {
                     name: "frame".to_string(),
                     path: "image-1.png".to_string(),
@@ -244,7 +250,13 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
         "{:?}",
         result.notes
     );
-    assert_eq!(result.beyond_focus.as_deref(), Some("A note on the frame."));
+    let beyond = result.beyond_focus();
+    assert_eq!(beyond.len(), 1);
+    assert_eq!(
+        (beyond[0].path.as_str(), beyond[0].why.as_str()),
+        ("notes.md", "A note on the frame.")
+    );
+    assert_eq!(result.summary.lines().next(), Some("Drew it."));
     assert!(
         result.areas.contains(&"art/shots".to_string()),
         "{:?}",

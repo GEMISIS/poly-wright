@@ -266,9 +266,8 @@ fn body(
             let line = Text::Callout.color(line, p.text_secondary);
             ui.add(egui::Label::new(line).wrap());
         }
-        if let Some(beyond) = &result.beyond_focus {
-            section(ui, BEYOND_FOCUS);
-            markdown(ui, beyond);
+        if let Some(report) = &result.report {
+            super::report::show(ui, report);
         }
         if !result.notes.is_empty() {
             ui.add_space(space::S8);
@@ -301,9 +300,6 @@ fn body(
     ui.add_space(space::S12);
 }
 
-/// The heading over what a task's agent changed outside its focus, and why.
-pub(crate) const BEYOND_FOCUS: &str = "Beyond the focus";
-
 /// What a task's details say about the areas its changes touch, when they
 /// touch any.
 pub(crate) fn areas_line(areas: &[String]) -> Option<String> {
@@ -330,7 +326,7 @@ pub(crate) fn sub_agents_line(count: u32) -> Option<String> {
 }
 
 /// A section's label, with room above it.
-fn section(ui: &mut Ui, label: &str) {
+pub(crate) fn section(ui: &mut Ui, label: &str) {
     ui.add_space(space::S20);
     section_label(ui, label);
     ui.add_space(space::S8);

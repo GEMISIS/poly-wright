@@ -520,15 +520,12 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   and its report then failed the task over a contract the check never read.
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
-  and "output": {"format": "markdown", "instructions": "<its sections, in
-  order, and at most about 300 words>"}. It has no other tools. When the
-  specialist changes files, its sections include "Beyond the focus": what
-  it changed outside its focus, and why, or "Nothing." Its answer starts
-  with one verdict line, which PolyWright reads: "Verdict: PASS", or
-  "Verdict: FAIL - <what failed>" when a check failed or something asked
-  for was not made; a FAIL fails the task (PolyWright adds the rule to
-  its instructions if you leave it out). A specialist that makes files
-  ends instead in the output stage that makes them, as below.
+  and "output": {"instructions": "<its sections, in order, and at most
+  about 300 words>"}. It has no other tools. PolyWright holds its answer
+  to fields: the checks' `verdict` (pass or fail; a fail fails the task),
+  their `findings`, the `report` in those sections, and `beyond_focus`
+  (each file changed outside the focus, and why). A specialist that makes
+  files ends instead in the output stage that makes them, as below.
 - Nothing names a file of code or a script: an inline graph has no
   directory. Plain ASCII only.
 

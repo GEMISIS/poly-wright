@@ -190,7 +190,7 @@ pub fn task_result(result: &RunResult) -> TaskResult {
             .collect(),
         cost_micros: spent(result),
         areas: Vec::new(),
-        beyond_focus: None,
+        report: None,
     }
 }
 

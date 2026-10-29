@@ -201,6 +201,14 @@ pub(crate) fn conflict_resolver() -> SpecialistDefinition {
     definition
 }
 
+/// The coder, its summary held to a `CodeReport`, which PolyWright reads
+/// and shows.
+fn coder(mut definition: SpecialistDefinition) -> SpecialistDefinition {
+    let schema = polywright_core::report::CodeReport::schema();
+    set_schema(&mut definition.graph, schema);
+    definition
+}
+
 /// Set the output schema of `graph`'s output stage.
 pub(crate) fn set_schema(graph: &mut Value, schema: Value) {
     let output = graph["stages"]
@@ -215,7 +223,7 @@ pub(crate) fn set_schema(graph: &mut Value, schema: Value) {
 /// Every specialist, in the order the Project Agent sees them.
 pub(crate) fn all() -> Vec<SpecialistDefinition> {
     vec![
-        specialist(
+        coder(specialist(
             CODER_ID,
             "Coder",
             "Makes one bounded code change in its own copy of the project, adds or updates the tests that \
@@ -226,7 +234,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
              command, waits for the user to approve it.",
             false,
             CODER,
-        ),
+        )),
         specialist(
             INVESTIGATOR_ID,
             "Investigator",

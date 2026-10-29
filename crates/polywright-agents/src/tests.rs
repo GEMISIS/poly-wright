@@ -19,6 +19,7 @@ use polywright_backend::tools::{
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
+use polywright_core::report::{Outcome, Verified};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -1496,10 +1497,10 @@ fn every_graph_is_a_well_formed_inline_graph() {
             ["submit_output"],
             "{id}: output stage tools"
         );
-        // Every summary is Markdown, but the panel designer's, which
-        // PolyWright reads.
+        // Every summary is Markdown, but the panel designer's and the
+        // coder's, which PolyWright reads.
         let format = match id.as_str() {
-            PANEL_DESIGNER_ID => "json",
+            PANEL_DESIGNER_ID | CODER_ID => "json",
             _ => "markdown",
         };
         assert_eq!(
@@ -2406,7 +2407,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "model_reason: briefly explain why the ordered models and effort fit the",
         "declare the ordered candidates and effort explicitly in the stage's `model` block",
         "stages that build, change files or report never ask",
-        "\"format\": \"markdown\"",
+        "PolyWright holds its answer to fields: the checks' `verdict`",
         "never run it again or get its effect another way",
         "mesh-checker",
         "read_only: true when it only reads",
@@ -2431,7 +2432,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "focus: what its work centres on, in plain words about the work",
         "Never folders, paths or globs, and never a limit",
         "never for code: an agent that works on code works by its focus",
-        "its sections include \"Beyond the focus\"",
+        "`beyond_focus` (each file changed outside the focus, and why)",
     ] {
         assert!(prompt.contains(phrase), "says {phrase:?}");
     }
@@ -2532,7 +2533,7 @@ fn the_coder_never_claims_a_run_it_did_not_make_and_confirms_the_apis_it_cannot_
         (
             "summary",
             &[
-                "Never say the change is verified, working\nor playable",
+                "Never say the change\nis verified, working or playable",
                 "what was not run (`workflow`'s RUNS HERE",
             ][..],
         ),
@@ -2580,8 +2581,8 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
         .iter()
         .filter_map(|region| region["name"].as_str())
         .collect();
-    for region in ["verify_result", "review_run"] {
-        assert!(regions.contains(&region), "the layout holds {region}");
+    for region in VERIFY_REGIONS.iter().chain(&["review_run"]) {
+        assert!(regions.contains(region), "the layout holds {region}");
     }
     let leave = &coder_edge(coder, "implement", "review")["gate"];
     assert_eq!(leave["require_modifications"], true);
@@ -2591,10 +2592,15 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    assert_eq!(required, ["baseline", "decisions", "verify_result"]);
+    let mut records = vec!["baseline", "decisions"];
+    records.extend(VERIFY_REGIONS);
+    assert_eq!(required, records);
     let message = leave["message"].as_str().expect("a message");
-    for words in ["`decisions`", "`baseline`", "`verify_result`"] {
-        assert!(message.contains(words), "the gate names {words}");
+    for words in records {
+        assert!(
+            message.contains(&format!("`{words}`")),
+            "the gate names {words}"
+        );
     }
     let review = stages(coder)
         .iter()
@@ -2625,7 +2631,7 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
                 "run DOC DUMP with BASELINE",
                 "the class file in the dump that lists it",
                 "Never delete or move what VERIFY runs",
-                "context_write `verify_result`",
+                "context_write each step's region",
             ][..],
         ),
         (
@@ -2665,23 +2671,27 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
             .unwrap_or_else(|| panic!("the layout holds {name}"))
             .clone()
     };
-    assert_eq!(
-        region("verify_result")["kind"],
-        json!({"kind": "keyed", "max_entries": VERIFY_STEPS.len()})
-    );
+    // A region per step, so the gate checks each step by name, not a count
+    // of entries under any keys.
+    for name in VERIFY_REGIONS {
+        assert_eq!(region(name)["kind"], "pinned", "{name}");
+    }
     assert_eq!(region("failures")["kind"], "checklist");
     let leave = &coder_edge(coder, "implement", "review")["gate"];
-    assert_eq!(
-        leave["require_region_entries"],
-        json!({"region": "verify_result", "at_least": VERIFY_STEPS.len()})
-    );
+    assert_eq!(leave.get("require_region_entries"), None);
+    let required = leave["require_regions"].as_array().unwrap();
+    for name in VERIFY_REGIONS {
+        assert!(required.contains(&json!(name)), "the gate waits for {name}");
+    }
     assert_eq!(leave["require_no_open_items"], "failures");
     let approve = &coder_edge(coder, "review", "summary")["gate"];
     assert_eq!(approve["require_no_open_items"], "failures");
     assert_eq!(approve["require_region_updated"], "review_run");
     // A pass back to implement records every step again.
     let again = &coder_edge(coder, "review", "implement")["carry"]["custom"]["clear"];
-    assert!(again.as_array().unwrap().contains(&json!("verify_result")));
+    for name in VERIFY_REGIONS {
+        assert!(again.as_array().unwrap().contains(&json!(name)), "{name}");
+    }
     let tools = |name: &str| {
         stages(coder)
             .iter()
@@ -2713,7 +2723,7 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
                 "whatever its exit status",
                 "SCRIPT ERROR",
                 "todo_add it to `failures`",
-                "NOT RUN",
+                "`not_run`",
                 "attach it first",
             ][..],
         ),
@@ -2728,18 +2738,35 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
             assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
         }
     }
-    for step in VERIFY_STEPS {
-        for stage in ["discover", "implement"] {
+    for name in VERIFY_REGIONS {
+        for stage in ["discover", "implement", "review", "summary"] {
             assert!(
-                coder_prompt(coder, stage).contains(&format!("`{step}`")),
-                "{stage} names the {step} key"
+                coder_prompt(coder, stage).contains(&format!("`{name}`")),
+                "{stage} names the {name} region"
             );
         }
     }
+    // The summary hands the steps back in its `verified` fields, each held
+    // to the outcomes' enum: a missing step or outcome is refused.
+    let schema = &terminal(coder)["output"]["schema"];
+    assert_eq!(*schema, polywright_core::report::CodeReport::schema());
+    let verified = &schema["properties"]["verified"];
+    assert_eq!(verified["required"], json!(Verified::STEPS));
+    for step in Verified::STEPS {
+        assert_eq!(
+            verified["properties"][step]["properties"]["outcome"]["enum"],
+            json!(Outcome::NAMES)
+        );
+    }
 }
 
-/// The keys of the coder's `verify_result`: one per step of its VERIFY.
-const VERIFY_STEPS: [&str; 4] = ["build", "tests", "run", "exercise"];
+/// The coder's VERIFY regions: one per step, named after it.
+const VERIFY_REGIONS: [&str; 4] = [
+    "verify_build",
+    "verify_tests",
+    "verify_run",
+    "verify_exercise",
+];
 
 #[test]
 fn the_coder_fits_bodies_to_the_tiles_and_spawns_them_in_free_cells() {
@@ -2807,11 +2834,12 @@ fn the_working_agents_report_what_they_changed_beyond_their_focus() {
     let coder = &specialist(&catalog, CODER_ID).graph;
     let summary = terminal(coder);
     let prompt = summary["system_prompt"].as_str().expect("a prompt");
-    assert!(prompt.contains("Beyond the focus: what you changed outside `focus`"));
-    let sections = summary["output"]["instructions"]
-        .as_str()
-        .expect("sections");
-    assert!(sections.contains("Beyond the focus (what you changed outside `focus`"));
+    assert!(prompt.contains("- beyond_focus: each file you changed outside `focus`"));
+    let fields = &summary["output"]["schema"]["properties"];
+    assert_eq!(
+        fields["beyond_focus"]["items"]["required"],
+        json!(["path", "why"])
+    );
     // Review checks a change outside the focus is needed and done properly.
     let review = stages(coder)
         .iter()

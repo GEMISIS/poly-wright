@@ -284,11 +284,21 @@ pub struct TaskResult {
     /// files), worked out by PolyWright, not taken on the agent's word.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub areas: Vec<String>,
-    /// What its report says it changed outside its focus, and why: the
-    /// "Beyond the focus" section every working agent writes. `None` when
-    /// the report has none.
+    /// What its run reported in fields, as its output schema held it: the
+    /// coder's checks and what it changed beyond its focus, or a project
+    /// agent's verdict on its own work. `None` when its answer has no
+    /// fields PolyWright reads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub beyond_focus: Option<String>,
+    pub report: Option<crate::report::TaskReport>,
+}
+
+impl TaskResult {
+    /// What its report says it changed outside its focus, and why.
+    pub fn beyond_focus(&self) -> &[crate::report::Beyond] {
+        self.report
+            .as_ref()
+            .map_or(&[], crate::report::TaskReport::beyond_focus)
+    }
 }
 
 /// A file a task's run handed back beside its answer.
@@ -705,7 +715,7 @@ mod tests {
                 cost_micros: Some(1200),
                 notes: vec!["the commit failed: hook rejected it".to_string()],
                 areas: Vec::new(),
-                beyond_focus: None,
+                report: None,
             }),
             disposition: TaskDisposition::Applied,
             sub_agents: 2,

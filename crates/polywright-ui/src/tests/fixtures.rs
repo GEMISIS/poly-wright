@@ -189,7 +189,7 @@ pub(crate) fn finished_task(id: &str, title: &str) -> TaskRecord {
             notes: Vec::new(),
             outputs: Vec::new(),
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }),
         ..task(id, title, TaskStatus::Succeeded)
     }

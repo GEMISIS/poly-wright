@@ -53,7 +53,7 @@ fn finished_ok() -> TaskEvent {
                 part: false,
             }],
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }),
     }
 }
