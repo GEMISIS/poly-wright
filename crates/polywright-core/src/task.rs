@@ -656,6 +656,13 @@ mod tests {
         let levels = |key: &str| key == "level/one";
         let shown = newest_task_shown(&tasks, "coder", &levels);
         assert_eq!(shown.map(|task| &task.status), Some(&failed));
+        // Newest and fine: that one, wherever its items are.
+        let fine = [
+            tasks[1].clone(),
+            about(3, TaskStatus::Succeeded, Some("tileset/pond-bank"), &[]),
+        ];
+        let shown = newest_task_shown(&fine, "coder", &characters);
+        assert_eq!(shown.map(|task| task.created_at), Some(fine[1].created_at));
         let only = [tasks[1].clone()];
         assert_eq!(newest_task_shown(&only, "coder", &characters), None);
         assert_eq!(newest_task_shown(&only, "nobody", &characters), None);

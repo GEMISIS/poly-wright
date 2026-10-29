@@ -1000,10 +1000,9 @@ impl ViewComponent for TileGrid {
         well(ui, theme, rect);
         // A map fitted to its pane but smaller than its well sits in the
         // middle of it.
-        let spare = match (cx.alone, fills) {
-            (true, true) => (rect.size() - drawn_size).max(vec2(0.0, 0.0)) / 2.0,
-            (true, false) => vec2((width - drawn_size.x).max(0.0) / 2.0, 0.0),
-            (false, _) => vec2(0.0, 0.0),
+        let spare = match cx.alone {
+            true => (rect.size() - drawn_size).max(vec2(0.0, 0.0)) / 2.0,
+            false => vec2(0.0, 0.0),
         };
         let layout = Layout {
             origin: rect.min + spare + vec2(pan[0], pan[1]),
