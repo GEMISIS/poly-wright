@@ -2158,6 +2158,45 @@ fn every_way_to_connect_fits_the_scouts_schema() {
 }
 
 #[test]
+fn the_creator_s_agents_gather_without_working_and_never_copy_a_field_or_paint_a_pickup() {
+    // Live run 10's Level Designer: its intake looked up the items it was
+    // given, wrote its notes, then tried to make the layout until its 10
+    // turns ran out; its map held `flies_count: 5`, a copy of the level's
+    // own `flies`, which a tuned fly count never reached; the fly pickup
+    // was a tile a level could paint, and `water-top` filled the water.
+    let catalog = catalog();
+    let design = stages(&catalog.agent_creator.graph)
+        .iter()
+        .find(|stage| stage["name"] == "design")
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .expect("a design stage");
+    for phrase in [
+        "already in `items` and `attachments`, so never look them up again",
+        "it makes none of the work's files",
+        "once its notes are written it ends its turn",
+        "at least 12 iterations",
+        "the item's own\nor another's",
+        "never `flies_count` in its map",
+        "never as a tile",
+        "never repeated\nthrough the body below it",
+    ] {
+        assert!(design.contains(phrase), "says {phrase:?}");
+    }
+    // The slice planner names no pickup a tile, and gives a deep surface
+    // a body tile.
+    let planner: String = stages(&catalog.slice_planner.graph)
+        .iter()
+        .filter_map(|stage| stage["system_prompt"].as_str())
+        .collect();
+    for phrase in [
+        "(a pickup, an enemy) is never a tile",
+        "(\"water-top\" and \"water\")",
+    ] {
+        assert!(planner.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
 fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
     let catalog = catalog();
     let creator = &catalog.agent_creator;
