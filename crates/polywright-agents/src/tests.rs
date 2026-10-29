@@ -2509,6 +2509,158 @@ fn the_coder_never_claims_a_run_it_did_not_make_and_confirms_the_apis_it_cannot_
     }
 }
 
+/// The coder's edge from `from` to `to`.
+fn coder_edge<'a>(graph: &'a Value, from: &str, to: &str) -> &'a Value {
+    graph["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .find(|edge| edge["from"] == from && edge["to"] == to)
+        .unwrap_or_else(|| panic!("an edge from {from} to {to}"))
+}
+
+/// The coder's `name` stage's prompt.
+fn coder_prompt<'a>(graph: &'a Value, name: &str) -> &'a str {
+    stages(graph)
+        .iter()
+        .find(|stage| stage["name"] == name)
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .unwrap_or_else(|| panic!("a {name} stage"))
+}
+
+#[test]
+fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_rerunning_verify() {
+    // Live run 12's coder had Godot here and ran it headless, yet wrote
+    // nothing to `decisions` or `baseline`, used `AnimatedSprite2D.frames`
+    // (Godot 3's name; Godot 4's is `sprite_frames`, which a compatibility
+    // setter still takes, so no headless run caught it), and deleted the
+    // check script VERIFY ran. Its review re-ran VERIFY, got exit code 2
+    // and approved. So the records are gates, not prose, and review can't
+    // approve without a VERIFY run of its own.
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let regions: Vec<&str> = coder["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .filter_map(|region| region["name"].as_str())
+        .collect();
+    for region in ["verify_result", "review_run"] {
+        assert!(regions.contains(&region), "the layout holds {region}");
+    }
+    let leave = &coder_edge(coder, "implement", "review")["gate"];
+    assert_eq!(leave["require_modifications"], true);
+    let required: Vec<&str> = leave["require_regions"]
+        .as_array()
+        .expect("regions implement must fill")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(required, ["baseline", "decisions", "verify_result"]);
+    let message = leave["message"].as_str().expect("a message");
+    for words in ["`decisions`", "`baseline`", "`verify_result`"] {
+        assert!(message.contains(words), "the gate names {words}");
+    }
+    let review = stages(coder)
+        .iter()
+        .find(|stage| stage["name"] == "review")
+        .expect("a review stage");
+    assert_eq!(
+        review["tool_routing"]["tool_regions"]["shell"],
+        "review_run"
+    );
+    let approve = &coder_edge(coder, "review", "summary")["gate"];
+    assert_eq!(approve["require_region_updated"], "review_run");
+    for (stage, phrases) in [
+        (
+            "discover",
+            &["LOAD CHECK:", "DOC DUMP:", "VERIFY includes LOAD CHECK"][..],
+        ),
+        (
+            "implement",
+            &[
+                "run DOC DUMP with BASELINE",
+                "the class file in the dump that lists it",
+                "Never delete or move what VERIFY runs",
+                "context_write `verify_result`",
+            ][..],
+        ),
+        (
+            "review",
+            &[
+                "A VERIFY that exits non-zero",
+                "a deprecation or compatibility warning",
+                "against the dump in `.pw-scratch/`",
+            ][..],
+        ),
+    ] {
+        let prompt = coder_prompt(coder, stage);
+        for phrase in phrases {
+            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+        }
+    }
+}
+
+#[test]
+fn the_coder_fits_bodies_to_the_tiles_and_spawns_them_in_free_cells() {
+    // Live run 12's beetle, a 20 px body, spawned at row 9 right under a
+    // platform at row 8, in a 16 px gap, and stuck there; its music was
+    // guarded with `FileAccess.file_exists("res://...")`, false in an
+    // exported game; and the frog's input step overwrote the knockback its
+    // hit had just set.
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    for (stage, phrases) in [
+        (
+            "implement",
+            &[
+                "size it from the tile size",
+                "every spawn cell is free in the layout",
+                "the engine's resource loader",
+                "never\n  overwritten by the next frame's input step",
+            ][..],
+        ),
+        (
+            "review",
+            &[
+                "each entity's spawn cell against the layout",
+                "a file-system check on a packed resource",
+            ][..],
+        ),
+    ] {
+        let prompt = coder_prompt(coder, stage);
+        for phrase in phrases {
+            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+        }
+    }
+}
+
+#[test]
+fn the_coder_and_scaffolder_list_a_tools_cache_in_the_ignore_file_landing_reads() {
+    // Live run 12's coder ran Godot headless, and 17 of the 49 files it
+    // landed were Godot's `.godot/` cache: the project had no ignore file,
+    // and the rule asked for one only when the project used git.
+    let catalog = catalog();
+    for id in [CODER_ID, SCAFFOLDER_ID] {
+        let graph = &specialist(&catalog, id).graph;
+        let writer = stages(graph)
+            .iter()
+            .find(|stage| tools_of(stage).contains(&"edit_file"))
+            .and_then(|stage| stage["system_prompt"].as_str())
+            .expect("a stage that edits");
+        for words in [
+            "whether or not the project uses git",
+            "PolyWright's landing leaves out what it lists",
+        ] {
+            assert!(writer.contains(words), "{id} says {words:?}");
+        }
+        assert!(
+            !writer.contains("when the\n  project uses git, make sure"),
+            "{id} no longer ties it to git"
+        );
+    }
+}
+
 #[test]
 fn the_working_agents_report_what_they_changed_beyond_their_focus() {
     let catalog = catalog();
