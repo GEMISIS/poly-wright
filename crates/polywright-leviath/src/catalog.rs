@@ -66,7 +66,8 @@ pub const MAX_MCP_PAGES: usize = 20;
 /// [`MAX_MODEL_PAGES`].
 pub const MAX_MIME_PAGES: usize = 20;
 
-/// The tools [`plan_web_tools`] puts in Leviath's global tools directory.
+/// The tools setting up puts in Leviath's global tools directory
+/// (`plan_web_tools`), for every agent.
 pub const WEB_TOOL_NAMES: [&str; 2] = ["web_search", "web_fetch"];
 
 /// The secret `web_search` reads its Brave Search key from.

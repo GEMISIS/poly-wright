@@ -1,0 +1,509 @@
+//! Every shipped graph, resolved offline with what a launch sends, and the
+//! offline machine's own answers.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use polywright_backend::{AgentCatalog, SpecialistDefinition, TaskAttachment};
+use polywright_core::TaskId;
+use serde_json::json;
+
+use super::*;
+use crate::WEB_TOOL_NAMES;
+use crate::inputs::declared_inputs;
+
+/// The inputs PolyWright gives a task beyond its brief, each only to a
+/// graph that declares it: `declared::KNOWN` in polywright-project-agent,
+/// copied here (this crate has no view of it).
+const KNOWN: [&str; 9] = [
+    "items",
+    "panel",
+    "live_view_protocol",
+    "autonomy",
+    "maintained",
+    "media",
+    "drawing",
+    "focus",
+    "project_map",
+];
+
+/// The context every dispatch of a specialist sends, declared or not: the
+/// project manifest and the user's latest messages (`begin_call`).
+const DISPATCHED: [&str; 2] = ["project", "request"];
+
+/// The input every launch sends, declared or not (`give_inputs`).
+const ALWAYS: &str = "autonomy";
+
+/// The names of the inputs `graph` declares as required, `task` aside: the
+/// ones its own launch always fills (the bug filer's issue, the conflict
+/// resolver's conflicts).
+fn required(graph: &Value) -> Vec<String> {
+    graph["inputs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|input| input["required"] == true && input["name"] != "task")
+        .filter_map(|input| input["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// A launch of `definition`, carrying every input PolyWright would send
+/// it: its brief, each of the known inputs its graph declares and each its
+/// graph requires, with [`DISPATCHED`] whether declared or not when
+/// `dispatched` (a specialist the Project Agent dispatches) and [`ALWAYS`]
+/// whatever the graph says.
+fn launch(definition: &SpecialistDefinition, dispatched: bool, workdir: &Path) -> TaskRequest {
+    let declared = declared_inputs(&definition.graph);
+    let takes = |name: &str| declared.contains(name);
+    let mut context: Vec<(String, String)> = KNOWN
+        .iter()
+        .chain(&DISPATCHED)
+        .filter(|name| takes(name) || (dispatched && DISPATCHED.contains(name)))
+        .map(|name| (name.to_string(), format!("the {name} context")))
+        .collect();
+    for name in required(&definition.graph) {
+        if !context.iter().any(|(sent, _)| *sent == name) {
+            context.push((name.clone(), format!("the {name} input")));
+        }
+    }
+    if !context.iter().any(|(name, _)| name == ALWAYS) {
+        context.push((ALWAYS.to_string(), "Decide most things.".to_string()));
+    }
+    let lines = |name: &str| match takes(name) {
+        true => vec![format!("one {name} line")],
+        false => Vec::new(),
+    };
+    TaskRequest {
+        task: TaskId("task_1".into()),
+        specialist: definition.id.clone(),
+        title: "Check the graph".into(),
+        instructions: "Resolve every stage.".into(),
+        constraints: lines("constraints"),
+        acceptance: lines("acceptance"),
+        workdir: workdir.to_path_buf(),
+        graph: definition.graph.clone(),
+        context,
+        metadata: BTreeMap::from([("polywright.project".to_string(), "hop".to_string())]),
+        unattended: !definition.read_only,
+        run_without_asking: false,
+        allow: Vec::new(),
+        attachments: Vec::new(),
+    }
+}
+
+/// Every shipped graph, and whether the Project Agent dispatches it.
+fn shipped(catalog: &AgentCatalog) -> Vec<(&SpecialistDefinition, bool)> {
+    let mut graphs: Vec<(&SpecialistDefinition, bool)> =
+        catalog.specialists.iter().map(|s| (s, true)).collect();
+    graphs.extend(
+        [
+            &catalog.agent_creator,
+            &catalog.provider_scout,
+            &catalog.bug_filer,
+            &catalog.conflict_resolver,
+            &catalog.project_explorer,
+            &catalog.slice_planner,
+            &catalog.job_deriver,
+            &catalog.model_designer,
+        ]
+        .map(|s| (s, false)),
+    );
+    graphs
+}
+
+/// `graph` with every MCP server its stages name a tool of (`server__tool`,
+/// in their tools or as an output validator) listed, and a machine that
+/// serves each with exactly those tools: a stand-in for what a dispatch
+/// declares on the graph (PolyWright's own servers, whose tools the
+/// project-agent crate describes) and for the web tools setting up
+/// installs. The rig's tests check the dispatch itself.
+fn with_servers(graph: &Value, workdir: &Path) -> (Value, OfflineEnv) {
+    let mut named: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for stage in graph["stages"].as_array().into_iter().flatten() {
+        let tools = stage["tools"].as_array().into_iter().flatten();
+        let validator = stage["output"]["validator_tool"].get("tool");
+        for tool in tools.chain(validator).filter_map(Value::as_str) {
+            if let Some((server, tool)) = tool.split_once("__") {
+                let tools = named.entry(server.to_string()).or_default();
+                if !tools.iter().any(|known| known["name"] == tool) {
+                    tools.push(spec(tool));
+                }
+            }
+        }
+    }
+    let mut graph = graph.clone();
+    let mut env = OfflineEnv::new(workdir)
+        .with_installed_tools(&WEB_TOOL_NAMES)
+        .unwrap();
+    for (server, tools) in &named {
+        env = env.with_mcp_server(server, tools).unwrap();
+    }
+    if !named.is_empty() {
+        let listed: Vec<Value> = named
+            .keys()
+            .map(|server| json!({"name": server, "command": "polywright", "args": []}))
+            .collect();
+        graph["mcp_servers"] = Value::Array(listed);
+    }
+    (graph, env)
+}
+
+/// Every shipped graph starts, given what its launch sends: Leviath's own
+/// resolver finds nothing wrong with its inputs, regions, tools or seeds.
+#[test]
+fn every_shipped_graph_resolves_with_what_its_launch_sends() {
+    let workdir = tempfile::tempdir().unwrap();
+    let catalog = polywright_agents::catalog();
+    let mut refused = Vec::new();
+    for (definition, dispatched) in shipped(&catalog) {
+        let request = launch(definition, dispatched, workdir.path());
+        let (graph, env) = with_servers(&definition.graph, workdir.path());
+        if let Err(problem) = check_launch_now(&request, &graph, &env) {
+            refused.push(format!("{}: {problem}", definition.id));
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n\n"));
+}
+
+/// One tool as an MCP server's `tools/list` describes it.
+fn spec(name: &str) -> Value {
+    json!({
+        "name": name,
+        "description": format!("The {name} tool"),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
+    })
+}
+
+/// A launch that sends an input the graph does not declare is refused
+/// before anything is resolved, naming the graph and the input: the model
+/// designer without its `project` input, which every dispatch sends.
+#[test]
+fn a_launch_sending_an_undeclared_input_is_refused_naming_it() {
+    let workdir = tempfile::tempdir().unwrap();
+    let catalog = polywright_agents::catalog();
+    let mut definition = catalog.model_designer.clone();
+    let inputs = definition.graph["inputs"].as_array_mut().unwrap();
+    inputs.retain(|input| input["name"] != "project");
+    let mut request = launch(&definition, false, workdir.path());
+    request
+        .context
+        .push(("project".to_string(), "name = \"hop\"".to_string()));
+    let refusal = check_launch_now(
+        &request,
+        &definition.graph,
+        &OfflineEnv::new(workdir.path()),
+    )
+    .unwrap_err();
+    assert!(
+        refusal.contains("declares no input named \"project\""),
+        "{refusal}"
+    );
+    assert!(refusal.contains("PolyWright model designer"), "{refusal}");
+}
+
+/// A two-stage graph of its own: one stage with `tools`, an output stage,
+/// a task input bound to its region, and the MCP server `server` listed.
+fn graph_with(server: &str, tools: &[&str], required: &[&str]) -> Value {
+    json!({
+        "title": "own",
+        "entry": "work",
+        "mcp_servers": [{"name": server, "command": "polywright", "args": ["serve"]}],
+        "inputs": [
+            {"name": "task", "type": {"kind": "text", "multiline": true}, "required": true, "binds": [{"region": "task"}]},
+            {"name": "autonomy", "type": {"kind": "text", "multiline": true}, "binds": [{"region": "autonomy"}]}
+        ],
+        "layout": {
+            "total_budget_tokens": 0,
+            "regions": [
+                {"name": "task", "kind": "pinned", "budget": "5%", "volatility": "stable"},
+                {"name": "autonomy", "kind": "pinned", "budget": "1%", "volatility": "stable"},
+                {"name": "notes", "kind": "pinned", "budget": "5%", "volatility": "stable", "seed": {"literal": "none yet"}},
+                {"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 10, "eviction": {"bulk": 2}}, "budget": "20%"}
+            ]
+        },
+        "stages": [
+            {
+                "name": "work",
+                "model": {"models": [{"model": "muse-spark-1.3"}], "allow_user_default": false},
+                "tools": tools,
+                "required_tools": required,
+                "max_iterations": 3,
+                "system_prompt": "Work."
+            },
+            {
+                "name": "report",
+                "mode": "output",
+                "model": {"models": [{"model": "muse-spark-1.3"}], "allow_user_default": false},
+                "system_prompt": "Report."
+            }
+        ],
+        "edges": [{"from": "work", "to": "report", "name": "done"}]
+    })
+}
+
+/// A launch of `graph` with only a task.
+fn own_launch(graph: &Value, workdir: &Path) -> TaskRequest {
+    let definition = SpecialistDefinition {
+        id: "own".to_string(),
+        name: "Own".to_string(),
+        description: String::new(),
+        read_only: true,
+        graph: graph.clone(),
+    };
+    launch(&definition, false, workdir)
+}
+
+/// A stage that requires an MCP server's tool gets it from the machine's
+/// own description of the server, under the server's prefix.
+#[tokio::test]
+async fn a_stage_gets_the_tools_of_an_mcp_server_the_machine_has() {
+    let workdir = tempfile::tempdir().unwrap();
+    let env = OfflineEnv::new(workdir.path())
+        .with_mcp_server("items", &[spec("find_items"), spec("read_item")])
+        .unwrap();
+    let graph = graph_with(
+        "items",
+        &["read_file", "items__find_items"],
+        &["items__find_items"],
+    );
+    let request = own_launch(&graph, workdir.path());
+    check_launch(&request, &graph, &env).await.unwrap();
+}
+
+/// Without the server, the tool a stage requires is not there, and the
+/// resolver says so, in its own words.
+#[tokio::test]
+async fn a_required_mcp_tool_the_machine_lacks_is_refused() {
+    let workdir = tempfile::tempdir().unwrap();
+    let env = OfflineEnv::new(workdir.path());
+    let graph = graph_with(
+        "items",
+        &["read_file", "items__find_items"],
+        &["items__find_items"],
+    );
+    let request = own_launch(&graph, workdir.path());
+    let refusal = check_launch(&request, &graph, &env).await.unwrap_err();
+    assert!(
+        refusal.contains("stages.work.required_tools[0]"),
+        "{refusal}"
+    );
+    assert!(refusal.contains("items__find_items"), "{refusal}");
+}
+
+/// A tool spec no model could be offered (no name, a name that is not
+/// text, or one Leviath refuses) is left out of the server's tools, as
+/// Leviath's own catalog leaves it out; a server name Leviath refuses is
+/// refused outright.
+#[test]
+fn tool_specs_no_model_could_be_offered_are_left_out() {
+    let env = OfflineEnv::new("/work")
+        .with_mcp_server(
+            "items",
+            &[
+                json!({"description": "nameless"}),
+                json!({"name": 7}),
+                json!({"name": "has space"}),
+                spec("fine"),
+            ],
+        )
+        .unwrap();
+    let names: Vec<String> = env.mcp[&McpServerName::new("items").unwrap()]
+        .iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
+    assert_eq!(names, ["items__fine"]);
+    let refused = OfflineEnv::new("/work")
+        .with_mcp_server("no good", &[])
+        .err()
+        .unwrap();
+    assert!(refused.contains("no good"), "{refused}");
+}
+
+/// The machine's plain answers: no blueprint is installed, the workdir is
+/// the request's or the machine's own, every path exists, every
+/// dependency is met, nothing is fingerprinted, and summaries go where the
+/// graph names.
+#[tokio::test]
+async fn the_machine_answers_for_what_the_daemon_would_know() {
+    let env = OfflineEnv::new("/work");
+    let refusal = env
+        .blueprint(&BlueprintRef::parse("coder").unwrap())
+        .await
+        .unwrap_err();
+    assert!(
+        refusal.message.contains("no blueprint 'coder'"),
+        "{refusal}"
+    );
+    assert_eq!(env.workdir(None).unwrap(), PathBuf::from("/work"));
+    assert_eq!(
+        env.workdir(Some(Path::new("/task"))).unwrap(),
+        PathBuf::from("/task")
+    );
+    assert!(env.path_exists(
+        Path::new("/work"),
+        &WorkdirPath::new("missing.md").unwrap(),
+        PathKind::File
+    ));
+    let dependency: DependencyDef =
+        serde_json::from_value(json!({"name": "git", "needs": {"binary": "git"}})).unwrap();
+    env.dependency(&dependency, None).await.unwrap();
+    assert_eq!(
+        env.provider_fingerprint(&ProviderName::new("meta").unwrap()),
+        None
+    );
+    assert_eq!(
+        env.mcp_fingerprint(&McpServerName::new("items").unwrap()),
+        None
+    );
+    let named = vec![ModelRef::parse("muse-spark-1.3").unwrap()];
+    assert_eq!(env.compaction_routes(&named).unwrap().routes, named);
+    assert!(env.new_run_id("x").as_str().starts_with("check-"));
+}
+
+/// A dry run reads the seeds that only read: fixed text, and the workdir
+/// files a seed names that are there (a glob matches nothing); it never
+/// runs one with side effects, and asking for one is refused.
+#[tokio::test]
+async fn seeds_that_read_are_read_and_seeds_with_effects_never_run() {
+    let workdir = tempfile::tempdir().unwrap();
+    std::fs::write(workdir.path().join("NOTES.md"), "kept").unwrap();
+    let env = OfflineEnv::new(workdir.path());
+    let mut graph = graph_with("items", &["read_file"], &[]);
+    let regions = graph["layout"]["regions"].as_array_mut().unwrap();
+    let notes = regions.iter_mut().find(|r| r["name"] == "notes").unwrap();
+    notes["seed"] = json!({"files": ["NOTES.md", "GONE.md"]});
+    regions.push(
+        json!({"name": "listed", "kind": "pinned", "budget": "5%", "seed": {"glob": "*.md"}}),
+    );
+    regions
+        .push(json!({"name": "ran", "kind": "pinned", "budget": "5%", "seed": {"command": "ls"}}));
+    let request = own_launch(&graph, workdir.path());
+    let spawn = offline_request(&request, &graph, "offline", "check").unwrap();
+    let checked = resolve(&spawn, &Caller::TopLevel, &env, ResolveMode::Check)
+        .await
+        .unwrap();
+    let seeded = |name: &str| {
+        checked
+            .spec
+            .seeded
+            .get(name)
+            .map(|region| region.text.clone())
+    };
+    assert_eq!(seeded("notes"), Some("kept".to_string()));
+    // Nothing matched, so nothing is seeded.
+    assert_eq!(seeded("listed"), None);
+    // A real spawn runs the command seed, which this machine refuses: the
+    // region is left empty, and the run's notes say why.
+    let spawned = resolve(&spawn, &Caller::TopLevel, &env, ResolveMode::Spawn)
+        .await
+        .unwrap();
+    let notes = spawned.spec.stages[0].notes.join("\n");
+    assert!(
+        notes.contains(
+            "region 'ran': seed failed, left empty: a dry run never runs a seed with side effects"
+        ),
+        "{notes}"
+    );
+    assert_eq!(spawned.spec.seeded.get("ran"), None);
+}
+
+/// The offline request is the daemon's request, read back: every input
+/// [`spawn_inputs`] sends under its name, the workdir, the launch policy
+/// with the tools the task allows, every attachment's bytes (a file by
+/// its path in the workdir), the metadata and the key.
+#[test]
+fn the_offline_request_is_the_daemon_s_request_read_back() {
+    let workdir = tempfile::tempdir().unwrap();
+    std::fs::write(workdir.path().join("sheet.png"), b"\x89PNG").unwrap();
+    let graph = graph_with("items", &["read_file"], &[]);
+    let mut request = own_launch(&graph, workdir.path());
+    request.unattended = true;
+    request.allow.push("shell".to_string());
+    request.attachments = vec![
+        TaskAttachment {
+            name: "sheet.png".to_string(),
+            content: AttachmentContent::Path("sheet.png".to_string()),
+            mime: "image/png".to_string(),
+            sha256: None,
+            region: Some("notes".to_string()),
+            caption: Some("the sheet".to_string()),
+        },
+        TaskAttachment {
+            name: "brief.txt".to_string(),
+            content: AttachmentContent::Bytes(b"brief".to_vec()),
+            mime: "text/plain".to_string(),
+            sha256: None,
+            region: None,
+            caption: None,
+        },
+    ];
+    let spawn = offline_request(&request, &graph, "w1", "k1").unwrap();
+    assert_eq!(
+        spawn.inputs["task"],
+        RawInput::Text("Check the graph\n\nResolve every stage.".to_string())
+    );
+    assert_eq!(spawn.workdir.as_deref(), Some(workdir.path()));
+    assert_eq!(spawn.launch.unattended, Unattended::Off);
+    let allowed: Vec<String> = spawn.launch.allow.iter().map(ToString::to_string).collect();
+    assert_eq!(allowed, ["write_file", "edit_file", "shell"]);
+    assert_eq!(spawn.attachments[0].data.0, b"\x89PNG");
+    assert_eq!(
+        spawn.attachments[0]
+            .region
+            .as_ref()
+            .map(ToString::to_string),
+        Some("notes".to_string())
+    );
+    assert_eq!(spawn.attachments[1].data.0, b"brief");
+    assert_eq!(spawn.delivery.metadata["polywright.window"], "w1");
+    assert_eq!(spawn.delivery.metadata["polywright.task"], "task_1");
+    assert_eq!(
+        spawn
+            .delivery
+            .idempotency_key
+            .as_ref()
+            .map(ToString::to_string),
+        Some("k1".to_string())
+    );
+    request.run_without_asking = true;
+    let spawn = offline_request(&request, &graph, "w1", "k1").unwrap();
+    assert_eq!(spawn.launch.unattended, Unattended::All);
+}
+
+/// What the request is refused for before it is resolved: a graph
+/// Leviath's reader does not take, a tool allowed under a name no tool
+/// can have, and an attachment by a path that is not in the workdir.
+#[test]
+fn a_request_leviath_could_not_read_is_refused_first() {
+    let workdir = tempfile::tempdir().unwrap();
+    let graph = graph_with("items", &["read_file"], &[]);
+    let mut request = own_launch(&graph, workdir.path());
+    let mut unreadable = graph.clone();
+    unreadable["stages"] = json!("none");
+    let refusal = offline_request(&request, &unreadable, "w", "k").unwrap_err();
+    assert!(
+        refusal.starts_with("Leviath does not read this graph"),
+        "{refusal}"
+    );
+    request.allow.push("no such tool".to_string());
+    let refusal = offline_request(&request, &graph, "w", "k").unwrap_err();
+    assert!(
+        refusal.contains("\"no such tool\" cannot be allowed"),
+        "{refusal}"
+    );
+    request.allow.clear();
+    request.attachments.push(TaskAttachment {
+        name: "gone.png".to_string(),
+        content: AttachmentContent::Path("gone.png".to_string()),
+        mime: "image/png".to_string(),
+        sha256: None,
+        region: None,
+        caption: None,
+    });
+    let refusal = offline_request(&request, &graph, "w", "k").unwrap_err();
+    assert!(
+        refusal.contains("attachment \"gone.png\" cannot be read"),
+        "{refusal}"
+    );
+    assert!(check_launch_now(&request, &graph, &OfflineEnv::new(workdir.path())).is_err());
+}
