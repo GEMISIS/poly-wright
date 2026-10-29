@@ -114,8 +114,8 @@ impl PiecesJob {
             ));
         }
         let suffix = format!(".{ext}");
-        let bare = layout.path_for(id, slot, 1, ext)?;
-        let numbered = !held.iter().any(|path| path == bare.as_str());
+        let bare = layout.path_for(id, slot, 1, ext).ok();
+        let numbered = !bare.is_some_and(|bare| held.iter().any(|path| path == bare.as_str()));
         let place = |n: usize| match numbered {
             true => layout.piece_path_for(id, slot, n, ext),
             false => layout.path_for(id, slot, n, ext),

@@ -159,6 +159,13 @@ fn a_layout_wider_than_its_level_places_things_is_a_gap() {
         layout_size(&json!({"width": 9, "tiles": [[1, 2]]})),
         Some((2, 1))
     );
+    let unread = [
+        json!({"width": "9", "height": 3, "tiles": [[1]]}),
+        json!({"width": 9, "height": "3", "tiles": [[1]]}),
+    ];
+    for doc in unread {
+        assert_eq!(layout_size(&doc), Some((1, 1)), "{doc}");
+    }
 }
 
 #[test]

@@ -470,13 +470,13 @@ impl Service {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // A part's pieces are numbered from 1, unless the item holds its
         // first under the bare name, from before ([`Layout::piece_path_for`]).
-        let bare = layout.path_for(&key.id.0, slot, 1, ext)?;
-        let numbered = !parts.contains(bare.as_str());
+        let bare = layout.path_for(&key.id.0, slot, 1, ext).ok();
+        let numbered = !bare.is_some_and(|bare| parts.contains(bare.as_str()));
         for n in 1..=MAX_TRIES {
             let path = match numbered {
-                true => layout.piece_path_for(&key.id.0, slot, n, ext)?,
-                false => layout.path_for(&key.id.0, slot, n, ext)?,
-            };
+                true => layout.piece_path_for(&key.id.0, slot, n, ext),
+                false => layout.path_for(&key.id.0, slot, n, ext),
+            }?;
             let at = path.as_str();
             let taken = parts.contains(at)
                 || given.contains(at)
