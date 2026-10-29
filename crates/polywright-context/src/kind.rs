@@ -453,7 +453,7 @@ fn core_defs() -> Vec<KindDef> {
             Some(json!({"type": "object", "properties": {
                 "path": string(),
                 "name": string(),
-                "size": {"type": "integer"},
+                "size": {"type": "integer", "format": "unit:bytes"},
                 "text": string(),
                 "truncated": {"type": "boolean"},
             }})),

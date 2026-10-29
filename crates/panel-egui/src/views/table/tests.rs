@@ -142,10 +142,12 @@ fn rows_sort_by_a_column_texts_or_numbers() {
         Column {
             spec: "n".into(),
             header: "N".into(),
+            unit: None,
         },
         Column {
             spec: "t".into(),
             header: "T".into(),
+            unit: None,
         },
     ];
     assert_eq!(sorted(&rows, &columns, None), [0, 1, 2]);
@@ -424,6 +426,7 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
     .map(|spec| Column {
         spec: (*spec).to_owned(),
         header: (*spec).to_owned(),
+        unit: None,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -436,4 +439,48 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         rest_of(&item, &columns[3..5]),
         "fly_goal: 3\npart_status:tilemap: not made yet"
     );
+}
+
+#[test]
+fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
+    // Live run 10's Godot table listed files' sizes as bare byte counts.
+    let files = vec![
+        item(
+            "file",
+            "a.gd",
+            json!({"title": "a.gd", "size": 2752, "speed": 4}),
+        ),
+        item(
+            "file",
+            "b.gd",
+            json!({"title": "b.gd", "size": 417, "speed": 2}),
+        ),
+    ];
+    let schema = json!({"type": "object", "properties": {
+        "title": {"type": "string"},
+        "size": {"type": "integer", "format": "unit:bytes"},
+        "speed": {"type": "number", "format": "unit:tiles per second"},
+    }});
+    let columns = with_units(
+        ["title", "size", "speed"]
+            .map(|spec| Column {
+                spec: spec.to_owned(),
+                header: humanize(spec),
+                unit: None,
+            })
+            .to_vec(),
+        Some(&schema),
+    );
+    let texts: Vec<String> = columns.iter().map(|c| shown(&files[0], c)).collect();
+    assert_eq!(texts, ["a.gd", "2.7 KB", "4 tiles per second"]);
+    assert_eq!(shown(&files[1], &columns[1]), "417 bytes");
+    // Sorting is by the number still.
+    assert_eq!(sorted(&files, &columns, Some((1, false))), [1, 0]);
+    // A unit on a value that is not a number is left out.
+    let odd = item("file", "c", json!({"size": "big"}));
+    assert_eq!(shown(&odd, &columns[1]), "big");
+    assert_eq!(with_units(columns.clone(), None), columns);
+    assert_eq!(human_size(1_500_000), "1.4 MB");
+    assert_eq!(human_size(1), "1 byte");
+    assert_eq!(human_size(3_000_000_000), "2.8 GB");
 }

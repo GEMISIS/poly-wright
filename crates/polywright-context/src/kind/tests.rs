@@ -108,6 +108,9 @@ fn the_core_kinds_are_all_listed_and_valid() {
         assert_eq!(catalog.get(core).map(|k| k.id.as_str()), Some(core));
     }
     assert!(!KindCatalog::is_core("character"));
+    // A file's size counts bytes, so a table reads it as a size.
+    let file = catalog.get(FILE).and_then(|k| k.fields.clone()).unwrap();
+    assert_eq!(file["properties"]["size"]["format"], "unit:bytes");
     let panel = catalog.get(PANEL).unwrap();
     let doc = MimeType::parse("application/yaml").unwrap();
     assert!(catalog.accepts(PANEL, "doc", &doc));

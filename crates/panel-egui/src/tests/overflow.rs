@@ -536,6 +536,55 @@ components:
     controllers: [ctl.transport]
 "#;
 
+/// Three agents' statuses over a button and a list.
+const STATUSES: &str = r#"
+panel_id: review
+title: "Review"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - component: view.agent_status
+    bind: { item: agent/second }
+  - component: view.agent_status
+    bind: { item: agent/third }
+  - controllers: [{ pack: ctl.create, kind: brand_asset }]
+layout: { single: assets }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+"#;
+
+#[test]
+fn agents_statuses_share_a_row() {
+    let mut host = FakeHost::brand();
+    for (id, name) in [("second", "Second Agent"), ("third", "Third Agent")] {
+        let agent = item("agent", id, json!({ "name": name }));
+        host.items.insert(agent.key.clone(), agent);
+    }
+    let harness = panel_harness(view_of(STATUSES, None), host, egui::vec2(1200.0, 800.0));
+    let top = |name: &str| harness.get_by_label(&format!("{name}:")).rect().top();
+    let first = top("Brand Asset Maker");
+    assert_eq!(top("Second Agent"), first);
+    assert_eq!(top("Third Agent"), first);
+    // The button is on a row of its own, under them.
+    let button = harness.get_by_label("New brand asset").rect();
+    assert!(button.top() > first + 10.0, "{button:?}");
+}
+
+#[test]
+fn a_sound_with_no_transport_named_still_plays() {
+    // Live run 10's Review panel showed its level's music with no Play.
+    let bare = LIST_OVER_MUSIC.replace("    controllers: [ctl.transport]\n", "");
+    let harness = panel_harness(
+        view_of(&bare, None),
+        music_host(),
+        egui::vec2(1200.0, 800.0),
+    );
+    let play = harness.get_by_label(crate::packs::transport::PLAY);
+    assert!(!play.accesskit_node().is_disabled());
+}
+
 #[test]
 fn a_short_music_player_shrinks_its_waveform_to_keep_its_transport() {
     let size = egui::vec2(1200.0, 400.0);

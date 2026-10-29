@@ -19,7 +19,7 @@ use crate::fields::{
 };
 use crate::states;
 use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
-use crate::views::{TITLE_FIELDS, item_title, thumbnail};
+use crate::views::{TITLE_FIELDS, item_title, picture_part, thumbnail};
 
 /// What an unset item reference says.
 pub const NONE: &str = "None";
@@ -115,7 +115,11 @@ impl ViewComponent for ItemCard {
             pick(&mut fields, &asked);
         }
         ui.horizontal_top(|ui| {
-            thumbnail(ui, cx, item, "", 72.0);
+            // An item with no picture has no placeholder for one: its
+            // title says what it is (live run 10's level card drew a "P").
+            if picture_part(item, "").is_some() {
+                thumbnail(ui, cx, item, "", 72.0);
+            }
             ui.vertical(|ui| {
                 ui.label(
                     egui::RichText::new(item_title(item))

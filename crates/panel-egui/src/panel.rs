@@ -655,6 +655,20 @@ fn prepare(
             }
         }
     }
+    // A sound is played: one shown with no transport named gets one (live
+    // run 10's Review panel showed its level's music with no Play).
+    let played = component.component.as_deref() == Some(PLAYED);
+    let transport = catalog
+        .pack(TRANSPORT)
+        .filter(|_| registry.pack(TRANSPORT).is_some());
+    if let Some(entry) = transport.filter(|_| played)
+        && !packs.iter().any(|attached| attached.spec.id == TRANSPORT)
+    {
+        packs.push(Attached {
+            pack: PackRef::new(TRANSPORT),
+            spec: entry.clone(),
+        });
+    }
     // A binding's extras (`cells_from: grid`) are props too; the
     // component's own props win.
     let mut props: Map<String, Value> = binding
@@ -683,6 +697,11 @@ fn prepare(
         problems,
     }
 }
+
+/// The view a sound is shown in, which always has a transport.
+const PLAYED: &str = "view.audio";
+/// The pack that plays it.
+const TRANSPORT: &str = "ctl.transport";
 
 /// The binding of the items a tile map's item links to through its tile
 /// link (`tiles_via_link`, else `tiles`): its tile set, which its cells

@@ -602,6 +602,21 @@ fn the_card_shows_only_the_fields_it_is_asked_for() {
 }
 
 #[test]
+fn a_card_shows_a_picture_only_when_its_item_has_one() {
+    // Live run 10's Review card drew a "P" for a level with no picture.
+    let title_left = |id: &str, title: &str| {
+        let harness = view_harness(ItemCard, ViewBench::new(brand_item(id)), size());
+        harness.get_by_label(title).rect().left()
+    };
+    let pictured = title_left("honolulu", "Honolulu shoreline reference");
+    let bare = title_left("logo", "Primary logo");
+    assert!(
+        bare + 60.0 < pictured,
+        "{bare} beside no picture, {pictured}"
+    );
+}
+
+#[test]
 fn fields_sit_side_by_side_when_wide() {
     assert_eq!(field_columns(1000.0, 16.0, 4), 2);
     assert_eq!(field_columns(1000.0, 16.0, 1), 1);

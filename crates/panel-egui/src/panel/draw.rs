@@ -120,22 +120,35 @@ pub fn columns_that_fit(asked: usize, width: f32, gap: f32, least: f32) -> usize
     asked.clamp(1, fit)
 }
 
-/// The header's entries in rows: each component on its own, and each run
-/// of controller-only entries (buttons) together.
+/// An agent's status in a header.
+const STATUS: &str = "view.agent_status";
+
+/// What a header entry is, for sharing a row: a button (no component), an
+/// agent's status, or another component (`None`: on its own row).
+fn row_kind(instance: &Instance) -> Option<bool> {
+    match instance.component.as_deref() {
+        None => Some(false),
+        Some(STATUS) => Some(true),
+        Some(_) => None,
+    }
+}
+
+/// The header's entries in rows: each run of controller-only entries
+/// (buttons) together, each run of agents' statuses together (live run
+/// 10's Review panel gave five statuses a line each, 200 px of header),
+/// and any other component on its own.
 pub(crate) fn header_rows(header: &[Arc<Instance>]) -> Vec<&[Arc<Instance>]> {
     let mut rows = Vec::new();
     let mut start = 0;
-    for (at, instance) in header.iter().enumerate() {
-        if instance.component.is_some() {
-            if start < at {
-                rows.push(&header[start..at]);
-            }
-            rows.push(&header[at..=at]);
-            start = at + 1;
+    for at in 1..=header.len() {
+        let joins = header.get(at).is_some_and(|next| {
+            let kind = row_kind(next);
+            kind.is_some() && kind == row_kind(&header[at - 1])
+        });
+        if !joins {
+            rows.push(&header[start..at]);
+            start = at;
         }
-    }
-    if start < header.len() {
-        rows.push(&header[start..]);
     }
     rows
 }
@@ -154,13 +167,14 @@ impl PanelView {
                 let header = self.header_now();
                 // A run of buttons (entries with no component: ctl.create,
                 // ctl.invoke, ctl.run) shares one row that wraps when
-                // narrow; a component (an agent's status) has its own line.
+                // narrow, as does a run of agents' statuses; any other
+                // component has its own line.
                 for run in header_rows(&header) {
                     match run {
-                        [one] if one.component.is_some() => {
+                        [one] if row_kind(one).is_none() => {
                             self.instance(ui, host, one, theme, false, out);
                         }
-                        buttons => self.button_row(ui, host, buttons, theme, out),
+                        blocks => self.button_row(ui, host, blocks, theme, out),
                     }
                 }
                 let body: Vec<Arc<Instance>> = self
@@ -1023,7 +1037,7 @@ fn remember_height(ui: &Ui, id: Id, height: f32) {
 }
 
 fn status_of(entry: &panel_spec::ComponentInstance) -> Option<&str> {
-    if entry.component.as_deref() != Some("view.agent_status") {
+    if entry.component.as_deref() != Some(STATUS) {
         return None;
     }
     match entry.bind.as_ref().map(|bind| &bind.source) {
