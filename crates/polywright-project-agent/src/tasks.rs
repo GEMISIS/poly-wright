@@ -383,15 +383,7 @@ impl Service {
         note: Option<String>,
     ) -> Result<TaskId, String> {
         let retry = self.retry_for(&launch, note);
-        self.designer_inputs(&mut launch);
-        self.creator_inputs(&mut launch);
-        self.media_input(&mut launch);
-        self.focus_input(&mut launch);
-        self.project_map_input(&mut launch);
-        // Every specialist hears how much the user wants to be consulted, so
-        // it asks about what they would want a say in, and decides the rest.
-        let autonomy = policy::for_specialists(&self.preferences());
-        launch.context.push((AUTONOMY.to_string(), autonomy));
+        self.give_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
         let started = self.start_task(launch, activity, retry);

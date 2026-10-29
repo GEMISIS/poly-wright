@@ -1017,7 +1017,7 @@ file = "{id}-{slot}.{ext}"
     assert_eq!(request.constraints, [crate::data_parts::WHOLE_DATA]);
     assert_eq!(
         request.acceptance,
-        ["The item's tilemap part is written whole: every cell filled"]
+        ["The item's tilemap part is written whole: every cell written, an empty one as `null`"]
     );
     assert!(
         request

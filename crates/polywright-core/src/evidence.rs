@@ -9,8 +9,8 @@
 //! decides whether the thing is needed at all, and asks only when it is.
 //!
 //! Everything here reads the disk, so it runs on the worker. It never runs
-//! a program: tools are found by looking along `PATH` and in app bundles
-//! ([`crate::programs`]), and the git identity
+//! a program: tools are found by looking along `PATH` and in the folders
+//! programs are installed in ([`crate::programs`]), and the git identity
 //! by reading git's global configuration files.
 
 use std::collections::BTreeMap;
@@ -30,8 +30,8 @@ pub struct Surroundings {
     pub projects: PathBuf,
     /// The folders `PATH` lists, where installed tools are found.
     pub path: Vec<PathBuf>,
-    /// The folders apps are kept in, whose app bundles hold installed
-    /// tools too ([`crate::programs::app_folders`]).
+    /// The folders programs are installed in beyond `PATH`, app bundles
+    /// among them ([`crate::programs::install_folders`]).
     pub apps: Vec<PathBuf>,
 }
 
@@ -320,7 +320,7 @@ pub fn names_a_user(config: &str) -> bool {
 }
 
 /// The tools of [`TOOLS`] found in `path`'s folders (or a Windows `.exe`
-/// or `.cmd`), else in an app bundle in `apps`' ([`programs::find`]).
+/// or `.cmd`), else installed in one of `apps` ([`programs::find`]).
 fn installed(path: &[PathBuf], apps: &[PathBuf]) -> Vec<&'static str> {
     TOOLS
         .into_iter()

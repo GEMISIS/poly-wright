@@ -18,6 +18,7 @@
 use panel_spec::path::ProjectPath;
 use panel_spec::placed;
 use panel_spec::slice::{Actor, Mutation, Origin};
+use panel_spec::tiles::EMPTY_NAMES;
 use polywright_context::Envelope;
 use polywright_context::bound::{self, VALUES_SLOT};
 use polywright_core::files::write_atomic;
@@ -27,8 +28,6 @@ use serde_json::Value;
 use crate::data_parts::{GRID_MEMBERS, is_grid, is_json};
 use crate::service::Service;
 
-/// What a legend calls the tile that is no tile.
-const EMPTY_NAMES: [&str; 5] = ["empty", "none", "air", "blank", "nothing"];
 /// The members a map keeps its legend in, at its top or under `meta`.
 const LEGEND_MEMBERS: [&str; 2] = ["legend", "tile_legend"];
 

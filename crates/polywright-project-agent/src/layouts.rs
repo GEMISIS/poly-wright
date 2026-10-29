@@ -21,6 +21,7 @@
 
 use serde_json::{Map, Value};
 
+use panel_spec::tiles::{EMPTY_CELL_WORDS, is_empty_name};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::pieces::TILE_NAMES;
 
@@ -29,10 +30,6 @@ use crate::service::Service;
 /// The members of a layout that hold its legend, first found first, as
 /// the level editor reads them.
 pub(crate) const LEGEND_MEMBERS: [&str; 2] = ["legend", "tile_legend"];
-
-/// The legend names that are an empty cell, besides `null` and `""`, as the
-/// level editor reads them.
-pub(crate) const EMPTY_NAMES: [&str; 4] = ["empty", "none", "blank", "air"];
 
 /// The fields that say how many cells wide a layout is.
 const WIDTH_FIELDS: [&str; 6] = [
@@ -214,18 +211,6 @@ pub(crate) fn layout_size(doc: &Value) -> Option<(u64, u64)> {
     Some((widest.into_iter().max()?, rows.len() as u64))
 }
 
-/// Whether a legend's `value` makes a cell empty.
-fn is_empty_name(value: &Value) -> bool {
-    match value {
-        Value::Null => true,
-        Value::String(name) => {
-            let name = name.trim().to_lowercase();
-            name.is_empty() || EMPTY_NAMES.contains(&name.as_str())
-        }
-        _ => false,
-    }
-}
-
 /// What is wrong with the legend of `doc`, the layout `named` (`level/x's
 /// map`), drawn from `set`, a line each: names the set doesn't give its
 /// tiles, places past its last tile, or (a set that names none) more
@@ -349,13 +334,13 @@ pub(crate) fn tiles_words(set: &TileSetOf) -> String {
     let key = &set.key;
     match set.names.is_empty() {
         false => format!(
-            " It is drawn from {key}: its legend names each tile exactly as {key} does (or by \
-             its place from 0), and an empty cell \"empty\". Its tiles, in order: {}.",
+            " It is drawn from {key}: each cell (or its legend) names its tile exactly as {key} \
+             does, or by its place from 0, and {EMPTY_CELL_WORDS}. Its tiles, in order: {}.",
             set.words()
         ),
         true => format!(
-            " It is drawn from {key}, which names no tiles: its legend gives each tile by its \
-             place from 0, and an empty cell \"empty\". Its tiles, in order: {}.",
+            " It is drawn from {key}, which names no tiles: each cell (or its legend) gives \
+             its tile by its place from 0, and {EMPTY_CELL_WORDS}. Its tiles, in order: {}.",
             set.words()
         ),
     }
