@@ -294,5 +294,6 @@ fn a_sheet_or_an_animation_is_read_only_from_a_part_that_holds_to_it() {
     let (catalog, _) = KindCatalog::with_project(vec![hero]);
     let (animation, rules) = catalog.animation_spec("hero", "sprite", &empty).unwrap();
     assert_eq!(animation.states[0].name, "idle");
+    assert!(catalog.animation_spec("hero", "nope", &empty).is_err());
     assert!(rules.unwrap().alpha);
 }

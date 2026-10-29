@@ -182,8 +182,9 @@ impl super::KindCatalog {
         Ok((animation, spec.picture_rules()))
     }
 
-    /// `kind`'s part `slot`'s spec for an item whose fields are `fields`,
-    /// when it holds to `contract`; `Err` with what is wrong otherwise.
+    /// `kind`'s part `slot`'s spec for an item whose fields are `fields`;
+    /// `Err` with what is wrong when it names no contract (as one holding to
+    /// `contract` is asked for) or its spec isn't complete.
     fn made_spec(
         &self,
         kind: &str,
@@ -191,13 +192,8 @@ impl super::KindCatalog {
         fields: &Map<String, Value>,
         contract: Contract,
     ) -> Result<PartSpec, Vec<ContractError>> {
-        let spec = self
-            .part_spec(kind, slot, fields)
-            .ok_or_else(|| not_a(slot, contract))??;
-        match spec.contract.contract == contract {
-            true => Ok(spec),
-            false => Err(not_a(slot, contract)),
-        }
+        self.part_spec(kind, slot, fields)
+            .ok_or_else(|| not_a(slot, contract))?
     }
 }
 
