@@ -16,10 +16,15 @@
 //! ([`ASSETS`]). URLs, absolute paths and strings with placeholders in them
 //! are left alone. A relative
 //! path is looked for from the project's root and from the file's own
-//! folder. Each one missing is said with where it is named and its fix:
-//! the file in the project most like it (the one that landed under a name
-//! of its agent's own, or in another format), or that nothing like it is
-//! there.
+//! folder. A path landing would leave out ([`polywright_landing::skips`]:
+//! into a folder the project's ignore files leave out, a tool's tagged
+//! cache, `.git`) is never the project's own file, so it is never missing:
+//! live run 14's gap review reported twelve, the `.import` files Godot
+//! writes beside each asset naming their copies in its cache,
+//! `res://.godot/imported/`. Each one missing is said with where it is
+//! named and its fix: the file in the project most like it (the one that
+//! landed under a name of its agent's own, or in another format of its
+//! type), or that nothing like it is there ([`closest`]).
 
 use std::path::{Path, PathBuf};
 
@@ -125,8 +130,9 @@ pub(crate) enum Named<'a> {
     Relative(&'a str),
 }
 
-/// The text files under `root` the project's ignore rules keep, but
-/// documents, each from the root.
+/// The files under `root` the project's ignore rules keep, as landing
+/// reads them ([`polywright_landing::skips`]), and not hidden, each from
+/// the root.
 pub(crate) fn code_files(root: &Path) -> Vec<String> {
     let walk = ignore::WalkBuilder::new(root).build();
     let mut files: Vec<String> = walk
@@ -138,6 +144,7 @@ pub(crate) fn code_files(root: &Path) -> Vec<String> {
             let path = path.strip_prefix(root).unwrap_or(path);
             path.to_string_lossy().replace('\\', "/")
         })
+        .filter(|file| !polywright_landing::skips(root, file))
         .collect();
     files.sort();
     files
@@ -179,12 +186,20 @@ pub(crate) fn missing(root: &Path) -> Vec<Missing> {
                 if tried.iter().any(|tried| root.join(tried).exists()) {
                     continue;
                 }
+                // A file landing leaves out is never the project's own.
+                let skipped = tried
+                    .iter()
+                    .filter_map(|tried| within(tried))
+                    .any(|tried| polywright_landing::skips(root, &tried));
+                if skipped {
+                    continue;
+                }
                 let wanted = tried[0].to_string_lossy().replace('\\', "/");
                 found.push(Missing {
                     file: file.clone(),
                     line: at + 1,
                     named: named.to_string(),
-                    closest: closest(&wanted, &files),
+                    closest: closest(&wanted, &files, &registry),
                 });
             }
         }
@@ -192,21 +207,69 @@ pub(crate) fn missing(root: &Path) -> Vec<Missing> {
     found
 }
 
-/// The file among `files` most like `wanted`: one whose name starts as
-/// its name does, or whose name its name starts as (`frog-hero.png` and
-/// `frog-hero-sprite.png`), in the same folder first, then with the same
-/// extension, then the shortest.
-pub(crate) fn closest(wanted: &str, files: &[String]) -> Option<String> {
+/// `path`, from the project's root, with its `.` and `..` parts worked
+/// out (`scripts/../levels/a.json` is `levels/a.json`), `/` between its
+/// parts; `None` when it leaves the root.
+fn within(path: &Path) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::Normal(name) => parts.push(name.to_string_lossy().into()),
+            std::path::Component::ParentDir => {
+                parts.pop()?;
+            }
+            _ => {}
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// The words of a file name's stem, lowercase: `Frog_Hero-sprite` is
+/// `frog`, `hero` and `sprite`.
+fn words(stem: &str) -> Vec<String> {
+    let split = stem.split(|c: char| !c.is_ascii_alphanumeric());
+    split
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+/// The type of the file `name` for [`closest`]: its media family
+/// (`image`, `audio`) when `registry` knows its extension, else the
+/// extension itself.
+fn type_of(name: &Path, registry: &MimeRegistry) -> Option<String> {
+    let file = name
+        .file_name()
+        .and_then(|file| file.to_str())
+        .unwrap_or_default();
+    let known = registry.from_name(file).map(|mime| mime.kind().to_owned());
+    let ext = || {
+        name.extension()
+            .map(|ext| ext.to_string_lossy().to_lowercase())
+    };
+    known.or_else(ext)
+}
+
+/// The file among `files` most like `wanted`: one of its type
+/// ([`type_of`]: a picture for a picture, in any format), whose name's
+/// words begin as its name's do or that its name's words begin as
+/// (`frog-hero.png` and `frog-hero-sprite.png`, never `heroine.png` for
+/// `hero.png`), in the same folder first, then with the same extension,
+/// then the shortest. `None` when no file is like it: live run 14's gap
+/// review offered `data/character/frog-hero.json` for a picture Godot
+/// imports.
+pub(crate) fn closest(wanted: &str, files: &[String], registry: &MimeRegistry) -> Option<String> {
     let path = Path::new(wanted);
-    let stem = path.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    let own = words(&path.file_stem()?.to_string_lossy());
+    let kind = type_of(path, registry)?;
     let folder = path.parent();
     let ext = path.extension();
     let alike = files.iter().filter(|file| {
-        let other = Path::new(file.as_str())
-            .file_stem()
-            .and_then(|stem| stem.to_str());
-        let other = other.map(str::to_ascii_lowercase).unwrap_or_default();
-        !other.is_empty() && (other.starts_with(&stem) || stem.starts_with(&other))
+        let other = Path::new(file.as_str());
+        let theirs = words(&other.file_stem().unwrap_or_default().to_string_lossy());
+        let named = !theirs.is_empty() && !own.is_empty();
+        let begins = named && (theirs.starts_with(&own) || own.starts_with(&theirs));
+        begins && type_of(other, registry).as_ref() == Some(&kind)
     });
     alike
         .min_by_key(|file| {
