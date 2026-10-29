@@ -220,6 +220,7 @@ impl Service {
                      plan's draft {problem})."
                 ),
                 units: 1,
+                states: Vec::new(),
             });
         }
         plan

@@ -774,6 +774,7 @@ fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
         agent: "artist".to_owned(),
         what: "Tiles".to_owned(),
         units,
+        states: Vec::new(),
     };
     let mut catalog = unit.rig.store.inner.load_kinds().unwrap();
     let shot = catalog.iter_mut().find(|kind| kind.id.as_str() == "shot");
@@ -835,24 +836,36 @@ fn only_a_slot_of_many_still_pictures_counts_its_pieces() {
 }
 
 #[test]
-fn the_states_a_media_piece_asks_for_are_those_its_words_name() {
+fn the_states_a_media_piece_asks_for_are_those_its_plan_lists() {
     let rig = Rig::new(Vec::new());
     for kind in super::animation::animated_kinds() {
         rig.store.inner.save_kind(&kind).unwrap();
     }
     let unit = rig.unit();
-    let media = |item: &str, slot: &str| polywright_backend::tools::SliceMedia {
+    let listing = |item: &str, slot: &str, states: &[&str]| polywright_backend::tools::SliceMedia {
         item: item.to_owned(),
         slot: slot.to_owned(),
         agent: "hero-animator".to_owned(),
-        what: "The knight's walk, 3 frames.".to_owned(),
+        // Live run 7's words: the idle it names is not asked for, nor the
+        // walk it rules out; only the states listed are.
+        what: "The knight's hop, 3 frames; idle and walk done in code.".to_owned(),
         units: 3,
+        states: states.iter().map(|state| (*state).to_owned()).collect(),
     };
-    let walk = vec!["walk".to_owned()];
-    assert_eq!(unit.service.asked_states(&media("hero/knight", "")), walk);
+    let media = |item: &str, slot: &str| listing(item, slot, &["walk", " idle ", "fly"]);
+    // The kind's own names, in the plan's order; one it doesn't declare is
+    // left out.
+    let asked = vec!["walk".to_owned(), "idle".to_owned()];
+    assert_eq!(unit.service.asked_states(&media("hero/knight", "")), asked);
     assert_eq!(
         unit.service.asked_states(&media("hero/knight", "sprite")),
-        walk
+        asked
+    );
+    // None listed asks for every state, whatever the words name.
+    assert!(
+        unit.service
+            .asked_states(&listing("hero/knight", "", &[]))
+            .is_empty()
     );
     // A slot that isn't animated, a key that isn't one, a kind there
     // isn't, and kinds that can't be read ask for every state.

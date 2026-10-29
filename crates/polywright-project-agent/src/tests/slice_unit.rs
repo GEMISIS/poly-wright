@@ -856,7 +856,9 @@ states = [{ name = "flap", frames = 8 }]
 fn slice_media_draws_the_states_its_item_asks_for_not_every_state_of_its_kind() {
     // Live run 6: one character kind declares idle, hop and walk for the
     // frog and the beetle alike; the beetle asked for its walk and got an
-    // idle and a hop, the frog asked for idle and hop and got a walk.
+    // idle and a hop, the frog asked for idle and hop and got a walk. Live
+    // run 7: read from its words, "hit feedback done in code" drew a hit.
+    // The plan lists them.
     let rig = Rig::new(Vec::new());
     let bat: polywright_core::kind::KindDef = toml::from_str(
         r#"
@@ -882,7 +884,8 @@ states = [{ name = "flap", frames = 2 }, { name = "perch", frames = 2 }, { name 
     let record = approved(json!({
         "summary": "s",
         "media": [{"item": "bat/cave", "slot": "sprite", "agent": "bat-animator",
-                   "what": "A bat sheet with 2 dive and 2 flap frames."}]
+                   "what": "A bat sheet with 2 dive and 2 flap frames; perch done in code.",
+                   "states": ["flap", "dive"]}]
     }));
     let unit = unit(rig, Some(record.clone()));
     built(&unit, &record);

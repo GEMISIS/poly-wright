@@ -722,7 +722,7 @@ impl Service {
         }
         // An animated part is planned at the same cheap budget the hint
         // asks for, so the frames planned are the frames drawn; and for
-        // the states its item asks for, when it names some of its kind's.
+        // the states the plan lists for its item, when it lists some.
         args.animation = Some(AnimationAsk {
             budget: Budget::Cheap,
             states: self.asked_states(media),
@@ -762,12 +762,14 @@ impl Service {
     }
 
     /// The states of the animated part `media` fills (its slot, or its
-    /// kind's first animated part when it names none) that its request
-    /// names ([`AnimationSpec::named_in`]): a frog's "idle and hop" of a
-    /// character kind whose beetles walk. Empty, for every state, when it
-    /// names none or the part isn't animated.
+    /// kind's first animated part when it names none) that the plan lists
+    /// for it ([`SliceMedia::states`]): a frog's idle and hop of a character
+    /// kind whose beetles walk. Only states its kind declares are kept: a
+    /// name it doesn't is left out, never drawn. Empty, for every state,
+    /// when it lists none or the part isn't animated.
     ///
-    /// [`AnimationSpec::named_in`]: polywright_core::kind::AnimationSpec::named_in
+    /// The plan says them outright, never read from its words: live run 7's
+    /// "hit feedback done in code" asked for the hit it was ruling out.
     pub(crate) fn asked_states(&self, media: &SliceMedia) -> Vec<String> {
         let (Ok((catalog, _)), Some((kind, _))) = (self.kinds(), media.item.split_once('/')) else {
             return Vec::new();
@@ -777,12 +779,20 @@ impl Service {
             .get(kind)
             .map(|def| def.parts.clone())
             .unwrap_or_default();
-        parts
+        let Some(spec) = parts
             .iter()
             .filter(|part| slot.is_empty() || part.name == slot)
             .find_map(|part| part.animation.as_ref())
-            .map(|spec| spec.named_in(&media.what))
-            .unwrap_or_default()
+        else {
+            return Vec::new();
+        };
+        media
+            .states
+            .iter()
+            .map(|name| name.trim())
+            .filter(|name| spec.state(name).is_some())
+            .map(str::to_owned)
+            .collect()
     }
 
     /// How many runs `media` takes, one a file, when its agent makes one
