@@ -67,6 +67,14 @@ fn dragging_a_marker_moves_it_once_and_paints_nothing() {
         harness.ctx.data(|data| data.get_temp::<super::Held>(key))
     };
     assert_eq!(held(&harness).unwrap().over, [1, 3]);
+    // A fly gone from the map before it shows the move is drawn nowhere.
+    let mut gone = level();
+    if let ModelSlice::Item { item } = &mut gone {
+        item.parts[0].value.as_mut().unwrap()["flies"] = json!([]);
+    }
+    harness.state_mut().slice = gone;
+    harness.run_ok();
+    assert!(held(&harness).is_some());
     let mut moved = level();
     if let ModelSlice::Item { item } = &mut moved {
         item.version += 1;

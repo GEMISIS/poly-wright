@@ -376,6 +376,7 @@ fn a_dragged_marker_is_one_change_of_where_its_part_holds_it() {
             .is_empty()
     };
     assert!(none(&slice, &dropped("/flies/0", [0, 0])));
+    assert!(none(&slice, &dropped("/goal", [1, 2])));
     assert!(none(&with_goal(EditPolicy::Locked), &response));
     assert!(none(&level(EditPolicy::Authored), &response));
 }

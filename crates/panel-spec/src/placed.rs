@@ -180,14 +180,17 @@ pub fn placed_in(doc: &Value, rows: &str, size: [usize; 2]) -> Vec<Placed> {
 }
 
 /// `number` moved by `by` units, a whole number when it was one and
-/// still is.
-fn shifted(number: &Value, by: f64) -> Option<Value> {
-    let moved = number.as_f64()? + by;
+/// still is; anything else as it is.
+fn shifted(number: &Value, by: f64) -> Value {
+    let Some(was) = number.as_f64() else {
+        return number.clone();
+    };
+    let moved = was + by;
     let whole = number.is_i64() || number.is_u64();
-    Some(match whole && moved.fract() == 0.0 {
+    match whole && moved.fract() == 0.0 {
         true => Value::from(moved as i64),
         false => Value::from(moved),
-    })
+    }
 }
 
 /// What `placed` (one of `doc`'s) holds once moved to the cell `to`
@@ -213,13 +216,13 @@ pub fn moved(doc: &Value, placed: &Placed, to: [usize; 2]) -> Option<Value> {
     match &mut value {
         Value::Array(xy) => {
             for (at, by) in [cols * side, rows * side].into_iter().enumerate() {
-                xy[at] = shifted(&xy[at], by)?;
+                xy[at] = shifted(&xy[at], by);
             }
         }
         Value::Object(object) => {
             for (name, by) in moves {
                 if let Some(old) = object.get(name) {
-                    let new = shifted(old, by)?;
+                    let new = shifted(old, by);
                     object.insert(name.to_owned(), new);
                 }
             }

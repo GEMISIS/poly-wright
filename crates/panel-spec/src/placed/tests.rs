@@ -116,6 +116,8 @@ fn objects_name_their_cell_or_their_position() {
         "door": {"col": 3, "row": 1},
         "beetles": [{"x": 168, "y": 64, "patrol_tiles": [7, 14]}, {"y": 2}, {"x": -16, "y": 0}],
         "sign": {"x": "left", "y": 2},
+        "half": {"tile_x": 1, "x": 16, "y": 16},
+        "odd": {"tile_x": 1, "tile_y": "top", "x": 32, "y": 16},
     });
     let found = placed_in(&doc, "/tiles", [10, 20]);
     assert_eq!(
@@ -124,6 +126,9 @@ fn objects_name_their_cell_or_their_position() {
             ("/beetles/0", [4, 10]),
             ("/door", [1, 3]),
             ("/goal", [6, 19]),
+            // A cell half named is no cell: its position is.
+            ("/half", [1, 1]),
+            ("/odd", [1, 2]),
             ("/spawn", [6, 2]),
         ]
     );
@@ -152,11 +157,19 @@ fn a_move_keeps_the_form_and_the_spot_within_the_cell() {
         moved(&doc, at("/door"), [0, 0]),
         Some(json!({"col": 0, "row": 0}))
     );
+    // What is not a number stays as it is.
+    let named = json!({"tiles": [[0]], "sign": {"col": 1, "row": 1, "x": "left"}});
+    let sign = &placed_in(&named, "/tiles", [10, 20])[0];
+    assert_eq!(
+        moved(&named, sign, [2, 2]),
+        Some(json!({"col": 2, "row": 2, "x": "left"}))
+    );
     // Staying put, or a place no longer there, is no move.
     assert_eq!(moved(&doc, at("/door"), [1, 3]), None);
     let mut gone = at("/door").clone();
     gone.pointer = "/nothing".to_owned();
     assert_eq!(moved(&doc, &gone, [0, 0]), None);
+    assert_eq!(moved(&json!({"door": 5}), at("/door"), [0, 0]), None);
 }
 
 #[test]
