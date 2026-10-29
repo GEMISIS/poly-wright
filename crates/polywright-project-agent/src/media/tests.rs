@@ -178,7 +178,7 @@ fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect()
     );
     assert_eq!(
         lines[2],
-        "- video/* (cutscene's clip): agents make it on google/veo-3.1-fast once Google is \
+        "- video/* (cutscene's clip): agents make it on veo-3.1-fast once Google is \
          connected, key from https://aistudio.google.com/apikey; PolyWright reads it on \
          muse-spark-1.3 (meta, set up). No agent makes it yet: create one with \
          create_specialist."

@@ -59,7 +59,7 @@ fn a_music_agent_keeps_only_its_audio_write_need() {
         want("audio/mpeg", Direction::Write, Some("music")),
     ];
     let mut stages = stage_needs_with(&graph, &registry, &declared);
-    assign_purposes(&mut stages, &graph, &declared, "Music composer");
+    assign_purposes(&mut stages, &graph, &declared, &["Music composer"]);
     // The kinds it consumes (levels, story chapters) keep pictures.
     let kept = own_needs(&declared, &stages, &["image/*".to_string()]);
     assert_eq!(

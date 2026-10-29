@@ -200,6 +200,9 @@ pub(crate) struct Subjects {
     pub(crate) unread: BTreeMap<String, BTreeSet<String>>,
     /// The gaps in how the values are bound ([`Service::binding_gaps`]).
     pub(crate) bindings: Vec<String>,
+    /// The agents the panels start that can't run now, by id, with why
+    /// (no model the user set up makes what they need).
+    pub(crate) blocked: BTreeMap<String, String>,
 }
 
 /// The pack of a Run button.
@@ -303,12 +306,21 @@ pub(crate) const NOT_MADE: &str = " is not made yet: ";
 /// `ctl.invoke` on its item, by key or by a selection of its kind, for
 /// that part or any) is not uncovered: it is said as
 /// `sound-effect/hop-sound's audio is not made yet: Remake in Level Audio.`
+/// When that button's agent can't run, it says why and what fixes it
+/// first: live run 8's sound effects had no model that makes them, and
+/// pressing Make clip would only fail again.
 fn empty_parts(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String> {
     subjects
         .empty
         .iter()
         .map(|(item, part)| match maker_button(specs, item, part) {
-            Some((label, panel)) => format!("{item}'s {part}{NOT_MADE}{label} in {panel}."),
+            Some((label, panel, agent)) => match subjects.blocked.get(&agent) {
+                Some(why) => format!(
+                    "{item}'s {part}{NOT_MADE}the {agent} agent can't run: {why}. Connect a \
+                     model that makes it, then press {label} in {panel}."
+                ),
+                None => format!("{item}'s {part}{NOT_MADE}{label} in {panel}."),
+            },
             None => format!("{item} has no {part} file."),
         })
         .collect()
@@ -322,7 +334,7 @@ fn short_frames(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<Strin
     let short = subjects.short.iter();
     short
         .map(|(item, part, has)| match maker_button(specs, item, part) {
-            Some((label, panel)) => {
+            Some((label, panel, _)) => {
                 format!("{item}'s {part} {has}; the rest{NOT_MADE}{label} in {panel}.")
             }
             None => format!("{item}'s {part} {has}."),
@@ -330,10 +342,15 @@ fn short_frames(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<Strin
         .collect()
 }
 
-/// The button in `specs` that makes `item`'s `part`, and its panel's
-/// title: a `ctl.invoke` whose `item` is the item's key, or a selection of
-/// its kind, and whose `slot`, when it names one, is the part.
-fn maker_button(specs: &[(PanelSpec, String)], item: &str, part: &str) -> Option<(String, String)> {
+/// The button in `specs` that makes `item`'s `part`, its panel's title
+/// and the agent it starts: a `ctl.invoke` whose `item` is the item's
+/// key, or a selection of its kind, and whose `slot`, when it names one,
+/// is the part.
+fn maker_button(
+    specs: &[(PanelSpec, String)],
+    item: &str,
+    part: &str,
+) -> Option<(String, String, String)> {
     let kind = item.split_once('/').map(|(kind, _)| kind)?;
     specs.iter().find_map(|(spec, _)| {
         let packs = spec.header.iter().chain(&spec.components);
@@ -354,7 +371,8 @@ fn maker_button(specs: &[(PanelSpec, String)], item: &str, part: &str) -> Option
             pack.id == INVOKE && aimed && slot
         })?;
         let label = found.param_str("label").unwrap_or("Make it").to_owned();
-        Some((label, spec.title.clone()))
+        let agent = found.param_str("agent").unwrap_or_default().to_owned();
+        Some((label, spec.title.clone(), agent))
     })
 }
 
@@ -774,7 +792,10 @@ impl Service {
             })
         });
         let missing = crate::references::missing(&self.project.root);
+        // Which of the agents the panels start can run, checked now.
+        self.check_agents(None);
         Subjects {
+            blocked: self.panels.availability.blocked(),
             unread: self.unread_fields(),
             bindings: self.binding_gaps(),
             kinds,

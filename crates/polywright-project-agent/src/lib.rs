@@ -44,6 +44,7 @@ mod agents;
 mod animate;
 mod approvals;
 mod attachments;
+mod bare_names;
 mod brief;
 mod browse;
 mod budget;

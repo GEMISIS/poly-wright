@@ -262,6 +262,7 @@ impl Service {
         let produces = merged_kinds(&args.produces, &draft.produces);
         let mut graph = draft.graph;
         repair::region_shapes(&mut graph);
+        let bared = crate::bare_names::bare_models(&mut graph);
         let mut repairs = repair::kind_fields(&mut graph);
         for note in repair::wiring(&mut graph) {
             tracing::info!(%note, "repaired the agent creator's graph");
@@ -299,6 +300,7 @@ impl Service {
             (&produces, &consumes),
             &kinds,
         );
+        let hints: Vec<&str> = hints.iter().map(String::as_str).collect();
         repair::assign_purposes(&mut needs, &graph, &known, &hints);
         let mixed = repair::mixed_purposes(&needs, &graph);
         let unfit = self.unfit_marks();
@@ -309,6 +311,9 @@ impl Service {
         };
         let added = fallbacks::media_fallbacks(&mut graph, &needs, &catalog, &unfit, &registry);
         let mut model_reason = draft.model_reason;
+        if let Some(said) = crate::bare_names::said(&bared) {
+            model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
+        }
         for (stage, models) in added {
             let said = format!(
                 "PolyWright added {} to the {stage} stage as fallbacks from another provider.",
@@ -336,7 +341,7 @@ impl Service {
             if has_declared_models
                 && !runs
                 && !declared_supports(need, &named, &snapshot, &unfit)
-                && let Some(name) = routed.pick.name()
+                && let Some(name) = routed.pick.name().as_deref().map(bare_id)
             {
                 model_issues.push(format!(
                     "Blueprint stage '{}' declares models that are not configured or capable for its content. A compatible model is available as {name}; update the blueprint's ordered model list to use it.",

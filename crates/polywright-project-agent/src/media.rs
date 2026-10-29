@@ -18,7 +18,7 @@
 use std::fmt::Write as _;
 
 use leviath_core::mime::MimeRegistry;
-use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick};
+use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id};
 use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction, guide, overlaps, purposes};
 use polywright_core::kind::{KindCatalog, KindRef};
@@ -125,7 +125,8 @@ pub(crate) fn media_uses(
 /// Where a stage on `pick` runs, in words: "on muse-image-1.0 (meta, set
 /// up)", the provider to connect, or that nothing does.
 fn pick_words(pick: &StagePick) -> String {
-    let name = pick.name().unwrap_or_default();
+    let name = pick.name().map(|name| bare_id(&name).to_owned());
+    let name = name.unwrap_or_default();
     match pick {
         StagePick::Model { route, .. } => format!("on {name} ({}, set up)", route.provider),
         StagePick::Connect { offer } => {
