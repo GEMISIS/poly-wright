@@ -13,7 +13,7 @@ use super::super::commit::Write;
 use super::Ctx;
 use super::text::followers;
 use super::working::file_bytes;
-use crate::bound::{self, ConstantBinding, Standing, Unset, VALUES_SLOT};
+use crate::bound::{self, VALUES_SLOT};
 use crate::item::{ItemRecord, PartRef};
 
 /// Refused when `path` is in PolyWright's own folder: an item's values are
@@ -32,31 +32,6 @@ fn outside_marker(path: &ProjectPath) -> Result<(), Refusal> {
             ),
         )),
         false => Ok(()),
-    }
-}
-
-/// `binding` of `key`, checked against the project at `root` before its
-/// constant is set: as it is when its constant is still where it is
-/// bound, bound to the one file it moved to, else refused with why (a
-/// guessed place is never written).
-fn located(
-    root: &std::path::Path,
-    key: &crate::item::ItemKey,
-    binding: &ConstantBinding,
-) -> Result<ConstantBinding, Refusal> {
-    match bound::standing(root, binding) {
-        Standing::Found => Ok(binding.clone()),
-        Standing::Moved(path) => Ok(ConstantBinding {
-            path,
-            ..binding.clone()
-        }),
-        Standing::Broken { why, .. } => Err(Refusal::rejected(
-            ErrorCode::BindingUnresolvable,
-            format!(
-                "{key}'s {}: its constant {} {why}; fix the binding before changing it",
-                binding.field, binding.name
-            ),
-        )),
     }
 }
 
@@ -120,52 +95,70 @@ pub(super) fn follow_fields(
             files.insert(part.path, bytes);
         }
     }
+    let bound: Vec<usize> = (0..record.constants.len())
+        .filter(|at| names.contains(&record.constants[*at].field))
+        .collect();
     let root = ctx.backend.project_root();
-    for at in 0..record.constants.len() {
-        if !names.contains(&record.constants[at].field) {
-            continue;
-        }
-        if let Some(root) = &root {
-            record.constants[at] = located(root, &key, &record.constants[at])?;
-        }
-        let binding = &record.constants[at];
-        let (path, name, field) = (&binding.path, &binding.name, &binding.field);
-        outside_marker(path)?;
-        let text = match files.get(path) {
-            Some(bytes) => Some(bytes.clone()),
-            None => ctx.backend.read_file(path)?,
-        };
-        let Some(text) = text.and_then(|bytes| String::from_utf8(bytes).ok()) else {
-            return Err(Refusal::rejected(
+    let Some(root) = root.filter(|_| !bound.is_empty()) else {
+        return match bound.is_empty() {
+            true => Ok(follow_files(ctx, &key, files)?),
+            false => Err(Refusal::rejected(
                 ErrorCode::AssetUnavailable,
-                format!("{key}'s {field} is bound to {name} in {path}, which is not there as text"),
-            ));
+                format!(
+                    "{key}'s values are bound to constants in code, which only a project on disk can change"
+                ),
+            )),
         };
+    };
+    for at in bound {
+        let binding = record.constants[at].clone();
+        let (name, field) = (&binding.name, &binding.field);
+        outside_marker(&binding.path)?;
+        let found = bound::locate(&root, &binding).map_err(|why| {
+            Refusal::rejected(
+                ErrorCode::BindingUnresolvable,
+                format!(
+                    "{key}'s {field}: its constant {name} {why}; fix the binding before changing it"
+                ),
+            )
+        })?;
+        let path = found.binding.path.clone();
+        let text = files.get(&path).map_or(found.text, |bytes| {
+            String::from_utf8_lossy(bytes).into_owned()
+        });
         let Some(value) = record.fields.get(field) else {
             return Err(Refusal::rejected(
                 ErrorCode::SchemaViolation,
                 format!("{key}'s {field} is bound to {name} in {path}, so it can't be taken off"),
             ));
         };
-        let rewritten = bound::rewrite_constant(&text, binding, before.fields.get(field), value)
-            .map_err(|unset| {
-                let (code, why) = match unset {
-                    Unset::Unclear(why) => (ErrorCode::BindingUnresolvable, why),
-                    Unset::Changed(why) => (ErrorCode::StaleWorkingCopy, why),
-                    Unset::NotPlain(why) => (ErrorCode::SchemaViolation, why),
-                };
-                Refusal::rejected(
-                    code,
-                    format!("{key}'s {field} is bound to {name}, but {path} {why}"),
-                )
-            })?;
+        let rewritten =
+            bound::rewrite_constant(&text, &found.binding, before.fields.get(field), value)
+                .map_err(|unset| {
+                    let (code, why) = unset.split();
+                    Refusal::rejected(
+                        code,
+                        format!("{key}'s {field} is bound to {name}, but {path} {why}"),
+                    )
+                })?;
+        record.constants[at] = found.binding;
         if let Some(rewritten) = rewritten {
-            files.insert(path.clone(), rewritten.into_bytes());
+            files.insert(path, rewritten.into_bytes());
         }
     }
+    follow_files(ctx, &key, files)
+}
+
+/// The writes of `files`, each with the records of other items than `key`
+/// holding it.
+fn follow_files(
+    ctx: &Ctx<'_>,
+    key: &crate::item::ItemKey,
+    files: BTreeMap<ProjectPath, Vec<u8>>,
+) -> Result<Vec<Write>, Refusal> {
     let mut writes = Vec::new();
     for (path, bytes) in files {
-        let others = followers(ctx, &key, &path, &bytes)?;
+        let others = followers(ctx, key, &path, &bytes)?;
         writes.push(Write::File { path, bytes });
         writes.extend(others);
     }
@@ -193,3 +186,6 @@ pub(super) fn take_values(
     record.fields = taken.fields;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -32,6 +32,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use panel_spec::error::ErrorCode;
 use panel_spec::path::ProjectPath;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -322,6 +323,17 @@ pub enum Unset {
     NotPlain(String),
 }
 
+impl Unset {
+    /// The error code it is refused with, and why.
+    pub fn split(self) -> (ErrorCode, String) {
+        match self {
+            Unset::Unclear(why) => (ErrorCode::BindingUnresolvable, why),
+            Unset::Changed(why) => (ErrorCode::StaleWorkingCopy, why),
+            Unset::NotPlain(why) => (ErrorCode::SchemaViolation, why),
+        }
+    }
+}
+
 /// `text` with the constant `binding` names set to `value`, when the code
 /// holds exactly one definition of it whose value is `was` (the item's
 /// value before; `None` when it had none); `None` when it holds `value`
@@ -451,6 +463,34 @@ pub fn standing(root: &Path, binding: &ConstantBinding) -> Standing {
         (false, _) => why,
     };
     Standing::Broken { why, candidates }
+}
+
+/// A binding found where its constant is defined once now, with that
+/// file's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Located {
+    /// The binding, its file the one that defines the constant once.
+    pub binding: ConstantBinding,
+    /// That file's text.
+    pub text: String,
+}
+
+/// `binding` checked against the project at `root` before its constant
+/// is set: as it is when its constant is still where it is bound, bound
+/// to the one file it moved to, else why it is broken (a guessed place
+/// is never written).
+pub fn locate(root: &Path, binding: &ConstantBinding) -> Result<Located, String> {
+    let path = match standing(root, binding) {
+        Standing::Found => binding.path.clone(),
+        Standing::Moved(path) => path,
+        Standing::Broken { why, .. } => return Err(why),
+    };
+    let text = small_text(&root.join(path.as_str())).unwrap_or_default();
+    let binding = ConstantBinding {
+        path,
+        ..binding.clone()
+    };
+    Ok(Located { binding, text })
 }
 
 /// The members of the values file `bytes`, or why it holds none: it must
