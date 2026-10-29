@@ -3,7 +3,8 @@
 //! Each item sits at a slash-separated path: the field the `path` prop
 //! names, else the id half of its key (`file/src/main.rs` is at
 //! `src/main.rs`). Folders fold and unfold, remembered in the view state;
-//! a click on an item is reported, the selected ones are highlighted.
+//! a click on an item is reported when a pack picks from it (else its
+//! items are plain rows), the selected ones are highlighted.
 
 use std::collections::BTreeMap;
 
@@ -172,8 +173,13 @@ impl ViewComponent for Tree {
             .show_rows(ui, ROW, list.len(), |ui, shown| {
                 for at in shown {
                     let row = &list[at];
+                    // A folder folds; an item is clicked only when a pack
+                    // picks it (live run 9's file tree with no ctl.select
+                    // lit up and did nothing).
+                    let live = row.folder || cx.needs.pick;
+                    let sense = if live { Sense::click() } else { Sense::hover() };
                     let (rect, response) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+                        ui.allocate_exact_size(vec2(ui.available_width(), ROW), sense);
                     let picked = row
                         .key
                         .as_ref()
@@ -181,7 +187,7 @@ impl ViewComponent for Tree {
                     if picked {
                         ui.painter()
                             .rect_filled(rect, 6.0, theme.accent.gamma_multiply(0.22));
-                    } else if response.hovered() {
+                    } else if live && response.hovered() {
                         ui.painter().rect_filled(rect, 6.0, theme.raised_hover);
                     }
                     let left = rect.left() + 6.0 + INDENT * row.depth as f32;
@@ -222,7 +228,7 @@ impl ViewComponent for Tree {
                             out.clicked = Some(key.clone());
                         }
                     }
-                    if response.hovered() {
+                    if live && response.hovered() {
                         out.hovered = row.key.clone();
                     }
                 }

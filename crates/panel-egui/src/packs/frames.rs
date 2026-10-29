@@ -146,6 +146,7 @@ impl ControllerPack for SpriteFrames {
 
     fn configure(&self, _attached: &PackRef, needs: &mut ViewNeeds) {
         needs.reorder = true;
+        needs.pick = true;
     }
 
     /// Only on a sprite's linked frames: on anything else (a sheet's one

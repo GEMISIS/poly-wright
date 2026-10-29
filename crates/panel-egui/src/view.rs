@@ -196,6 +196,8 @@ pub struct ViewNeeds {
     pub cells: bool,
     /// The playhead can be moved (a click on the timeline seeks).
     pub transport: bool,
+    /// A click on an item is taken (it is picked): items look clickable.
+    pub pick: bool,
 }
 
 /// What a view is given besides the slice.

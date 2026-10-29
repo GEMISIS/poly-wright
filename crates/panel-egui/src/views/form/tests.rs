@@ -116,6 +116,29 @@ fn the_fields_prop_picks_and_orders_what_is_shown() {
 }
 
 #[test]
+fn picked_fields_without_the_title_are_headed_by_the_items_title() {
+    // Live run 9's Tuning tab: the hero's and the enemy's speed fields in
+    // two cards that looked the same.
+    let bench =
+        ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["type", "rights_notes"]}));
+    let harness = view_harness(FieldGrid, bench, size());
+    let heading = harness.get_by_label("Honolulu shoreline reference").rect();
+    assert!(heading.top() < harness.get_by_label("Type").rect().top());
+    // Shown among the fields, or with every field, the title is no
+    // heading.
+    for props in [json!({"fields": ["type", "title"]}), json!({})] {
+        let bench = ViewBench::new(brand_item("honolulu")).props(props);
+        let harness = view_harness(FieldGrid, bench, size());
+        assert_eq!(
+            harness
+                .query_all_by_label("Honolulu shoreline reference")
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn a_fields_prop_naming_a_field_that_is_not_there_skips_it() {
     let bench = ViewBench::new(brand_item("honolulu")).props(json!({"fields": ["ghost", "title"]}));
     let harness = view_harness(FieldGrid, bench, size());

@@ -25,8 +25,9 @@ impl ControllerPack for Navigate {
         "ctl.navigate"
     }
 
-    fn configure(&self, _attached: &PackRef, needs: &mut ViewNeeds) {
+    fn configure(&self, attached: &PackRef, needs: &mut ViewNeeds) {
         needs.navigate = true;
+        needs.pick |= attached.param_str("into").is_some();
     }
 
     fn handle_input(
@@ -68,6 +69,10 @@ impl ControllerPack for Navigate {
 impl ControllerPack for Select {
     fn id(&self) -> &'static str {
         "ctl.select"
+    }
+
+    fn configure(&self, _attached: &PackRef, needs: &mut ViewNeeds) {
+        needs.pick = true;
     }
 
     fn handle_input(
