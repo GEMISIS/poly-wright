@@ -34,15 +34,16 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
-use panel_spec::contract::tile_sheet::TileSpec;
+use panel_spec::contract::tile_sheet::SheetSpec;
 
 use super::{KindId, Layout};
 
 /// The folder of its copy of the project a run hands its pieces back in.
 pub const STAGING: &str = ".pw-pieces";
 
-/// The most pieces one task draws.
-pub const MAX_PIECES: u32 = 24;
+/// The most pieces one task draws: as many as a tile sheet holds
+/// ([`panel_spec::contract::tile_sheet::MAX_TILES`]).
+pub const MAX_PIECES: u32 = panel_spec::contract::tile_sheet::MAX_TILES;
 
 /// The one picture a part keeps its pieces in, a cell each: its size and
 /// its cells' size, in pixels, as width and height.
@@ -218,32 +219,22 @@ impl PiecesJob {
         })
     }
 
-    /// The job of drawing each of the tiles `tiles` (a sheet's spec's) as
-    /// a piece, for `part`, a kind's slot that keeps them packed in one
-    /// `sheet` at `path`: piece `n` is the `n`th tile and the sheet's `n`th
-    /// cell. Every piece is drawn: a sheet is remade whole.
-    pub fn packed(
-        part: (&KindId, &str),
-        path: &str,
-        tiles: &[TileSpec],
-        sheet: Sheet,
-    ) -> Result<Self, String> {
+    /// The job of drawing each tile of the sheet `spec` describes as a
+    /// piece, for `part`, a kind's slot that keeps them packed in that one
+    /// sheet at `path`: piece `n` is the spec's `n`th tile and the sheet's
+    /// `n`th cell, its grid the spec's ([`SheetSpec::size`]). Every piece is
+    /// drawn: a sheet is remade whole. The spec, checked by its contract,
+    /// holds 1 to [`MAX_PIECES`] tiles, each with a cell.
+    #[must_use]
+    pub fn packed(part: (&KindId, &str), path: &str, spec: &SheetSpec) -> Self {
         let (kind, slot) = part;
-        let count = u32::try_from(tiles.len()).unwrap_or(u32::MAX);
-        if !(1..=MAX_PIECES).contains(&count) {
-            return Err(format!(
-                "one task draws 1 to {MAX_PIECES} of a sheet's tiles, one a piece, not {count}"
-            ));
-        }
-        if count > sheet.cells() {
-            let ((width, height), (tw, th)) = (sheet.size, sheet.tile);
-            return Err(format!(
-                "the {slot} sheet of {width}x{height} pixels holds {} tiles of {tw}x{th}, not \
-                 the {count} its spec names",
-                sheet.cells()
-            ));
-        }
-        let pieces = tiles
+        let side = spec.tile_size;
+        let sheet = Sheet {
+            size: spec.size(),
+            tile: (side, side),
+        };
+        let pieces: Vec<Piece> = spec
+            .tiles
             .iter()
             .zip(1..)
             .map(|(tile, n)| Piece {
@@ -254,15 +245,15 @@ impl PiecesJob {
                 look: tile.look.clone(),
             })
             .collect();
-        Ok(Self {
+        Self {
             kind: kind.clone(),
             slot: slot.to_owned(),
-            count,
+            count: u32::try_from(pieces.len()).unwrap_or(MAX_PIECES),
             pieces,
             files: vec![path.to_owned()],
             rules: String::new(),
             sheet: Some(sheet),
-        })
+        }
     }
 
     /// The staging file piece `n` is handed back as.

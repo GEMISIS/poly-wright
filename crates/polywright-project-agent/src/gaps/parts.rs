@@ -63,8 +63,10 @@ impl Service {
         for item in live {
             for part in &kind.parts {
                 let spec = self.model().catalog().ok().and_then(|catalog| {
-                    let spec = catalog.part_spec(kind.id.as_str(), &part.name, &item.fields)?;
-                    spec.ok()?.animation()
+                    catalog
+                        .part_spec(kind.id.as_str(), &part.name, &item.fields)
+                        .and_then(Result::ok)
+                        .and_then(|spec| spec.animation())
                 });
                 let Some(spec) = spec else {
                     continue;

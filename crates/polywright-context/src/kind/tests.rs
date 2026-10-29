@@ -650,6 +650,7 @@ fn a_slot_says_what_its_pictures_look_like_by_its_contract() {
     };
     assert_eq!(sized.describe(), "8x8 pixels");
     assert_eq!(ImageSpec::default().describe(), "");
+    assert_eq!(ImageSpec::default().dimensions(), None);
     assert!(def.parts.iter().all(|slot| slot.check().is_ok()));
     // It round-trips, leaving out what is not set.
     let text = toml::to_string(&def).unwrap();

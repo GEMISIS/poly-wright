@@ -117,3 +117,34 @@ fn a_map_that_breaks_its_contract_is_refused_with_each_problem_and_a_right_one_i
     assert!(!error, "{staged}");
     assert_eq!(f.staged().len(), 1);
 }
+
+#[test]
+fn a_part_that_cannot_be_read_is_refused_not_guessed() {
+    let f = levels();
+    assert_eq!(
+        f.refused("describe_part", json!({"item": "level/one"})),
+        "SchemaViolation"
+    );
+    // The model designer's check is a read every run has.
+    let (checked, error) = f.call("check_model", json!({"model": {"kinds": []}}));
+    assert!(!error);
+    assert_eq!(checked["ok"], true);
+    // An item whose record can't be read, then kinds that can't be.
+    let dir = f.root().join(".polywright");
+    std::fs::remove_file(dir.join("items/level/one.yaml")).unwrap();
+    std::fs::create_dir_all(dir.join("items/level/one.yaml")).unwrap();
+    let args = json!({"item": "level/one", "slot": "map"});
+    assert_eq!(f.refused("describe_part", args), "MutationNotPermitted");
+    wrote(&f, "levels/one-map.json", "{}");
+    let set = json!({"item": "level/one", "slot": "map", "path": "levels/one-map.json"});
+    assert_eq!(
+        f.refused("propose_set_asset", set.clone()),
+        "MutationNotPermitted"
+    );
+    std::fs::remove_dir_all(dir.join("items/level/one.yaml")).unwrap();
+    std::fs::create_dir_all(dir.join("kinds/bad.yaml")).unwrap();
+    let args = json!({"item": "level/two", "slot": "map"});
+    assert_eq!(f.refused("describe_part", args), "MutationNotPermitted");
+    let set = json!({"item": "level/two", "slot": "map", "path": "levels/one-map.json"});
+    assert_eq!(f.refused("propose_set_asset", set), "MutationNotPermitted");
+}

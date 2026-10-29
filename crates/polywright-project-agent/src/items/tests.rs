@@ -600,18 +600,23 @@ fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
 fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
     // Live run 12's task asked for "a 128x128 tile sheet with 12 ordered
     // 16x16 tiles", while the guide said never to draw a sheet.
-    use polywright_core::kind::pieces::Sheet;
     let rig = rig();
     let kind_def = crate::pieces::tests::sheet_kind(crate::pieces::tests::SHEET);
     rig.store.inner.save_kind(&kind_def).unwrap();
     let unit = rig.unit();
-    let tiles = [polywright_core::kind::tile_sheet::TileSpec {
+    let tile = polywright_core::kind::tile_sheet::TileSpec {
         name: "grass".to_owned(),
         shape: polywright_core::kind::pieces::PieceShape::Fill,
         look: String::new(),
-    }];
-    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
-    let mut job = PiecesJob::packed((&kind("tileset"), "tiles"), "t.png", &tiles, sheet).unwrap();
+    };
+    let spec = polywright_core::kind::tile_sheet::SheetSpec {
+        tile_size: 16,
+        columns: 8,
+        tiles: vec![tile; 8],
+        alpha: true,
+        pixel_art: true,
+    };
+    let mut job = PiecesJob::packed((&kind("tileset"), "tiles"), "t.png", &spec);
     job.rules = "16x16 pixels".to_owned();
     let tiles = KindRef {
         kind: kind("tileset"),
@@ -623,7 +628,7 @@ fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
         .unwrap();
     assert!(
         text.contains(
-            "- tileset's tiles is kept as one sheet of exactly 128x128 pixels, its spec's grid, \
+            "- tileset's tiles is kept as one sheet of exactly 128x16 pixels, its spec's grid, \
              which PolyWright packs from its tiles, each drawn as a picture of 16x16 pixels."
         ),
         "{text}"

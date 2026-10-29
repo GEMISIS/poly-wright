@@ -43,8 +43,7 @@ pub fn check_json(
             return Some(Err(vec![error]));
         }
     };
-    if contract == Contract::TileMap {
-        let map = spec.map()?;
+    if let Some(map) = spec.map() {
         return Some(tile_map::read(&doc, &map, tiles).map(|read| {
             format!(
                 "{}x{} cells, {} placed",
@@ -89,10 +88,11 @@ pub fn tiles_of(
         .parts
         .iter()
         .find(|slot| slot.holds(Contract::TileSheet))?;
-    let spec = catalog
-        .part_spec(set.kind.as_str(), &slot.name, &set.fields)?
-        .ok()?;
-    Some((set.id.0.clone(), spec.sheet()?))
+    let sheet = catalog
+        .part_spec(set.kind.as_str(), &slot.name, &set.fields)
+        .and_then(Result::ok)
+        .and_then(|spec| spec.sheet());
+    sheet.map(|sheet| (set.id.0.clone(), sheet))
 }
 
 /// `bytes` as `record`'s part `slot`, checked by its contract and its spec

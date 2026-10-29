@@ -39,10 +39,8 @@ fn refusal(what: &str, errors: &[ContractError]) -> PanelError {
         ErrorCode::SchemaViolation,
         format!("{what}:\n{}", panel_spec::contract::lines(errors)),
     );
-    if let Some(first) = errors.first() {
-        error.expected = Some(first.expected.clone());
-        error.actual = Some(first.actual.clone());
-    }
+    error.expected = errors.first().map(|first| first.expected.clone());
+    error.actual = errors.first().map(|first| first.actual.clone());
     error.suggestions = errors
         .iter()
         .filter(|e| !e.fix.is_empty())

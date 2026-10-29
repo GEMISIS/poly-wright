@@ -36,10 +36,10 @@ fn bare_level(unit: &Unit, id: &str, fields_of: Value, linked: bool) {
 fn start_of(unit: &Unit, id: &str) -> Option<Value> {
     let mut item = panel_spec::slice::SliceItem::new("level", id);
     item.key = format!("level/{id}");
-    match unit.service.with_starts(ModelSlice::Item { item }) {
-        ModelSlice::Item { item } => item.starts.get("layout").cloned(),
-        _ => None,
-    }
+    let slice = unit.service.with_starts(ModelSlice::Item { item });
+    serde_json::to_value(slice).unwrap()["item"]["starts"]
+        .get("layout")
+        .cloned()
 }
 
 #[test]

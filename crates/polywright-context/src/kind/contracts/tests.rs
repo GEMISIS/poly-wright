@@ -235,3 +235,30 @@ fn a_maps_tile_set_must_be_a_one_item_link_to_a_tile_sheet() {
     assert!(catalog.part_spec("level", "music", &fields).is_none());
     assert!(catalog.part_spec("nope", "tilemap", &fields).is_none());
 }
+
+#[test]
+fn spec_fields_pass_over_what_names_no_contract_or_no_parameter() {
+    let mut set = tileset();
+    let mut loose = slot("notes", "text/*", Contract::Text, json!({}));
+    loose.contract = None;
+    set.parts.push(loose);
+    assert_eq!(spec_field(&set, "tiles", "tile_size"), "tile_size");
+    // A kind value no parameter of the contract takes adds no field.
+    set.parts[0].spec.insert("colour".to_owned(), json!("red"));
+    let with = with_spec_fields(set.clone());
+    assert!(with.fields.unwrap()["properties"].get("colour").is_none());
+    // Fields whose properties are no object take none.
+    set.fields = Some(json!({"type": "object", "properties": 3}));
+    assert_eq!(with_spec_fields(set).fields.unwrap()["properties"], 3);
+}
+
+#[test]
+fn every_kind_s_design_problems_are_said_after_its_name() {
+    let mut set = tileset();
+    set.parts[0].contract = None;
+    let lines = design_lines(&[set, level("tileset")]);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].starts_with("The kind \"tileset\" at /parts/0/contract"));
+    assert!(lines[1].starts_with("The kind \"level\" at /parts/0/spec/tileset"));
+    assert!(design_lines(&[tileset(), level("tileset")]).is_empty());
+}

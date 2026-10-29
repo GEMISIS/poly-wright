@@ -75,20 +75,23 @@ fn specs(record: &ItemRecord, catalog: &KindCatalog) -> BTreeMap<String, SliceSp
     def.parts
         .iter()
         .filter_map(|slot| {
-            let found = catalog.part_spec(record.kind.as_str(), &slot.name, &record.fields)?;
-            let spec = match found {
-                Ok(spec) => SliceSpec {
-                    contract: spec.contract,
-                    spec: spec.spec,
-                    problems: Vec::new(),
-                },
-                Err(problems) => SliceSpec {
-                    contract: slot.contract?,
-                    spec: Value::Null,
-                    problems,
-                },
-            };
-            Some((slot.name.clone(), spec))
+            let contract = slot.contract?;
+            let found = catalog.part_spec(record.kind.as_str(), &slot.name, &record.fields);
+            found.map(|found| {
+                let spec = match found {
+                    Ok(spec) => SliceSpec {
+                        contract,
+                        spec: spec.spec,
+                        problems: Vec::new(),
+                    },
+                    Err(problems) => SliceSpec {
+                        contract,
+                        spec: Value::Null,
+                        problems,
+                    },
+                };
+                (slot.name.clone(), spec)
+            })
         })
         .collect()
 }

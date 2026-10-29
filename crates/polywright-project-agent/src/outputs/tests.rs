@@ -1153,3 +1153,30 @@ fn what_a_task_made_only_to_check_its_work_never_lands() {
     task.id = polywright_core::TaskId("task_none".to_string());
     unit.service.clear_scratch(&task);
 }
+
+#[test]
+fn a_whole_tile_sheet_a_model_hands_back_is_never_kept() {
+    // Live run 14: the model drew the tile set as one 4646x468 strip, and it
+    // landed as the sheet every reader then sliced into 1536 "tiles".
+    let (unit, dir) = rig();
+    let text = "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+                accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = { tile_size = 16 }\n";
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(text).unwrap())
+        .unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut drawn = plan(&[("sprite", None)], None);
+    drawn.makes = vec!["image/*".to_owned()];
+    let strip = record(drawn);
+    let notes = keep(&unit, &strip, vec![output("strip", "s.png", "image/png")]);
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("PolyWright packs from its tiles")),
+        "{notes:?}"
+    );
+    let kept = saved(&dir, "sprite/strip").map(|item| item.parts.len());
+    assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
+}

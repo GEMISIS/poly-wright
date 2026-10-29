@@ -116,15 +116,13 @@ pub(crate) fn prepare(
     let fields = target
         .map(|record| record.fields.clone())
         .unwrap_or_default();
-    let part = match catalog.part_spec(named.kind.as_str(), &slot.name, &fields) {
-        Some(Ok(part)) => part,
-        Some(Err(errors)) => return Err(crate::pieces::spec_problem(&slot.name, &errors)),
-        None => return Ok(None),
-    };
-    let Some(spec) = part.animation() else {
-        return Ok(None);
-    };
-    let spec = &spec;
+    let part = catalog
+        .part_spec(named.kind.as_str(), &slot.name, &fields)
+        .unwrap_or(Err(Vec::new()))
+        .map_err(|errors| crate::pieces::spec_problem(&slot.name, &errors))?;
+    let spec = &part
+        .animation()
+        .ok_or(format!("the {} part is no sprite", slot.name))?;
     let index = target
         .and_then(|record| files::load_index(root, record, &slot.name))
         .map(|(_, index)| index);

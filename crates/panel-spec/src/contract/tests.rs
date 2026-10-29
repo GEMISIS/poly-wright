@@ -422,3 +422,19 @@ fn every_edge_of_a_spec_and_its_file_is_read_one_way() {
     assert_eq!(map.cell(0, 7), None);
     assert_eq!(Shape::Subject.word(), "subject");
 }
+
+#[test]
+fn a_data_part_holds_to_the_schema_its_kind_gives() {
+    assert_eq!(Contract::Data.kind_only(), ["schema"]);
+    assert_eq!(Contract::TileMap.kind_only(), ["tileset"]);
+    assert!(Contract::Image.kind_only().is_empty());
+    let good = map(json!({"schema": {"type": "object", "required": ["beats"]}}));
+    assert!(resolve(Contract::Data, &[&good], Need::Kind).is_ok());
+    let bad = map(json!({"schema": {"type": "object", "colour": 3}}));
+    let errors = resolve(Contract::Data, &[&bad], Need::Kind).unwrap_err();
+    assert!(errors[0].pointer.starts_with("/schema"), "{errors:?}");
+    assert_eq!(errors[0].expected, "a JSON Schema PolyWright checks");
+    assert!(errors[0].fix.contains("keywords"));
+    let none = resolve(Contract::Data, &[&Map::new()], Need::Kind).unwrap_err();
+    assert_eq!(none[0].pointer, "/schema");
+}

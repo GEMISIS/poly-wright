@@ -75,6 +75,18 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     .unwrap();
     assert_eq!(job.key, KeyPose::Keep);
     assert_eq!(job.rules, "4x4 pixels, pixel art, transparent background");
+    // An item whose own states break its spec can't be animated.
+    let mut odd = knight.clone();
+    odd.fields
+        .insert("states".to_owned(), serde_json::json!("walk"));
+    let refused = prepare(
+        &animator("hero"),
+        &asking(None),
+        (&catalog(), Some(&odd.key()), Some(&odd)),
+        at,
+    )
+    .unwrap_err();
+    assert!(refused.contains("/states"), "{refused}");
     assert_eq!(job.states[0].count, 3);
     assert!(copy.path().join(".pw-animation/key.png").exists());
     assert!(copy.path().join(".pw-animation/previous.png").exists());

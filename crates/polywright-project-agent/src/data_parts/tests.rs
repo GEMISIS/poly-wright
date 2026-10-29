@@ -339,7 +339,9 @@ fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() 
     );
     let subjects = unit.service.subjects(None);
     assert_eq!(subjects.stubs, problems);
-    let slice = serde_json::to_value(plan(vec![planned(STUB)])).unwrap();
+    let mut unsaved = planned(STUB);
+    unsaved.item = "ghost".to_owned();
+    let slice = serde_json::to_value(plan(vec![planned(STUB), unsaved])).unwrap();
     unit.service.begin_record(CreationRecord {
         slice: Some(slice),
         ..CreationRecord::default()

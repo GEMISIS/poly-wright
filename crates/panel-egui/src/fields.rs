@@ -70,6 +70,9 @@ pub struct Field {
     /// Whether a number is shown as a slider: the schema asks for it with
     /// `x-widget: "slider"`, and it has both bounds.
     pub slider: bool,
+    /// What it holds while the item holds nothing for it: its schema's
+    /// `default`, such as a part's spec value its kind gives every item.
+    pub default: Option<Value>,
 }
 
 /// A text field whose `maxLength` is over this many characters is multiline.
@@ -103,6 +106,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             max: None,
             unit: None,
             slider: false,
+            default: None,
         })
         .collect()
 }
@@ -153,6 +157,7 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                 multiline: multiline(property),
                 min,
                 max,
+                default: property.get("default").cloned(),
                 pointer: at,
             }
         })

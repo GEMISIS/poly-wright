@@ -1,20 +1,27 @@
 //! What landing holds a file to by its part's contract, before anything
 //! is made of it.
 
-use polywright_core::kind::{Contract, PartSpec};
+use polywright_core::kind::{Contract, PartSlot, PartSpec};
 
-/// `Err` when `bytes`, a file handed back for a part held to `part`, can
-/// never be kept as it: a tile sheet is packed by PolyWright from its tiles,
-/// each drawn alone ([`crate::pieces`]), so a whole sheet a model drew is
-/// refused (live run 14's 4646x468 strip, sliced by every reader into 1536
-/// "tiles"); a JSON part is checked against its contract's file schema.
+/// `Err` when `slot` is a tile sheet: it is packed by PolyWright from its
+/// tiles, each drawn alone ([`crate::pieces`]), so a whole sheet a model
+/// drew is refused, whatever its item's spec says (live run 14's 4646x468
+/// strip, sliced by every reader into 1536 "tiles").
+pub(super) fn sheet_refused(slot: &PartSlot) -> Result<(), String> {
+    match slot.holds(Contract::TileSheet) {
+        true => Err(format!(
+            "its {} part is a tile sheet, which PolyWright packs from its tiles, each drawn \
+             alone: a whole sheet handed back is never kept",
+            slot.name
+        )),
+        false => Ok(()),
+    }
+}
+
+/// `Err` when `bytes`, a file handed back for a JSON part held to `part`,
+/// breaks its contract's file schema.
 pub(super) fn holds(part: &PartSpec, bytes: &[u8]) -> Result<(), String> {
     match part.contract.contract {
-        Contract::TileSheet => Err(format!(
-            "a tile sheet ({}) is packed by PolyWright from its tiles, each drawn alone; a \
-             whole sheet handed back is never kept",
-            part.contract
-        )),
         Contract::TileMap | Contract::Values | Contract::Data => {
             let schema = match part.contract.contract {
                 Contract::Data => part.spec["schema"].clone(),

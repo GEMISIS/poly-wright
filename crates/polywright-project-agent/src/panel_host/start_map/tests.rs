@@ -371,3 +371,41 @@ fn a_values_file_goes_where_the_siblings_does_named_for_the_new_item() {
     sibling.parts.retain(|part| part.slot != VALUES_SLOT);
     assert_eq!(service.sibling_values(&sibling, &two), None);
 }
+
+#[test]
+fn what_is_not_there_or_has_no_place_starts_nothing() {
+    let unit = ponds_edge();
+    unit.service
+        .start_like_siblings("level/ghost", &Origin::System);
+    assert!(
+        unit.service
+            .model()
+            .backend()
+            .load_item(&ItemKey::parse("level/ghost").unwrap())
+            .unwrap()
+            .is_none()
+    );
+    // A board kind whose map has no layout to go in.
+    apply(
+        &unit,
+        Mutation::RegisterType {
+            kind: "board".to_owned(),
+            definition: json!({"name": "Board",
+                "parts": [{"name": "map", "accepts": ["application/json"], "contract": "tile_map@1",
+                           "spec": {"width": 2, "height": 2, "tileset": "tileset"}}],
+                "refs": [{"name": "tileset", "kind": "tileset"}]}),
+        },
+    );
+    let press = Mutation::CreateItem {
+        kind: "board".to_owned(),
+        id: Some("one".to_owned()),
+        fields: Map::new(),
+    };
+    unit.service
+        .submit("boards", "header[0]", CREATE, vec![press]);
+    assert!(record(&unit, "board/one").parts.is_empty());
+    // A part that is no map starts from nothing.
+    let catalog = unit.service.model().catalog().unwrap();
+    let level = record(&unit, "level/ponds-edge");
+    assert_eq!(unit.service.start_of(&catalog, &level, "music"), None);
+}

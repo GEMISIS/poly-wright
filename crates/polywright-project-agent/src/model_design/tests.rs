@@ -16,11 +16,13 @@ use crate::tests::creator::{
 use crate::tests::designer::finish;
 use crate::tests::support::*;
 
-/// A game whose sprite kind the Project Creator sketched at 32x32.
+/// A game whose sprite kind the Project Creator sketched at 32x32, drawn
+/// by the user.
 fn sketched() -> Value {
     json!({
         "name": "Hop", "description": "A small game.", "kind": "a game", "tools": [],
         "rationale": "r", "autonomy": "guide_me", "starting_setup": "",
+        "workflow": [{"step": "draw the hero", "to": ["hero"], "by": "user"}],
         "kinds": [{"id": "hero", "name": "Hero", "folder": "art/heroes",
                    "parts": [{"name": "sprite", "accepts": "image/*", "contract": "image@1",
                               "spec": {"width": 32, "height": 32}}]}]
@@ -69,6 +71,11 @@ fn an_approved_model_is_saved_over_the_sketch_before_anything_is_made_from_it() 
     assert!(sent("sketch").contains("\"width\": 32"));
     assert!(sent("contracts").contains("tile_sheet@1"));
     assert!(sent("request").contains("Name: Hop"));
+    assert!(
+        sent("request").contains("draw the hero"),
+        "{}",
+        sent("request")
+    );
     // Its graph checks the model through the context tools.
     assert!(request.graph["mcp_servers"][0]["name"] == "items");
     // Nothing is made from the sketch meanwhile: the interview waits.
@@ -191,4 +198,41 @@ fn a_model_designer_that_cannot_start_says_so() {
         StepState::Failed(NO_MODEL.to_string())
     );
     h.stop();
+}
+
+#[test]
+fn a_run_that_ends_with_no_setup_waiting_is_passed_over_and_a_desk_that_fails_is_said() {
+    let unit = Rig::new(Vec::new()).unit();
+    let task = polywright_core::task::TaskRecord {
+        id: TaskId("task_m".to_owned()),
+        conversation: None,
+        specialist: "model-designer".to_owned(),
+        title: "Design the project's model".to_owned(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: std::path::PathBuf::new(),
+        branch: None,
+        base: None,
+        created_at: chrono::Utc::now(),
+        status: TaskStatus::Succeeded,
+        run_id: None,
+        result: None,
+        disposition: polywright_core::task::TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+    };
+    unit.service.model_designed(&task);
+    assert!(unit.service.state().pending_model.is_none());
+    // The staged folder can't be made: the desk isn't written, and the run
+    // gets no context tools.
+    let local = unit.rig.project.root.join(".polywright/local");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(local.join("staged"), b"a file").unwrap();
+    let mut graph = json!({"stages": [{"name": "design", "tools": ["context_write"]}]});
+    let copy = tempfile::tempdir().unwrap();
+    unit.service.model_desk(&task.id, copy.path(), &mut graph);
+    assert!(graph.get("mcp_servers").is_none(), "{graph}");
 }

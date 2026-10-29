@@ -434,6 +434,9 @@ impl Service {
             .flatten()
             .map(|record| record.fields)
             .unwrap_or_default();
+        if let Some(found) = landing.catalog.slot(key.kind.as_str(), slot) {
+            contract::sheet_refused(found)?;
+        }
         let part = landing.catalog.part_spec(key.kind.as_str(), slot, &fields);
         let part = part.and_then(Result::ok);
         if let Some(part) = &part {

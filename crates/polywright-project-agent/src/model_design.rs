@@ -116,16 +116,14 @@ impl Service {
         let home = pending.conversation.clone();
         self.progress(CreationStep::DesignModel, StepState::Running, None);
         self.progress(CreationStep::ReviewModel, StepState::Pending, None);
-        self.state().pending_model = Some(pending);
+        self.state().pending_model = Some(pending.clone());
         if let Err(problem) = self.launch_in(&home, MODEL_TASK, args, definition, context) {
-            let taken = self.state().pending_model.take();
-            if let Some(pending) = taken {
-                self.model_failed(
-                    pending,
-                    (CreationStep::DesignModel, NO_MODEL),
-                    vec![problem],
-                );
-            }
+            self.state().pending_model = None;
+            self.model_failed(
+                pending,
+                (CreationStep::DesignModel, NO_MODEL),
+                vec![problem],
+            );
         }
     }
 

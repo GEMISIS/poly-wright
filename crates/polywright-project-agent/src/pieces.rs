@@ -50,7 +50,7 @@ use leviath_core::mime::MimeType;
 use panel_spec::contract;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning, STAGING, Sheet};
+use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning, STAGING};
 use polywright_core::kind::{
     Contract, ContractError, DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot,
 };
@@ -162,9 +162,10 @@ pub(crate) fn prepare(
         .map(|record| record.fields.clone())
         .unwrap_or_default();
     let rules = match catalog.part_spec(kind, &slot.name, &fields) {
-        Some(Ok(spec)) => spec.picture_rules(),
         Some(Err(errors)) => return Err(spec_problem(&slot.name, &errors)),
-        None => None,
+        found => found
+            .and_then(Result::ok)
+            .and_then(|spec| spec.picture_rules()),
     };
     let held: Vec<String> = target
         .map(|record| {
@@ -208,14 +209,13 @@ fn packed(
     let fields = target
         .map(|record| record.fields.clone())
         .unwrap_or_default();
-    let spec = match catalog.part_spec(aim.kind.as_str(), &slot.name, &fields) {
-        Some(Ok(spec)) => spec,
-        Some(Err(errors)) => return Err(spec_problem(&slot.name, &errors)),
-        None => return Err(format!("the {} part names no contract", slot.name)),
-    };
+    let spec = catalog
+        .part_spec(aim.kind.as_str(), &slot.name, &fields)
+        .unwrap_or(Err(Vec::new()))
+        .map_err(|errors| spec_problem(&slot.name, &errors))?;
     let sheet = spec
         .sheet()
-        .ok_or_else(|| format!("the {} part is no tile sheet", slot.name))?;
+        .ok_or(format!("the {} part is no tile sheet", slot.name))?;
     let held = target.and_then(|record| {
         record
             .parts
@@ -230,12 +230,7 @@ fn packed(
             .as_str()
             .to_owned(),
     };
-    let side = sheet.tile_size;
-    let grid = Sheet {
-        size: sheet.size(),
-        tile: (side, side),
-    };
-    let mut job = PiecesJob::packed((&aim.kind, &slot.name), &path, &sheet.tiles, grid)?;
+    let mut job = PiecesJob::packed((&aim.kind, &slot.name), &path, &sheet);
     job.rules = spec
         .picture_rules()
         .map(|rules| rules.describe())

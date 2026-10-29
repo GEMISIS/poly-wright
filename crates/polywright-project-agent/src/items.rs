@@ -383,7 +383,7 @@ impl Service {
                 // A sheet packed from its tiles is drawn a tile at a time:
                 // live run 12's brief asked for the 128x128 sheet itself.
                 let packed = sheet.filter(|job| job.kind == named.kind && job.slot == slot.name);
-                let _ = match packed.and_then(|job| Some((job, job.sheet?))) {
+                let _ = match packed.and_then(|job| job.sheet.map(|grid| (job, grid))) {
                     Some((job, grid)) => {
                         pieces = true;
                         let (width, height) = grid.size;

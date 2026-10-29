@@ -75,9 +75,12 @@ impl Service {
             self.write_part(&record, VALUES_SLOT, &path, &doc, &apply);
         }
         // The links are there now, so a map knows its tile set.
-        let Some(record) = model.backend().load_item(&record.key()).ok().flatten() else {
-            return;
-        };
+        let record = model
+            .backend()
+            .load_item(&record.key())
+            .ok()
+            .flatten()
+            .unwrap_or(record);
         for slot in maps(&def) {
             let path = def
                 .layout
@@ -155,9 +158,7 @@ impl Service {
             return slice;
         };
         let model = self.model();
-        let Ok(catalog) = model.catalog() else {
-            return ModelSlice::Item { item };
-        };
+        let catalog = model.catalog().unwrap_or_default();
         let def = catalog.get(&item.kind).cloned();
         let record = ItemKey::parse(&item.key)
             .ok()
@@ -178,10 +179,10 @@ impl Service {
     /// drawn from the tile set it links (its id, `""` when it links none).
     /// `None` when its spec isn't complete.
     fn start_of(&self, catalog: &KindCatalog, record: &ItemRecord, slot: &str) -> Option<Value> {
-        let spec = catalog
-            .part_spec(record.kind.as_str(), slot, &record.fields)?
-            .ok()?;
-        let map: MapSpec = spec.map()?;
+        let map: MapSpec = catalog
+            .part_spec(record.kind.as_str(), slot, &record.fields)
+            .and_then(Result::ok)
+            .and_then(|spec| spec.map())?;
         let tileset = record
             .refs
             .iter()

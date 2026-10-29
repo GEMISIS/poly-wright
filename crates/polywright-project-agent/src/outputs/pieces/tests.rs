@@ -488,7 +488,6 @@ fn a_piece_planned_as_jpeg_lands_as_jpeg() {
 /// (`spec` the kind's other values), its spec naming three tiles, holding
 /// `held` at the sheet's file when there is one; and its job.
 fn packed_pond(unit: &Unit, dir: &Path, spec: &str, held: Option<Vec<u8>>) -> PiecesJob {
-    use polywright_core::kind::pieces::Sheet;
     use polywright_core::kind::tile_sheet::{SheetSpec, TileSpec};
     let text = format!(
         "id = \"tileset\"\nname = \"Tile Set\"\n[[parts]]\nname = \"tiles\"\n\
@@ -517,12 +516,11 @@ fn packed_pond(unit: &Unit, dir: &Path, spec: &str, held: Option<Vec<u8>>) -> Pi
     let spec = SheetSpec {
         tile_size: 16,
         columns: 2,
-        tiles: tiles.clone(),
+        tiles,
         alpha: true,
         pixel_art: false,
     };
-    let sheet = Sheet::new(spec.size(), (16, 16)).unwrap();
-    PiecesJob::packed((&kind.id, "tiles"), path, &tiles, sheet).unwrap()
+    PiecesJob::packed((&kind.id, "tiles"), path, &spec)
 }
 
 /// A 32x32 sheet whose last cell is blue, as a PNG.

@@ -96,6 +96,23 @@ fn a_number_read_only_says_its_unit() {
 }
 
 #[test]
+fn a_field_the_item_holds_nothing_for_shows_its_default() {
+    // A tile set whose kind gives its tile size: the item holds none of its
+    // own, and its form shows the kind's, not 0 or the least it can be.
+    let set = crate::tests::item("tileset", "pond", json!({"title": "Pond"}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item: set });
+    bench.host.schemas.insert(
+        "tileset".into(),
+        json!({"type": "object", "properties": {
+            "title": {"type": "string"},
+            "tile_size": {"type": "integer", "default": 16, "format": "unit:px"}
+        }}),
+    );
+    let harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.query_by_label("16 px").is_some());
+}
+
+#[test]
 fn a_schema_gives_booleans_and_lists_and_refs_their_words() {
     let mut bench = pet_bench();
     bench.needs = ViewNeeds::default();

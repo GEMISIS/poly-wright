@@ -349,6 +349,8 @@ fn running_steps_say_what_they_are_doing() {
     assert_eq!(doing(CreationStep::Scaffold), "Starting the setup");
     assert_eq!(doing(CreationStep::Panels), "Choosing the panels");
     for step in [
+        CreationStep::DesignModel,
+        CreationStep::ReviewModel,
         CreationStep::SlicePlan,
         CreationStep::ApproveSlice,
         CreationStep::SliceBuild,
@@ -357,6 +359,13 @@ fn running_steps_say_what_they_are_doing() {
     ] {
         assert!(doing(step).len() > 10, "{step:?}");
     }
+    // The model's own stages are named, now and as they run.
+    use crate::model::creation::{Phase, phase_of, step_label, step_now};
+    assert_eq!(step_label(CreationStep::DesignModel), "Design the model");
+    assert_eq!(step_label(CreationStep::ReviewModel), "Review the model");
+    assert_eq!(step_now(CreationStep::DesignModel), "Designing the model");
+    assert_eq!(step_now(CreationStep::ReviewModel), "Reviewing the model");
+    assert_eq!(phase_of(CreationStep::ReviewModel), Phase::Design);
 }
 
 #[test]

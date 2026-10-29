@@ -166,3 +166,26 @@ fn a_writer_is_told_the_contract_the_spec_and_the_tiles() {
     assert_eq!(bare.unwrap_err()[0].pointer, "/tiles");
     assert!(part_context(&catalog, &level(), "nope", &found).is_none());
 }
+
+#[test]
+fn a_linked_set_that_is_no_tile_sheet_names_no_tiles() {
+    let catalog = catalog();
+    let map = catalog
+        .part_spec("level", "map", &level().fields)
+        .unwrap()
+        .unwrap()
+        .map()
+        .unwrap();
+    // A linked item of a kind the catalog hasn't, of a kind with no tile
+    // sheet, and of one whose spec isn't complete.
+    let ghost = |key: &ItemKey| {
+        let mut found = record(&format!("ghost/{}", key.id.0));
+        found.kind = KindId::new("ghost").unwrap();
+        Some(found)
+    };
+    assert!(tiles_of(&catalog, &level(), &map, &ghost).is_none());
+    let note = |_: &ItemKey| Some(record("note/a"));
+    assert!(tiles_of(&catalog, &level(), &map, &note).is_none());
+    let bare = |_: &ItemKey| Some(record("tileset/bare"));
+    assert!(tiles_of(&catalog, &level(), &map, &bare).is_none());
+}

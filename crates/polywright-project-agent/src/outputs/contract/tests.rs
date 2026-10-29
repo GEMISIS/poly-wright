@@ -14,11 +14,7 @@ fn spec(contract: Contract, spec: serde_json::Value) -> PartSpec {
 }
 
 #[test]
-fn a_whole_tile_sheet_a_model_drew_is_refused() {
-    // Live run 14's 4646x468 strip, sliced into 1536 "tiles" by every reader.
-    let sheet = spec(Contract::TileSheet, json!({"tile_size": 16}));
-    let refused = holds(&sheet, b"png").unwrap_err();
-    assert!(refused.contains("packed by PolyWright"), "{refused}");
+fn a_media_part_is_held_to_nothing_here() {
     assert!(holds(&spec(Contract::Image, json!({})), b"png").is_ok());
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use panel_spec::contract::tile_sheet::TileSpec;
 
 fn tiles() -> KindId {
     KindId::new("tileset").unwrap()
@@ -36,6 +37,17 @@ fn tiles_named(names: &[&str]) -> Vec<TileSpec> {
             },
         })
         .collect()
+}
+
+/// A sheet's spec of 16 pixel tiles named `names`, `columns` to a row.
+fn sheet_of(names: &[&str], columns: u32) -> SheetSpec {
+    SheetSpec {
+        tile_size: 16,
+        columns,
+        tiles: tiles_named(names),
+        alpha: true,
+        pixel_art: false,
+    }
 }
 
 fn paths(job: &PiecesJob) -> Vec<&str> {
@@ -284,9 +296,9 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_and_packed_in_order() {
     // Live run 12's tile set kept one 128x128 sheet and named twelve tiles;
     // its brief asked a picture model for the sheet itself.
     let kind = tiles();
-    let names = tiles_named(&["grass-top", "dirt", "leaf"]);
-    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
-    let job = PiecesJob::packed((&kind, "tiles"), "art/pond-tiles.png", &names, sheet).unwrap();
+    let spec = sheet_of(&["grass-top", "dirt", "leaf"], 1);
+    let job = PiecesJob::packed((&kind, "tiles"), "art/pond-tiles.png", &spec);
+    let sheet = Sheet::new((16, 48), (16, 16)).unwrap();
     assert_eq!((job.count, job.sheet), (3, Some(sheet)));
     assert_eq!(job.files, ["art/pond-tiles.png"]);
     assert_eq!(paths(&job), ["art/pond-tiles.png"; 3]);
@@ -306,7 +318,7 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_and_packed_in_order() {
     );
     assert!(
         brief.contains(
-            "PolyWright packs them into the part's one 128x128 sheet, in this order, left to \
+            "PolyWright packs them into the part's one 16x48 sheet, in this order, left to \
              right and top to bottom, one 16x16 cell a piece."
         ),
         "{brief}"
@@ -321,19 +333,10 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_and_packed_in_order() {
 }
 
 #[test]
-fn a_sheet_takes_no_more_tiles_than_it_has_cells_and_at_least_one() {
-    let kind = tiles();
-    let small = Sheet::new((32, 16), (16, 16)).unwrap();
-    let three = tiles_named(&["a", "b", "c"]);
-    let refused = PiecesJob::packed((&kind, "tiles"), "t.png", &three, small).unwrap_err();
-    assert_eq!(
-        refused,
-        "the tiles sheet of 32x16 pixels holds 2 tiles of 16x16, not the 3 its spec names"
-    );
-    let none = PiecesJob::packed((&kind, "tiles"), "t.png", &[], small).unwrap_err();
-    assert!(none.contains("1 to 24 of a sheet's tiles"), "{none}");
-    let big = Sheet::new((1024, 1024), (16, 16)).unwrap();
-    let names: Vec<String> = (0..=MAX_PIECES).map(|n| format!("t{n}")).collect();
-    let many = tiles_named(&names.iter().map(String::as_str).collect::<Vec<_>>());
-    assert!(PiecesJob::packed((&kind, "tiles"), "t.png", &many, big).is_err());
+fn a_sheet_job_has_a_piece_for_every_tile_of_its_spec_in_its_grid() {
+    let spec = sheet_of(&["a", "b", "c"], 2);
+    let job = PiecesJob::packed((&tiles(), "tiles"), "t.png", &spec);
+    assert_eq!(job.sheet.unwrap().size, (32, 32));
+    assert_eq!(job.sheet.unwrap().cell(3), (0, 16));
+    assert_eq!(job.count, 3);
 }
