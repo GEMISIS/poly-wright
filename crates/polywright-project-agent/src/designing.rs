@@ -112,7 +112,17 @@ impl Service {
         record: &TaskRecord,
         result: &TaskResult,
     ) {
-        let key = format!("{}#{}", caller.call, id.unwrap_or_default());
+        let key = crate::design_check::design_key(&caller.call, id);
+        // A run stopped for its refusals is not sent back: its task fails
+        // with what was still wrong, never with a design nothing checked.
+        if let Some(why) = self.refused_design(&key) {
+            self.state().design_rounds.remove(&key);
+            let text = match &caller.after {
+                After::Starting(_) => why,
+                _ => format!("The new agent couldn't be set up: {why}"),
+            };
+            return self.answer_design(caller, text, true);
+        }
         let said = self.said_by_user(&caller.conversation);
         let problems = match self.design((args, id, &said), record, result) {
             Ok(design) if design.issues.is_empty() => {
@@ -276,7 +286,7 @@ impl Service {
         answer: &str,
         user_words: &str,
     ) -> Result<Design, Unusable> {
-        let mut draft: SpecialistDraft = first_value(answer).map_err(|error| {
+        let mut draft: SpecialistDraft = serde_json::from_str(answer.trim()).map_err(|error| {
             Unusable::Design(format!(
                 "The agent creator's answer was not a specialist definition ({error}). {RETRY}"
             ))
@@ -575,17 +585,6 @@ impl Service {
             .iter()
             .any(|need| !need.writes.is_empty())
     }
-}
-
-/// The first complete JSON value in `answer`, as `T`: what follows it (a
-/// closing code fence, a note, a stray `}` the live creator added) is not
-/// part of the definition, and is passed over. A value that is broken, or
-/// not a `T`, is the error.
-pub(crate) fn first_value<T: serde::de::DeserializeOwned>(
-    answer: &str,
-) -> Result<T, serde_json::Error> {
-    let mut stream = serde_json::Deserializer::from_str(answer.trim());
-    T::deserialize(&mut stream)
 }
 
 /// Where a stage on `pick` stands when it has no model to run on yet.

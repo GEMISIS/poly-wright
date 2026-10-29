@@ -738,6 +738,7 @@ pub struct CheckCapabilityArgs {
 /// What the agent creator hands back: a project specialist's definition,
 /// before PolyWright validates it, routes it, and the user accepts it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpecialistDraft {
     /// A kebab-case id, such as `mesh-checker`.
     pub id: String,

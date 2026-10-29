@@ -2288,19 +2288,10 @@ fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
         let end = terminal(graph);
         assert_eq!(end["mode"], "output", "{id}");
         assert_eq!(tools_of(end), ["submit_output"], "{id}");
-        // The creator's is a label Leviath carries through unparsed, so
-        // PolyWright's own check reads its first whole JSON value.
-        // Its schema is said in its instructions, not held by Leviath.
-        if id == AGENT_CREATOR_ID {
-            assert_eq!(end["output"]["format"], "JSON object", "{id}");
-            assert_eq!(end["output"].get("schema"), None, "{id}");
-            let said = end["output"]["instructions"].as_str().unwrap();
-            let schema = format!("It must be JSON valid against this schema:\n{schema}");
-            assert!(said.ends_with(&schema), "{id}: the type's schema");
-        } else {
-            assert_eq!(end["output"]["format"], "json", "{id}");
-            assert_eq!(end["output"]["schema"], schema, "{id}: the type's schema");
-        }
+        // Each answer is held to its type's schema, which Leviath checks
+        // on every submission: the creator's design too.
+        assert_eq!(end["output"]["format"], "json", "{id}");
+        assert_eq!(end["output"]["schema"], schema, "{id}: the type's schema");
         // Every working stage still reports when it fails or runs out of
         // ways forward.
         let edges = graph["edges"].as_array().expect("edges");
@@ -3422,12 +3413,11 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
         json!({"tool": "polywright__check_design", "content_arg": SUBMISSION})
     );
     assert_eq!(design["tools"], json!(["submit_output", validator]));
-    // Its format is a label Leviath doesn't parse: a definition followed by
-    // a stray brace or a fence reaches the check, which reads its first
-    // whole JSON value, instead of being refused as "not valid json".
-    let format = design["output"]["format"].as_str().unwrap();
-    assert_eq!(format, "JSON object");
-    assert_ne!(format.trim().to_ascii_lowercase(), "json");
+    // Leviath holds it to the draft's schema first: a definition followed by
+    // a stray brace or a fence is refused back to the creator before the
+    // check sees it.
+    assert_eq!(design["output"]["format"], "json");
+    assert_eq!(design["output"]["schema"], crate::tools::specialist_draft());
     for stage in stages.iter().filter(|stage| stage["name"] != DESIGN_STAGE) {
         assert_eq!(stage["output"].get("validator_tool"), None);
     }

@@ -327,6 +327,59 @@ fn a_design_with_problems_goes_back_twice_then_fails_plainly() {
     h.stop();
 }
 
+#[test]
+fn a_run_whose_designs_are_refused_the_most_times_is_stopped_and_fails_with_the_problems() {
+    let rig = create(creating(true, vec![]));
+    rig.backend
+        .inner
+        .on_validate_graph(Ok(vec!["stages.0: no usable provider".to_string()]));
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Check my meshes");
+    let task = h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let servers = request.graph["mcp_servers"].as_array().unwrap();
+    let args = servers[0]["args"].as_array().unwrap();
+    let desk = std::path::PathBuf::from(args[2].as_str().unwrap());
+    let folder = desk.join(crate::model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    // Each submission is checked whole and refused for the same problem.
+    let design = draft("mesh-checker", true, &["read_file"]);
+    for at in 1..=crate::design_check::MOST_REFUSALS {
+        let submission = json!({"submission": design}).to_string();
+        std::fs::write(folder.join(format!("{at}.request.json")), submission).unwrap();
+        wait_until("the check's answer", &mut || {
+            folder.join(format!("{at}.answer.json")).exists()
+        });
+        let text = std::fs::read_to_string(folder.join(format!("{at}.answer.json"))).unwrap();
+        let verdict: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(verdict["ok"], false, "{at}: {verdict}");
+    }
+    // The last refusal stops the run, and its task fails with what was
+    // still wrong, with no new run sent back to fix it.
+    wait_until("the run is stopped", &mut || {
+        h.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::Cancel(task.clone()))
+    });
+    answer(&h, &task, TaskStatus::Cancelled, "");
+    let (text, is_error) = result(&mut h);
+    assert!(is_error);
+    assert!(
+        text.starts_with(&format!(
+            "The new agent couldn't be set up: {} {} times, so PolyWright stopped it. What was \
+             still wrong:\n- stages.0: no usable provider",
+            crate::design_check::GAVE_UP,
+            crate::design_check::MOST_REFUSALS
+        )),
+        "{text}"
+    );
+    assert_eq!(h.rig.backend.wait_started(1).len(), 1, "never sent back");
+    assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
+    h.stop();
+}
+
 /// A design whose working stage runs on `models`, with `reason` for it.
 fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
     let mut design: serde_json::Value =
