@@ -467,3 +467,70 @@ fn a_scene_opens_the_tabs_it_names() {
     // Its second: the fields, no picture.
     assert!(!magenta(&[("root".to_owned(), 1)]));
 }
+
+/// A project at `root` whose level's `layout` part is a `tile_map@1` of
+/// 4 x 3 cells, linked through its `tileset` ref to a set whose `sheet`
+/// part is one `tile_sheet@1` picture of four 8 px tiles in a row, the
+/// picture `tiles` tiles wide: four is its spec's grid. Water is magenta.
+fn level_project(root: &Path, tiles: usize) -> Store {
+    put(
+        root,
+        ".polywright/kinds/tile-set.yaml",
+        b"id: tile-set\nname: Tile set\nparts:\n  - name: sheet\n    accepts: [\"image/*\"]\n    \
+          contract: tile_sheet@1\n    spec:\n      tile_size: 8\n      tiles: [{ name: grass, shape: fill }, \
+          { name: dirt, shape: fill }, { name: water, shape: fill }, { name: stone, shape: fill }]\n",
+    );
+    put(
+        root,
+        ".polywright/kinds/level.yaml",
+        b"id: level\nname: Level\nparts:\n  - name: layout\n    accepts: [\"application/json\"]\n    \
+          contract: tile_map@1\n    spec: { width: 4, height: 3, tileset: tileset, entities: [{ name: start }] }\n\
+          refs:\n  - { name: tileset, kind: tile-set }\n",
+    );
+    let row = &"gdwsg"[..tiles];
+    let picture = painted(&[row], 8, |letter| match letter {
+        'g' => [40, 160, 60, 255],
+        'd' => [120, 80, 40, 255],
+        'w' => MAGENTA,
+        _ => [128, 128, 128, 255],
+    });
+    put(root, "art/sheet.png", &picture);
+    let layout = json!({"width": 4, "height": 3, "tileset": "pond",
+        "grid": [[null, null, null, null], ["grass", "water", "water", "grass"],
+                 ["dirt", "dirt", "stone", "dirt"]],
+        "entities": [{"kind": "start", "x": 0, "y": 0}]});
+    let layout = serde_json::to_vec(&layout).unwrap();
+    put(root, "levels/one.json", &layout);
+    let zeros = "0".repeat(64);
+    let set = format!(
+        "id: pond\nkind: tile-set\nparts:\n  - {{ slot: sheet, path: art/sheet.png, sha256: \"{zeros}\", \
+         mime_type: image/png, size: {} }}\n",
+        picture.len()
+    );
+    let level = format!(
+        "id: one\nkind: level\nparts:\n  - {{ slot: layout, path: levels/one.json, sha256: \"{zeros}\", \
+         mime_type: application/json, size: {} }}\nrefs:\n  - {{ name: tileset, kind: tile-set, id: pond }}\n",
+        layout.len()
+    );
+    put(root, ".polywright/items/tile-set/pond.yaml", set.as_bytes());
+    put(root, ".polywright/items/level/one.yaml", level.as_bytes());
+    Store::new(Arc::new(FsItems::new(root)))
+}
+
+/// The level's map, drawn with its tiles through the ref its spec names.
+const LEVEL_MAP: &str = "panel_id: level\ntitle: Level\nlayout: main\ncomponents:\n  - slot: main\n    \
+     component: view.tile_grid\n    bind: { item: \"level/one\" }\n    props: { part: layout }\n";
+
+#[test]
+fn a_tile_map_is_drawn_from_its_sets_sheet_only_when_the_sheet_is_its_grid() {
+    let spec = panel_spec::yaml::parse_panel(LEVEL_MAP).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = level_project(root.path(), 4);
+    let picture = draw("level-map", &spec, &store);
+    assert!(picture.pixels().any(|pixel| pixel.0 == MAGENTA));
+    // A sheet not its spec's grid is never cut: no tile of it is drawn.
+    let root = tempfile::tempdir().unwrap();
+    let store = level_project(root.path(), 5);
+    let picture = draw("level-map-not-its-grid", &spec, &store);
+    assert!(!picture.pixels().any(|pixel| pixel.0 == MAGENTA));
+}

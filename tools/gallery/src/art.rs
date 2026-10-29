@@ -106,6 +106,16 @@ pub fn slime(at: u32) -> RgbaImage {
     })
 }
 
+/// The tiles `names`, side by side in one row of 16 px cells: a tile
+/// sheet exactly its spec's grid.
+pub fn tile_sheet(names: &[&str]) -> RgbaImage {
+    let mut sheet = RgbaImage::new(16 * names.len() as u32, 16);
+    for (at, name) in names.iter().enumerate() {
+        image::imageops::replace(&mut sheet, &tile(name), 16 * at as i64, 0);
+    }
+    sheet
+}
+
 /// A 16 x 16 map tile: grass, water, sand or stone.
 pub fn tile(which: &str) -> RgbaImage {
     RgbaImage::from_fn(16, 16, |x, y| {

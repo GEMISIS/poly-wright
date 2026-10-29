@@ -192,9 +192,12 @@ fn linked_sheet(
         Some(Ok(sheet)) => {
             let said = match &sheet.picture {
                 Picture::NotItsGrid(errors) => {
-                    let why = errors.first().map(ToString::to_string).unwrap_or_default();
+                    let why = errors
+                        .first()
+                        .map(|error| format!(": it is {}, not {}", error.actual, error.expected))
+                        .unwrap_or_default();
                     note(format!(
-                        "its sheet is not its spec's grid, so it isn't cut: {why}"
+                        "its sheet is not its spec's grid, so it isn't cut{why}"
                     ))
                 }
                 Picture::NotMade => note("its sheet is not made yet".to_owned()),
