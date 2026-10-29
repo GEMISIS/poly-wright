@@ -696,6 +696,13 @@ pub(crate) fn plan_words(plan: &SlicePlanned, cost: &str) -> String {
     for code in &plan.code {
         lines.push(format!("- Code: {}", code.what.trim()));
     }
+    for later in &plan.deferred {
+        lines.push(format!(
+            "- Later: {} ({})",
+            later.what.trim(),
+            later.why.trim()
+        ));
+    }
     if !cost.is_empty() {
         lines.push(format!("Estimated cost: {cost}"));
     }

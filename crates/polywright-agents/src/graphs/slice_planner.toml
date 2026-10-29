@@ -149,6 +149,11 @@ anything: PolyWright shows them the plan and its cost.
 4. How the pieces join up once made, and the commands that show it runs
    (`project_map`'s build, run and test commands come first; add one only
    when the project really has it).
+5. Every asset `request` names, one by one (each sound effect it lists,
+   each animation, each level, each track): each is planned in the slice,
+   or deferred with why (the slice keeps to one level, say). Go through
+   the request's lists word by word: "sound effects for hop, collect and
+   hit" is three, and one left out unsaid is never made.
 Keep it small: every piece costs money and time. Record what you settle in
 `outline` (context_append) as you go, then take the `slice` edge."""
 
@@ -208,6 +213,9 @@ Hand back the slice from `outline`, as one JSON object (submit_output):
   nothing needs joining.
 - checks: commands that show it runs, beyond `project_map`'s; usually none.
 - notes: what the user should know, in a sentence or two; "" otherwise.
+- deferred: each asset `request` names that the slice doesn't make, as
+  {"what", "why"}: what the request calls it and why it waits. Every asset
+  the request names is in media, items or here.
 If `error_report` says the survey was cut off, hand back what was settled
 and say what is missing in notes.
 

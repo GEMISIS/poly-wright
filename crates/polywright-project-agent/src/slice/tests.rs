@@ -1,4 +1,4 @@
-use polywright_backend::tools::{SaveItemArgs, SliceCode, SliceMedia};
+use polywright_backend::tools::{SaveItemArgs, SliceCode, SliceDeferred, SliceMedia};
 use polywright_core::creation::CreationRecord;
 use polywright_core::task::TaskResult;
 use polywright_core::worker::CreationProgress;
@@ -113,12 +113,18 @@ fn the_slice_reads_in_words_with_its_cost() {
             what: "The level.".to_string(),
             files: Vec::new(),
         }],
+        // Live run 9's request named a hit sound the slice never planned:
+        // one it leaves for later is said, with why.
+        deferred: vec![SliceDeferred {
+            what: "hit sound effect ".to_string(),
+            why: " the slice has no hits".to_string(),
+        }],
         ..SlicePlanned::default()
     };
     assert_eq!(
         plan_words(&plan, "about $0.10"),
         "One level.\nItems: enemy/slime.\n- enemy/slime (artist): A slime.\n- Code: The \
-         level.\nEstimated cost: about $0.10"
+         level.\n- Later: hit sound effect (the slice has no hits)\nEstimated cost: about $0.10"
     );
     assert_eq!(plan_words(&SlicePlanned::default(), ""), "");
     let question = approval_question("words");

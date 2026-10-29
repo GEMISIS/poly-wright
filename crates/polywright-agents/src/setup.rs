@@ -112,7 +112,20 @@ pub(crate) fn slice_planned() -> Value {
             },
             "wire": text("How the pieces join up once made; empty when nothing needs joining."),
             "checks": texts("Commands that show it runs, beyond the project map's, exactly as the project gives them."),
-            "notes": text("What the user should know, in a sentence or two; empty otherwise.")
+            "notes": text("What the user should know, in a sentence or two; empty otherwise."),
+            "deferred": {
+                "type": "array",
+                "description": "Each asset the user's request names that the slice doesn't make, and why it waits.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "what": text("The asset, as the request names it."),
+                        "why": text("Why the slice leaves it for later.")
+                    },
+                    "required": ["what", "why"],
+                    "additionalProperties": false
+                }
+            }
         },
         "required": ["summary"],
         "additionalProperties": false

@@ -345,7 +345,7 @@ Challenge `workflow_plan` against the task, acceptance, findings, kinds,
 models and resolved_models. Check input delivery, output compatibility,
 semantic model fit, a callable submit_output handoff, safe failure paths,
 generic MIME handling and persistent project context. Check every media
-stage against what find_models already answered in `findings` (ask it again
+stage against what find_models already answered in `findings` (ask polywright__find_models again
 only for a type and purpose it never answered): no model it marks unfit,
 exactly one purpose per stage that makes media (split sound effects and
 music into separate stages), and no model or need for a text format. Check
@@ -687,7 +687,11 @@ you must run into one command line, say in one sentence what it runs and why
 just before each call, and if the user denies a command, never run it again
 or get its effect another way. A stage that writes also says: create files
 with write_file and change them with edit_file, never through the shell;
-never touch .polywright/; do not commit, push or switch branches.
+never touch .polywright/; do not commit, push or switch branches. A stage
+that writes a data file (a level, a map, a config) also says: refer to
+another item by its id and never copy its field values in (an enemy's
+speed or damage stays in the enemy's values file, which the game reads),
+so a value the user tunes lives in one place.
 
 # An example
 For "check the game's 3D meshes for holes and flipped normals", which reads

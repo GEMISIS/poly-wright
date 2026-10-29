@@ -863,6 +863,21 @@ pub struct SlicePlanned {
     /// What the user should know about it, in a sentence or two.
     #[serde(default)]
     pub notes: String,
+    /// What the user's request names that the slice leaves for later, each
+    /// with why: live run 9's request named hop, collect and hit sound
+    /// effects, and its slice planned two and said nothing of the third.
+    #[serde(default)]
+    pub deferred: Vec<SliceDeferred>,
+}
+
+/// Something the user's request names that a slice leaves for later.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SliceDeferred {
+    /// What it is, as the request names it.
+    pub what: String,
+    /// Why the slice leaves it.
+    pub why: String,
 }
 
 /// One piece of media a slice makes.

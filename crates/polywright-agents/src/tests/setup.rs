@@ -21,7 +21,8 @@ fn full_slice() -> Value {
         "code": [{"what": "The level scene and its spawn points.", "files": ["level.tscn"]}],
         "wire": "Load the slime's sheet in the enemy scene.",
         "checks": ["godot --headless --quit"],
-        "notes": "Music is a single loop."
+        "notes": "Music is a single loop.",
+        "deferred": [{"what": "hit sound effect", "why": "the slice has no hits"}]
     })
 }
 
@@ -91,6 +92,7 @@ fn both_only_read_and_answer_in_json_after_an_open_study() {
         "cheap",
         "Never media as code or text",
         "never placeholders or",
+        "is three, and one left out unsaid is never made",
     ] {
         assert!(words.contains(phrase), "the slice planner says {phrase:?}");
     }
