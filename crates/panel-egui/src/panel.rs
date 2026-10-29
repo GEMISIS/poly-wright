@@ -98,6 +98,9 @@ pub struct PanelView {
     /// What feeds each item selection, worked out once per change of the
     /// slices (`None` after one), not once per frame.
     pools: Option<Pools>,
+    /// Each selection a creation was just selected into: the item made,
+    /// and what fed the selection when it was ([`PanelView::item_created`]).
+    created: BTreeMap<String, (String, Option<Vec<String>>)>,
     /// Every item of a kind, by kind, for the item selections nothing on
     /// the panel lists: so `default: first` and dropping a deleted item
     /// work without a list.
@@ -169,6 +172,7 @@ impl PanelView {
             placeholder: Arc::new(ModelSlice::Pending),
             stale: BTreeSet::new(),
             pools: None,
+            created: BTreeMap::new(),
             kind_items: BTreeMap::new(),
             pending: Vec::new(),
             refreshing: BTreeSet::new(),
@@ -249,16 +253,48 @@ impl PanelView {
     /// The host confirmed that creating a `kind` made `key`: select it into
     /// the selection the creating pack named. Returns whether a pending
     /// creation of that kind was waiting.
+    ///
+    /// The lists that feed the selection may still be the ones from before
+    /// the item was made: the host says it was made before their new
+    /// slices come. Reconciled against those, the new key isn't there and
+    /// the selection went back to the first item (live run 8's New level).
+    /// So it is kept while what feeds it is what fed it when it was made,
+    /// and reconciled as usual once that changes.
     pub fn item_created(&mut self, kind: &str, key: &str) -> bool {
         let Some(at) = self.pending.iter().position(|pending| pending.kind == kind) else {
             return false;
         };
         let pending = self.pending.remove(at);
+        let mut before = self.pools();
         self.refresh();
-        if let Some(name) = pending.select {
+        if let Some(name) = pending.select
+            && self.spec.selections.contains_key(&name)
+        {
+            let fed = before.remove(&name).flatten();
+            self.created.insert(name.clone(), (key.to_owned(), fed));
             self.seed_selection(&name, vec![key.to_owned()]);
         }
         true
+    }
+
+    /// `pools` as the selections are reconciled against them: a selection
+    /// a creation was selected into is left alone while what feeds it is
+    /// what fed it before ([`PanelView::item_created`]). One whose feed
+    /// changed, with the new item or without, is reconciled as usual from
+    /// then on.
+    fn awaiting_created(&mut self, pools: &Pools) -> Pools {
+        let mut used = pools.clone();
+        self.created.retain(|name, (_, before)| {
+            let Some(Some(now)) = pools.get(name) else {
+                return true;
+            };
+            let unchanged = before.as_ref() == Some(now);
+            if unchanged {
+                used.insert(name.clone(), None);
+            }
+            unchanged
+        });
+        used
     }
 
     /// How many times a binding has been resolved so far, for tests and
@@ -294,8 +330,9 @@ impl PanelView {
                 Some(pools) => pools,
                 None => self.pools(),
             };
+            let used = self.awaiting_created(&pools);
             let changed =
-                selection::reconcile(&self.spec.selections, &mut self.state, &pools, &|key| {
+                selection::reconcile(&self.spec.selections, &mut self.state, &used, &|key| {
                     host.tombstone(key)
                 });
             self.pools = Some(pools);

@@ -23,6 +23,7 @@ pub mod backend;
 pub mod bound;
 pub mod bus;
 pub mod files;
+pub mod fresh;
 pub mod held;
 pub mod ids;
 pub mod item;

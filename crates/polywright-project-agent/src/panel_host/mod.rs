@@ -48,6 +48,7 @@ mod availability;
 mod bindings;
 mod dispatch;
 pub(crate) mod frames;
+mod fresh;
 mod heavy;
 mod jobs;
 mod load;
@@ -669,6 +670,7 @@ impl Service {
                 Mutation::SetFileText { item, text, .. } => Some((item.clone(), text.clone())),
                 _ => None,
             };
+            let mutation = self.fresh_create(pack, mutation);
             // The user asked for a new one: duplicates are theirs to judge.
             let envelope = Envelope::new(mutation, Actor::User, origin.clone())
                 .on_duplicate(OnDuplicate::CreateAnyway);

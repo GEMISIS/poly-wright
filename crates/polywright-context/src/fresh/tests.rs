@@ -1,0 +1,105 @@
+//! New items made their own: live run 8's New level beside `Level 1:
+//! Pondside Hop`.
+
+use serde_json::json;
+
+use super::*;
+
+/// Live run 8's level kind's fields.
+fn level_schema() -> Value {
+    json!({"type": "object", "properties": {
+        "title": {"type": "string"},
+        "level_number": {"type": "integer", "default": 1, "minimum": 1, "maximum": 3},
+        "fly_count": {"type": "integer", "default": 12, "minimum": 1, "maximum": 100},
+        "speed": {"type": "number", "default": 1},
+        "order": {"type": "integer"},
+    }})
+}
+
+fn map(value: Value) -> Map<String, Value> {
+    serde_json::from_value(value).unwrap()
+}
+
+#[test]
+fn a_new_level_beside_level_1_is_level_2_numbered_2() {
+    let schema = level_schema();
+    let pond = map(json!({"title": "Level 1: Pondside Hop", "level_number": 1, "fly_count": 12}));
+    let mut fields = map(json!({"title": "Level 1", "level_number": 1, "fly_count": 12}));
+    let changed = fresh_fields(&schema, &mut fields, &[&pond]);
+    assert_eq!(changed, ["title", "level_number"]);
+    assert_eq!(fields["title"], "Level 2");
+    assert_eq!(fields["level_number"], 2);
+    // A count shared by two levels is fine.
+    assert_eq!(fields["fly_count"], 12);
+    // Alone, nothing changes.
+    let mut alone = map(json!({"title": "Level 1", "level_number": 1}));
+    assert!(fresh_fields(&schema, &mut alone, &[]).is_empty());
+}
+
+#[test]
+fn a_chosen_name_or_ordinal_is_kept_and_a_full_range_keeps_the_default() {
+    let schema = level_schema();
+    let taken: Vec<Map<String, Value>> = (1..=3)
+        .map(|n| map(json!({"name": format!("Level {n}"), "level_number": n})))
+        .collect();
+    let others: Vec<&Map<String, Value>> = taken.iter().collect();
+    // A name of the user's own, and an ordinal not at its default.
+    let mut chosen = map(json!({"title": "Swamp", "level_number": 2}));
+    assert!(fresh_fields(&schema, &mut chosen, &others).is_empty());
+    // Every number up to the maximum taken: the default stays, the name
+    // moves on.
+    let mut full = map(json!({"title": "Level 2", "level_number": 1}));
+    assert_eq!(fresh_fields(&schema, &mut full, &others), ["title"]);
+    assert_eq!(full["title"], "Level 4");
+    assert_eq!(full["level_number"], 1);
+    // A name that is no string, or no numbered name, is left.
+    let mut odd = map(json!({"title": 7}));
+    assert!(fresh_fields(&schema, &mut odd, &others).is_empty());
+    let mut bare = map(json!({"title": "Level"}));
+    assert!(fresh_fields(&schema, &mut bare, &others).is_empty());
+    // A schema with no fields leaves the ordinals alone.
+    let mut nothing = map(json!({"level_number": 1}));
+    assert!(fresh_fields(&json!({}), &mut nothing, &others).is_empty());
+}
+
+#[test]
+fn a_numbered_name_is_taken_by_itself_or_by_it_and_more_after_a_mark() {
+    let labels = |all: &[&str]| {
+        all.iter()
+            .map(|label| (*label).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert!(name_taken("Level 1", &labels(&["level 1"])));
+    assert!(name_taken("Level 1", &labels(&["Level 1: Pondside Hop"])));
+    assert!(name_taken("Level 1", &labels(&["Level 1 - Intro"])));
+    assert!(!name_taken("Level 1", &labels(&["Level 10", "Level"])));
+    assert!(!name_taken("Level 1", &[]));
+    assert_eq!(numbered("Level 12"), Some("Level"));
+    assert_eq!(numbered("Level x"), None);
+    assert_eq!(numbered(" 3"), None);
+    assert_eq!(numbered("Level "), None);
+}
+
+#[test]
+fn an_ordinal_numbers_or_orders_and_never_counts() {
+    for field in [
+        "level_number",
+        "index",
+        "order",
+        "levelNumber",
+        "Track No",
+        "sort-position",
+    ] {
+        assert!(ordinal(field), "{field}");
+    }
+    for field in [
+        "fly_count",
+        "number_of_lives",
+        "max_index",
+        "speed",
+        "notes",
+        "",
+    ] {
+        assert!(!ordinal(field), "{field}");
+    }
+}

@@ -723,6 +723,57 @@ fn every_button_of_an_agent_that_can_t_run_is_off_in_the_header_and_in_its_view(
 }
 
 #[test]
+fn a_new_item_is_selected_once_the_worker_says_it_was_made() {
+    // Live run 8: New level made a level, and the panel was to move to it.
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(GESTURES).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel, GESTURES);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    let selected = |rig: &Rig| {
+        rig.project_screen().panels.pages["brand"]
+            .view
+            .view_state()
+            .selected("asset")
+            .to_vec()
+    };
+    assert_eq!(selected(&rig), ["brand_asset/shore"]);
+    rig.click("New asset");
+    panel_commands(&rig);
+    rig.emit(Event::Panel(PanelEvent::Created {
+        panel: "brand".to_owned(),
+        kind: "brand_asset".to_owned(),
+        key: "brand_asset/new".to_owned(),
+    }));
+    settle(&mut rig);
+    assert_eq!(selected(&rig), ["brand_asset/new"]);
+    // The lists come back with it, and it stays picked.
+    let with_new = |bound: &str| match bound.contains("$asset") {
+        true => ModelSlice::Item {
+            item: asset("new", "Brand asset 1"),
+        },
+        false => ModelSlice::Collection {
+            items: vec![
+                asset("shore", "Honolulu shoreline"),
+                asset("logo", "Logo"),
+                asset("new", "Brand asset 1"),
+            ],
+        },
+    };
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &with_new);
+    }
+    assert_eq!(selected(&rig), ["brand_asset/new"]);
+}
+
+#[test]
 fn presses_go_to_the_worker_as_the_user_s_and_a_changed_spec_keeps_its_place() {
     let _trace = tracing_guard();
     let spec = panel_spec::parse_panel(GESTURES).unwrap();

@@ -21,12 +21,27 @@ pub struct Create;
 /// The fields that name an item, in the order a new one is named by.
 pub const NAME_FIELDS: [&str; 2] = ["title", "name"];
 
+/// Whether an item called `label` takes the name `name`: it is called it,
+/// or it and more after a mark that is no letter or digit (`Level 1:
+/// Pondside Hop` takes `Level 1`; `Level 10` doesn't), ignoring case.
+fn calls(label: &str, name: &str) -> bool {
+    let label = label.to_lowercase();
+    label
+        .strip_prefix(&name.to_lowercase())
+        .is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|next| !next.is_alphanumeric())
+        })
+}
+
 /// What a new item of `kind` starts with, by its fields `schema`: each
 /// field's `default`, so a sound starts at its default length, not at its
 /// slider's least; and, when the kind is named by a `title` or `name`
 /// with no default, a name of its own: `Sound effect 2`, the first number
-/// no item in `taken` (the kind's items' labels) is called. Nothing for a
-/// kind whose schema isn't known.
+/// no item in `taken` (the kind's items' labels) is called ([`calls`]).
+/// The worker makes its ordinals its own too, from the items there are.
+/// Nothing for a kind whose schema isn't known.
 pub fn starting_fields(kind: &str, schema: Option<&Value>, taken: &[String]) -> Map<String, Value> {
     let mut fields = Map::new();
     let properties = schema
@@ -47,7 +62,7 @@ pub fn starting_fields(kind: &str, schema: Option<&Value>, taken: &[String]) -> 
         let base = humanize(kind);
         let name = (1..)
             .map(|n| format!("{base} {n}"))
-            .find(|name| !taken.iter().any(|label| label.eq_ignore_ascii_case(name)))
+            .find(|name| !taken.iter().any(|label| calls(label, name)))
             .unwrap_or(base);
         fields.insert((*field).to_owned(), Value::from(name));
     }
