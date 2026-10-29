@@ -1,12 +1,19 @@
-use leviath_core::mime::MimeRegistry;
-
 use super::*;
 use crate::pieces::tests::{hop_catalog, sprite_artist, sprite_artist_graph};
 
+/// The Sprite Artist's stages as its design declares them: each media
+/// stage with the kind it makes.
+fn declared() -> Vec<StageDecl> {
+    sprite_artist().stages
+}
+
 fn routed(graph: &mut Value) -> Vec<String> {
+    routed_as(graph, &declared())
+}
+
+fn routed_as(graph: &mut Value, stages: &[StageDecl]) -> Vec<String> {
     let agent = sprite_artist();
-    let registry = MimeRegistry::builtin();
-    crate::repair::route_by_kind(graph, (&agent.produces, &hop_catalog()), &registry)
+    crate::repair::route_by_kind(graph, stages, (&agent.produces, &hop_catalog()))
 }
 
 /// Each plain edge of `graph`, as from, to and its hint.
@@ -95,7 +102,7 @@ fn a_design_is_left_as_it_is_where_the_route_isn_t_clear() {
         assert!(routed(&mut graph).is_empty());
         assert_eq!(graph, edited);
     };
-    // A stage whose words name no kind, or both.
+    // A stage the declarations don't name.
     unchanged(&|graph| {
         graph["stages"][2]["name"] = json!("make_more");
         graph["stages"][2]["description"] = json!("More art");
@@ -106,9 +113,6 @@ fn a_design_is_left_as_it_is_where_the_route_isn_t_clear() {
                 }
             }
         }
-    });
-    unchanged(&|graph| {
-        graph["stages"][2]["description"] = json!("Tiles and character sprites");
     });
     // A first media stage entered from two planning stages.
     unchanged(&|graph| {
@@ -125,25 +129,34 @@ fn a_design_is_left_as_it_is_where_the_route_isn_t_clear() {
     // An agent that makes one kind.
     let mut graph = before.clone();
     let agent = sprite_artist();
-    let registry = MimeRegistry::builtin();
     let one = &agent.produces[..1];
-    let notes = crate::repair::route_by_kind(&mut graph, (one, &hop_catalog()), &registry);
+    let notes = crate::repair::route_by_kind(&mut graph, &declared(), (one, &hop_catalog()));
     assert!(notes.is_empty());
+    // A media stage that declares no kind, or one it doesn't produce, and
+    // a saved agent that declares nothing: words never say which.
+    let mut graph = before.clone();
+    let mut unsaid = declared();
+    unsaid[2].kind = None;
+    assert!(routed_as(&mut graph, &unsaid).is_empty());
+    unsaid[2].kind = Some(KindRef {
+        kind: polywright_core::kind::KindId::new("level").unwrap(),
+        slot: None,
+    });
+    assert!(routed_as(&mut graph, &unsaid).is_empty());
+    assert!(routed_as(&mut graph, &[]).is_empty());
+    assert_eq!(graph, before);
 }
 
 #[test]
-fn a_stage_s_words_name_the_kind_it_makes_by_id_name_or_slot() {
-    let graph = sprite_artist_graph();
+fn a_stage_makes_the_kind_its_declaration_names() {
     let agent = sprite_artist();
     let produces: Vec<&KindRef> = agent.produces.iter().collect();
-    let catalog = hop_catalog();
-    let at = |name: &str| serves(&graph, name, (&produces, &catalog));
+    let stages = declared();
+    let at = |name: &str| serves(&stages, name, &produces);
     assert_eq!(at("make_character_sheets"), Some(0));
     assert_eq!(at("make_tiles"), Some(1));
     assert_eq!(at("brief_and_style"), None);
     assert_eq!(at("nowhere"), None);
-    assert_eq!(stem("Tiles"), "tile");
-    assert_eq!(stem("is"), "is");
 }
 
 #[test]

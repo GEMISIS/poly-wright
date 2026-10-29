@@ -336,8 +336,10 @@ is the format, the catalog in brief and the presets.
    the panel back.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, its
-   `required` changes come before submitting: make each one, write the panel
-   again, then call items__look_panel once more. That look checks each
+   `required` findings come before submitting: each names the `component`
+   (by slot, or panel), the `action` (and the `pack` to add), the `problem`
+   and the `fix`. Make each fix, write the panel again, then call
+   items__look_panel once more. That look checks each
    again, and the panel counts as repaired only when it finds them gone;
    when it still finds some, repair them and look once more, up to three
    looks in all. Polish never holds it back. A panel submitted with

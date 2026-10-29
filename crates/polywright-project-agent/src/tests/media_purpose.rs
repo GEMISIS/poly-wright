@@ -95,6 +95,11 @@ fn music_maker() -> ProjectSpecialist {
              "output": {"artifacts": [{"name": "clip", "mime_type": "audio/*", "required": true}]}}
         ]
     });
+    maker.stages = serde_json::from_value(json!([
+        {"name": "compose", "role": "plan", "purpose": "prose", "outputs": []},
+        {"name": "render", "role": "make", "purpose": "music", "outputs": ["audio/*"]}
+    ]))
+    .unwrap();
     maker
 }
 
@@ -610,11 +615,13 @@ fn a_repaired_media_stage_passes_leviath_s_graph_checks_with_its_prompt_regions(
 }
 
 #[test]
-fn a_design_whose_stage_makes_music_and_sound_effects_goes_back_to_be_split() {
+fn a_design_whose_declared_purpose_is_not_what_its_stage_makes_goes_back() {
+    // A stage's words ("Makes the music and sound effects") once decided
+    // its purpose; now its declaration does, and one that says pictures for
+    // a stage that makes audio goes back to be fixed.
     use super::media_routing::{asked, designing, game};
     let rig = game(asked("audio-maker", &[], &[]), AutonomyLevel::Autonomous);
-    let mut maker = music_maker();
-    maker.graph["stages"][1]["description"] = json!("Makes the music and sound effects");
+    let maker = music_maker();
     let draft = json!({
         "id": "audio-maker",
         "name": "Audio maker",
@@ -624,6 +631,10 @@ fn a_design_whose_stage_makes_music_and_sound_effects_goes_back_to_be_split() {
         "consumes": [],
         "produces": [],
         "model_reason": "Lyria makes music.",
+        "stages": [
+            {"name": "compose", "role": "plan", "purpose": "prose", "outputs": []},
+            {"name": "render", "role": "make", "purpose": "sprite", "outputs": ["audio/*"]}
+        ],
         "graph": maker.graph,
     });
     let h = designing(rig, &draft);
@@ -631,8 +642,8 @@ fn a_design_whose_stage_makes_music_and_sound_effects_goes_back_to_be_split() {
     assert_eq!(fix.title, "Fix the agent design");
     assert!(
         fix.instructions.contains(
-            "- Stage 'render' makes audio for music and sound_effect: split sound effects and \
-             music into separate stages"
+            "- Stage 'render' is for sprite, which is image/*, but it makes audio/*: one \
+             purpose per stage, of the family it makes."
         ),
         "{}",
         fix.instructions

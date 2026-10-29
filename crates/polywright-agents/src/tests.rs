@@ -19,6 +19,7 @@ use polywright_backend::tools::{
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
+use polywright_core::report::{Outcome, Verified};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -1494,10 +1495,10 @@ fn every_graph_is_a_well_formed_inline_graph() {
             ["submit_output"],
             "{id}: output stage tools"
         );
-        // Every summary is Markdown, but the panel designer's, which
-        // PolyWright reads.
+        // Every summary is Markdown, but the panel designer's and the
+        // coder's, which PolyWright reads.
         let format = match id.as_str() {
-            PANEL_DESIGNER_ID => "json",
+            PANEL_DESIGNER_ID | CODER_ID => "json",
             _ => "markdown",
         };
         assert_eq!(
@@ -2102,7 +2103,11 @@ fn the_answers_schemas_match_their_types() {
             "consumes": [{"kind": "level"}],
             "produces": [{"kind": "report", "slot": "content"}],
             "regions": [{"name": "findings", "reason": "what the run learned", "on_continue": "keep"}],
-            "graph": {"entry": "inspect"}
+            "stages": [
+                {"name": "inspect", "role": "work", "purpose": "prose", "outputs": []},
+                {"name": "draw", "role": "make", "purpose": "sprite", "outputs": ["image/*"], "kind": {"kind": "report"}}
+            ],
+            "graph": {"entry": "inspect", "inputs": [{"name": "task", "type": {"kind": "text"}}], "edges": [{"when": "error"}]}
         }),
     );
     holds::<ScoutReport>(
@@ -2285,19 +2290,10 @@ fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
         let end = terminal(graph);
         assert_eq!(end["mode"], "output", "{id}");
         assert_eq!(tools_of(end), ["submit_output"], "{id}");
-        // The creator's is a label Leviath carries through unparsed, so
-        // PolyWright's own check reads its first whole JSON value.
-        // Its schema is said in its instructions, not held by Leviath.
-        if id == AGENT_CREATOR_ID {
-            assert_eq!(end["output"]["format"], "JSON object", "{id}");
-            assert_eq!(end["output"].get("schema"), None, "{id}");
-            let said = end["output"]["instructions"].as_str().unwrap();
-            let schema = format!("It must be JSON valid against this schema:\n{schema}");
-            assert!(said.ends_with(&schema), "{id}: the type's schema");
-        } else {
-            assert_eq!(end["output"]["format"], "json", "{id}");
-            assert_eq!(end["output"]["schema"], schema, "{id}: the type's schema");
-        }
+        // Each answer is held to its type's schema, which Leviath checks
+        // on every submission: the creator's design too.
+        assert_eq!(end["output"]["format"], "json", "{id}");
+        assert_eq!(end["output"]["schema"], schema, "{id}: the type's schema");
         // Every working stage still reports when it fails or runs out of
         // ways forward.
         let edges = graph["edges"].as_array().expect("edges");
@@ -2404,7 +2400,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "model_reason: briefly explain why the ordered models and effort fit the",
         "declare the ordered candidates and effort explicitly in the stage's `model` block",
         "stages that build, change files or report never ask",
-        "\"format\": \"markdown\"",
+        "PolyWright holds its answer to fields: the checks' `verdict`",
         "never run it again or get its effect another way",
         "mesh-checker",
         "read_only: true when it only reads",
@@ -2429,7 +2425,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "focus: what its work centres on, in plain words about the work",
         "Never folders, paths or globs, and never a limit",
         "never for code: an agent that works on code works by its focus",
-        "its sections include \"Beyond the focus\"",
+        "`beyond_focus` (each file changed outside the focus, and why)",
     ] {
         assert!(prompt.contains(phrase), "says {phrase:?}");
     }
@@ -2530,7 +2526,7 @@ fn the_coder_never_claims_a_run_it_did_not_make_and_confirms_the_apis_it_cannot_
         (
             "summary",
             &[
-                "Never say the change is verified, working\nor playable",
+                "Never say the change\nis verified, working or playable",
                 "what was not run (`workflow`'s RUNS HERE",
             ][..],
         ),
@@ -2578,8 +2574,8 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
         .iter()
         .filter_map(|region| region["name"].as_str())
         .collect();
-    for region in ["verify_result", "review_run"] {
-        assert!(regions.contains(&region), "the layout holds {region}");
+    for region in VERIFY_REGIONS.iter().chain(&["review_run"]) {
+        assert!(regions.contains(region), "the layout holds {region}");
     }
     let leave = &coder_edge(coder, "implement", "review")["gate"];
     assert_eq!(leave["require_modifications"], true);
@@ -2589,10 +2585,15 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    assert_eq!(required, ["baseline", "decisions", "verify_result"]);
+    let mut records = vec!["baseline", "decisions"];
+    records.extend(VERIFY_REGIONS);
+    assert_eq!(required, records);
     let message = leave["message"].as_str().expect("a message");
-    for words in ["`decisions`", "`baseline`", "`verify_result`"] {
-        assert!(message.contains(words), "the gate names {words}");
+    for words in records {
+        assert!(
+            message.contains(&format!("`{words}`")),
+            "the gate names {words}"
+        );
     }
     let review = stages(coder)
         .iter()
@@ -2623,7 +2624,7 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
                 "run DOC DUMP with BASELINE",
                 "the class file in the dump that lists it",
                 "Never delete or move what VERIFY runs",
-                "context_write `verify_result`",
+                "context_write each step's region",
             ][..],
         ),
         (
@@ -2663,23 +2664,27 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
             .unwrap_or_else(|| panic!("the layout holds {name}"))
             .clone()
     };
-    assert_eq!(
-        region("verify_result")["kind"],
-        json!({"kind": "keyed", "max_entries": VERIFY_STEPS.len()})
-    );
+    // A region per step, so the gate checks each step by name, not a count
+    // of entries under any keys.
+    for name in VERIFY_REGIONS {
+        assert_eq!(region(name)["kind"], "pinned", "{name}");
+    }
     assert_eq!(region("failures")["kind"], "checklist");
     let leave = &coder_edge(coder, "implement", "review")["gate"];
-    assert_eq!(
-        leave["require_region_entries"],
-        json!({"region": "verify_result", "at_least": VERIFY_STEPS.len()})
-    );
+    assert_eq!(leave.get("require_region_entries"), None);
+    let required = leave["require_regions"].as_array().unwrap();
+    for name in VERIFY_REGIONS {
+        assert!(required.contains(&json!(name)), "the gate waits for {name}");
+    }
     assert_eq!(leave["require_no_open_items"], "failures");
     let approve = &coder_edge(coder, "review", "summary")["gate"];
     assert_eq!(approve["require_no_open_items"], "failures");
     assert_eq!(approve["require_region_updated"], "review_run");
     // A pass back to implement records every step again.
     let again = &coder_edge(coder, "review", "implement")["carry"]["custom"]["clear"];
-    assert!(again.as_array().unwrap().contains(&json!("verify_result")));
+    for name in VERIFY_REGIONS {
+        assert!(again.as_array().unwrap().contains(&json!(name)), "{name}");
+    }
     let tools = |name: &str| {
         stages(coder)
             .iter()
@@ -2711,7 +2716,7 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
                 "whatever its exit status",
                 "SCRIPT ERROR",
                 "todo_add it to `failures`",
-                "NOT RUN",
+                "`not_run`",
                 "attach it first",
             ][..],
         ),
@@ -2726,18 +2731,35 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
             assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
         }
     }
-    for step in VERIFY_STEPS {
-        for stage in ["discover", "implement"] {
+    for name in VERIFY_REGIONS {
+        for stage in ["discover", "implement", "review", "summary"] {
             assert!(
-                coder_prompt(coder, stage).contains(&format!("`{step}`")),
-                "{stage} names the {step} key"
+                coder_prompt(coder, stage).contains(&format!("`{name}`")),
+                "{stage} names the {name} region"
             );
         }
     }
+    // The summary hands the steps back in its `verified` fields, each held
+    // to the outcomes' enum: a missing step or outcome is refused.
+    let schema = &terminal(coder)["output"]["schema"];
+    assert_eq!(*schema, polywright_core::report::CodeReport::schema());
+    let verified = &schema["properties"]["verified"];
+    assert_eq!(verified["required"], json!(Verified::STEPS));
+    for step in Verified::STEPS {
+        assert_eq!(
+            verified["properties"][step]["properties"]["outcome"]["enum"],
+            json!(Outcome::NAMES)
+        );
+    }
 }
 
-/// The keys of the coder's `verify_result`: one per step of its VERIFY.
-const VERIFY_STEPS: [&str; 4] = ["build", "tests", "run", "exercise"];
+/// The coder's VERIFY regions: one per step, named after it.
+const VERIFY_REGIONS: [&str; 4] = [
+    "verify_build",
+    "verify_tests",
+    "verify_run",
+    "verify_exercise",
+];
 
 #[test]
 fn the_coder_fits_bodies_to_the_tiles_and_spawns_them_in_free_cells() {
@@ -2805,11 +2827,12 @@ fn the_working_agents_report_what_they_changed_beyond_their_focus() {
     let coder = &specialist(&catalog, CODER_ID).graph;
     let summary = terminal(coder);
     let prompt = summary["system_prompt"].as_str().expect("a prompt");
-    assert!(prompt.contains("Beyond the focus: what you changed outside `focus`"));
-    let sections = summary["output"]["instructions"]
-        .as_str()
-        .expect("sections");
-    assert!(sections.contains("Beyond the focus (what you changed outside `focus`"));
+    assert!(prompt.contains("- beyond_focus: each file you changed outside `focus`"));
+    let fields = &summary["output"]["schema"]["properties"];
+    assert_eq!(
+        fields["beyond_focus"]["items"]["required"],
+        json!(["path", "why"])
+    );
     // Review checks a change outside the focus is needed and done properly.
     let review = stages(coder)
         .iter()
@@ -3394,12 +3417,11 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
         json!({"tool": "polywright__check_design", "content_arg": SUBMISSION})
     );
     assert_eq!(design["tools"], json!(["submit_output", validator]));
-    // Its format is a label Leviath doesn't parse: a definition followed by
-    // a stray brace or a fence reaches the check, which reads its first
-    // whole JSON value, instead of being refused as "not valid json".
-    let format = design["output"]["format"].as_str().unwrap();
-    assert_eq!(format, "JSON object");
-    assert_ne!(format.trim().to_ascii_lowercase(), "json");
+    // Leviath holds it to the draft's schema first: a definition followed by
+    // a stray brace or a fence is refused back to the creator before the
+    // check sees it.
+    assert_eq!(design["output"]["format"], "json");
+    assert_eq!(design["output"]["schema"], crate::tools::specialist_draft());
     for stage in stages.iter().filter(|stage| stage["name"] != DESIGN_STAGE) {
         assert_eq!(stage["output"].get("validator_tool"), None);
     }
@@ -3570,7 +3592,7 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
         "the exact edit that fixes it",
         "`rounds_left` says how many rounds of fixes you have left",
         "items__look_panel",
-        "`required` changes come before submitting",
+        "`required` findings come before submitting: each names the `component`",
         "then call items__look_panel once more",
         "counts as repaired only when it finds them gone",
         "up to three looks in all",
@@ -3751,4 +3773,56 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         region(&designer, "guide")["seed"]["literal"],
         guide.as_str()
     );
+}
+
+#[test]
+fn the_draft_declares_each_stage_s_purpose_and_closes_its_graph_s_words() {
+    // A stage's purpose, an edge's condition and an input's name were
+    // guessed from words; now the schema holds each, and Leviath refuses a
+    // draft that leaves one out or says it in words of its own.
+    let schema = tools::specialist_draft();
+    let draft = |stages: Value, graph: Value| {
+        json!({
+            "id": "composer",
+            "name": "Composer",
+            "description": "Composes the game's music.",
+            "read_only": true,
+            "stages": stages,
+            "graph": graph
+        })
+    };
+    let compose =
+        json!({"name": "compose", "role": "make", "purpose": "music", "outputs": ["audio/*"]});
+    let graph = json!({"inputs": [{"name": "task", "type": {"kind": "text"}}], "edges": [{"when": "error"}]});
+    assert_eq!(
+        check(&schema, &draft(json!([compose]), graph.clone()), "$"),
+        Ok(())
+    );
+    for (stages, graph) in [
+        // A stage without a purpose, or one of its own words.
+        (
+            json!([{"name": "compose", "role": "make", "outputs": []}]),
+            graph.clone(),
+        ),
+        (
+            json!([{"name": "compose", "role": "make", "purpose": "bgm", "outputs": []}]),
+            graph.clone(),
+        ),
+        (
+            json!([{"name": "compose", "role": "composer", "purpose": "music", "outputs": []}]),
+            graph.clone(),
+        ),
+        // An edge's condition in words, or an input with no name.
+        (json!([compose]), json!({"edges": [{"when": "failure"}]})),
+        (
+            json!([compose]),
+            json!({"inputs": [{"type": {"kind": "text"}}]}),
+        ),
+    ] {
+        let bad = draft(stages, graph);
+        assert!(check(&schema, &bad, "$").is_err(), "accepted {bad}");
+    }
+    let mut none = draft(json!([]), graph);
+    none.as_object_mut().unwrap().remove("stages");
+    assert!(check(&schema, &none, "$").is_err(), "stages are required");
 }

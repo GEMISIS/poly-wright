@@ -66,7 +66,12 @@ pub(super) fn designing(rig: Rig, draft: &Value) -> Harness {
     let conversation = h.open();
     h.say(&conversation, "Set up the game's agents");
     let task = h.task_started();
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     h
 }
 
@@ -286,7 +291,7 @@ fn a_design_with_problems_goes_back_twice_then_the_user_is_told() {
             &h,
             &task,
             TaskStatus::Succeeded,
-            &sprite_artist().to_string(),
+            &super::routing::declared(sprite_artist()).to_string(),
         );
     }
     let notice = h.message(
@@ -333,7 +338,7 @@ fn an_answer_that_is_not_a_design_is_asked_for_again() {
         &h,
         &task,
         TaskStatus::Succeeded,
-        &sprite_artist().to_string(),
+        &super::routing::declared(sprite_artist()).to_string(),
     );
     let artist = saved(&mut h, "sprite-artist");
     assert_eq!(

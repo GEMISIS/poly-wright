@@ -537,10 +537,13 @@ impl Service {
             crate::regions::keep_dialogue(&mut graph);
             // And its media stages for different kinds may run one after
             // another: they branch by the task, as a new design's do.
-            if let (false, Ok((catalog, registry))) = (replaced, self.kinds()) {
+            if let (false, Ok((catalog, _))) = (replaced, self.kinds()) {
                 let made = (specialist.produces.as_slice(), &catalog);
-                crate::repair::route_by_kind(&mut graph, made, &registry);
+                crate::repair::route_by_kind(&mut graph, &specialist.stages, made);
             }
+            // Its report, a job's included, hands back its verdict in
+            // fields.
+            crate::self_check::hold(&mut graph);
             self.seed_briefs(&args, &mut graph, &mut context);
             // It works on the model through its context tools, fed and
             // fenced by its desk.
@@ -945,10 +948,10 @@ impl Service {
         let panels = self.gather_panels(&record, result.as_ref());
         let mut result = result.unwrap_or_default();
         // The floor comes first: PolyWright's own item records, written
-        // next, are not the agent's. What the agent reported beyond its
-        // focus is read before PolyWright adds to its summary.
+        // next, are not the agent's. What the agent reported in its
+        // answer's fields are read before PolyWright adds to its summary.
         self.hold_floor(&mut record, &mut result);
-        crate::focus::read_beyond(&record, &mut result);
+        self.read_report(&record, &mut result);
         // What its agents made only to check their work never lands.
         self.clear_scratch(&record);
         // What its run handed back joins the workspace's changes as items,

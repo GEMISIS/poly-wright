@@ -12,13 +12,16 @@ use polywright_backend::tools::{
     PROPOSE_VERSION_CONTROL, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
+use polywright_core::specialist::EDGE_CONDITIONS;
 use serde_json::{Value, json};
 
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
+mod stages;
 
 use model::{edit_panel, find_items, merge_items, place_output};
+use stages::stage_decls;
 
 /// `Door`, as serde writes it.
 pub(crate) const DOORS: [&str; 2] = ["one_way", "two_way"];
@@ -1114,12 +1117,26 @@ pub(crate) fn specialist_draft() -> Value {
                     "additionalProperties": false
                 }
             },
+            "stages": stage_decls(),
             "graph": {
                 "type": "object",
-                "description": "Its run graph: the JSON form of a Leviath [graph] table."
+                "description": "Its run graph: the JSON form of a Leviath [graph] table.",
+                "properties": {
+                    "inputs": {
+                        "type": "array",
+                        "items": {"type": "object", "required": ["name", "type"]}
+                    },
+                    "edges": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"when": {"type": "string", "enum": EDGE_CONDITIONS}}
+                        }
+                    }
+                }
             }
         },
-        "required": ["id", "name", "description", "read_only", "graph"],
+        "required": ["id", "name", "description", "read_only", "stages", "graph"],
         "additionalProperties": false
     })
 }

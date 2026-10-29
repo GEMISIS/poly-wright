@@ -80,14 +80,68 @@ pub(crate) fn graph(tools: &[&str]) -> Value {
 /// The agent creator's answer: a design with `id`, whose working stage has
 /// `tools`.
 pub(crate) fn draft(id: &str, read_only: bool, tools: &[&str]) -> String {
-    json!({
+    declared(json!({
         "id": id,
         "name": "Mesh checker",
         "description": "Checks meshes for holes.",
         "read_only": read_only,
         "graph": graph(tools)
-    })
+    }))
     .to_string()
+}
+
+/// The purpose a design declares for media of `mime`'s family, as these
+/// tests' creator does.
+fn purpose_of(mime: &str) -> &'static str {
+    match mime.split('/').next().unwrap_or_default() {
+        "audio" => "music",
+        "image" => "illustration",
+        "video" => "video",
+        "model" => "3d_model",
+        _ => "prose",
+    }
+}
+
+/// `design` with the `stages` a creator declares for its graph, when it
+/// declares none: each stage that routes or hands back media makes it
+/// (for the purpose of its family), an output stage that reports reports,
+/// and every other works in prose.
+pub(crate) fn declared(mut design: Value) -> Value {
+    if design.get("stages").is_some() {
+        return design;
+    }
+    let stages = design["graph"]["stages"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let declared: Vec<Value> = stages
+        .iter()
+        .map(|stage| {
+            let mut outputs: Vec<String> = stage["output_routing"]
+                .as_object()
+                .map(|routes| routes.keys().cloned().collect())
+                .unwrap_or_default();
+            let artifacts = stage["output"]["artifacts"]
+                .as_array()
+                .into_iter()
+                .flatten();
+            for artifact in artifacts.filter_map(|artifact| artifact["mime_type"].as_str()) {
+                if !outputs.iter().any(|known| known == artifact) {
+                    outputs.push(artifact.to_string());
+                }
+            }
+            outputs.retain(|mime| !mime.starts_with("text/") && !mime.starts_with("application/"));
+            let role = match (outputs.is_empty(), stage["mode"] == "output") {
+                (false, _) => "make",
+                (true, true) => "report",
+                (true, false) => "work",
+            };
+            let purpose = outputs.first().map_or("prose", |mime| purpose_of(mime));
+            json!({"name": stage["name"], "role": role, "purpose": purpose, "outputs": outputs})
+        })
+        .collect();
+    design["stages"] = json!(declared);
+    design
 }
 
 /// create_specialist's arguments.
@@ -109,6 +163,7 @@ pub(crate) fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> Projec
         model_reason: String::new(),
         route: None,
         graph: graph(&["read_file"]),
+        stages: Vec::new(),
         created_at: Utc::now(),
         consumes: Vec::new(),
         produces: Vec::new(),

@@ -20,15 +20,15 @@
 //!   tiles --> deliver
 //! ```
 //!
-//! A design is left as it is wherever that isn't clear: a media stage
-//! whose words name no kind it makes, or several; a chain whose first
-//! stage is entered from more than one planning stage, or whose second
-//! leads on to nothing.
+//! Which kind a media stage makes is the one its declaration names
+//! ([`StageDecl::kind`]), never words in its name. A design is left as it
+//! is wherever that isn't clear: a media stage that declares no kind of
+//! those it produces; a chain whose first stage is entered from more than
+//! one planning stage, or whose second leads on to nothing.
 
 use polywright_core::kind::{KindCatalog, KindRef};
+use polywright_core::specialist::{StageDecl, StageRole};
 use serde_json::{Value, json};
-
-use super::own_words;
 
 /// The edges a run takes when a stage ends normally: no `when`, or
 /// `always`.
@@ -36,52 +36,12 @@ fn plain(edge: &Value) -> bool {
     edge.get("when").is_none_or(|when| when == "always")
 }
 
-/// A word's stem, for matching a stage's words to a kind's: lowercase,
-/// less a plural `s`.
-fn stem(word: &str) -> String {
-    let word = word.to_lowercase();
-    match word.strip_suffix('s') {
-        Some(single) if single.len() > 2 => single.to_owned(),
-        _ => word,
-    }
-}
-
-/// The stems of `text`'s words.
-fn stems(text: &str) -> Vec<String> {
-    let words = text.split(|c: char| !c.is_alphanumeric());
-    words.filter(|word| !word.is_empty()).map(stem).collect()
-}
-
-/// The kind of `produces` (by its place) the media stage `name` of `graph`
-/// makes, by the words of its own name and description: the one kind
-/// whose id, name or slot they say; `None` when they say none, or several.
-pub(crate) fn serves(
-    graph: &Value,
-    name: &str,
-    (produces, catalog): (&[&KindRef], &KindCatalog),
-) -> Option<usize> {
-    let said = stems(&own_words(graph, name));
-    let says = |text: &str| stems(text).iter().all(|word| said.contains(word));
-    let named: Vec<usize> = produces
-        .iter()
-        .enumerate()
-        .filter(|(_, kind)| {
-            let def = catalog.get(kind.kind.as_str());
-            let slots = kind
-                .slots(catalog)
-                .into_iter()
-                .map(|slot| slot.name.as_str());
-            let mut words: Vec<&str> = vec![kind.kind.as_str()];
-            words.extend(def.map(|def| def.name.as_str()));
-            words.extend(slots);
-            words.into_iter().any(|text| !text.is_empty() && says(text))
-        })
-        .map(|(at, _)| at)
-        .collect();
-    match named[..] {
-        [only] => Some(only),
-        _ => None,
-    }
+/// The kind of `produces` (by its place) the stage `name` makes, as its
+/// declaration in `stages` names it; `None` when it names none of them.
+pub(crate) fn serves(stages: &[StageDecl], name: &str, produces: &[&KindRef]) -> Option<usize> {
+    let decl = stages.iter().find(|decl| decl.name == name)?;
+    let kind = decl.kind.as_ref()?;
+    produces.iter().position(|made| made.kind == kind.kind)
 }
 
 /// The edges of `graph`, by value.
@@ -101,14 +61,19 @@ fn hint(kind: &KindRef, catalog: &KindCatalog) -> String {
     }
 }
 
-/// Branch `graph` (whose media stages are `makers`) by the task wherever a
+/// Branch `graph` (whose stages `stages` declares) by the task wherever a
 /// media stage leads straight on to one making another of `produces`'s
 /// kinds, as the module docs say; a line for each branch made.
 pub(crate) fn route_by_kind(
     graph: &mut Value,
-    makers: &[String],
+    stages: &[StageDecl],
     (produces, catalog): (&[KindRef], &KindCatalog),
 ) -> Vec<String> {
+    let makers: Vec<String> = stages
+        .iter()
+        .filter(|decl| decl.role == StageRole::Make)
+        .map(|decl| decl.name.clone())
+        .collect();
     let mut kinds: Vec<&KindRef> = Vec::new();
     for kind in produces {
         if !kinds.iter().any(|known| known.kind == kind.kind) {
@@ -121,7 +86,7 @@ pub(crate) fn route_by_kind(
     let mut notes = Vec::new();
     // Each pass splits one link of a chain; a chain of n has n - 1.
     for _ in 0..makers.len() {
-        let Some(note) = split_one(graph, makers, (&kinds, catalog)) else {
+        let Some(note) = split_one(graph, (stages, &makers), (&kinds, catalog)) else {
             break;
         };
         notes.push(note);
@@ -133,13 +98,13 @@ pub(crate) fn route_by_kind(
 /// `graph`; what was done, or `None` when there is none to split.
 fn split_one(
     graph: &mut Value,
-    makers: &[String],
+    (stages, makers): (&[StageDecl], &[String]),
     (kinds, catalog): (&[&KindRef], &KindCatalog),
 ) -> Option<String> {
     let all = edges(graph);
     let named = |end: &Value| end.as_str().unwrap_or_default().to_owned();
     let maker = |name: &Value| makers.iter().any(|known| name == known.as_str());
-    let kind_of = |name: &Value| serves(graph, &named(name), (kinds, catalog));
+    let kind_of = |name: &Value| serves(stages, &named(name), kinds);
     let (at, a, b) = all.iter().enumerate().find_map(|(at, edge)| {
         let link = plain(edge) && maker(&edge["from"]) && maker(&edge["to"]);
         match (kind_of(&edge["from"]), kind_of(&edge["to"])) {

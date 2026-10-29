@@ -96,7 +96,7 @@ fn finish(h: &Harness, task: &TaskId, run: &str) {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Verdict: PASS\n\nEvery state's worker reported.".to_string(),
+                summary: crate::tests::support::passed_report("Every state's worker reported."),
                 ..TaskResult::default()
             }),
         },

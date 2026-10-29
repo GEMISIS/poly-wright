@@ -48,8 +48,11 @@ pub(crate) fn task_report(record: &TaskRecord, result: &TaskResult) -> String {
     if !result.areas.is_empty() {
         report.push_str(&format!("Areas touched: {}\n", result.areas.join(", ")));
     }
-    if let Some(beyond) = &result.beyond_focus {
-        report.push_str(&format!("Beyond the focus: {beyond}\n"));
+    for beyond in result.beyond_focus() {
+        report.push_str(&format!(
+            "Beyond the focus: {}: {}\n",
+            beyond.path, beyond.why
+        ));
     }
     for note in &result.notes {
         report.push_str(&format!("Note: {note}\n"));

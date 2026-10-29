@@ -11,6 +11,7 @@ use polywright_core::{ConversationId, TaskId};
 
 use super::*;
 use crate::fence::NEW_PANELS_LINE;
+use crate::look_desk::tests::found;
 use crate::look_desk::{Judged, LookVerdict, write_verdict};
 use crate::tests::kinds::with_story;
 use crate::tests::support::{Rig, Unit};
@@ -115,7 +116,7 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
         hash: "h".to_string(),
         judged: Judged::Good,
         problems: Vec::new(),
-        polish: vec!["naming: say Shots, not Items.".to_string()],
+        polish: vec![found("Say Shots, not Items.")],
         summary: "Fine.".to_string(),
         round: 1,
         repairing: Vec::new(),
@@ -185,7 +186,10 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
             ("shots".to_string(), vec!["frame-shot".to_string()]),
         ])
     );
-    assert_eq!(gathered.polish["shots"], polish.polish);
+    assert_eq!(
+        gathered.polish["shots"],
+        ["`main`: Say Shots, not Items. Fix: Fix it."]
+    );
     // The jobs keep which panel covers which.
     let jobs = unit.rig.store.inner.load_jobs().unwrap().unwrap();
     assert_eq!(jobs.covers, gathered.covers);
@@ -203,7 +207,7 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
     let summary = &result.summary;
     for line in [
         "Added Shots.",
-        &format!("{POLISH}\n- shots: naming: say Shots, not Items."),
+        &format!("{POLISH}\n- shots: `main`: Say Shots, not Items. Fix: Fix it."),
         &format!("{FIX_THEM}\n- broken: refused: its spec doesn't check: "),
         "- cut: refused: ",
         &format!("- later: {RAN_OUT}"),
@@ -389,7 +393,7 @@ fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
     let repair = |hash: String| LookVerdict {
         hash,
         judged: Judged::Repair,
-        problems: vec!["unreadable: the title is cut off.".to_string()],
+        problems: vec![found("The title is cut off.")],
         polish: Vec::new(),
         summary: "Cut off.".to_string(),
         round: 1,
@@ -411,11 +415,11 @@ fn a_panel_submitted_without_the_repairs_its_look_asked_for_is_flagged() {
         gathered.unrepaired,
         BTreeMap::from([(
             "shots".to_string(),
-            vec!["unreadable: the title is cut off.".to_string()]
+            vec!["`main`: The title is cut off. Fix: Fix it.".to_string()]
         )])
     );
     gathered.report(&mut result);
-    let flagged = format!("{UNREPAIRED}\n- shots: unreadable: the title is cut off.");
+    let flagged = format!("{UNREPAIRED}\n- shots: `main`: The title is cut off. Fix: Fix it.");
     assert!(result.summary.contains(&flagged), "{}", result.summary);
 }
 
@@ -429,7 +433,7 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     let record = designer_task(&work, "shots, cards");
     put(&work, "shots", &shots_spec("shots"));
     put(&work, "cards", &shots_spec("cards"));
-    let problem = "unreadable: the title is cut off.".to_string();
+    let problem = found("The title is cut off.");
     // The shots' second look found the problem left, on an earlier write;
     // the cards' look after their repair couldn't judge them.
     let left = LookVerdict {
@@ -461,8 +465,8 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     assert_eq!(
         gathered.unlooked,
         BTreeMap::from([
-            ("cards".to_string(), vec![problem.clone()]),
-            ("shots".to_string(), vec![problem.clone()]),
+            ("cards".to_string(), vec![problem.said()]),
+            ("shots".to_string(), vec![problem.said()]),
         ])
     );
     gathered.report(&mut result);
@@ -471,7 +475,7 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
     // One such panel, alone.
     let one = Gathered {
         added: vec![("shots".to_string(), "Shots".to_string())],
-        unlooked: BTreeMap::from([("shots".to_string(), vec![problem.clone()])]),
+        unlooked: BTreeMap::from([("shots".to_string(), vec![problem.said()])]),
         ..Gathered::default()
     };
     let mut alone = TaskResult::default();
@@ -484,7 +488,10 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
         alone.summary
     );
     for line in [
-        format!("{UNLOOKED}\n- cards: {problem}\n- shots: {problem}"),
+        format!(
+            "{UNLOOKED}\n- cards: {said}\n- shots: {said}",
+            said = problem.said()
+        ),
         "All 2 panels added are ready to use; cards and shots weren't looked at again after \
          their last change."
             .to_string(),

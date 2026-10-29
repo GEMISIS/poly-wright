@@ -7,6 +7,18 @@ use polywright_testkit::{tracing_guard, wait_until};
 
 use super::*;
 
+/// A finding about the main component, saying `problem`.
+pub(crate) fn found(problem: &str) -> LookFinding {
+    LookFinding {
+        component: "main".to_owned(),
+        action: Action::Rearrange,
+        pack: None,
+        problem: problem.to_owned(),
+        fix: "Fix it.".to_owned(),
+        not_doable: None,
+    }
+}
+
 fn request(hash: &str) -> LookRequest {
     LookRequest {
         hash: hash.to_string(),
@@ -30,7 +42,7 @@ fn verdict(hash: &str, judged: Judged) -> LookVerdict {
     LookVerdict {
         hash: hash.to_string(),
         judged,
-        problems: vec!["The badge fills the panel's height.".to_string()],
+        problems: vec![found("The badge fills the panel's height.")],
         polish: Vec::new(),
         summary: "The toolbar is stretched.".to_string(),
         round: 1,
@@ -94,7 +106,10 @@ fn a_repaired_panel_is_looked_at_once_more_told_what_to_check() {
     let looked = ask(work.path(), "board", &request("b"), WAIT, POLL);
     let asked = service.join().unwrap();
     assert_eq!(asked.round, 2);
-    assert_eq!(asked.repairing, ["The badge fills the panel's height."]);
+    assert_eq!(
+        asked.repairing,
+        [found("The badge fills the panel's height.")]
+    );
     let Looked::Verdict(second) = looked else {
         panic!("it was looked at again");
     };
@@ -110,25 +125,26 @@ fn a_repaired_panel_is_looked_at_once_more_told_what_to_check() {
     write_verdict(work.path(), "board", &last);
     assert_eq!(
         unrepaired(work.path(), "board"),
-        Some(vec!["The badge fills the panel's height.".to_string()])
+        Some(vec![found("The badge fills the panel's height.")])
     );
     assert_eq!(
         ask(work.path(), "board", &request("d"), WAIT, POLL),
         Looked::Skipped
     );
     // A verdict from before rounds were kept reads as a first look.
-    let older = r#"{"hash": "h", "judged": "repair", "problems": ["x"], "summary": ""}"#;
+    let older = serde_json::json!({"hash": "h", "judged": "repair", "problems": [found("x")], "summary": ""}).to_string();
     std::fs::write(work.path().join(LOOK_DIR).join("old.verdict.json"), older).unwrap();
     let late = ask(work.path(), "old", &request("i"), POLL, POLL);
     let Looked::Verdict(late) = late else {
         panic!("it was asked for");
     };
-    assert_eq!(
-        (late.round, late.repairing.clone()),
-        (2, vec!["x".to_string()])
-    );
+    assert_eq!((late.round, late.repairing.clone()), (2, vec![found("x")]));
     // That look came too late to judge: what the first found stays.
-    assert_eq!(unrepaired(work.path(), "old"), Some(vec!["x".to_string()]));
+    assert_eq!(unrepaired(work.path(), "old"), Some(vec![found("x")]));
+    // A verdict whose findings are sentences, not fields, is no verdict.
+    let prose = r#"{"hash": "h", "judged": "repair", "problems": ["x"], "summary": ""}"#;
+    std::fs::write(work.path().join(LOOK_DIR).join("prose.verdict.json"), prose).unwrap();
+    assert_eq!(read_verdict(work.path(), "prose"), None);
 }
 
 #[test]
@@ -228,7 +244,7 @@ fn only_unanswered_requests_are_listed_in_order() {
 
 #[test]
 fn polish_rides_along_and_is_kept_only_with_a_panel_nothing_blocks() {
-    let polish = vec!["heading: `summary` repeats its card's title.".to_string()];
+    let polish = vec![found("`summary` repeats its card's title.")];
     // A repair keeps no polish: it isn't kept with the panel.
     let repair = LookVerdict {
         polish: polish.clone(),
@@ -283,7 +299,11 @@ fn a_repair_is_unrepaired_until_a_look_finds_it_gone() {
     let hash = panel_hash("a");
     write_verdict(work.path(), "board", &verdict(&hash, Judged::Repair));
     let blocking = unrepaired(work.path(), "board").unwrap();
-    assert_eq!(blocking, ["The badge fills the panel's height."]);
+    assert_eq!(blocking, [found("The badge fills the panel's height.")]);
+    assert_eq!(
+        blocking[0].said(),
+        "`main`: The badge fills the panel's height. Fix: Fix it."
+    );
     // Written again but not looked at: not known to be repaired.
     assert_eq!(unrepaired(work.path(), "board"), Some(blocking));
     write_verdict(work.path(), "board", &verdict(&hash, Judged::Good));

@@ -898,6 +898,7 @@ fn specialist(id: &str) -> ProjectSpecialist {
             model: "mesh-1".to_string(),
         }),
         graph: serde_json::json!({"entry": "check", "stages": [{"name": "check"}], "n": null}),
+        stages: Vec::new(),
         created_at: at(5),
         consumes: Vec::new(),
         produces: Vec::new(),

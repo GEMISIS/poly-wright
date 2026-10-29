@@ -189,7 +189,7 @@ pub(crate) fn finished_task(id: &str, title: &str) -> TaskRecord {
             notes: Vec::new(),
             outputs: Vec::new(),
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }),
         ..task(id, title, TaskStatus::Succeeded)
     }
@@ -356,6 +356,7 @@ pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialis
             model: "gpt-4o".to_string(),
         }),
         graph: MESH_GRAPH.parse().expect("a JSON graph"),
+        stages: Vec::new(),
         created_at: time(1_700_000_000).into(),
         consumes: Vec::new(),
         produces: Vec::new(),

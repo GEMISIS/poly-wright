@@ -52,6 +52,7 @@ fn specialist() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: "its content needs one".to_string(),
         graph: json!({"entry": "check"}),
+        stages: Vec::new(),
         created_at: at(5),
         consumes: Vec::new(),
         produces: Vec::new(),

@@ -22,9 +22,9 @@
 //!   ([`crate::fence`], [`crate::resolve`]).
 //! - **Out of focus is flagged, not blocked.** A finished task lists the
 //!   areas its changes touch, by the project map's structure
-//!   ([`areas`]), and what its report says under "Beyond the focus"
-//!   ([`beyond_focus`]): its card and its report to the Project Agent show
-//!   both.
+//!   ([`areas`]), and what its answer lists in its `beyond_focus` field
+//!   ([`crate::reports`]): its card and its report to the Project Agent
+//!   show both.
 //!
 //! [`ProjectSpecialist::focus`]: polywright_core::specialist::ProjectSpecialist::focus
 //! [`DispatchArgs::focus`]: polywright_backend::tools::DispatchArgs::focus
@@ -46,8 +46,8 @@ use crate::tasks::{Launch, changed_file};
 /// The input, and the region, a working agent's focus travels in.
 pub(crate) const FOCUS: &str = "focus";
 
-/// The heading of the report's section on changes outside the focus.
-pub(crate) const BEYOND_FOCUS: &str = "Beyond the focus";
+/// The field of an answer that lists the changes outside the focus.
+pub(crate) const BEYOND_FOCUS: &str = "beyond_focus";
 
 /// What leads the project map for an agent that works by focus.
 pub(crate) const ORIENTATION: &str = "Where things live in this project, as orientation: it \
@@ -71,9 +71,6 @@ pub(crate) const ESCAPED: &str = "The task changed files through a link out of t
 
 /// The most characters a focus keeps, on one line.
 pub(crate) const FOCUS_CAP: usize = 300;
-
-/// What a report's "Beyond the focus" says when nothing went beyond it.
-const NOTHING_BEYOND: [&str; 6] = ["nothing", "none", "n/a", "na", "no changes", "-"];
 
 /// What [`areas`] calls the files at the project's top level.
 pub(crate) const TOP_LEVEL: &str = "(top level)";
@@ -144,8 +141,8 @@ pub(crate) fn focus_text(
         .to_string(),
     );
     lines.push(format!(
-        "- End your report with a \"{BEYOND_FOCUS}\" section: what you changed outside the \
-         focus and why, one line each, or \"Nothing.\""
+        "- List in your answer's `{BEYOND_FOCUS}` each file you changed outside the focus and \
+         why the task needed it; leave it empty when you stayed within it."
     ));
     lines.push(
         "- Never write in .polywright/ or .git/, or outside the project folder: PolyWright puts \
@@ -325,68 +322,6 @@ fn area_of(path: &str, map: &ProjectMap) -> String {
     }
 }
 
-/// What a report says under "Beyond the focus": the section's text, up to
-/// the next Markdown or bold heading, or the `beyond_focus` field of an
-/// answer in JSON. `None` when it has no such section, or the section is
-/// empty or says nothing went beyond ("Nothing.", "None", "N/A").
-pub(crate) fn beyond_focus(summary: &str) -> Option<String> {
-    let found = |text: &str| {
-        let text = text.trim();
-        let word = text.trim_end_matches('.').trim().to_ascii_lowercase();
-        let nothing = text.is_empty() || NOTHING_BEYOND.contains(&word.as_str());
-        (!nothing).then(|| text.to_string())
-    };
-    if let Ok(Value::Object(answer)) = serde_json::from_str::<Value>(summary.trim()) {
-        return ["beyond_focus", "beyond_the_focus"]
-            .iter()
-            .find_map(|key| answer.get(*key)?.as_str())
-            .and_then(found);
-    }
-    let mut lines = summary.lines();
-    let first = lines.by_ref().find_map(heading_rest)?;
-    let mut body = vec![first];
-    body.extend(lines.take_while(|line| !is_heading(line)));
-    found(&body.join("\n"))
-}
-
-/// When `line` is the "Beyond the focus" heading, what follows it on the
-/// line. The heading is the words alone: a Markdown heading ("## Beyond the
-/// focus"), a bold label ("**Beyond the focus:** text") or a plain label
-/// with its colon ("Beyond the focus: text"), in any letter case. Prose
-/// that starts with the words ("Beyond the focus of this task...") is not.
-fn heading_rest(line: &str) -> Option<&str> {
-    let line = line.trim();
-    let bare = line.trim_start_matches('#').trim_start();
-    if let Some(inner) = bare.strip_prefix("**") {
-        let (label, rest) = inner.split_once("**")?;
-        return is_label(label).then(|| rest.trim_start_matches(':').trim());
-    }
-    if line.starts_with('#') {
-        return is_label(bare).then_some("");
-    }
-    let (label, rest) = bare.split_once(':')?;
-    is_label(label).then(|| rest.trim())
-}
-
-/// Whether `text` is the words "Beyond the focus", with or without a colon.
-fn is_label(text: &str) -> bool {
-    let text = text.trim().trim_end_matches(':').trim_end();
-    text.eq_ignore_ascii_case(BEYOND_FOCUS)
-}
-
-/// Whether `line` starts another section: a Markdown heading, or a bold
-/// heading ("**Caveats**", "**Caveats:**", "**Caveats:** none").
-fn is_heading(line: &str) -> bool {
-    let line = line.trim();
-    let bold = line
-        .strip_prefix("**")
-        .and_then(|inner| inner.split_once("**"));
-    let bold = bold.is_some_and(|(label, rest)| {
-        !label.trim().is_empty() && (rest.trim().is_empty() || label.trim_end().ends_with(':'))
-    });
-    line.starts_with('#') || bold
-}
-
 impl Service {
     /// Give a graph that takes a `focus` input its focus: the agent's own
     /// (or, for an agent saved before focus existed, one in words from its
@@ -480,14 +415,6 @@ impl Service {
             .map(|file| file.path.as_str())
             .collect();
         result.areas = areas(&paths, &self.project_map());
-    }
-}
-
-/// Mark `result`, of the task `record`, with what its report says it
-/// changed beyond its focus, read from the agent's own words.
-pub(crate) fn read_beyond(record: &TaskRecord, result: &mut TaskResult) {
-    if floored(record) {
-        result.beyond_focus = beyond_focus(&result.summary);
     }
 }
 

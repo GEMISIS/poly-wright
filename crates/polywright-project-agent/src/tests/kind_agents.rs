@@ -127,7 +127,7 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Drew it".to_string(),
+                summary: passed_report("Drew it"),
                 outputs: vec![RunOutput {
                     name: "frame".to_string(),
                     path: "image-1.png".to_string(),
@@ -203,7 +203,13 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Drew it.\n## Beyond the focus\nA note on the frame.".to_string(),
+                summary: serde_json::json!({
+                    "verdict": "pass",
+                    "findings": [],
+                    "report": "Drew it.",
+                    "beyond_focus": [{"path": "notes.md", "why": "A note on the frame."}],
+                })
+                .to_string(),
                 outputs: vec![RunOutput {
                     name: "frame".to_string(),
                     path: "image-1.png".to_string(),
@@ -244,7 +250,13 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
         "{:?}",
         result.notes
     );
-    assert_eq!(result.beyond_focus.as_deref(), Some("A note on the frame."));
+    let beyond = result.beyond_focus();
+    assert_eq!(beyond.len(), 1);
+    assert_eq!(
+        (beyond[0].path.as_str(), beyond[0].why.as_str()),
+        ("notes.md", "A note on the frame.")
+    );
+    assert_eq!(result.summary.lines().next(), Some("Drew it."));
     assert!(
         result.areas.contains(&"art/shots".to_string()),
         "{:?}",
@@ -592,7 +604,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         "produces": [{"kind": "prop"}, {"kind": "shot", "slot": "nope"}],
         "graph": artist_graph()
     });
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     // Kinds the project doesn't have go back to the creator to fix.
     let fix = h.task_started();
     let again = h.rig.backend.wait_started(2)[1].clone();
@@ -606,7 +623,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     );
     let mut fixed = draft.clone();
     fixed["produces"] = json!([]);
-    answer(&h, &fix, TaskStatus::Succeeded, &fixed.to_string());
+    answer(
+        &h,
+        &fix,
+        TaskStatus::Succeeded,
+        &super::routing::declared(fixed).to_string(),
+    );
     // It only reads and draws, so Balanced saves it as an assumption.
     let (text, is_error) = result(&mut h, "Done.", "c");
     assert!(!is_error, "{text}");
@@ -652,7 +674,12 @@ fn a_design_over_kinds_that_can_t_be_read_says_why() {
         "model_reason": "Its draw stage makes pictures.",
         "graph": artist_graph()
     });
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     // Not the design's fault: the user and the call hear why at once.
     let notice = h.notice_message();
     assert!(
@@ -992,6 +1019,8 @@ fn sound_designer() -> polywright_core::specialist::ProjectSpecialist {
             ],
             "edges": [{"name": "generate", "from": "plan", "to": "generate"}]
         }),
+        // Saved before stages were declared: its needs say what it makes.
+        stages: Vec::new(),
         ..artist()
     }
 }

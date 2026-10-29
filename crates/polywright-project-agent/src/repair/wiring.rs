@@ -5,12 +5,10 @@
 //!
 //! - **Nulls** ([`nulls`]): a field written `null` is left out, which is
 //!   what the model meant; Leviath refuses a `null` where it wants a list.
-//! - **Inputs** ([`inputs`]): an input with no `name` takes the region it
-//!   binds, or the declared input its description names; one with no
-//!   `type` is text, and one with no `binds` binds the region of its name.
-//! - **Edge conditions** ([`conditions`]): a `when` Leviath doesn't know
-//!   becomes the one it means (`"failure"` is `error`), else `llm_choice`,
-//!   its words kept in the edge's hint for the model to choose by.
+//! - **Inputs** ([`inputs`]): one with no `binds` binds the region of its
+//!   name. Every input's `name` and `type`, and every edge's `when` (one of
+//!   Leviath's conditions), are held by the draft's schema, so none is
+//!   guessed from words.
 //! - **Edge names** ([`edge_names`]): every edge has a name, unique among
 //!   the edges leaving its stage.
 //! - **The output stage** ([`output_stage`]): a graph with none has the
@@ -24,77 +22,15 @@ use std::collections::{HashSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
-/// The conditions Leviath takes an edge on.
-pub(crate) const CONDITIONS: [&str; 6] = [
-    "always",
-    "error",
-    "max_iterations",
-    "llm_choice",
-    "dead_end",
-    "stuck",
-];
-
 /// The conditions that follow a stage's failure or limit, not its work.
 const FAILURES: [&str; 4] = ["error", "dead_end", "max_iterations", "stuck"];
-
-/// Other words a model writes for a condition, by the condition.
-const CONDITION_WORDS: [(&str, &[&str]); 4] = [
-    (
-        "error",
-        &[
-            "failure",
-            "fail",
-            "failed",
-            "fails",
-            "errored",
-            "on_error",
-            "exception",
-        ],
-    ),
-    ("dead_end", &["deadend", "blocked", "no_route", "nowhere"]),
-    (
-        "max_iterations",
-        &[
-            "max_iteration",
-            "max_iters",
-            "iteration_limit",
-            "iterations",
-            "limit",
-        ],
-    ),
-    (
-        "always",
-        &[
-            "default",
-            "next",
-            "done",
-            "success",
-            "succeeded",
-            "complete",
-            "completed",
-            "normal",
-            "ok",
-        ],
-    ),
-];
-
-/// The inputs every project agent takes, which an unnamed input's
-/// description may name.
-const KNOWN_INPUTS: [&str; 6] = [
-    "task",
-    "constraints",
-    "acceptance",
-    "project",
-    "request",
-    "autonomy",
-];
 
 /// The report stage added to a graph with no output stage.
 const REPORT: &str = "report";
 
 /// What the added report stage hands back.
-const REPORT_INSTRUCTIONS: &str = "Sections, in order: Done; Files; Beyond the focus (what it \
-    changed outside its focus, and why, or \"Nothing.\"); Not done. At most about 300 words.";
+const REPORT_INSTRUCTIONS: &str = "Sections, in order: Done; Files; Not done. At most about \
+    300 words.";
 
 /// The added report stage's prompt.
 const REPORT_PROMPT: &str = "You work for PolyWright. Report what this run did, from the \
@@ -110,7 +46,6 @@ pub(crate) fn wiring(graph: &mut Value) -> Vec<String> {
     }
     let mut notes = nulls(graph);
     notes.extend(inputs(graph));
-    notes.extend(conditions(graph));
     notes.extend(edge_names(graph));
     notes.extend(output_stage(graph));
     notes.extend(reachable(graph));
@@ -150,113 +85,23 @@ pub(crate) fn nulls(graph: &mut Value) -> Vec<String> {
     notes
 }
 
-/// Name, type and bind each input that lacks one, as [`wiring`] says.
+/// Bind each input that binds nothing to the region of its name, as
+/// [`wiring`] says.
 pub(crate) fn inputs(graph: &mut Value) -> Vec<String> {
     let regions = names(graph, &["layout", "regions"]);
-    let mut taken = names(graph, &["inputs"]);
     let mut notes = Vec::new();
-    for (index, input) in objects(graph, &["inputs"]).enumerate() {
-        let named = input.get("name").and_then(Value::as_str);
-        if named.is_none_or(str::is_empty) {
-            let Some(name) = input_name(input, &regions, &taken) else {
-                continue;
-            };
-            notes.push(format!("Named inputs[{index}] \"{name}\"."));
-            taken.push(name.clone());
-            input.insert("name".to_string(), json!(name));
-        }
-        let name = input["name"].as_str().unwrap_or_default().to_string();
-        if !input.contains_key("type") {
-            input.insert(
-                "type".to_string(),
-                json!({"kind": "text", "multiline": true}),
-            );
-            notes.push(format!("Gave the input {name} the text type."));
-        }
+    for input in objects(graph, &["inputs"]) {
+        let name = input
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         if !input.contains_key("binds") && regions.contains(&name) {
             input.insert("binds".to_string(), json!([{"region": name}]));
             notes.push(format!("Bound the input {name} to its region."));
         }
     }
     notes
-}
-
-/// The name an unnamed `input` takes: the region it binds, else the first
-/// known input its description names that has a region, never one `taken`.
-fn input_name(input: &Map<String, Value>, regions: &[String], taken: &[String]) -> Option<String> {
-    let free = |name: &String| !taken.contains(name);
-    let bound = input
-        .get("binds")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|slot| slot["region"].as_str())
-        .map(str::to_string)
-        .find(free);
-    let said = || {
-        let description = input
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let words: Vec<&str> = description
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .collect();
-        words
-            .iter()
-            .find(|word| KNOWN_INPUTS.contains(word) && regions.iter().any(|r| r == *word))
-            .map(|word| word.to_string())
-            .filter(free)
-    };
-    bound.or_else(said)
-}
-
-/// Make each edge's `when` one Leviath takes, as [`wiring`] says.
-pub(crate) fn conditions(graph: &mut Value) -> Vec<String> {
-    let mut notes = Vec::new();
-    for (index, edge) in objects(graph, &["edges"]).enumerate() {
-        let Some(when) = edge.get("when").and_then(Value::as_str).map(str::to_string) else {
-            continue;
-        };
-        if CONDITIONS.contains(&when.as_str()) {
-            continue;
-        }
-        let meant = condition(&when);
-        if meant == "llm_choice" {
-            let hint = edge.get("hint").and_then(Value::as_str).unwrap_or_default();
-            let hint = match hint.trim().is_empty() {
-                true => format!("Take this edge when: {when}"),
-                false => format!("{} Take it when: {when}", hint.trim()),
-            };
-            edge.insert("hint".to_string(), json!(hint));
-        }
-        edge.insert("when".to_string(), json!(meant));
-        notes.push(format!("Made edges[{index}]'s when \"{when}\" {meant}."));
-    }
-    notes
-}
-
-/// The condition `when` means: itself spelled as Leviath spells it, a
-/// condition it is another word for, else `llm_choice`.
-pub(crate) fn condition(when: &str) -> &'static str {
-    let spelled: String = when
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| match c.is_ascii_alphanumeric() {
-            true => c,
-            false => '_',
-        })
-        .collect();
-    let spelled = spelled.trim_matches('_');
-    let exact = CONDITIONS.iter().find(|known| **known == spelled);
-    let other = || {
-        CONDITION_WORDS
-            .iter()
-            .find(|(_, words)| words.contains(&spelled))
-            .map(|(known, _)| known)
-    };
-    exact.or_else(other).copied().unwrap_or("llm_choice")
 }
 
 /// Name each unnamed edge after where it goes, and rename each edge whose

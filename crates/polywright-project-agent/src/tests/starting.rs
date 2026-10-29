@@ -336,7 +336,7 @@ fn proposed(h: &mut Harness) -> (polywright_core::SpecialistProposalId, String, 
 
 /// The storyboard artist's design: it draws on the model that draws.
 fn artist_draft(id: &str) -> String {
-    json!({
+    super::routing::declared(json!({
         "id": id,
         "name": "Storyboard artist",
         "description": "Draws frames.",
@@ -345,7 +345,7 @@ fn artist_draft(id: &str) -> String {
         "consumes": [{"kind": "character"}],
         "produces": [{"kind": "shot", "slot": "frame"}],
         "graph": artist_graph()
-    })
+    }))
     .to_string()
 }
 

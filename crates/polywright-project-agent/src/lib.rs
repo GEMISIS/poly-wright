@@ -112,6 +112,7 @@ mod references;
 mod refusals;
 mod regions;
 mod repair;
+mod reports;
 mod resolve;
 mod restart;
 mod resume;

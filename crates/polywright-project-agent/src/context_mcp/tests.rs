@@ -957,31 +957,20 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     // it says to check each was fixed.
     let mut repair = look_desk::LookVerdict::unjudged(&panel_hash(&text), "x");
     repair.judged = look_desk::Judged::Repair;
-    repair.problems = vec!["empty: show the shots.".to_owned()];
+    repair.problems = vec![crate::look_desk::tests::found("Show the shots.")];
+    let shown = json!([crate::look_desk::tests::found("Show the shots.")]);
     look_desk::write_verdict(work, "shots", &repair);
     let answered = look_panel(&run, &args, Duration::from_secs(5)).unwrap();
     let said: Value =
         serde_json::from_str(answered["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        said["required"],
-        json!(["empty: show the shots."]),
-        "{said}"
-    );
+    assert_eq!(said["required"], shown, "{said}");
     assert_eq!(said["next"], REPAIR_FIRST);
     let (again, _) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
-    assert_eq!(
-        again["required"],
-        json!(["empty: show the shots."]),
-        "{again}"
-    );
+    assert_eq!(again["required"], shown, "{again}");
     assert_eq!(again["next"], STILL_BLOCKED);
     let fixed = spec("shots").replace("title: Shots", "title: All shots");
     let (fixed, _) = f.call("write_panel_spec", json!({"spec": fixed}));
-    assert_eq!(
-        fixed["repaired"],
-        json!(["empty: show the shots."]),
-        "{fixed}"
-    );
+    assert_eq!(fixed["repaired"], shown, "{fixed}");
     assert_eq!(fixed["next"], LOOK_AGAIN);
     // Looked at once more and still blocked: what is left stays flagged.
     let fixed_text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
@@ -991,16 +980,12 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     look_desk::write_verdict(work, "shots", &second);
     let third = spec("shots").replace("title: Shots", "title: Every shot");
     let (third, _) = f.call("write_panel_spec", json!({"spec": third}));
-    assert_eq!(
-        third["flagged"],
-        json!(["empty: show the shots."]),
-        "{third}"
-    );
+    assert_eq!(third["flagged"], shown, "{third}");
     assert_eq!(third["next"], FLAGGED);
     let (spent, _) = f.call(LOOK_TOOL, args.clone());
     assert_eq!(spent["looked"], false, "{spent}");
     assert_eq!(spent["why"], LOOKED_ENOUGH);
-    assert_eq!(spent["flagged"], json!(["empty: show the shots."]));
+    assert_eq!(spent["flagged"], shown);
     // A second look that found nothing: repaired, nothing more said.
     second.judged = look_desk::Judged::Good;
     second.problems.clear();

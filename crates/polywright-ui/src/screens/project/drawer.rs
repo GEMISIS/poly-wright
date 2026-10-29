@@ -8,6 +8,7 @@
 //! open and how wide it is are remembered per project.
 
 pub(crate) mod agents;
+pub(crate) mod report;
 pub(crate) mod tasks;
 
 use eframe::egui::{

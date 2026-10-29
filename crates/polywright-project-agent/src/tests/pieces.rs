@@ -108,7 +108,7 @@ fn a_tile_set_task_draws_a_tile_a_piece_and_packs_them_into_the_spec_s_grid() {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Saved .pw-pieces/1.png, 2.png and 3.png.".to_string(),
+                summary: passed_report("Saved .pw-pieces/1.png, 2.png and 3.png."),
                 ..TaskResult::default()
             }),
         },

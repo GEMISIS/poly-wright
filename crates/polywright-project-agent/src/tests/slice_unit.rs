@@ -39,6 +39,7 @@ fn setup_graphs_pass_the_pinned_leviath_validator() {
     for definition in [
         catalog.slice_planner,
         catalog.job_deriver,
+        catalog.agent_creator,
         panel_designer,
         coder,
     ] {

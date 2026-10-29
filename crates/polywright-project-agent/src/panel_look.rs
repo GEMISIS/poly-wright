@@ -14,19 +14,23 @@
 //! guidance when empty, clear labels, and the native editor the brief asks
 //! for.
 //!
-//! Muse sorts what it finds by category, and the categories by severity
-//! ([`BLOCKING`]): content missing or wrong, an empty or broken area,
-//! something unreadable or overlapping, a control missing, or a table where
-//! an editor belongs sends the panel back to its writer, once; a duplicate
-//! heading, emphasis, spacing, alignment or naming is polish, kept with the
-//! panel in its task's summary for a later pass.
+//! Muse answers in fields, by calling a tool whose schema closes them
+//! ([`critique`]): whether the panel is `ok`, and each finding's severity,
+//! the component it is about, what it asks for and what to change. A
+//! critique that doesn't hold to it is refused back to Muse and asked
+//! again. A blocking finding (content missing or wrong, an empty or broken
+//! area, something unreadable or overlapping, a control missing, or a
+//! table where an editor belongs) sends the panel back to its writer with
+//! the findings as fields; polish (a duplicate heading, emphasis, spacing,
+//! alignment or naming) is kept with the panel in its task's summary for a
+//! later pass.
 //!
 //! Muse is told what each component on screen takes, by the catalog
 //! ([`shapes`]), and which states are the runtime's: a blocking finding
 //! that asks for what the catalog can't do (a tile map bound to a file, an
 //! agent's status made "live", a pack the component carries already) is
 //! never a reason to send the panel back. It is kept as polish, flagged
-//! with why ([`undoable`]). A panel written again after its look is looked
+//! with why ([`critique::undoable`]). A panel written again after its look is looked
 //! at again, up to [`crate::look_desk::MOST_LOOKS`] times, told what it was
 //! to fix, and counts as repaired only when a later look finds it gone.
 //! The look is told which parts of the project's items are not made yet
@@ -41,21 +45,22 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use crate::look_desk::{self, LookRequest, LookVerdict};
 use leviath_core::mime::{Blob, MimeRegistry, Part};
 use panel_spec::catalog::Catalog;
 use panel_spec::presets::PresetLayers;
-use panel_spec::shape::{Shape, matches};
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, Layout, PanelSpec};
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
 use polywright_core::contain;
 use polywright_core::panel::{PanelStorage, panel_path};
 use polywright_core::worker::ModelSnapshot;
-use serde::Deserialize;
 
-use crate::look_desk::{self, Judged, LookRequest, LookVerdict};
+mod critique;
+
 use crate::scene_media::{NoMedia, SceneMedia, StoreMedia};
 use crate::service::{BusyGuard, Service};
+pub(crate) use critique::{CALL_THE_TOOL, CRITIQUE_TRIES, Critique, SUBMIT_CRITIQUE};
 
 /// Resolves a panel's binding, with the selections it reads, to the slice
 /// it shows.
@@ -200,8 +205,7 @@ pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a deskt
 1200x800-point window, which the panel fits: what doesn't fit scrolls inside its component. \
 First with the project's items, then with no items. The panel already passed \
 PolyWright's check of its spec against the catalog and the project's items: judge what it looks \
-like, against its brief, as a demanding product designer, and sort every finding by what it \
-is about. Each finding takes one category:
+like, against its brief, as a demanding product designer, and say how severe each finding is.
 Blocking (the panel is sent back for these alone):
 - missing: content, data or a section the brief asks for is not there.
 - wrong: it shows wrong data or content, or a status stuck on a static placeholder.
@@ -221,13 +225,12 @@ Polish (kept with the panel for a later pass; it is accepted with them):
 - spacing, alignment: uneven gaps, ragged edges, cramped or loose layout.
 - layout: grouping, order, or a list not beside its detail.
 - naming: labels or words that could be clearer or closer to the project's own.
-A finding that fits no blocking category is polish. Answer with one JSON object and nothing \
-else: {\"findings\": [{\"category\": one of the categories above, \"problem\": the finding in a \
-sentence, with what to change}], \"summary\": one sentence}. Each problem names the component \
-it is about by its slot, in backticks, from the list of components you are given (or says \"the \
-whole panel\"), and says which prop or binding to change and to what: \"`status` is as tall as \
-the panel: put it in the header, not in a split slot\". List only what a user would notice; no \
-findings when there is nothing.
+A finding that fits no blocking category is polish. Answer by calling submit_critique once: \
+`ok` true when no finding is blocking; each finding with its severity, the component it is about \
+by its slot from the list you are given (or panel), what it asks for (`action`, with `pack` when \
+it adds one), the problem in a sentence, and in `fix` which prop, binding or pack to change and \
+to what (\"put `status` in the header, not in a split slot\"). List only what a user would \
+notice; no findings when there is nothing.
 What PolyWright draws from the data is not the spec's to fix: a picture still \"Loading...\", \
 a control's hint such as \"Nothing here to ask about yet\" or \"Nothing to save yet\", a \
 \"Select a ...\" prompt while nothing is selected, and every message the screenshot without \
@@ -239,19 +242,6 @@ PolyWright knows it at run time, unknown until it has run: never ask for it to b
 The tool buttons a pack draws are the renderer's. Ask only for what the catalog allows: each \
 component takes only the shapes listed for it, with the packs listed; never ask to bind one to \
 anything else (a file, when it takes no file), and never to add a pack it carries already.";
-
-/// The categories of a finding that keeps a panel from being used or
-/// trusted ([`RUBRIC`]): only these send it back.
-pub(crate) const BLOCKING: [&str; 8] = [
-    "missing",
-    "wrong",
-    "empty",
-    "broken",
-    "unreadable",
-    "overlapping",
-    "controls",
-    "editor",
-];
 
 /// The most components the look is told of.
 const OUTLINE_CAP: usize = 80;
@@ -310,215 +300,6 @@ pub(crate) fn shapes(spec: &PanelSpec, catalog: &Catalog) -> String {
     lines.join("\n")
 }
 
-/// The components that show a runtime state no spec changes.
-const RUNTIME: [&str; 1] = ["view.agent_status"];
-
-/// The words of a finding about a runtime state.
-const RUNTIME_WORDS: [&str; 5] = ["status", "live", "unknown", "placeholder", "static"];
-
-/// The files a finding may name, by what they are kept as.
-const SAMPLE_FILES: [&str; 5] = [
-    "application/json",
-    "image/png",
-    "text/plain",
-    "audio/mpeg",
-    "video/mp4",
-];
-
-/// The words in backticks in `text`.
-fn backticked(text: &str) -> Vec<&str> {
-    text.split('`').skip(1).step_by(2).collect()
-}
-
-/// Why `problem`, a blocking finding on `spec`, asks for what the catalog
-/// can't do, when it does: the component it names shows a runtime state it
-/// asks to change; it asks to bind a component to a file when the
-/// component takes none; or it asks for packs the component carries
-/// already. `None` when it can be done, as far as PolyWright can tell.
-pub(crate) fn undoable(problem: &str, spec: &PanelSpec, catalog: &Catalog) -> Option<String> {
-    let named = backticked(problem);
-    let lower = problem.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '_')
-        .collect();
-    let instances = spec
-        .header
-        .iter()
-        .chain(&spec.components)
-        .filter(|instance| {
-            let slot = instance.slot.as_deref().unwrap_or("header");
-            let id = instance.component.as_deref().unwrap_or_default();
-            named.contains(&slot) || named.contains(&id)
-        });
-    for instance in instances {
-        let Some(id) = instance.component.as_deref() else {
-            continue;
-        };
-        if RUNTIME.contains(&id) && RUNTIME_WORDS.iter().any(|word| words.contains(word)) {
-            return Some(format!(
-                "`{id}` shows the agent's state as PolyWright knows it at run time; no change \
-                 to the spec makes it live"
-            ));
-        }
-        let Some(known) = catalog.component(id) else {
-            continue;
-        };
-        let file = words.iter().any(|word| {
-            *word == "asset" || *word == "file" || word.ends_with(".json") || word.ends_with(".png")
-        });
-        let files = SAMPLE_FILES.iter().any(|mime| {
-            let one = Shape::asset(mime);
-            matches(&known.accepts, &one).is_ok()
-                || matches(&known.accepts, &Shape::collection(one)).is_ok()
-        });
-        let binds = words.contains(&"bind");
-        if file && binds && !files {
-            return Some(format!(
-                "`{id}` takes {}, never a file; a JSON part is read through its props",
-                known.accepts
-            ));
-        }
-        let packs: Vec<&str> = named
-            .iter()
-            .copied()
-            .filter(|word| word.starts_with("ctl."))
-            .collect();
-        let carried = |pack: &&str| instance.controllers.iter().any(|on| on.id == *pack);
-        if words.contains(&"add") && !packs.is_empty() && packs.iter().all(carried) {
-            return Some(format!(
-                "`{id}` carries {} already; what they show is the renderer's",
-                packs.join(" and ")
-            ));
-        }
-    }
-    None
-}
-
-/// What a finding the catalog can't do says, kept as polish.
-pub(crate) const NOT_DOABLE: &str = "not doable as asked";
-
-/// `blocking` and `polish` with each blocking finding that asks for what
-/// the catalog can't do on `spec` moved to polish, flagged with why
-/// ([`undoable`]).
-pub(crate) fn grounded(
-    (blocking, mut polish): (Vec<String>, Vec<String>),
-    spec: &PanelSpec,
-    catalog: &Catalog,
-) -> (Vec<String>, Vec<String>) {
-    let mut kept = Vec::new();
-    for finding in blocking {
-        match undoable(&finding, spec, catalog) {
-            Some(why) => polish.push(format!("{NOT_DOABLE} ({why}): {finding}")),
-            None => kept.push(finding),
-        }
-    }
-    (kept, polish)
-}
-
-/// Muse's answer.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub(crate) struct Critique {
-    /// What it found, each with its category ([`RUBRIC`]).
-    #[serde(default)]
-    pub(crate) findings: Vec<Finding>,
-    /// `good` or `repair`, in the answer's older shape.
-    #[serde(default)]
-    pub(crate) verdict: String,
-    /// What to change, in the answer's older shape: blocking when its
-    /// verdict asks for a repair, polish otherwise.
-    #[serde(default)]
-    pub(crate) problems: Vec<String>,
-    /// In a sentence.
-    #[serde(default)]
-    pub(crate) summary: String,
-}
-
-/// One thing a look found.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(untagged)]
-pub(crate) enum Finding {
-    /// A finding with its category, as [`RUBRIC`] asks.
-    Sorted {
-        /// One of [`RUBRIC`]'s categories.
-        #[serde(default)]
-        category: String,
-        /// The finding, with what to change.
-        #[serde(default)]
-        problem: String,
-    },
-    /// A finding with no category: polish.
-    Plain(String),
-}
-
-impl Finding {
-    /// Whether it keeps the panel from being used or trusted: its category
-    /// is one of [`BLOCKING`].
-    fn blocking(&self) -> bool {
-        match self {
-            Self::Sorted { category, .. } => {
-                let category = category.trim().to_lowercase();
-                BLOCKING.contains(&category.as_str())
-            }
-            Self::Plain(_) => false,
-        }
-    }
-
-    /// What it says, with its category first when it has one; nothing when
-    /// it says nothing.
-    fn said(&self) -> String {
-        let (category, problem) = match self {
-            Self::Sorted { category, problem } => (category.trim().to_lowercase(), problem.trim()),
-            Self::Plain(problem) => (String::new(), problem.trim()),
-        };
-        match (category.is_empty(), problem.is_empty()) {
-            (_, true) => String::new(),
-            (true, false) => problem.to_string(),
-            (false, false) => format!("{category}: {problem}"),
-        }
-    }
-}
-
-impl Critique {
-    /// What keeps the panel from being used or trusted, and what would
-    /// only polish it, each with what to change.
-    pub(crate) fn sorted(&self) -> (Vec<String>, Vec<String>) {
-        let (blocking, polish): (Vec<&Finding>, Vec<&Finding>) =
-            self.findings.iter().partition(|finding| finding.blocking());
-        let mut blocking: Vec<String> = blocking.into_iter().map(Finding::said).collect();
-        let mut polish: Vec<String> = polish.into_iter().map(Finding::said).collect();
-        let older = self
-            .problems
-            .iter()
-            .map(|problem| problem.trim().to_string());
-        match self.verdict.trim().eq_ignore_ascii_case("repair") {
-            true => blocking.extend(older),
-            false => polish.extend(older),
-        }
-        blocking.retain(|finding| !finding.is_empty());
-        polish.retain(|finding| !finding.is_empty());
-        (blocking, polish)
-    }
-
-    /// It as the verdict on the panel `spec`, the file `request` asked
-    /// about: a repair for what is blocking that the catalog can do
-    /// ([`grounded`]), the polish kept beside it either way.
-    fn verdict(self, request: &LookRequest, spec: &PanelSpec) -> LookVerdict {
-        let (problems, polish) = grounded(self.sorted(), spec, &Catalog::builtin());
-        LookVerdict {
-            hash: request.hash.clone(),
-            judged: match problems.is_empty() {
-                true => Judged::Good,
-                false => Judged::Repair,
-            },
-            problems,
-            polish,
-            summary: self.summary,
-            round: request.round,
-            repairing: request.repairing.clone(),
-        }
-    }
-}
-
 /// What a look says when Muse took longer than its budget.
 pub(crate) const TOO_SLOW: &str = "Muse didn't answer in time";
 
@@ -540,14 +321,6 @@ pub(crate) fn unparsed(text: &str) -> String {
         ""
     };
     format!("Muse's answer wasn't a critique: \"{quoted}{more}\"")
-}
-
-/// The critique in Muse's reply `text`: its first JSON object.
-pub(crate) fn critique_of(text: &str) -> Option<Critique> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    let json = text.get(start..=end)?;
-    serde_json::from_str(json).ok()
 }
 
 /// The most parts not made yet a look is told of.
@@ -828,19 +601,21 @@ impl Look {
                 return Err(TOO_SLOW.to_string());
             }
         };
-        let (blocking, polish) = critique.sorted();
-        let (blocking, polish) = (blocking.len(), polish.len());
+        let verdict = critique.verdict(&self.request, &self.spec);
+        let (blocking, polish) = (verdict.problems.len(), verdict.polish.len());
         match blocking {
             0 => tracing::info!(panel = %id, polish, "a written panel looks right"),
             _ => {
                 tracing::info!(panel = %id, blocking, polish, "a written panel's look needs a repair")
             }
         }
-        Ok(critique.verdict(&self.request, &self.spec))
+        Ok(verdict)
     }
 
-    /// Muse's critique of `shots`, against the panel's brief; or why it
-    /// can't be had.
+    /// Muse's critique of `shots`, against the panel's brief, as a call of
+    /// [`SUBMIT_CRITIQUE`] that holds to its fields; asked again with why,
+    /// up to [`CRITIQUE_TRIES`] times, when it doesn't; or why it can't be
+    /// had.
     async fn ask(&self, shots: &Shots) -> Result<Critique, String> {
         let registry = MimeRegistry::builtin();
         let png: leviath_core::mime::MimeType = "image/png".parse().expect("a well-known type");
@@ -878,44 +653,83 @@ impl Look {
                 .request
                 .repairing
                 .iter()
-                .map(|problem| format!("- {problem}"))
+                .map(|found| format!("- {}", found.said()))
                 .collect();
             text.push_str(&format!(
                 "\n\nIt was written again to fix what its last look found blocking:\n{}\nReport \
-                 each that is still there, in its category; leave out each that is fixed.",
+                 each that is still there, as blocking; leave out each that is fixed.",
                 listed.join("\n")
             ));
         }
-        let request = TurnRequest {
-            instructions: RUBRIC.to_string(),
-            context: Vec::new(),
-            history: vec![TurnItem::User { text, parts }],
-            tools: Vec::new(),
-            model: self.model.clone(),
-            input_types: self.inputs.clone(),
-            blobs: BlobSource::new(move |blob| {
-                blobs
-                    .iter()
-                    .find(|(sha, _)| *sha == blob.sha256)
-                    .map(|(_, bytes)| Arc::clone(bytes))
-            }),
-            effort: Some("low".to_string()),
-            max_output_tokens: Some(LOOK_TOKENS),
-            cancel: CancelToken::new(),
-        };
-        let sink = Arc::new(|_| {});
-        let outcome = self.reasoner.turn(request, sink).await;
-        let outcome = outcome.map_err(|error| format!("Muse couldn't be asked: {error}"))?;
-        let reply: String = outcome
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                TurnItem::Agent { text } => Some(text.as_str()),
-                _ => None,
-            })
-            .collect();
-        critique_of(&reply).ok_or_else(|| unparsed(&reply))
+        let catalog = Catalog::builtin();
+        let tool = critique::tool(&self.spec, &catalog);
+        let blobs = BlobSource::new(move |blob| {
+            blobs
+                .iter()
+                .find(|(sha, _)| *sha == blob.sha256)
+                .map(|(_, bytes)| Arc::clone(bytes))
+        });
+        let mut history = vec![TurnItem::User { text, parts }];
+        let mut why = String::new();
+        for _ in 0..CRITIQUE_TRIES {
+            let request = TurnRequest {
+                instructions: RUBRIC.to_string(),
+                context: Vec::new(),
+                history: history.clone(),
+                tools: vec![tool.clone()],
+                model: self.model.clone(),
+                input_types: self.inputs.clone(),
+                blobs: blobs.clone(),
+                effort: Some("low".to_string()),
+                max_output_tokens: Some(LOOK_TOKENS),
+                cancel: CancelToken::new(),
+            };
+            let sink = Arc::new(|_| {});
+            let outcome = self.reasoner.turn(request, sink).await;
+            let outcome = outcome.map_err(|error| format!("Muse couldn't be asked: {error}"))?;
+            let (reply, call) = answered(&outcome.items);
+            history.extend(outcome.items);
+            let Some((id, arguments)) = call else {
+                why = unparsed(&reply);
+                history.push(TurnItem::user(CALL_THE_TOOL));
+                continue;
+            };
+            match critique::read(&arguments, &self.spec, &catalog) {
+                Ok(critique) => return Ok(critique),
+                Err(wrong) => {
+                    why = format!("Muse's critique didn't hold to its fields: {wrong}");
+                    history.push(TurnItem::ToolResult {
+                        id,
+                        output: format!(
+                            "{} {wrong}. Call submit_critique again.",
+                            critique::REFUSED
+                        ),
+                        is_error: true,
+                    });
+                }
+            }
+        }
+        Err(why)
     }
+}
+
+/// What Muse's turn `items` said, and its call of [`SUBMIT_CRITIQUE`] with
+/// the call's id, when it made one.
+fn answered(items: &[TurnItem]) -> (String, Option<(String, serde_json::Value)>) {
+    let mut reply = String::new();
+    let mut call = None;
+    for item in items {
+        match item {
+            TurnItem::Agent { text } => reply.push_str(text),
+            TurnItem::ToolCall {
+                id,
+                name,
+                arguments,
+            } if name == SUBMIT_CRITIQUE => call = Some((id.clone(), arguments.clone())),
+            _ => {}
+        }
+    }
+    (reply, call)
 }
 
 #[cfg(test)]
