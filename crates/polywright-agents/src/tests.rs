@@ -1246,6 +1246,11 @@ fn both_creators_propose_kinds_a_workflow_and_agents_in_any_project_s_words() {
             "never a text field of ids",
             "Every number has a `default`",
             "declares `animation`",
+            // Live run 11's creator gave the user a step they had asked
+            // to have made ("a tile map layout for each level"), because
+            // a map is edited on a grid.
+            "the user only for a step they say they will do themselves",
+            "a thing they asked to have made is an agent's step",
         ] {
             assert!(text.contains(phrase), "says {phrase:?}");
         }
@@ -2394,6 +2399,60 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "its sections include \"Beyond the focus\"",
     ] {
         assert!(prompt.contains(phrase), "says {phrase:?}");
+    }
+}
+
+#[test]
+fn the_coder_ships_no_engine_call_it_doubts_and_uses_a_value_only_for_what_it_says() {
+    // Live run 11's coder, with no Godot on the machine, set
+    // `AudioStreamMP3.LOOP_FORWARD` with `loop_begin`/`loop_end` (an
+    // AudioStreamWAV's API: the main scene failed to compile) for the second
+    // run in a row. Its discover stage wrote the call into `workflow`, its
+    // implement recorded it as "unconfirmed in-engine", and its review listed
+    // it as "unconfirmed (not blocking)" beside calls it was sure of and
+    // approved. Its first review also asked for every tuned value to drive
+    // behaviour, so the track's tempo became the music's `pitch_scale` and its
+    // 16 s duration a loop end that cut a 30.8 s track. Its discover stage
+    // tried to save a check script to `/tmp` through a shell redirect.
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let prompt_of = |name: &str| {
+        stages(coder)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .and_then(|stage| stage["system_prompt"].as_str())
+            .unwrap_or_else(|| panic!("a {name} stage"))
+    };
+    for (stage, phrases) in [
+        (
+            "discover",
+            &[
+                "API REFERENCE:",
+                "not in `/tmp`, not in the project",
+                "the implement stage writes it in `.pw-scratch/`",
+            ][..],
+        ),
+        (
+            "implement",
+            &[
+                "write in `decisions` the members of that type",
+                "A call you doubt is never shipped",
+                "a fact about that file, never a control",
+            ][..],
+        ),
+        (
+            "review",
+            &[
+                "recall the members its class reference lists",
+                "is NEEDS CHANGES, never a note",
+                "never ask for a value to drive what it does not say",
+            ][..],
+        ),
+    ] {
+        let prompt = prompt_of(stage);
+        for phrase in phrases {
+            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+        }
     }
 }
 

@@ -23,7 +23,10 @@
 //!   with a YAML reader of its own. Each value carries its field's unit
 //!   (its schema's `unit:` format), and the code uses it as that: live run
 //!   8's coder used a hop height of 260 px as the jump's speed, so the frog
-//!   rose 38 px.
+//!   rose 38 px. A value drives only what its name says: live run 11's
+//!   coder, told never to keep a value of its own, played the track at
+//!   `tempo / 128` speed and looped it at its 16 s `duration`, which cut a
+//!   30.8 s file; a field that describes the file is left unread instead.
 //! - a tile set's pictures with their tiles' names (its `tile_names`, in
 //!   order, from 0), so a layout the code writes names its tiles as the
 //!   set does ([`crate::layouts`]).
@@ -57,8 +60,12 @@ pub(crate) const VALUES: &str = "The items' values, which the user tunes in Poly
     constant with a plain literal, and end its line with a comment `polywright: \
     <item>.<field>` (`const MOVE_SPEED := 120.0 # polywright: character/frog-hero.speed`); \
     PolyWright rewrites that literal when a panel changes the value. Either way, never keep a \
-    value of your own for one. A value with a unit means what its unit says: a height in px \
-    is how high, so a jump's speed is worked out from it, never the number used as a speed:";
+    value of your own for one. A value drives only what its name says: a field that describes \
+    an item's own file (a track's tempo or duration, a sound's length) is a fact about it, \
+    never how it plays (not a playback speed, a pitch or a loop point), and is left unread \
+    when nothing the task asks for uses it for what it says. A value with a unit means what \
+    its unit says: a height in px is how high, so a jump's speed is worked out from it, never \
+    the number used as a speed:";
 
 /// The longest index the code task is shown whole, in bytes.
 pub(crate) const MAX_INDEX: usize = 3_000;

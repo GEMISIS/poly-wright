@@ -223,6 +223,18 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
     assert_eq!(paths(&job), ["art/tiles/pond-tiles-7.png"]);
     assert_eq!(job.pieces[0].n, 7);
     assert_eq!(job.pieces[0].name, None);
+    // Live run 11's Add tile variant planned a ninth tile with no name and
+    // no word of the eight the set had: its plan is told them, and that
+    // the new one takes a name of its own.
+    assert_eq!(job.kept, names);
+    let brief = job.brief();
+    for phrase in [
+        "The set has these pieces already: grass, dirt, stone, water, leaf, fly.",
+        "- piece 7, new to the set (give it a name of its own, none of those): save it as \
+         .pw-pieces/7.png",
+    ] {
+        assert!(brief.contains(phrase), "says {phrase:?}: {brief}");
+    }
     // A remake draws all six again, in place.
     let (count, missing) = PiecesAsk::Remake.asked(held.len());
     let ask = Planning {
@@ -237,6 +249,9 @@ fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
         paths(&job),
         held.iter().map(String::as_str).collect::<Vec<_>>()
     );
+    // Drawing every piece, it keeps none, and says none.
+    assert!(job.kept.is_empty());
+    assert!(!job.brief().contains("already"));
 }
 
 #[test]
