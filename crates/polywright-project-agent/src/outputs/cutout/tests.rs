@@ -345,3 +345,89 @@ fn a_key_s_share_is_read_from_its_strong_channels_over_its_weak_ones() {
     assert_eq!(pixels.get_pixel(1, 0), &Rgba([0, 0, 0, 0]));
     assert_eq!(pixels.get_pixel(2, 0), &Rgba([40, 90, 40, 255]));
 }
+
+/// A 320 by 320 opaque tile as live run 8's model drew them: a dirt block
+/// with a dark outline and a grass top, on a pastel margin, with its
+/// corners rounded.
+fn framed_tile() -> DynamicImage {
+    let margin = [228, 211, 255, 255];
+    let mut pixels = RgbaImage::from_pixel(320, 320, Rgba(margin));
+    for y in 30..290 {
+        for x in 30..290 {
+            // Rounded corners, 12 pixels across: the margin shows there.
+            let (dx, dy) = (x.min(289 - x) as i32 - 30, y.min(289 - y) as i32 - 30);
+            let (rx, ry) = ((12 - dx).max(0), (12 - dy).max(0));
+            if rx * rx + ry * ry > 144 {
+                continue;
+            }
+            let edge = !(40..280).contains(&x) || !(40..280).contains(&y);
+            let color = match (edge, y < 90) {
+                (true, _) => [40, 30, 30, 255],
+                (false, true) => [70, 170, 60, 255],
+                (false, false) => [150, 90, 50, 255],
+            };
+            pixels.put_pixel(x, y, Rgba(color));
+        }
+    }
+    DynamicImage::ImageRgba8(pixels)
+}
+
+#[test]
+fn an_opaque_tile_drawn_on_a_margin_is_cropped_to_the_tile_before_it_is_scaled() {
+    // Live run 8's seven tiles each kept a pastel border: the whole
+    // picture, margin and all, was scaled to 16 by 16.
+    let fitted = fit(&framed_tile(), &spec(Some("16x16"), false, true))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(fitted.dimensions(), (16, 16));
+    let pastel = |pixel: &Rgba<u8>| pixel[0] > 200 && pixel[2] > 200;
+    assert!(!fitted.pixels().any(pastel), "a margin pixel is left");
+    assert!(fitted.pixels().all(|pixel| pixel[3] == 255));
+    // The outline is the tile's edge, the grass its top, the dirt its body.
+    assert_eq!(fitted.get_pixel(0, 8), &Rgba([40, 30, 30, 255]));
+    assert_eq!(fitted.get_pixel(8, 2), &Rgba([70, 170, 60, 255]));
+    assert_eq!(fitted.get_pixel(8, 10), &Rgba([150, 90, 50, 255]));
+    // Scaled smoothly, the margin is cut away just the same.
+    let smooth = fit(&framed_tile(), &spec(Some("16x16"), false, false))
+        .unwrap()
+        .to_rgba8();
+    assert!(!(1..15).any(|at| pastel(smooth.get_pixel(at, 0)) || pastel(smooth.get_pixel(0, at))));
+}
+
+#[test]
+fn an_opaque_picture_whose_subject_is_small_or_not_a_block_keeps_its_background() {
+    // A cloud on a sky is a picture of the sky: its border is no frame.
+    let mut sky = RgbaImage::from_pixel(100, 100, Rgba([90, 150, 230, 255]));
+    for y in 20..80 {
+        for x in 20..80 {
+            let (dx, dy) = (x as i32 - 50, y as i32 - 50);
+            if dx * dx + dy * dy < 900 {
+                sky.put_pixel(x, y, Rgba([250, 250, 250, 255]));
+            }
+        }
+    }
+    let sky = DynamicImage::ImageRgba8(sky);
+    assert_eq!(frame(&sky.to_rgba8()), None);
+    let fitted = fit(&sky, &spec(Some("10x10"), false, true))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(fitted.get_pixel(0, 0), &Rgba([90, 150, 230, 255]));
+    // A small block on a margin is a subject on a background too.
+    let small = square(100, 100, [255, 255, 255, 255], [0, 0, 0, 255], (40, 40), 20);
+    assert_eq!(frame(&small.to_rgba8()), None);
+    // A picture all one color has no frame.
+    let flat = RgbaImage::from_pixel(10, 10, Rgba([1, 2, 3, 255]));
+    assert_eq!(frame(&flat), None);
+}
+
+#[test]
+fn a_picture_without_transparency_has_its_holes_filled_from_beside_them() {
+    let mut pixels = RgbaImage::new(3, 1);
+    pixels.put_pixel(2, 0, Rgba([9, 9, 9, 100]));
+    fill_holes(&mut pixels);
+    assert!(pixels.pixels().all(|pixel| pixel == &Rgba([9, 9, 9, 255])));
+    // With nothing solid, nothing is filled.
+    let mut clear = RgbaImage::new(2, 2);
+    fill_holes(&mut clear);
+    assert!(clear.pixels().all(|pixel| pixel[3] == 0));
+}

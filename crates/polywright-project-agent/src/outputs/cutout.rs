@@ -68,12 +68,59 @@ pub(crate) fn fit(picture: &DynamicImage, spec: &ImageSpec) -> Result<DynamicIma
         clear_background(&mut pixels);
         pixels =
             trim(&pixels).ok_or("nothing is left of the picture once its background is removed")?;
+    } else if let Some((tile, (left, top, width, height))) = frame(&pixels) {
+        // Pixel art reads the tile's own colors at its corners; a smooth
+        // scale blends what is there, so it keeps the margin's few pixels.
+        pixels = match spec.pixel_art {
+            true => tile,
+            false => image::imageops::crop_imm(&pixels, left, top, width, height).to_image(),
+        };
     }
-    let scaled = match spec.dimensions() {
+    let mut scaled = match spec.dimensions() {
         Some(size) => scale(&pixels, size, spec),
         None => pixels,
     };
+    if !spec.alpha {
+        fill_holes(&mut scaled);
+    }
     Ok(DynamicImage::ImageRgba8(scaled))
+}
+
+/// Make every pixel of `pixels`, a picture without transparency, solid: a
+/// clear one takes the color of a solid one beside it, in rings from the
+/// solid ones in, and a part-clear one is made solid. A tile cut out of
+/// its margin ([`frame`]) leaves its corners clear where a tuft of grass
+/// stood above them.
+fn fill_holes(pixels: &mut RgbaImage) {
+    let (width, height) = pixels.dimensions();
+    loop {
+        let clear: Vec<(u32, u32)> = pixels
+            .enumerate_pixels()
+            .filter(|(_, _, pixel)| pixel[3] == 0)
+            .map(|(x, y, _)| (x, y))
+            .collect();
+        let mut filled = Vec::new();
+        for (x, y) in clear {
+            let around = [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter();
+            let near = around
+                .map(|(dx, dy)| (i64::from(x) + dx, i64::from(y) + dy))
+                .filter(|&(x, y)| x >= 0 && y >= 0 && x < i64::from(width) && y < i64::from(height))
+                .map(|(x, y)| *pixels.get_pixel(x as u32, y as u32))
+                .find(|near| near[3] > 0);
+            if let Some(near) = near {
+                filled.push((x, y, near));
+            }
+        }
+        if filled.is_empty() {
+            break;
+        }
+        for (x, y, near) in filled {
+            pixels.put_pixel(x, y, near);
+        }
+    }
+    for pixel in pixels.pixels_mut().filter(|pixel| pixel[3] > 0) {
+        pixel[3] = 255;
+    }
 }
 
 /// The colors the border of `pixels` is mostly made of, most common first:
@@ -125,6 +172,54 @@ fn is_background(pixel: &Rgba<u8>, colors: &[[i32; 3]]) -> bool {
 /// pixel reachable from the border without crossing the subject.
 fn clear_background(pixels: &mut RgbaImage) {
     let colors = background_colors(pixels);
+    clear_border(pixels, &colors);
+    if let [key] = colors.as_slice()
+        && keyed(*key)
+    {
+        clear_key(pixels, *key);
+    }
+}
+
+/// The least share, in percent, of each side of an opaque picture that a
+/// subject on a margin spans for the margin to be a frame around a tile.
+const MIN_FRAMED_SPAN: u32 = 50;
+
+/// The least share, in percent, of the box of a subject on a margin that
+/// it fills for it to be a tile drawn on a frame: a block, not a shape.
+const MIN_FRAMED_FILL: usize = 85;
+
+/// The tile an opaque `pixels` holds, cut out of the margin it was drawn
+/// on, when it was: the margin's pixels clear, so a pixel-art scale reads
+/// none of them ([`majority`]) and the tile's own colors fill where they
+/// were ([`fill_holes`]).
+///
+/// Live run 8's model drew each of its seven 16 by 16 tiles as a framed
+/// block on a pastel margin, and the whole picture was scaled to the tile,
+/// margin and all, so every tile kept a pastel border. A margin is a frame
+/// when it is one band of the border's colors around a subject that spans
+/// at least [`MIN_FRAMED_SPAN`] of each side and fills at least
+/// [`MIN_FRAMED_FILL`] of its box: a tile. A cloud on a sky is no block,
+/// and a small subject on a wide margin is a picture of its background
+/// too: both keep it, as does a picture all of one color. With the tile,
+/// its box in `pixels` (left, top, width and height).
+fn frame(pixels: &RgbaImage) -> Option<(RgbaImage, (u32, u32, u32, u32))> {
+    let colors = background_colors(pixels);
+    let mut cleared = pixels.clone();
+    clear_border(&mut cleared, &colors);
+    let at = bounds(&cleared)?;
+    let tile = image::imageops::crop_imm(&cleared, at.0, at.1, at.2, at.3).to_image();
+    let (width, height) = pixels.dimensions();
+    let (across, down) = tile.dimensions();
+    let spans = across * 100 >= width * MIN_FRAMED_SPAN && down * 100 >= height * MIN_FRAMED_SPAN;
+    let drawn = tile.pixels().filter(|pixel| pixel[3] > 0).count();
+    let filled = drawn * 100 >= (across * down) as usize * MIN_FRAMED_FILL;
+    let margin = (across, down) != (width, height);
+    (spans && filled && margin).then_some((tile, at))
+}
+
+/// Clear every pixel of `pixels` of one of the background `colors`
+/// reachable from the border without crossing the subject.
+fn clear_border(pixels: &mut RgbaImage, colors: &[[i32; 3]]) {
     let (width, height) = pixels.dimensions();
     let at = |x: u32, y: u32| (y * width + x) as usize;
     let mut seen = vec![false; (width * height) as usize];
@@ -138,7 +233,7 @@ fn clear_background(pixels: &mut RgbaImage) {
         queue.push((width - 1, y));
     }
     while let Some((x, y)) = queue.pop() {
-        if seen[at(x, y)] || !is_background(pixels.get_pixel(x, y), &colors) {
+        if seen[at(x, y)] || !is_background(pixels.get_pixel(x, y), colors) {
             continue;
         }
         seen[at(x, y)] = true;
@@ -155,11 +250,6 @@ fn clear_background(pixels: &mut RgbaImage) {
         if y + 1 < height {
             queue.push((x, y + 1));
         }
-    }
-    if let [key] = colors.as_slice()
-        && keyed(*key)
-    {
-        clear_key(pixels, *key);
     }
 }
 
@@ -272,17 +362,22 @@ fn decontaminate(pixels: &mut RgbaImage, key: [i32; 3]) {
     }
 }
 
-/// `pixels` cut down to the box of its visible pixels; `None` when none is.
-fn trim(pixels: &RgbaImage) -> Option<RgbaImage> {
+/// The box of the visible pixels of `pixels`, as its left, top, width and
+/// height; `None` when none is.
+fn bounds(pixels: &RgbaImage) -> Option<(u32, u32, u32, u32)> {
     let mut found: Option<(u32, u32, u32, u32)> = None;
     for (x, y, _) in pixels.enumerate_pixels().filter(|(_, _, p)| p[3] > 0) {
         let (left, top, right, bottom) = found.unwrap_or((x, y, x, y));
         found = Some((left.min(x), top.min(y), right.max(x), bottom.max(y)));
     }
     let (left, top, right, bottom) = found?;
-    Some(
-        image::imageops::crop_imm(pixels, left, top, right - left + 1, bottom - top + 1).to_image(),
-    )
+    Some((left, top, right - left + 1, bottom - top + 1))
+}
+
+/// `pixels` cut down to the box of its visible pixels; `None` when none is.
+fn trim(pixels: &RgbaImage) -> Option<RgbaImage> {
+    let (left, top, width, height) = bounds(pixels)?;
+    Some(image::imageops::crop_imm(pixels, left, top, width, height).to_image())
 }
 
 /// A band of drawn columns (or rows) narrower than the picture's width
