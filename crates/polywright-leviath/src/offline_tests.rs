@@ -512,3 +512,32 @@ fn a_request_leviath_could_not_read_is_refused_first() {
     );
     assert!(check_launch_now(&request, &graph, &OfflineEnv::new(workdir.path())).is_err());
 }
+
+/// Code a graph carries inline (a stage hook) is read and checked by
+/// Leviath's own compilers, and an attachment's bytes are typed by its
+/// registry: a sound hook and a text file pass, and a hook that does not
+/// compile is refused at its place.
+#[tokio::test]
+async fn inline_code_is_checked_and_attachments_are_typed() {
+    let workdir = tempfile::tempdir().unwrap();
+    let env = OfflineEnv::new(workdir.path());
+    let mut graph = graph_with("items", &["read_file"], &[]);
+    graph["stages"][0]["hooks"] =
+        json!({"on_stage_enter": {"inline": "fn on_stage_enter(ctx) {}"}});
+    let mut request = own_launch(&graph, workdir.path());
+    request.attachments.push(TaskAttachment {
+        name: "brief.txt".to_string(),
+        content: AttachmentContent::Bytes(b"the brief".to_vec()),
+        mime: "text/plain".to_string(),
+        sha256: None,
+        region: Some("notes".to_string()),
+        caption: None,
+    });
+    check_launch(&request, &graph, &env).await.unwrap();
+    graph["stages"][0]["hooks"] = json!({"on_stage_enter": {"inline": "fn on_stage_enter( {"}});
+    let refusal = check_launch(&request, &graph, &env).await.unwrap_err();
+    assert!(
+        refusal.contains("stages.work.hooks.on_stage_enter"),
+        "{refusal}"
+    );
+}
