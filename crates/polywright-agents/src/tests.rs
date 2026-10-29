@@ -3588,7 +3588,7 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
         "the exact edit that fixes it",
         "`rounds_left` says how many rounds of fixes you have left",
         "items__look_panel",
-        "`required` changes come before submitting",
+        "`required` findings come before submitting: each names the `component`",
         "then call items__look_panel once more",
         "counts as repaired only when it finds them gone",
         "up to three looks in all",
