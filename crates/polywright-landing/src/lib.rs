@@ -62,3 +62,4 @@ mod tree;
 pub use bound::left_out_note;
 pub use lander::FsLander;
 pub use layout::{project_dir, work_root};
+pub use tree::skips;

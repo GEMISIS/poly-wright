@@ -118,6 +118,42 @@ fn files_the_code_names_that_aren_t_there_are_found_with_the_file_most_like_them
 }
 
 #[test]
+fn a_file_in_a_folder_the_project_never_lands_is_not_missing() {
+    // Live run 14: twelve gaps were the `.import` files Godot writes
+    // beside each asset, naming their imported copies in its cache,
+    // `res://.godot/imported/`, which the project's `.gitignore` leaves out
+    // and landing never copies; each came with a "closest file" of another
+    // type (data/character/frog-hero.json).
+    let import = "[remap]\npath=\"res://.godot/imported/frog-hero-sprite.png-1a2b.ctex\"\n\
+                  dest_files=[\"res://.godot/imported/frog-hero-sprite.png-1a2b.ctex\"]\n";
+    let music = "path=\"res://.godot/imported/level-1-music.mp3-3c4d.mp3str\"\n";
+    let dir = project(&[
+        (".gitignore", "/.godot/\nbuild/\n"),
+        ("art/characters/frog-hero-sprite.png", "png"),
+        ("art/characters/frog-hero-sprite.png.import", import),
+        ("levels/level-1-music.mp3.import", music),
+        ("data/character/frog-hero.json", "{}"),
+        (
+            "target/CACHEDIR.TAG",
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        ),
+        (
+            "scripts/level.gd",
+            "const A := \"res://target/debug/sheet.png\"\nconst B := \"build/out.png\"\n\
+             const C := \"../build/up.png\"\nconst E := \"./build/x.png\"\nconst D := \"res://art/characters/frog.ctex\"\n",
+        ),
+    ]);
+    let found = missing(dir.path());
+    let named: Vec<(&str, Option<&str>)> = found
+        .iter()
+        .map(|missing| (missing.named.as_str(), missing.closest.as_deref()))
+        .collect();
+    // Only a file the project would keep is missing, and nothing of
+    // another type is like it.
+    assert_eq!(named, [("res://art/characters/frog.ctex", None)]);
+}
+
+#[test]
 fn a_file_too_large_or_not_text_is_not_read() {
     let big = format!("\"art/a.png\"{}", " ".repeat(MAX_READ as usize));
     let dir = project(&[("data/big.js", big.as_str())]);
@@ -127,20 +163,36 @@ fn a_file_too_large_or_not_text_is_not_read() {
 
 #[test]
 fn the_closest_file_prefers_its_folder_then_its_type_then_the_shortest() {
+    let registry = MimeRegistry::builtin();
     let files: Vec<String> = [
         "b/hero-x.png",
         "a/hero-long.png",
         "a/hero.ogg",
         "a/hero-x.png",
+        "a/hero.json",
+        "a/heroine.jpg",
+        "a/x.ctex",
     ]
     .into_iter()
     .map(str::to_string)
     .collect();
+    let closest = |wanted| closest(wanted, &files, &registry);
+    assert_eq!(closest("a/hero.png").as_deref(), Some("a/hero-x.png"));
+    assert_eq!(closest("c/hero.ogg").as_deref(), Some("a/hero.ogg"));
+    // Only a file of its type is like it: a picture, never data.
+    assert_eq!(closest("c/hero.mp3").as_deref(), Some("a/hero.ogg"));
+    assert_eq!(closest("c/hero.yaml"), None);
+    assert_eq!(closest("c/hero-x.ctex"), None);
+    assert_eq!(closest("c/y.ctex"), None);
+    // And only a name its own words begin, or that begins with its
+    // words: a hero is no heroine.
     assert_eq!(
-        closest("a/hero.png", &files).as_deref(),
-        Some("a/hero-x.png")
+        closest("b/heroine-walk.jpg").as_deref(),
+        Some("a/heroine.jpg")
     );
-    assert_eq!(closest("c/hero.ogg", &files).as_deref(), Some("a/hero.ogg"));
-    assert_eq!(closest("a/other.png", &files), None);
-    assert_eq!(closest("", &files), None);
+    assert_eq!(closest("b/her.png"), None);
+    assert_eq!(closest("a/other.png"), None);
+    assert_eq!(closest("a/--.png"), None);
+    assert_eq!(closest("a/hero"), None);
+    assert_eq!(closest(""), None);
 }
