@@ -162,6 +162,12 @@ pub struct SliceItem {
     /// is fixed.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub locked: BTreeMap<String, String>,
+    /// For each part not made yet that a person can start by hand, by
+    /// slot, the content it starts from (a tile map: an empty map of the
+    /// planned size, in its siblings' form); a view offers to start it
+    /// ([`Mutation::StartPart`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub starts: BTreeMap<String, Value>,
 }
 
 impl SliceItem {
@@ -178,6 +184,7 @@ impl SliceItem {
             derived: false,
             pending: false,
             locked: BTreeMap::new(),
+            starts: BTreeMap::new(),
         }
     }
 
@@ -632,6 +639,19 @@ pub enum Mutation {
         /// The new value.
         value: Value,
     },
+    /// Start a JSON part that is not made yet from `value`, its whole
+    /// content (an empty map of the planned size, the item's
+    /// [`SliceItem::starts`]): its file is written where the item's kind
+    /// lays the slot out, and taken away again by undo. Refused when the
+    /// part is made, or its file is there.
+    StartPart {
+        /// The item's key.
+        item: String,
+        /// The part's slot.
+        slot: String,
+        /// Its whole content.
+        value: Value,
+    },
     /// Replace the text of a project file read as an item
     /// (`file/<path>`): the file is rewritten with `text`, and the bytes
     /// it replaces are kept so the change can be undone. Refused when the
@@ -811,6 +831,8 @@ pub enum MutationKind {
     SetAsset,
     /// [`Mutation::SetPartValue`].
     SetPartValue,
+    /// [`Mutation::StartPart`].
+    StartPart,
     /// [`Mutation::SetFileText`].
     SetFileText,
     /// [`Mutation::AddLink`].
@@ -851,11 +873,12 @@ pub enum MutationKind {
 
 impl MutationKind {
     /// Every kind, in declaration order.
-    pub const ALL: [MutationKind; 22] = [
+    pub const ALL: [MutationKind; 23] = [
         MutationKind::CreateItem,
         MutationKind::SetField,
         MutationKind::SetAsset,
         MutationKind::SetPartValue,
+        MutationKind::StartPart,
         MutationKind::SetFileText,
         MutationKind::AddLink,
         MutationKind::RemoveLink,
@@ -884,6 +907,7 @@ impl MutationKind {
             MutationKind::SetField
                 | MutationKind::SetAsset
                 | MutationKind::SetPartValue
+                | MutationKind::StartPart
                 | MutationKind::SetFileText
                 | MutationKind::AddEditLayer
                 | MutationKind::UpdateLayer
@@ -906,6 +930,7 @@ impl Mutation {
             Mutation::SetField { .. } => MutationKind::SetField,
             Mutation::SetAsset { .. } => MutationKind::SetAsset,
             Mutation::SetPartValue { .. } => MutationKind::SetPartValue,
+            Mutation::StartPart { .. } => MutationKind::StartPart,
             Mutation::SetFileText { .. } => MutationKind::SetFileText,
             Mutation::AddLink { .. } => MutationKind::AddLink,
             Mutation::RemoveLink { .. } => MutationKind::RemoveLink,
@@ -937,6 +962,7 @@ impl Mutation {
             Mutation::SetField { item, .. }
             | Mutation::SetAsset { item, .. }
             | Mutation::SetPartValue { item, .. }
+            | Mutation::StartPart { item, .. }
             | Mutation::SetFileText { item, .. }
             | Mutation::DeleteItem { item }
             | Mutation::Annotate { item, .. }

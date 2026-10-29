@@ -168,6 +168,7 @@ impl ViewComponent for TextDoc {
             states::unsupported(ui, cx.theme, self.id(), slice);
             return ViewResponse::default();
         };
+        let top = ui.cursor().top();
         // A project file says which it is: in a grid of files, nothing
         // else does (live run 10's Code & Data tab).
         if let Some(path) = file_path(slice) {
@@ -192,6 +193,14 @@ impl ViewComponent for TextDoc {
         }
         let code = props.str("language").is_some() || is_code_file(slice);
         if let (true, 0, Some(target)) = (editable, mode, source.target.clone()) {
+            // Filling its pane, the editor needs what stands over it and
+            // its rows at least, for the pane to be sized by it: in an
+            // equal share of a stack it showed four lines of code (live
+            // run 13's Godot Build & Code).
+            if cx.fill {
+                let rows = ui.text_style_height(&egui::TextStyle::Monospace) * controls::TEXT_ROWS;
+                crate::view::keep_least_height(ui, cx, ui.cursor().top() - top + rows);
+            }
             return edit(ui, cx, &source, target, code, state);
         }
         match code {

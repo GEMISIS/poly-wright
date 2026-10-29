@@ -18,7 +18,7 @@
 use polywright_backend::tools::SlicePlanned;
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Actor, Envelope, Mutation, Origin};
-use polywright_core::command::{CommandSpec, workflow};
+use polywright_core::command::{CommandCategory, CommandSpec, workflow};
 use polywright_core::kind::COMMAND;
 use polywright_core::project_map::ProjectMap;
 
@@ -91,7 +91,91 @@ pub(crate) fn planned(
         }
         made.push((id, spec));
     }
+    told_apart(&mut made, existing);
+    prepared_first(&mut made, sources);
     made
+}
+
+/// The stages whose commands prepare a project for the rest (importing
+/// its assets, installing what it needs, generating code), in any case.
+pub(crate) const PREPARE_STAGES: [&str; 6] = [
+    "import", "prepare", "setup", "install", "generate", "codegen",
+];
+
+/// Give each of `made` that checks or runs the project (a `check` or
+/// `run` command) what the project's evidence says prepares it, from
+/// `sources`: each command of a prepare stage ([`PREPARE_STAGES`]), in
+/// order, runs before it in the same press. Live run 13's Playtest ran
+/// on a project whose art was never imported, said `No loader found` and
+/// exited 0.
+fn prepared_first(made: &mut [(String, CommandSpec)], sources: &[(String, String)]) {
+    let preparing: Vec<workflow::Parsed> = sources
+        .iter()
+        .filter(|(stage, _)| PREPARE_STAGES.contains(&stage.trim().to_lowercase().as_str()))
+        .filter_map(|(_, text)| workflow::parse(text))
+        .collect();
+    // A step runs in its command's folder with its variables: one with its
+    // own can't run before another.
+    let prepares: Vec<Vec<String>> = preparing
+        .iter()
+        .filter(|parsed| parsed.cwd.is_none() && parsed.env.is_empty())
+        .map(|parsed| parsed.argv.clone())
+        .collect();
+    let checks = made.iter_mut().filter(|(_, spec)| {
+        let prepares_itself = preparing
+            .iter()
+            .any(|parsed| parsed.argv == spec.argv && parsed.cwd == spec.cwd);
+        matches!(spec.category, CommandCategory::Check | CommandCategory::Run) && !prepares_itself
+    });
+    for (_, spec) in checks {
+        spec.before = prepares.clone();
+    }
+}
+
+/// Give each of `made` whose title another command has (of `made`, or
+/// one `existing`) a title that says what it runs: its stage's title, then
+/// its program and the words before its first flag (`cargo test`), and
+/// the words of its own the others of that title don't all have
+/// (`--quit-after 180`). Live run 13's two checks were both "Check",
+/// their buttons "Run check" and "Run check 2". An existing command keeps
+/// its title: seeding never changes a command there is.
+fn told_apart(made: &mut [(String, CommandSpec)], existing: &[Known]) {
+    let titles: Vec<Option<String>> = made
+        .iter()
+        .map(|(_, spec)| {
+            let others: Vec<&CommandSpec> = existing
+                .iter()
+                .chain(made.iter())
+                .map(|(_, other)| other)
+                .filter(|other| other.title == spec.title && other.argv != spec.argv)
+                .collect();
+            (!others.is_empty()).then(|| what_it_runs(spec, &others))
+        })
+        .collect();
+    for ((_, spec), title) in made.iter_mut().zip(titles) {
+        if let Some(runs) = title {
+            spec.title = format!("{}: {runs}", spec.title);
+        }
+    }
+}
+
+/// What `spec` runs, as told apart from `others`: its program and the
+/// words before its first flag, then its words not every one of `others`
+/// has.
+fn what_it_runs(spec: &CommandSpec, others: &[&CommandSpec]) -> String {
+    let head = spec
+        .argv
+        .iter()
+        .enumerate()
+        .take_while(|(at, word)| *at == 0 || !word.starts_with('-'))
+        .count();
+    let program = |word: &String| word.rsplit('/').next().unwrap_or(word).to_owned();
+    let mut words: Vec<String> = spec.argv[..head].iter().map(program).collect();
+    let own = spec.argv[head..]
+        .iter()
+        .filter(|word| !others.iter().all(|other| other.argv.contains(word)));
+    words.extend(own.cloned());
+    words.join(" ")
 }
 
 /// The key of the item among `known` that runs the command `text`, if one

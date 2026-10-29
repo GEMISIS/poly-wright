@@ -124,6 +124,111 @@ fn a_command_shows_what_it_runs_and_how_it_last_went() {
 }
 
 #[test]
+fn a_command_shows_its_last_runs_status_exit_code_and_error_lines() {
+    // Live run 13: Godot exited 0 having said errors, and the card said
+    // "Never run"; its command line was cut at the card's edge.
+    let argv = ["godot", "--headless", "--editor", "--path", ".", "--quit"];
+    let slice = ModelSlice::Item {
+        item: item(
+            "command",
+            "check",
+            json!({"title": "Check", "argv": argv, "last_run": {
+                "run": "run/check-1", "status": "succeeded", "exit": 0,
+                "ended": "2026-10-29T14:57:33+00:00",
+                "errors": [
+                    "ERROR: No loader found for resource: res://art/hero.png",
+                    "SCRIPT ERROR: Invalid assignment of property 'loop'.",
+                    "ERROR: third", "ERROR: fourth"
+                ]
+            }}),
+        ),
+    };
+    let harness = view_harness(Command, ViewBench::new(slice), egui::vec2(240.0, 400.0));
+    assert!(harness.query_by_label(NEVER_RUN).is_none());
+    assert!(harness.query_by_label("succeeded").is_some());
+    assert!(
+        harness
+            .query_by_label("exit 0 · Oct 29 14:57 · 4 errors")
+            .is_some()
+    );
+    for line in [
+        "ERROR: No loader found for resource: res://art/hero.png",
+        "SCRIPT ERROR: Invalid assignment of property 'loop'.",
+        "ERROR: third",
+    ] {
+        assert!(harness.query_by_label(line).is_some(), "{line}");
+    }
+    assert!(harness.query_by_label("ERROR: fourth").is_none());
+    assert!(harness.query_by_label("1 more on hover").is_some());
+    // The whole command line shows, wrapped in the card.
+    let whole = argv.join(" ");
+    let line = harness.get_by_label(&whole).rect();
+    assert!(line.right() <= 240.0, "{line:?}");
+    // One that couldn't start says its one error; one that says nothing
+    // says nothing more.
+    for (last, said) in [
+        (
+            json!({"status": "failed", "errors": ["godot isn't there"]}),
+            Some("1 error"),
+        ),
+        (json!({"status": "cancelled"}), None),
+    ] {
+        let slice = ModelSlice::Item {
+            item: item("command", "c", json!({"argv": ["x"], "last_run": last})),
+        };
+        let harness = view_harness(Command, ViewBench::new(slice), size());
+        assert_eq!(harness.query_by_label("1 error").is_some(), said.is_some());
+    }
+}
+
+#[test]
+fn a_run_that_exited_0_saying_errors_reads_failed_and_shows_its_log() {
+    // Live run 13's Playtest said `No loader found` and exited 0.
+    let slice = ModelSlice::Item {
+        item: item(
+            "command",
+            "play",
+            json!({"title": "Playtest", "argv": ["godot"], "last_run": {
+                "status": "failed", "exit": 0,
+                "errors": ["ERROR: No loader found", "ERROR: b"],
+                "log": "Godot Engine v4\nERROR: No loader found\nERROR: b"
+            }}),
+        ),
+    };
+    let mut bench = ViewBench::new(slice);
+    // A run that just ended says so too; the record says it whole.
+    bench.host.actions = vec![panel_spec::Action {
+        key: ActionKey::command("command/play"),
+        state: ActionState::Failed {
+            reason: "Failed: 2 error lines".into(),
+        },
+        title: String::new(),
+        since_ms: 0,
+    }];
+    let mut harness = view_harness(Command, bench, egui::vec2(320.0, 500.0));
+    assert!(harness.query_by_label("Failed: 2 error lines").is_some());
+    assert!(harness.query_by_label("exit 0 · 2 errors").is_some());
+    assert!(
+        harness
+            .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: b")
+            .is_none()
+    );
+    harness.get_by_label(SHOW_LOG).click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: b")
+            .is_some()
+    );
+    harness.get_by_label(HIDE_LOG).click();
+    harness.run();
+    assert!(harness.query_by_label(SHOW_LOG).is_some());
+    assert_eq!(status_words("succeeded", 0), "succeeded");
+    assert_eq!(status_words("failed", 1), "Failed: 1 error line");
+    assert_eq!(status_words("failed", 0), "failed");
+}
+
+#[test]
 fn an_asset_slice_is_the_item_it_came_from() {
     let slice = ModelSlice::Asset {
         item: item(

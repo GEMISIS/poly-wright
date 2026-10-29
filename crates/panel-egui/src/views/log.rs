@@ -8,6 +8,7 @@
 use egui::text::LayoutJob;
 use egui::{Sense, TextFormat, Ui, pos2, vec2};
 use panel_spec::slice::{Actor, ModelSlice, Mutation};
+use serde_json::Value;
 
 use crate::fit;
 use crate::states;
@@ -45,11 +46,13 @@ pub fn describe(mutation: &Mutation) -> String {
             Some(id) => format!("created {kind}/{id}"),
             None => format!("created a {kind}"),
         },
+        Mutation::SetField { item, path, value } if path == LAST_RUN => ran(item, value),
         Mutation::SetField { item, path, .. } => format!("set {path} of {item}"),
         Mutation::SetAsset { item, slot, .. } => format!("set the {slot} file of {item}"),
         Mutation::SetPartValue {
             item, slot, path, ..
         } => format!("set {path} in the {slot} file of {item}"),
+        Mutation::StartPart { item, slot, .. } => format!("started the {slot} of {item} empty"),
         Mutation::SetFileText { item, .. } => {
             format!("edited {}", item.strip_prefix("file/").unwrap_or(item))
         }
@@ -94,6 +97,34 @@ pub fn describe(mutation: &Mutation) -> String {
             None => format!("unbound {field} of {item} from {name}"),
         },
     }
+}
+
+/// Where a command keeps how its newest run went (its `last_run` field):
+/// setting it is a run, as a command's log lists it.
+pub const LAST_RUN: &str = "/last_run";
+
+/// A run of the command `item` that ended as `last` says: "ran
+/// command/check: failed, exit 1, 2 errors".
+fn ran(item: &str, last: &Value) -> String {
+    let mut said = vec![
+        last.get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("ended")
+            .to_owned(),
+    ];
+    if let Some(code) = last.get("exit").and_then(Value::as_i64) {
+        said.push(format!("exit {code}"));
+    }
+    match last
+        .get("errors")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len)
+    {
+        0 => {}
+        1 => said.push("1 error".to_owned()),
+        n => said.push(format!("{n} errors")),
+    }
+    format!("ran {item}: {}", said.join(", "))
 }
 
 /// When an entry was applied, short: "Oct 28 05:21" from its RFC 3339

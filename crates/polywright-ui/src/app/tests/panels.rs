@@ -377,6 +377,7 @@ fn ask(run: u64, can_remember: bool) -> RunAsk {
         command: "command/tests".to_owned(),
         title: "Tests".to_owned(),
         argv: vec!["cargo".to_owned(), "test".to_owned()],
+        before: Vec::new(),
         cwd: None,
         env: Default::default(),
         timeout_s: None,
@@ -450,6 +451,8 @@ fn approvals_runs_and_refusals_have_their_controls() {
                 .into();
             ask.timeout_s = Some(30);
             ask.scripts = vec!["scripts/build.sh".to_owned()];
+            // What runs before it is approved with it, so it shows.
+            ask.before = vec![vec!["cargo".to_owned(), "fetch".to_owned()]];
         }
         rig.emit(Event::Panel(PanelEvent::Approval {
             panel: panel(),
@@ -457,9 +460,10 @@ fn approvals_runs_and_refusals_have_their_controls() {
         }));
     }
     settle(&mut rig);
-    assert!(
-        rig.has_label("in tools · sets API_URL, MODE · stops after 30s · runs scripts/build.sh")
-    );
+    assert!(rig.has_label(
+        "first runs cargo fetch · in tools · sets API_URL, MODE · stops after 30s · runs \
+             scripts/build.sh"
+    ));
     assert!(!rig.has_label_containing("http://x"), "no values");
     panel_commands(&rig);
     rig.click(&format!("{ALWAYS_ALLOW} Tests"));

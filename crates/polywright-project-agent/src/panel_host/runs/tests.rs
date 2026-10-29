@@ -472,16 +472,221 @@ fn how_a_run_ended_is_said_in_a_line() {
         reason: reason.to_owned(),
     };
     let ok = exit(Some(0), (true, false, false));
-    assert_eq!(ended_state(&ok, ""), ActionState::Done);
+    assert_eq!(ended_state(&ok, "", &[]), ActionState::Done);
     let cancelled = exit(None, (false, true, false));
-    assert_eq!(ended_state(&cancelled, ""), ActionState::Stopped);
+    assert_eq!(ended_state(&cancelled, "", &[]), ActionState::Stopped);
     let late = exit(None, (false, false, true));
-    assert_eq!(ended_state(&late, "x"), failed("It ran out of time."));
+    assert_eq!(ended_state(&late, "x", &[]), failed("It ran out of time."));
     let code = exit(Some(2), (false, false, false));
-    assert_eq!(ended_state(&code, " \n"), failed("It exited with code 2."));
+    assert_eq!(
+        ended_state(&code, " \n", &[]),
+        failed("It exited with code 2.")
+    );
     let signal = exit(None, (false, false, false));
     assert_eq!(
-        ended_state(&signal, ""),
+        ended_state(&signal, "", &[]),
         failed("It was ended by a signal.")
+    );
+}
+
+/// The `command` item `command/<id>`'s last run, once it says one ended.
+fn last_run(unit: &Unit, id: &str) -> Value {
+    let key = ItemKey::parse(&format!("command/{id}")).unwrap();
+    let mut found = None;
+    wait_until("the command to say how it last ran", &mut || {
+        let record = unit.service.model().backend().load_item(&key).unwrap();
+        found = record.and_then(|record| record.fields.get("last_run").cloned());
+        found.as_ref().is_some_and(|run| run.get("ended").is_some())
+    });
+    found.unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_keeps_how_it_last_ran_with_its_error_lines() {
+    // Live run 13: Godot exited 0 having said a dozen errors, the run
+    // item kept them, and the command's card said "Never run": the card
+    // reads the command, which never heard of its runs.
+    let script = "echo 'Godot Engine v4.5' ; \
+                  echo 'ERROR: No loader found for resource: res://a.png' >&2; \
+                  echo '   at: _load (core/io/resource_loader.cpp:358)' >&2; \
+                  echo 'SCRIPT ERROR: Cannot call method on a null value.' >&2; \
+                  exit 0";
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[("check", &["sh", "-c", script], "check")],
+    );
+    press(&unit, "check");
+    let run = ended_run(&unit);
+    let last = last_run(&unit, "check");
+    // Exit 0 having said errors is a failure.
+    assert_eq!(last["status"], "failed");
+    assert_eq!(run["status"], "failed");
+    assert_eq!(last["exit"], 0);
+    assert_eq!(last["ended"], run["ended"]);
+    assert_eq!(
+        last["errors"],
+        json!([
+            "ERROR: No loader found for resource: res://a.png",
+            "SCRIPT ERROR: Cannot call method on a null value."
+        ])
+    );
+    let item = last["run"].as_str().unwrap_or_default();
+    assert!(item.starts_with("run/check-"), "{item}");
+    // What it last did is not what it runs: it runs as it did.
+    let key = ItemKey::parse("command/check").unwrap();
+    let record = unit.service.model().backend().load_item(&key).unwrap();
+    let spec = CommandSpec::from_fields(&record.unwrap().fields).unwrap();
+    assert_eq!(spec.argv[0], "sh");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_command_that_fails_quietly_keeps_its_last_line_as_its_error() {
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[(
+            "bad",
+            &["sh", "-c", "echo 'no such file' >&2; exit 3"],
+            "check",
+        )],
+    );
+    press(&unit, "bad");
+    let last = last_run(&unit, "bad");
+    assert_eq!(last["status"], "failed");
+    assert_eq!(last["exit"], 3);
+    assert_eq!(last["errors"], json!(["no such file"]));
+}
+
+/// A unit with `command/<id>` declaring `fields` beyond its argv.
+fn declaring(id: &str, fields: Value) -> Unit {
+    let unit = unit_with(AutonomyLevel::Autonomous, &[]);
+    let mut all =
+        json!({"title": id, "argv": ["sh", "-c", "echo main; exit 0"], "category": "check"});
+    for (name, value) in fields.as_object().unwrap() {
+        all[name] = value.clone();
+    }
+    let create = Mutation::CreateItem {
+        kind: polywright_core::kind::COMMAND.to_owned(),
+        id: Some(id.to_owned()),
+        fields: all.as_object().cloned().unwrap(),
+    };
+    let origin = Origin::System;
+    unit.service
+        .model()
+        .apply(Envelope::new(create, Actor::User, origin))
+        .unwrap();
+    unit
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_command_declares_before_it_runs_first_in_the_same_press() {
+    let unit = declaring(
+        "play",
+        json!({"before": [["sh", "-c", "echo imported"], ["sh", "-c", "echo built"]]}),
+    );
+    press(&unit, "play");
+    let run = ended_run(&unit);
+    assert_eq!(run["status"], "succeeded");
+    assert_eq!(run["stdout"], "imported\nbuilt\nmain\n");
+    state_told(&unit, "play", "done");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_step_before_that_fails_stops_the_run_and_says_which() {
+    let unit = declaring(
+        "play",
+        json!({"before": [["sh", "-c", "exit 4"], ["sh", "-c", "echo never"]]}),
+    );
+    press(&unit, "play");
+    let run = ended_run(&unit);
+    assert_eq!(run["status"], "failed");
+    assert_eq!(run["exit"], 4);
+    assert_eq!(run["stdout"], "");
+    let last = last_run(&unit, "play");
+    assert_eq!(
+        last["errors"],
+        json!(["error: `sh -c exit 4`, run before the command, failed"])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_step_before_that_cant_start_ends_the_run_saying_why() {
+    let unit = declaring("play", json!({"before": [["./missing.sh"]]}));
+    press(&unit, "play");
+    let run = ended_run(&unit);
+    assert_eq!(run["status"], "failed");
+    let errors = last_run(&unit, "play")["errors"].clone();
+    assert!(
+        errors[0]
+            .as_str()
+            .is_some_and(|line| line.contains("missing.sh")),
+        "{errors}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_later_step_that_cant_start_ends_the_run_saying_why() {
+    let unit = declaring(
+        "play",
+        json!({"before": [["sh", "-c", "echo first"], ["./missing.sh"]]}),
+    );
+    press(&unit, "play");
+    let run = ended_run(&unit);
+    assert_eq!(run["status"], "failed");
+    assert_eq!(run["stdout"], "first\n");
+    let errors = last_run(&unit, "play")["errors"].clone();
+    assert!(
+        errors[0]
+            .as_str()
+            .is_some_and(|line| line.starts_with("error: ") && line.contains("missing.sh")),
+        "{errors}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn output_a_command_declares_a_failure_fails_it_whatever_its_exit_code() {
+    let unit = declaring(
+        "play",
+        json!({"argv": ["sh", "-c", "echo 'No loader found for res://a.png'"],
+               "fails_on": ["No loader found"]}),
+    );
+    press(&unit, "play");
+    let failed = state_told(&unit, "play", "failed");
+    assert_eq!(
+        failed.state,
+        ActionState::Failed {
+            reason: "Failed: 1 error line".to_owned()
+        }
+    );
+    let last = last_run(&unit, "play");
+    assert_eq!(
+        (last["status"].clone(), last["exit"].clone()),
+        (json!("failed"), json!(0))
+    );
+}
+
+#[test]
+fn errors_said_on_a_clean_exit_fail_the_run() {
+    let ok = Exit {
+        code: Some(0),
+        success: true,
+        cancelled: false,
+        timed_out: false,
+        duration_ms: 1,
+    };
+    let errors = ["ERROR: a".to_owned(), "ERROR: b".to_owned()];
+    assert_eq!(judged(&ok, &errors), RunStatus::Failed);
+    assert_eq!(judged(&ok, &[]), RunStatus::Succeeded);
+    assert_eq!(
+        ended_state(&ok, "", &errors),
+        ActionState::Failed {
+            reason: "Failed: 2 error lines".to_owned()
+        }
     );
 }

@@ -29,7 +29,7 @@ use panel_spec::slice::{Actor, Mutation, Origin};
 use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
-use polywright_core::command::{CommandSpec, RunStatus, tail};
+use polywright_core::command::{CommandSpec, RunStatus, error_lines, log_tail, tail};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
 use polywright_core::{ActivityKind, ActivityOutcome};
@@ -114,12 +114,32 @@ impl Runs {
     }
 }
 
-/// Where a run that ended as `exit`, saying `stderr`, leaves its button:
-/// done, stopped, or failed with why (its time ran out, the last line it
-/// said on its error stream, or how it exited).
-pub(crate) fn ended_state(exit: &Exit, stderr: &str) -> ActionState {
+/// How a run that ended as `exit` saying `errors` ([`error_lines`]) went:
+/// as it exited, but failed when it exited 0 having said errors (live run
+/// 13's Godot check said a dozen and exited 0).
+pub(crate) fn judged(exit: &Exit, errors: &[String]) -> RunStatus {
+    match (exit.status(), errors.is_empty()) {
+        (RunStatus::Succeeded, false) => RunStatus::Failed,
+        (status, _) => status,
+    }
+}
+
+/// "Failed: 3 error lines".
+pub(crate) fn said_errors(count: usize) -> String {
+    match count {
+        1 => "Failed: 1 error line".to_owned(),
+        n => format!("Failed: {n} error lines"),
+    }
+}
+
+/// Where a run that ended as `exit`, saying `stderr` and `errors`, leaves
+/// its button: done, stopped, or failed with why (how many error lines it
+/// said though it exited 0, its time ran out, the last line it said on its
+/// error stream, or how it exited).
+pub(crate) fn ended_state(exit: &Exit, stderr: &str, errors: &[String]) -> ActionState {
     let reason = match exit.status() {
-        RunStatus::Succeeded => return ActionState::Done,
+        RunStatus::Succeeded if errors.is_empty() => return ActionState::Done,
+        RunStatus::Succeeded => said_errors(errors.len()),
         RunStatus::Cancelled => return ActionState::Stopped,
         RunStatus::TimedOut => "It ran out of time.".to_owned(),
         _ => match stderr
@@ -192,6 +212,7 @@ impl Service {
                     command: command.to_owned(),
                     title: spec.label(),
                     argv: spec.argv.clone(),
+                    before: spec.before.clone(),
                     cwd: spec.cwd.clone(),
                     env: spec.env.clone(),
                     timeout_s: spec.timeout_s,
@@ -361,6 +382,7 @@ impl Service {
             item: item.clone(),
             title,
             activity,
+            fails_on: spec.fails_on.clone(),
         };
         let done: runner::Done = Box::new(move |exit, output| {
             // A service gone has no one to tell.
@@ -402,7 +424,14 @@ impl Service {
                 drop(going);
                 runs.free(panel, command);
                 self.close_preview(run);
-                self.record_run(&origin, &item, RunStatus::Failed, None, "", &why);
+                let ran = Ran {
+                    command,
+                    item: &item,
+                    status: RunStatus::Failed,
+                    exit: None,
+                    errors: vec![why.clone()],
+                };
+                self.record_run(&origin, &ran, "", &why);
                 self.finish_activity(
                     activity,
                     ActivityOutcome::Failed {
@@ -433,43 +462,69 @@ impl Service {
         let origin = Origin::Panel {
             id: ended.panel.clone(),
         };
-        let (out, err) = (&output.stdout, &output.stderr);
-        self.record_run(&origin, &ended.item, exit.status(), exit.code, out, err);
-        self.finish_activity(ended.activity, runner::outcome(exit));
+        let (stdout, stderr) = (&output.stdout, &output.stderr);
+        let errors = error_lines(stdout, stderr, &ended.fails_on, !exit.success);
+        let run = Ran {
+            command: &ended.command,
+            item: &ended.item,
+            status: judged(exit, &errors),
+            exit: exit.code,
+            errors: errors.clone(),
+        };
+        self.record_run(&origin, &run, stdout, stderr);
+        let outcome = match (exit.success, errors.len()) {
+            (true, 1..) => ActivityOutcome::Failed {
+                message: said_errors(errors.len()),
+            },
+            _ => runner::outcome(exit),
+        };
+        self.finish_activity(ended.activity, outcome);
         self.emit(Event::Panel(PanelEvent::Running {
             panel: ended.panel.clone(),
             run: ended.run,
             title: ended.title.clone(),
             going: false,
         }));
-        let state = ended_state(exit, &output.stderr);
+        let state = ended_state(exit, stderr, &errors);
         self.run_changed(&ended.panel, &ended.command, ended.run, &ended.title, state);
     }
 
-    /// Record how the run `item` ended.
-    fn record_run(
-        &self,
-        origin: &Origin,
-        item: &str,
-        status: RunStatus,
-        exit: Option<i32>,
-        stdout: &str,
-        stderr: &str,
-    ) {
+    /// Record how `run` ended, saying `stdout` and `stderr`: in its item,
+    /// and as its command's `last_run` (how it ended, its exit code, when,
+    /// and its error lines), which the command's card shows, after a
+    /// restart too (live run 13's card said "Never run" over a run whose
+    /// errors were kept only in its item).
+    fn record_run(&self, origin: &Origin, run: &Ran<'_>, stdout: &str, stderr: &str) {
+        let ended = Utc::now().to_rfc3339();
         let mut set = vec![
-            ("/status", json!(status.as_str())),
+            ("/status", json!(run.status.as_str())),
             ("/stdout", json!(tail(stdout))),
             ("/stderr", json!(tail(stderr))),
         ];
-        if let Some(code) = exit {
+        if let Some(code) = run.exit {
             set.push(("/exit", json!(code)));
         }
         // When it ended goes last: a record with an end is a whole one.
-        set.push(("/ended", json!(Utc::now().to_rfc3339())));
-        let changes = set.into_iter().map(|(path, value)| {
+        set.push(("/ended", json!(ended)));
+        let mut changes: Vec<(&str, String, serde_json::Value)> = set
+            .into_iter()
+            .map(|(path, value)| (run.item, path.to_owned(), value))
+            .collect();
+        let mut last = json!({
+            "run": run.item,
+            "status": run.status.as_str(),
+            "ended": ended,
+            "errors": run.errors,
+            "log": log_tail(stdout, stderr),
+        });
+        if let Some(code) = run.exit {
+            last["exit"] = json!(code);
+        }
+        changes.push((run.command, "/last_run".to_owned(), last));
+        let changes = changes.into_iter().map(|(item, path, value)| {
             let change = Mutation::SetField {
                 item: item.to_owned(),
-                path: path.to_owned(),
+                path,
                 value,
             };
             Envelope::new(change, Actor::User, origin.clone())
@@ -480,7 +535,7 @@ impl Service {
             .into_iter()
             .filter_map(Result::err)
             .collect();
-        tracing::debug!(?refused, %item, "a run's record");
+        tracing::debug!(?refused, item = %run.item, "a run's record");
     }
 
     /// End the activity `activity` as `outcome`.
@@ -491,6 +546,20 @@ impl Service {
             outcome,
         });
     }
+}
+
+/// How a run ended, as its record needs it.
+struct Ran<'a> {
+    /// The `command` item it ran.
+    command: &'a str,
+    /// Its `run` item's key.
+    item: &'a str,
+    /// How it ended.
+    status: RunStatus,
+    /// Its exit code, when it exited.
+    exit: Option<i32>,
+    /// The error lines it said ([`error_lines`]).
+    errors: Vec<String>,
 }
 
 /// A run that started, as its end needs it.
@@ -507,6 +576,8 @@ struct Ended {
     title: String,
     /// Its activity.
     activity: polywright_core::ActivityId,
+    /// What in its output means it failed ([`CommandSpec::fails_on`]).
+    fails_on: Vec<String>,
 }
 
 #[cfg(test)]

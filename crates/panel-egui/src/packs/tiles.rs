@@ -19,10 +19,19 @@
 //! to another cell, whatever the hand holds, is one `SetPartValue` of
 //! where the part holds it, in the form it is held. Off, with its reason,
 //! when the map's edit policy refuses.
+//!
+//! A part's map not made yet that its host says how to start
+//! ([`SliceItem::starts`]: an empty map of the planned size) has nothing
+//! to paint: in place of the palette, its width and height (the planned
+//! size until changed) and [`START_EMPTY`], which starts it as one
+//! [`Mutation::StartPart`] the user can undo (live run 13's level had no
+//! map, and the only way to one was a paid agent).
+//!
+//! [`SliceItem::starts`]: panel_spec::slice::SliceItem::starts
 
 use egui::{Sense, Ui, vec2};
 use panel_spec::PackRef;
-use panel_spec::slice::{ModelSlice, MutationKind, ViewState};
+use panel_spec::slice::{ModelSlice, Mutation, MutationKind, ViewState};
 use serde_json::{Map, Value, json};
 
 use crate::fields::humanize;
@@ -188,6 +197,157 @@ fn swatch(ui: &mut Ui, cx: &PackCx<'_>, map: &Grid<'_>, one: &Swatch, picked: bo
     press.clicked()
 }
 
+/// What starting a map by hand is called.
+pub const START_EMPTY: &str = "Start an empty map";
+
+/// The most cells a side of a map started by hand has.
+pub const MAX_START_SIDE: f64 = 1000.0;
+
+/// A map part not made yet that its host says how to start: the item,
+/// the part's slot, and what it starts from ([`SliceItem::starts`]).
+///
+/// [`SliceItem::starts`]: panel_spec::slice::SliceItem::starts
+struct Unmade<'a> {
+    item: &'a panel_spec::slice::SliceItem,
+    slot: &'a str,
+    start: &'a Value,
+}
+
+/// The map part `slice` shows (the `part` prop), when it is not made and
+/// its host says what it starts from.
+fn unmade<'a>(slice: &'a ModelSlice, props: &Props<'a>) -> Option<Unmade<'a>> {
+    let ModelSlice::Item { item } = slice else {
+        return None;
+    };
+    let slot = props.str("part")?;
+    let made = item.part(slot).is_some_and(crate::media::is_made);
+    let start = item.starts.get(slot).filter(|_| !made)?;
+    Some(Unmade { item, slot, start })
+}
+
+/// The size of the map `start` holds, `[width, height]` in cells.
+pub fn size_of(start: &Value) -> [usize; 2] {
+    let rows = rows_of(start).map_or(&[][..], Vec::as_slice);
+    let width = |row: &Value| {
+        let text = || row.as_str().map(|text| text.chars().count());
+        row.as_array().map(Vec::len).or_else(text).unwrap_or(0)
+    };
+    [rows.iter().map(width).max().unwrap_or(0), rows.len()]
+}
+
+/// The rows of a map `doc`: the whole of it when it is a list, else its
+/// first member of [`crate::media::GRID_MEMBERS`] that is one.
+fn rows_of(doc: &Value) -> Option<&Vec<Value>> {
+    doc.as_array().or_else(|| {
+        crate::media::GRID_MEMBERS
+            .iter()
+            .find_map(|name| doc.get(*name).and_then(Value::as_array))
+    })
+}
+
+/// `start`, an empty map, made `[width, height]` cells big: each row cut
+/// or filled out with its empty cell (its first), rows cut or more of
+/// them added, and its own `width` and `height`, when it says them, saying
+/// the new size. A value with no rows is as it was.
+pub fn resized(start: &Value, [width, height]: [usize; 2]) -> Value {
+    let mut out = start.clone();
+    let rows = match out.as_array_mut() {
+        Some(rows) => Some(rows),
+        None => {
+            let member = crate::media::GRID_MEMBERS
+                .iter()
+                .find(|name| out.get(**name).is_some_and(Value::is_array));
+            member.and_then(|name| out.get_mut(*name).and_then(Value::as_array_mut))
+        }
+    };
+    let Some(rows) = rows else {
+        return out;
+    };
+    let Some(first) = rows.first().cloned() else {
+        return out;
+    };
+    let one = |row: &Value| match row {
+        Value::String(text) => {
+            let blank = text.chars().next().unwrap_or('.');
+            Value::from(String::from(blank).repeat(width))
+        }
+        Value::Array(cells) => {
+            let empty = cells.first().cloned().unwrap_or(Value::Null);
+            Value::Array(vec![empty; width])
+        }
+        other => other.clone(),
+    };
+    *rows = vec![one(&first); height];
+    for (side, cells) in [("width", width), ("height", height)] {
+        if let Some(said) = out.get_mut(side).filter(|said| said.is_number()) {
+            *said = Value::from(cells);
+        }
+    }
+    out
+}
+
+/// The way to start the map part `start` by hand: its width and height
+/// (its host's planned size until changed) and [`START_EMPTY`], which
+/// writes it as one change the user can undo; off, with why, when the
+/// item's edit policy refuses.
+fn start_by_hand(
+    ui: &mut Ui,
+    cx: &PackCx<'_>,
+    state: &mut ViewState,
+    start: Unmade<'_>,
+) -> PackOutput {
+    let mut out = PackOutput::default();
+    let planned = size_of(start.start);
+    let kept = pack_state(state, cx);
+    let mut size = ["start_width", "start_height"]
+        .into_iter()
+        .zip(planned)
+        .map(|(name, planned)| {
+            kept.get(name)
+                .and_then(Value::as_f64)
+                .unwrap_or(planned as f64)
+        });
+    let mut width = size.next().unwrap_or(0.0);
+    let mut height = size.next().unwrap_or(0.0);
+    let refused = refusal(
+        start.item.policy,
+        MutationKind::StartPart,
+        &humanize(&start.item.kind),
+    );
+    let mut pressed = false;
+    ui.horizontal_wrapped(|ui| {
+        for (label, side) in [("Width", &mut width), ("Height", &mut height)] {
+            let spec = crate::controls::NumberSpec {
+                label,
+                min: Some(1.0),
+                max: Some(MAX_START_SIDE),
+                step: None,
+                slider: false,
+                integer: true,
+                unit: Some("cells"),
+            };
+            crate::controls::number(ui, &spec, side);
+        }
+        let style = crate::controls::ButtonStyle::Primary;
+        pressed = crate::controls::button(ui, START_EMPTY, style, refused.is_none()).clicked();
+    });
+    if let Some(why) = &refused {
+        reason(ui, cx, why);
+    }
+    let kept = pack_state(state, cx);
+    kept["start_width"] = json!(width);
+    kept["start_height"] = json!(height);
+    if pressed {
+        let value = resized(start.start, [width as usize, height as usize]);
+        out.mutations.push(Mutation::StartPart {
+            item: start.item.key.clone(),
+            slot: start.slot.to_owned(),
+            value,
+        });
+    }
+    out
+}
+
 impl ControllerPack for TilePaint {
     fn id(&self) -> &'static str {
         "ctl.tile_paint"
@@ -210,6 +370,9 @@ impl ControllerPack for TilePaint {
     ) -> PackOutput {
         let props = props_of(cx);
         let props = Props::new(&props);
+        if let Some(start) = unmade(slice, &props) {
+            return start_by_hand(ui, cx, state, start);
+        }
         let map = match map_of(slice, &props, cx) {
             Ok(map) => map,
             Err(why) => {

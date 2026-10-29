@@ -154,6 +154,7 @@ impl Service {
                 let at = (self.model(), self.transforms());
                 let slice = resolve(at, &request.binding, &request.state, &named);
                 let slice = self.agent_stand_in(&request.binding, slice);
+                let slice = self.with_starts(slice);
                 gone.extend(
                     lock(&self.panels.tracked)
                         .entry(panel.to_owned())

@@ -21,6 +21,7 @@ use super::super::commit::{Plan, Write};
 use super::Ctx;
 use super::working::{file_bytes, part_of};
 use crate::item::PartRef;
+use panel_spec::path::ProjectPath;
 
 /// Set the value at `path` in the JSON file of `item`'s part `slot`.
 pub(super) fn set_part_value(
@@ -52,6 +53,73 @@ pub(super) fn set_part_value(
             path: part.path,
             bytes: after,
         },
+        Write::Item(Box::new(record)),
+    ]))
+}
+
+/// Start `item`'s JSON part `slot`, not made yet, from `value`: its file
+/// written where the item's kind lays the slot out (its layout, else the
+/// default one), and the part recorded. Refused when the slot is not a
+/// JSON part of its kind, when the part is made, or when its file is there
+/// already (it is someone's: setting it is [`Mutation::SetAsset`]'s).
+/// Undone like any change: the file is taken away and the record put back.
+///
+/// [`Mutation::SetAsset`]: panel_spec::slice::Mutation::SetAsset
+pub(super) fn start_part(
+    ctx: &Ctx<'_>,
+    item: &str,
+    slot: &str,
+    value: &Value,
+) -> Result<Plan, Refusal> {
+    let before = ctx.changeable(item, MutationKind::StartPart)?;
+    let kind = before.kind.as_str();
+    let rejected = |why: String| Refusal::rejected(ErrorCode::SchemaViolation, why);
+    let def = ctx
+        .catalog
+        .slot(kind, slot)
+        .ok_or_else(|| rejected(format!("a {kind} has no part {slot:?}")))?;
+    let json = def.accepts.iter().any(|mime| {
+        matches!(mime.as_str(), "application/json" | "application/*" | "*/*")
+            || mime.ends_with("+json")
+    });
+    if !json {
+        return Err(rejected(format!("{slot} of a {kind} does not keep JSON")));
+    }
+    if before.parts.iter().any(|part| part.slot == slot) {
+        return Err(Refusal::rejected(
+            ErrorCode::MutationNotPermitted,
+            format!("the {slot} of {item} is made already"),
+        ));
+    }
+    let layout = ctx
+        .catalog
+        .get(kind)
+        .and_then(|def| def.layout.clone())
+        .unwrap_or_else(|| crate::kind::Layout::new(kind, crate::kind::DEFAULT_LAYOUT_FILE));
+    // Where it goes, when nothing is there (a file there, or one that
+    // can't be read, is someone's).
+    let free = |path: &ProjectPath| matches!(ctx.backend.read_file(path), Ok(None));
+    let placed = layout.path_for(&before.id.0, slot, 1, "json").ok();
+    let Some(path) = placed.filter(free) else {
+        return Err(Refusal::rejected(
+            ErrorCode::MutationNotPermitted,
+            format!(
+                "the {slot} of {item} has a file where it goes already; point the {slot} at it \
+                 instead"
+            ),
+        ));
+    };
+    let mut bytes = serde_json::to_vec_pretty(value).unwrap_or_default();
+    bytes.push(b'\n');
+    let mut record = ctx.touched(&before);
+    record.parts.push(PartRef::detect(
+        slot,
+        path.clone(),
+        bytes.clone(),
+        &ctx.registry()?,
+    ));
+    Ok(Plan::new(vec![
+        Write::File { path, bytes },
         Write::Item(Box::new(record)),
     ]))
 }
@@ -133,6 +201,9 @@ fn child(text: &[u8], at: usize, token: &str) -> Option<usize> {
         index += 1;
     }
 }
+
+#[cfg(test)]
+mod started;
 
 #[cfg(test)]
 mod tests {
