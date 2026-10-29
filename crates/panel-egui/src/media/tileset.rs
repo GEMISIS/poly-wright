@@ -2,18 +2,30 @@
 //! that tile's picture is.
 //!
 //! **A cell's tile.** A cell's value names its tile through the map's
-//! legend (the `legend` prop, else its part's `legend` or `tile_legend`
-//! member): `legend[value]` is a tile's name, a tile's place in the set
-//! (a number from 0), or empty (`null`, `""` or one of [`EMPTY_NAMES`]).
-//! A name is the tile the set calls that (its `tile_names` field, in tile
-//! order, else the part's `tile_order`); when the set names none, the
-//! names are its tiles in the legend's order: the legend's first name (by
-//! value, numbers in number order) is the set's first tile, the next new
-//! name its second, and so on. In a map of characters a character no
-//! legend names is a tile of its own (`.` and a space are empty); in a map
-//! of lists a value the legend does not name is unknown. With no legend,
-//! a listed number is a tile's place, `null` or a negative number is
-//! empty, and a text is a tile's key, else its name.
+//! legend, which is the data's own, never a panel's (so painting writes
+//! only values the project's code reads): its part's `legend` or
+//! `tile_legend` member, or, for an item's grid field, the item's field
+//! of that name. `legend[value]` is a tile's name, a tile's place in the
+//! set (a number from 0), or empty (`null`, `""` or one of
+//! [`EMPTY_NAMES`]). A name is the tile the set calls that (its
+//! `tile_names` field, in tile order, else the part's `tile_order` or
+//! `tile_names` member); when neither names them, the names are its tiles
+//! in the legend's order: the legend's first name (by value, numbers in
+//! number order) is the set's first tile, the next new name its second,
+//! and so on. In a map of characters a character no legend names is a
+//! tile of its own (`.` and a space are empty); in a map of lists a value
+//! the legend does not name is unknown, except an empty name, which is
+//! empty. With no legend, a listed number is a tile's place, `null`, an
+//! empty name or a negative number is empty, and a text is a tile's key,
+//! else its name.
+//!
+//! **What painting writes follows the cells.** With a legend, a tile is
+//! written as the value the legend gives it, and erasing writes the
+//! legend's empty value. With none, a map of numbers writes a tile's place
+//! and a map of texts its name (else its key, in a map of keys); erasing
+//! writes the empty value the cells already hold (the first, row by row:
+//! `"empty"`, `""`, `-1`, `null`), else, in a map of texts, the empty name
+//! the tiles' names list, else `null`.
 //!
 //! **The set's tiles.** The tile set is what the map's tile link points
 //! at, each linked item in turn: its pictures in the `tile_asset` slot

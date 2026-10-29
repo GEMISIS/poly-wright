@@ -157,6 +157,60 @@ fn listed_cells_with_no_legend_are_places_keys_or_names() {
     assert_eq!(of(&plain, &empty).eraser(), Value::Null);
 }
 
+#[test]
+fn with_no_legend_the_cells_say_what_painting_and_erasing_write() {
+    let empty = Map::new();
+    let eraser = |grid: Value| {
+        let slice = ModelSlice::Value { value: grid };
+        of(&slice, &empty).eraser()
+    };
+    // Erase writes the empty value the cells already hold, the first row
+    // by row.
+    assert_eq!(eraser(json!([["a", ""], ["empty", null]])), json!(""));
+    assert_eq!(eraser(json!([["a", "none"], ["", null]])), json!("none"));
+    assert_eq!(eraser(json!([[0, -1, 2]])), json!(-1));
+    assert_eq!(eraser(json!([["a", null]])), Value::Null);
+    // None held: the empty name the tiles' names list, in a map of texts.
+    let slice = laid_out(json!({"grid": [["dirt"]], "tile_names": ["dirt", "air"]}));
+    assert_eq!(of(&slice, &part_props(json!({}))).eraser(), json!("air"));
+    let slice = laid_out(json!({"grid": [[1]], "tile_order": ["dirt", "air"]}));
+    assert_eq!(of(&slice, &part_props(json!({}))).eraser(), Value::Null);
+    // An empty name is an empty cell, a name in the list its tile.
+    let slice = laid_out(json!({"grid": [["dirt", "air", "rock"]], "tile_names": ["air", "dirt"]}));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(
+        looks(&found),
+        [Look::Tile(1), Look::Empty, Look::Item("rock".into())]
+    );
+    // A map of keys writes a tile's key; a set's item of several pictures
+    // has no key per tile, so it writes the place.
+    let mut keys = item("level", "keys", json!({"cells": [["tile/grass"]]}));
+    keys.refs.insert(
+        "tiles".into(),
+        vec!["tile/grass".into(), "tile/water".into()],
+    );
+    let slice = ModelSlice::Item { item: keys };
+    let palette = of(&slice, &empty).palette(8);
+    assert_eq!(palette[1].value, json!("tile/water"));
+    let mut sheet = item("level", "sheet", json!({"cells": [["x"]]}));
+    sheet
+        .refs
+        .insert("tiles".into(), vec!["tileset/pond".into()]);
+    let mut set = item("tileset", "pond", json!({}));
+    for name in ["a.png", "b.png"] {
+        set.parts.push(SlicePart::made("tiles", name, "image/png"));
+    }
+    let linked = ModelSlice::Collection { items: vec![set] };
+    let slice = ModelSlice::Item { item: sheet };
+    let found = grid_of(
+        &slice,
+        &Props::new(&empty),
+        Some(&linked),
+        &FakeHost::default(),
+    );
+    assert_eq!(found.unwrap().palette(8)[1].value, json!(1));
+}
+
 /// A level whose layout is a JSON part.
 fn laid_out(layout: serde_json::Value) -> ModelSlice {
     let mut one = item("level", "one", json!({"title": "One"}));
@@ -249,16 +303,32 @@ fn a_part_s_rows_of_characters_name_tiles_through_its_legend() {
 }
 
 #[test]
-fn a_legend_comes_from_the_props_and_erase_writes_its_empty_value() {
-    // The props' legend wins; numbers are places; a blank needs no legend.
-    let slice = laid_out(json!({"rows": ["ab .", "c"]}));
-    let map = part_props(json!({"legend": {"a": 4, "b": "water", "c": true}}));
-    let found = of(&slice, &map);
+fn a_legend_comes_from_the_data_and_erase_writes_its_empty_value() {
+    // The part's legend; numbers are places; a blank needs no legend.
+    let legend = json!({"a": 4, "b": "water", "c": true});
+    let slice = laid_out(json!({"rows": ["ab .", "c"], "legend": legend}));
+    let found = of(&slice, &part_props(json!({})));
     assert_eq!(found.legend.tile("a"), Some(4));
     assert_eq!(found.legend.tile("b"), Some(0));
     assert_eq!(found.legend.tile("c"), None);
     assert_eq!(found.legend.tile(" "), None);
     assert_eq!(found.eraser(), json!("c"));
+    // A panel's legend is never read: run 7's repair set `legend: {labels:
+    // hidden}`, and the palette's one tile then wrote "labels".
+    let names = laid_out(json!({"grid": [["grass", "empty"]], "tile_names": ["grass"]}));
+    let found = of(&names, &part_props(json!({"legend": {"labels": "hidden"}})));
+    assert!(!found.legend.given);
+    assert_eq!(found.palette(8)[0].value, json!("grass"));
+    // An item's grid field reads the item's own legend field.
+    let field = item(
+        "level",
+        "two",
+        json!({"cells": [[1, 0]], "tile_legend": {"0": "empty", "1": "grass"}}),
+    );
+    let field = ModelSlice::Item { item: field };
+    let found = of(&field, &Map::new());
+    assert!(found.legend.given);
+    assert_eq!(found.eraser(), json!(0));
     // Run 6's shape: numbers, a legend naming 0 empty. Erase writes 0;
     // a value the legend doesn't name is unknown.
     let slice = laid_out(json!({"grid": [[0, 1, 9]], "legend": {"0": "empty", "1": "grass"}}));

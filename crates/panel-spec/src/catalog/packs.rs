@@ -164,9 +164,10 @@ pub fn packs() -> Vec<PackSpec> {
         ),
         standalone(invoking(pack(
             "ctl.invoke",
-            "Ask an agent: on a fixed item (a key, or a $selection) and slot, which is all \
-             it is fed and all it may change, or on the bound item (a selection as its \
-             slice); a preset prompt starts in one click, else the prompt is asked first",
+            "Ask an agent: on a fixed item (a key, or a $selection) and slot, all it is fed \
+             and may change, or on the bound item (a selection as its slice); a preset \
+             prompt starts in one click, else it is asked first; pieces: add draws one more \
+             of a slot's pictures",
             &[],
             &[],
             None,
@@ -179,7 +180,13 @@ pub fn packs() -> Vec<PackSpec> {
                     "prompt": {"type": "string"},
                     "hint": {"type": "string"},
                     "label": label,
-                    "halo": {"type": "number", "minimum": 0}
+                    "halo": {"type": "number", "minimum": 0},
+                    "pieces": {
+                        "enum": ["remake", "missing", "add"],
+                        "description": "With a slot of several pictures (a tile set's tiles): \
+                                        remake each in place (default), only the missing, or \
+                                        add one more"
+                    }
                 }),
                 &["agent"],
             ),

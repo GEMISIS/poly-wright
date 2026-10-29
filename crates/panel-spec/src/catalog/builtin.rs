@@ -71,6 +71,25 @@ pub(super) fn one_of(shapes: Vec<Shape>) -> Shape {
     Shape::OneOf(shapes)
 }
 
+/// Why `component` takes no prop `prop` that a panel might well set, and
+/// what to do instead; `None` for any other prop.
+///
+/// A tile map's legend (which value is which tile, which is empty) is the
+/// data's own: its layout's `legend` member, or its item's `legend` field.
+/// A panel's legend could only disagree with it, and painting would then
+/// write values the project's code doesn't read: live run 7's repair set
+/// `legend: {labels: hidden}`, and every painted cell became `"labels"`.
+pub fn prop_note(component: &str, prop: &str) -> Option<&'static str> {
+    match (component, prop) {
+        ("view.tile_grid", "legend") => Some(
+            "a tile map reads its legend from its data (the layout's `legend` member, or \
+             the item's `legend` field), never from the panel: remove `legend`; which value \
+             each cell holds follows the layout's own cells",
+        ),
+        _ => None,
+    }
+}
+
 /// Every built-in component.
 pub fn components() -> Vec<ComponentSpec> {
     let none = empty_object_schema;
@@ -176,7 +195,6 @@ pub fn components() -> Vec<ComponentSpec> {
                     "cell_size": {"type": "integer", "minimum": 1},
                     "cells_from": {"type": "string", "description": "The field, or the part's member, holding the rows"},
                     "part": {"type": "string", "description": "The JSON part holding the grid (a level's layout file)"},
-                    "legend": {"type": "object", "description": "Value -> tile name, place from 0, or empty; else the part's own legend"},
                     "tiles_via_link": {"type": "string", "description": "The link to the tile set (default tiles)"},
                     "tile_asset": {"type": "string", "description": "The tile set's slot of tile pictures (default: its first picture slot)"},
                     "tile_size": {"type": "integer", "minimum": 1, "description": "A tile's side in pixels when the set says none, for cutting an atlas"}

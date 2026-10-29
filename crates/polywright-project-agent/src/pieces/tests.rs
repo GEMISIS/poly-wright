@@ -131,7 +131,7 @@ fn the_set_s_tile_names_name_and_count_its_pieces() {
             .contains("- piece 2 (dirt): save it as .pw-pieces/2.png")
     );
     assert_eq!(
-        sent[2],
+        sent[3],
         (
             "piece_2".to_owned(),
             "piece 2 (dirt) of the 4 in the tiles part: draw it as the task describes it."
@@ -325,17 +325,35 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
         assert_eq!(models(name), json!([{"model": "muse-spark-1.3"}]), "{name}");
         assert_eq!(stage(&graph, name)[crate::context_mcp::OWN_TOOLS], true);
     }
-    // A piece is prompted with the brief and its own region alone, and
-    // sees the design's references; its keep step sees nothing but its
+    // A piece is prompted with PolyWright's word that it draws that one
+    // piece alone, the brief and its own region, and nothing else (live
+    // run 7: a brief naming every tile drew two tiles as sheets of six);
+    // it sees the design's references; its keep step sees nothing but its
     // turn, and saves the piece as its staging file.
     let draw = stage(&graph, "draw_2");
-    assert_eq!(draw["prompt_regions"], json!(["brief", "piece_2"]));
+    assert_eq!(
+        draw["prompt_regions"],
+        json!(["alone_2", "brief", "piece_2"])
+    );
     assert_eq!(draw["reset"], json!(["conversation", "drawn"]));
     assert_eq!(draw["output_routing"], json!({"image/*": "drawn"}));
     assert_eq!(
         shown(&graph, "draw_2"),
-        ["character", "tileset", "brief", "piece_2"]
+        ["character", "tileset", "brief", "piece_2", "alone_2"]
     );
+    let alone = inputs(&job);
+    let said = alone.iter().find(|(name, _)| name == "alone_2").unwrap();
+    assert_eq!(said.1, job.alone(&job.pieces[1]));
+    // The plan keeps the pieces out of the brief, and names each piece
+    // first in its own words.
+    let plan = stage(&graph, "plan")["system_prompt"].as_str().unwrap();
+    for rule in [
+        "never name, list or count the pieces",
+        "Begin each piece's region with its name and a colon",
+        "Never write to the alone_ regions",
+    ] {
+        assert!(plan.contains(rule), "{rule}: {plan}");
+    }
     assert_eq!(shown(&graph, "keep_2"), ["conversation"]);
     let saves = stage(&graph, "keep_2")["system_prompt"].as_str().unwrap();
     assert!(saves.contains("save it with context_export as .pw-pieces/2.png"));

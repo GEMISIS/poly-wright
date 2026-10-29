@@ -284,6 +284,10 @@ pub struct InvokeAsk {
     pub region: Option<Region>,
     /// How much read-only surround to give around the region.
     pub halo: Option<f64>,
+    /// With a `slot` that keeps several pictures, which of them to draw
+    /// (its `pieces` param): each again (the default), the missing, or one
+    /// more.
+    pub pieces: crate::kind::pieces::PiecesAsk,
 }
 
 impl InvokeAsk {

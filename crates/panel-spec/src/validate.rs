@@ -101,6 +101,7 @@ pub fn validate_all(
         check.instance(&label, instance);
     }
     check.header_notes();
+    check.twice_shown();
     check.out
 }
 
@@ -535,13 +536,19 @@ impl Check<'_> {
     fn props(&mut self, component: &ComponentSpec, instance: &ComponentInstance, at: &Where) {
         let props = Value::Object(instance.props.clone());
         for problem in schema::validate(&component.props, &props) {
-            self.push(
-                PanelError::new(
+            let prop = problem.pointer.strip_prefix('/').unwrap_or_default();
+            let error = match crate::catalog::prop_note(&component.id, prop) {
+                Some(note) => PanelError::new(
+                    ErrorCode::SchemaViolation,
+                    format!("props{}: {}; {note}", problem.pointer, problem.message),
+                )
+                .suggest([format!("delete props.{prop}")]),
+                None => PanelError::new(
                     ErrorCode::SchemaViolation,
                     format!("props{}: {}", problem.pointer, problem.message),
                 ),
-                at.clone(),
-            );
+            };
+            self.push(error, at.clone());
         }
     }
 
@@ -563,9 +570,13 @@ impl Check<'_> {
             .chain(named.iter().flat_map(|b| &b.props))
         {
             let Some(schema) = declared.and_then(|map| map.get(key)) else {
-                let takes = match names.is_empty() {
-                    true => "takes no props".to_owned(),
-                    false => format!("takes {}", names.join(", ")),
+                let takes = match (
+                    crate::catalog::prop_note(&component.id, key),
+                    names.is_empty(),
+                ) {
+                    (Some(note), _) => note.to_owned(),
+                    (None, true) => "takes no props".to_owned(),
+                    (None, false) => format!("takes {}", names.join(", ")),
                 };
                 self.push(
                     PanelError::new(

@@ -58,6 +58,27 @@ fn disabled(harness: &egui_kittest::Harness<'static, Bench>, label: &str) -> boo
 }
 
 #[test]
+fn a_button_says_which_pieces_of_its_part_to_draw() {
+    // Live run 7's Request variant: one more tile, never all six again.
+    let yaml = REGENERATE.replace(
+        "prompt: \"Draw it again\", label: \"Regenerate icon\"",
+        "prompt: \"A mossy one\", label: \"Add one\", pieces: add",
+    );
+    let mut h = harness(&yaml, FakeHost::brand(), None);
+    h.get_by_label("Add one").click();
+    h.run_ok();
+    h.get_by_label("Regenerate logo").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    let pieces: Vec<Option<&str>> = out
+        .invokes
+        .iter()
+        .map(|ask| ask.pieces.as_deref())
+        .collect();
+    assert_eq!(pieces, [Some("add"), None]);
+}
+
+#[test]
 fn a_fixed_context_button_starts_once_and_shows_its_work_beside_the_others() {
     let mut h = harness(REGENERATE, FakeHost::brand(), None);
     h.get_by_label("Regenerate logo").click();

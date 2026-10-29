@@ -27,10 +27,15 @@
 //! Each piece has its own two steps, one after another, so the run draws
 //! every planned piece in order and no model chooses whether to go round
 //! again (as [`crate::animate`]'s frames do). The plan, the one open step,
-//! writes the look every piece shares to `brief` and what each piece
+//! writes the look every piece shares to `brief` (never the pieces
+//! themselves: live run 7's brief listed every tile's colours, and two of
+//! its six tiles came back as sheets of all six) and what each piece
 //! alone shows to its own region (`piece_3`), which PolyWright seeds with
-//! the piece's name ([`inputs`]). A piece's image step is prompted with
-//! the brief and its own region alone, shown the design's references (the
+//! the piece's name ([`inputs`]), beginning with that name, or one the
+//! plan gives it, which the set keeps once it lands. A piece's image step
+//! is prompted with PolyWright's word that it draws that one piece alone
+//! (`alone_3`, [`PiecesJob::alone`]), the brief and its own region, and
+//! nothing else, shown the design's references (the
 //! set's tiles already made, a character it must match), into a `drawn`
 //! region emptied as it starts; its keep step, on Spark with none of the
 //! store's tools ([`OWN_TOOLS`]), exports that picture as the piece's
@@ -66,6 +71,13 @@ const OWN_REGIONS: [&str; 5] = [PIECES, "brief", "drawn", "conversation", MADE_R
 /// The region, and the input, of what piece `n` alone shows.
 fn region(n: u32) -> String {
     format!("piece_{n}")
+}
+
+/// The region, and the input, of PolyWright's word that piece `n` is
+/// drawn alone ([`PiecesJob::alone`]), which its picture model reads
+/// first.
+fn alone(n: u32) -> String {
+    format!("alone_{n}")
 }
 
 /// Whether `slot` keeps several still pictures: many files, pictures, and
@@ -177,15 +189,16 @@ pub(crate) fn prepare(
 /// and name for the plan to say more of.
 pub(crate) fn inputs(job: &PiecesJob) -> Vec<(String, String)> {
     let mut sent = vec![(PIECES.to_owned(), job.brief())];
-    sent.extend(job.pieces.iter().map(|piece| {
+    for piece in &job.pieces {
         let text = format!(
             "{} of the {} in the {} part: draw it as the task describes it.",
             PiecesJob::called(piece),
             job.count,
             job.slot
         );
-        (region(piece.n), text)
-    }));
+        sent.push((region(piece.n), text));
+        sent.push((alone(piece.n), job.alone(piece)));
+    }
     sent
 }
 
@@ -203,21 +216,30 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
         references,
     } = kept(design, (PIECES, says), &OWN_REGIONS);
     let own: Vec<String> = job.pieces.iter().map(|piece| region(piece.n)).collect();
-    regions.retain(|region| !own.iter().any(|name| region["name"] == name.as_str()));
-    inputs.retain(|input| !own.iter().any(|name| input["name"] == name.as_str()));
+    let solo: Vec<String> = job.pieces.iter().map(|piece| alone(piece.n)).collect();
+    let ours = |name: &Value| own.iter().chain(&solo).any(|own| name == own.as_str());
+    regions.retain(|region| !ours(&region["name"]));
+    inputs.retain(|input| !ours(&input["name"]));
     let images = json!(["image/*"]);
     regions.extend([
         json!({"name": PIECES, "kind": "pinned", "budget": "3%", "volatility": "stable"}),
         json!({"name": "brief", "kind": "pinned", "budget": "3%", "volatility": "stable"}),
     ]);
-    for (piece, name) in job.pieces.iter().zip(&own) {
+    for ((piece, name), solo) in job.pieces.iter().zip(&own).zip(&solo) {
         regions.push(json!({"name": name, "kind": "pinned", "budget": "1%"}));
-        inputs.push(json!({
-            "name": name,
-            "type": {"kind": "text", "multiline": true},
-            "description": format!("What {} alone shows.", PiecesJob::called(piece)),
-            "binds": [{"region": name}],
-        }));
+        regions.push(json!({"name": solo, "kind": "pinned", "budget": "1%"}));
+        let called = PiecesJob::called(piece);
+        for (input, says) in [
+            (name, format!("What {called} alone shows.")),
+            (solo, format!("That {called} is drawn alone.")),
+        ] {
+            inputs.push(json!({
+                "name": input,
+                "type": {"kind": "text", "multiline": true},
+                "description": says,
+                "binds": [{"region": input}],
+            }));
+        }
     }
     regions.extend([
         json!({"name": "drawn", "kind": {"kind": "sliding_window", "max_items": 1},
@@ -239,11 +261,16 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
              `{PIECES}` says the pieces to draw, what each is called and the file it is saved \
              as; `task` and `items` say what they are for, and the regions of pictures show \
              how they must look. Write to `brief` with context_write the look every piece \
-             shares: the style, palette, outline, lighting and scale, in the project's style, \
-             each piece one subject on a plain flat background. Then write to each piece's \
-             own region ({}) what that piece alone shows, in a sentence or two, keeping its \
-             name. Never ask the user. You are done when `brief` and each piece's region are \
-             written.",
+             shares: the style, outline, lighting, scale and a few shared colours, in the \
+             project's style, each piece one subject on a plain flat background. Every piece \
+             is drawn from the brief, so never name, list or count the pieces in it, nor give \
+             any one piece's colours or materials: what each piece is goes in its own region. \
+             Then write to each piece's own region ({}) what that piece alone shows, in a \
+             sentence or two. Begin each piece's region with its name and a colon \
+             (`grass-top: ...`): the name it has, else a short one of your own in lowercase \
+             words joined by dashes; the set keeps these names. Never write to the alone_ \
+             regions. Never ask the user. You are done when `brief` and each piece's region \
+             are written.",
             own.join(", ")
         ),
     })];
@@ -270,13 +297,13 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
         let called = PiecesJob::called(piece);
         let file = PiecesJob::staged(piece.n);
         let mut shown = sees.clone();
-        shown.push(&own[at]);
+        shown.extend([own[at].as_str(), solo[at].as_str()]);
         stages.push(json!({
             "name": draw,
             "description": format!("Draw {called}"),
             "model": image,
             "max_iterations": 3,
-            "prompt_regions": ["brief", own[at]],
+            "prompt_regions": [solo[at], "brief", own[at]],
             "hide": hidden(&regions, &shown),
             // Emptied as it starts, so whatever is in `drawn` after was
             // drawn for this piece, never the last piece's picture.

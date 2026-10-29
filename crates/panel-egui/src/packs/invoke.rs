@@ -316,6 +316,7 @@ impl ControllerPack for Invoke {
             only,
             region,
             halo: cx.attached.params.get("halo").and_then(Value::as_f64),
+            pieces: cx.attached.param_str("pieces").map(str::to_owned),
         };
         let key = request.key();
         let live = live_state(cx, state, &key);

@@ -451,6 +451,7 @@ fn ask_of(agent: &str, items: &[&str]) -> InvokeAsk {
             h: 4.0,
         }),
         halo: Some(0.1),
+        ..InvokeAsk::default()
     }
 }
 

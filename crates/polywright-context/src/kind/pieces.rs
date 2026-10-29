@@ -184,6 +184,23 @@ impl PiecesJob {
         }
     }
 
+    /// What the picture model is told first when it draws `piece`, before
+    /// the brief and the piece's own words: that it draws that one piece,
+    /// alone. Live run 7's brief listed every tile's colours, and two of
+    /// its six tiles came back as a sheet of all six.
+    #[must_use]
+    pub fn alone(&self, piece: &Piece) -> String {
+        let what = match &piece.name {
+            Some(name) => format!("the {name} piece of the {} part", self.slot),
+            None => format!("the one piece of the {} part described below", self.slot),
+        };
+        format!(
+            "Draw exactly one picture of {what}: that one subject alone, filling the frame, on \
+             a plain flat background. Never a sheet, a grid, a row or a set of several \
+             pieces, and none of the set's other pieces."
+        )
+    }
+
     /// What the run is told about the job: the pieces to draw, what each
     /// is called and the files they are handed back as.
     #[must_use]
@@ -220,6 +237,115 @@ impl PiecesJob {
         );
         text
     }
+}
+
+/// What an agent button asks of a part of several pictures (its
+/// `ctl.invoke` `pieces` param): which of its pieces to draw.
+///
+/// Live run 7's Tileset panel had Regenerate tiles and Request variant
+/// buttons on the tiles part; both remade all six tiles, so asking for a
+/// variant would have drawn over every tile. A variant is one more piece.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PiecesAsk {
+    /// Draw each piece again, in place (the part's count stays).
+    #[default]
+    Remake,
+    /// Draw only the pieces whose file is gone.
+    Missing,
+    /// Draw one more piece, after those the part has, keeping them.
+    Add,
+}
+
+impl PiecesAsk {
+    /// The words a `pieces` param is written in.
+    pub const WORDS: [&str; 3] = ["remake", "missing", "add"];
+
+    /// The ask a `pieces` param's `word` names; `None` for any other.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "remake" => Some(Self::Remake),
+            "missing" => Some(Self::Missing),
+            "add" => Some(Self::Add),
+            _ => None,
+        }
+    }
+
+    /// The dispatch's count and whether it draws only what is missing, for
+    /// a part that holds `held` files: a remake asks for neither (the
+    /// part's names, else its files, count it); an addition asks for one
+    /// file more than it holds, only what is missing, so only the new one
+    /// is drawn.
+    #[must_use]
+    pub fn asked(self, held: usize) -> (Option<u32>, bool) {
+        match self {
+            Self::Remake => (None, false),
+            Self::Missing => (None, true),
+            Self::Add => (Some(held as u32 + 1), true),
+        }
+    }
+}
+
+/// The most words a piece's name has.
+pub const MAX_NAME_WORDS: usize = 4;
+
+/// The name the words written for a piece begin with: what is before the
+/// first colon of their first line, past a leading `piece 3`, in lowercase
+/// words joined by dashes (`grass-top: a full ground tile` is
+/// `grass-top`, as is `piece 1 (grass top): ...`). `None` when there is no
+/// colon, or what is before it is no short name (1 to
+/// [`MAX_NAME_WORDS`] words of letters and digits, one a letter).
+#[must_use]
+pub fn name_in(text: &str) -> Option<String> {
+    let line = text.lines().find(|line| !line.trim().is_empty())?;
+    let (head, _) = line.split_once(':')?;
+    let head = head.trim();
+    let head = match (head.get(..5), head.get(5..)) {
+        (Some(word), Some(rest)) if word.eq_ignore_ascii_case("piece") => rest
+            .trim_start()
+            .trim_start_matches(|c: char| c.is_ascii_digit()),
+        _ => head,
+    };
+    let words: Vec<String> = head
+        .split(|c: char| c.is_whitespace() || matches!(c, '-' | '_' | '(' | ')'))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let plain = words
+        .iter()
+        .all(|word| word.chars().all(|c| c.is_ascii_alphanumeric()));
+    let lettered = words
+        .iter()
+        .any(|word| word.chars().any(|c| c.is_ascii_alphabetic()));
+    ((1..=MAX_NAME_WORDS).contains(&words.len()) && plain && lettered).then(|| words.join("-"))
+}
+
+/// The name a piece gets when nothing names it, so that a set whose
+/// other pieces are named names every piece: its part and place
+/// (`tiles-7`).
+#[must_use]
+pub fn unnamed(slot: &str, n: usize) -> String {
+    format!("{slot}-{n}")
+}
+
+/// Whether an item of `kind` in `catalog`, its fields `fields`, may keep
+/// `names` as its [`TILE_NAMES`] field: they break its kind's field schema
+/// no more than its fields do (a kind whose fields take nothing they
+/// don't list, `additionalProperties: false`, and list no `tile_names`,
+/// refuses them).
+#[must_use]
+pub fn names_fit(
+    catalog: &super::KindCatalog,
+    kind: &str,
+    fields: &serde_json::Map<String, serde_json::Value>,
+    names: &[String],
+) -> bool {
+    let mut named = fields.clone();
+    named.insert(TILE_NAMES.to_owned(), serde_json::json!(names));
+    let before = catalog.field_errors(kind, &serde_json::Value::Object(fields.clone()));
+    let after = catalog.field_errors(kind, &serde_json::Value::Object(named));
+    after.len() <= before.len()
 }
 
 #[cfg(test)]

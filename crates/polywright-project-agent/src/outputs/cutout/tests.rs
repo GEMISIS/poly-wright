@@ -219,6 +219,113 @@ fn a_dark_outline_blended_into_the_key_leaves_no_magenta_fringe() {
     assert!(sprite.pixels().filter(|pixel| pixel[3] == 255).count() > 2000);
 }
 
+/// Whether `pixel` is visible and tinted purple: red and blue both well
+/// above green, as live run 7's leaf tile's dark fringe (`#560e51`,
+/// `#321d2f`) was.
+fn purplish(pixel: &Rgba<u8>) -> bool {
+    let [r, g, b, a] = pixel.0.map(i32::from);
+    a > 0 && r.min(b) >= g + 16 && (r - b).abs() < 48
+}
+
+/// A leaf on magenta as live run 7's tile model drew it: a green body, a
+/// green-tinted dark outline, and that outline blended into the key over
+/// a band `wide` pixels wide at under a third key, too little to read as
+/// key against an outline greener than it is red or blue.
+fn leaf(wide: u32) -> DynamicImage {
+    const KEY: [u8; 3] = [255, 0, 255];
+    const OUTLINE: [u8; 3] = [31, 40, 28];
+    let blend = |key: f32| {
+        let channel = |c: usize| f32::from(KEY[c]) * key + f32::from(OUTLINE[c]) * (1.0 - key);
+        Rgba([channel(0) as u8, channel(1) as u8, channel(2) as u8, 255])
+    };
+    let picture = RgbaImage::from_fn(800, 800, |x, y| {
+        let far = f32::hypot(x as f32 - 400.0, y as f32 - 400.0) as u32;
+        match far {
+            0..=279 => Rgba([112, 212, 74, 255]),
+            280..=299 => Rgba([OUTLINE[0], OUTLINE[1], OUTLINE[2], 255]),
+            far if far < 300 + wide => blend(0.3),
+            _ => Rgba([KEY[0], KEY[1], KEY[2], 255]),
+        }
+    });
+    DynamicImage::ImageRgba8(picture)
+}
+
+#[test]
+fn a_pixel_art_tile_shows_no_dark_purple_fringe() {
+    // Run 7's leaf tile, 16x16, had nine purple pixels around its edge:
+    // each output pixel was one source pixel, and some landed on the
+    // band of outline blended with the key. A pixel of pixel art is what
+    // most of its square of the drawing is.
+    let picture = leaf(6);
+    assert!(
+        purplish(&picture.to_rgba8().get_pixel(400, 97).to_owned()),
+        "the band is the real one"
+    );
+    let tile = fit(&picture, &spec(Some("16x16"), true, true))
+        .unwrap()
+        .to_rgba8();
+    let fringe: Vec<_> = tile.pixels().filter(|pixel| purplish(pixel)).collect();
+    assert!(fringe.is_empty(), "{fringe:?}");
+    // The leaf is still there: its body, and its outline.
+    assert_eq!(tile.get_pixel(8, 8), &Rgba([112, 212, 74, 255]));
+    let outline = tile
+        .pixels()
+        .filter(|pixel| pixel[3] == 255 && pixel[1] < 60);
+    assert!(outline.count() >= 8);
+    // A large picture is never smaller than its pixel art: still 16x16.
+    assert_eq!(tile.dimensions(), (16, 16));
+}
+
+/// A `columns` by `rows` sheet of `side` squares on magenta, `gap` apart,
+/// each drawn with `drawn`.
+fn sheet_of(
+    columns: u32,
+    rows: u32,
+    side: u32,
+    gap: u32,
+    drawn: &dyn Fn(u32, u32) -> bool,
+) -> DynamicImage {
+    let width = columns * (side + gap) + gap;
+    let height = rows * (side + gap) + gap;
+    let picture = RgbaImage::from_fn(width, height, |x, y| {
+        let (cx, cy) = (
+            (x.saturating_sub(gap)) % (side + gap),
+            (y.saturating_sub(gap)) % (side + gap),
+        );
+        let inside = x >= gap && y >= gap && cx < side && cy < side;
+        match inside && drawn(x, y) {
+            true => Rgba([90, 60, 30, 255]),
+            false => Rgba([255, 0, 255, 255]),
+        }
+    });
+    DynamicImage::ImageRgba8(picture)
+}
+
+#[test]
+fn a_piece_drawn_as_a_sheet_of_pieces_is_found() {
+    // Live run 7's dirt tile: a 3 by 2 sheet of all six tiles.
+    let every = |_, _| true;
+    assert_eq!(sheet(&sheet_of(3, 2, 40, 12, &every)), Some(6));
+    assert_eq!(sheet(&sheet_of(2, 2, 40, 2, &every)), Some(4));
+    // One piece, a row of parts (a fly's body and wings), a column, or
+    // parts of uneven sizes, is no sheet.
+    assert_eq!(sheet(&sheet_of(1, 1, 120, 12, &every)), None);
+    assert_eq!(sheet(&sheet_of(3, 1, 40, 12, &every)), None);
+    assert_eq!(sheet(&sheet_of(1, 3, 40, 12, &every)), None);
+    let uneven = |x: u32, _| !(30..=62).contains(&x);
+    assert_eq!(sheet(&sheet_of(2, 2, 40, 12, &uneven)), None);
+    // Nor is a picture with nothing drawn, or with a cell all but empty.
+    let blank = |_, _| false;
+    assert_eq!(sheet(&sheet_of(2, 2, 40, 12, &blank)), None);
+    let corner = |x: u32, y: u32| !(x > 52 && y > 52) || (x == 60 && y == 60);
+    assert_eq!(sheet(&sheet_of(2, 2, 40, 12, &corner)), None);
+    // A speck in the gap is no picture of the sheet.
+    let mut specked = sheet_of(1, 1, 120, 12, &every).to_rgba8();
+    specked.put_pixel(4, 70, Rgba([0, 0, 0, 255]));
+    specked.put_pixel(70, 4, Rgba([0, 0, 0, 255]));
+    assert_eq!(sheet(&DynamicImage::ImageRgba8(specked)), None);
+}
+
 #[test]
 fn a_key_s_share_is_read_from_its_strong_channels_over_its_weak_ones() {
     let magenta = [255, 0, 255];

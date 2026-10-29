@@ -8,7 +8,22 @@
 //! file the item had there; the item's files of the part are then kept in
 //! the pieces' order, so piece `n` is the part's `n`th file, which the
 //! item's names for its pieces ([`TILE_NAMES`]) follow. A planned piece
-//! that wasn't drawn is said, and the task is short, never taken as done.
+//! that wasn't drawn is said, and the task is short, never taken as done;
+//! so is one drawn as a sheet of several pictures ([`cutout::sheet`]),
+//! which is never kept.
+//!
+//! **Names.** The set then names its files in their order, as its
+//! [`TILE_NAMES`] field, whatever named them before: a piece drawn goes by
+//! the name the job gave it (the set's own), else the one the run's plan
+//! began its region with (`grass-top: ...`, [`name_in`]); a file not drawn
+//! keeps the name it had; a file nothing names is called by its part and
+//! place (`tiles-3`). A set none of whose files is named keeps no names,
+//! and a kind whose fields take nothing they don't list
+//! (`additionalProperties: false`) and no `tile_names` keeps none, said.
+//! Files keep the layout's numbered names (`hop-tileset-tiles-2.png`), not
+//! their tiles' names: code and maps that point at a file keep working
+//! when a tile is renamed or redrawn, and the set's order is its index.
+//!
 //! The staging folder is removed, so only the part's files land; a task
 //! that didn't succeed has it removed too ([`clear`]).
 //!
@@ -19,9 +34,12 @@ use std::path::Path;
 use leviath_core::mime::MimeType;
 use panel_spec::path::ProjectPath;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
-use polywright_core::kind::pieces::{Piece, PiecesJob, STAGING};
+use polywright_core::kind::pieces::{
+    Piece, PiecesJob, STAGING, TILE_NAMES, name_in, names_fit, unnamed,
+};
+use serde_json::{Value, json};
 
-use super::{Landing, STILL_FORMATS, made_to_fit, record, redraw};
+use super::{Landing, STILL_FORMATS, cutout, made_to_fit, record, redraw};
 use polywright_core::files;
 
 /// Remove the staging folder of the copy at `dir` (gone already is as
@@ -73,9 +91,20 @@ impl crate::service::Service {
                 return None;
             }
         };
-        let mut placed = Vec::new();
+        let before = names_by_file(&item, job);
+        let mut placed: Vec<&Piece> = Vec::new();
         for (piece, bytes) in drawn {
             let called = PiecesJob::called(piece);
+            let several = image::load_from_memory(&bytes)
+                .ok()
+                .and_then(|picture| cutout::sheet(&picture));
+            if let Some(count) = several {
+                notes.push(format!(
+                    "{called} wasn't kept: it was drawn as a sheet of {count} pictures, not one \
+                     piece. Ask for it again with missing."
+                ));
+                continue;
+            }
             let to = kept_as(&piece.path);
             let fitted = match &spec {
                 Some(spec) => made_to_fit(&bytes, spec, &to),
@@ -91,7 +120,7 @@ impl crate::service::Service {
                 Ok(part) => {
                     item.parts.retain(|kept| kept.path != part.path);
                     item.parts.push(part);
-                    placed.push(called);
+                    placed.push(piece);
                 }
                 Err(problem) => notes.push(format!("{called} wasn't kept: {problem}")),
             }
@@ -104,13 +133,28 @@ impl crate::service::Service {
             return None;
         }
         in_order(&mut item, job);
+        let said = |piece: &Piece| self.region_name(landing.run, piece);
+        if let Some(names) = names_of(&item, job, (&placed, &before), &said) {
+            let fits = names_fit(&landing.catalog, key.kind.as_str(), &item.fields, &names);
+            match fits {
+                true => {
+                    item.fields.insert(TILE_NAMES.to_owned(), json!(names));
+                }
+                false => notes.push(format!(
+                    "The names of {key}'s {} weren't kept: its kind's fields take no \
+                     {TILE_NAMES}.",
+                    job.slot
+                )),
+            }
+        }
         let planned = job.pieces.len();
         let missing: Vec<String> = job
             .pieces
             .iter()
-            .filter(|piece| !placed.contains(&PiecesJob::called(piece)))
+            .filter(|piece| !placed.contains(piece))
             .map(PiecesJob::called)
             .collect();
+        let placed: Vec<String> = placed.into_iter().map(PiecesJob::called).collect();
         let short = match missing.is_empty() {
             true => String::new(),
             false => {
@@ -135,6 +179,68 @@ impl crate::service::Service {
             placed: count,
         })
     }
+}
+
+impl crate::service::Service {
+    /// The name the plan of `run` gave `piece` in its own words (its
+    /// region, `piece_3`), which begin with it ([`name_in`]); `None` when
+    /// they can't be read or name none.
+    fn region_name(&self, run: &str, piece: &Piece) -> Option<String> {
+        let asked = self
+            .backend
+            .run_region(run.to_owned(), format!("piece_{}", piece.n));
+        let text = self.runtime.block_on(asked).ok().flatten()?;
+        name_in(&text)
+    }
+}
+
+/// The name each of `item`'s files of `job`'s part goes by, by file, as
+/// its [`TILE_NAMES`] said before the pieces landed.
+fn names_by_file(item: &ItemRecord, job: &PiecesJob) -> Vec<(String, String)> {
+    let named = item.fields.get(TILE_NAMES).and_then(Value::as_array);
+    let own = item.parts.iter().filter(|part| part.slot == job.slot);
+    own.zip(named.into_iter().flatten())
+        .filter_map(|(part, name)| {
+            let name = name.as_str()?.trim();
+            (!name.is_empty()).then(|| (part.path.as_str().to_owned(), name.to_owned()))
+        })
+        .collect()
+}
+
+/// The names of `item`'s files of `job`'s part, in their order, once the
+/// `placed` pieces landed: a piece drawn goes by the name the job gives
+/// it, else the one its plan wrote (`said`); any other file by the name
+/// it had (`before`); a file nothing names by its part and place
+/// ([`unnamed`]). `None` when nothing names any of them: a set whose
+/// pieces have no names keeps none.
+fn names_of(
+    item: &ItemRecord,
+    job: &PiecesJob,
+    (placed, before): (&[&Piece], &[(String, String)]),
+    said: &dyn Fn(&Piece) -> Option<String>,
+) -> Option<Vec<String>> {
+    let own = item.parts.iter().filter(|part| part.slot == job.slot);
+    let names: Vec<Option<String>> = own
+        .map(|part| {
+            let path = part.path.as_str();
+            let drawn = placed.iter().find(|piece| piece.path == path);
+            let named = drawn.and_then(|piece| piece.name.clone().or_else(|| said(piece)));
+            let had = || {
+                let found = before.iter().find(|(file, _)| file == path);
+                found.map(|(_, name)| name.clone())
+            };
+            named.or_else(had)
+        })
+        .collect();
+    if names.iter().all(Option::is_none) {
+        return None;
+    }
+    let numbered = names.into_iter().enumerate();
+    Some(
+        numbered
+            .map(|(at, name)| name.unwrap_or_else(|| unnamed(&job.slot, at + 1)))
+            .collect(),
+    )
 }
 
 /// The pictures staged in the copy at `dir` that `job` planned, by piece,

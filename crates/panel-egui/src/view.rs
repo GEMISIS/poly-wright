@@ -373,11 +373,6 @@ impl<'a> Props<'a> {
     pub fn f64(&self, name: &str) -> Option<f64> {
         self.map.get(name).and_then(Value::as_f64)
     }
-
-    /// A map prop.
-    pub fn object(&self, name: &str) -> Option<&'a Map<String, Value>> {
-        self.map.get(name).and_then(Value::as_object)
-    }
 }
 
 /// One field the user edited, as a view reports it.

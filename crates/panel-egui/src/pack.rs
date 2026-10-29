@@ -46,6 +46,10 @@ pub struct InvokeRequest {
     /// How much read-only surround to give around the region, as a
     /// fraction, from the pack's `halo` param.
     pub halo: Option<f64>,
+    /// With a `slot` that keeps several pictures, which of them to draw,
+    /// from the pack's `pieces` param: `remake` (each again, in place),
+    /// `missing` (those whose file is gone) or `add` (one more).
+    pub pieces: Option<String>,
 }
 
 impl InvokeRequest {
