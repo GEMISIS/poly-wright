@@ -183,6 +183,8 @@ pub struct Grid<'a> {
     pub names: Vec<String>,
     /// Whether its listed cells are numbers (so a value is written as one).
     pub numeric: bool,
+    /// What stands on it besides tiles, from its part (`entities`).
+    pub entities: Vec<entities::Entity>,
 }
 
 /// The rows in `value`: lists of cells, or, when any row is a string,
@@ -391,7 +393,7 @@ pub fn grid_of<'a>(
             (legend, numeric)
         }
     };
-    Some(Grid {
+    let mut grid = Grid {
         item,
         target,
         rows,
@@ -399,7 +401,12 @@ pub fn grid_of<'a>(
         set,
         names: order,
         numeric,
-    })
+        entities: Vec::new(),
+    };
+    if let (Some(doc), Target::Part { path, .. }) = (doc, &grid.target) {
+        grid.entities = entities::entities_of(doc, path, grid.size());
+    }
+    Some(grid)
 }
 
 impl Grid<'_> {
@@ -939,7 +946,19 @@ impl ViewComponent for TileGrid {
                 egui::StrokeKind::Inside,
             );
         }
-        let name = format!("Tile map, {} x {} cells", size[1], size[0]);
+        for entity in &grid.entities {
+            draw_entity(
+                &painter,
+                theme,
+                &grid.entities,
+                entity,
+                layout.rect(entity.cell[0], entity.cell[1]),
+            );
+        }
+        let mut name = format!("Tile map, {} x {} cells", size[1], size[0]);
+        if !grid.entities.is_empty() {
+            name = format!("{name}; on it: {}", entities::summary(&grid.entities));
+        }
         response
             .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
         let at = response.interact_pointer_pos();
@@ -971,6 +990,57 @@ impl ViewComponent for TileGrid {
         out
     }
 }
+
+/// A marker for `entity` over its cell `at`: a dot in its group's color
+/// (one of [`MARKER_COLORS`], by the order groups first appear in `all`)
+/// with its group's initial when the cell is big enough to read it.
+fn draw_entity(
+    painter: &Painter,
+    theme: &Theme,
+    all: &[entities::Entity],
+    entity: &entities::Entity,
+    at: Rect,
+) {
+    let mut groups: Vec<&str> = Vec::new();
+    for one in all {
+        if !groups.contains(&one.group.as_str()) {
+            groups.push(&one.group);
+        }
+    }
+    let place = groups
+        .iter()
+        .position(|group| *group == entity.group)
+        .unwrap_or(0);
+    let color = MARKER_COLORS[place % MARKER_COLORS.len()];
+    let radius = (at.width() * 0.32).max(3.0);
+    painter.circle(at.center(), radius, color, Stroke::new(1.5, Color32::WHITE));
+    if at.width() >= MIN_MARKED {
+        let initial: String = entity
+            .group
+            .chars()
+            .take(1)
+            .flat_map(char::to_uppercase)
+            .collect();
+        painter.text(
+            at.center(),
+            egui::Align2::CENTER_CENTER,
+            initial,
+            theme.font(radius * 1.1),
+            Color32::WHITE,
+        );
+    }
+}
+
+/// The colors of things on a map, by group.
+pub const MARKER_COLORS: [Color32; 5] = [
+    Color32::from_rgb(255, 149, 0),
+    Color32::from_rgb(175, 82, 222),
+    Color32::from_rgb(255, 45, 85),
+    Color32::from_rgb(0, 122, 255),
+    Color32::from_rgb(52, 199, 89),
+];
+
+pub mod entities;
 
 #[cfg(test)]
 mod tests;
