@@ -18,7 +18,7 @@
 use polywright_backend::tools::SlicePlanned;
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Actor, Envelope, Mutation, Origin};
-use polywright_core::command::{CommandSpec, workflow};
+use polywright_core::command::{CommandCategory, CommandSpec, workflow};
 use polywright_core::kind::COMMAND;
 use polywright_core::project_map::ProjectMap;
 
@@ -92,7 +92,44 @@ pub(crate) fn planned(
         made.push((id, spec));
     }
     told_apart(&mut made, existing);
+    prepared_first(&mut made, sources);
     made
+}
+
+/// The stages whose commands prepare a project for the rest (importing
+/// its assets, installing what it needs, generating code), in any case.
+pub(crate) const PREPARE_STAGES: [&str; 6] = [
+    "import", "prepare", "setup", "install", "generate", "codegen",
+];
+
+/// Give each of `made` that checks or runs the project (a `check` or
+/// `run` command) what the project's evidence says prepares it, from
+/// `sources`: each command of a prepare stage ([`PREPARE_STAGES`]), in
+/// order, runs before it in the same press. Live run 13's Playtest ran
+/// on a project whose art was never imported, said `No loader found` and
+/// exited 0.
+fn prepared_first(made: &mut [(String, CommandSpec)], sources: &[(String, String)]) {
+    let preparing: Vec<workflow::Parsed> = sources
+        .iter()
+        .filter(|(stage, _)| PREPARE_STAGES.contains(&stage.trim().to_lowercase().as_str()))
+        .filter_map(|(_, text)| workflow::parse(text))
+        .collect();
+    // A step runs in its command's folder with its variables: one with its
+    // own can't run before another.
+    let prepares: Vec<Vec<String>> = preparing
+        .iter()
+        .filter(|parsed| parsed.cwd.is_none() && parsed.env.is_empty())
+        .map(|parsed| parsed.argv.clone())
+        .collect();
+    let checks = made.iter_mut().filter(|(_, spec)| {
+        let prepares_itself = preparing
+            .iter()
+            .any(|parsed| parsed.argv == spec.argv && parsed.cwd == spec.cwd);
+        matches!(spec.category, CommandCategory::Check | CommandCategory::Run) && !prepares_itself
+    });
+    for (_, spec) in checks {
+        spec.before = prepares.clone();
+    }
 }
 
 /// Give each of `made` whose title another command has (of `made`, or

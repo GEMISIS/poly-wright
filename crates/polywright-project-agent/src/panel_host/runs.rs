@@ -29,7 +29,7 @@ use panel_spec::slice::{Actor, Mutation, Origin};
 use panel_spec::{ActionState, ErrorCode, PanelError, Where};
 use polywright_context::Envelope;
 use polywright_context::item::ItemKey;
-use polywright_core::command::{CommandSpec, RunStatus, error_lines, tail};
+use polywright_core::command::{CommandSpec, RunStatus, error_lines, log_tail, tail};
 use polywright_core::kind::RUN;
 use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
 use polywright_core::{ActivityKind, ActivityOutcome};
@@ -114,12 +114,32 @@ impl Runs {
     }
 }
 
-/// Where a run that ended as `exit`, saying `stderr`, leaves its button:
-/// done, stopped, or failed with why (its time ran out, the last line it
-/// said on its error stream, or how it exited).
-pub(crate) fn ended_state(exit: &Exit, stderr: &str) -> ActionState {
+/// How a run that ended as `exit` saying `errors` ([`error_lines`]) went:
+/// as it exited, but failed when it exited 0 having said errors (live run
+/// 13's Godot check said a dozen and exited 0).
+pub(crate) fn judged(exit: &Exit, errors: &[String]) -> RunStatus {
+    match (exit.status(), errors.is_empty()) {
+        (RunStatus::Succeeded, false) => RunStatus::Failed,
+        (status, _) => status,
+    }
+}
+
+/// "Failed: 3 error lines".
+pub(crate) fn said_errors(count: usize) -> String {
+    match count {
+        1 => "Failed: 1 error line".to_owned(),
+        n => format!("Failed: {n} error lines"),
+    }
+}
+
+/// Where a run that ended as `exit`, saying `stderr` and `errors`, leaves
+/// its button: done, stopped, or failed with why (how many error lines it
+/// said though it exited 0, its time ran out, the last line it said on its
+/// error stream, or how it exited).
+pub(crate) fn ended_state(exit: &Exit, stderr: &str, errors: &[String]) -> ActionState {
     let reason = match exit.status() {
-        RunStatus::Succeeded => return ActionState::Done,
+        RunStatus::Succeeded if errors.is_empty() => return ActionState::Done,
+        RunStatus::Succeeded => said_errors(errors.len()),
         RunStatus::Cancelled => return ActionState::Stopped,
         RunStatus::TimedOut => "It ran out of time.".to_owned(),
         _ => match stderr
@@ -192,6 +212,7 @@ impl Service {
                     command: command.to_owned(),
                     title: spec.label(),
                     argv: spec.argv.clone(),
+                    before: spec.before.clone(),
                     cwd: spec.cwd.clone(),
                     env: spec.env.clone(),
                     timeout_s: spec.timeout_s,
@@ -361,6 +382,7 @@ impl Service {
             item: item.clone(),
             title,
             activity,
+            fails_on: spec.fails_on.clone(),
         };
         let done: runner::Done = Box::new(move |exit, output| {
             // A service gone has no one to tell.
@@ -407,6 +429,7 @@ impl Service {
                     item: &item,
                     status: RunStatus::Failed,
                     exit: None,
+                    errors: vec![why.clone()],
                 };
                 self.record_run(&origin, &ran, "", &why);
                 self.finish_activity(
@@ -439,21 +462,30 @@ impl Service {
         let origin = Origin::Panel {
             id: ended.panel.clone(),
         };
+        let (stdout, stderr) = (&output.stdout, &output.stderr);
+        let errors = error_lines(stdout, stderr, &ended.fails_on, !exit.success);
         let run = Ran {
             command: &ended.command,
             item: &ended.item,
-            status: exit.status(),
+            status: judged(exit, &errors),
             exit: exit.code,
+            errors: errors.clone(),
         };
-        self.record_run(&origin, &run, &output.stdout, &output.stderr);
-        self.finish_activity(ended.activity, runner::outcome(exit));
+        self.record_run(&origin, &run, stdout, stderr);
+        let outcome = match (exit.success, errors.len()) {
+            (true, 1..) => ActivityOutcome::Failed {
+                message: said_errors(errors.len()),
+            },
+            _ => runner::outcome(exit),
+        };
+        self.finish_activity(ended.activity, outcome);
         self.emit(Event::Panel(PanelEvent::Running {
             panel: ended.panel.clone(),
             run: ended.run,
             title: ended.title.clone(),
             going: false,
         }));
-        let state = ended_state(exit, &output.stderr);
+        let state = ended_state(exit, stderr, &errors);
         self.run_changed(&ended.panel, &ended.command, ended.run, &ended.title, state);
     }
 
@@ -478,12 +510,12 @@ impl Service {
             .into_iter()
             .map(|(path, value)| (run.item, path.to_owned(), value))
             .collect();
-        let failed = run.status != RunStatus::Succeeded;
         let mut last = json!({
             "run": run.item,
             "status": run.status.as_str(),
             "ended": ended,
-            "errors": error_lines(stderr, failed),
+            "errors": run.errors,
+            "log": log_tail(stdout, stderr),
         });
         if let Some(code) = run.exit {
             last["exit"] = json!(code);
@@ -526,6 +558,8 @@ struct Ran<'a> {
     status: RunStatus,
     /// Its exit code, when it exited.
     exit: Option<i32>,
+    /// The error lines it said ([`error_lines`]).
+    errors: Vec<String>,
 }
 
 /// A run that started, as its end needs it.
@@ -542,6 +576,8 @@ struct Ended {
     title: String,
     /// Its activity.
     activity: polywright_core::ActivityId,
+    /// What in its output means it failed ([`CommandSpec::fails_on`]).
+    fails_on: Vec<String>,
 }
 
 #[cfg(test)]

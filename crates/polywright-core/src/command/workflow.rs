@@ -232,6 +232,8 @@ pub fn from_text(stage: &str, text: &str) -> Option<CommandSpec> {
         env: parsed.env,
         params: Map::new(),
         timeout_s: None,
+        before: Vec::new(),
+        fails_on: Vec::new(),
     })
 }
 

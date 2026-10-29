@@ -779,12 +779,16 @@ fn proposals(ui: &mut Ui, instance: &str, changes: &[panel_spec::slice::Mutation
     answer
 }
 
-/// Where and how a run runs, in one line for its approval strip: its
-/// folder, the names of the variables it adds (never their values), its
+/// Where and how a run runs, in one line for its approval strip: what
+/// runs before it (approved with it), its folder, the names of the variables it adds (never their values), its
 /// time limit, and the scripts "Always allow" is pinned to. `None` when it
 /// runs at the root with nothing else to say.
 pub(crate) fn run_context(ask: &RunAsk) -> Option<String> {
     let mut parts = Vec::new();
+    if !ask.before.is_empty() {
+        let steps: Vec<String> = ask.before.iter().map(|argv| argv.join(" ")).collect();
+        parts.push(format!("first runs {}", steps.join(", then ")));
+    }
     if let Some(cwd) = &ask.cwd {
         parts.push(format!("in {cwd}"));
     }

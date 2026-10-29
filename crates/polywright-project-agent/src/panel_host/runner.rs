@@ -12,7 +12,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -64,22 +64,44 @@ pub(crate) struct Output {
     pub(crate) stderr: String,
 }
 
-/// A running process's handle: stopping it stops its whole group.
+/// A run's handle: stopping it stops the whole group of the process going
+/// now, and starts none after it.
 #[derive(Debug)]
 pub(crate) struct Stop {
     /// Whether it was cancelled.
     cancelled: AtomicBool,
-    /// The process group it leads.
-    pid: u32,
+    /// The process group going now: the step before the command, or the
+    /// command.
+    pid: AtomicU32,
 }
 
 impl Stop {
+    /// The process group `pid` is the one going now; stopped already, it
+    /// stops at once.
+    fn going(&self, pid: u32) {
+        self.pid.store(pid, Ordering::SeqCst);
+        if self.cancelled.load(Ordering::SeqCst) {
+            process::kill_group(pid);
+        }
+    }
+
     /// Stop it (once).
     pub(crate) fn cancel(&self) {
         if !self.cancelled.swap(true, Ordering::SeqCst) {
-            process::kill_group(self.pid);
+            process::kill_group(self.pid.load(Ordering::SeqCst));
         }
     }
+}
+
+/// What a run runs, in order: each step `spec` declares before it (in
+/// its folder, with its variables), then `spec` itself.
+fn steps(spec: &CommandSpec) -> Vec<CommandSpec> {
+    let before = spec.before.iter().map(|argv| CommandSpec {
+        argv: argv.clone(),
+        before: Vec::new(),
+        ..spec.clone()
+    });
+    before.chain([spec.clone()]).collect()
 }
 
 /// What to do once a run ends.
@@ -97,48 +119,61 @@ pub(crate) fn start(
     done: Done,
 ) -> Result<Arc<Stop>, String> {
     let started = Instant::now();
-    let mut child = spawn(root, apps, spec, jobs)?;
+    let mut steps = steps(spec).into_iter();
+    let first = steps.next().expect("a run has its command");
+    let child = spawn(root, apps, &first, jobs.runtime())?;
     let pid = child.id().expect("a child that just started has an id");
     let stop = Arc::new(Stop {
         cancelled: AtomicBool::new(false),
-        pid,
+        pid: AtomicU32::new(pid),
     });
     let runtime = jobs.runtime().clone();
     let timeout = spec.timeout_s.map(Duration::from_secs);
     let stopping = Arc::clone(&stop);
+    let (root, apps) = (root.to_path_buf(), apps.to_vec());
+    let job_runtime = jobs.runtime().clone();
     jobs.run("running a panel's command", move || {
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let stderr = child.stderr.take().expect("stderr is piped");
         let (out, err) = (
             Arc::new(Mutex::new(Vec::new())),
             Arc::new(Mutex::new(Vec::new())),
         );
         let (out_in, err_in) = (Arc::clone(&out), Arc::clone(&err));
         let exit = runtime.block_on(async move {
-            let waited = async {
-                let (_, _, status) = tokio::join!(
-                    forward(stdout, &out_in),
-                    forward(stderr, &err_in),
-                    child.wait()
-                );
-                status.ok()
-            };
-            let mut waited = std::pin::pin!(waited);
-            let limit = timeout.unwrap_or(Duration::MAX);
-            let (status, timed_out) = match tokio::time::timeout(limit, waited.as_mut()).await {
-                Ok(status) => (status, false),
-                Err(_) => {
-                    process::kill_group(stopping.pid);
-                    (waited.await, true)
+            let limit = started + timeout.unwrap_or(Duration::from_secs(u64::from(u32::MAX)));
+            let mut child = child;
+            let mut step = first;
+            loop {
+                let exit = waited(&mut child, (&out_in, &err_in), limit, &stopping, started).await;
+                let last = steps.len() == 0;
+                if !exit.success || last {
+                    // A step before the command that failed says which.
+                    if !exit.success && !last && !exit.cancelled {
+                        let said = format!(
+                            "error: `{}`, run before the command, failed\n",
+                            step.argv.join(" ")
+                        );
+                        lock_bytes(&err_in).extend_from_slice(said.as_bytes());
+                    }
+                    break exit;
                 }
-            };
-            let cancelled = stopping.cancelled.load(Ordering::SeqCst);
-            Exit {
-                code: status.and_then(|status| status.code()),
-                success: status.is_some_and(|status| status.success()) && !cancelled && !timed_out,
-                cancelled,
-                timed_out,
-                duration_ms: started.elapsed().as_millis() as u64,
+                step = steps.next().expect("a step is left");
+                match spawn(&root, &apps, &step, &job_runtime) {
+                    Ok(next) => {
+                        let pid = next.id().expect("a child that just started has an id");
+                        stopping.going(pid);
+                        child = next;
+                    }
+                    Err(why) => {
+                        lock_bytes(&err_in).extend_from_slice(format!("error: {why}\n").as_bytes());
+                        break Exit {
+                            code: None,
+                            success: false,
+                            cancelled: false,
+                            timed_out: false,
+                            duration_ms: started.elapsed().as_millis() as u64,
+                        };
+                    }
+                }
             }
         });
         let text = |bytes: &Mutex<Vec<u8>>| {
@@ -217,7 +252,7 @@ fn spawn(
     root: &Path,
     apps: &[PathBuf],
     spec: &CommandSpec,
-    jobs: &Jobs,
+    runtime: &tokio::runtime::Handle,
 ) -> Result<tokio::process::Child, String> {
     let (cwd, argv) = resolved(root, apps, spec)?;
     let (program, args) = argv
@@ -231,7 +266,7 @@ fn spawn(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     process::group(&mut std_command);
-    let _entered = jobs.runtime().enter();
+    let _entered = runtime.enter();
     tokio::process::Command::from(std_command)
         .spawn()
         .map_err(|error| format!("{program} couldn't start: {error}"))
@@ -261,6 +296,46 @@ pub(crate) fn through_interpreter(cwd: &Path, argv: &[String]) -> Vec<String> {
             .into_iter()
             .chain(argv.iter().cloned())
             .collect(),
+    }
+}
+
+/// The bytes kept in `kept`, to add to.
+fn lock_bytes(kept: &Mutex<Vec<u8>>) -> std::sync::MutexGuard<'_, Vec<u8>> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How `child`, one step of a run that `started` then, ended: its output
+/// kept in `out` and `err`, stopped group-wide past `limit` (timed out) or
+/// when `stop` was cancelled.
+async fn waited(
+    child: &mut tokio::process::Child,
+    (out, err): (&Mutex<Vec<u8>>, &Mutex<Vec<u8>>),
+    limit: Instant,
+    stop: &Stop,
+    started: Instant,
+) -> Exit {
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let waiting = async {
+        let (_, _, status) = tokio::join!(forward(stdout, out), forward(stderr, err), child.wait());
+        status.ok()
+    };
+    let mut waiting = std::pin::pin!(waiting);
+    let left = limit.saturating_duration_since(Instant::now());
+    let (status, timed_out) = match tokio::time::timeout(left, waiting.as_mut()).await {
+        Ok(status) => (status, false),
+        Err(_) => {
+            process::kill_group(stop.pid.load(Ordering::SeqCst));
+            (waiting.await, true)
+        }
+    };
+    let cancelled = stop.cancelled.load(Ordering::SeqCst);
+    Exit {
+        code: status.and_then(|status| status.code()),
+        success: status.is_some_and(|status| status.success()) && !cancelled && !timed_out,
+        cancelled,
+        timed_out,
+        duration_ms: started.elapsed().as_millis() as u64,
     }
 }
 

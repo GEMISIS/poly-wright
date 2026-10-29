@@ -194,7 +194,7 @@ impl ViewComponent for Command {
         cx: &ViewCx<'_>,
         slice: &ModelSlice,
         _props: &Props<'_>,
-        _state: &mut ComponentState,
+        state: &mut ComponentState,
     ) -> ViewResponse {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return ViewResponse::default();
@@ -226,6 +226,8 @@ impl ViewComponent for Command {
                 live_line(ui, theme, state);
                 return ViewResponse::default();
             }
+            // Its record says how its newest run went, whole.
+            _ if last.is_some() => {}
             // Ended a moment ago: how, with why it failed on hover.
             (Some(state), _) => {
                 let why = match state {
@@ -242,7 +244,7 @@ impl ViewComponent for Command {
             }
         }
         if let Some(last) = last {
-            last_run(ui, theme, last);
+            last_run(ui, theme, last, state);
         }
         ViewResponse::default()
     }
@@ -252,11 +254,29 @@ impl ViewComponent for Command {
 /// on hover.
 pub const SHOWN_ERRORS: usize = 3;
 
-/// What a command's `last_run` says under its status: its exit code, when
-/// it ended and how many errors it said, then the first
-/// [`SHOWN_ERRORS`] of them (each whole, wrapped) and how many more,
-/// every one on hover.
-fn last_run(ui: &mut Ui, theme: &Theme, last: &Value) {
+/// What the button that shows a run's whole log says.
+pub const SHOW_LOG: &str = "Show the log";
+/// What the button that hides it again says.
+pub const HIDE_LOG: &str = "Hide the log";
+/// The tallest a run's log shown on its card gets before it scrolls.
+pub const LOG_HEIGHT: f32 = 220.0;
+
+/// How a run that ended `status` saying `errors` reads on its card: a
+/// failure with error lines says how many ("Failed: 3 error lines", its
+/// exit code 0 or not); anything else its status.
+pub fn status_words(status: &str, errors: usize) -> String {
+    match (status, errors) {
+        ("failed", 1) => "Failed: 1 error line".to_owned(),
+        ("failed", 2..) => format!("Failed: {errors} error lines"),
+        (status, _) => status.to_owned(),
+    }
+}
+
+/// A command's `last_run`: its status ([`status_words`]), its exit code,
+/// when it ended and how many errors it said, then the first
+/// [`SHOWN_ERRORS`] of them (each whole, wrapped) and how many more (every
+/// one on hover), and its log, shown on the card at a press ([`SHOW_LOG`]).
+fn last_run(ui: &mut Ui, theme: &Theme, last: &Value, state: &mut ComponentState) {
     let errors: Vec<&str> = last
         .get("errors")
         .and_then(Value::as_array)
@@ -264,6 +284,17 @@ fn last_run(ui: &mut Ui, theme: &Theme, last: &Value) {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
+    let status = last
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("ended");
+    let words = status_words(status, errors.len());
+    ui.horizontal(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+        ui.painter()
+            .circle_filled(rect.center(), 5.0, theme.status(status));
+        ui.label(egui::RichText::new(words).color(theme.status(status)));
+    });
     let mut said = Vec::new();
     if let Some(code) = last.get("exit").and_then(Value::as_i64) {
         said.push(format!("exit {code}"));
@@ -297,6 +328,33 @@ fn last_run(ui: &mut Ui, theme: &Theme, last: &Value) {
                 .color(theme.text_tertiary),
         )
         .on_hover_text(errors.join("\n"));
+    }
+    let Some(log) = last
+        .get("log")
+        .and_then(Value::as_str)
+        .filter(|log| !log.is_empty())
+    else {
+        return;
+    };
+    let shown = state.get("log").and_then(Value::as_bool).unwrap_or(false);
+    let label = if shown { HIDE_LOG } else { SHOW_LOG };
+    let style = crate::controls::ButtonStyle::Plain;
+    if crate::controls::button(ui, label, style, true).clicked() {
+        if !state.is_object() {
+            *state = Value::Object(serde_json::Map::new());
+        }
+        state["log"] = Value::Bool(!shown);
+    }
+    if shown {
+        egui::ScrollArea::vertical()
+            .max_height(LOG_HEIGHT)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                let text = egui::RichText::new(log)
+                    .font(theme.mono())
+                    .color(theme.text_secondary);
+                ui.add(egui::Label::new(text).wrap());
+            });
     }
 }
 

@@ -32,6 +32,8 @@ fn spec(argv: &[&str]) -> CommandSpec {
         params: Default::default(),
         category: CommandCategory::Check,
         timeout_s: None,
+        before: Vec::new(),
+        fails_on: Vec::new(),
     }
 }
 
@@ -273,4 +275,20 @@ fn a_command_whose_program_is_missing_says_so_without_running_it() {
     elsewhere.cwd = Some("../outside".to_owned());
     assert!(why(&elsewhere).is_some());
     assert!(!root.join("sub/ran").exists() && !root.join("ran").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_step_that_starts_after_its_run_was_stopped_stops_at_once() {
+    let mut child = std::process::Command::new("sleep");
+    child.arg("30");
+    process::group(&mut child);
+    let mut child = child.spawn().unwrap();
+    let stop = Stop {
+        cancelled: AtomicBool::new(true),
+        pid: AtomicU32::new(0),
+    };
+    stop.going(child.id());
+    let status = child.wait().unwrap();
+    assert!(!status.success());
 }

@@ -20,6 +20,7 @@ fn ask(run: u64) -> RunAsk {
         command: "command/t".to_owned(),
         title: "T".to_owned(),
         argv: vec!["t".to_owned()],
+        before: Vec::new(),
         cwd: None,
         env: Default::default(),
         timeout_s: None,

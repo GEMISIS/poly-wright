@@ -533,6 +533,8 @@ pub struct RunAsk {
     pub title: String,
     /// What it runs.
     pub argv: Vec<String>,
+    /// What runs before it, in order, in the same run: approved with it.
+    pub before: Vec<Vec<String>>,
     /// The folder it runs in, relative to the project root (the root
     /// when `None`).
     pub cwd: Option<String>,

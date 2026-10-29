@@ -182,6 +182,53 @@ fn a_command_shows_its_last_runs_status_exit_code_and_error_lines() {
 }
 
 #[test]
+fn a_run_that_exited_0_saying_errors_reads_failed_and_shows_its_log() {
+    // Live run 13's Playtest said `No loader found` and exited 0.
+    let slice = ModelSlice::Item {
+        item: item(
+            "command",
+            "play",
+            json!({"title": "Playtest", "argv": ["godot"], "last_run": {
+                "status": "failed", "exit": 0,
+                "errors": ["ERROR: No loader found", "ERROR: b"],
+                "log": "Godot Engine v4\nERROR: No loader found\nERROR: b"
+            }}),
+        ),
+    };
+    let mut bench = ViewBench::new(slice);
+    // A run that just ended says so too; the record says it whole.
+    bench.host.actions = vec![panel_spec::Action {
+        key: ActionKey::command("command/play"),
+        state: ActionState::Failed {
+            reason: "Failed: 2 error lines".into(),
+        },
+        title: String::new(),
+        since_ms: 0,
+    }];
+    let mut harness = view_harness(Command, bench, egui::vec2(320.0, 500.0));
+    assert!(harness.query_by_label("Failed: 2 error lines").is_some());
+    assert!(harness.query_by_label("exit 0 · 2 errors").is_some());
+    assert!(
+        harness
+            .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: b")
+            .is_none()
+    );
+    harness.get_by_label(SHOW_LOG).click();
+    harness.run();
+    assert!(
+        harness
+            .query_by_label("Godot Engine v4\nERROR: No loader found\nERROR: b")
+            .is_some()
+    );
+    harness.get_by_label(HIDE_LOG).click();
+    harness.run();
+    assert!(harness.query_by_label(SHOW_LOG).is_some());
+    assert_eq!(status_words("succeeded", 0), "succeeded");
+    assert_eq!(status_words("failed", 1), "Failed: 1 error line");
+    assert_eq!(status_words("failed", 0), "failed");
+}
+
+#[test]
 fn an_asset_slice_is_the_item_it_came_from() {
     let slice = ModelSlice::Asset {
         item: item(

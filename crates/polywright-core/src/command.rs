@@ -1,5 +1,6 @@
 //! Commands as items: a `command` item declares something to run (its
-//! argv, working folder, environment, category and time limit), and each
+//! argv, what must run before it, working folder, environment, category,
+//! time limit and what in its output means it failed), and each
 //! time it runs a `run` item records how it went. Both are core kinds (see
 //! [`crate::kind::COMMAND`] and [`crate::kind::RUN`]); a panel shows them
 //! with `view.command` and `view.log`, and runs one only when the user
@@ -108,6 +109,17 @@ pub struct CommandSpec {
     /// How long it may run, in seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_s: Option<u64>,
+    /// What must run before it, in order, in the same run (an import, a
+    /// build): each a program and its arguments, in its folder with its
+    /// variables. The run stops at the first that fails. They are part of
+    /// what is approved ([`CommandSpec::template_hash`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub before: Vec<Vec<String>>,
+    /// What in its output means it failed, whatever its exit code: a line
+    /// holding any of these is an error line ([`error_lines`]). None
+    /// declared: the lines that say they are errors.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fails_on: Vec<String>,
 }
 
 /// The default category: a check.
@@ -130,8 +142,8 @@ impl CommandSpec {
         }
     }
 
-    /// The hash of what it runs: its argv, folder, environment, category
-    /// and time limit (not its title), and the contents of the project
+    /// The hash of what it runs: its argv, what runs before it, folder,
+    /// environment, category and time limit (not its title), and the contents of the project
     /// files its argv names ([`CommandSpec::scripts`]), so a script
     /// rewritten since asks again. "Always allow" is pinned to it.
     pub fn template_hash(&self, root: &Path) -> ContentHash {
@@ -146,13 +158,14 @@ impl CommandSpec {
             "env": self.env,
             "category": self.category,
             "timeout_s": self.timeout_s,
+            "before": self.before,
             "scripts": scripts,
         });
         ContentHash::of(template.to_string().as_bytes())
     }
 
     /// The project files (relative to `root`, `/`-separated) its argv
-    /// names, found from its folder: a script it runs, a file it reads.
+    /// (or a step before it) names, found from its folder: a script it runs, a file it reads.
     pub fn scripts(&self, root: &Path) -> Vec<String> {
         self.script_files(root)
             .into_iter()
@@ -167,7 +180,8 @@ impl CommandSpec {
         };
         let folder = self.cwd.as_deref().unwrap_or_default();
         let mut found: Vec<(String, PathBuf)> = Vec::new();
-        for arg in self.argv.iter().filter(|arg| !arg.is_empty()) {
+        let before = self.before.iter().flatten();
+        for arg in before.chain(&self.argv).filter(|arg| !arg.is_empty()) {
             let named = Path::new(folder).join(arg);
             let Ok(full) = crate::project_file::contained(root, &named.to_string_lossy()) else {
                 continue;
@@ -266,22 +280,41 @@ pub fn tail(text: &str) -> String {
     format!("[earlier output cut]\n{kept}")
 }
 
+/// The most lines of its last run's log a command keeps.
+pub const MAX_LOG_LINES: usize = 200;
+
+/// A run's log, as its command keeps it for its card: what it said on its
+/// output stream, then on its error stream, their last
+/// [`MAX_LOG_LINES`] lines (its run item keeps the rest).
+pub fn log_tail(stdout: &str, stderr: &str) -> String {
+    let lines: Vec<&str> = stdout.lines().chain(stderr.lines()).collect();
+    let kept = &lines[lines.len().saturating_sub(MAX_LOG_LINES)..];
+    kept.join("\n")
+}
+
 /// The most error lines a command keeps of its last run.
 pub const MAX_ERROR_LINES: usize = 20;
 
 /// The most characters of one error line a command keeps.
 pub const MAX_ERROR_CHARS: usize = 300;
 
-/// The error lines of what a run said on its error stream, `stderr`, in
-/// order: each line that says it is an error (`ERROR: ...`, `SCRIPT
-/// ERROR: ...`, `error[E0425]: ...`, `fatal: ...`, a panic), never the
-/// trace lines under it. A run that `failed` saying none of those gives
-/// its last line, which is where a failure says why. At most
-/// [`MAX_ERROR_LINES`], each cut to [`MAX_ERROR_CHARS`] characters.
-pub fn error_lines(stderr: &str, failed: bool) -> Vec<String> {
-    let says_error = |line: &str| {
+/// The error lines of a run that said `stdout` and `stderr`, in order. A
+/// command that declares what means it failed (`fails_on`) has each line
+/// of either stream holding one of those. One that declares none has the
+/// lines its error stream says are errors: starting with `error`,
+/// `fatal`, `panic` or `traceback` in any case (`ERROR: ...`,
+/// `error[E0425]: ...`, a Python traceback), or saying ` error:`,
+/// ` error[` (`SCRIPT ERROR: ...`) or `panicked at`; never the trace lines
+/// under them, and never its output stream, where a tool may print the
+/// word in passing (a test named for it). A run that `failed` saying
+/// none of those gives its error stream's last line, which is where a
+/// failure says why. At most [`MAX_ERROR_LINES`], each cut to
+/// [`MAX_ERROR_CHARS`] characters.
+pub fn error_lines(stdout: &str, stderr: &str, fails_on: &[String], failed: bool) -> Vec<String> {
+    let declared = |line: &&str| fails_on.iter().any(|said| line.contains(said.as_str()));
+    let says_error = |line: &&str| {
         let lower = line.to_lowercase();
-        ["error", "fatal", "panic"]
+        ["error", "fatal", "panic", "traceback"]
             .iter()
             .any(|word| lower.starts_with(word))
             || [" error:", " error[", "panicked at"]
@@ -292,7 +325,13 @@ pub fn error_lines(stderr: &str, failed: bool) -> Vec<String> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
-    let mut errors: Vec<&str> = lines.clone().filter(|line| says_error(line)).collect();
+    let mut errors: Vec<&str> = match fails_on.is_empty() {
+        true => lines.clone().filter(says_error).collect(),
+        false => {
+            let out = stdout.lines().map(str::trim);
+            out.chain(lines.clone()).filter(declared).collect()
+        }
+    };
     if errors.is_empty() && failed {
         errors.extend(lines.next_back());
     }
@@ -316,7 +355,7 @@ mod tests {
         let godot = "ERROR: No loader found for resource: res://a.png\n   at: _load \
                      (core/io/resource_loader.cpp:358)\n\nSCRIPT ERROR: Invalid call.\n";
         assert_eq!(
-            error_lines(godot, false),
+            error_lines("", godot, &[], false),
             [
                 "ERROR: No loader found for resource: res://a.png",
                 "SCRIPT ERROR: Invalid call."
@@ -325,22 +364,67 @@ mod tests {
         let rust =
             "   Compiling x\nerror[E0425]: cannot find value\nthread 'main' panicked at x.rs\n";
         assert_eq!(
-            error_lines(rust, true),
+            error_lines("", rust, &[], true),
             [
                 "error[E0425]: cannot find value",
                 "thread 'main' panicked at x.rs"
             ]
         );
         assert_eq!(
-            error_lines("warming up\nno such file\n\n", true),
+            error_lines("", "warming up\nno such file\n\n", &[], true),
             ["no such file"]
         );
-        assert!(error_lines("warming up\n", false).is_empty());
+        assert!(error_lines("error: in stdout", "warming up\n", &[], false).is_empty());
         let many = "error: x\n".repeat(MAX_ERROR_LINES + 5) + &"error: ".repeat(100);
-        let kept = error_lines(&many, true);
+        let kept = error_lines("", &many, &[], true);
         assert_eq!(kept.len(), MAX_ERROR_LINES);
-        let long = error_lines(&format!("fatal: {}", "y".repeat(1000)), true);
+        let long = error_lines("", &format!("fatal: {}", "y".repeat(1000)), &[], true);
         assert_eq!(long[0].chars().count(), MAX_ERROR_CHARS);
+        let python = "Traceback (most recent call last):\n  File \"a.py\"\n";
+        assert_eq!(
+            error_lines("", python, &[], true),
+            ["Traceback (most recent call last):"]
+        );
+        // Declared, its patterns are what count, in either stream.
+        let declared = ["No loader found".to_owned(), "FAIL".to_owned()];
+        assert_eq!(
+            error_lines(
+                "ok\nFAIL: hop\n",
+                "ERROR: x\nNo loader found: a\n",
+                &declared,
+                false
+            ),
+            ["FAIL: hop", "No loader found: a"]
+        );
+    }
+
+    #[test]
+    fn a_runs_log_keeps_its_last_lines_output_then_errors() {
+        assert_eq!(log_tail("a\nb\n", "c\n"), "a\nb\nc");
+        let many = "x\n".repeat(MAX_LOG_LINES) + "last";
+        let kept = log_tail(&many, "");
+        assert_eq!(kept.lines().count(), MAX_LOG_LINES);
+        assert!(kept.ends_with("last"));
+    }
+
+    #[test]
+    fn what_runs_before_a_command_is_part_of_what_is_approved() {
+        let root = tempfile::tempdir().unwrap();
+        let mut spec = CommandSpec::from_fields(&fields(json!({"argv": ["godot"]}))).unwrap();
+        let alone = spec.template_hash(root.path());
+        spec.before = vec![vec!["godot".to_owned(), "--import".to_owned()]];
+        assert_ne!(spec.template_hash(root.path()), alone);
+        // What fails it judges a run, not what runs: the same approval.
+        let before = spec.template_hash(root.path());
+        spec.fails_on = vec!["ERROR".to_owned()];
+        assert_eq!(spec.template_hash(root.path()), before);
+        // A script a step runs is pinned too.
+        std::fs::write(root.path().join("prep.sh"), "echo hi").unwrap();
+        spec.before.push(vec!["prep.sh".to_owned()]);
+        assert_eq!(spec.scripts(root.path()), ["prep.sh"]);
+        // Read back from its item as written.
+        let read = CommandSpec::from_fields(&spec.to_fields()).unwrap();
+        assert_eq!(read, spec);
     }
 
     #[test]

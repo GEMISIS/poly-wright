@@ -117,6 +117,40 @@ fn two_checks_of_a_slice_get_titles_that_say_what_each_runs() {
     assert_eq!(one, ["Check"]);
 }
 
+#[test]
+fn what_the_project_says_prepares_it_runs_before_its_checks_and_runs() {
+    let sources: Vec<(String, String)> = [
+        ("Import", "godot --headless --import"),
+        ("check", "godot --headless --path . --quit-after 180"),
+        ("build", "make"),
+        ("setup", "cd tools && npm ci"),
+    ]
+    .iter()
+    .map(|(stage, text)| ((*stage).to_owned(), (*text).to_owned()))
+    .collect();
+    let planned = planned(&sources, &[]);
+    let import = vec![
+        "godot".to_owned(),
+        "--headless".to_owned(),
+        "--import".to_owned(),
+    ];
+    let before: Vec<(&str, &Vec<Vec<String>>)> = planned
+        .iter()
+        .map(|(id, spec)| (id.as_str(), &spec.before))
+        .collect();
+    // The check gets the import (a step in another folder can't run in
+    // its), the import and the build nothing.
+    assert_eq!(
+        before,
+        [
+            ("import", &Vec::new()),
+            ("check", &vec![import]),
+            ("build", &Vec::new()),
+            ("setup", &Vec::new()),
+        ]
+    );
+}
+
 /// The titles of the commands `sources` plan, with none there.
 fn planned_titles(sources: &[(String, String)]) -> Vec<String> {
     planned(sources, &[])
