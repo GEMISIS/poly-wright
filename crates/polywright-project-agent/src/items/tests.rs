@@ -557,7 +557,7 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     unit.rig.store.fail.set("load_kinds");
     assert_eq!(
         unit.service
-            .drawing_guide(spriter.produces.iter().collect(), None),
+            .drawing_guide(spriter.produces.iter().collect(), (None, None)),
         None
     );
 }
@@ -594,6 +594,45 @@ fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
         text.contains("covers its whole picture edge to edge"),
         "{text}"
     );
+}
+
+#[test]
+fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
+    // Live run 12's task asked for "a 128x128 tile sheet with 12 ordered
+    // 16x16 tiles", while the guide said never to draw a sheet.
+    use polywright_core::kind::pieces::Sheet;
+    let rig = rig();
+    let kind_def = crate::pieces::tests::sheet_kind(crate::pieces::tests::SHEET);
+    rig.store.inner.save_kind(&kind_def).unwrap();
+    let unit = rig.unit();
+    let tiles = KindRef {
+        kind: kind("tileset"),
+        slot: None,
+    };
+    let names = ["grass".to_owned()];
+    let sheet = Sheet::new((128, 128), (16, 16)).unwrap();
+    let mut job = PiecesJob::packed((&kind("tileset"), "tiles"), "t.png", &names, sheet).unwrap();
+    job.rules = "16x16 pixels".to_owned();
+    let text = unit
+        .service
+        .drawing_guide(vec![&tiles], (None, Some(&job)))
+        .unwrap();
+    assert!(
+        text.contains(
+            "- tileset's tiles is kept as one sheet of 128x128 pixels, pixel art, transparent \
+             background, which PolyWright packs from its pieces, each drawn as a picture of \
+             16x16 pixels."
+        ),
+        "{text}"
+    );
+    assert!(text.ends_with(PIECES_GUIDE), "{text}");
+    // A job for another part is no sheet of this one.
+    job.slot = "other".to_owned();
+    let text = unit
+        .service
+        .drawing_guide(vec![&tiles], (None, Some(&job)))
+        .unwrap();
+    assert!(text.contains("is kept as a picture of 128x128"), "{text}");
 }
 
 #[test]

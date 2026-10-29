@@ -27,8 +27,10 @@
 //! agent's status made "live", a pack the component carries already) is
 //! never a reason to send the panel back. It is kept as polish, flagged
 //! with why ([`undoable`]). A panel written again after its look is looked
-//! at once more ([`crate::look_desk::MOST_LOOKS`]), told what it was to
-//! fix, and counts as repaired only when that look finds it gone.
+//! at again, up to [`crate::look_desk::MOST_LOOKS`] times, told what it was
+//! to fix, and counts as repaired only when a later look finds it gone.
+//! The look is told which parts of the project's items are not made yet
+//! ([`unmade_words`]): a view bound to one shows a placeholder.
 //!
 //! The look runs off the designer's polling thread, so a slow model never
 //! holds up the other writers. A bug in it, the camera's or another, is
@@ -548,6 +550,30 @@ pub(crate) fn critique_of(text: &str) -> Option<Critique> {
     serde_json::from_str(json).ok()
 }
 
+/// The most parts not made yet a look is told of.
+const UNMADE_CAP: usize = 20;
+
+/// What the judge is told of the parts not made yet, `unmade`: a view
+/// bound to one shows the runtime's placeholder, never a binding to
+/// change. Live run 12's tile set had no tiles yet, and both its looks sent
+/// the level editor back for a tile gallery showing one card with
+/// the set's initial. `None` when every part is made.
+pub(crate) fn unmade_words(unmade: &[String]) -> Option<String> {
+    let (first, rest) = unmade.split_at(unmade.len().min(UNMADE_CAP));
+    let more = match rest.len() {
+        0 => String::new(),
+        more => format!(", and {more} more"),
+    };
+    (!first.is_empty()).then(|| {
+        format!(
+            "\n\nNot made yet (no file, so a view bound to one shows the runtime's placeholder: \
+             a card with the item's initial or name, an empty well, a hint; never a binding or a \
+             prop to change, and never missing, wrong or empty): {}{more}.",
+            first.join(", ")
+        )
+    })
+}
+
 /// What one look needs, gathered on the polling thread so the look itself
 /// runs on its own.
 pub(crate) struct Look {
@@ -574,6 +600,9 @@ pub(crate) struct Look {
     request: LookRequest,
     /// How long asking Muse may take.
     budget: Duration,
+    /// The parts of the project's items not made yet, as
+    /// `tileset/pond's tiles` ([`Service::unmade_parts`]).
+    unmade: Vec<String>,
 }
 
 impl Service {
@@ -610,6 +639,7 @@ impl Service {
             spec,
             request: request.clone(),
             budget,
+            unmade: self.unmade_parts(),
         };
         self.busy.fetch_add(1, Ordering::SeqCst);
         let guard = BusyGuard(Arc::clone(&self.busy));
@@ -842,6 +872,7 @@ impl Look {
             outline(&self.spec),
             shapes(&self.spec, &Catalog::builtin())
         );
+        text.push_str(&unmade_words(&self.unmade).unwrap_or_default());
         if !self.request.repairing.is_empty() {
             let listed: Vec<String> = self
                 .request

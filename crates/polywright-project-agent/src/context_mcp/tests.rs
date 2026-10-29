@@ -767,7 +767,7 @@ fn what_polywright_keeps_reads_as_items_of_the_core_kinds_and_stays_read_only() 
 /// A clean one-component spec of the panel `id`.
 fn spec(id: &str) -> String {
     format!(
-        "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: {{ item: \"shot/opening\" }}\n"
+        "panel_id: {id}\ntitle: Shots\nlayout: main\ncomponents:\n  - slot: main\n    component: view.field_grid\n    bind: {{ item: \"shot/opening\" }}\n    controllers: [ctl.field_edit]\n"
     )
 }
 
@@ -987,7 +987,7 @@ fn a_look_at_a_written_panel_waits_for_its_verdict_once() {
     let fixed_text = std::fs::read_to_string(work.join(".polywright/panels/shots.yaml")).unwrap();
     let mut second = repair.clone();
     second.hash = panel_hash(&fixed_text);
-    second.round = 2;
+    second.round = look_desk::MOST_LOOKS;
     look_desk::write_verdict(work, "shots", &second);
     let third = spec("shots").replace("title: Shots", "title: Every shot");
     let (third, _) = f.call("write_panel_spec", json!({"spec": third}));

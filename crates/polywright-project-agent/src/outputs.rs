@@ -865,10 +865,19 @@ fn piece_to_fit(
     spec: &ImageSpec,
     (shape, to): (Option<PieceShape>, &MimeType),
 ) -> Result<Vec<u8>, String> {
+    draw(piece_fitted(bytes, spec, (shape, to))?, to)
+}
+
+/// `bytes`, a piece, made to fit `spec` as what it is (`shape`) for a file
+/// of the type `to`: see-through only as a PNG ([`cutout::fit_piece`]).
+fn piece_fitted(
+    bytes: &[u8],
+    spec: &ImageSpec,
+    (shape, to): (Option<PieceShape>, &MimeType),
+) -> Result<image::DynamicImage, String> {
     let clear = to.as_str() == STILL_FORMATS[0];
-    let fitted = cutout::fit_piece(&load(bytes, to)?, spec, (shape, clear))
-        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
-    draw(fitted, to)
+    cutout::fit_piece(&load(bytes, to)?, spec, (shape, clear))
+        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))
 }
 
 /// The item `landing`'s `output` of `kind` fills: the plan's target when it

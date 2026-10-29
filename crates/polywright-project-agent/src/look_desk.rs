@@ -16,14 +16,16 @@
 //!    ([`write_verdict`]). Without a camera it says at once that the look
 //!    can't be judged.
 //! 3. The tool answers with the verdict: what blocks the panel, which its
-//!    writer fixes once, and what would only polish it, which is kept with
+//!    writer fixes, and what would only polish it, which is kept with
 //!    the panel once it lands ([`LookVerdict::polish_notes`]).
 //!
 //! Each panel is looked at most [`MOST_LOOKS`] times a run: once, and,
-//! when that look found something blocking, once more after the writer
+//! while a look found something blocking, once more after the writer
 //! rewrote it, told what it was to fix ([`LookRequest::repairing`]). A
-//! panel counts as repaired only when that second look finds nothing
-//! blocking ([`unrepaired`]): written again is not repaired. Any other look
+//! panel counts as repaired only when a later look finds nothing
+//! blocking ([`unrepaired`]): written again is not repaired. Live run 12's
+//! writers had one repair round: two panels' second looks still found
+//! problems their writers then fixed, and nothing looked again. Any other look
 //! at a panel already judged asks nothing more. A verdict that doesn't come
 //! in time is written by the tool itself as [`Judged::Unjudged`], so the
 //! wait happens once.
@@ -50,9 +52,9 @@ pub const LOOK_POLL: Duration = Duration::from_millis(500);
 /// interval.
 pub(crate) const LOOK_BUDGET_MS: u64 = 80_000;
 
-/// The most looks one panel gets in a run: its look, and one more after
-/// its writer repaired what that look found blocking.
-pub(crate) const MOST_LOOKS: u32 = 2;
+/// The most looks one panel gets in a run: its look, and up to two more,
+/// each after its writer repaired what the look before found blocking.
+pub(crate) const MOST_LOOKS: u32 = 3;
 
 /// A writer's request for a look at a panel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

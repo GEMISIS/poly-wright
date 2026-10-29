@@ -1124,8 +1124,8 @@ fn look_panel(run: &Run, args: &Value, wait: std::time::Duration) -> Result<Valu
 /// What a look that found problems says to do next.
 pub(crate) const REPAIR_FIRST: &str = "Required before you submit: make each change in \
     `required`, write the panel again with items__write_panel_spec, then call \
-    items__look_panel once more. That look checks each of them again, once: the panel counts \
-    as repaired only when it finds them gone. A panel submitted with them is added flagged as \
+    items__look_panel once more. That look checks each of them again: the panel counts as \
+    repaired only when it finds them gone. A panel submitted with them is added flagged as \
     unrepaired.";
 
 /// What a write says when the panel it wrote is still the one a look found

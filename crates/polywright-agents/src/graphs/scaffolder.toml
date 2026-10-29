@@ -249,8 +249,14 @@ Create the starting setup in `plan`.
   the install it names, and its check command when it has one. Install only
   the dependencies the plan names, pinned in the project's own manifest. No
   global installs.
-- Build in a scratch or out-of-tree folder when the tool allows it; when the
-  project uses git, make sure `.gitignore` lists the tool's output folder.
+- Build in a scratch or out-of-tree folder when the tool allows it. A tool
+  you run that leaves its cache or output in the project (an engine's
+  import cache, a build folder) must have it listed in the project's
+  ignore file, whether or not the project uses git:
+  PolyWright's landing leaves out what it lists, and lands everything else.
+  Add the tool's own standard entries (the ones its new-project command or
+  its docs give) to `.gitignore`, creating it when there is none, and say
+  why in `decisions`.
 - Stay inside this working copy. Never touch `.polywright/`: it is
   PolyWright's own state. The files `maintained` names are the one
   exception.

@@ -28,6 +28,17 @@ const PANEL_FOLDERS: [&str; 2] = [".polywright/panels", LOCAL_PANELS];
 /// or changes. `local` is here too, apart from [`LOCAL_PANELS`].
 const OWN_STATE: [&str; 4] = ["conversations", "tasks", "worktrees", "local"];
 
+/// The first line of a `CACHEDIR.TAG` file, by the Cache Directory
+/// Tagging Specification: a folder holding one is a tool's cache (Cargo's
+/// `target/`, say), never the project's own files.
+pub(crate) const CACHE_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+
+/// Whether `dir` is a folder a tool tagged as its cache: it holds a
+/// `CACHEDIR.TAG` that begins with [`CACHE_TAG`].
+fn tagged_cache(dir: &Path) -> bool {
+    fs::read(dir.join("CACHEDIR.TAG")).is_ok_and(|tag| tag.starts_with(CACHE_TAG.as_bytes()))
+}
+
 /// [`LandError::Io`] for `action` on `path`.
 pub(crate) fn io(action: &str, path: &str, error: impl Display) -> LandError {
     LandError::Io {
@@ -111,7 +122,8 @@ fn parts(root: &Path, path: &Path) -> Vec<String> {
 
 /// Every file under `root` landing copies, by relative path: what the
 /// ignore files under it leave in (read the way git reads them, whether or
-/// not `root` is a repository), less what is [`excluded`], plus every file
+/// not `root` is a repository), less what is [`excluded`] and the folders a
+/// tool tagged as its cache ([`CACHE_TAG`]), plus every file
 /// in the [`PANEL_FOLDERS`] whatever the ignore files say (still less what
 /// is [`excluded`]). Symbolic links are left out.
 pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> {
@@ -125,7 +137,11 @@ pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> 
         .git_exclude(false)
         .require_git(false)
         .follow_links(false)
-        .filter_entry(move |entry| !excluded(&parts(&base, entry.path())))
+        .filter_entry(move |entry| {
+            let cache =
+                entry.file_type().is_some_and(|kind| kind.is_dir()) && tagged_cache(entry.path());
+            !cache && !excluded(&parts(&base, entry.path()))
+        })
         .build();
     let mut files = BTreeSet::new();
     walk.into_iter()

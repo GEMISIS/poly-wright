@@ -15,6 +15,8 @@
 //! - A frames view (an animation, a sprite sheet) bound to a bare project
 //!   file that is an item's part: the file is one picture, while the item
 //!   knows its frames ([`Check::bare_frames`]).
+//! - A form bound to items whose fields may be edited, with no pack that
+//!   edits them: it shows them read-only ([`Check::read_only_form`]).
 //! - Two views that show the same thing, bound and set the same
 //!   ([`Check::twice_shown`]).
 
@@ -24,10 +26,14 @@ use super::Check;
 use crate::binding::{ItemRef, Source};
 use crate::error::{ErrorCode, PanelError, Where};
 use crate::open::FILE;
+use crate::slice::MutationKind;
 use crate::spec::{ComponentInstance, Layout, PackRef};
 
 /// The views that play or cut an item's frames.
 pub(crate) const FRAMES_VIEWS: [&str; 2] = ["view.animation", "view.sprite_sheet"];
+
+/// The forms, each with the pack that edits its fields.
+const FORMS: [(&str, &str); 1] = [("view.field_grid", "ctl.field_edit")];
 
 /// The files `prompt` names: words with a folder and an extension
 /// (`scripts/player.gd`), trimmed of the punctuation around them.
@@ -124,6 +130,53 @@ impl Check<'_> {
             )
             .expected("no slot, so the item is what the agent works from and the prompt says what changes")
             .actual(format!("slot: {slot}"))
+            .note(),
+            at.clone(),
+        );
+    }
+
+    /// A form bound to items of a kind whose fields may be edited, with
+    /// none of the packs that edit them: it shows them read-only. Live run
+    /// 12's Sound Effects panel bound a field_grid with no ctl.field_edit,
+    /// and no panel edited a sound effect.
+    pub(super) fn read_only_form(
+        &mut self,
+        instance: &ComponentInstance,
+        kind: Option<&str>,
+        at: &Where,
+    ) {
+        let Some((component, pack)) = instance
+            .component
+            .as_deref()
+            .and_then(|id| FORMS.iter().find(|(form, _)| *form == id))
+        else {
+            return;
+        };
+        if instance
+            .controllers
+            .iter()
+            .any(|attached| attached.id == *pack)
+        {
+            return;
+        }
+        let Some(kind) = kind.filter(|kind| {
+            self.model
+                .kind(kind)
+                .is_some_and(|info| info.policy.permits(MutationKind::SetField))
+        }) else {
+            return;
+        };
+        let fix = format!("add {pack} to its controllers");
+        self.push(
+            PanelError::new(
+                ErrorCode::SchemaViolation,
+                format!(
+                    "{component} shows its {kind}'s fields read-only: it carries no {pack}, so \
+                     the user can't change them here"
+                ),
+            )
+            .expected(format!("controllers: [{pack}]"))
+            .suggest([fix])
             .note(),
             at.clone(),
         );

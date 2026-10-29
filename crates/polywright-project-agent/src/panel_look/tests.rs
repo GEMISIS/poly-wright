@@ -665,6 +665,40 @@ fn the_judge_is_told_what_each_component_takes_and_what_a_repair_was_to_fix() {
 }
 
 #[test]
+fn the_judge_is_told_which_parts_are_not_made_yet() {
+    // Live run 12's tile set had no tiles yet, and both looks at the level
+    // editor sent it back for a tile gallery showing one card with the
+    // set's initial: the runtime's placeholder, which no binding fixes.
+    let (unit, _) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
+    let (work, request) = asked(true);
+    judged(&unit, work.path(), &request);
+    let asked = unit.rig.reasoner.requests();
+    let text = match &asked[0].history[0] {
+        TurnItem::User { text, .. } => text.clone(),
+        _ => String::new(),
+    };
+    assert!(
+        text.contains("Not made yet (no file, so a view bound to one shows the runtime's"),
+        "{text}"
+    );
+    assert!(
+        text.contains("shot/opening's frame, shot/opening's boards."),
+        "{text}"
+    );
+    // Mira's sheet is made, and an attachment is no kind of the project's.
+    assert!(!text.contains("mira's sheet"), "{text}");
+    assert!(!text.contains("attachment/"), "{text}");
+    // Every part made says nothing; a long list is cut, with how many more.
+    assert_eq!(unmade_words(&[]), None);
+    let many: Vec<String> = (1..=23).map(|n| format!("level/l{n}'s layout")).collect();
+    let said = unmade_words(&many).unwrap();
+    assert!(said.ends_with("level/l20's layout, and 3 more."), "{said}");
+    // Kinds that can't be read leave nothing to tell.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.unmade_parts().is_empty());
+}
+
+#[test]
 fn a_second_look_is_told_what_the_first_found_and_answers_its_round() {
     let (unit, _) = story(Ok(b"png".to_vec()), vec![reply(REPAIR)]);
     let (work, mut request) = asked(true);

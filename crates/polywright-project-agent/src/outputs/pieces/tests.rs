@@ -639,3 +639,112 @@ fn a_piece_planned_as_jpeg_lands_as_jpeg() {
     let bytes = std::fs::read(dir.join("art/tiles/pond-tiles.jpg")).unwrap();
     assert_eq!(&bytes[..2], [0xFF, 0xD8], "a JPEG");
 }
+
+/// The pond set of a sheet kind (`image` its rules), naming three tiles,
+/// holding `held` at the sheet's file when there is one; and its job.
+fn packed_pond(unit: &Unit, dir: &Path, image: &str, held: Option<Vec<u8>>) -> PiecesJob {
+    use polywright_core::kind::pieces::Sheet;
+    let kind = crate::pieces::tests::sheet_kind(image);
+    unit.rig.store.inner.save_kind(&kind).unwrap();
+    let path = "art/tilesets/pond.png";
+    let names = ["grass", "dirt", "water"].map(str::to_owned);
+    let mut pond = item("tileset/pond");
+    pond.fields
+        .insert(TILE_NAMES.to_owned(), serde_json::json!(names));
+    if let Some(bytes) = held {
+        std::fs::create_dir_all(dir.join("art/tilesets")).unwrap();
+        std::fs::write(dir.join(path), &bytes).unwrap();
+        pond.parts.push(part("tiles", path, "image/png", &bytes));
+    }
+    FsStateStore::new(dir).save_item(&pond).unwrap();
+    let sheet = Sheet::new((32, 32), (16, 16)).unwrap();
+    PiecesJob::packed((&kind.id, "tiles"), path, &names, sheet).unwrap()
+}
+
+/// A 32x32 sheet whose last cell is blue, as a PNG.
+fn blue_corner() -> Vec<u8> {
+    let picture = image::RgbaImage::from_fn(32, 32, |x, y| match x >= 16 && y >= 16 {
+        true => image::Rgba([0, 0, 255, 255]),
+        false => image::Rgba([0, 0, 0, 0]),
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn a_sheet_s_pieces_are_packed_into_its_cells_over_the_sheet_it_had() {
+    // Live run 12's tile set kept one 128x128 sheet of 16 px tiles: each
+    // tile is drawn on its own and packed into its cell, in order.
+    let (unit, dir) = rig();
+    let image = "image = { size = \"32x32\", alpha = true, pixel_art = true }";
+    let job = packed_pond(&unit, &dir, image, Some(blue_corner()));
+    stage(&dir, &[("1.png", drawn(64)), ("2.png", drawn(64))]);
+    let (result, kept) = keep_as(&unit, &record(job), TaskStatus::Succeeded);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    let sheet = image::open(dir.join("art/tilesets/pond.png"))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(sheet.dimensions(), (32, 32));
+    // Each drawn tile's red middle is in its own cell; the cell nothing
+    // drew stays clear, and the one the sheet had stays as it was.
+    assert_eq!(sheet.get_pixel(8, 7).0[..3], [200, 30, 30]);
+    assert_eq!(sheet.get_pixel(24, 7).0[..3], [200, 30, 30]);
+    assert_eq!(sheet.get_pixel(8, 24).0[3], 0);
+    assert_eq!(sheet.get_pixel(24, 24).0, [0, 0, 255, 255]);
+    assert!(
+        says(&result.notes, "piece 3 (water) is missing"),
+        "{:?}",
+        result.notes
+    );
+    // The item keeps one file for the part, the sheet, and its own names.
+    let pond = made(&dir).load_item(&key("tileset/pond")).unwrap().unwrap();
+    let files: Vec<&str> = pond.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(files, ["art/tilesets/pond.png"]);
+    assert_eq!(
+        tile_names(&dir),
+        Some(serde_json::json!(["grass", "dirt", "water"]))
+    );
+}
+
+#[test]
+fn a_sheet_starts_clear_when_it_had_none_of_its_size_and_says_what_it_could_not_keep() {
+    // A sheet of another size, or none, starts clear.
+    let (unit, dir) = rig();
+    let job = packed_pond(&unit, &dir, "image = { size = \"32x32\" }", Some(drawn(16)));
+    stage(
+        &dir,
+        &[("1.png", drawn(64)), ("2.png", b"no picture".to_vec())],
+    );
+    let (result, _) = keep_as(&unit, &record(job), TaskStatus::Succeeded);
+    let sheet = image::open(dir.join("art/tilesets/pond.png"))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(sheet.get_pixel(24, 24).0[3], 0);
+    assert!(
+        says(&result.notes, "piece 2 (dirt) wasn't kept"),
+        "{:?}",
+        result.notes
+    );
+    // Rules that say nothing but a size still pack, the cell's size.
+    let (unit, dir) = rig();
+    let job = packed_pond(&unit, &dir, "", None);
+    stage(&dir, &[("1.png", drawn(64))]);
+    let (result, kept) = keep_as(&unit, &record(job), TaskStatus::Succeeded);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    let sheet = image::open(dir.join("art/tilesets/pond.png"))
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(sheet.dimensions(), (32, 32));
+    // A sheet that can't be written is said, and nothing is kept.
+    let (unit, dir) = rig();
+    let job = packed_pond(&unit, &dir, "", None);
+    std::fs::create_dir_all(dir.join("art/tilesets/pond.png")).unwrap();
+    stage(&dir, &[("1.png", drawn(64))]);
+    let (result, _) = keep_as(&unit, &record(job), TaskStatus::Succeeded);
+    assert!(
+        says(&result.notes, "tileset/pond's tiles sheet wasn't kept"),
+        "{:?}",
+        result.notes
+    );
+}

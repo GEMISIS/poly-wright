@@ -20,6 +20,16 @@
 //! The run hands its pictures back in a staging folder of its copy of the
 //! project ([`STAGING`]), `<n>.png` for piece `n` (from 1); PolyWright
 //! cuts each to the part's picture rules and puts it at its file.
+//!
+//! **A sheet.** A part that keeps one picture bigger than a tile (a tile
+//! set's atlas) is made the same way when its item names its tiles: an
+//! image model draws one picture well and a precise grid of them never
+//! (live run 12's model drew twelve tiles as a 4 by 3 grid on a 1600 pixel
+//! square, for a 128 pixel sheet of 16 pixel cells). So each named tile is
+//! drawn as a piece of its own, and PolyWright packs them into the sheet
+//! ([`Sheet`], [`PiecesJob::packed`]): piece `n` is the sheet's `n`th cell
+//! of the item's tile size, read left to right, top to bottom, the order
+//! the tile editor and a game engine's atlas cut it in.
 
 use std::fmt::Write as _;
 
@@ -34,8 +44,68 @@ pub const STAGING: &str = ".pw-pieces";
 /// map's legend and a tile set's panels call its tiles by.
 pub const TILE_NAMES: &str = "tile_names";
 
+/// The item field that says a set's tile size: a number of pixels (`16`)
+/// or `<width>x<height>`.
+pub const TILE_SIZE: &str = "tile_size";
+
 /// The most pieces one task draws.
 pub const MAX_PIECES: u32 = 24;
+
+/// The one picture a part keeps its pieces in, a cell each: its size and
+/// its cells' size, in pixels, as width and height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sheet {
+    /// The sheet's size.
+    pub size: (u32, u32),
+    /// A cell's size.
+    pub tile: (u32, u32),
+}
+
+impl Sheet {
+    /// The sheet of `size` cut into `tile` cells; `None` when a cell is
+    /// empty or the sheet holds fewer than two.
+    #[must_use]
+    pub fn new(size: (u32, u32), tile: (u32, u32)) -> Option<Self> {
+        let sheet = Self { size, tile };
+        (tile.0 > 0 && tile.1 > 0 && sheet.cells() > 1).then_some(sheet)
+    }
+
+    /// How many cells a row holds.
+    #[must_use]
+    pub fn columns(&self) -> u32 {
+        self.size.0 / self.tile.0
+    }
+
+    /// How many cells it holds.
+    #[must_use]
+    pub fn cells(&self) -> u32 {
+        self.columns() * (self.size.1 / self.tile.1)
+    }
+
+    /// Where piece `n` (from 1) goes: its cell's left and top edges.
+    #[must_use]
+    pub fn cell(&self, n: u32) -> (u32, u32) {
+        let at = n.saturating_sub(1);
+        let columns = self.columns().max(1);
+        ((at % columns) * self.tile.0, (at / columns) * self.tile.1)
+    }
+}
+
+/// The tile size a [`TILE_SIZE`] field's `value` says, as width and
+/// height; `None` when it says none.
+#[must_use]
+pub fn tile_of(value: &serde_json::Value) -> Option<(u32, u32)> {
+    let side = |side: u64| u32::try_from(side).ok().filter(|side| *side > 0);
+    match value {
+        serde_json::Value::Number(number) => number.as_u64().and_then(side).map(|s| (s, s)),
+        serde_json::Value::String(text) => {
+            let (width, height) = text.split_once(['x', 'X'])?;
+            let parse = |text: &str| text.trim().parse::<u64>().ok().and_then(side);
+            Some((parse(width)?, parse(height)?))
+        }
+        _ => None,
+    }
+}
 
 /// One piece to draw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +141,10 @@ pub struct PiecesJob {
     /// set a new piece joins, so its plan names it apart from them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<String>,
+    /// The sheet the pieces are packed into, when the part keeps one
+    /// picture ([`PiecesJob::packed`]); its file is the one in `files`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<Sheet>,
 }
 
 /// What a job is planned from: the part's place, what was asked and what
@@ -173,6 +247,53 @@ impl PiecesJob {
             files: planned,
             rules: String::new(),
             kept,
+            sheet: None,
+        })
+    }
+
+    /// The job of drawing each of the tiles `names` names as a piece, for
+    /// `part`, a kind's slot that keeps them packed in one `sheet` at
+    /// `path`: piece `n` is the `n`th name and the sheet's `n`th cell.
+    /// Every piece is drawn: a sheet is remade whole.
+    pub fn packed(
+        part: (&KindId, &str),
+        path: &str,
+        names: &[String],
+        sheet: Sheet,
+    ) -> Result<Self, String> {
+        let (kind, slot) = part;
+        let count = u32::try_from(names.len()).unwrap_or(u32::MAX);
+        if !(1..=MAX_PIECES).contains(&count) {
+            return Err(format!(
+                "one task draws 1 to {MAX_PIECES} of a sheet's tiles, one a piece, not {count}"
+            ));
+        }
+        if count > sheet.cells() {
+            let ((width, height), (tw, th)) = (sheet.size, sheet.tile);
+            return Err(format!(
+                "the {slot} sheet of {width}x{height} pixels holds {} tiles of {tw}x{th}, not \
+                 the {count} its item names",
+                sheet.cells()
+            ));
+        }
+        let pieces = names
+            .iter()
+            .zip(1..)
+            .map(|(name, n)| Piece {
+                n,
+                name: Some(name.trim().to_owned()).filter(|name| !name.is_empty()),
+                path: path.to_owned(),
+            })
+            .collect();
+        Ok(Self {
+            kind: kind.clone(),
+            slot: slot.to_owned(),
+            count,
+            pieces,
+            files: vec![path.to_owned()],
+            rules: String::new(),
+            kept: Vec::new(),
+            sheet: Some(sheet),
         })
     }
 
@@ -267,6 +388,14 @@ impl PiecesJob {
                 "- {}{new}: save it as {}",
                 Self::called(piece),
                 Self::staged(piece.n)
+            );
+        }
+        if let Some(sheet) = &self.sheet {
+            let ((width, height), (tw, th)) = (sheet.size, sheet.tile);
+            let _ = writeln!(
+                text,
+                "PolyWright packs them into the part's one {width}x{height} sheet, in this \
+                 order, left to right and top to bottom, one {tw}x{th} cell a piece."
             );
         }
         text.push_str(

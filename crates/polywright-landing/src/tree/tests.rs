@@ -197,6 +197,27 @@ fn a_project_s_files_follow_its_ignore_files_without_git() {
 }
 
 #[test]
+fn a_folder_its_tool_tags_as_a_cache_is_left_out() {
+    // Live run 12 landed 17 files of Godot's editor cache. A folder a tool
+    // tags as its cache (the Cache Directory Tagging Specification, which
+    // Cargo's `target/` follows) is never the project's, ignore file or
+    // not; a tag without the signature tags nothing.
+    let temp = TempProject::new()
+        .with_file(
+            "target/CACHEDIR.TAG",
+            &format!("{CACHE_TAG}\n# made by cargo\n"),
+        )
+        .with_file("target/debug/app", "bin\n")
+        .with_file("notes/CACHEDIR.TAG", "just a note\n")
+        .with_file("notes/a.md", "a\n")
+        .with_file("src/main.rs", "fn main() {}\n");
+    assert_eq!(
+        project_files(temp.path()).unwrap(),
+        set(&["notes/CACHEDIR.TAG", "notes/a.md", "src/main.rs"])
+    );
+}
+
+#[test]
 fn panel_folders_are_walked_whatever_the_ignore_files_say() {
     let temp = TempProject::new()
         .with_file(".gitignore", "build/\n*.js\n")

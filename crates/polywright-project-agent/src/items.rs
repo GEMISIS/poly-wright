@@ -24,6 +24,7 @@ use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::pieces::PiecesJob;
 use polywright_core::kind::{KindCatalog, KindDef, KindRef, leviath_registry, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{ItemPlan, TaskLanding};
@@ -238,7 +239,8 @@ impl Service {
             .and_then(|plan| {
                 let target = plan.target.as_ref().map(|key| &key.kind);
                 let aimed = crate::outputs::aimed(&plan.produces, target);
-                self.drawing_guide(aimed, plan.slot.as_deref())
+                let sheet = plan.pieces.as_ref().filter(|job| job.sheet.is_some());
+                self.drawing_guide(aimed, (plan.slot.as_deref(), sheet))
             })
             .map(|text| (DRAWING.to_string(), text));
         let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
@@ -362,7 +364,11 @@ impl Service {
     /// alone; `None` when no slot does. An image model can't make a transparent picture or a size
     /// of its own, so it draws on a plain background and PolyWright cuts the
     /// subject out and scales it when it lands.
-    fn drawing_guide(&self, produces: Vec<&KindRef>, only: Option<&str>) -> Option<String> {
+    fn drawing_guide(
+        &self,
+        produces: Vec<&KindRef>,
+        (only, sheet): (Option<&str>, Option<&PiecesJob>),
+    ) -> Option<String> {
         let (catalog, _) = self.kinds().ok()?;
         let mut text = String::new();
         let mut pieces = false;
@@ -371,13 +377,30 @@ impl Service {
             for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
                 let Some(image) = &slot.image else { continue };
                 pieces |= crate::pieces::many_stills(slot);
-                let _ = writeln!(
-                    text,
-                    "- {}'s {} is kept as a picture of {}.",
-                    named.kind,
-                    slot.name,
-                    image.describe()
-                );
+                // A sheet packed from its tiles is drawn a tile at a time:
+                // live run 12's brief asked for the 128x128 sheet itself.
+                let packed = sheet.filter(|job| job.kind == named.kind && job.slot == slot.name);
+                let _ = match packed {
+                    Some(job) => {
+                        pieces = true;
+                        writeln!(
+                            text,
+                            "- {}'s {} is kept as one sheet of {}, which PolyWright packs from \
+                             its pieces, each drawn as a picture of {}.",
+                            named.kind,
+                            slot.name,
+                            image.describe(),
+                            job.rules
+                        )
+                    }
+                    None => writeln!(
+                        text,
+                        "- {}'s {} is kept as a picture of {}.",
+                        named.kind,
+                        slot.name,
+                        image.describe()
+                    ),
+                };
             }
         }
         (!text.is_empty()).then(|| {

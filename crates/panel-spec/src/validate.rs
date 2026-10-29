@@ -530,6 +530,10 @@ impl Check<'_> {
             self.pack(pack, instance, component, resolved.as_ref(), &at);
         }
         self.bare_frames(instance, &at);
+        let kind = resolved
+            .as_ref()
+            .and_then(|resolved| resolved.kind.as_deref());
+        self.read_only_form(instance, kind, &at);
     }
 
     /// The component's props against its schema.

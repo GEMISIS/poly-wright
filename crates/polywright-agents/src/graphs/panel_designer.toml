@@ -9,7 +9,7 @@
 # describe_catalog + a preset -> write_panel_spec -> check_panel_spec
 #   (errors: make each one's suggested edit; its answer counts the
 #   rounds left, three in all) -> look_panel
-#   (blocking: fix and write once more) -> submit
+#   (blocking: fix, write and look again, up to three looks) -> submit
 #
 # A panel is a small YAML spec: components from PolyWright's catalog, each
 # bound to a query over the project's items, with controller packs that
@@ -208,6 +208,10 @@ Then decide:
   bound to it with an editing pack), and every agent that makes items can be
   started where its items are edited (ctl.invoke, view.agent_status): a
   button with that item fixed, such as Regenerate on a sprite's sheet.
+- A kind of the project's own with several items, or one `request` asks for
+  several of (three levels, five songs), gets a New button (ctl.create)
+  where its items are listed, so the user makes the rest: say so in the
+  brief.
 - Every job that runs a command gets a Run button (ctl.run) for the command
   item `workflow` lists that runs it. Buttons show their own live state
   (running, waiting for approval, failed), so add no status for them.
@@ -306,7 +310,8 @@ name = "write_panel"
 description = "Write one panel's spec, check it, look at it, then submit it"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 tools = ["context_read", "submit_output"]
-max_iterations = 16
+# Room for its check rounds and up to three looks, each a write and a look.
+max_iterations = 20
 allow_as_worker = true
 require_output = true
 output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them." }
@@ -332,10 +337,11 @@ is the format, the catalog in brief and the presets.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, its
    `required` changes come before submitting: make each one, write the panel
-   again, then call items__look_panel once more. That second look checks
-   each again, once, and the panel counts as repaired only when it finds
-   them gone; polish never holds it back. A panel submitted with them is
-   added flagged as unrepaired.
+   again, then call items__look_panel once more. That look checks each
+   again, and the panel counts as repaired only when it finds them gone;
+   when it still finds some, repair them and look once more, up to three
+   looks in all. Polish never holds it back. A panel submitted with
+   problems left is added flagged as unrepaired.
 4. Submit {"id", "title"} with submit_output, once. When it is accepted,
    you are done: end your turn with a short reply and no tool call. Never
    submit the same answer again."""
