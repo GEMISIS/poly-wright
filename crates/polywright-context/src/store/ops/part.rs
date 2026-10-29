@@ -41,6 +41,12 @@ pub(super) fn set_part_value(
     })?;
     let mut record = ctx.touched(&before);
     record.parts[at] = PartRef::detect(slot, part.path.clone(), after.clone(), &ctx.registry()?);
+    super::values::take_values(ctx, &mut record, slot, &after).map_err(|why| {
+        Refusal::rejected(
+            ErrorCode::SchemaViolation,
+            format!("{} would hold values {item} can't take: {why}", part.path),
+        )
+    })?;
     Ok(Plan::new(vec![
         Write::File {
             path: part.path,
@@ -52,7 +58,7 @@ pub(super) fn set_part_value(
 
 /// `bytes`, a JSON text, with the value at `path` replaced by `value`, or
 /// why it can't be.
-fn patched(bytes: &[u8], path: &str, value: &Value) -> Result<Vec<u8>, String> {
+pub(super) fn patched(bytes: &[u8], path: &str, value: &Value) -> Result<Vec<u8>, String> {
     std::str::from_utf8(bytes).map_err(|_| "is not text".to_owned())?;
     let parsed: Value =
         serde_json::from_slice(bytes).map_err(|error| format!("is not JSON: {error}"))?;

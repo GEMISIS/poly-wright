@@ -23,6 +23,7 @@ mod merge;
 mod part;
 pub(super) mod record;
 pub(crate) mod text;
+mod values;
 pub(super) mod working;
 
 /// What judging one change reads.

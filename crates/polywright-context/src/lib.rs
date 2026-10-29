@@ -20,6 +20,7 @@
 //! duplicates out (or merges them).
 
 pub mod backend;
+pub mod bound;
 pub mod bus;
 pub mod files;
 pub mod held;

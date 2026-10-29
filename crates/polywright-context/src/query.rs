@@ -42,6 +42,24 @@ pub const MAX_INLINE_JSON: u64 = 256 * 1024;
 /// How many tombstones a reference follows to reach its survivor.
 const MAX_TOMBSTONES: usize = 8;
 
+/// The fields of `record` that can't be edited now, read from the project
+/// at `root`: each bound to a constant its file no longer defines once
+/// ([`crate::bound::broken_here`]), with why.
+fn locked(record: &ItemRecord, root: Option<&Path>) -> BTreeMap<String, String> {
+    let Some(root) = root else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for binding in &record.constants {
+        let here = crate::bound::defined_here(root, &binding.path, &binding.name);
+        if let Some(why) = crate::bound::broken_here(&binding.path, here) {
+            let reason = format!("{}'s constant {} {why}", binding.field, binding.name);
+            out.insert(binding.field.clone(), reason);
+        }
+    }
+    out
+}
+
 /// `record` as a view sees it, its parts' status and working copies read
 /// from the project at `root` when it is on disk: each part's own copy,
 /// kept under its address ([`SliceItem::address`]: the slot for the file
@@ -104,6 +122,7 @@ pub fn slice_item(record: &ItemRecord, catalog: &KindCatalog, root: Option<&Path
         policy,
         derived: record.derivation.is_some(),
         pending: false,
+        locked: locked(record, root),
     };
     let key = record.key();
     for (at, (now, address)) in now.iter().zip(item.addresses()).enumerate() {

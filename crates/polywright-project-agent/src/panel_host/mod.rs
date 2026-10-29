@@ -45,6 +45,7 @@
 mod actions;
 mod approvals;
 mod availability;
+mod bindings;
 mod dispatch;
 pub(crate) mod frames;
 mod heavy;
@@ -327,7 +328,7 @@ impl Service {
         if !stale.is_empty() {
             self.settle_conflicts(stale, false);
         }
-        if !report.problems.is_empty() {
+        if !report.problems.is_empty() || report.bindings {
             self.emit_model();
         }
     }
@@ -491,6 +492,7 @@ impl Service {
         let mut snapshot = load::snapshot(self.model());
         snapshot.conflicts = self.conflict_cards();
         snapshot.conflicts.extend(self.text_cards());
+        snapshot.conflicts.extend(self.binding_cards());
         snapshot.unavailable = self.panels.availability.blocked();
         snapshot.problems = self
             .model()
@@ -555,9 +557,12 @@ impl Service {
             }
             PanelCommand::Settle { conflict, choice } => {
                 self.spawn(Box::new(move |service| {
-                    match conflict.starts_with(texts::PREFIX) {
-                        true => service.settle_text(&conflict, &choice),
-                        false => service.settle_by_user(&conflict, &choice),
+                    if conflict.starts_with(texts::PREFIX) {
+                        service.settle_text(&conflict, &choice);
+                    } else if conflict.starts_with(bindings::PREFIX) {
+                        service.settle_binding(&conflict, &choice);
+                    } else {
+                        service.settle_by_user(&conflict, &choice);
                     }
                 }));
             }

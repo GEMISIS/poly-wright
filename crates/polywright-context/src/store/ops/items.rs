@@ -200,7 +200,9 @@ pub(super) fn set_field(
         record.fields = fields.as_object().cloned().unwrap_or_default();
     }
     ctx.fits(&record)?;
-    Ok(writes(record))
+    let mut written = super::values::follow_fields(ctx, &before, &mut record)?;
+    written.push(Write::Item(Box::new(record)));
+    Ok(Plan::new(written))
 }
 
 /// Point `item`'s asset slot `slot` at the file `path`.

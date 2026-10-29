@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::backend::{ItemStore, StoreError, WriteToken};
+use crate::bound::ConstantBinding;
 use crate::ids::{ItemId, TaskId};
 use crate::kind::{KindCatalog, KindId};
 
@@ -106,6 +107,10 @@ pub struct ItemRecord {
     /// The item it was merged into, when it is a tombstone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tombstone: Option<ItemKey>,
+    /// Its fields bound to named constants in the project's code, which a
+    /// change of the field rewrites ([`crate::bound`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constants: Vec<ConstantBinding>,
 }
 
 /// The links every item may have, whatever its kind declares: to a near
@@ -252,6 +257,7 @@ impl ItemRecord {
             annotations: Vec::new(),
             derivation: None,
             tombstone: None,
+            constants: Vec::new(),
         }
     }
 

@@ -157,6 +157,11 @@ pub struct SliceItem {
     /// Whether it is still being computed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
+    /// The fields that can't be edited now, each with why: a field bound
+    /// to a constant the code no longer defines once, until the binding
+    /// is fixed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub locked: BTreeMap<String, String>,
 }
 
 impl SliceItem {
@@ -172,6 +177,7 @@ impl SliceItem {
             policy: EditPolicy::Authored,
             derived: false,
             pending: false,
+            locked: BTreeMap::new(),
         }
     }
 

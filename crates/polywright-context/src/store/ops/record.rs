@@ -74,6 +74,10 @@ pub(super) fn plan(
     }
     record.refs = refs;
     ctx.fits(&record)?;
+    let follow = match &before {
+        Some(before) => super::values::follow_fields(ctx, before, &mut record)?,
+        None => Vec::new(),
+    };
     let effects = effects(before.as_ref(), &record);
     let mutation = match (&before, effects.first()) {
         (None, _) => Mutation::CreateItem {
@@ -89,6 +93,7 @@ pub(super) fn plan(
         },
     };
     let mut plan = writes(record);
+    plan.writes.splice(0..0, follow);
     if before.is_none() {
         plan.applied.created = Some(key.to_string());
     }

@@ -62,6 +62,17 @@ pub(super) fn external_edit(
         });
     }
     let mut changed = ctx.touched(&record);
+    // A values file's change is taken into the fields when they can take
+    // it; else the fields stay, and the watcher flags the drift.
+    let taken = super::values::take_values(ctx, &mut changed, &part.slot, &bytes);
+    if let Err(why) = taken {
+        tracing::info!(
+            item,
+            path,
+            why,
+            "a values file changed to what its item can't take"
+        );
+    }
     changed.parts[at] = PartRef::detect(&part.slot, part.path.clone(), bytes, &ctx.registry()?);
     let key = record.key();
     let mut writes = vec![Write::Item(Box::new(changed))];

@@ -8,9 +8,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+pub mod bindings;
 pub mod external;
 pub mod fingerprint;
 
+pub use bindings::BrokenBinding;
 pub use external::{Edited, RecordProblem, Report, StaleCopy};
 
 /// The file's contents, or `None` when it does not exist.

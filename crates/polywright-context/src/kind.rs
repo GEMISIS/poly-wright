@@ -1103,9 +1103,11 @@ impl KindCatalog {
                 .is_some_and(|base| base.as_str() == ancestor)
     }
 
-    /// The slot `slot` of `kind`, inherited ones included.
+    /// The slot `slot` of `kind`, inherited ones included, and the
+    /// [values slot](crate::bound::VALUES_SLOT) every kind takes.
     pub fn slot(&self, kind: &str, slot: &str) -> Option<&PartSlot> {
-        self.get(kind)?.parts.iter().find(|s| s.name == slot)
+        let own = self.get(kind)?.parts.iter().find(|s| s.name == slot);
+        own.or_else(|| (slot == crate::bound::VALUES_SLOT).then(crate::bound::values_slot))
     }
 
     /// The ref `name` of `kind`, inherited ones included.

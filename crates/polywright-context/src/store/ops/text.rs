@@ -140,7 +140,7 @@ fn not_an_item(ctx: &Ctx<'_>, path: &ProjectPath) -> Refusal {
 /// becomes `bytes`: each takes the new version, and a working copy over
 /// it is stale exactly when it no longer sits on it. `key` is the file's
 /// own item, which is no record.
-fn followers(
+pub(super) fn followers(
     ctx: &Ctx<'_>,
     key: &ItemKey,
     path: &ProjectPath,
@@ -163,6 +163,14 @@ fn followers(
             continue;
         }
         let record_key = record.key();
+        for slot in &slots {
+            super::values::take_values(ctx, &mut changed, slot, bytes).map_err(|why| {
+                Refusal::rejected(
+                    ErrorCode::SchemaViolation,
+                    format!("{path} holds {record_key}'s values, which can't take it: {why}"),
+                )
+            })?;
+        }
         writes.push(Write::Item(Box::new(changed)));
         for slot in slots {
             if let Some(mut copy) = ctx.backend.load_working(&record_key, &slot)?

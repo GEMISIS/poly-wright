@@ -145,6 +145,9 @@ fn pick(fields: &mut Vec<Field>, names: &[String]) {
     }
 }
 
+/// Where a field that can't be edited now is fixed.
+pub(crate) const LOCKED_FIX: &str = "Fix its binding from the item's card to edit it here";
+
 /// Draw `fields` of `item`, read-only or as inputs, and report the edits.
 fn draw_fields(
     ui: &mut Ui,
@@ -239,6 +242,7 @@ impl Grid<'_> {
         let link = matches!(field.kind, FieldKind::Item { link: true, .. });
         self.editable[usize::from(link)]
             && named
+            && !self.item.locked.contains_key(&field.key)
             && !matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_))
     }
 
@@ -285,6 +289,14 @@ impl Grid<'_> {
             self.input(ui, field, &current);
         } else {
             self.read_only(ui, field, &current);
+        }
+        // A field that can't be edited now says why, and where it is fixed.
+        if let Some(why) = self.item.locked.get(&field.key) {
+            ui.label(
+                egui::RichText::new(format!("{why}. {LOCKED_FIX}"))
+                    .size(theme.caption_size)
+                    .color(theme.error),
+            );
         }
         if let Some(help) = &field.help {
             ui.label(

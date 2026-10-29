@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use super::fingerprint::Fingerprints;
 use crate::backend::{ITEMS_DIR, RECORD_EXTENSION, StoreError};
+use crate::bound::VALUES_SLOT;
 use crate::item::{ItemKey, ItemRecord, Move, follow};
 use crate::store::{Envelope, Store};
 
@@ -44,6 +45,8 @@ pub(crate) struct WatchState {
     expected: HashMap<String, String>,
     /// The item records that don't load or fit, by project-relative path.
     problems: BTreeMap<String, RecordProblem>,
+    /// The constant bindings that can't be found once.
+    pub(crate) broken: super::bindings::Broken,
 }
 
 /// One part file that changed outside PolyWright, now applied.
@@ -92,6 +95,11 @@ pub struct Report {
     pub moved: Vec<String>,
     /// The item records checked that do not load or fit.
     pub problems: Vec<RecordProblem>,
+    /// The items whose constant bindings followed a moved constant.
+    pub rebound: Vec<String>,
+    /// Whether the broken constant bindings changed
+    /// ([`Store::broken_bindings`]).
+    pub bindings: bool,
 }
 
 impl Report {
@@ -106,23 +114,36 @@ impl Report {
         self.stale.extend(other.stale);
         self.moved.extend(other.moved);
         self.problems.extend(other.problems);
+        self.rebound.extend(other.rebound);
+        self.bindings |= other.bindings;
+    }
+
+    /// What a check of the bindings found, taken in.
+    fn bound(&mut self, checked: super::bindings::Checked) {
+        self.rebound.extend(checked.rebound);
+        self.bindings |= checked.changed;
     }
 }
 
 impl Store {
-    /// Check every part's file, cheaply (see [`Fingerprints`]): on project
-    /// open and on every poll.
+    /// Check every part's file, cheaply (see [`Fingerprints`]), and every
+    /// constant binding: on project open and on every poll.
     pub fn check_files(&self) -> Report {
         let items = self.backend().load_all_items().unwrap_or_default();
-        self.check_parts(&items, None)
+        let mut report = self.check_parts(&items, None);
+        report.bound(self.check_bindings(&items));
+        report
     }
 
-    /// Check the files of `item` (on panel focus, before a commit).
+    /// Check the files and constant bindings of `item` (on panel focus,
+    /// before a commit).
     pub fn check_item_files(&self, item: &str) -> Report {
         let record = ItemKey::parse(item)
             .ok()
             .and_then(|key| self.backend().load_item(&key).ok().flatten());
-        self.check_parts(record.as_slice(), None)
+        let mut report = self.check_parts(record.as_slice(), None);
+        report.bound(self.check_bindings(record.as_slice()));
+        report
     }
 
     /// The watcher saw `paths` change (project-relative, `/`-separated):
@@ -154,6 +175,20 @@ impl Store {
             false => self.backend().load_all_items().unwrap_or_default(),
         };
         report.extend(self.check_parts(&items, Some(paths)));
+        // A bound file that changed, or a broken binding a new file may
+        // fix: its item's bindings are checked again.
+        let broken: Vec<String> = self.broken_bindings().into_iter().map(|b| b.item).collect();
+        let touched: Vec<ItemRecord> = items
+            .into_iter()
+            .filter(|item| {
+                broken.contains(&item.key().to_string())
+                    || item
+                        .constants
+                        .iter()
+                        .any(|binding| paths.iter().any(|seen| seen == binding.path.as_str()))
+            })
+            .collect();
+        report.bound(self.check_bindings(&touched));
         report
     }
 
@@ -287,7 +322,11 @@ impl Store {
             path: path.to_owned(),
             sha256: sha256.clone(),
         };
-        match self.apply(Envelope::new(mutation, actor, origin)) {
+        let applied = self.apply(Envelope::new(mutation, actor, origin));
+        if slot == VALUES_SLOT {
+            report.problems.extend(self.values_drift(&key, path));
+        }
+        match applied {
             Ok(applied) => {
                 if ours {
                     self.watch().expected.remove(path);
@@ -316,6 +355,38 @@ impl Store {
                 tracing::debug!(%key, path, %refusal, "an external edit was not applied");
             }
         }
+    }
+
+    /// Where `key`'s values file `path` and its fields disagree now
+    /// ([`crate::bound::drift`]), remembered as a problem badged on the
+    /// item until they agree again.
+    fn values_drift(&self, key: &str, path: &str) -> Option<RecordProblem> {
+        let record = ItemKey::parse(key)
+            .ok()
+            .and_then(|key| self.backend().load_item(&key).ok().flatten());
+        let lines = record.map(|mut record| {
+            record.constants.clear();
+            record.parts.retain(|part| part.path.as_str() == path);
+            let catalog = self.catalog().unwrap_or_default();
+            let read = |path: &ProjectPath| self.backend().read_file(path).ok().flatten();
+            crate::bound::drift(&catalog, &record, &read)
+        });
+        let lines = lines.unwrap_or_default();
+        let mut watch = self.watch();
+        if lines.is_empty() {
+            watch.problems.remove(path);
+            return None;
+        }
+        let found = RecordProblem {
+            path: path.to_owned(),
+            item: Some(key.to_owned()),
+            message: format!(
+                "{}: change the file or the item so they agree",
+                lines.join("; ")
+            ),
+        };
+        watch.problems.insert(path.to_owned(), found.clone());
+        Some(found)
     }
 
     /// Read the record file `path` (absolute, or relative to `root`) again
