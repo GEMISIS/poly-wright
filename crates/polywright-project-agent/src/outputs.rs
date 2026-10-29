@@ -135,6 +135,16 @@ impl Landing<'_> {
 }
 
 impl Service {
+    /// Remove the scratch folder of `record`'s workspace
+    /// ([`polywright_core::landing::SCRATCH`]): what its agents made only
+    /// to check their work, which never lands (gone already is as good as
+    /// removed).
+    pub(crate) fn clear_scratch(&self, record: &TaskRecord) {
+        if let Some(workspace) = self.lander.find(&record.id) {
+            let _ = std::fs::remove_dir_all(workspace.dir.join(polywright_core::landing::SCRATCH));
+        }
+    }
+
     /// Land the files `record`'s run handed back as the items its plan
     /// says, in its workspace, before the workspace's changes are read.
     /// Nothing happens unless the task succeeded with a plan, a run and a

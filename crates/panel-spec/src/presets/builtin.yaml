@@ -98,13 +98,13 @@ bundles:
           controllers: [ctl.field_edit]
 
   sprite-viewer:
-    summary: "Any animated part (a sheet and its JSON index): the raw sheet with its frames' cells outlined beside it played, a tab per state; a state or cell picked in one shows in the other"
+    summary: "An animated part: its raw sheet, cells outlined, beside it played with state tabs; a pick in one shows in the other"
     params:
       type: object
       required: [item]
       properties:
-        item: { type: string, description: "the item: a kind/id key, or $selection" }
-        part: { type: string, default: sprite, description: "its animated part" }
+        item: { type: string }
+        part: { type: string, default: sprite }
       additionalProperties: false
     spec:
       layout: { split: { direction: horizontal, ratio: 0.55, a: sheet, b: playback } }

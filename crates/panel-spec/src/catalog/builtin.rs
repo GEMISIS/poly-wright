@@ -128,7 +128,7 @@ pub fn components() -> Vec<ComponentSpec> {
         ),
         component(
             "view.image_canvas",
-            "A picture, zoomable, with its working-copy layers; an animated part's sheet with its frames' cells outlined from its index",
+            "A picture, zoomable, with its working-copy layers; a sprite sheet's cells outlined",
             Shape::asset("image/*"),
             object(
                 json!({"grid": {"type": "boolean", "description": "Outline an animated sheet's frames from its index (default true)"}}),

@@ -1103,3 +1103,21 @@ fn a_slot_the_target_s_kind_lacks_is_never_filled() {
     let opening = saved(&dir, "shot/opening").unwrap();
     assert!(opening.parts.iter().all(|part| part.slot != "poster"));
 }
+
+#[test]
+fn what_a_task_made_only_to_check_its_work_never_lands() {
+    // Live run 7's coder left structural_checks.py in the project's root.
+    let (unit, dir) = rig();
+    let scratch = dir.join(polywright_core::landing::SCRATCH);
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("structural_checks.py"), "print('ok')").unwrap();
+    std::fs::write(dir.join("kept.gd"), "extends Node").unwrap();
+    let mut task = record(plan(&[("shot", None)], None));
+    unit.service.clear_scratch(&task);
+    assert!(!scratch.exists());
+    assert!(dir.join("kept.gd").exists());
+    // Gone already, or no workspace at all, is as good as removed.
+    unit.service.clear_scratch(&task);
+    task.id = polywright_core::TaskId("task_none".to_string());
+    unit.service.clear_scratch(&task);
+}

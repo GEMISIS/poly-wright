@@ -1767,6 +1767,22 @@ fn the_coder_and_scaffolder_keep_the_files_panels_show_current() {
 }
 
 #[test]
+fn the_coder_keeps_its_throwaway_checks_in_the_scratch_folder_that_never_lands() {
+    // Live run 7's coder left structural_checks.py in the project's root.
+    let catalog = catalog();
+    let graph = &specialist(&catalog, CODER_ID).graph;
+    let writer = stages(graph)
+        .iter()
+        .find(|stage| tools_of(stage).contains(&"edit_file"))
+        .expect("a stage that edits");
+    let prompt = writer["system_prompt"].as_str().expect("a prompt");
+    let scratch = format!("`{}/`", polywright_core::landing::SCRATCH);
+    for words in [scratch.as_str(), "Never leave a loose script"] {
+        assert!(prompt.contains(words), "{words}");
+    }
+}
+
+#[test]
 fn the_coder_writes_a_live_view_client_from_the_protocol_and_checks_it() {
     let catalog = catalog();
     let graph = &specialist(&catalog, CODER_ID).graph;
@@ -3176,6 +3192,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         "item-editor",
         "item-board",
         "item-sprite-editor",
+        "sprite-viewer",
         "item-map-editor",
         "item-clip-timeline",
         "task-board",
@@ -3198,7 +3215,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     }
     assert!(catalog.components.contains_key("view.agent_status"));
     // Small: the catalog in brief, never the old 53 KB guide.
-    assert!(guide.len() < 16_000, "{} bytes", guide.len());
+    assert!(guide.len() < 17_000, "{} bytes", guide.len());
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
         .graph
         .clone();

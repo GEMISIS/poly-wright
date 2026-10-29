@@ -949,6 +949,8 @@ impl Service {
         // focus is read before PolyWright adds to its summary.
         self.hold_floor(&mut record, &mut result);
         crate::focus::read_beyond(&record, &mut result);
+        // What its agents made only to check their work never lands.
+        self.clear_scratch(&record);
         // What its run handed back joins the workspace's changes as items,
         // and so do the files the starting setup made in a kind's folder.
         let kept = self.keep_outputs(&record, &status, &mut result);
