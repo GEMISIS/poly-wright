@@ -147,6 +147,41 @@ fn a_constant_gone_or_defined_twice_is_broken_until_the_user_rebinds_it() {
 }
 
 #[test]
+fn a_bound_file_the_watcher_saw_is_checked_and_a_locked_item_is_not_rebound() {
+    let p = project();
+    bound_mira(&p);
+    p.file("scripts/mira.gd", b"# moved out\n");
+    p.file("scripts/people/mira.gd", b"const AGE = 30\n");
+    let report = p.store.files_seen(&["scripts/mira.gd".to_owned()]);
+    assert_eq!(report.rebound, ["character/mira"]);
+    // A locked item takes no rebinding.
+    use crate::testing::Seed;
+    let mut sealed = ItemRecord::new(
+        crate::kind::KindId::new("sealed").unwrap(),
+        crate::ids::ItemId("s".into()),
+    );
+    sealed.constants = mira(&p).constants;
+    p.store.backend().save_item(&sealed).unwrap();
+    let refused = p
+        .store
+        .rebind("sealed/s", "age", None, Actor::User, Origin::System);
+    assert!(refused.is_err());
+}
+
+#[test]
+fn a_whole_record_that_changes_a_field_bound_to_a_lost_constant_is_refused() {
+    let p = project();
+    bound_mira(&p);
+    p.file("scripts/mira.gd", b"# gone\n");
+    let mut record = mira(&p);
+    record.fields.insert("age".into(), json!(31));
+    let refused = p
+        .store
+        .apply_record(record, Actor::User, Origin::System, None);
+    assert!(refused.is_err());
+}
+
+#[test]
 fn a_binding_that_can_not_follow_or_a_store_with_no_project_is_left_be() {
     let p = project();
     bound_mira(&p);

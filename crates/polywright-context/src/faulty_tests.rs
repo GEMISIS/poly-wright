@@ -211,6 +211,29 @@ fn seeded() -> Project {
     ] {
         p.store.apply(env(layer(id, kind, payload))).unwrap();
     }
+    // Tomas's town is in his values file and his age a constant in code.
+    p.file("v.json", br#"{"town": "Oslo"}"#);
+    p.file("c.gd", b"const AGE = 1\n");
+    p.file("d.gd", b"const OTHER_AGE = 1\n");
+    let key = ItemKey::parse("character/tomas").unwrap();
+    let mut tomas = p.store.backend().load_item(&key).unwrap().unwrap();
+    tomas.fields.insert("town".into(), json!("Oslo"));
+    tomas.fields.insert("age".into(), json!(1));
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    tomas.parts.push(crate::item::PartRef::detect(
+        crate::bound::VALUES_SLOT,
+        ProjectPath::new("v.json").unwrap(),
+        br#"{"town": "Oslo"}"#.to_vec(),
+        &registry,
+    ));
+    tomas.constants.push(crate::bound::ConstantBinding {
+        field: "age".into(),
+        path: ProjectPath::new("c.gd").unwrap(),
+        name: "AGE".into(),
+    });
+    p.store
+        .apply_record(tomas, Actor::User, Origin::System, None)
+        .unwrap();
     p
 }
 
@@ -541,6 +564,26 @@ fn changes() -> Vec<(&'static str, Change)> {
         }),
         ("undo a link", |s| s.undo(5, Actor::User, false).is_ok()),
         ("undo a create", |s| s.undo(3, Actor::User, true).is_ok()),
+        ("set a bound field", |s| {
+            applies(
+                s,
+                Mutation::SetField {
+                    item: "character/tomas".into(),
+                    path: String::new(),
+                    value: json!({"name": "Tomas", "town": "Bergen", "age": 2}),
+                },
+            )
+        }),
+        ("rebind", |s| {
+            s.rebind(
+                "character/tomas",
+                "age",
+                Some("c.gd"),
+                Actor::User,
+                Origin::System,
+            )
+            .is_ok()
+        }),
     ]
 }
 

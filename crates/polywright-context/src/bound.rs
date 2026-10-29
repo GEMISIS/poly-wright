@@ -156,10 +156,10 @@ fn defined(prefix: &str, after: &str) -> Option<Range<usize>> {
         // `#define NAME 1`: a space, then the value.
         (at > 0).then_some(())?;
     } else {
-        let rest = after.get(at..)?;
+        let rest = after.get(at..).unwrap_or_default();
         if rest.starts_with(':') && !rest.starts_with(":=") {
             // A type: `: float`, up to the `=` on the same line.
-            let typed = rest.get(1..)?;
+            let typed = rest.get(1..).unwrap_or_default();
             let stop = typed.find(['=', '\n', ';', ','])?;
             typed
                 .get(stop..)
@@ -168,7 +168,7 @@ fn defined(prefix: &str, after: &str) -> Option<Range<usize>> {
                 .then_some(())?;
             at += 1 + stop;
         }
-        let rest = after.get(at..)?;
+        let rest = after.get(at..).unwrap_or_default();
         let op = match () {
             _ if rest.starts_with(":=") => 2,
             _ if rest.starts_with("==") || rest.starts_with("=>") => return None,
@@ -177,7 +177,7 @@ fn defined(prefix: &str, after: &str) -> Option<Range<usize>> {
         };
         at = skip_space(after, at + op);
     }
-    let len = literal_len(after.get(at..)?)?;
+    let len = literal_len(after.get(at..).unwrap_or_default())?;
     Some(at..at + len)
 }
 

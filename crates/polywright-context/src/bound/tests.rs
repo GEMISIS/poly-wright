@@ -85,6 +85,21 @@ fn literals_read_and_write_in_the_style_they_had() {
     assert_eq!(write(json!(150), "120"), Ok("150".to_owned()));
     assert_eq!(write(json!(true), "False"), Ok("True".to_owned()));
     assert_eq!(write(json!(false), "true"), Ok("false".to_owned()));
+    assert_eq!(write(json!(false), "True"), Ok("False".to_owned()));
+    assert_eq!(write(json!(true), "false"), Ok("true".to_owned()));
+    let split = |unset: Unset| unset.split().0;
+    assert_eq!(
+        split(Unset::Unclear(String::new())),
+        ErrorCode::BindingUnresolvable
+    );
+    assert_eq!(
+        split(Unset::Changed(String::new())),
+        ErrorCode::StaleWorkingCopy
+    );
+    assert_eq!(
+        split(Unset::NotPlain(String::new())),
+        ErrorCode::SchemaViolation
+    );
     assert_eq!(write(json!("it's"), "'a'"), Ok("'it\\'s'".to_owned()));
     assert_eq!(write(json!("a\"b"), "\"x.y\""), Ok("\"a\\\"b\"".to_owned()));
     assert!(write(json!([1]), "1").is_err());
@@ -150,7 +165,9 @@ y = 1 # polywright:\n\
 z = 1 # polywright: character/frog.\n\
 w = 1 # polywright: character/frog.a-b\n\
 self.v = 1 # polywright: character/frog.v\n\
-call() # polywright: character/frog.v\n";
+call() # polywright: character/frog.v\n\
+q = 1 # polywright: notakey.speed\n\
+const PLAIN = 1\n";
     let found = markers(text);
     assert_eq!(
         found,

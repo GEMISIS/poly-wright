@@ -68,24 +68,26 @@ pub(super) fn follow_fields(
     if let Some(at) = record.parts.iter().position(|p| p.slot == VALUES_SLOT) {
         let part = record.parts[at].clone();
         outside_marker(&part.path)?;
-        let mut bytes = file_bytes(ctx.backend, &part)?;
+        let original = file_bytes(ctx.backend, &part)?;
         let unfit = |why: String| {
             Refusal::rejected(
                 ErrorCode::SchemaViolation,
                 format!("{key}'s values file {} {why}", part.path),
             )
         };
-        let members = bound::values_of(&bytes).map_err(unfit)?;
-        for name in names.iter().filter(|name| members.contains_key(*name)) {
-            let Some(value) = record.fields.get(name) else {
-                return Err(unfit(format!(
-                    "keeps {name}, which the change takes off the item"
-                )));
-            };
-            let pointer = panel_spec::pointer::push("", name);
-            bytes = super::part::patched(&bytes, &pointer, value).map_err(unfit)?;
-        }
-        if bytes != file_bytes(ctx.backend, &part)? {
+        let members = bound::values_of(&original).map_err(unfit)?;
+        let patched = names
+            .iter()
+            .filter(|name| members.contains_key(*name))
+            .try_fold(original.clone(), |bytes, name| {
+                let value = record
+                    .fields
+                    .get(name)
+                    .ok_or_else(|| format!("keeps {name}, which the change takes off the item"))?;
+                super::part::patched(&bytes, &panel_spec::pointer::push("", name), value)
+            });
+        let bytes = patched.map_err(unfit)?;
+        if bytes != original {
             record.parts[at] = PartRef::detect(
                 VALUES_SLOT,
                 part.path.clone(),
@@ -101,7 +103,7 @@ pub(super) fn follow_fields(
     let root = ctx.backend.project_root();
     let Some(root) = root.filter(|_| !bound.is_empty()) else {
         return match bound.is_empty() {
-            true => Ok(follow_files(ctx, &key, files)?),
+            true => follow_files(ctx, &key, files),
             false => Err(Refusal::rejected(
                 ErrorCode::AssetUnavailable,
                 format!(

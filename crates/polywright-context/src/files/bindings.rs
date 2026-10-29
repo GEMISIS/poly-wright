@@ -134,7 +134,8 @@ impl Store {
         };
         let key = ItemKey::parse(item)
             .map_err(|message| Refusal::rejected(ErrorCode::BindingUnresolvable, message))?;
-        let record = self.backend().load_item(&key)?.ok_or_else(not_bound)?;
+        let found = self.backend().load_item(&key).ok().flatten();
+        let record = found.ok_or_else(not_bound)?;
         let at = record
             .constants
             .iter()
@@ -162,7 +163,7 @@ impl Store {
             }
         }
         let applied = self.apply_record(changed, actor, origin, Some(record.version))?;
-        let now = self.backend().load_item(&key)?;
+        let now = self.backend().load_item(&key).ok().flatten();
         self.check_bindings(now.as_slice());
         Ok(applied)
     }
