@@ -12,7 +12,7 @@
 //! An animated part's sheet (the picture its JSON index names) is drawn
 //! raw, with its frames' cells outlined from the index (the `grid` prop,
 //! on by default), the state picked of the part on the panel ringed and
-//! its picked frame filled ([`crate::view::FRAMES`]). Clicking a cell,
+//! its picked frame outlined wider ([`crate::view::FRAMES`]). Clicking a cell,
 //! with no painting tool in hand, picks its state and frame for every view
 //! of the part: `view.animation` plays that state and goes to the frame. A secondary drag always pans and a pinch (or
 //! a ctrl-scroll) zooms. The selected region is drawn over the picture,
@@ -575,9 +575,18 @@ fn cell_at(states: &[SheetState], [x, y]: [i64; 2]) -> Option<FramePick> {
     })
 }
 
+/// How wide the picked frame's outline is on a sheet: a step past its
+/// state's ring, so it stands out without a fill.
+const PICKED_WIDTH: f32 = 3.5;
+
+/// How much of the accent tints the picked frame: barely, so its art
+/// reads as it is.
+const PICKED_TINT: f32 = 0.06;
+
 /// Outline each frame's cell of an animated part's sheet over it: the
 /// state picked of the part (`key`) ringed in the accent, its picked frame
-/// filled, the others faint.
+/// outlined wider and barely tinted (never washed over, which hid the
+/// art), the others faint.
 fn draw_frames(
     ui: &Ui,
     cx: &ViewCx<'_>,
@@ -590,6 +599,7 @@ fn draw_frames(
     let picked = crate::view::frame_picked(state, key);
     let faint = Stroke::new(1.0, cx.theme.accent.gamma_multiply(0.35));
     let ring = Stroke::new(2.0, cx.theme.accent);
+    let chosen = Stroke::new(PICKED_WIDTH, cx.theme.accent);
     for sheet_state in states {
         let on = picked
             .as_ref()
@@ -600,10 +610,14 @@ fn draw_frames(
                 viewport.to_screen([x, y]),
                 viewport.to_screen([x + w, y + h]),
             );
-            if on.is_some_and(|pick| pick.frame == Some(n)) {
-                painter.rect_filled(rect, 0.0, cx.theme.accent.gamma_multiply(0.2));
-            }
-            let stroke = if on.is_some() { ring } else { faint };
+            let stroke = match on {
+                Some(pick) if pick.frame == Some(n) => {
+                    painter.rect_filled(rect, 0.0, cx.theme.accent.gamma_multiply(PICKED_TINT));
+                    chosen
+                }
+                Some(_) => ring,
+                None => faint,
+            };
             painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
         }
     }

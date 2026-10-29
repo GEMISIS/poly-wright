@@ -453,3 +453,67 @@ fn the_state_picked_of_the_part_is_ringed_on_its_sheet() {
     assert!(sheet_cells(&empty, &empty.parts[2]).is_none());
     assert_eq!(cell_at(&states, [200, 0]), None);
 }
+
+/// The rectangles drawn exactly over `rect`, as `(fill, stroke)`.
+fn drawn_over(
+    harness: &egui_kittest::Harness<'static, ViewBench>,
+    rect: Rect,
+) -> Vec<(egui::Color32, Stroke)> {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(shape) => {
+                let same = (shape.rect.min - rect.min).length() < 0.5
+                    && (shape.rect.max - rect.max).length() < 0.5;
+                same.then_some((shape.fill, shape.stroke))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_picked_frame_is_outlined_stronger_than_its_state_with_its_art_left_readable() {
+    // Live run 7's beetle: the picked frame was washed over in the accent,
+    // hiding the art it picked.
+    let mut bench = frog();
+    let pick = FramePick {
+        state: "idle".into(),
+        frame: Some(2),
+    };
+    crate::view::pick_frame(&mut bench.state, FROG_PART, &pick);
+    let harness = harness(bench);
+    let cell = |at: [f64; 2]| {
+        Rect::from_min_max(
+            on_sheet(&harness, at),
+            on_sheet(&harness, [at[0] + 32.0, at[1] + 32.0]),
+        )
+    };
+    let widest = |rect: Rect| {
+        drawn_over(&harness, rect)
+            .iter()
+            .map(|(_, stroke)| stroke.width)
+            .fold(0.0_f32, f32::max)
+    };
+    let tint = |rect: Rect| {
+        drawn_over(&harness, rect)
+            .iter()
+            .map(|(fill, _)| fill.a())
+            .max()
+            .unwrap_or(0)
+    };
+    // Idle's other frames are ringed; the picked one stands out from them.
+    let (picked, ringed) = (cell([64.0, 0.0]), cell([0.0, 0.0]));
+    assert!(widest(ringed) > 0.0);
+    assert!(
+        widest(picked) >= widest(ringed) + 1.0,
+        "picked {} vs ringed {}",
+        widest(picked),
+        widest(ringed)
+    );
+    // At most a very light tint over the art.
+    assert!(tint(picked) <= 20, "tint alpha {}", tint(picked));
+    assert_eq!(tint(ringed), 0);
+}
