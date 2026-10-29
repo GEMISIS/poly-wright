@@ -46,6 +46,20 @@ fn each_value_carries_its_unit_and_the_code_is_told_to_honour_it() {
 }
 
 #[test]
+fn a_value_that_describes_a_file_is_never_made_to_control_it() {
+    // Live run 11's coder played the track at `tempo / 128` speed and set
+    // its loop end from the track's 16 s duration, which cut a 30.8 s file:
+    // its review had asked for every value to drive something.
+    for phrase in [
+        "A value drives only what its name says",
+        "never how it plays",
+        "is left unread",
+    ] {
+        assert!(VALUES.contains(phrase), "says {phrase:?}: {VALUES}");
+    }
+}
+
+#[test]
 fn a_tile_set_s_picture_is_told_by_its_name_and_place() {
     let names = ["grass-top".to_string(), String::new()];
     assert_eq!(tile_named(&names, 0), ", tile 0: grass-top");
