@@ -86,7 +86,7 @@ impl Stop {
 pub(crate) type Done = Box<dyn FnOnce(Exit, Output) + Send>;
 
 /// Start `spec`'s process in the project at `root` (its program found as
-/// [`resolved`] finds it, in `apps`' app bundles too), awaited on `jobs`;
+/// [`resolved`] finds it, in `apps`' install folders too), awaited on `jobs`;
 /// `done` hears how it ended and what it said. Returns its handle, or why
 /// it could not start.
 pub(crate) fn start(
@@ -156,8 +156,8 @@ pub(crate) fn start(
 
 /// Where `spec` runs in the project at `root`, and the argv it runs
 /// there ([`through_interpreter`]): a program named bare that isn't on
-/// its `PATH` but is in an app bundle in `apps` runs from the bundle
-/// ([`programs::in_bundles`]); or why it can't.
+/// its `PATH` but is installed in one of `apps` runs from there
+/// ([`programs::installed`]); or why it can't.
 fn resolved(
     root: &Path,
     apps: &[PathBuf],
@@ -173,7 +173,7 @@ fn resolved(
     };
     let found = match program.contains('/') || on_path(spec, program) {
         true => None,
-        false => programs::in_bundles(program, apps),
+        false => programs::installed(program, apps),
     };
     if let Some(found) = found {
         *program = found.display().to_string();
@@ -196,7 +196,7 @@ fn on_path(spec: &CommandSpec, program: &str) -> bool {
 
 /// Why `spec` can't start in the project at `root`, looked at without
 /// running anything: the program it names isn't installed (not on its
-/// `PATH`, nor in an app bundle in `apps`), or isn't there (named by its
+/// `PATH`, nor installed in one of `apps`), or isn't there (named by its
 /// path, from the folder it runs in), or it names none; `None` when it is
 /// there.
 pub(crate) fn unavailable(root: &Path, apps: &[PathBuf], spec: &CommandSpec) -> Option<String> {
