@@ -34,6 +34,7 @@ pub fn stage_options(need: &StageNeed, snapshot: &ModelSnapshot) -> Vec<Candidat
                 .clone()
                 .filter(|_| direction == Direction::Write),
             needs_tools: need.tools,
+            family: None,
         };
         match snapshot.find(&query) {
             Answer::Candidates { candidates, .. } => Some(candidates),
