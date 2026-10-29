@@ -573,6 +573,36 @@ fn agents_statuses_share_a_row() {
 }
 
 #[test]
+fn another_component_in_the_header_keeps_a_row_of_its_own() {
+    let mut host = FakeHost::brand();
+    let second = item("agent", "second", json!({ "name": "Second Agent" }));
+    host.items.insert(second.key.clone(), second);
+    let yaml = STATUSES.replace(
+        "  - component: view.agent_status\n    bind: { item: agent/second }\n",
+        "  - component: view.item_card\n    bind: { item: brand_asset/logo }\n",
+    );
+    let harness = panel_harness(view_of(&yaml, None), host, egui::vec2(1200.0, 800.0));
+    let maker = harness.get_by_label("Brand Asset Maker:").rect();
+    let card = harness
+        .query_all_by_label("Primary logo")
+        .map(|node| node.rect())
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap();
+    assert!(card.top() > maker.bottom(), "{card:?} under {maker:?}");
+}
+
+#[test]
+fn a_grid_in_a_short_room_keeps_its_rows_natural() {
+    let size = egui::vec2(1200.0, 300.0);
+    let harness = panel_harness(view_of(FILES, None), files_host(), size);
+    let first = harness.get_by_label("data/d1.json").rect();
+    let below = harness.get_by_label("data/d3.json").rect();
+    // The long scripts in the first row push the second row past them.
+    assert!(below.top() > size.y, "{below:?}");
+    assert!(first.top() < size.y);
+}
+
+#[test]
 fn a_sound_with_no_transport_named_still_plays() {
     // Live run 10's Review panel showed its level's music with no Play.
     let bare = LIST_OVER_MUSIC.replace("    controllers: [ctl.transport]\n", "");

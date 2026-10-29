@@ -10,11 +10,11 @@
 //! links, through each one-item link, what every sibling links there.
 //! All of it is the user's, from their press, and undone like any edit.
 
+use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, Mutation, Origin};
 use polywright_context::Envelope;
 use polywright_core::files::write_atomic;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::{KindDef, PartSlot};
 use serde_json::Value;
 
 use crate::data_parts::{GRID_MEMBERS, is_grid, is_json};
@@ -31,93 +31,104 @@ impl Service {
     /// and the one-item links they all share.
     pub(super) fn start_like_siblings(&self, key: &str, origin: &Origin) {
         let model = self.model();
-        let (Ok(parsed), Ok(catalog)) = (ItemKey::parse(key), model.catalog()) else {
-            return;
-        };
-        let Some(def) = catalog.get(parsed.kind.as_str()).cloned() else {
-            return;
-        };
-        let Ok(Some(record)) = model.backend().load_item(&parsed) else {
+        let parsed = ItemKey::parse(key).ok();
+        let def = parsed
+            .as_ref()
+            .zip(model.catalog().ok())
+            .and_then(|(parsed, catalog)| catalog.get(parsed.kind.as_str()).cloned());
+        let record = parsed
+            .as_ref()
+            .and_then(|parsed| model.backend().load_item(parsed).ok().flatten());
+        let (Some(def), Some(record)) = (def, record) else {
             return;
         };
         let siblings: Vec<ItemRecord> = model
             .backend()
-            .load_items(&parsed.kind)
+            .load_items(&record.kind)
             .unwrap_or_default()
             .into_iter()
-            .filter(|item| item.tombstone.is_none() && item.key() != parsed)
+            .filter(|item| item.tombstone.is_none() && item.key() != record.key())
             .collect();
         let apply = |mutation| {
             let envelope = Envelope::new(mutation, Actor::User, origin.clone());
             model.apply(envelope).is_ok()
         };
-        for slot in def
+        let grids = def
             .parts
             .iter()
-            .filter(|slot| is_grid(slot) && is_json(&slot.accepts))
-        {
-            self.start_map(&def, slot, &record, &siblings, &apply);
-        }
-        for link in def.refs.iter().filter(|link| !link.many) {
-            let mut shared = siblings.iter().map(|item| {
-                let mut to = item.refs.iter().filter(|r| r.name == link.name);
-                match (to.next(), to.next()) {
-                    (Some(one), None) => Some(format!("{}/{}", one.kind, one.id.0)),
-                    _ => None,
-                }
-            });
-            let first = shared.next().flatten();
-            if let Some(to) = first.filter(|to| shared.all(|other| other.as_ref() == Some(to))) {
-                apply(Mutation::AddLink {
-                    from: key.to_owned(),
-                    link: link.name.clone(),
-                    to,
-                });
+            .filter(|slot| is_grid(slot) && is_json(&slot.accepts));
+        for slot in grids {
+            let copied = siblings
+                .iter()
+                .find_map(|sibling| self.sibling_map(sibling, &slot.name, &record));
+            let path = def
+                .layout
+                .as_ref()
+                .and_then(|layout| layout.path_for(&record.id.0, &slot.name, 1, "json").ok());
+            if let (Some(doc), Some(path)) = (copied, path) {
+                self.write_map(&record, &slot.name, &path, &doc, &apply);
             }
+        }
+        let links = def.refs.iter().filter(|link| !link.many);
+        for (link, to) in links.filter_map(|link| Some((link, shared_link(&siblings, &link.name)?)))
+        {
+            apply(Mutation::AddLink {
+                from: key.to_owned(),
+                link: link.name.clone(),
+                to,
+            });
         }
     }
 
-    /// Give `record` an empty copy of a sibling's map in `slot`, in a file
-    /// of its own where `def` keeps its files; nothing when it has one,
-    /// no sibling has one to copy, or the file is there already.
-    fn start_map(
+    /// `sibling`'s map in `slot`, read from its file and emptied for
+    /// `record` ([`emptied`]); none when it has none that reads as one.
+    fn sibling_map(&self, sibling: &ItemRecord, slot: &str, record: &ItemRecord) -> Option<Value> {
+        let part = sibling.parts.iter().find(|part| part.slot == slot)?;
+        let bytes = std::fs::read(self.project.root.join(part.path.as_str())).ok()?;
+        let doc = serde_json::from_slice(&bytes).ok()?;
+        emptied(doc, sibling, record)
+    }
+
+    /// Write `doc` at `path` as `record`'s map in `slot` and point the
+    /// slot at it with `apply`; nothing when the file is there already,
+    /// and the file taken away again when the slot can't be set.
+    fn write_map(
         &self,
-        def: &KindDef,
-        slot: &PartSlot,
         record: &ItemRecord,
-        siblings: &[ItemRecord],
+        slot: &str,
+        path: &ProjectPath,
+        doc: &Value,
         apply: &dyn Fn(Mutation) -> bool,
     ) {
-        if record.parts.iter().any(|part| part.slot == slot.name) {
-            return;
-        }
-        let root = &self.project.root;
-        let copied = siblings.iter().find_map(|sibling| {
-            let part = sibling.parts.iter().find(|part| part.slot == slot.name)?;
-            let bytes = std::fs::read(root.join(part.path.as_str())).ok()?;
-            let doc: Value = serde_json::from_slice(&bytes).ok()?;
-            emptied(doc, sibling, record)
-        });
-        let (Some(doc), Some(layout)) = (copied, def.layout.as_ref()) else {
-            return;
-        };
-        let Ok(path) = layout.path_for(&record.id.0, &slot.name, 1, "json") else {
-            return;
-        };
-        let full = root.join(path.as_str());
-        let text = serde_json::to_vec_pretty(&doc).unwrap_or_default();
-        if full.exists() || write_atomic(&full, &text).is_err() {
-            return;
-        }
-        let set = apply(Mutation::SetAsset {
-            item: record.key().to_string(),
-            slot: slot.name.clone(),
-            path: path.to_string(),
-        });
-        if !set {
+        let full = self.project.root.join(path.as_str());
+        let text = serde_json::to_vec_pretty(doc).unwrap_or_default();
+        let written = !full.exists() && write_atomic(&full, &text).is_ok();
+        let set = written
+            && apply(Mutation::SetAsset {
+                item: record.key().to_string(),
+                slot: slot.to_owned(),
+                path: path.to_string(),
+            });
+        if written && !set {
             let _ = std::fs::remove_file(&full);
         }
     }
+}
+
+/// What every one of `siblings` links through their one-item link
+/// `link`, as `kind/id`, when they all link the same; none otherwise.
+fn shared_link(siblings: &[ItemRecord], link: &str) -> Option<String> {
+    let mut each = siblings.iter().map(|item| {
+        let to: Vec<String> = item
+            .refs
+            .iter()
+            .filter(|r| r.name == link)
+            .map(|r| format!("{}/{}", r.kind, r.id.0))
+            .collect();
+        (to.len() == 1).then(|| to.concat())
+    });
+    let first = each.next().flatten();
+    first.filter(|to| each.all(|other| other.as_ref() == Some(to)))
 }
 
 /// `doc`, `sibling`'s map, emptied for `record`: every cell its legend's
@@ -128,102 +139,92 @@ fn emptied(mut doc: Value, sibling: &ItemRecord, record: &ItemRecord) -> Option<
     let member = GRID_MEMBERS
         .iter()
         .find(|name| doc.get(**name).is_some_and(Value::is_array))
-        .map(|name| (*name).to_owned());
-    let empty = empty_value(&doc, member.as_deref())?;
-    let rows = match &member {
-        Some(name) => doc.get_mut(name),
-        None => Some(&mut doc),
-    }?
-    .as_array_mut()?;
-    for row in rows.iter_mut() {
-        match row {
-            Value::Array(cells) => cells.iter_mut().for_each(|cell| *cell = empty.clone()),
-            Value::String(text) => {
-                let blank = empty.as_str().unwrap_or(" ").chars().next().unwrap_or(' ');
-                *text = std::iter::repeat_n(blank, text.chars().count()).collect();
-            }
-            _ => {}
+        .map_or_else(String::new, |name| format!("/{name}"));
+    let empty = empty_value(&doc, &member)?;
+    let blank: String = empty.as_str().unwrap_or(" ").chars().take(1).collect();
+    let rows = doc.pointer_mut(&member).and_then(Value::as_array_mut);
+    for row in rows.into_iter().flatten() {
+        *row = match &*row {
+            Value::Array(cells) => Value::Array(vec![empty.clone(); cells.len()]),
+            Value::String(text) => Value::from(blank.repeat(text.chars().count())),
+            other => other.clone(),
+        };
+    }
+    let rows_name = member.trim_start_matches('/').to_owned();
+    for (name, value) in doc.as_object_mut().into_iter().flatten() {
+        let placed = value
+            .as_array()
+            .is_some_and(|list| !list.is_empty() && list.iter().all(Value::is_object));
+        if placed && *name != rows_name {
+            *value = Value::Array(Vec::new());
         }
     }
-    let names = |item: &ItemRecord| {
-        let title = ["title", "name"]
-            .iter()
-            .find_map(|field| item.fields.get(*field).cloned());
-        (Value::from(item.key().to_string()), title)
-    };
-    let (was, was_title) = names(sibling);
-    let (now, now_title) = names(record);
-    if let Some(members) = doc.as_object_mut() {
-        for (name, value) in members.iter_mut() {
-            let placed = value
-                .as_array()
-                .is_some_and(|list| !list.is_empty() && list.iter().all(Value::is_object));
-            if placed && Some(name.as_str()) != member.as_deref() {
-                *value = Value::Array(Vec::new());
-            }
-        }
-    }
-    rename(
-        &mut doc,
-        (&was, was_title.as_ref()),
-        (&now, now_title.as_ref()),
-    );
+    let renamed = [names(sibling), names(record)];
+    rename(&mut doc, &renamed);
     if let Some(meta) = doc.get_mut("meta") {
-        rename(meta, (&was, was_title.as_ref()), (&now, now_title.as_ref()));
+        rename(meta, &renamed);
     }
     Some(doc)
 }
 
-/// In `of`'s members, what is `was` (the sibling's key, its title) made
-/// `now`'s.
-fn rename(of: &mut Value, was: (&Value, Option<&Value>), now: (&Value, Option<&Value>)) {
-    let Some(members) = of.as_object_mut() else {
-        return;
-    };
-    for value in members.values_mut() {
-        if value == was.0 {
-            *value = now.0.clone();
-        } else if let (Some(title), Some(new)) = (was.1, now.1)
-            && value == title
-        {
-            *value = new.clone();
+/// What names `item` in a map: its key, and its title (or name).
+fn names(item: &ItemRecord) -> [Option<Value>; 2] {
+    let title = ["title", "name"]
+        .iter()
+        .find_map(|field| item.fields.get(*field).cloned());
+    [Some(Value::from(item.key().to_string())), title]
+}
+
+/// In `of`'s members, what names the sibling (`[was, now]`'s first: its
+/// key, its title) made what names the new item.
+fn rename(of: &mut Value, [was, now]: &[[Option<Value>; 2]; 2]) {
+    for value in of
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|members| members.values_mut())
+    {
+        let at = was.iter().position(|old| old.as_ref() == Some(value));
+        if let Some(new) = at.and_then(|at| now[at].clone()) {
+            *value = new;
         }
     }
 }
 
-/// The value of the tile that is no tile in `doc` (its rows in `member`,
-/// else the whole of it): the legend's entry called empty, as a number
-/// when the cells are numbers; else the top left cell's value.
-fn empty_value(doc: &Value, member: Option<&str>) -> Option<Value> {
-    let rows = match member {
-        Some(name) => doc.get(name),
-        None => Some(doc),
-    }?
-    .as_array()?;
-    let first = rows.first().and_then(|row| match row {
-        Value::Array(cells) => cells.first().cloned(),
-        Value::String(text) => text.chars().next().map(|c| Value::from(c.to_string())),
-        _ => None,
-    })?;
+/// The value of the tile that is no tile in `doc` (its rows at the
+/// pointer `rows`): the legend's entry called empty, as a number when the
+/// cells are numbers; else the top left cell's value.
+fn empty_value(doc: &Value, rows: &str) -> Option<Value> {
+    let first = doc
+        .pointer(rows)
+        .and_then(Value::as_array)
+        .and_then(|rows| rows.first())
+        .and_then(|row| match row {
+            Value::Array(cells) => cells.first().cloned(),
+            Value::String(text) => text.chars().next().map(|c| Value::from(c.to_string())),
+            _ => None,
+        })?;
     let legend = LEGEND_MEMBERS.iter().find_map(|name| {
         doc.get(*name)
             .or_else(|| doc.get("meta").and_then(|meta| meta.get(*name)))
             .and_then(Value::as_object)
     });
-    let named_empty = legend.and_then(|legend| {
-        legend.iter().find_map(|(id, entry)| {
-            let name = entry
-                .as_str()
-                .or_else(|| entry.get("name").and_then(Value::as_str))?;
-            EMPTY_NAMES
-                .contains(&name.to_ascii_lowercase().as_str())
-                .then(|| id.clone())
-        })
+    let named_empty = legend.into_iter().flatten().find_map(|(id, entry)| {
+        let name = entry
+            .as_str()
+            .or_else(|| entry.get("name").and_then(Value::as_str))
+            .unwrap_or_default();
+        EMPTY_NAMES
+            .contains(&name.to_ascii_lowercase().as_str())
+            .then(|| id.clone())
     });
-    Some(match named_empty {
-        Some(id) if first.is_number() => id.parse::<i64>().map_or(Value::from(id), Value::from),
-        Some(id) => Value::from(id),
-        None => first,
+    let number = named_empty
+        .as_deref()
+        .filter(|_| first.is_number())
+        .and_then(|id| id.parse::<i64>().ok());
+    Some(match (number, named_empty) {
+        (Some(number), _) => Value::from(number),
+        (None, Some(id)) => Value::from(id),
+        (None, None) => first,
     })
 }
 

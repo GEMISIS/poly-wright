@@ -299,6 +299,42 @@ fn a_record_changed_outside_the_log_holds_its_undo() {
     assert!(matches!(held, Refusal::Held { .. }), "{held:?}");
 }
 
+/// Make the log's older entries unreadable: a month that is a folder.
+/// The entry asked for still reads, being in a newer month.
+fn break_older_months(p: &Project) {
+    let log = p
+        .root()
+        .join(crate::MARKER_DIR)
+        .join(crate::backend::LOG_DIR);
+    std::fs::create_dir_all(log.join("0000-00.jsonl")).unwrap();
+}
+
+#[test]
+fn a_log_that_cannot_be_read_since_fails_the_undo_instead_of_guessing() {
+    let p = drawn();
+    let store = &p.store;
+    let first = role(store, MIRA, "a");
+    role(store, MIRA, "b");
+    let drew = stroke(store, "s1", [0, 0]);
+    let key = ItemKey::parse(MIRA).unwrap();
+    let mut copy = store
+        .backend()
+        .load_working(&key, "sheet")
+        .unwrap()
+        .unwrap();
+    copy.rev += 1;
+    let token = crate::backend::WriteToken::new;
+    store
+        .backend()
+        .write_working(&key, "sheet", Some(&copy), token())
+        .unwrap();
+    break_older_months(&p);
+    for seq in [first, drew] {
+        let failed = undo(store, seq).unwrap_err();
+        assert!(!matches!(failed, Refusal::Held { .. }), "{failed:?}");
+    }
+}
+
 #[test]
 fn kind_changes_undo_one_after_another_and_a_newer_one_holds() {
     let p = cast();

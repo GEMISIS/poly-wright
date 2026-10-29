@@ -89,7 +89,11 @@ fn cell_of(one: &Value, tile: Option<f64>) -> Option<[usize; 2]> {
     let pair = |x: &str, y: &str| Some([one.get(y)?.as_f64()?, one.get(x)?.as_f64()?]);
     let [row, col] = match pair("tile_x", "tile_y").or_else(|| pair("col", "row")) {
         Some(cell) => cell,
-        None => pair("x", "y")?.map(|at| at / tile.unwrap_or(1.0)),
+        None => {
+            let [row, col] = pair("x", "y")?;
+            let side = tile.unwrap_or(1.0);
+            [row / side, col / side]
+        }
     };
     (row >= 0.0 && col >= 0.0).then(|| [row.floor() as usize, col.floor() as usize])
 }

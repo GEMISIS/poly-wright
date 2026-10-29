@@ -49,7 +49,8 @@ fn positions_are_cells_with_no_tile_size_and_cells_by_col_and_row() {
         "cells": [[0]],
         "legend": {"0": "grass"},
         "tile_order": ["grass"],
-        "keys": [{"col": 3, "row": 1}, {"x": 2.5, "y": 4}, {"x": -1, "y": 0}, "door"],
+        "keys": [{"col": 3, "row": 1}, {"x": 2.5, "y": 4}, {"x": -1, "y": 0}, "door",
+                 {"x": 1, "y": "high"}, {"y": 2}, {"x": "left", "y": 2}],
         "start": {"x": 1, "y": 1}
     });
     let found = entities_of(&doc, "/cells", [10, 10]);

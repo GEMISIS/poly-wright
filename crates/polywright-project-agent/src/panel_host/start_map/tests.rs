@@ -140,3 +140,191 @@ fn a_new_level_starts_with_an_empty_map_like_its_siblings() {
     let key = ItemKey::parse(&format!("level/{}", new.id.0)).unwrap();
     assert!(service.model().backend().load_item(&key).unwrap().is_some());
 }
+
+/// Apply `mutation` to `unit`'s project as the user.
+fn apply(unit: &Unit, mutation: Mutation) {
+    let envelope = Envelope::new(mutation, Actor::User, Origin::System);
+    unit.service.model().apply(envelope).unwrap();
+}
+
+/// The record of `key` in `unit`'s project.
+fn record(unit: &Unit, key: &str) -> ItemRecord {
+    let key = ItemKey::parse(key).unwrap();
+    unit.service
+        .model()
+        .backend()
+        .load_item(&key)
+        .unwrap()
+        .unwrap()
+}
+
+/// A level `id` whose layout is the file `path` holding `bytes`.
+fn level_with(unit: &Unit, id: &str, path: &str, bytes: &[u8]) {
+    apply(
+        unit,
+        Mutation::CreateItem {
+            kind: "level".to_owned(),
+            id: Some(id.to_owned()),
+            fields: fields(json!({"title": id})),
+        },
+    );
+    let full = unit.service.project.root.join(path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, bytes).unwrap();
+    apply(
+        unit,
+        Mutation::SetAsset {
+            item: format!("level/{id}"),
+            slot: "layout".to_owned(),
+            path: path.to_owned(),
+        },
+    );
+}
+
+#[test]
+fn siblings_with_no_map_to_copy_leave_the_new_one_without() {
+    let unit = ponds_edge();
+    // Pond's Edge's file gone; the others' unreadable or rowless; and one
+    // linking another tile set, so the levels share none.
+    std::fs::remove_file(
+        unit.service
+            .project
+            .root
+            .join("levels/ponds-edge-layout.json"),
+    )
+    .unwrap();
+    level_with(
+        &unit,
+        "garbled",
+        "levels/garbled-layout.json",
+        b"{\"tiles\": [[0]]",
+    );
+    level_with(
+        &unit,
+        "rowless",
+        "levels/rowless-layout.json",
+        b"{\"size\": 3}",
+    );
+    apply(
+        &unit,
+        Mutation::CreateItem {
+            kind: "tileset".to_owned(),
+            id: Some("other".to_owned()),
+            fields: fields(json!({"title": "Other"})),
+        },
+    );
+    apply(
+        &unit,
+        Mutation::AddLink {
+            from: "level/rowless".to_owned(),
+            link: "tileset".to_owned(),
+            to: "tileset/other".to_owned(),
+        },
+    );
+    let service = Arc::clone(&unit.service);
+    let press = Mutation::CreateItem {
+        kind: "level".to_owned(),
+        id: Some("fresh".to_owned()),
+        fields: fields(json!({"title": "Fresh"})),
+    };
+    service.submit("levels", "header[0]", CREATE, vec![press]);
+    let fresh = record(&unit, "level/fresh");
+    assert!(fresh.parts.is_empty());
+    assert!(fresh.refs.is_empty());
+    // An item that is not there, or of no kind, starts nothing.
+    for key in ["level/ghost", "nokind/x", "not a key"] {
+        service.start_like_siblings(key, &Origin::System);
+    }
+}
+
+#[test]
+fn a_map_is_written_only_where_nothing_is_and_kept_only_once_set() {
+    let unit = ponds_edge();
+    let service = &unit.service;
+    let level = record(&unit, "level/ponds-edge");
+    let doc = json!({"tiles": [[0]]});
+    let root = &service.project.root;
+    // A file there already is never written over.
+    let taken = ProjectPath::new("levels/taken.json").unwrap();
+    std::fs::write(root.join(taken.as_str()), b"mine").unwrap();
+    service.write_map(&level, "layout", &taken, &doc, &|_| {
+        panic!("set over a file")
+    });
+    assert_eq!(std::fs::read(root.join(taken.as_str())).unwrap(), b"mine");
+    // One that can't be written sets nothing.
+    let under_a_file = ProjectPath::new("levels/taken.json/map.json").unwrap();
+    service.write_map(&level, "layout", &under_a_file, &doc, &|_| {
+        panic!("set unwritten")
+    });
+    // One whose slot can't be set is taken away again.
+    let refused = ProjectPath::new("levels/refused.json").unwrap();
+    service.write_map(&level, "layout", &refused, &doc, &|_| false);
+    assert!(!root.join(refused.as_str()).exists());
+}
+
+#[test]
+fn a_map_is_emptied_whatever_its_rows_and_legend() {
+    let unit = ponds_edge();
+    let was = record(&unit, "level/ponds-edge");
+    apply(
+        &unit,
+        Mutation::CreateItem {
+            kind: "level".to_owned(),
+            id: Some("next".to_owned()),
+            fields: fields(json!({})),
+        },
+    );
+    let now = record(&unit, "level/next");
+    let empty = |doc: Value| emptied(doc, &was, &now);
+    // Rows of text, the legend naming its empty tile as a plain string;
+    // a row that is neither is left as it is.
+    let text = json!({"rows": ["#..", "###", 7], "legend": {".": "Empty", "#": "ground"}});
+    assert_eq!(empty(text).unwrap()["rows"], json!(["...", "...", 7]));
+    // No legend: the top left cell's value; a key and a title renamed.
+    let plain = json!({"grid": [[5, 6]], "level": "level/ponds-edge", "name": "Pond's Edge"});
+    let plain = empty(plain).unwrap();
+    assert_eq!(plain["grid"], json!([[5, 5]]));
+    assert_eq!(plain["level"], "level/next");
+    // The new level has no title: the old one's stays.
+    assert_eq!(plain["name"], "Pond's Edge");
+    // A legend whose empty tile is not a number, over cells that are.
+    let odd = json!({"map": [[1]], "tile_legend": {"nil": {"name": "none"}, "1": {}}});
+    assert_eq!(empty(odd).unwrap()["map"], json!([["nil"]]));
+    // A whole map that is its rows; one with no rows, or none in them.
+    assert_eq!(empty(json!([[3, 4]])).unwrap(), json!([[3, 3]]));
+    assert_eq!(empty(json!({"size": 3})), None);
+    assert_eq!(empty(json!({"tiles": [[]]})), None);
+    assert_eq!(empty(json!({"tiles": [{}]})), None);
+}
+
+#[test]
+fn a_link_every_sibling_shares_is_the_new_ones_too() {
+    let unit = ponds_edge();
+    // Another level on the same tile set, with no map of its own.
+    apply(
+        &unit,
+        Mutation::CreateItem {
+            kind: "level".to_owned(),
+            id: Some("bare".to_owned()),
+            fields: fields(json!({"title": "Bare"})),
+        },
+    );
+    apply(
+        &unit,
+        Mutation::AddLink {
+            from: "level/bare".to_owned(),
+            link: "tileset".to_owned(),
+            to: "tileset/pondside".to_owned(),
+        },
+    );
+    let press = Mutation::CreateItem {
+        kind: "level".to_owned(),
+        id: Some("fresh".to_owned()),
+        fields: fields(json!({"title": "Fresh"})),
+    };
+    unit.service
+        .submit("levels", "header[0]", CREATE, vec![press]);
+    let fresh = record(&unit, "level/fresh");
+    assert_eq!(fresh.refs.len(), 1);
+    assert_eq!(fresh.parts.len(), 1);
+}
