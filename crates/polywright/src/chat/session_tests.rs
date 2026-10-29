@@ -741,7 +741,7 @@ fn a_model_request_answer_sends_every_command_it_takes() {
     let outcome = chat(&service, b"/script approve\nsk-secret\n");
     outcome.result.unwrap();
     assert!(!outcome.out.contains("sk-secret"), "{}", outcome.out);
-    assert!(outcome.out.contains("model request 1 met: acme/m.\n"));
+    assert!(outcome.out.contains("model request 1 met: m.\n"));
     assert_eq!(
         service.commands.borrow()[2..],
         [

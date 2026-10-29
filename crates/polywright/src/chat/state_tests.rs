@@ -1559,7 +1559,7 @@ fn a_sign_in_and_a_met_request_print_their_lines() {
                 model: "gpt-image".to_string(),
             },
         }),
-        "model request 1 met: codex/gpt-image.\n"
+        "model request 1 met: gpt-image.\n"
     );
     assert!(state.done());
 }

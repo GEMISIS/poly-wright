@@ -217,7 +217,8 @@ fn details(ui: &mut Ui, proposal: &Proposal) {
         ));
     }
     if let Some(route) = &specialist.route {
-        lines.push(format!("First model: {}/{}", route.provider, route.model));
+        let model = polywright_core::capability::resolve::bare_id(&route.model);
+        lines.push(format!("First model: {model}"));
     }
     lines.extend(
         words::stage_lines(&specialist.graph)

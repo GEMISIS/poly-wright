@@ -145,13 +145,12 @@ fn order() -> Vec<String> {
     names(&["openrouter", "anthropic", "openai", "google", META])
 }
 
-fn pick(provider: &str, model: &str, bare: bool) -> StagePick {
+fn pick(provider: &str, model: &str) -> StagePick {
     StagePick::Model {
         route: ModelRoute {
             provider: provider.to_string(),
             model: model.to_string(),
         },
-        bare,
     }
 }
 
@@ -185,25 +184,26 @@ fn every_stage_gets_the_model_the_rules_say() {
         // order that serves it, named bare.
         (
             need("plan", &[], &[], true),
-            pick("openrouter", "meta/muse-spark-1.3", true),
+            pick("openrouter", "meta/muse-spark-1.3"),
         ),
         // Meta's Muse reads pictures too.
         (
             need("look", &["image/*"], &[], true),
-            pick("openrouter", "meta/muse-spark-1.3", true),
+            pick("openrouter", "meta/muse-spark-1.3"),
         ),
-        // Only Meta's own route reads video, so it is pinned: the bare name
-        // would land on OpenRouter.
+        // Only Meta's own route reads video: it is chosen, and named bare
+        // all the same (Leviath puts the route that reads a stage's inputs
+        // first).
         (
             need("watch", &["video/*"], &[], true),
-            pick(META, MUSE_SPARK, false),
+            pick(META, MUSE_SPARK),
         ),
         // Pictures are made by Meta's own image model, before OpenAI's,
         // which comes first in the order; no one earlier in the order
         // serves it, so it is named bare.
         (
             need("render", &["image/*"], &["image/*"], false),
-            pick(META, "muse-image-1.0", true),
+            pick(META, "muse-image-1.0"),
         ),
         // Video takes Google, which is not connected: the cheaper Veo first.
         (
@@ -245,11 +245,11 @@ fn a_connect_offer_lists_its_models_cheapest_first() {
     );
     assert_eq!(
         picked.name().as_deref(),
-        Some("google/veo-3.1-lite-generate-preview")
+        Some("veo-3.1-lite-generate-preview")
     );
     assert_eq!(
         picked.entries(),
-        vec![json!({"provider": "google", "model": "veo-3.1-lite-generate-preview"})]
+        vec![json!({"model": "veo-3.1-lite-generate-preview"})]
     );
     assert_eq!(picked.route(), None);
 }
@@ -273,7 +273,7 @@ fn the_cheapest_of_equals_wins_and_an_unpriced_one_comes_last() {
         &catalog,
         Scope::Agent,
     );
-    assert_eq!(picked, pick("x", "cheap", true));
+    assert_eq!(picked, pick("x", "cheap"));
 }
 
 #[test]
@@ -298,7 +298,7 @@ fn unit_prices_compare_with_unit_prices_of_the_same_unit() {
     let draw = need("draw", &[], &["image/*"], false);
     assert_eq!(
         resolve(&draw, &catalog, Scope::Agent),
-        pick("x", "token-image", true)
+        pick("x", "token-image")
     );
     let unit_only = &models[..3];
     let catalog = Catalog {
@@ -307,7 +307,7 @@ fn unit_prices_compare_with_unit_prices_of_the_same_unit() {
     };
     assert_eq!(
         resolve(&draw, &catalog, Scope::Agent),
-        pick("x", "cheap-image", true)
+        pick("x", "cheap-image")
     );
 }
 
@@ -323,18 +323,12 @@ fn a_stage_with_tools_prefers_a_model_that_takes_them() {
         order: &names(&["a", "b"]),
     };
     let reads = need("inspect", &["model/*"], &[], true);
-    assert_eq!(
-        resolve(&reads, &catalog, Scope::Agent),
-        pick("b", "slow", true)
-    );
+    assert_eq!(resolve(&reads, &catalog, Scope::Agent), pick("b", "slow"));
     let quiet = StageNeed {
         tools: false,
         ..reads
     };
-    assert_eq!(
-        resolve(&quiet, &catalog, Scope::Agent),
-        pick("a", "fast", true)
-    );
+    assert_eq!(resolve(&quiet, &catalog, Scope::Agent), pick("a", "fast"));
 }
 
 /// A text model with a context window of `window` tokens, when known.
@@ -369,10 +363,7 @@ fn a_browsing_stage_runs_only_on_a_model_that_takes_tools() {
     // A stage that uses no tools runs on the model set up.
     let quiet = need("write", &[], &[], false);
     assert!(!quiet.browses());
-    assert_eq!(
-        resolve(&quiet, &catalog, Scope::Agent),
-        pick("a", "quick", true)
-    );
+    assert_eq!(resolve(&quiet, &catalog, Scope::Agent), pick("a", "quick"));
     // With none that takes tools anywhere, it can't run yet.
     let neither = [toolless(model("a", "quick", &["text/*"], &["text/*"]))];
     let catalog = Catalog {
@@ -398,10 +389,7 @@ fn a_stage_that_makes_media_is_not_held_to_tools() {
     };
     let draw = need("draw", &[], &["image/*"], true);
     assert!(!draw.browses());
-    assert_eq!(
-        resolve(&draw, &catalog, Scope::Agent),
-        pick("a", "painter", true)
-    );
+    assert_eq!(resolve(&draw, &catalog, Scope::Agent), pick("a", "painter"));
 }
 
 #[test]
@@ -420,7 +408,7 @@ fn a_browsing_stage_needs_at_least_64k_of_context_when_it_is_known() {
     };
     assert_eq!(
         resolve(&browse, &catalog, Scope::Agent),
-        pick("big", "roomy-1", true)
+        pick("big", "roomy-1")
     );
     // Exactly 64k is enough; an unknown window passes.
     let edge = [
@@ -434,7 +422,7 @@ fn a_browsing_stage_needs_at_least_64k_of_context_when_it_is_known() {
     };
     assert_eq!(
         resolve(&browse, &catalog, Scope::Agent),
-        pick("big", "roomy-1", true)
+        pick("big", "roomy-1")
     );
     let unknown = [
         windowed("small", "tiny-1", Some(32_000)),
@@ -447,7 +435,7 @@ fn a_browsing_stage_needs_at_least_64k_of_context_when_it_is_known() {
     };
     assert_eq!(
         resolve(&browse, &catalog, Scope::Agent),
-        pick("unknown", "mystery-1", true)
+        pick("unknown", "mystery-1")
     );
     // A stage that doesn't browse may use the small window.
     let small = [windowed("small", "tiny-1", Some(32_000))];
@@ -459,7 +447,7 @@ fn a_browsing_stage_needs_at_least_64k_of_context_when_it_is_known() {
     let write = need("write", &[], &[], false);
     assert_eq!(
         resolve(&write, &catalog, Scope::Agent),
-        pick("small", "tiny-1", true)
+        pick("small", "tiny-1")
     );
     assert_eq!(
         resolve(&browse, &catalog, Scope::Agent),
@@ -481,7 +469,7 @@ fn muse_spark_browses_whatever_window_leviath_reports_for_it() {
     let browse = need("explore", &[], &[], true);
     assert_eq!(
         resolve(&browse, &catalog, Scope::InApp),
-        pick(META, MUSE_SPARK, true)
+        pick(META, MUSE_SPARK)
     );
     assert!(can_browse(&models[0]));
     // Another model on that small a window can't.
@@ -575,7 +563,7 @@ fn text_for_code_or_prose_prefers_a_model_made_for_it_and_media_is_unaffected() 
 }
 
 #[test]
-fn a_provider_the_order_leaves_out_is_pinned() {
+fn a_provider_the_order_leaves_out_is_still_named_bare() {
     let models = vec![model(META, MUSE_SPARK, &["text/*"], &["text/*"])];
     let catalog = Catalog {
         models: &models,
@@ -583,8 +571,9 @@ fn a_provider_the_order_leaves_out_is_pinned() {
         order: &names(&["anthropic"]),
     };
     let picked = resolve(&need("plan", &[], &[], true), &catalog, Scope::Agent);
-    assert_eq!(picked, pick(META, MUSE_SPARK, false));
-    assert_eq!(picked.name().as_deref(), Some("meta/muse-spark-1.3"));
+    assert_eq!(picked, pick(META, MUSE_SPARK));
+    // PolyWright never pins a provider, even one the order leaves out.
+    assert_eq!(picked.name().as_deref(), Some("muse-spark-1.3"));
     assert_eq!(picked.names(), names(&["muse-spark-1.3"]));
     assert_eq!(picked.entries(), vec![json!({"model": "muse-spark-1.3"})]);
 }
@@ -603,7 +592,7 @@ fn polywright_itself_uses_muse_alone() {
     let watch = need("watch", &["video/*"], &[], true);
     assert_eq!(
         resolve(&watch, &catalog, Scope::InApp),
-        pick(META, MUSE_SPARK, false)
+        pick(META, MUSE_SPARK)
     );
     // Making video goes to an agent, never to Google from the app.
     let film = need("film", &[], &["video/*"], false);
@@ -626,7 +615,7 @@ fn polywright_itself_uses_muse_alone() {
         unreachable!("{offered:?}")
     };
     assert_eq!(offer.provider, meta);
-    assert_eq!(offered.name().as_deref(), Some("meta/muse-spark-1.3"));
+    assert_eq!(offered.name().as_deref(), Some("muse-spark-1.3"));
 }
 
 #[test]
@@ -682,7 +671,8 @@ fn the_unknown_type_is_the_one_nothing_handles_alone() {
     // An agent's stage that makes media runs on the model that makes it,
     // what it reads reaching it as text standing in.
     let maker = resolve(&both, &catalog, Scope::Agent);
-    assert_eq!(maker.name().as_deref(), Some("b/maker"));
+    assert_eq!(maker.name().as_deref(), Some("maker"));
+    assert_eq!(maker.route().unwrap().provider, "b");
     assert_eq!(stand_ins(&both, &maker, &catalog), ["image/*"]);
     assert!(
         reason_in(&both, &maker, &catalog)
@@ -700,7 +690,8 @@ fn the_unknown_type_is_the_one_nothing_handles_alone() {
     };
     let three = need("mix", &["image/*", "video/*"], &["audio/*"], false);
     let best = resolve(&three, &catalog_more, Scope::Agent);
-    assert_eq!(best.name().as_deref(), Some("c/reader-maker"));
+    assert_eq!(best.name().as_deref(), Some("reader-maker"));
+    assert_eq!(best.route().unwrap().provider, "c");
     assert_eq!(stand_ins(&three, &best, &catalog_more), ["video/*"]);
     // No stand-ins for a pick that is no model, or one the catalog lost.
     let gone = StagePick::Model {
@@ -708,7 +699,6 @@ fn the_unknown_type_is_the_one_nothing_handles_alone() {
             provider: "z".to_string(),
             model: "gone".to_string(),
         },
-        bare: false,
     };
     assert!(stand_ins(&three, &gone, &catalog_more).is_empty());
     let unknown = StagePick::Unknown {
@@ -723,7 +713,7 @@ fn the_unknown_type_is_the_one_nothing_handles_alone() {
     // it doesn't take reaching it as text standing in.
     let reads = need("x", &["image/*", "model/obj"], &[], false);
     let reader = resolve(&reads, &catalog, Scope::Agent);
-    assert_eq!(reader.name().as_deref(), Some("a/reader"));
+    assert_eq!(reader.name().as_deref(), Some("reader"));
     assert_eq!(stand_ins(&reads, &reader, &catalog), ["model/obj"]);
     assert!(reason_in(&reads, &reader, &catalog).ends_with(
         "It reads model/obj as text standing in: no model set up that runs it reads that."
@@ -756,7 +746,7 @@ fn the_unknown_type_is_the_one_nothing_handles_alone() {
 fn picks_name_themselves_and_say_why() {
     let film = need("film", &["image/*"], &["video/*"], false);
     let plan = need("plan", &[], &[], true);
-    let spark = pick("openrouter", "meta/muse-spark-1.3", true);
+    let spark = pick("openrouter", "meta/muse-spark-1.3");
     assert_eq!(spark.name().as_deref(), Some("muse-spark-1.3"));
     assert_eq!(spark.entries(), vec![json!({"model": "muse-spark-1.3"})]);
     assert_eq!(spark.names(), names(&["muse-spark-1.3"]));
@@ -764,12 +754,12 @@ fn picks_name_themselves_and_say_why() {
         reason(&plan, &spark),
         "plan runs on Muse Spark, on your provider order: it works in text."
     );
-    let meta_spark = pick(META, MUSE_SPARK, false);
+    let meta_spark = pick(META, MUSE_SPARK);
     assert_eq!(
         reason(&plan, &meta_spark),
         "plan runs on Muse Spark, on your provider order: it works in text."
     );
-    let image = pick(META, "muse-image-1.0", true);
+    let image = pick(META, "muse-image-1.0");
     assert_eq!(
         reason(&film, &image),
         "film runs on muse-image-1.0: it reads image/* and makes video/*, and that is the best \
@@ -809,7 +799,7 @@ fn picks_name_themselves_and_say_why() {
     );
     let reads = need("look", &["image/*"], &[], true);
     assert_eq!(
-        reason(&reads, &pick(META, MUSE_SPARK, false)),
+        reason(&reads, &pick(META, MUSE_SPARK)),
         "look runs on Muse Spark, on your provider order: it reads image/*."
     );
 }
@@ -852,7 +842,7 @@ fn a_bare_id_is_a_gateway_id_s_last_part() {
 
 #[test]
 fn a_pick_reads_back_from_json() {
-    let picked = pick(META, "muse-image-1.0", true);
+    let picked = pick(META, "muse-image-1.0");
     let text = serde_json::to_string(&picked).unwrap();
     assert!(text.contains("\"pick\":\"model\""), "{text}");
     assert_eq!(serde_json::from_str::<StagePick>(&text).unwrap(), picked);
@@ -921,16 +911,19 @@ fn without_meta_a_muse_model_keeps_the_bare_name() {
 }
 
 #[test]
-fn a_model_that_is_not_muse_is_named_as_before() {
-    let claude = pick("anthropic", "claude-opus-5", true);
+fn a_model_that_is_not_muse_is_named_bare_too() {
+    let claude = pick("anthropic", "claude-opus-5");
     assert_eq!(claude.names(), names(&["claude-opus-5"]));
     assert_eq!(claude.entries(), vec![json!({"model": "claude-opus-5"})]);
-    let pinned = pick("openai", "gpt-image-2", false);
-    assert_eq!(
-        pinned.entries(),
-        vec![json!({"provider": "openai", "model": "gpt-image-2"})]
-    );
-    assert_eq!(pinned.names(), names(&["openai/gpt-image-2"]));
+    // A gateway's id is named by its last part, never with its gateway or
+    // vendor before it: Leviath picks the provider.
+    let gateway = pick("openrouter", "openai/gpt-audio");
+    assert_eq!(gateway.entries(), vec![json!({"model": "gpt-audio"})]);
+    assert_eq!(gateway.names(), names(&["gpt-audio"]));
+    let none = StagePick::Unknown {
+        mime: "x/y".to_string(),
+    };
+    assert!(none.entries().is_empty());
 }
 
 /// Meta with both Muse text models set up, Wonder with the window Leviath
@@ -957,7 +950,7 @@ fn an_open_stage_runs_on_muse_wonder_and_a_defined_one_on_muse_spark() {
     };
     assert_eq!(
         resolve(&open, &catalog, Scope::Agent),
-        pick(META, MUSE_WONDER, true)
+        pick(META, MUSE_WONDER)
     );
     // Defined work, and work open only by its task (settled by the caller),
     // stays on Muse Spark.
@@ -968,7 +961,7 @@ fn an_open_stage_runs_on_muse_wonder_and_a_defined_one_on_muse_spark() {
         };
         assert_eq!(
             resolve(&stage, &catalog, Scope::Agent),
-            pick(META, MUSE_SPARK, true)
+            pick(META, MUSE_SPARK)
         );
     }
     // Open media work runs on the model that makes it.
@@ -987,7 +980,7 @@ fn an_open_stage_runs_on_muse_wonder_and_a_defined_one_on_muse_spark() {
     };
     assert_eq!(
         resolve(&makes, &catalog, Scope::Agent),
-        pick("a", "painter", false)
+        pick("a", "painter")
     );
 }
 
@@ -1016,7 +1009,7 @@ fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() 
         };
         assert_eq!(
             resolve(&open, &catalog, Scope::Agent),
-            pick(META, MUSE_SPARK, true)
+            pick(META, MUSE_SPARK)
         );
     }
     // A gateway alone serves it: used, as the route Leviath finds.
@@ -1031,7 +1024,7 @@ fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() 
     };
     assert_eq!(
         resolve(&open, &catalog, Scope::Agent),
-        pick("openrouter", "meta/muse-wonder-1.0", false)
+        pick("openrouter", "meta/muse-wonder-1.0")
     );
     // Meta and a gateway both serve it: Meta first.
     let both = vec![
@@ -1045,7 +1038,7 @@ fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() 
     };
     assert_eq!(
         resolve(&open, &catalog, Scope::Agent),
-        pick(META, MUSE_WONDER, true)
+        pick(META, MUSE_WONDER)
     );
     // Leviath's fallback figure of 128K for a model it has no row for still
     // browses: only a known small window blocks it.
@@ -1057,7 +1050,7 @@ fn muse_wonder_falls_back_to_muse_spark_when_it_is_not_there_or_cannot_browse() 
     };
     assert_eq!(
         resolve(&open, &catalog, Scope::Agent),
-        pick(META, MUSE_WONDER, true)
+        pick(META, MUSE_WONDER)
     );
 }
 
@@ -1110,7 +1103,7 @@ fn an_open_stage_on_muse_wonder_says_why() {
         clarity: Clarity::Open,
         ..need("investigate", &[], &[], true)
     };
-    let said = reason(&open, &pick(META, MUSE_WONDER, true));
+    let said = reason(&open, &pick(META, MUSE_WONDER));
     assert!(said.starts_with("investigate runs on Muse Wonder, with Muse Spark behind it"));
     assert!(said.contains("needing investigation and clarity"));
     let json = serde_json::to_value(&open).unwrap();

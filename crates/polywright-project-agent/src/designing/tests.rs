@@ -12,7 +12,6 @@ fn model(provider: &str, id: &str) -> StagePick {
             provider: provider.to_string(),
             model: id.to_string(),
         },
-        bare: true,
     }
 }
 

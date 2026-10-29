@@ -546,12 +546,35 @@ pub(crate) fn cost(
     cost
 }
 
+/// Where the model `named` (by its bare name, or a saved design's
+/// `provider/model`) is priced: the configured model of its bare name on
+/// the first provider of the user's `order` that serves it, as Leviath
+/// routes a bare name, else on any provider serving it. PolyWright names
+/// models bare, so the provider a saved design names is not where it runs.
+pub(crate) fn routed(named: &str, models: &[ModelInfo], order: &[String]) -> Option<ModelRoute> {
+    let id = polywright_core::capability::resolve::bare_id(named);
+    let place = |model: &&ModelInfo| {
+        let at = order
+            .iter()
+            .position(|provider| *provider == model.provider);
+        at.unwrap_or(order.len())
+    };
+    let serving = models
+        .iter()
+        .filter(|model| model.configured)
+        .filter(|model| polywright_core::capability::resolve::bare_id(&model.model) == id);
+    serving.min_by_key(place).map(|model| ModelRoute {
+        provider: model.provider.clone(),
+        model: model.model.clone(),
+    })
+}
+
 impl Service {
     /// What building `plan` would cost, in words.
     pub(crate) fn slice_cost(&self, plan: &SlicePlanned) -> String {
-        let models = self
+        let (models, order) = self
             .snapshot()
-            .map(|(models, _, _)| models)
+            .map(|(models, _, order)| (models, order))
             .unwrap_or_default();
         let smoke = !self.smoke_commands(plan).is_empty();
         let coders = match plan.code.is_empty() {
@@ -576,11 +599,7 @@ impl Service {
                         .into_iter()
                         .find(|stage| stage.stage == writer.stage)
                         .and_then(|stage| stage.models.first().cloned())?;
-                    let (provider, model) = model.split_once('/')?;
-                    Some(ModelRoute {
-                        provider: provider.to_string(),
-                        model: model.to_string(),
-                    })
+                    routed(&model, &models, &order)
                 });
                 (piece, route)
             })

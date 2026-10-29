@@ -1176,7 +1176,7 @@ fn new_cli_scripts_a_whole_setup_and_leaves_once_it_is_over() {
         "model request 1: the web search found: Acme makes music.\n  Provider: acme; models: \
          tune-1; serves: music; Rhai script: needed.\n",
         "/script approve 1 runs it;",
-        "model request 1 met: acme/tune-1.\n",
+        "model request 1 met: tune-1.\n",
         "Setup finished:\n  Save the configuration: done\n  Build the slice: done\n",
         crate::chat::state::SET_UP,
     ] {

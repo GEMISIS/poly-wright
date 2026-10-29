@@ -132,10 +132,7 @@ fn made_by(stage: &Value, models: &[ModelInfo], wanted: &[String]) -> Vec<String
     let named = declared.filter_map(|entry| {
         entry["model"]
             .as_str()
-            .map(|model| match entry["provider"].as_str() {
-                Some(provider) => format!("{provider}/{model}"),
-                None => model.to_string(),
-            })
+            .map(|model| polywright_core::capability::resolve::bare_id(model).to_string())
     });
     let known = named
         .filter_map(|name| models.iter().find(|model| is_named(model, &name)))

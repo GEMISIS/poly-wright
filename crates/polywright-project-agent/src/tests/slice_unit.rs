@@ -1223,13 +1223,14 @@ fn the_slice_s_media_is_priced_on_the_model_its_agent_s_writing_stage_declares()
         agent
     };
     let agents = [
-        // A provider and a model: the route it is priced on.
+        // A model, with a provider or without: priced where the user's
+        // order routes it, when the catalog has it.
         painter(
             "routed",
             json!([{"provider": "openai", "model": "gpt-image-1"}]),
         ),
-        // No provider named, or no model at all: nothing to price it on.
         painter("unnamed", json!([{"model": "gpt-image-1"}])),
+        // No model at all: nothing to price it on.
         painter("modelless", json!([])),
         // An agent that writes nothing.
         mine("reader", Vec::new(), true),
@@ -1256,6 +1257,59 @@ fn the_slice_s_media_is_priced_on_the_model_its_agent_s_writing_stage_declares()
     // Without the project's kinds, no laid-out part is listed.
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.laid_out_parts(&plan).is_empty());
+}
+
+#[test]
+fn a_model_named_bare_is_priced_where_the_user_s_order_would_route_it() {
+    // A design names its models bare, so its price is the one of the first
+    // provider in the user's order serving that model, as Leviath routes
+    // it; a saved design still naming a provider is priced the same way.
+    let rig = Rig::new(Vec::new());
+    let layout = json!({"regions": [{"name": "art", "accepts": ["image/*"]}]});
+    let painter = |id: &str, models: serde_json::Value| {
+        let mut agent = mine(id, Vec::new(), false);
+        agent.graph = json!({"layout": layout, "stages": [
+            {"name": "paint", "output_routing": {"image/*": "art"}, "model": {"models": models}}
+        ]});
+        agent
+    };
+    for agent in [
+        painter("bare", json!([{"model": "brush-1"}])),
+        painter("pinned", json!([{"provider": "dear", "model": "brush-1"}])),
+    ] {
+        rig.store.inner.save_specialist(&agent).unwrap();
+    }
+    let priced = |provider: &str, usd: &str, configured: bool| {
+        let mut model = super::kinds::brush();
+        model.provider = provider.to_string();
+        model.configured = configured;
+        model.pricing = Some(polywright_core::capability::ModelPricing {
+            input_per_mtok: "0".to_string(),
+            output_per_mtok: "0".to_string(),
+            unit: Some(polywright_core::capability::UnitPrice {
+                usd: usd.to_string(),
+                unit: "IMAGE".to_string(),
+                label: "img".to_string(),
+            }),
+        });
+        model
+    };
+    let models = vec![
+        priced("dear", "0.50", true),
+        priced("off", "0.01", false),
+        priced("acme", "0.04", true),
+    ];
+    rig.backend.inner.on_models(Ok(models));
+    let order = vec!["off".to_string(), "acme".to_string(), "dear".to_string()];
+    rig.backend.inner.on_providers(Ok((Vec::new(), order)));
+    let unit = rig.unit();
+    let media: Vec<serde_json::Value> = ["bare", "pinned"]
+        .iter()
+        .map(|agent| json!({"item": format!("sprite/{agent}"), "agent": agent, "what": "x"}))
+        .collect();
+    let plan: SlicePlanned =
+        serde_json::from_value(json!({"summary": "s", "media": media})).unwrap();
+    assert_eq!(unit.service.slice_cost(&plan), "about $0.08");
 }
 
 #[test]
@@ -1566,6 +1620,41 @@ fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
     assert!(unit.service.layout_gaps().is_empty());
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.layout_gaps().is_empty());
+}
+
+#[test]
+fn a_saved_agent_naming_a_provider_runs_its_models_by_bare_name() {
+    // An agent saved before designs were checked for bare names still
+    // names a provider: the task it runs names the model alone, so
+    // Leviath picks the provider, in the user's order.
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let mut pinned = artist();
+    pinned.graph["stages"][1]["model"]["models"] = json!([
+        {"provider": "acme", "model": "brush-1"},
+        {"model": "openrouter/acme/brush-1"},
+        {"model": "pencil-2"}
+    ]);
+    rig.store.inner.save_specialist(&pinned).unwrap();
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    rig.backend.inner.on_models(Ok(models));
+    let record = approved(media_plan());
+    let unit = unit(rig, Some(record.clone()));
+    built(&unit, &record);
+    let backend = &unit.rig.backend;
+    polywright_testkit::wait_until("the artist to start", &mut || !backend.started().is_empty());
+    let graph = backend.started()[0].graph.clone();
+    let draw = graph["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["name"] == "draw")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        draw["model"]["models"],
+        json!([{"model": "brush-1"}, {"model": "pencil-2"}])
+    );
 }
 
 #[test]

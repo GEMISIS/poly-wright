@@ -184,8 +184,10 @@ pub fn needs_a_model(pattern: &str, registry: &MimeRegistry) -> bool {
     MimeType::parse(&typed).is_ok_and(|mime| !registry.info(&mime).text)
 }
 
-/// One stage of a run graph and the models it names, each as
-/// `provider/model` or the bare model.
+/// One stage of a run graph and the models it names, each by its bare
+/// name ([`crate::capability::resolve::bare_id`]): a task runs it so,
+/// whatever provider a saved design still names, and Leviath picks the
+/// provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageModels {
     /// The stage's name.
@@ -206,10 +208,7 @@ pub fn stage_models(graph: &serde_json::Value) -> Vec<StageModels> {
                 .flatten()
                 .filter_map(|entry| {
                     let model = entry["model"].as_str()?;
-                    Some(match entry["provider"].as_str() {
-                        Some(provider) => format!("{provider}/{model}"),
-                        None => model.to_string(),
-                    })
+                    Some(crate::capability::resolve::bare_id(model).to_string())
                 })
                 .collect(),
         })
@@ -362,7 +361,7 @@ mod tests {
             names,
             vec![
                 ("plan", vec!["muse-spark-1.3"]),
-                ("render", vec!["meta/muse-image-1.0"]),
+                ("render", vec!["muse-image-1.0"]),
                 ("", vec![]),
             ]
         );

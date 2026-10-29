@@ -177,7 +177,7 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
     let checked = &h.requests(2)[1];
     let (words, failed) = result_of(checked, "cap");
     assert!(!failed);
-    assert!(words.contains("- write image/png: acme/brush-1, which the user has set up, can"));
+    assert!(words.contains("- write image/png: brush-1, which the user has set up, can"));
     assert!(words.contains("- write video/* (it drafts clips): nothing PolyWright knows of can."));
     assert!(words.contains("but Acme AI has one. PolyWright is offering to connect it"));
     assert!(words.ends_with(NOTHING_CAN), "{words}");

@@ -337,26 +337,14 @@ pub(crate) fn region_lines(regions: &[RegionChoice]) -> Vec<String> {
         .collect()
 }
 
-/// `models` as shown: a `meta/muse-…` entry followed by the bare `muse-…`
-/// (as earlier versions wrote them) is the one model, on the user's provider
-/// order.
+/// `models` as shown, each once, by its bare name: a saved design that
+/// listed one model twice, pinned to a provider and bare (as earlier
+/// versions wrote Muse), runs it once, on the user's provider order.
 fn shown(models: &[String]) -> Vec<String> {
-    let mut shown = Vec::new();
-    let mut at = 0;
-    while at < models.len() {
-        let model = &models[at];
-        let fallback = model
-            .strip_prefix("meta/")
-            .filter(|id| id.starts_with("muse-") && models.get(at + 1).is_some_and(|n| n == id));
-        match fallback {
-            Some(id) => {
-                shown.push(format!("{id} (your provider order)"));
-                at += 2;
-            }
-            None => {
-                shown.push(model.clone());
-                at += 1;
-            }
+    let mut shown: Vec<String> = Vec::new();
+    for model in models {
+        if !shown.contains(model) {
+            shown.push(model.clone());
         }
     }
     shown

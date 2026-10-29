@@ -944,8 +944,8 @@ pub(crate) fn status_words(needs: &[ContentNeed], status: &CapabilityStatus) -> 
     let needs = describe_needs(needs);
     match status {
         CapabilityStatus::Available { route } => format!(
-            "A model the user has set up can {needs}: {}/{}. Nothing needs connecting.",
-            route.provider, route.model
+            "A model the user has set up can {needs}: {}. Nothing needs connecting.",
+            bare_id(&route.model)
         ),
         CapabilityStatus::NeedsProvider { offer } => {
             let models: Vec<&str> = offer.models.iter().map(|m| m.model.as_str()).collect();
@@ -973,8 +973,8 @@ pub(crate) const NO_SPECIALIST_CAN: &str = "No project specialist in your list c
     with create_specialist, naming the kinds it consumes and produces, as the user's autonomy \
     setting allows; its blueprint must declare the ordered model choices for every stage.";
 
-/// Every model `graph`'s stages name, as `provider/model` or the bare
-/// model, each once, in the order they are named.
+/// Every model `graph`'s stages name, by its bare name, each once, in the
+/// order they are named.
 pub(crate) fn named_models(graph: &Value) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let stages = graph["stages"].as_array().into_iter().flatten();
@@ -984,10 +984,7 @@ pub(crate) fn named_models(graph: &Value) -> Vec<String> {
         let Some(model) = entry["model"].as_str() else {
             continue;
         };
-        let name = match entry["provider"].as_str() {
-            Some(provider) => format!("{provider}/{model}"),
-            None => model.to_string(),
-        };
+        let name = bare_id(model).to_string();
         if !names.contains(&name) {
             names.push(name);
         }
@@ -1005,10 +1002,7 @@ pub(crate) fn uncovered(
     let named = named_models(graph);
     let known: Vec<&ModelInfo> = models
         .iter()
-        .filter(|model| {
-            let full = format!("{}/{}", model.provider, model.model);
-            named.contains(&full) || named.contains(&model.model)
-        })
+        .filter(|model| named.iter().any(|name| name == bare_id(&model.model)))
         .collect();
     needs
         .iter()
@@ -1140,7 +1134,8 @@ pub(crate) fn catalog_text((models, providers, order): &Snapshot) -> String {
         };
         let (takes, makes) = (listed(&model.input_types), listed(&model.output_types));
         let does = format!("takes {takes}; produces {makes}; {tools}");
-        let name = format!("{}/{}", model.provider, model.model);
+        // Named bare, as a design names it: Leviath picks the provider.
+        let name = format!("{} ({})", bare_id(&model.model), model.provider);
         match alike.iter_mut().find(|(known, _)| *known == does) {
             Some((_, names)) => names.push(name),
             None => alike.push((does, vec![name])),

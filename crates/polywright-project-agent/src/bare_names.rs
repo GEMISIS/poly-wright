@@ -16,9 +16,14 @@ use serde_json::{Value, json};
 /// name changed, as it was and as it is now, in order and once.
 pub(crate) fn bare_models(graph: &mut Value) -> Vec<(String, String)> {
     let mut changed = Vec::new();
-    let stages = graph["stages"].as_array_mut().into_iter().flatten();
-    for stage in stages {
-        let Some(list) = stage["model"]["models"].as_array_mut() else {
+    // Read without indexing in: a graph, or a stage, without a model list
+    // (or naming its model as a string) is left exactly as it is.
+    let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
+    for stage in stages.into_iter().flatten() {
+        let list = stage
+            .get_mut("model")
+            .and_then(|model| model.get_mut("models"));
+        let Some(list) = list.and_then(Value::as_array_mut) else {
             continue;
         };
         let mut kept: Vec<Value> = Vec::new();

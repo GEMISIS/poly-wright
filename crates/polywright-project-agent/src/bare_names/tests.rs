@@ -68,3 +68,20 @@ fn the_reason_says_which_names_were_made_bare() {
         )
     );
 }
+
+#[test]
+fn a_graph_with_no_model_list_is_left_exactly_as_it_is() {
+    // Every graph a task sends goes through it: one whose stage names its
+    // model as a string, or has none, is not given a model of its own.
+    let mut graph = json!({"stages": [
+        {"name": "file", "tools": ["context_append"]},
+        {"name": "plan", "model": "muse-spark-1.3"},
+        {"name": "odd", "model": {"effort": "low"}},
+    ]});
+    let before = graph.clone();
+    assert!(bare_models(&mut graph).is_empty());
+    assert_eq!(graph, before);
+    let mut nothing = Value::Null;
+    assert!(bare_models(&mut nothing).is_empty());
+    assert_eq!(nothing, Value::Null);
+}

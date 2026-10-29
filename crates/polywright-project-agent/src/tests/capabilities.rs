@@ -120,7 +120,7 @@ fn a_model_that_is_set_up_needs_nothing_more() {
     assert!(
         text.ends_with(
             ". A model the user has set up can read model/stl (it reads the meshes): \
-             acme/mesh-1. Nothing needs connecting."
+             mesh-1. Nothing needs connecting."
         ),
         "{text}"
     );
@@ -149,7 +149,7 @@ fn the_users_provider_order_decides_between_providers_for_a_model() {
     let mut h = started(rig);
     let (text, _) = result(&mut h, "Checked.", "k");
     assert!(
-        text.ends_with("(it reads the meshes): acme/mesh-1. Nothing needs connecting."),
+        text.ends_with("(it reads the meshes): mesh-1. Nothing needs connecting."),
         "{text}"
     );
     h.stop();
@@ -217,7 +217,7 @@ fn a_dispatch_routes_to_a_model_that_handles_its_content() {
     let started = h.rig.backend.wait_started(1);
     assert_eq!(
         started[0].graph["stages"][0]["model"]["models"][0],
-        json!({"provider": "acme", "model": "mesh-1"})
+        json!({"model": "mesh-1"})
     );
     assert!(!started[0].unattended, "it only reads");
     h.stop();
@@ -268,9 +268,10 @@ fn a_held_dispatch_runs_once_a_provider_is_connected() {
     });
     let task = h.task_started();
     let started = h.rig.backend.wait_started(1);
+    // Named bare: Leviath picks the provider, in the user's order.
     assert_eq!(
-        started[0].graph["stages"][0]["model"]["models"][0]["provider"],
-        "acme"
+        started[0].graph["stages"][0]["model"]["models"][0],
+        json!({"model": "mesh-1"})
     );
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::Connect {
         how: api_key(),

@@ -201,7 +201,7 @@ fn an_available_model_closes_the_request_at_once() {
     assert_eq!(
         text,
         "model request 1: needs a model that can read model/obj.\n  \
-         elevenlabs/eleven_music_v1 can.\n"
+         eleven_music_v1 can.\n"
     );
     assert_eq!(requests.list(), NO_REQUESTS);
 }
@@ -378,7 +378,7 @@ fn a_sign_in_prints_the_page_and_holds_until_it_lands() {
     );
     assert_eq!(
         requests.resolved(&id("1"), &route()),
-        "model request 1 met: elevenlabs/eleven_music_v1.\n"
+        "model request 1 met: eleven_music_v1.\n"
     );
     assert!(!requests.busy());
     assert_eq!(requests.list(), NO_REQUESTS);

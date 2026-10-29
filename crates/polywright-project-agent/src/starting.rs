@@ -284,8 +284,8 @@ impl Service {
             let status = stage_status(one, snapshot, &unfit);
             lines.push(match &status {
                 CapabilityStatus::Available { route } => format!(
-                    "- {what}: {}/{}, which the user has set up, can, so an agent can do it.",
-                    route.provider, route.model
+                    "- {what}: {}, which the user has set up, can, so an agent can do it.",
+                    polywright_core::capability::resolve::bare_id(&route.model)
                 ),
                 CapabilityStatus::NeedsProvider { offer } => format!(
                     "- {what}: no model the user has set up can, but {} has one. PolyWright \

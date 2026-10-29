@@ -555,6 +555,10 @@ impl Service {
         // However its context tools went, Leviath is sent no mark of
         // PolyWright's own.
         crate::context_mcp::unmark(&mut graph);
+        // And every model by its bare name, so Leviath picks the provider,
+        // in the user's order: an agent saved before designs were held to
+        // that may still name one.
+        crate::bare_names::bare_models(&mut graph);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,

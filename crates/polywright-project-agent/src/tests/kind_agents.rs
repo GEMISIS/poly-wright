@@ -480,12 +480,16 @@ fn the_models_a_graph_names_are_read_from_its_stages() {
         {"model": {"models": [{"provider": "p"}]}},
         {"name": "no model"}
     ]});
-    assert_eq!(named_models(&graph), ["a", "p/b"]);
+    // By bare name: the provider a saved design names is not where it runs.
+    assert_eq!(named_models(&graph), ["a", "b"]);
     let mut b = brush();
     b.provider = "p".to_string();
     b.model = "b".to_string();
     assert_eq!(uncovered(&graph, &[draws()], &[b.clone()]), vec![]);
+    // Any provider's model of that name covers it; another model doesn't.
     b.provider = "q".to_string();
+    assert_eq!(uncovered(&graph, &[draws()], &[b.clone()]), vec![]);
+    b.model = "c".to_string();
     assert_eq!(uncovered(&graph, &[draws()], &[b]), vec![draws()]);
     assert_eq!(describe_kinds(&[]), "none named");
     assert_eq!(describe_kinds(&artist().produces), "shot (its frame)");
@@ -568,7 +572,7 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     assert!(
         request.context[3]
             .1
-            .contains("acme/brush-1: takes text/*, image/*; produces image/png"),
+            .contains("brush-1 (acme): takes text/*, image/*; produces image/png"),
         "{}",
         request.context[3].1
     );
