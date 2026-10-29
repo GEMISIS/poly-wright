@@ -704,3 +704,78 @@ fn a_legend_listing_its_tiles_by_id_erases_to_its_empty_id() {
         assert_eq!(of(&slice, &part_props(json!({}))).eraser(), Value::Null);
     }
 }
+
+#[test]
+fn a_legend_of_plain_names_names_every_tile_of_a_set_with_no_pictures() {
+    // Live run 12's level: its tile legend a list of names, its cells
+    // those names or "empty", its tile set made with no pictures yet. The
+    // set stood in as one tile, so the palette offered one swatch that
+    // wrote the set's key.
+    let mut slice = laid_out(json!({
+        "tile_legend": ["grass-top", "dirt", "stone-platform"],
+        "empty_cell": "empty",
+        "grid": [["empty", "stone-platform"], ["grass-top", "dirt"]],
+    }));
+    if let ModelSlice::Item { item } = &mut slice {
+        item.refs
+            .insert("tileset".into(), vec!["tileset/pond-bank".into()]);
+    }
+    let set = item("tileset", "pond-bank", json!({"tile_size": 16}));
+    let linked = ModelSlice::Collection { items: vec![set] };
+    let props = part_props(json!({}));
+    let found = grid_of(
+        &slice,
+        &Props::new(&props),
+        Some(&linked),
+        &FakeHost::default(),
+    )
+    .unwrap();
+    let palette: Vec<(Value, Option<String>)> = found
+        .palette(8)
+        .into_iter()
+        .map(|one| (one.value, one.name))
+        .collect();
+    assert_eq!(
+        palette,
+        [
+            (json!("grass-top"), Some("grass-top".to_owned())),
+            (json!("dirt"), Some("dirt".to_owned())),
+            (json!("stone-platform"), Some("stone-platform".to_owned())),
+        ]
+    );
+    assert_eq!(
+        looks(&found),
+        [Look::Empty, Look::Tile(2), Look::Tile(0), Look::Tile(1)]
+    );
+    assert_eq!(found.eraser(), json!("empty"));
+    // Its empty name is no tile.
+    let slice = laid_out(json!({"tile_legend": ["empty", "dirt"], "grid": [["dirt"]]}));
+    let names: Vec<Option<String>> = of(&slice, &part_props(json!({})))
+        .palette(8)
+        .into_iter()
+        .map(|one| one.name)
+        .collect();
+    assert_eq!(names, [Some("dirt".to_owned())]);
+}
+
+#[test]
+fn a_hovered_cell_says_its_tiles_name_and_what_stands_on_it() {
+    let slice = laid_out(json!({
+        "tile_legend": ["grass-top", "dirt"],
+        "grid": [["empty", "dirt", "lava"], ["grass-top"]],
+        "start": {"x": 0, "y": 0},
+        "goal": {"x": 1, "y": 0},
+    }));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(found.tip([0, 0]).as_deref(), Some("Start"));
+    assert_eq!(found.tip([0, 1]).as_deref(), Some("dirt · Goal"));
+    assert_eq!(found.tip([0, 2]).as_deref(), Some("lava"));
+    assert_eq!(found.tip([1, 0]).as_deref(), Some("grass-top"));
+    // Past a short row's end, and an empty cell, say nothing.
+    assert_eq!(found.tip([1, 2]), None);
+    let slice = laid_out(json!({"grid": [["empty", 3]]}));
+    let found = of(&slice, &part_props(json!({})));
+    assert_eq!(found.tip([0, 0]), None);
+    // A tile with no name says what its cell holds.
+    assert_eq!(found.tip([0, 1]).as_deref(), Some("3"));
+}

@@ -38,7 +38,7 @@ pub use surface::{Model3d, PreviewFrame, Video, Web};
 pub use tiles::{
     CELL as TILE_CELL, Grid, Look, Rows, Swatch, TILE_LINK, Target, TileGrid, grid_of,
 };
-pub(crate) use tiles::{Drawn, draw_look};
+pub(crate) use tiles::{Drawn, draw_look, tile_hue, tile_picture};
 pub use tileset::{Legend, Tile, TileSet};
 pub use timeline::{Audio, Lanes};
 

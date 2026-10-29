@@ -195,12 +195,16 @@ impl TileSet {
                 _ => Vec::new(),
             };
             match (pictures.as_slice(), cut.is_empty()) {
-                ([], _) => tiles.push(Tile {
+                // With no pictures (yet), a tile for each name it gives,
+                // else the item is one tile (live run 12's set named its
+                // twelve tiles, made none, and was one tile called the
+                // first name).
+                ([], _) => tiles.extend((0..names.len().max(1)).map(|_| Tile {
                     item: item.key.clone(),
                     slot: slot.to_owned(),
                     cell: None,
                     name: None,
-                }),
+                })),
                 ([(address, _)], false) => tiles.extend(cut.into_iter().map(|cell| Tile {
                     item: item.key.clone(),
                     slot: address.clone(),
