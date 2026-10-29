@@ -65,6 +65,7 @@ use crate::sidecar::{Ctx, Live, Phase, Sidecar};
 use crate::watch::{Stream, Watcher, open, read_run};
 
 pub use check::{check, check_now};
+pub use inputs::spawn_inputs;
 pub use isolate::Isolation;
 pub use rage::{Rage, rage, rage_now};
 pub use user::{

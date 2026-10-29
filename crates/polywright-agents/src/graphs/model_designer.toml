@@ -35,6 +35,18 @@ description = "What to design: the project's model."
 binds = [{ region = "task" }]
 
 [[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML), and how a shell here calls the programs it names."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted, in words. The model designer never asks: the review's findings go back to design, and PolyWright tells the user what an unapproved model lacks."
+binds = [{ region = "autonomy" }]
+
+[[graph.inputs]]
 name = "request"
 type = { kind = "text", multiline = true }
 description = "The design the user accepted: what the project is, its workflow and its agents, in the user's words."
@@ -56,6 +68,8 @@ binds = [{ region = "contracts" }]
 total_budget_tokens = 0
 regions = [
     { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "The model designer needs a task: what to design.", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "request", kind = "pinned", budget = "8%", volatility = "stable" },
     { name = "sketch", kind = "pinned", budget = "8%", volatility = "stable" },
     { name = "contracts", kind = "pinned", budget = "8%", volatility = "stable" },

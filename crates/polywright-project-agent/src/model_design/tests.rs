@@ -1,5 +1,6 @@
 //! The model is designed and reviewed before anything is made from it.
 
+use polywright_backend::TaskRequest;
 use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::TaskId;
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone};
@@ -78,6 +79,13 @@ fn an_approved_model_is_saved_over_the_sketch_before_anything_is_made_from_it() 
     );
     // Its graph checks the model through the context tools.
     assert!(request.graph["mcp_servers"][0]["name"] == "items");
+    // The graph it ships with declares every input it is sent, as Leviath
+    // requires before it starts.
+    let shipped = TaskRequest {
+        graph: polywright_agents::catalog().model_designer.graph,
+        ..request.clone()
+    };
+    assert_eq!(polywright_leviath::spawn_inputs(&shipped).err(), None);
     // Nothing is made from the sketch meanwhile: the interview waits.
     assert_eq!(last(&mut h, CreationStep::DesignModel), StepState::Running);
     let answer = json!({"verdict": "approve", "kinds": [designed(48)], "findings": []});

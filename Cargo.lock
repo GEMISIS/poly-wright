@@ -5347,6 +5347,7 @@ dependencies = [
  "polywright-context",
  "polywright-core",
  "polywright-landing",
+ "polywright-leviath",
  "polywright-testkit",
  "serde",
  "serde_json",

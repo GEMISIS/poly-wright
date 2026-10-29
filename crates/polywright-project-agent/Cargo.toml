@@ -53,6 +53,9 @@ leviath-core = { workspace = true }
 leviath-runtime = { workspace = true }
 
 [dev-dependencies]
+# Leviath's own check of the inputs a launch sends against its graph, so a
+# test holds a shipped graph to what its launch sends.
+polywright-leviath = { workspace = true }
 polywright-context = { workspace = true, features = ["test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.
