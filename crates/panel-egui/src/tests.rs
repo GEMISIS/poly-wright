@@ -32,6 +32,7 @@ pub(crate) mod media_panels;
 mod overflow;
 mod tile_maps;
 mod tile_names;
+mod tile_sets;
 
 /// The plan's Brand Assets panel, with a card where the image canvas goes
 /// (the media views come later).
@@ -220,10 +221,13 @@ impl FakeHost {
         change: impl FnOnce(&mut panel_spec::slice::WorkingInfo),
     ) {
         let one = self.items.get_mut(item).expect("the item is there");
+        // `tiles#3` is the third file of `tiles`, as the store reads it.
+        let (slot, place) = panel_spec::slice::split_slot(slot);
         let part = one
             .parts
             .iter_mut()
-            .find(|part| part.slot == slot)
+            .filter(|part| part.slot == slot)
+            .nth(place.unwrap_or(1) - 1)
             .expect("the part is there");
         change(part.working.get_or_insert_with(Default::default));
         one.version += 1;
