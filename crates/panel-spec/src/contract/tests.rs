@@ -362,3 +362,63 @@ fn a_values_file_holds_only_its_fields_as_they_take_them() {
     assert!(!values::check(&json!([1]), Some(&fields)).is_empty());
     assert!(values::check(&json!({"any": 1}), None).is_empty());
 }
+
+#[test]
+fn a_problem_reads_as_a_line_and_only_its_kind_links_a_map() {
+    let plain = ContractError::new("/x", "a number", "a string");
+    assert_eq!(
+        plain.to_string(),
+        "at /x: expected a number, found a string"
+    );
+    let fixed = plain.clone().fix("write a number");
+    assert_eq!(
+        fixed.to_string(),
+        "at /x: expected a number, found a string. write a number"
+    );
+    let missing = schema::FieldError {
+        pointer: "/gone".to_owned(),
+        message: "it is needed".to_owned(),
+    };
+    let errors = from_schema(vec![missing], &json!({}));
+    assert_eq!(errors[0].actual, "nothing");
+    assert_eq!(Contract::TileMap.kind_only(), ["tileset"]);
+    assert!(Contract::Image.kind_only().is_empty());
+}
+
+#[test]
+fn every_edge_of_a_spec_and_its_file_is_read_one_way() {
+    assert_eq!(dimensions("0x4"), None);
+    let mut sprite = hero();
+    assert_eq!(sprite.sheet_size(), Some((128, 64)));
+    sprite.frame_size = "big".to_owned();
+    assert_eq!(sprite.sheet_size(), None);
+    let none = SpriteSpec {
+        states: Vec::new(),
+        ..hero()
+    };
+    assert_eq!(none.sheet_size(), None);
+    // With no sheet to hold its frames to, only the index is checked.
+    let good = index(
+        json!([{"name": "idle", "frames": cells(0, 4)}, {"name": "hop", "frames": cells(1, 2)}]),
+    );
+    assert!(check_index(&good, &hero(), None).is_empty());
+    // A frame kept as a file has no place in the sheet to check.
+    let files = index(json!([{"name": "idle", "frames": cells(0, 4)},
+        {"name": "hop", "frames": [{"file": "a.png"}, {"file": "b.png"}]}]));
+    assert!(check_index(&files, &hero(), Some((128, 64))).is_empty());
+    // A map whose numbers no cell can hold, and a cell past its row.
+    let spec = level_spec();
+    let far = json!({"width": 3, "height": 2, "tileset": "m",
+        "grid": [[null, null, null], [null, null, null]],
+        "entities": [{"kind": "start", "x": 5_000_000_000_u64, "y": 0}]});
+    assert_eq!(
+        read(&far, &spec, None).unwrap_err()[0].expected,
+        "a tile map"
+    );
+    let doc = json!({"width": 3, "height": 2, "tileset": "m",
+        "grid": [[null, null, "flower"], [null, null, null]], "entities": []});
+    let map = read(&doc, &spec, None).unwrap();
+    assert_eq!(map.cell(0, 2), Some("flower"));
+    assert_eq!(map.cell(0, 7), None);
+    assert_eq!(Shape::Subject.word(), "subject");
+}

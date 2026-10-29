@@ -141,15 +141,15 @@ impl fmt::Display for ContractError {
             true => "the whole".to_owned(),
             false => self.pointer.clone(),
         };
+        let fix = match self.fix.is_empty() {
+            true => String::new(),
+            false => format!(". {}", self.fix),
+        };
         write!(
             f,
-            "at {at}: expected {}, found {}",
+            "at {at}: expected {}, found {}{fix}",
             self.expected, self.actual
-        )?;
-        if !self.fix.is_empty() {
-            write!(f, ". {}", self.fix)?;
-        }
-        Ok(())
+        )
     }
 }
 
@@ -419,11 +419,9 @@ pub fn resolve(
 ) -> Result<Value, Vec<ContractError>> {
     let schema = contract.spec_schema();
     let mut spec = Map::new();
-    if let Some(properties) = schema["properties"].as_object() {
-        for (name, property) in properties {
-            if let Some(default) = property.get("default") {
-                spec.insert(name.clone(), default.clone());
-            }
+    for (name, property) in schema["properties"].as_object().into_iter().flatten() {
+        if let Some(default) = property.get("default") {
+            spec.insert(name.clone(), default.clone());
         }
     }
     for layer in layers {
