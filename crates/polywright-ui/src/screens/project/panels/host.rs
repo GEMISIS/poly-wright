@@ -327,6 +327,14 @@ impl UiHost<'_> {
         self.pictures.with(item, slot, self.sha(item, slot), f)
     }
 
+    /// The agent `agent`'s newest task as this panel tells it: one that
+    /// failed about items the panel shows none of is another panel's
+    /// ([`polywright_core::task::newest_task_shown`]).
+    fn newest_here(&self, agent: &str) -> Option<&TaskRecord> {
+        let shows = |key: &str| self.cache.item(key).is_some();
+        polywright_core::task::newest_task_shown(self.tasks, agent, &shows)
+    }
+
     /// The timeline of the file in `slot` of `item`.
     fn track(&self, item: &str, slot: &str) -> Option<TrackInfo> {
         self.media
@@ -340,11 +348,12 @@ impl ViewHost for UiHost<'_> {
     }
 
     fn agent_state(&self, agent: &str) -> Option<ActionState> {
-        polywright_core::task::agent_state(self.tasks, agent)
+        self.newest_here(agent)
+            .map(|task| task.status.action_state())
     }
 
     fn agent_last_task(&self, agent: &str) -> Option<String> {
-        polywright_core::task::newest_task(self.tasks, agent).map(|task| task.title.clone())
+        self.newest_here(agent).map(|task| task.title.clone())
     }
 
     fn agent_unavailable(&self, agent: &str) -> Option<String> {
