@@ -154,6 +154,7 @@ fn the_panel_designer_plans_from_the_jobs_and_says_which_each_panel_covers() {
         "Every job in `jobs` that needs a panel is covered by one panel",
         "Every kind of the project's own is editable in some panel",
         "(ctl.invoke, view.agent_status)",
+        "gets a New button (ctl.create) where its items are listed",
         "gaps a review found",
         "`jobs` lists the ids of the jobs it covers",
     ] {

@@ -284,3 +284,54 @@ fn two_views_that_show_the_same_thing_are_noted() {
     // Set apart, they show two things.
     assert!(notes(&yaml(&gallery("strip", "name"))).is_empty());
 }
+
+#[test]
+fn a_form_with_no_pack_that_edits_its_fields_is_noted() {
+    // Live run 12's Sound Effects panel showed each effect's fields in a
+    // field_grid with no ctl.field_edit, and no panel edited them.
+    let form = |packs: &str| {
+        format!(
+            "panel_id: p\ntitle: P\nlayout: {{split: {{direction: horizontal, a: a, b: info}}}}\n\
+             selections:\n  level: {{kind: level, default: first}}\ncomponents:\n  - slot: a\n    \
+             component: view.table\n    bind: {{items: [level]}}\n    controllers: [{{pack: \
+             ctl.select, into: level}}]\n  - slot: info\n    component: view.field_grid\n    \
+             bind: {{item: $level}}\n{packs}"
+        )
+    };
+    let found = notes(&form(""));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, ErrorCode::SchemaViolation);
+    assert_eq!(
+        found[0].1,
+        "view.field_grid shows its level's fields read-only: it carries no ctl.field_edit, so \
+         the user can't change them here"
+    );
+    let spec = parse_panel(&form("")).unwrap();
+    let all = validate_all(
+        &spec,
+        &Catalog::builtin(),
+        &agents(),
+        &ValidateOptions::default(),
+    );
+    assert_eq!(
+        all[0].suggestions,
+        ["add ctl.field_edit to its controllers"]
+    );
+    // With its pack, nothing is said; nor of a kind whose fields are locked.
+    assert!(notes(&form("    controllers: [ctl.field_edit]\n")).is_empty());
+    let locked = agents().with_kind(
+        "level",
+        crate::model::KindInfo::new(crate::shape::Shape::record([(
+            "name",
+            crate::shape::Shape::Text,
+        )]))
+        .policy(crate::model::EditPolicy::Locked),
+    );
+    let found = validate_all(
+        &spec,
+        &Catalog::builtin(),
+        &locked,
+        &ValidateOptions::default(),
+    );
+    assert!(found.is_empty(), "{found:?}");
+}

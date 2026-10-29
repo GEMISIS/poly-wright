@@ -99,14 +99,21 @@ fn a_repaired_panel_is_looked_at_once_more_told_what_to_check() {
         panic!("it was looked at again");
     };
     assert_eq!((second.judged, second.round), (Judged::Repair, 2));
-    // Still blocked after its one more look: it stays unrepaired, and a
-    // third file is not looked at.
+    // Still blocked after its last look (live run 12's level editor was
+    // flagged after its second): it stays unrepaired, and a file written
+    // after it is not looked at.
+    assert_eq!(MOST_LOOKS, 3);
+    let last = LookVerdict {
+        round: MOST_LOOKS,
+        ..verdict("c", Judged::Repair)
+    };
+    write_verdict(work.path(), "board", &last);
     assert_eq!(
         unrepaired(work.path(), "board"),
         Some(vec!["The badge fills the panel's height.".to_string()])
     );
     assert_eq!(
-        ask(work.path(), "board", &request("c"), WAIT, POLL),
+        ask(work.path(), "board", &request("d"), WAIT, POLL),
         Looked::Skipped
     );
     // A verdict from before rounds were kept reads as a first look.
