@@ -812,6 +812,9 @@ impl PanelView {
             let pinned = pinned_room(ui, theme, alone && !wanted.is_empty(), under);
             let fill = (fill && wanted.is_empty()) || pinned.is_some();
             let mut response = ViewResponse::default();
+            // How tall the view drew this frame: what it needs, when it
+            // says none and doesn't grow to its room.
+            let mut drawn = 0.0;
             // A heavy transform with nothing yet waits on a person: only
             // their press starts it, and until then nothing runs, so it
             // says so calmly instead of showing a spinner.
@@ -862,18 +865,31 @@ impl PanelView {
                     state = Value::Object(view);
                 }
                 let props = Props::new(&instance.props);
-                response = match pinned {
+                (response, drawn) = match pinned {
                     // A view taller than the room it is left scrolls in
                     // it, so the controls pinned under it stay in view.
                     Some(height) => {
-                        egui::ScrollArea::vertical()
+                        let shown = egui::ScrollArea::vertical()
                             .id_salt(id.with("pinned view"))
                             .max_height(height)
                             .auto_shrink([false, true])
-                            .show(ui, |ui| view.render(ui, &cx, &slice, &props, &mut state))
-                            .inner
+                            .show(ui, |ui| view.render(ui, &cx, &slice, &props, &mut state));
+                        // One that took all of it grows to its room.
+                        let filled = shown.content_size.y >= height - 1.0;
+                        (
+                            shown.inner,
+                            if filled {
+                                LEAST_VIEW
+                            } else {
+                                shown.content_size.y
+                            },
+                        )
                     }
-                    None => view.render(ui, &cx, &slice, &props, &mut state),
+                    None => {
+                        let start = ui.cursor().top();
+                        let response = view.render(ui, &cx, &slice, &props, &mut state);
+                        (response, ui.cursor().top() - start)
+                    }
                 };
                 for ((kept, lent), before) in SHARED.iter().zip(&shared) {
                     let now = state.as_object_mut().and_then(|view| view.remove(*lent));
@@ -919,6 +935,8 @@ impl PanelView {
                     behavior.handle_input(&cx, &mut self.state, &slice, &response),
                 ));
             }
+            let said = crate::view::least_height(ui, id);
+            let mut controls_height = None;
             if !wanted.is_empty() {
                 // A button in the header's row sits in it as it is.
                 if !(instance.header && instance.component.is_none()) {
@@ -951,12 +969,11 @@ impl PanelView {
                 if alone {
                     let height = controls.response.rect.height() + theme.gap;
                     remember_height(ui, under, height);
-                    // The view's own least, when it says (a canvas with a
-                    // row of pictures over it needs more than most).
-                    let view = crate::view::least_height(ui, id)
-                        .map_or(LEAST_VIEW, |least| least.max(LEAST_VIEW));
-                    self.pane_least = self.pane_least.max(height + view + CARD_CHROME);
+                    controls_height = Some(height);
                 }
+            }
+            if alone && let Some(least) = pane_least(said, drawn, controls_height) {
+                self.pane_least = self.pane_least.max(least + CARD_CHROME);
             }
             let bound = Bound {
                 slice: &slice,
@@ -1054,6 +1071,22 @@ fn pinned_room(ui: &Ui, theme: &Theme, controls: bool, under: Id) -> Option<f32>
     let below: f32 = ui.data(|data| data.get_temp(under)).unwrap_or(0.0);
     let left = room - below - theme.gap;
     (left >= MIN_PINNED_VIEW).then_some(left)
+}
+
+/// What a view alone in a pane needs of it, under its card: its packs'
+/// controls (`controls`, when it has any) and the view's own least: what
+/// it says it needs (`said`, at least [`LEAST_VIEW`]: a canvas with a row
+/// of pictures over it, a code editor's rows), else, under controls, what
+/// it drew (`drawn`, up to [`LEAST_VIEW`]: a command's card is a few
+/// lines, not a canvas). `None` when it says nothing and has no controls:
+/// it takes what the split shares out.
+pub fn pane_least(said: Option<f32>, drawn: f32, controls: Option<f32>) -> Option<f32> {
+    let view = match (said, controls) {
+        (Some(least), _) => least.max(LEAST_VIEW),
+        (None, Some(_)) => drawn.min(LEAST_VIEW),
+        (None, None) => return None,
+    };
+    Some(controls.unwrap_or(0.0) + view)
 }
 
 /// The height each of `rows` rows of a grid gets in `room` with `gap`

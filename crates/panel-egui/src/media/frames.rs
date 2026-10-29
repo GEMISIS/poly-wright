@@ -47,18 +47,23 @@ pub const DEFAULT_FPS: f64 = 8.0;
 pub const TILE: f32 = 72.0;
 /// The largest an animation is drawn.
 pub const STAGE: f32 = 320.0;
-/// The smallest an animation filling a short room is drawn.
+/// The least stage an animation asks its pane for.
 pub const MIN_STAGE: f32 = 96.0;
+/// The smallest an animation filling a short room is drawn: a frame
+/// still reads at it.
+pub const MIN_FITTED_STAGE: f32 = 32.0;
 /// What an animation filling a room leaves under its stage: its caption.
 pub const STAGE_UNDER: f32 = 24.0;
 
 /// The side of an animation's stage `width` wide in a room `room` tall:
 /// filling the room (`fill`; its controls pinned under it), it shrinks to
-/// leave its caption in view, down to [`MIN_STAGE`].
+/// leave its caption in view, down to [`MIN_FITTED_STAGE`], so it shows
+/// whole over its controls however short its pane (live run 13's was
+/// cropped to its top 47 points: it kept [`MIN_STAGE`] in less).
 pub fn stage_side(width: f32, room: f32, fill: bool) -> f32 {
     let side = width.min(STAGE);
     match fill && room.is_finite() {
-        true => side.min((room - STAGE_UNDER).max(MIN_STAGE)),
+        true => side.min((room - STAGE_UNDER).max(MIN_FITTED_STAGE)),
         false => side,
     }
 }
@@ -516,9 +521,16 @@ impl ViewComponent for Animation {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return out;
         }
+        let top = ui.cursor().top();
         let shown = state_picker(ui, cx, slice, props, state);
         let name = shown.as_ref().map(|shown| shown.state.as_str());
         let frames = frames_of(ui, cx, slice, props, name);
+        // What it needs at least over its pane's pinned controls: its
+        // states' tabs, the least stage and its caption (live run 13's
+        // animation under its sheet was cropped, its transport out of
+        // its pane).
+        let above = ui.cursor().top() - top;
+        crate::view::keep_least_height(ui, cx, above + MIN_STAGE + STAGE_UNDER);
         let side = stage_side(ui.available_width(), ui.available_height(), cx.fill);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
