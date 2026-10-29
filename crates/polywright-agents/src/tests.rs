@@ -2744,6 +2744,12 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
     // to the outcomes' enum: a missing step or outcome is refused.
     let schema = &terminal(coder)["output"]["schema"];
     assert_eq!(*schema, polywright_core::report::CodeReport::schema());
+    // It is told to hand the report in whole, and shown one.
+    let output = &terminal(coder)["output"];
+    let said = output["instructions"].as_str().unwrap();
+    assert!(said.starts_with(polywright_core::report::WHOLE_IN_CONTENT));
+    let example = polywright_core::report::CodeReport::example();
+    assert_eq!(output["example"], json!(example));
     let verified = &schema["properties"]["verified"];
     assert_eq!(verified["required"], json!(Verified::STEPS));
     for step in Verified::STEPS {

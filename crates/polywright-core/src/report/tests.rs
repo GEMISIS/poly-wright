@@ -125,6 +125,19 @@ fn each_schema_says_its_type_field_for_field() {
 }
 
 #[test]
+fn each_example_is_an_answer_its_schema_takes() {
+    let code = CodeReport::example();
+    assert!(CodeReport::parse(&code).is_ok(), "{code}");
+    let code = serde_json::from_str(&code).unwrap();
+    agrees(&CodeReport::schema(), &code, "code example");
+    let report = CheckedReport::example();
+    assert!(CheckedReport::parse(&report).is_ok(), "{report}");
+    let report = serde_json::from_str(&report).unwrap();
+    agrees(&CheckedReport::schema(), &report, "checked example");
+    assert!(WHOLE_IN_CONTENT.contains("`content`"));
+}
+
+#[test]
 fn a_report_parses_from_its_answer_and_nothing_else_does() {
     let text = serde_json::to_string(&code()).unwrap();
     assert_eq!(CodeReport::parse(&format!("  {text}\n")), Ok(code()));

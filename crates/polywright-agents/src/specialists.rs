@@ -49,7 +49,7 @@
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::RESOLVE_FILE_STAGE;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
@@ -186,8 +186,19 @@ pub(crate) fn conflict_resolver() -> SpecialistDefinition {
 /// The coder, its summary held to a `CodeReport`, which PolyWright reads
 /// and shows.
 fn coder(mut definition: SpecialistDefinition) -> SpecialistDefinition {
-    let schema = polywright_core::report::CodeReport::schema();
-    set_schema(&mut definition.graph, schema);
+    use polywright_core::report::{CodeReport, WHOLE_IN_CONTENT};
+    set_schema(&mut definition.graph, CodeReport::schema());
+    let output = definition.graph["stages"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .find(|stage| stage["mode"] == "output")
+        .expect("the coder has an output stage");
+    output["output"]["instructions"] = json!(format!(
+        "{WHOLE_IN_CONTENT} At most about 250 words in all. PolyWright reads its fields and \
+         shows them to the user."
+    ));
+    output["output"]["example"] = json!(CodeReport::example());
     definition
 }
 

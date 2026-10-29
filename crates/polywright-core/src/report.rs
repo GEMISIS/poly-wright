@@ -18,6 +18,13 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// How a schema'd answer is handed in: whole, as the text of the submit
+/// tool's `content`. Live run 15's coder passed the fields as the tool's
+/// own arguments, with prose in `content`, and every submission was
+/// refused as not JSON.
+pub const WHOLE_IN_CONTENT: &str = "Submit one JSON object, written whole as the text of \
+    submit_output's `content`, never as separate arguments; the example shows its shape.";
+
 /// What a task's run reported, in fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -173,6 +180,14 @@ fn check_schema(step: &str) -> Value {
     })
 }
 
+/// An example's change beyond the focus.
+fn beyond() -> Beyond {
+    Beyond {
+        path: "<a file outside the focus; [] when you stayed within it>".to_string(),
+        why: "<why the task needed it>".to_string(),
+    }
+}
+
 /// The schema of a list of [`Beyond`].
 fn beyond_schema() -> Value {
     json!({
@@ -244,6 +259,38 @@ impl CodeReport {
     /// The report in `answer`, or why it is not one.
     pub fn parse(answer: &str) -> Result<Self, String> {
         serde_json::from_str(answer.trim()).map_err(|error| error.to_string())
+    }
+
+    /// An answer of its shape, which the summary stage shows the model: a
+    /// report itself, so it always holds to [`CodeReport::schema`].
+    pub fn example() -> String {
+        let check = |outcome, command: &str, detail: &str| Check {
+            outcome,
+            command: command.to_string(),
+            detail: detail.to_string(),
+        };
+        let report = Self {
+            outcome: "<one sentence: what the change does now>".to_string(),
+            files: vec![FileNote {
+                path: "<a file, relative to the project>".to_string(),
+                what: "<what it does now>".to_string(),
+            }],
+            verified: Verified {
+                build: check(Outcome::Passed, "<the build command>", ""),
+                tests: check(Outcome::Passed, "<the test command>", ""),
+                run: check(Outcome::Failed, "<the run command>", "<its error lines>"),
+                exercise: check(Outcome::NotRun, "", "<why it could not run here>"),
+            },
+            beyond_focus: vec![beyond()],
+            blocked: vec![Blocked {
+                decision: "<a decision only the user can make; [] when none stopped you>"
+                    .to_string(),
+                options: vec!["<an option>".to_string(), "<another>".to_string()],
+                recommendation: "<which you recommend, and why>".to_string(),
+            }],
+            caveats: vec!["<a detail you decided or could not verify>".to_string()],
+        };
+        serde_json::to_string(&report).expect("a report is JSON")
     }
 
     /// It in words, for the Project Agent and the task's card: the outcome,
@@ -357,6 +404,22 @@ impl CheckedReport {
     /// The report in `answer`, or why it is not one.
     pub fn parse(answer: &str) -> Result<Self, String> {
         serde_json::from_str(answer.trim()).map_err(|error| error.to_string())
+    }
+
+    /// An answer of its shape, which every report stage shows the model: a
+    /// report itself, so it always holds to [`CheckedReport::schema`].
+    pub fn example() -> String {
+        let report = Self {
+            verdict: Verdict::Fail,
+            findings: vec![Finding {
+                part: "<a file, an item's part or a frame>".to_string(),
+                problem: "<what is wrong>".to_string(),
+                fix: "<what would fix it>".to_string(),
+            }],
+            report: "<the report, in Markdown, in the sections asked for>".to_string(),
+            beyond_focus: vec![beyond()],
+        };
+        serde_json::to_string(&report).expect("a report is JSON")
     }
 
     /// What failed, when its verdict is a fail: each finding, or that its

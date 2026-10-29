@@ -99,6 +99,9 @@ fn each_reporting_output_stage_is_held_to_the_verdict_schema_once() {
         report["instructions"],
         format!("{VERDICT_RULE} Sections: Made; Checks.")
     );
+    // It is told to hand its answer in whole, and shown one.
+    assert!(VERDICT_RULE.starts_with(polywright_core::report::WHOLE_IN_CONTENT));
+    assert_eq!(report["example"], CheckedReport::example());
     let bare = &graph["stages"][2]["output"];
     assert_eq!(bare["instructions"], VERDICT_RULE);
     assert_eq!(bare["schema"], CheckedReport::schema());

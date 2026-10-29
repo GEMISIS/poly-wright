@@ -1054,8 +1054,10 @@ fn a_slice_without_code_is_wired_then_smoke_run_and_neither_takes_the_live_view(
     let backend = &unit.rig.backend;
     polywright_testkit::wait_until("both to start", &mut || backend.started().len() == 2);
     let started = backend.started();
-    let titles: Vec<&str> = started.iter().map(|task| task.title.as_str()).collect();
-    assert_eq!(titles, ["Slice: wire it up", "Slice: smoke run"]);
+    // Each starts on its own, so in either order.
+    let mut titles: Vec<&str> = started.iter().map(|task| task.title.as_str()).collect();
+    titles.sort_unstable();
+    assert_eq!(titles, ["Slice: smoke run", "Slice: wire it up"]);
     let record = unit.service.creation_record().unwrap();
     assert_eq!(record.live_view.as_deref(), Some("the game, playable"));
 }

@@ -20,8 +20,11 @@ use crate::service::Service;
 /// The format a report stage's answer is in.
 pub(crate) const VERDICT_FORMAT: &str = "json";
 
-/// What a report stage is told about its fields.
-pub(crate) const VERDICT_RULE: &str = "Answer in the fields of the schema. `verdict` is what the \
+/// What a report stage is told about its fields. It starts with
+/// [`polywright_core::report::WHOLE_IN_CONTENT`], word for word.
+pub(crate) const VERDICT_RULE: &str = "Submit one JSON object, written whole as the text of \
+    submit_output's `content`, never as separate arguments; the example shows its shape. \
+    `verdict` is what the \
     run's checks came to: `pass` when what the task asked for was made and every check of it \
     passed, `fail` when a check failed or something it asked for was not made; PolyWright \
     reads it, and a fail fails the task. `findings` lists what the checks found wrong; \
@@ -56,6 +59,7 @@ pub(crate) fn hold(graph: &mut Value) -> bool {
             "format": VERDICT_FORMAT,
             "schema": schema,
             "instructions": instructions,
+            "example": CheckedReport::example(),
         });
         let output = &mut stage["output"];
         if !output.is_object() {

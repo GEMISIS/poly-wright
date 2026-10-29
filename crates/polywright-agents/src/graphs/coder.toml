@@ -996,7 +996,8 @@ tools = ["submit_output"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "json", instructions = "The fields of the schema, at most about 250 words in all. PolyWright reads them and shows them to the user." }
+# Its instructions, schema and example are set from `CodeReport`.
+output = { format = "json" }
 system_prompt = """
 Report what you did, for the Project Agent and the user who asked for it,
 in the answer's fields. They will see the diff; what they cannot see is
