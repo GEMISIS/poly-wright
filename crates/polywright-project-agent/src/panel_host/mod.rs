@@ -59,6 +59,7 @@ mod runner;
 mod runs;
 mod session;
 mod slices;
+mod start_map;
 mod texts;
 pub(crate) mod track;
 mod watch;
@@ -677,6 +678,9 @@ impl Service {
             match self.model().apply(envelope) {
                 Ok(applied) => {
                     if let (Some(kind), Some(key)) = (kind, applied.created) {
+                        if pack == fresh::CREATE {
+                            self.start_like_siblings(&key, &origin);
+                        }
                         self.emit(Event::Panel(PanelEvent::Created {
                             panel: panel.to_owned(),
                             kind,

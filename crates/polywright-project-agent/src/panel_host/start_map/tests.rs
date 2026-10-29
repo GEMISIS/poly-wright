@@ -1,0 +1,142 @@
+//! Live run 10's New level: no map to paint, a palette of ids 0 to 7.
+
+use std::sync::Arc;
+
+use panel_spec::slice::{Actor, Origin};
+use polywright_context::Envelope;
+use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::KindId;
+use serde_json::{Map, Value, json};
+
+use super::*;
+use crate::panel_host::fresh::CREATE;
+use crate::tests::support::{Rig, Unit};
+
+/// Pond's Edge's layout, small: tiles, a legend, flies and a spawn.
+fn layout() -> Value {
+    json!({
+        "meta": {"tile_size": 16, "level": "level/ponds-edge", "title": "Pond's Edge",
+                 "legend": {"-1": {"name": "empty"}, "0": {"name": "grass-top"}}},
+        "tiles": [[-1, -1, -1], [0, 0, 0]],
+        "flies": [{"x": 8, "y": 8}],
+        "player_spawn": {"x": 8, "y": 8},
+        "flies_count": 1
+    })
+}
+
+/// A project with run 10's level and tile set kinds, and Pond's Edge.
+fn ponds_edge() -> Unit {
+    let unit = Rig::new(Vec::new()).unit();
+    let model = unit.service.model();
+    let apply = |mutation| {
+        let envelope = Envelope::new(mutation, Actor::User, Origin::System);
+        model.apply(envelope).unwrap();
+    };
+    apply(Mutation::RegisterType {
+        kind: "tileset".to_owned(),
+        definition: json!({"name": "Tile set", "fields": {"type": "object", "properties": {
+            "title": {"type": "string"}}}}),
+    });
+    apply(Mutation::RegisterType {
+        kind: "level".to_owned(),
+        definition: json!({
+            "name": "Level",
+            "fields": {"type": "object", "properties": {"title": {"type": "string"}}},
+            "parts": [
+                {"name": "layout", "accepts": ["application/json"],
+                 "description": "Tile-map layout, edited on a tile grid."},
+                {"name": "music", "accepts": ["audio/*"]},
+            ],
+            "refs": [
+                {"name": "tileset", "kind": "tileset"},
+                {"name": "enemies", "kind": "tileset", "many": true},
+            ],
+            "layout": {"folder": "levels", "file": "{id}-{slot}.{ext}"},
+        }),
+    });
+    apply(Mutation::CreateItem {
+        kind: "tileset".to_owned(),
+        id: Some("pondside".to_owned()),
+        fields: fields(json!({"title": "Pondside"})),
+    });
+    apply(Mutation::CreateItem {
+        kind: "level".to_owned(),
+        id: Some("ponds-edge".to_owned()),
+        fields: fields(json!({"title": "Pond's Edge"})),
+    });
+    let path = "levels/ponds-edge-layout.json";
+    let full = unit.service.project.root.join(path);
+    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+    std::fs::write(&full, serde_json::to_vec_pretty(&layout()).unwrap()).unwrap();
+    apply(Mutation::SetAsset {
+        item: "level/ponds-edge".to_owned(),
+        slot: "layout".to_owned(),
+        path: path.to_owned(),
+    });
+    for (link, to) in [
+        ("tileset", "tileset/pondside"),
+        ("enemies", "tileset/pondside"),
+    ] {
+        apply(Mutation::AddLink {
+            from: "level/ponds-edge".to_owned(),
+            link: link.to_owned(),
+            to: to.to_owned(),
+        });
+    }
+    unit
+}
+
+fn fields(value: Value) -> Map<String, Value> {
+    serde_json::from_value(value).unwrap()
+}
+
+/// The level that isn't Pond's Edge.
+fn new_level(unit: &Unit) -> ItemRecord {
+    let levels = unit
+        .service
+        .model()
+        .backend()
+        .load_items(&KindId::new("level").unwrap())
+        .unwrap();
+    levels
+        .into_iter()
+        .find(|item| item.id.0 != "ponds-edge")
+        .expect("the new level")
+}
+
+#[test]
+fn a_new_level_starts_with_an_empty_map_like_its_siblings() {
+    let unit = ponds_edge();
+    let service = Arc::clone(&unit.service);
+    let press = Mutation::CreateItem {
+        kind: "level".to_owned(),
+        id: None,
+        fields: fields(json!({"title": "Level 1"})),
+    };
+    service.submit("levels", "header[0]", CREATE, vec![press]);
+    let new = new_level(&unit);
+    let part = new.parts.iter().find(|part| part.slot == "layout");
+    let part = part.expect("the new level has a map");
+    assert_eq!(
+        part.path.as_str(),
+        format!("levels/{}-layout.json", new.id.0)
+    );
+    let text = std::fs::read_to_string(service.project.root.join(part.path.as_str())).unwrap();
+    let map: Value = serde_json::from_str(&text).unwrap();
+    // The same size, every cell the legend's empty tile; the legend kept.
+    assert_eq!(map["tiles"], json!([[-1, -1, -1], [-1, -1, -1]]));
+    assert_eq!(map["meta"]["legend"], layout()["meta"]["legend"]);
+    assert_eq!(map["meta"]["tile_size"], 16);
+    // Pond's Edge's flies are its own; what names it names the new level.
+    assert_eq!(map["flies"], json!([]));
+    assert_eq!(map["meta"]["level"], format!("level/{}", new.id.0));
+    assert_eq!(map["meta"]["title"], new.fields["title"]);
+    // It is built from the same tile set; its other links are its own.
+    let tileset = new.refs.iter().find(|r| r.name == "tileset").unwrap();
+    assert_eq!(tileset.id.0, "pondside");
+    assert!(!new.refs.iter().any(|r| r.name == "enemies"));
+    // The music is made, not started: no part.
+    assert!(!new.parts.iter().any(|part| part.slot == "music"));
+    let key = ItemKey::parse(&format!("level/{}", new.id.0)).unwrap();
+    assert!(service.model().backend().load_item(&key).unwrap().is_some());
+}
