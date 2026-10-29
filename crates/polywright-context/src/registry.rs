@@ -619,8 +619,15 @@ impl ModelInfo for Store {
     fn item_part_mime(&self, key: &str, slot: &str) -> Option<String> {
         let key = crate::item::ItemKey::parse(key).ok()?;
         let item = self.backend().load_item(&key).ok().flatten()?;
-        let part = item.parts.iter().find(|part| part.slot == slot)?;
-        Some(part.blob.mime_type.to_string())
+        let mut mimes = item
+            .parts
+            .iter()
+            .filter(|part| part.slot == slot)
+            .map(|part| part.blob.mime_type.to_string());
+        // A slot whose files are of several types (a sprite's sheet and its
+        // JSON index) is no one type: a view takes the file of its own.
+        let mime = mimes.next()?;
+        mimes.all(|other| other == mime).then_some(mime)
     }
 
     fn file_part(&self, path: &str) -> Option<(String, String)> {

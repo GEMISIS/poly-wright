@@ -412,6 +412,21 @@ fn a_store_tells_a_validator_what_an_agent_handles_and_what_a_file_is() {
     assert_eq!(p.store.item_part_mime("character/mira", "nope"), None);
     assert_eq!(p.store.item_part_mime("character/zed", "sheet"), None);
     assert_eq!(p.store.item_part_mime("zed", "sheet"), None);
+    // A slot holding files of several types (live run 8: a sprite's JSON
+    // index listed before its sheet) is no one type: a view takes the
+    // file of its own, so the slot is checked as all it accepts.
+    let mut mira = p
+        .store
+        .backend()
+        .load_item(&crate::item::ItemKey::parse("character/mira").unwrap())
+        .unwrap()
+        .unwrap();
+    let mut index = mira.parts[0].clone();
+    index.path = ProjectPath::new("art/mira.json").unwrap();
+    index.blob.mime_type = "application/json".parse().unwrap();
+    mira.parts.insert(0, index);
+    p.store.backend().save_item(&mira).unwrap();
+    assert_eq!(p.store.item_part_mime("character/mira", "sheet"), None);
     // The item part a project file is.
     assert_eq!(
         p.store.file_part("art/mira.png"),
