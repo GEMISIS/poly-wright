@@ -107,7 +107,9 @@ pub fn slot_file<'a>(
 
 /// The file a canvas shows of `slice`, as its view state `view` picks it
 /// ([`crate::view::picked`]): for a slot that holds several pictures, the
-/// picked one, else the first; else what [`slot_file`] finds. The part
+/// picked one, else the one [`slot_file`] finds (an animated part's sheet,
+/// never the key pose listed before it: live run 7's sprites opened on
+/// their key pose); else what [`slot_file`] finds. The part
 /// comes with its address ([`SliceItem::address`]) as its slot, so every
 /// picture, layer and change downstream names that one file.
 pub fn chosen_file<'a>(
@@ -123,7 +125,12 @@ pub fn chosen_file<'a>(
     if pictures.len() < 2 {
         return Some((item, part));
     }
-    let at = crate::view::picked(view, &item.key);
+    let at = crate::view::picked_at(view, &item.key).unwrap_or_else(|| {
+        let shown = pictures
+            .iter()
+            .position(|(_, picture)| picture.path == part.path);
+        shown.unwrap_or_default()
+    });
     let (address, picked) = pictures.get(at).unwrap_or(&pictures[0]);
     let mut picked = (*picked).clone();
     picked.slot = address.clone();

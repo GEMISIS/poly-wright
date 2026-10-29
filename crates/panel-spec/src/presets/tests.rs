@@ -26,7 +26,7 @@ fn the_builtin_presets_load() {
     assert_eq!(presets.bundle_layer("nope"), None);
     let described = presets.describe();
     assert_eq!(described["templates"].as_array().unwrap().len(), 3);
-    assert_eq!(described["bundles"].as_array().unwrap().len(), 7);
+    assert_eq!(described["bundles"].as_array().unwrap().len(), 8);
 }
 
 #[test]
@@ -182,6 +182,10 @@ fn every_builtin_bundle_expands_to_a_clean_spec() {
             json!({"kind": "brand_asset", "columns": ["title"]}),
         ),
         ("item-sprite-editor", json!({"item": "game.sprite/hero"})),
+        (
+            "sprite-viewer",
+            json!({"item": "game.sprite/hero", "part": "frames"}),
+        ),
         ("item-map-editor", json!({"item": "level/level-1"})),
         ("item-clip-timeline", json!({"item": "clip_track/main"})),
         ("task-board", json!({})),

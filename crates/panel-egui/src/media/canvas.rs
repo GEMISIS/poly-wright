@@ -7,7 +7,14 @@
 //! instance's view state by `ctl.pixel_edit`): with a painting tool it is
 //! a stroke, reported in the picture's pixels when it ends; else, with
 //! `ctl.select_region`, it drags out a rectangle; else, with
-//! `ctl.navigate`, it pans. A secondary drag always pans and a pinch (or
+//! `ctl.navigate`, it pans.
+//!
+//! An animated part's sheet (the picture its JSON index names) is drawn
+//! raw, with its frames' cells outlined from the index (the `grid` prop,
+//! on by default), the state picked of the part on the panel ringed and
+//! its picked frame filled ([`crate::view::FRAMES`]). Clicking a cell,
+//! with no painting tool in hand, picks its state and frame for every view
+//! of the part: `view.animation` plays that state and goes to the frame. A secondary drag always pans and a pinch (or
 //! a ctrl-scroll) zooms. The selected region is drawn over the picture,
 //! and a badge says when the working copy is out of date or has edits.
 
@@ -15,17 +22,18 @@ use egui::{
     Color32, PointerButton, Pos2, Rect, Response, Sense, Stroke, TextureId, Ui, pos2, vec2,
 };
 use panel_spec::raster::parse_hex;
-use panel_spec::slice::{ModelSlice, Region, SlicePart};
+use panel_spec::slice::{ModelSlice, Region, SliceItem, SlicePart, split_slot};
 use serde_json::Value;
 
 use crate::controls::{self, ButtonStyle};
+use crate::media::frames::{SheetState, states_of};
 use crate::media::tileset::{atlas_cells, item_tile_size};
 use crate::media::{
     NO_PICTURE, aspect, badge, chosen_file, composite, contained, file_name, is_made, note,
     picture_size, well,
 };
 use crate::states;
-use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::view::{ComponentState, FramePick, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::flow;
 
 /// The tallest the well gets.
@@ -377,7 +385,7 @@ impl ViewComponent for ImageCanvas {
         ui: &mut Ui,
         cx: &ViewCx<'_>,
         slice: &ModelSlice,
-        _props: &Props<'_>,
+        props: &Props<'_>,
         state: &mut ComponentState,
     ) -> ViewResponse {
         let mut out = ViewResponse::default();
@@ -430,7 +438,20 @@ impl ViewComponent for ImageCanvas {
             let cells = atlas_cells(size, tile);
             (!cells.is_empty()).then_some((tile, cells))
         });
+        let frames = (props.value("grid") != Some(&Value::Bool(false)))
+            .then(|| sheet_cells(item, part))
+            .flatten();
         if let Some(viewport) = &viewport {
+            if let Some((key, states)) = &frames {
+                draw_frames(ui, cx, viewport, states, state, key);
+                let painting = cx.needs.paint && tool(state) != "select";
+                let at = response.interact_pointer_pos();
+                if let Some(at) = at.filter(|_| response.clicked() && !painting)
+                    && let Some(pick) = cell_at(states, viewport.pixel(at))
+                {
+                    crate::view::pick_frame(state, key, &pick);
+                }
+            }
             if let Some((tile, cells)) = &cut {
                 draw_cells(ui, cx, viewport, *tile);
                 // The picked tile of the sheet (a gallery's pick), ringed.
@@ -524,6 +545,67 @@ fn files(
         .position(|(address, _)| *address == shown.slot)
         .unwrap_or(0);
     Some((at + 1, pictures.len()))
+}
+
+/// When `part` of `item` is the sheet its slot's JSON index names, the
+/// key its picks are shared by ([`crate::view::frame_key`]) and the
+/// states the index cuts it into ([`states_of`]).
+fn sheet_cells(item: &SliceItem, part: &SlicePart) -> Option<(String, Vec<SheetState>)> {
+    let (slot, _) = split_slot(&part.slot);
+    let sheet = item.sheet(slot)?;
+    if sheet.path != part.path {
+        return None;
+    }
+    let states = states_of(item.index(slot)?);
+    (!states.is_empty()).then(|| (crate::view::frame_key(&item.key, slot), states))
+}
+
+/// The state and frame whose cell holds `pixel`, the first that does.
+fn cell_at(states: &[SheetState], [x, y]: [i64; 2]) -> Option<FramePick> {
+    states.iter().find_map(|state| {
+        let frame = state.cells.iter().position(|[left, top, w, h]| {
+            let (left, top) = (i64::from(*left), i64::from(*top));
+            (left..left + i64::from(*w)).contains(&x) && (top..top + i64::from(*h)).contains(&y)
+        })?;
+        Some(FramePick {
+            state: state.name.clone(),
+            frame: Some(frame),
+        })
+    })
+}
+
+/// Outline each frame's cell of an animated part's sheet over it: the
+/// state picked of the part (`key`) ringed in the accent, its picked frame
+/// filled, the others faint.
+fn draw_frames(
+    ui: &Ui,
+    cx: &ViewCx<'_>,
+    viewport: &Viewport,
+    states: &[SheetState],
+    state: &ComponentState,
+    key: &str,
+) {
+    let painter = ui.painter().with_clip_rect(viewport.well);
+    let picked = crate::view::frame_picked(state, key);
+    let faint = Stroke::new(1.0, cx.theme.accent.gamma_multiply(0.35));
+    let ring = Stroke::new(2.0, cx.theme.accent);
+    for sheet_state in states {
+        let on = picked
+            .as_ref()
+            .filter(|pick| pick.state == sheet_state.name);
+        for (n, [x, y, w, h]) in sheet_state.cells.iter().enumerate() {
+            let [x, y, w, h] = [x, y, w, h].map(|v| f64::from(*v));
+            let rect = Rect::from_min_max(
+                viewport.to_screen([x, y]),
+                viewport.to_screen([x + w, y + h]),
+            );
+            if on.is_some_and(|pick| pick.frame == Some(n)) {
+                painter.rect_filled(rect, 0.0, cx.theme.accent.gamma_multiply(0.2));
+            }
+            let stroke = if on.is_some() { ring } else { faint };
+            painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+        }
+    }
 }
 
 /// Draw the lines between an atlas sheet's `tile`-sized cells over the

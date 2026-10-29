@@ -594,3 +594,66 @@ fn a_strip_drawn_alone_reports_its_length() {
     let timeline = harness.state().responses.last().unwrap().timeline.unwrap();
     assert_eq!(timeline.duration_ms, 200);
 }
+
+/// The sprite-viewer preset on a frog: its raw sheet beside its playback.
+fn sprite_viewer() -> Harness<'static, Bench> {
+    let params = json!({"item": "hero/frog"});
+    let expansion = panel_spec::presets::PresetLayers::builtin()
+        .expand_bundle("sprite-viewer", params.as_object().unwrap())
+        .unwrap();
+    let spec = expansion.into_spec("frog-sprite", "Frog");
+    let yaml = panel_spec::yaml::to_canonical_yaml(&spec);
+    let mut frog = item("hero", "frog", json!({"title": "Frog"}));
+    let mut index = SlicePart::made("sprite", "art/frog.json", "application/json");
+    index.value = Some(json!({
+        "frame_size": "32x32",
+        "fps": 8,
+        "sheet": "frog.png",
+        "key": "frog-key.png",
+        "states": [
+            {"name": "idle", "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0},
+                                        {"x": 64, "y": 0}, {"x": 96, "y": 0}]},
+            {"name": "hop", "frames": [{"x": 0, "y": 32}, {"x": 32, "y": 32}]},
+        ],
+    }));
+    frog.parts.push(index);
+    for file in ["art/frog-key.png", "art/frog.png"] {
+        frog.parts
+            .push(SlicePart::made("sprite", file, "image/png"));
+    }
+    let mut host = FakeHost::default();
+    host.items.insert(frog.key.clone(), frog);
+    host.images
+        .insert("hero/frog".into(), egui::TextureId::Managed(0));
+    host.sizes.insert("hero/frog".into(), [128, 64]);
+    panel_harness(view_of(&yaml, None), host, egui::vec2(1000.0, 700.0))
+}
+
+#[test]
+fn the_sprite_viewer_shares_its_picks_between_the_raw_sheet_and_its_playback() {
+    let mut harness = sprite_viewer();
+    // The raw sheet, never the key pose, beside the playback of idle.
+    let sheet = harness
+        .get_by_role_and_label(Role::Image, "Frog (frog.png)")
+        .rect();
+    assert!(harness.query_all_by_label_contains("of 4").next().is_some());
+    // A cell of hop clicked on the sheet: the playback goes to hop.
+    let at = crate::media::Viewport::new(sheet, [128, 64], [0.0, 0.0], 1.0).to_screen([40.0, 40.0]);
+    harness.hover_at(at);
+    harness.run_ok();
+    harness.drag_at(at);
+    harness.run_ok();
+    harness.drop_at(at);
+    harness.run_ok();
+    harness.run_ok();
+    assert!(harness.query_all_by_label_contains("of 2").next().is_some());
+    let kept = harness.state().view.view_state();
+    assert!(kept.components.contains_key(crate::view::SHARED_FRAMES));
+    // Its idle tab picked: the sheet's ring goes back to idle.
+    harness.get_by_label("idle").click();
+    harness.run_ok();
+    harness.run_ok();
+    assert!(harness.query_all_by_label_contains("of 4").next().is_some());
+    let frames = &harness.state().view.view_state().components[crate::view::SHARED_FRAMES];
+    assert_eq!(frames["hero/frog@sprite"], json!({"state": "idle"}));
+}

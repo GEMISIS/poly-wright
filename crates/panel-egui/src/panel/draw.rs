@@ -23,7 +23,7 @@ use crate::pack::{PackCx, PackOutput, RunRequest};
 use crate::playback;
 use crate::states;
 use crate::theme::Theme;
-use crate::view::{PICKED, Props, SHARED_PICKS, ViewCx, ViewNeeds, ViewResponse, panel_origin};
+use crate::view::{Props, SHARED, ViewCx, ViewNeeds, ViewResponse, panel_origin};
 use crate::views::card;
 
 /// The narrowest a pane of a split is allowed to be before it stacks.
@@ -640,20 +640,24 @@ impl PanelView {
                     linked,
                     fill,
                 };
-                // The panel's picked tiles, handed in for the frame.
-                let shared = self.state.components.get(SHARED_PICKS).cloned();
-                let lent = match (&shared, state.is_null()) {
-                    (Some(_), true) => Some(Map::new()),
-                    _ => state.as_object().cloned(),
-                };
-                if let (Some(mut view), Some(picks)) = (lent, &shared) {
-                    view.insert(PICKED.to_owned(), picks.clone());
+                // The panel's picked tiles and frames, handed in for the
+                // frame.
+                let shared: Vec<Option<Value>> = SHARED
+                    .iter()
+                    .map(|(kept, _)| self.state.components.get(*kept).cloned())
+                    .collect();
+                for ((_, lent), value) in SHARED.iter().zip(&shared) {
+                    let Some(value) = value else { continue };
+                    let mut view = state.as_object().cloned().unwrap_or_default();
+                    view.insert((*lent).to_owned(), value.clone());
                     state = Value::Object(view);
                 }
                 response = view.render(ui, &cx, &slice, &Props::new(&instance.props), &mut state);
-                let picks = state.as_object_mut().and_then(|view| view.remove(PICKED));
-                if let Some(picks) = picks.filter(|picks| Some(picks) != shared.as_ref()) {
-                    self.state.components.insert(SHARED_PICKS.to_owned(), picks);
+                for ((kept, lent), before) in SHARED.iter().zip(&shared) {
+                    let now = state.as_object_mut().and_then(|view| view.remove(*lent));
+                    if let Some(now) = now.filter(|now| Some(now) != before.as_ref()) {
+                        self.state.components.insert((*kept).to_owned(), now);
+                    }
                 }
                 if state == Value::Object(Map::new()) {
                     state = Value::Null;
