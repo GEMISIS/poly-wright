@@ -9,7 +9,7 @@
 //! permits it; an edit is committed when it settles and reported in the
 //! [`ViewResponse`], never written here.
 
-use egui::{Id, Margin, Ui};
+use egui::{Id, Margin, Ui, vec2};
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ use crate::fields::{
 };
 use crate::states;
 use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
-use crate::views::{TITLE_FIELDS, item_title, thumbnail};
+use crate::views::{TITLE_FIELDS, item_title, picture_part, thumbnail};
 
 /// What an unset item reference says.
 pub const NONE: &str = "None";
@@ -115,7 +115,11 @@ impl ViewComponent for ItemCard {
             pick(&mut fields, &asked);
         }
         ui.horizontal_top(|ui| {
-            thumbnail(ui, cx, item, "", 72.0);
+            // An item with no picture has no placeholder for one: its
+            // title says what it is (live run 10's level card drew a "P").
+            if picture_part(item, "").is_some() {
+                thumbnail(ui, cx, item, "", 72.0);
+            }
             ui.vertical(|ui| {
                 ui.label(
                     egui::RichText::new(item_title(item))
@@ -187,13 +191,45 @@ fn draw_fields(
         state,
         out: &mut out,
     };
+    let gap = cx.theme.group_gap;
+    let width = ui.available_width();
+    let across = field_columns(width, gap, fields.len());
+    let column = (width - gap * (across - 1) as f32) / across as f32;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = cx.theme.field_gap;
-        for field in fields {
-            grid.field(ui, field);
+        for row in fields.chunks(across) {
+            if across == 1 {
+                grid.field(ui, &row[0]);
+                continue;
+            }
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for field in row {
+                    let layout = egui::Layout::top_down(egui::Align::Min);
+                    ui.allocate_ui_with_layout(vec2(column, 0.0), layout, |ui| {
+                        ui.set_width(column);
+                        ui.spacing_mut().item_spacing.y = cx.theme.field_gap;
+                        grid.field(ui, field);
+                    });
+                }
+            });
         }
     });
     out
+}
+
+/// The narrowest a column of fields gets.
+pub const MIN_FIELD_COLUMN: f32 = 320.0;
+/// The most columns fields are laid out in.
+pub const MAX_FIELD_COLUMNS: usize = 2;
+
+/// How many columns `count` fields take `width` wide with `gap` between:
+/// side by side when each column keeps [`MIN_FIELD_COLUMN`], so a wide,
+/// short pane shows them all (live run 10's Level Editor had its last
+/// fields below the fold); one when narrow.
+pub fn field_columns(width: f32, gap: f32, count: usize) -> usize {
+    let fit = ((width + gap) / (MIN_FIELD_COLUMN + gap)).floor() as usize;
+    fit.clamp(1, MAX_FIELD_COLUMNS).min(count.max(1))
 }
 
 /// Drop the drafts when the item moved on (the host applied an edit, or

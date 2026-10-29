@@ -53,6 +53,55 @@ pub struct Column {
     pub spec: String,
     /// What the header says.
     pub header: String,
+    /// What its numbers count, from its field's `format` of `unit:<unit>`.
+    pub unit: Option<String>,
+}
+
+/// `columns` with the unit each field's schema says its numbers count in
+/// (`format: unit:bytes`), by the items' kind's `schema`.
+pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
+    let Some(schema) = schema else {
+        return columns;
+    };
+    let fields = from_schema(schema);
+    columns
+        .into_iter()
+        .map(|column| Column {
+            unit: fields
+                .iter()
+                .find(|field| field.key == column.spec)
+                .and_then(|field| field.unit.clone()),
+            ..column
+        })
+        .collect()
+}
+
+/// What `column` shows for `item`, as read: a number in its column's unit
+/// (`4 tiles per second`), a count of bytes as a size (`2.7 KB`; live run
+/// 10's Godot table listed bare byte counts).
+pub fn shown(item: &SliceItem, column: &Column) -> String {
+    let text = cell(item, &column.spec);
+    let number = item.fields.get(&column.spec).and_then(Value::as_f64);
+    match (column.unit.as_deref(), number) {
+        (Some("bytes"), Some(bytes)) => human_size(bytes as u64),
+        (Some(unit), Some(_)) => format!("{text} {unit}"),
+        _ => text,
+    }
+}
+
+/// `bytes` as a size: `417 bytes`, `2.7 KB`, `1.4 MB`.
+pub fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    if bytes < 1024 {
+        return format!("{bytes} {}", if bytes == 1 { "byte" } else { "bytes" });
+    }
+    let mut size = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    format!("{size:.1} {}", UNITS[unit])
 }
 
 /// The columns for `items`: the prop's, else the schema's, else the
@@ -68,7 +117,7 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
         }
         named
     };
-    specs
+    let columns = specs
         .into_iter()
         .map(|spec| Column {
             header: match spec.strip_prefix(PART_STATUS) {
@@ -76,8 +125,13 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
                 None => humanize(&spec),
             },
             spec,
+            unit: None,
         })
-        .collect()
+        .collect();
+    let schema = items
+        .first()
+        .and_then(|first| cx.host.kind_schema(&first.kind));
+    with_units(columns, schema.as_ref())
 }
 
 /// Whether the column `spec` says which item a row is.
@@ -327,7 +381,7 @@ fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> 
             items
                 .iter()
                 .take(200)
-                .map(|item| fit::natural(ui, &cell(item, &column.spec), font.clone()))
+                .map(|item| fit::natural(ui, &shown(item, column), font.clone()))
                 .fold(heading, f32::max)
                 .max(MIN_COLUMN - 2.0 * PAD)
                 + 2.0 * PAD
@@ -361,7 +415,7 @@ pub fn kept_columns(columns: &[Column], fit: usize) -> Vec<usize> {
 pub fn rest_of(item: &SliceItem, left_out: &[Column]) -> String {
     left_out
         .iter()
-        .map(|column| format!("{}: {}", column.header, cell(item, &column.spec)))
+        .map(|column| format!("{}: {}", column.header, shown(item, column)))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -445,7 +499,7 @@ fn row(
     }
     let mut left = rect.left();
     for (column, width) in columns.iter().zip(widths) {
-        let text = cell(item, &column.spec);
+        let text = shown(item, column);
         let (galley, _) = fit::line(ui, &text, theme.font(theme.body_size), width - 2.0 * PAD);
         let top = rect.center().y - galley.size().y / 2.0;
         ui.painter()
@@ -454,7 +508,7 @@ fn row(
     }
     let mut label = columns
         .first()
-        .map(|column| cell(item, &column.spec))
+        .map(|column| shown(item, column))
         .unwrap_or_default();
     if running {
         let corner = pos2(

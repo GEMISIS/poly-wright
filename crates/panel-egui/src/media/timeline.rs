@@ -31,6 +31,21 @@ pub const LABELS: f32 = 96.0;
 pub const RULER: f32 = 18.0;
 /// A waveform's height.
 pub const WAVE: f32 = 96.0;
+/// The shortest a waveform is drawn: a strip filling a short room keeps
+/// its waveform down to this.
+pub const MIN_WAVE: f32 = 48.0;
+/// What a waveform filling a room leaves under it: its caption.
+pub const WAVE_UNDER: f32 = 24.0;
+
+/// The height of a sound's waveform in a room `room` tall: filling it
+/// (`fill`; its controls pinned under it), it shrinks to leave its caption
+/// in view, down to [`MIN_WAVE`]; else [`WAVE`].
+pub fn wave_height(room: f32, fill: bool) -> f32 {
+    match fill && room.is_finite() {
+        true => (room - WAVE_UNDER).clamp(MIN_WAVE, WAVE),
+        false => WAVE,
+    }
+}
 /// The shortest timeline drawn.
 pub const MIN_DURATION: u64 = 1_000;
 /// Where clips snap when dragged.
@@ -417,10 +432,10 @@ pub(crate) fn strip(
         ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click_and_drag());
     well(ui, cx.theme, rect);
     let buckets = (rect.width() / 3.0).max(1.0) as usize;
-    let peaks = (height >= WAVE)
+    let peaks = (height >= MIN_WAVE)
         .then(|| cx.host.waveform(item, slot, buckets))
         .flatten();
-    if height >= WAVE {
+    if height >= MIN_WAVE {
         waveform(ui, cx, rect, peaks.as_deref());
     }
     let span = Span {
@@ -476,7 +491,8 @@ impl ViewComponent for Audio {
             return out;
         }
         let duration = duration_of(cx, item, &part.slot);
-        strip(ui, cx, (&item.key, &part.slot), duration, WAVE, &mut out);
+        let height = wave_height(ui.available_height(), cx.fill);
+        strip(ui, cx, (&item.key, &part.slot), duration, height, &mut out);
         ui.label(
             egui::RichText::new(format!(
                 "{} · {} / {}",

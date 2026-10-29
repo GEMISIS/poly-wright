@@ -19,7 +19,7 @@ mod text_doc;
 mod tree;
 
 use egui::{Margin, Response, Sense, Stroke, Ui, vec2};
-use panel_spec::slice::{PartStatus, SliceItem};
+use panel_spec::slice::{PartStatus, SliceItem, SlicePart};
 use serde_json::Value;
 
 use crate::theme::Theme;
@@ -192,19 +192,7 @@ pub fn thumbnail(
     slot: &str,
     side: f32,
 ) -> Response {
-    let named = |prefix: &str| {
-        item.parts.iter().find(|part| {
-            (slot.is_empty() || part.slot == slot)
-                && part
-                    .mime
-                    .as_deref()
-                    .is_none_or(|mime| mime.starts_with(prefix))
-        })
-    };
-    let part = named("image/")
-        .map(|part| (part, false))
-        .or_else(|| named("video/").map(|part| (part, true)))
-        .filter(|(part, _)| part.status != PartStatus::Missing);
+    let part = picture_part(item, slot);
     let max_side = (side * 2.0).ceil() as u32;
     let texture = part.and_then(|(part, video)| match video {
         true => cx.host.frame(&FrameRequest {
@@ -243,6 +231,25 @@ pub fn thumbnail(
         }
     }
     response
+}
+
+/// The part a [`thumbnail`] of `item` shows (`slot`, or with none named
+/// its first image part, else its first video part), and whether it is a
+/// video; none when it has no such part made or being made.
+pub fn picture_part<'a>(item: &'a SliceItem, slot: &str) -> Option<(&'a SlicePart, bool)> {
+    let named = |prefix: &str| {
+        item.parts.iter().find(|part| {
+            (slot.is_empty() || part.slot == slot)
+                && part
+                    .mime
+                    .as_deref()
+                    .is_none_or(|mime| mime.starts_with(prefix))
+        })
+    };
+    named("image/")
+        .map(|part| (part, false))
+        .or_else(|| named("video/").map(|part| (part, true)))
+        .filter(|(part, _)| part.status != PartStatus::Missing)
 }
 
 /// A quiet raised card around `add`, as wide as the room.

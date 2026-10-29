@@ -204,3 +204,457 @@ fn a_lone_card_in_a_pane_runs_to_the_bottom_of_the_room() {
         );
     }
 }
+
+/// Live run 10's Pixel Art shape: a list beside a picture with its tools
+/// and an animation with its transport on top, a strip and fields under.
+const STUDIO: &str = r#"
+panel_id: studio
+title: "Studio"
+layout:
+  tabs:
+    - title: Characters
+      content:
+        split:
+          direction: horizontal
+          ratio: 0.25
+          a: assets
+          b:
+            split:
+              direction: vertical
+              ratio: 0.7
+              a: { split: { direction: horizontal, ratio: 0.5, a: preview, b: play } }
+              b: { split: { direction: horizontal, ratio: 0.6, a: strip, b: details } }
+    - title: Other
+      content: { single: strip }
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Remake }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Add one }]
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+  - slot: play
+    component: view.animation
+    bind: { linked: ["sprite/hero", frames] }
+    controllers:
+      - ctl.transport
+      - { pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: "Change it" }
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: ["sprite/hero", frames] }
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    controllers: [ctl.field_edit]
+"#;
+
+/// The brand host with Honolulu's picture, as wide as a sprite sheet and
+/// with a stroke not yet saved, and the hero's frames.
+fn studio_host() -> FakeHost {
+    let mut host = media_panels::media_host();
+    host.sizes.insert("brand_asset/honolulu".into(), [128, 64]);
+    let honolulu = host.items.get_mut("brand_asset/honolulu").unwrap();
+    honolulu.parts[0].working = Some(panel_spec::slice::WorkingInfo {
+        base_sha256: None,
+        layers: vec![panel_spec::slice::LayerInfo {
+            id: "user-1".into(),
+            kind: panel_spec::slice::LayerKind::Strokes,
+            actor: panel_spec::Actor::User,
+            visible: true,
+            payload: serde_json::json!({"ops": []}),
+        }],
+        stale: false,
+    });
+    let sprites = media_panels::sprite_host();
+    host.items.extend(sprites.items);
+    host.images.extend(sprites.images);
+    host
+}
+
+#[test]
+fn an_editors_controls_stay_in_its_pane_whatever_the_window() {
+    // The fake's views are a little shorter than a live project's (no
+    // file picker, no states): the shortest window stands for 1200 x 800.
+    let sizes = [(1200.0, 640.0), (1200.0, 800.0), (1400.0, 900.0)];
+    for size in sizes.map(|(w, h)| egui::vec2(w, h)) {
+        let harness = panel_harness(view_of(STUDIO, None), studio_host(), size);
+        // The bottom half starts at the fields.
+        let fields = harness
+            .get_text_input("Honolulu shoreline reference")
+            .rect();
+        for label in [
+            crate::packs::pixel::SAVE,
+            "Pencil",
+            crate::packs::transport::PLAY,
+            "Change it",
+        ] {
+            let control = harness.get_by_label(label).rect();
+            assert!(
+                control.bottom() < fields.top() - 20.0,
+                "at {size:?} {label} ends at {} but its pane ends by {}",
+                control.bottom(),
+                fields.top()
+            );
+        }
+    }
+}
+
+/// Live run 10's Tileset tab: a list filling the top half of a vertical
+/// split, a picture with its tools under it.
+const OVER_AND_UNDER: &str = r#"
+panel_id: tiles
+title: "Tiles"
+layout:
+  split:
+    direction: vertical
+    ratio: 0.6
+    a: assets
+    b: preview
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+"#;
+
+#[test]
+fn an_editor_under_a_list_takes_the_height_its_controls_need() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(OVER_AND_UNDER, None), studio_host(), size);
+        let picture = canvas(&harness);
+        for label in [crate::packs::pixel::SAVE, "Pencil"] {
+            let control = harness.get_by_label(label).rect();
+            assert!(
+                control.bottom() < size.y - 8.0,
+                "at {size:?} {label} ends at {}, past the room",
+                control.bottom()
+            );
+        }
+        // The picture keeps a useful size.
+        assert!(picture.height() >= 96.0, "{picture:?}");
+    }
+}
+
+/// The canvas's picture.
+fn canvas(harness: &Harness<'static, Bench>) -> egui::Rect {
+    harness
+        .get_by_role_and_label(
+            egui::Role::Image,
+            "Honolulu shoreline reference (honolulu.png)",
+        )
+        .rect()
+}
+
+/// Live run 10's Code & Data tab: two rows of four files, the first two
+/// long scripts.
+const FILES: &str = r#"
+panel_id: files
+title: "Files"
+layout:
+  grid:
+    cols: 4
+    rows: 2
+    cells: [s1, s2, d1, d2, d3, d4, d5, d6]
+components:
+  - { slot: s1, component: view.text_doc, bind: { item: file/scripts/one.gd } }
+  - { slot: s2, component: view.text_doc, bind: { item: file/scripts/two.gd } }
+  - { slot: d1, component: view.text_doc, bind: { item: file/data/d1.json } }
+  - { slot: d2, component: view.text_doc, bind: { item: file/data/d2.json } }
+  - { slot: d3, component: view.text_doc, bind: { item: file/data/d3.json } }
+  - { slot: d4, component: view.text_doc, bind: { item: file/data/d4.json } }
+  - { slot: d5, component: view.text_doc, bind: { item: file/data/d5.json } }
+  - { slot: d6, component: view.text_doc, bind: { item: file/data/d6.json } }
+"#;
+
+/// Two long scripts and six short data files, as items.
+fn files_host() -> FakeHost {
+    let mut host = FakeHost::default();
+    let long: String = (0..200).map(|n| format!("line {n}\n")).collect();
+    for (path, text) in [("scripts/one.gd", long.clone()), ("scripts/two.gd", long)] {
+        let file = item("file", path, json!({ "text": text }));
+        host.items.insert(file.key.clone(), file);
+    }
+    for at in 1..=6 {
+        let path = format!("data/d{at}.json");
+        let file = item(
+            "file",
+            &path,
+            json!({ "text": format!("{{\"cell\": {at}}}") }),
+        );
+        host.items.insert(file.key.clone(), file);
+    }
+    host
+}
+
+#[test]
+fn a_grids_rows_share_the_room_so_every_cell_is_on_screen() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(FILES, None), files_host(), size);
+        for at in 1..=6 {
+            let cell = harness
+                .query_by_label_contains(&format!("\"cell\": {at}"))
+                .unwrap_or_else(|| panic!("no cell {at}"))
+                .rect();
+            assert!(
+                cell.bottom() < size.y,
+                "at {size:?} cell {at} is at {cell:?}, below the fold"
+            );
+        }
+        // Each cell names its file.
+        for path in ["scripts/one.gd", "data/d1.json", "data/d6.json"] {
+            assert!(
+                harness.query_by_label(path).is_some(),
+                "no cell names {path}"
+            );
+        }
+    }
+}
+
+/// Live run 10's Level Editor: a map over the level's fields, the last of
+/// them below the fold.
+const MAP_OVER_FIELDS: &str = r#"
+panel_id: levels
+title: "Levels"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+layout:
+  split:
+    direction: vertical
+    ratio: 0.65
+    a: preview
+    b: details
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.navigate]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    props: { fields: [title, rights_notes, type, weight] }
+    controllers: [ctl.field_edit]
+"#;
+
+/// Live run 10's Level Editor's right column: tiles over a music player.
+const TILES_OVER_MUSIC: &str = r#"
+panel_id: levels
+title: "Levels"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+layout:
+  split:
+    direction: horizontal
+    ratio: 0.27
+    a: picker
+    b:
+      split:
+        direction: vertical
+        ratio: 0.65
+        a:
+          split:
+            direction: horizontal
+            ratio: 0.65
+            a: preview
+            b: { split: { direction: vertical, ratio: 0.6, a: assets, b: music } }
+        b: details
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.navigate]
+  - slot: picker
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+  - slot: music
+    component: view.audio
+    bind: { item: sfx/song, asset: audio }
+    controllers: [ctl.transport]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    props: { fields: [title, rights_notes, type, weight] }
+    controllers: [ctl.field_edit]
+"#;
+
+/// The studio's host with a 30.6 second song.
+fn music_host() -> FakeHost {
+    let mut host = studio_host();
+    let mut song = item("sfx", "song", json!({}));
+    song.parts.push(panel_spec::slice::SlicePart::made(
+        "audio",
+        "music/song.mp3",
+        "audio/mpeg",
+    ));
+    host.items.insert(song.key.clone(), song);
+    host.durations.insert("sfx/song".into(), 30_600);
+    host.waves.insert("sfx/song".into(), vec![0.5; 64]);
+    host
+}
+
+/// A list over a music player in a short window: the player's pane is
+/// as short as live run 10's Level Editor's at 1200 x 800.
+const LIST_OVER_MUSIC: &str = r#"
+panel_id: music
+title: "Music"
+layout: { split: { direction: vertical, ratio: 0.6, a: assets, b: music } }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+  - slot: music
+    component: view.audio
+    bind: { item: sfx/song, asset: audio }
+    controllers: [ctl.transport]
+"#;
+
+/// Three agents' statuses over a button and a list.
+const STATUSES: &str = r#"
+panel_id: review
+title: "Review"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - component: view.agent_status
+    bind: { item: agent/second }
+  - component: view.agent_status
+    bind: { item: agent/third }
+  - controllers: [{ pack: ctl.create, kind: brand_asset }]
+layout: { single: assets }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+"#;
+
+#[test]
+fn agents_statuses_share_a_row() {
+    let mut host = FakeHost::brand();
+    for (id, name) in [("second", "Second Agent"), ("third", "Third Agent")] {
+        let agent = item("agent", id, json!({ "name": name }));
+        host.items.insert(agent.key.clone(), agent);
+    }
+    let harness = panel_harness(view_of(STATUSES, None), host, egui::vec2(1200.0, 800.0));
+    let top = |name: &str| harness.get_by_label(&format!("{name}:")).rect().top();
+    let first = top("Brand Asset Maker");
+    assert_eq!(top("Second Agent"), first);
+    assert_eq!(top("Third Agent"), first);
+    // The button is on a row of its own, under them.
+    let button = harness.get_by_label("New brand asset").rect();
+    assert!(button.top() > first + 10.0, "{button:?}");
+}
+
+#[test]
+fn another_component_in_the_header_keeps_a_row_of_its_own() {
+    let mut host = FakeHost::brand();
+    let second = item("agent", "second", json!({ "name": "Second Agent" }));
+    host.items.insert(second.key.clone(), second);
+    let yaml = STATUSES.replace(
+        "  - component: view.agent_status\n    bind: { item: agent/second }\n",
+        "  - component: view.item_card\n    bind: { item: brand_asset/logo }\n",
+    );
+    let harness = panel_harness(view_of(&yaml, None), host, egui::vec2(1200.0, 800.0));
+    let maker = harness.get_by_label("Brand Asset Maker:").rect();
+    let card = harness
+        .query_all_by_label("Primary logo")
+        .map(|node| node.rect())
+        .min_by(|a, b| a.top().total_cmp(&b.top()))
+        .unwrap();
+    assert!(card.top() > maker.bottom(), "{card:?} under {maker:?}");
+}
+
+#[test]
+fn a_grid_in_a_short_room_keeps_its_rows_natural() {
+    let size = egui::vec2(1200.0, 300.0);
+    let harness = panel_harness(view_of(FILES, None), files_host(), size);
+    let first = harness.get_by_label("data/d1.json").rect();
+    let below = harness.get_by_label("data/d3.json").rect();
+    // The long scripts in the first row push the second row past them.
+    assert!(below.top() > size.y, "{below:?}");
+    assert!(first.top() < size.y);
+}
+
+#[test]
+fn a_sound_with_no_transport_named_still_plays() {
+    // Live run 10's Review panel showed its level's music with no Play.
+    let bare = LIST_OVER_MUSIC.replace("    controllers: [ctl.transport]\n", "");
+    let harness = panel_harness(
+        view_of(&bare, None),
+        music_host(),
+        egui::vec2(1200.0, 800.0),
+    );
+    let play = harness.get_by_label(crate::packs::transport::PLAY);
+    assert!(!play.accesskit_node().is_disabled());
+}
+
+#[test]
+fn a_short_music_player_shrinks_its_waveform_to_keep_its_transport() {
+    let size = egui::vec2(1200.0, 400.0);
+    let harness = panel_harness(view_of(LIST_OVER_MUSIC, None), music_host(), size);
+    let playhead = harness.get_by_label("Playhead").rect();
+    assert!(
+        playhead.bottom() < size.y - 12.0,
+        "the playhead ends at {}, past its pane",
+        playhead.bottom()
+    );
+}
+
+#[test]
+fn a_music_player_under_a_list_keeps_its_transport_in_its_pane() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(TILES_OVER_MUSIC, None), music_host(), size);
+        let fields = harness
+            .get_text_input("Honolulu shoreline reference")
+            .rect();
+        let playhead = harness.get_by_label("Playhead").rect();
+        // The fields' pane starts a label and a card's edge over them;
+        // the player's pane ends a gap over that.
+        assert!(
+            playhead.bottom() < fields.top() - 56.0,
+            "at {size:?} the playhead ends at {}, past its pane (the fields start at {})",
+            playhead.bottom(),
+            fields.top()
+        );
+    }
+}
+
+#[test]
+fn a_wide_short_pane_of_fields_shows_them_all() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = panel_harness(view_of(MAP_OVER_FIELDS, None), studio_host(), size);
+        let last = harness.get_by_role(egui::Role::Slider).rect();
+        assert!(
+            last.bottom() < size.y - 8.0,
+            "at {size:?} the last field ends at {}, below the fold",
+            last.bottom()
+        );
+    }
+}

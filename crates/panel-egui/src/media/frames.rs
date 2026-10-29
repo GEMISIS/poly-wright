@@ -47,6 +47,21 @@ pub const DEFAULT_FPS: f64 = 8.0;
 pub const TILE: f32 = 72.0;
 /// The largest an animation is drawn.
 pub const STAGE: f32 = 320.0;
+/// The smallest an animation filling a short room is drawn.
+pub const MIN_STAGE: f32 = 96.0;
+/// What an animation filling a room leaves under its stage: its caption.
+pub const STAGE_UNDER: f32 = 24.0;
+
+/// The side of an animation's stage `width` wide in a room `room` tall:
+/// filling the room (`fill`; its controls pinned under it), it shrinks to
+/// leave its caption in view, down to [`MIN_STAGE`].
+pub fn stage_side(width: f32, room: f32, fill: bool) -> f32 {
+    let side = width.min(STAGE);
+    match fill && room.is_finite() {
+        true => side.min((room - STAGE_UNDER).max(MIN_STAGE)),
+        false => side,
+    }
+}
 /// Where an animation keeps the picked frame it last went to.
 const SEEN: &str = "seen";
 
@@ -504,7 +519,7 @@ impl ViewComponent for Animation {
         let shown = state_picker(ui, cx, slice, props, state);
         let name = shown.as_ref().map(|shown| shown.state.as_str());
         let frames = frames_of(ui, cx, slice, props, name);
-        let side = ui.available_width().min(STAGE);
+        let side = stage_side(ui.available_width(), ui.available_height(), cx.fill);
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
         well(ui, cx.theme, rect);

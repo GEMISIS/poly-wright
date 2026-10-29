@@ -34,11 +34,14 @@ fn a_well_leaves_room_under_it_for_its_controls() {
     assert_eq!(well_height(800.0, 2.0, f32::INFINITY, true), 400.0);
     assert_eq!(well_height(2000.0, 1.0, f32::INFINITY, false), MAX_HEIGHT);
     // A room with an end keeps the controls under the well in view.
-    assert_eq!(well_height(800.0, 1.0, 500.0, true), 500.0 - UNDER);
+    assert_eq!(well_height(800.0, 1.0, 500.0, true), 500.0 - FILLED_UNDER);
     // Sharing the room, it takes its share and what follows starts in view.
     assert_eq!(well_height(800.0, 1.0, 500.0, false), 500.0 * SHARED);
+    // Filling a short room, it shrinks to keep what is pinned under it
+    // in view, down to its least filled height.
+    assert_eq!(well_height(800.0, 1.0, 200.0, true), 200.0 - FILLED_UNDER);
+    assert_eq!(well_height(800.0, 1.0, 100.0, true), MIN_FILLED);
     // Never shorter than the least, however small the room.
-    assert_eq!(well_height(800.0, 1.0, 100.0, true), MIN_HEIGHT);
     assert_eq!(well_height(100.0, 4.0, 900.0, false), MIN_HEIGHT);
 }
 

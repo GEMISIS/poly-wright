@@ -134,12 +134,28 @@ impl ControllerPack for Transport {
         _slice: &ModelSlice,
         response: &ViewResponse,
     ) -> PackOutput {
-        if let Some(timeline) = response.timeline {
-            let mine = pack_state(state, cx);
-            if mine.get("duration") != Some(&json!(timeline.duration_ms)) {
-                mine["duration"] = json!(timeline.duration_ms);
-                mine["step"] = json!(timeline.step_ms);
+        let known = state
+            .components
+            .get(&cx.state_key())
+            .and_then(|mine| mine.get("duration"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        match response.timeline {
+            Some(timeline) => {
+                let mine = pack_state(state, cx);
+                if mine.get("duration") != Some(&json!(timeline.duration_ms)) {
+                    mine["duration"] = json!(timeline.duration_ms);
+                    mine["step"] = json!(timeline.step_ms);
+                }
             }
+            // Nothing to play now (another item, not made yet): the last
+            // length and playhead were another's (live run 10's new level
+            // showed the old one's 0:30.6).
+            None if known > 0 => {
+                pack_state(state, cx)["duration"] = json!(0);
+                save(state, cx, Playback::default());
+            }
+            None => {}
         }
         if let Some(seek) = response.seek {
             save(

@@ -501,3 +501,12 @@ fn a_frame_clicked_in_a_strip_is_picked_for_every_view_of_the_part() {
         Some(egui::accesskit::Toggled::False)
     );
 }
+
+#[test]
+fn a_stage_filling_a_short_room_shrinks_to_leave_its_caption() {
+    assert_eq!(stage_side(1000.0, f32::INFINITY, true), STAGE);
+    assert_eq!(stage_side(200.0, 900.0, false), 200.0);
+    assert_eq!(stage_side(1000.0, 200.0, false), STAGE);
+    assert_eq!(stage_side(1000.0, 200.0, true), 200.0 - STAGE_UNDER);
+    assert_eq!(stage_side(1000.0, 50.0, true), MIN_STAGE);
+}

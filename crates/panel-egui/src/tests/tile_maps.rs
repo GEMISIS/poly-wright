@@ -249,6 +249,55 @@ fn erase_writes_the_legends_empty_value() {
 }
 
 #[test]
+fn what_stands_on_a_map_is_marked_over_its_cells() {
+    // Live run 10's map showed its tiles only: its flies and beetle, in
+    // the same layout file, could not be seen.
+    let mut host = host_with(separate_set());
+    let level = host.items.get_mut("level/level-1").unwrap();
+    let doc = level.parts[0].value.as_mut().unwrap();
+    doc["flies"] = json!([{"x": 8, "y": 8}, {"x": 40, "y": 24}]);
+    doc["goal"] = json!({"tile_x": 3, "tile_y": 0});
+    let harness = harness_of(LEVEL_CHECK, host);
+    let map = harness
+        .get_by_role_and_label(Role::Image, "Tile map, 4 x 3 cells; on it: Flies 2, Goal 1")
+        .rect();
+    // A marker is drawn over each one's cell: a circle in the map.
+    let circles = harness
+        .output()
+        .shapes
+        .iter()
+        .filter(|clipped| {
+            matches!(&clipped.shape, egui::Shape::Circle(circle) if map.contains(circle.center))
+        })
+        .count();
+    assert_eq!(circles, 3);
+}
+
+#[test]
+fn a_marker_on_a_cell_too_small_to_read_is_a_dot() {
+    let mut host = host_with(separate_set());
+    let level = host.items.get_mut("level/level-1").unwrap();
+    let doc = level.parts[0].value.as_mut().unwrap();
+    doc["grid"] = json!([vec![0; 100]]);
+    doc["flies"] = json!([{"col": 1, "row": 0}]);
+    let harness = harness_of(LEVEL_CHECK, host);
+    let texts = |harness: &Harness<'static, Bench>| {
+        harness
+            .output()
+            .shapes
+            .iter()
+            .filter(|clipped| matches!(&clipped.shape, egui::Shape::Text(text) if text.galley.text() == "F"))
+            .count()
+    };
+    assert!(
+        harness
+            .query_by_label("Tile map, 100 x 1 cells; on it: Flies 1")
+            .is_some()
+    );
+    assert_eq!(texts(&harness), 0);
+}
+
+#[test]
 fn each_cell_draws_its_tiles_picture_and_empty_cells_draw_none() {
     let harness = harness_of(LEVEL_CHECK, host_with(separate_set()));
     let drawn = drawn(&harness);
