@@ -62,7 +62,7 @@ use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::animation::job::STAGING;
-use polywright_core::kind::pieces::STAGING as PIECES_STAGING;
+use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
@@ -822,6 +822,20 @@ fn draw(picture: image::DynamicImage, to: &MimeType) -> Result<Vec<u8>, String> 
 /// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG).
 fn made_to_fit(bytes: &[u8], spec: &ImageSpec, to: &MimeType) -> Result<Vec<u8>, String> {
     let fitted = cutout::fit(&load(bytes, to)?, spec)
+        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
+    draw(fitted, to)
+}
+
+/// `bytes`, a piece of a part that keeps several still pictures, made to
+/// fit `spec` as what it is (`shape`, the word its plan wrote for it) and
+/// kept as `to`: see-through only as a PNG ([`cutout::fit_piece`]).
+fn piece_to_fit(
+    bytes: &[u8],
+    spec: &ImageSpec,
+    (shape, to): (Option<PieceShape>, &MimeType),
+) -> Result<Vec<u8>, String> {
+    let clear = to.as_str() == STILL_FORMATS[0];
+    let fitted = cutout::fit_piece(&load(bytes, to)?, spec, (shape, clear))
         .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
     draw(fitted, to)
 }

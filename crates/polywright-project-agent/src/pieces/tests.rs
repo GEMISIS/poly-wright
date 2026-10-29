@@ -349,7 +349,8 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
     let plan = stage(&graph, "plan")["system_prompt"].as_str().unwrap();
     for rule in [
         "never name, list or count the pieces",
-        "Begin each piece's region with its name and a colon",
+        "Begin each piece's region with its name, a colon and `fill.` or `subject.`",
+        "Never put a frame, border, margin or outline around a whole picture",
         "Never write to the alone_ regions",
     ] {
         assert!(plan.contains(rule), "{rule}: {plan}");
