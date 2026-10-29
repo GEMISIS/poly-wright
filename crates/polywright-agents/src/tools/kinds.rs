@@ -66,7 +66,7 @@ pub(crate) fn proposed_kind() -> Value {
                         "spec": {"type": "object", "description": "The contract's parameters every item of the kind shares, as the `contracts` context lists them, such as {\"width\": 64, \"height\": 64, \"alpha\": true} for image@1, {\"tile_size\": 16} for tile_sheet@1 (each item names its own tiles), {\"frame_size\": \"32x32\", \"states\": [{\"name\": \"idle\", \"frames\": 4}]} for sprite_animation@1, {\"width\": 40, \"height\": 12, \"tileset\": \"<its one-item ref to the tile set>\", \"entities\": [{\"name\": \"start\"}]} for tile_map@1; {} when it has none."},
                         "glob": text("Only for a kind with discover: the item's files it takes, relative to the item's folder, such as \"src/**/*.rs\", \"Cargo.toml\" or \"{id}.*\".")
                     },
-                    "required": ["name", "accepts", "contract", "spec"],
+                    "required": ["name", "accepts"],
                     "additionalProperties": false
                 },
                 "description": "The named slots its files go in, each with its contract and spec."

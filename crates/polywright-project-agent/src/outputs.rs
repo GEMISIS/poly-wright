@@ -61,9 +61,9 @@ use polywright_backend::RunFile;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
+use polywright_core::kind::PartSpec;
 use polywright_core::kind::animation::job::STAGING;
 use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
-use polywright_core::kind::{Contract, PartSpec};
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
@@ -77,6 +77,7 @@ use crate::redraw::Undrawn;
 use crate::service::Service;
 
 mod animation;
+mod contract;
 mod cutout;
 mod length;
 mod pieces;
@@ -436,7 +437,7 @@ impl Service {
         let part = landing.catalog.part_spec(key.kind.as_str(), slot, &fields);
         let part = part.and_then(Result::ok);
         if let Some(part) = &part {
-            contract_holds(part, &bytes)?;
+            contract::holds(part, &bytes)?;
         }
         let spec = part.as_ref().and_then(PartSpec::picture_rules).or_else(|| {
             let found = landing.catalog.slot(key.kind.as_str(), slot);
@@ -677,42 +678,6 @@ fn place<'a>(
             redrawn().or(found)
         }
         other => other,
-    }
-}
-
-/// `Err` when `bytes`, a file handed back for a part held to `part`, can
-/// never be kept as it: a tile sheet is packed by PolyWright from its tiles,
-/// each drawn alone ([`crate::pieces`]), so a whole sheet a model drew is
-/// refused (live run 14's 4646x468 strip, sliced by every reader into 1536
-/// "tiles"); a JSON part is checked against its contract's file schema.
-fn contract_holds(part: &PartSpec, bytes: &[u8]) -> Result<(), String> {
-    match part.contract.contract {
-        Contract::TileSheet => Err(format!(
-            "a tile sheet ({}) is packed by PolyWright from its tiles, each drawn alone; a \
-             whole sheet handed back is never kept",
-            part.contract
-        )),
-        Contract::TileMap | Contract::Values | Contract::Data => {
-            let schema = match part.contract.contract {
-                Contract::Data => part.spec["schema"].clone(),
-                other => other.file_schema().unwrap_or_default(),
-            };
-            let doc: serde_json::Value = serde_json::from_slice(bytes)
-                .map_err(|error| format!("it isn't JSON ({error})"))?;
-            let errors = panel_spec::contract::from_schema(
-                panel_spec::schema::validate(&schema, &doc),
-                &doc,
-            );
-            match errors.is_empty() {
-                true => Ok(()),
-                false => Err(format!(
-                    "it breaks its contract {}:\n{}",
-                    part.contract,
-                    panel_spec::contract::lines(&errors)
-                )),
-            }
-        }
-        _ => Ok(()),
     }
 }
 

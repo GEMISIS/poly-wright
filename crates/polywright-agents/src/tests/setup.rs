@@ -179,3 +179,43 @@ fn the_panel_designer_plans_from_the_jobs_and_says_which_each_panel_covers() {
     let jobless = json!({"panels": [{"id": "a", "title": "A"}], "failed": []});
     check(&schema, &jobless, "designed").expect("jobs may be left out");
 }
+
+#[test]
+fn the_model_s_schema_matches_its_type_and_its_stages_are_held_to_the_check() {
+    use polywright_backend::tools::ModelDesigned;
+    let designer = &catalog().model_designer;
+    let schema = answer_schema(designer);
+    let full = json!({
+        "verdict": "revise",
+        "kinds": [{"id": "hero", "name": "Hero", "parts": [
+            {"name": "sprite", "accepts": "image/*", "contract": "image@1",
+             "spec": {"width": 32, "height": 32}}]}],
+        "findings": [{"kind": "hero", "part": "sprite", "problem": "p", "fix": "f"}]
+    });
+    check(&schema, &full, "model").expect("a full answer fits");
+    let designed: ModelDesigned = serde_json::from_value(full.clone()).expect("it reads");
+    assert_eq!(designed.kinds[0].parts[0].contract, "image@1");
+    assert_eq!(
+        properties(&schema),
+        value_keys(&serde_json::to_value(&designed).unwrap())
+    );
+    // The design stage checks its model; the output's validator checks it
+    // again; the edges wait for the model and the findings.
+    let graph = &designer.graph;
+    let design = designer_stage(graph, "design");
+    let tools = design["tools"].as_array().unwrap();
+    assert!(tools.contains(&json!("items__check_model")));
+    assert_eq!(design["max_revisits"], 2);
+    let done = designer_stage(graph, "done");
+    assert_eq!(
+        done["output"]["validator_tool"]["tool"],
+        "items__check_model"
+    );
+    let edges = graph["edges"].as_array().unwrap();
+    let gate = |name: &str| {
+        let edge = edges.iter().find(|edge| edge["name"] == name).unwrap();
+        edge["gate"]["require_regions"].clone()
+    };
+    assert_eq!(gate("review"), json!(["model"]));
+    assert_eq!(gate("revise"), json!(["findings"]));
+}
