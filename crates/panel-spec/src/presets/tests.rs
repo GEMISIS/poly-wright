@@ -26,7 +26,7 @@ fn the_builtin_presets_load() {
     assert_eq!(presets.bundle_layer("nope"), None);
     let described = presets.describe();
     assert_eq!(described["templates"].as_array().unwrap().len(), 3);
-    assert_eq!(described["bundles"].as_array().unwrap().len(), 8);
+    assert_eq!(described["bundles"].as_array().unwrap().len(), 9);
 }
 
 #[test]
@@ -187,6 +187,7 @@ fn every_builtin_bundle_expands_to_a_clean_spec() {
             json!({"item": "game.sprite/hero", "part": "frames"}),
         ),
         ("item-map-editor", json!({"item": "level/level-1"})),
+        ("tileset-editor", json!({"kind": "tile", "tiles": "image"})),
         ("item-clip-timeline", json!({"item": "clip_track/main"})),
         ("task-board", json!({})),
         ("check-runner", json!({"command": "command/test"})),
@@ -199,6 +200,46 @@ fn every_builtin_bundle_expands_to_a_clean_spec() {
         let text = crate::yaml::to_canonical_yaml(&spec);
         assert_eq!(crate::yaml::parse_panel(&text).unwrap(), spec, "{id}");
     }
+}
+
+#[test]
+fn the_tileset_editor_paints_the_tile_its_gallery_picks() {
+    // Live run 11: a tile set's Tiles tab was a gallery and fields; a
+    // tile clicked there had nothing to open in. The preset's gallery
+    // picks into the selection its canvas shows, and the canvas paints
+    // the same part.
+    let expansion = PresetLayers::builtin()
+        .expand_bundle("tileset-editor", &params(json!({"kind": "tileset"})))
+        .unwrap();
+    let slot = |name: &str| {
+        expansion
+            .components
+            .iter()
+            .find(|c| c.slot.as_deref() == Some(name))
+            .unwrap()
+    };
+    let packs = |name: &str| -> Vec<&str> {
+        slot(name)
+            .controllers
+            .iter()
+            .map(|pack| pack.id.as_str())
+            .collect()
+    };
+    let gallery = slot("tiles");
+    assert_eq!(gallery.component.as_deref(), Some("view.gallery"));
+    assert_eq!(gallery.props["asset"], json!("tiles"));
+    assert_eq!(gallery.controllers[0].params["into"], json!("tileset"));
+    let canvas = slot("canvas");
+    assert_eq!(canvas.component.as_deref(), Some("view.image_canvas"));
+    let bind = canvas.bind.as_ref().unwrap();
+    assert_eq!(bind.selections(), ["tileset"]);
+    assert_eq!(bind.asset.as_deref(), Some("tiles"));
+    assert_eq!(packs("canvas"), ["ctl.pixel_edit", "ctl.navigate"]);
+    assert_eq!(packs("fields"), ["ctl.field_edit"]);
+    assert_eq!(
+        expansion.selections["tileset"].kind.as_deref(),
+        Some("tileset")
+    );
 }
 
 #[test]
