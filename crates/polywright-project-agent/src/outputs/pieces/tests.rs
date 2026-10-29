@@ -173,6 +173,47 @@ fn a_piece_the_plan_calls_a_fill_lands_solid_and_a_subject_cut_out() {
 }
 
 #[test]
+fn a_piece_that_is_no_picture_or_all_background_is_not_kept_and_said() {
+    let (unit, dir) = rig();
+    let backend = &unit.rig.backend.inner;
+    for said in [
+        "broken: fill. Dirt",
+        "blank: subject. A leaf",
+        "fine: a disc",
+    ] {
+        backend.on_run_region(Ok(Some(said.to_owned())));
+    }
+    let flat = image::RgbaImage::from_pixel(32, 32, image::Rgba([9, 9, 9, 255]));
+    let mut blank = std::io::Cursor::new(Vec::new());
+    flat.write_to(&mut blank, image::ImageFormat::Png).unwrap();
+    stage(
+        &dir,
+        &[
+            ("1.png", b"not a picture".to_vec()),
+            ("2.png", blank.into_inner()),
+            ("3.png", disc()),
+        ],
+    );
+    let (result, _) = keep_as(
+        &unit,
+        &record(job_named(&[], &[], false)),
+        TaskStatus::Succeeded,
+    );
+    let notes = &result.notes;
+    assert!(
+        says(notes, "piece 1 wasn't kept: PolyWright couldn't make it"),
+        "{notes:?}"
+    );
+    assert!(
+        says(
+            notes,
+            "piece 2 wasn't kept: PolyWright couldn't make it fit its slot: nothing is left"
+        ),
+        "{notes:?}"
+    );
+}
+
+#[test]
 fn a_set_s_own_names_are_kept_and_a_redrawn_tile_keeps_its_place_s_name() {
     // The job's names (the set's) name what it draws; a file it didn't
     // draw keeps the name it had.

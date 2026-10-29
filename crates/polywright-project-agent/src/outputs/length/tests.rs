@@ -101,6 +101,8 @@ fn nothing_is_said_without_a_length_to_check() {
     // No length asked, no length field, or a kind with no fields.
     let (item, part) = landed(dir, "track", json!({"tempo": 120}), ("a.wav", wav(3)));
     assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+    let (item, part) = landed(dir, "track", json!({"duration": "1"}), ("a.wav", wav(3)));
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
     let (item, part) = landed(dir, "plain", json!({"duration": 1}), ("b.wav", wav(3)));
     assert_eq!(mismatch(&catalog, &item, &part, dir), None);
     // No sound, or one that can't be read.

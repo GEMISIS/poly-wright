@@ -586,3 +586,27 @@ fn a_band_is_peeled_only_round_three_sides_and_never_past_a_third() {
     assert_eq!(peel(&tiny.to_rgba8(), MARGIN).at, (0, 0, 2, 2));
     assert_eq!(main_color(&[]), None);
 }
+
+#[test]
+fn a_pocket_of_background_is_cleared_and_a_speck_of_its_color_stays() {
+    // A 100 by 100 ring round a pocket of the background's grey, with a
+    // one-pixel speck of that grey in the ring itself.
+    let grey = Rgba([150, 160, 170, 255]);
+    let mut pixels = RgbaImage::from_fn(100, 100, |x, y| {
+        let ring = (20..80).contains(&x) && (20..80).contains(&y);
+        let pocket = (40..60).contains(&x) && (40..60).contains(&y);
+        match ring && !pocket {
+            true => Rgba([200, 30, 30, 255]),
+            false => grey,
+        }
+    });
+    pixels.put_pixel(25, 25, grey);
+    clear_border(&mut pixels, &[[150, 160, 170]]);
+    clear_pockets(&mut pixels, &[[150, 160, 170]]);
+    assert_eq!(pixels.get_pixel(50, 50)[3], 0, "the pocket is background");
+    assert_eq!(
+        pixels.get_pixel(25, 25),
+        &grey,
+        "the speck is the subject's"
+    );
+}

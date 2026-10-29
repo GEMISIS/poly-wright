@@ -474,9 +474,10 @@ fn inside(pixels: &RgbaImage, bands: Bands) -> Option<Framed> {
     let mut inside =
         image::imageops::crop_imm(pixels, left, top, right - left, bottom - top).to_image();
     clear_border(&mut inside, &peeled.clearing());
-    let at = bounds(&inside)?;
-    let tile = image::imageops::crop_imm(&inside, at.0, at.1, at.2, at.3).to_image();
-    Some((tile, (left + at.0, top + at.1, at.2, at.3)))
+    bounds(&inside).map(|at| {
+        let tile = image::imageops::crop_imm(&inside, at.0, at.1, at.2, at.3).to_image();
+        (tile, (left + at.0, top + at.1, at.2, at.3))
+    })
 }
 
 /// What a piece of an opaque set ([`fit_piece`]) is, from its picture
