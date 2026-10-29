@@ -19,6 +19,7 @@
 pub mod action;
 pub mod binding;
 pub mod catalog;
+pub mod contract;
 pub mod error;
 pub mod hash;
 pub mod length;

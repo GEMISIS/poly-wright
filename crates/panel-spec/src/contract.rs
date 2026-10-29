@@ -1,0 +1,488 @@
+//! Part contracts: what the file in a kind's part slot holds, and the
+//! parameters it is made and read by.
+//!
+//! A mime type says how a file is encoded; a contract says what is in it.
+//! Every part slot of a project kind names one, as `<id>@<version>`
+//! (`tile_sheet@1`), and every reader and writer of the part holds to that
+//! one shape: a view reads it, a generator makes it, landing checks it, and
+//! a file that does not fit shows as invalid, never reinterpreted.
+//!
+//! Each contract has a **spec**: the parameters needed to make and read the
+//! part (a tile sheet's tile size and its tiles, a sprite's frame size and
+//! states, a map's size and the tile set it draws from). The spec lives in
+//! the model, not in prose: a kind gives its values (its slot's `spec`),
+//! an item may give its own as fields, and both are checked against the
+//! contract's [`Contract::spec_schema`]. The spec is authoritative; a brief
+//! written for a model is generated from it.
+//!
+//! Each contract also has its file's shape: a JSON Schema for a JSON part
+//! ([`Contract::file_schema`]) and semantic checks no schema says (every
+//! cell names a tile of the linked set, entities lie on the grid, a sheet is
+//! exactly its tile grid), or a picture's exact size. Both kinds of problem
+//! are [`ContractError`]s: where, what was expected, what was there, and
+//! how to fix it.
+//!
+//! The schemas are in the subset [`crate::schema`] checks, kept as JSON
+//! Schema so other tools (typed adapters) can be generated from them
+//! ([`schemas`]). Nothing here is specific to an engine or a file format a
+//! tool reads: a contract describes content (a grid of named tiles, a sheet
+//! of frames, a record of values).
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::pointer;
+use crate::schema;
+
+pub mod image;
+pub mod sprite;
+pub mod tile_map;
+pub mod tile_sheet;
+pub mod values;
+
+/// The version every contract is at now.
+pub const VERSION: u32 = 1;
+
+/// Which contract a part holds to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Contract {
+    /// One still picture of an exact size.
+    Image,
+    /// One picture that is a grid of named tiles of one size.
+    TileSheet,
+    /// A sheet of frames, one row per named state, and its JSON index.
+    SpriteAnimation,
+    /// A grid of cells, each a tile of a linked tile sheet or empty, and
+    /// the things placed on it.
+    TileMap,
+    /// The item's values file: a JSON object of its fields.
+    Values,
+    /// A sound.
+    Audio,
+    /// A clip.
+    Video,
+    /// A 3D model.
+    Model3d,
+    /// Text read as text: a script, notes.
+    Text,
+    /// Source code.
+    Code,
+}
+
+/// Every contract, in the order [`Contract::id`] lists them.
+pub const ALL: [Contract; 10] = [
+    Contract::Image,
+    Contract::TileSheet,
+    Contract::SpriteAnimation,
+    Contract::TileMap,
+    Contract::Values,
+    Contract::Audio,
+    Contract::Video,
+    Contract::Model3d,
+    Contract::Text,
+    Contract::Code,
+];
+
+/// When a spec is checked, which decides which of its parameters must be
+/// there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Designing the kind: the parameters every item of it shares.
+    Kind,
+    /// Making or reading one item's part: every parameter.
+    Make,
+}
+
+/// One problem with a spec or a part's file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContractError {
+    /// A JSON Pointer into what was checked (the spec, or the file), `""`
+    /// for the whole of it.
+    pub pointer: String,
+    /// What the contract expects there.
+    pub expected: String,
+    /// What is there.
+    pub actual: String,
+    /// How to fix it, in a sentence.
+    pub fix: String,
+}
+
+impl ContractError {
+    /// The problem at `pointer`.
+    pub fn new(pointer: &str, expected: impl Into<String>, actual: impl Into<String>) -> Self {
+        Self {
+            pointer: pointer.to_owned(),
+            expected: expected.into(),
+            actual: actual.into(),
+            fix: String::new(),
+        }
+    }
+
+    /// It, with how to fix it.
+    #[must_use]
+    pub fn fix(mut self, fix: impl Into<String>) -> Self {
+        self.fix = fix.into();
+        self
+    }
+
+    /// It, its pointer under `base`.
+    #[must_use]
+    pub fn under(mut self, base: &str) -> Self {
+        self.pointer = format!("{base}{}", self.pointer);
+        self
+    }
+}
+
+impl fmt::Display for ContractError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let at = match self.pointer.is_empty() {
+            true => "the whole".to_owned(),
+            false => self.pointer.clone(),
+        };
+        write!(
+            f,
+            "at {at}: expected {}, found {}",
+            self.expected, self.actual
+        )?;
+        if !self.fix.is_empty() {
+            write!(f, ". {}", self.fix)?;
+        }
+        Ok(())
+    }
+}
+
+/// `errors`, one a line.
+pub fn lines(errors: &[ContractError]) -> String {
+    errors
+        .iter()
+        .map(ContractError::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The schema errors `found` gives for `value`, as contract errors: what
+/// the schema says, and what the value holds there.
+pub fn from_schema(found: Vec<schema::FieldError>, value: &Value) -> Vec<ContractError> {
+    found
+        .into_iter()
+        .map(|error| {
+            let actual = value
+                .pointer(&error.pointer)
+                .map_or_else(|| "nothing".to_owned(), pointer::describe);
+            ContractError::new(&error.pointer, error.message, actual)
+        })
+        .collect()
+}
+
+/// A contract and its version, as a part slot names it: `tile_sheet@1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ContractRef {
+    /// The contract.
+    pub contract: Contract,
+    /// Its version.
+    pub version: u32,
+}
+
+impl ContractRef {
+    /// `contract` at the current [`VERSION`].
+    pub const fn current(contract: Contract) -> Self {
+        Self {
+            contract,
+            version: VERSION,
+        }
+    }
+
+    /// What `text` names: `<id>@<version>`, the id one of [`ALL`]'s and
+    /// the version one there is. The message says what to write instead.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let ids = ALL.map(Contract::id).join(", ");
+        let (id, version) = text.trim().split_once('@').ok_or_else(|| {
+            format!("{text:?} names no contract version: write <id>@{VERSION}, one of {ids}")
+        })?;
+        let contract = Contract::from_id(id)
+            .ok_or_else(|| format!("{id:?} is not a contract: use one of {ids}"))?;
+        match version.parse::<u32>() {
+            Ok(VERSION) => Ok(Self::current(contract)),
+            _ => Err(format!(
+                "{text:?}: {id} has only version {VERSION}; write {id}@{VERSION}"
+            )),
+        }
+    }
+}
+
+impl fmt::Display for ContractRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}@{}", self.contract.id(), self.version)
+    }
+}
+
+impl TryFrom<String> for ContractRef {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::parse(&text)
+    }
+}
+
+impl From<ContractRef> for String {
+    fn from(contract: ContractRef) -> Self {
+        contract.to_string()
+    }
+}
+
+/// A positive whole number no bigger than `most`.
+fn whole(most: u32, description: &str) -> Value {
+    json!({"type": "integer", "minimum": 1, "maximum": most, "description": description})
+}
+
+/// A switch, `default` when left out.
+fn switch(default: bool, description: &str) -> Value {
+    json!({"type": "boolean", "default": default, "description": description})
+}
+
+/// The pattern a node id (a tile's, a state's, an entity's name) matches.
+pub const NAME_PATTERN: &str = "^[a-z][a-z0-9_-]{0,63}$";
+
+impl Contract {
+    /// Its id, as a slot names it.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::TileSheet => "tile_sheet",
+            Self::SpriteAnimation => "sprite_animation",
+            Self::TileMap => "tile_map",
+            Self::Values => "values",
+            Self::Audio => "audio",
+            Self::Video => "video",
+            Self::Model3d => "model3d",
+            Self::Text => "text",
+            Self::Code => "code",
+        }
+    }
+
+    /// The contract `id` names.
+    pub fn from_id(id: &str) -> Option<Self> {
+        ALL.into_iter().find(|contract| contract.id() == id.trim())
+    }
+
+    /// What it is, in a sentence, for an agent choosing one.
+    pub const fn summary(self) -> &'static str {
+        match self {
+            Self::Image => "one still picture made at exactly width x height pixels",
+            Self::TileSheet => {
+                "one picture that is exactly a grid of tile_size tiles, the spec's `tiles` in \
+                 order, row by row, `columns` to a row; each tile drawn alone and packed by \
+                 PolyWright"
+            }
+            Self::SpriteAnimation => {
+                "an animated picture: a JSON index and one sheet, one row per state, its \
+                 frames left to right, every frame frame_size"
+            }
+            Self::TileMap => {
+                "a JSON grid of width x height cells, each the name of a tile of the linked \
+                 tile sheet or null, and the entities placed on it"
+            }
+            Self::Values => "the item's values for the project's code: a JSON object of its fields",
+            Self::Audio => "a sound, made for its purpose",
+            Self::Video => "a clip of width x height pixels",
+            Self::Model3d => "a 3D model",
+            Self::Text => "text read as text, such as a script or notes",
+            Self::Code => "source code",
+        }
+    }
+
+    /// The mime patterns its files have; a slot takes these or narrower.
+    pub const fn accepts(self) -> &'static [&'static str] {
+        match self {
+            Self::Image | Self::TileSheet => &["image/*"],
+            Self::SpriteAnimation => &["image/*", "application/json"],
+            Self::TileMap | Self::Values => &["application/json"],
+            Self::Audio => &["audio/*"],
+            Self::Video => &["video/*"],
+            Self::Model3d => &["model/*"],
+            Self::Text => &["text/*"],
+            Self::Code => &["text/*", "application/*"],
+        }
+    }
+
+    /// Whether its file is JSON written whole, checked against
+    /// [`Contract::file_schema`] when written.
+    pub const fn is_json(self) -> bool {
+        matches!(self, Self::TileMap | Self::Values)
+    }
+
+    /// The parameters it is made and read by, as a JSON Schema object.
+    pub fn spec_schema(self) -> Value {
+        let properties = match self {
+            Self::Image => json!({
+                "width": whole(image::MAX_SIDE, "Its width in pixels."),
+                "height": whole(image::MAX_SIDE, "Its height in pixels."),
+                "alpha": switch(false, "Whether its background is transparent."),
+                "pixel_art": switch(false, "Whether it is pixel art, scaled with hard edges."),
+            }),
+            Self::TileSheet => tile_sheet::spec_properties(),
+            Self::SpriteAnimation => sprite::spec_properties(),
+            Self::TileMap => tile_map::spec_properties(),
+            Self::Values | Self::Model3d => json!({}),
+            Self::Audio => json!({
+                "purpose": {"enum": ["music", "sound_effect", "speech", "ambience"],
+                            "description": "What the sound is for."},
+                "loop": switch(false, "Whether it loops seamlessly."),
+                "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600,
+                            "description": "About how long it lasts."},
+            }),
+            Self::Video => json!({
+                "width": whole(image::MAX_SIDE, "Its width in pixels."),
+                "height": whole(image::MAX_SIDE, "Its height in pixels."),
+                "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600,
+                            "description": "About how long it lasts."},
+            }),
+            Self::Text => json!({
+                "format": {"type": "string", "description": "Its mime type, such as text/markdown."},
+            }),
+            Self::Code => json!({
+                "language": {"type": "string", "description": "Its language, such as rust."},
+            }),
+        };
+        json!({
+            "type": "object",
+            "properties": properties,
+            "additionalProperties": false,
+        })
+    }
+
+    /// The parameters a kind must give (every item shares them), and those
+    /// an item must have before its part is made or read.
+    pub const fn required(self, need: Need) -> &'static [&'static str] {
+        match (self, need) {
+            (Self::Image | Self::Video, _) => &["width", "height"],
+            (Self::TileSheet, Need::Kind) => &["tile_size"],
+            (Self::TileSheet, Need::Make) => &["tile_size", "tiles"],
+            (Self::SpriteAnimation, _) => &["frame_size", "states"],
+            (Self::TileMap, _) => &["width", "height", "tileset"],
+            (Self::Audio, _) => &["purpose"],
+            _ => &[],
+        }
+    }
+
+    /// The JSON Schema its file holds to, for a JSON part (the tile map,
+    /// the values file) or a sprite's index; `None` for media.
+    pub fn file_schema(self) -> Option<Value> {
+        match self {
+            Self::TileMap => Some(tile_map::file_schema()),
+            Self::SpriteAnimation => Some(sprite::index_schema()),
+            Self::Values => Some(json!({"type": "object"})),
+            _ => None,
+        }
+    }
+}
+
+/// Every contract's schemas, by `<id>@<version>`: `{summary, accepts,
+/// spec, required_by_kind, required_to_make, file}`, for an agent choosing
+/// a contract and for generating typed readers.
+pub fn schemas() -> Value {
+    let all: Map<String, Value> = ALL
+        .into_iter()
+        .map(|contract| {
+            let entry = json!({
+                "summary": contract.summary(),
+                "accepts": contract.accepts(),
+                "spec": contract.spec_schema(),
+                "required_by_kind": contract.required(Need::Kind),
+                "required_to_make": contract.required(Need::Make),
+                "file": contract.file_schema(),
+            });
+            (ContractRef::current(contract).to_string(), entry)
+        })
+        .collect();
+    Value::Object(all)
+}
+
+/// `layers` (contract-wide first, then a kind's values, then an item's)
+/// merged into one spec for `contract`, each parameter the last layer's
+/// that gives it, with the schema's defaults for the rest; then checked
+/// for `need`: the schema, the parameters `need` requires, and the
+/// contract's own rules.
+pub fn resolve(
+    contract: Contract,
+    layers: &[&Map<String, Value>],
+    need: Need,
+) -> Result<Value, Vec<ContractError>> {
+    let schema = contract.spec_schema();
+    let mut spec = Map::new();
+    if let Some(properties) = schema["properties"].as_object() {
+        for (name, property) in properties {
+            if let Some(default) = property.get("default") {
+                spec.insert(name.clone(), default.clone());
+            }
+        }
+    }
+    for layer in layers {
+        for (name, value) in *layer {
+            if !value.is_null() {
+                spec.insert(name.clone(), value.clone());
+            }
+        }
+    }
+    let spec = Value::Object(spec);
+    let mut errors = from_schema(schema::validate(&schema, &spec), &spec);
+    for name in contract.required(need) {
+        if spec.get(*name).is_none() {
+            let error = ContractError::new(&format!("/{name}"), format!("its {name}"), "nothing")
+                .fix(format!(
+                    "give the part's spec its {name}: {}",
+                    schema["properties"][name]["description"]
+                        .as_str()
+                        .unwrap_or_default()
+                ));
+            errors.push(error);
+        }
+    }
+    if errors.is_empty() {
+        errors = match contract {
+            Contract::TileSheet => tile_sheet::check_spec(&spec),
+            Contract::SpriteAnimation => sprite::check_spec(&spec),
+            _ => Vec::new(),
+        };
+    }
+    match errors.is_empty() {
+        true => Ok(spec),
+        false => Err(errors),
+    }
+}
+
+/// `spec` in words, for a brief: `width 64, height 64, alpha true`.
+pub fn describe(spec: &Value) -> String {
+    spec.as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, value)| format!("{name} {}", compact(value)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `value` as one line of JSON, a string bare.
+fn compact(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// The structured context a task that makes or reads a part is given: the
+/// contract, its resolved spec and its file's schema, as one JSON object.
+pub fn context(contract: ContractRef, slot: &str, spec: &Value) -> Value {
+    json!({
+        "slot": slot,
+        "contract": contract.to_string(),
+        "summary": contract.contract.summary(),
+        "spec": spec,
+        "file_schema": contract.contract.file_schema(),
+    })
+}
+
+#[cfg(test)]
+mod tests;
