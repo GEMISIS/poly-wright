@@ -43,6 +43,8 @@ use polywright_core::capability::{
 };
 use serde_json::{Map, Value, json};
 
+use crate::inputs::declared_inputs;
+
 use crate::catalog_ops::{
     AuthKind, BUNDLED_TOOLS, BundledToolsData, CATALOG, CONFIG, CatalogData, CatalogRow,
     ConfigData, ConfigShape, DELETE_SCRIPT, INSTALL_TOOL, InstallToolData, KIND_PROVIDER,
@@ -665,29 +667,31 @@ pub async fn store_brave_key(
 }
 
 /// What a spawn of `graph`, working in `workdir`, would be refused for, in
-/// plain words. Issues about the spawn's inputs are left out: none are sent,
-/// and that is a property of a request, not of the graph.
+/// plain words. The spawn carries a text for every input the graph
+/// declares, as a launch fills them (every input PolyWright sends is
+/// text), so what Leviath finds wrong with the inputs (one bound to no
+/// region, one of a type no launch fills) is found here, as the offline
+/// check finds it.
 pub async fn validate(
     client: &Client,
     graph: Value,
     workdir: &str,
     timeout: Duration,
 ) -> Result<Vec<String>, BackendError> {
-    let request = json!({ "request": { "source": { "graph": graph }, "workdir": workdir } });
+    let inputs: Vec<Value> = declared_inputs(&graph)
+        .iter()
+        .map(|name| json!({ "name": name, "value": { "text": format!("the {name} input") } }))
+        .collect();
+    let request = json!({
+        "request": { "source": { "graph": graph }, "inputs": inputs, "workdir": workdir }
+    });
     let answer: ValidateData = ask(client, VALIDATE, request, timeout).await?;
     Ok(match answer.validate_spawn {
         ValidateOutcome::SpawnSummaryOutput {} => Vec::new(),
-        ValidateOutcome::SpawnRejectedOutput { issues } => issues
-            .iter()
-            .filter(|issue| !about_inputs(issue))
-            .map(Issue::describe)
-            .collect(),
+        ValidateOutcome::SpawnRejectedOutput { issues } => {
+            issues.iter().map(Issue::describe).collect()
+        }
     })
-}
-
-/// Whether `issue` is about the spawn's inputs (`inputs`, `inputs.task`).
-fn about_inputs(issue: &Issue) -> bool {
-    issue.path.split(['.', '[']).next() == Some("inputs")
 }
 
 /// `error` with every copy of `key` in its words replaced by `***`.

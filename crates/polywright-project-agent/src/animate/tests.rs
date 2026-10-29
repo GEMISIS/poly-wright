@@ -289,6 +289,7 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
     assert_eq!(
         regions,
         [
+            "task",
             "character",
             "shot",
             "animation",
@@ -301,7 +302,13 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
             "conversation"
         ]
     );
-    assert_eq!(graph["inputs"][0]["name"], "animation");
+    let inputs: Vec<&str> = graph["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(inputs, ["task", "animation"]);
     // The key pose sees the brief and the references alone.
     let hidden = stage(&graph, "key_pose")["hide"]
         .as_array()

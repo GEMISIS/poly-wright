@@ -777,8 +777,7 @@ fn the_project_agent_and_every_agent_run_hear_the_media_section() {
     for kind in game_kind_defs() {
         rig.store.inner.save_kind(&kind).unwrap();
     }
-    let mut artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
-    artist.graph["layout"] = json!({"regions": [{"name": "task", "kind": "pinned"}]});
+    let artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
     rig.store.inner.save_specialist(&artist).unwrap();
     let (models, providers, order) = snapshot();
     rig.backend.inner.on_models(Ok(models));

@@ -467,13 +467,126 @@ impl CredentialProvider for TestCredentials {
 /// [`FakeBackend`] whose cancel, answer and follow can fail, and which can
 /// lose a task (accept it and drop its sink). It holds the only strong
 /// reference to each task's sink and lets go of them all at shutdown, as a
-/// real backend does when its sidecar stops.
+/// real backend does when its sidecar stops. It refuses what Leviath would
+/// refuse at spawn ([`checked_launch`]), unless a test turns that off.
 pub(crate) struct TestBackend {
     pub(crate) inner: FakeBackend,
     pub(crate) fail: Failures,
     /// With "gate_probe" in `fail`, each probe waits for a permit.
     pub(crate) probes: tokio::sync::Semaphore,
+    /// Whether each launch is resolved the way Leviath resolves a spawn
+    /// before the fake takes it. On for every test: a test that meant to
+    /// launch a broken graph would store `false` here first, and none does.
+    pub(crate) check_launches: AtomicBool,
+    /// The project's root: where a file attached by its path is read from
+    /// when the task's workspace lacks it, since the fake lander's
+    /// workspaces are empty folders where the real one's are copies.
+    project: PathBuf,
     held: Mutex<BTreeMap<TaskId, TaskSink>>,
+}
+
+/// The graph `id` ships with, when it is a built-in agent's.
+fn shipped_graph(id: &str) -> Option<Value> {
+    let catalog = polywright_agents::catalog();
+    let own = [
+        catalog.agent_creator,
+        catalog.provider_scout,
+        catalog.bug_filer,
+        catalog.conflict_resolver,
+        catalog.project_explorer,
+        catalog.slice_planner,
+        catalog.job_deriver,
+        catalog.model_designer,
+    ];
+    catalog
+        .specialists
+        .into_iter()
+        .chain(own)
+        .find(|specialist| specialist.id == id)
+        .map(|specialist| specialist.graph)
+}
+
+/// `shipped`, a built-in agent's graph, with what the dispatch added to
+/// the stub the rig gave the agent instead (`sent`): the context tools
+/// under the access the stub's grants spell, and the model tools, each
+/// declared the way the dispatch declares them. Grants that spell no one
+/// access are a dispatch bug, refused.
+fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Result<Value, String> {
+    use crate::context_mcp::{Access, ContextSite, tool_name, tool_names, with_context_tools};
+    let granted: BTreeSet<String> = sent["tool_permissions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let program = Path::new("polywright");
+    let items: BTreeSet<String> = granted
+        .iter()
+        .filter(|name| name.starts_with(&tool_name("")))
+        .cloned()
+        .collect();
+    if !items.is_empty() {
+        let spells = |access: Access| -> BTreeSet<String> {
+            tool_names(access).into_iter().map(tool_name).collect()
+        };
+        let access = [Access::Read, Access::Propose, Access::Slice, Access::Design]
+            .into_iter()
+            .find(|access| spells(*access) == items)
+            .ok_or_else(|| {
+                format!("the dispatch granted context tools of no one access: {items:?}")
+            })?;
+        let site = ContextSite {
+            project: PathBuf::new(),
+            run: String::new(),
+        };
+        with_context_tools(&mut shipped, program, &site, access);
+    }
+    let model_tools = polywright_agents::model_tools::model_tool_name("");
+    if granted.iter().any(|name| name.starts_with(&model_tools)) {
+        polywright_agents::model_tools::with_model_tools(&mut shipped, program, &[]);
+    }
+    crate::context_mcp::unmark(&mut shipped);
+    Ok(shipped)
+}
+
+/// What Leviath would refuse `request` for at spawn, resolved offline on
+/// a machine with PolyWright's own servers and the web tools: a built-in
+/// agent's launch with its shipped graph in place of the rig's stub (the
+/// dispatch's additions kept), and a designed agent's launch with its own
+/// graph. A stub graph without an `entry` is a test's stand-in, and is
+/// not checked. A file attached by its path is read from `project` when
+/// the workspace, an empty folder here, lacks it.
+pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Result<(), String> {
+    use polywright_leviath::offline::{OfflineEnv, check_launch};
+    let graph = match shipped_graph(&request.specialist) {
+        _ if request.graph.get("entry").is_some() => request.graph.clone(),
+        Some(shipped) => with_dispatch_additions(shipped, &request.graph)?,
+        None => return Ok(()),
+    };
+    let mut request = request.clone();
+    for attachment in &mut request.attachments {
+        if let polywright_backend::AttachmentContent::Path(path) = &attachment.content
+            && !request.workdir.join(path).is_file()
+            && let Ok(bytes) = std::fs::read(project.join(path))
+        {
+            attachment.content = polywright_backend::AttachmentContent::Bytes(bytes);
+        }
+    }
+    let env = OfflineEnv::new(&request.workdir)
+        .with_installed_tools(&polywright_leviath::WEB_TOOL_NAMES)
+        .and_then(|env| {
+            env.with_mcp_server(
+                crate::context_mcp::SERVER,
+                &crate::context_mcp::every_tool_spec(),
+            )
+        })
+        .and_then(|env| {
+            env.with_mcp_server(
+                polywright_agents::model_tools::MODEL_SERVER,
+                &polywright_agents::model_tools::tool_specs(),
+            )
+        })?;
+    check_launch(&request, &graph, &env).await
 }
 
 impl TestBackend {
@@ -568,8 +681,21 @@ impl Backend for TestBackend {
             drop(sink);
             return Box::pin(async { Ok(()) });
         }
+        let checked = self.check_launches.load(Ordering::SeqCst);
         let sink = self.hold(&request.task, sink);
-        self.inner.start(request, sink)
+        Box::pin(async move {
+            if checked && let Err(problem) = checked_launch(&request, &self.project).await {
+                // The task fails with the refusal, as it would on Leviath;
+                // the test's output says so too, since most tests wait for
+                // a start.
+                eprintln!(
+                    "the fake backend refused the launch of \"{}\" as Leviath would: {problem}",
+                    request.specialist
+                );
+                return Err(BackendError::Rejected(problem));
+            }
+            self.inner.start(request, sink).await
+        })
     }
     fn follow(
         &self,
@@ -931,6 +1057,50 @@ pub(crate) fn dispatch_args(specialist: &str) -> Value {
     })
 }
 
+// ── Designed graphs ─────────────────────────────────────────────────────
+
+/// A pinned region named `name` with a budget, as a design writes one:
+/// what Leviath's reader needs of every region.
+pub(crate) fn pinned(name: &str) -> Value {
+    json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"})
+}
+
+/// [`pinned`], taking files of `accepts`.
+pub(crate) fn taking(name: &str, accepts: &str) -> Value {
+    let mut region = pinned(name);
+    region["accepts"] = json!([accepts]);
+    region
+}
+
+/// A layout of `regions`, as a design writes one.
+pub(crate) fn layout(regions: Vec<Value>) -> Value {
+    json!({"total_budget_tokens": 0, "regions": regions})
+}
+
+/// A one-pixel PNG: a picture with the bytes a picture has, for a fixture
+/// file a launch attaches, which Leviath sniffs.
+pub(crate) fn png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let pixel = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+    pixel
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    bytes
+}
+
+/// The `task` input every design declares, bound to its `task` region.
+pub(crate) fn task_input() -> Value {
+    json!({
+        "name": "task",
+        "type": {"kind": "text", "multiline": true},
+        "required": true,
+        "binds": [{"region": "task"}],
+    })
+}
+
 // ── Catalog ─────────────────────────────────────────────────────────────
 
 fn tool(name: &str) -> ToolSpec {
@@ -1136,6 +1306,7 @@ impl Rig {
             .with_file("index.html", "<h1>Todo</h1>\n<p>accent: red</p>\n")
             .with_file("src/app.js", "const accent = 'red';\n");
         let project = Project::open(temp.path()).unwrap();
+        let root = project.root.clone();
         let store = Arc::new(TestStore {
             inner: MemoryStateStore::default(),
             fail: Failures::default(),
@@ -1168,6 +1339,8 @@ impl Rig {
                 inner: FakeBackend::new(status, scripts),
                 fail: Failures::default(),
                 probes: tokio::sync::Semaphore::new(0),
+                check_launches: AtomicBool::new(true),
+                project: root,
                 held: Mutex::new(BTreeMap::new()),
             }),
             reasoner: Arc::new(TestReasoner::new(steps)),

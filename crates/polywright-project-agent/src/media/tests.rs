@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::*;
 use crate::repair::tests::{game_kind_defs, game_kinds};
+use crate::tests::support::{layout, pinned, taking, task_input};
 
 fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str], on: bool) -> ModelInfo {
     ModelInfo {
@@ -95,11 +96,17 @@ pub(crate) fn agent(
         route: None,
         regions: Vec::new(),
         model_reason: String::new(),
-        graph: json!({"stages": [
-            {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}},
-            {"name": "render", "model": {"models": [{"model": model}]},
-             "output_routing": {"image/*": "frames"}}
-        ]}),
+        graph: json!({
+            "entry": "plan",
+            "inputs": [task_input()],
+            "layout": layout(vec![pinned("task"), taking("frames", "image/*")]),
+            "stages": [
+                {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}},
+                {"name": "render", "model": {"models": [{"model": model}]},
+                 "output_routing": {"image/*": "frames"}}
+            ],
+            "edges": [{"name": "planned", "from": "plan", "to": "render"}],
+        }),
         stages: Vec::new(),
         created_at: Utc::now(),
     }
