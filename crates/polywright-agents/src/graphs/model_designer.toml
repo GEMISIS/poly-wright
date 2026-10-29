@@ -191,7 +191,8 @@ name = "done"
 description = "Hand back the model and the review's verdict"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
 mode = "output"
-tools = ["submit_output"]
+# Leviath calls only a validator the stage is given.
+tools = ["submit_output", "items__check_model"]
 max_iterations = 6
 allow_complete = true
 require_output = true

@@ -30,6 +30,7 @@ mod caps;
 mod explorer;
 mod resolver;
 mod setup;
+mod validators;
 
 // ── A tiny JSON Schema checker ───────────────────────────────────────────────
 // Just the keywords these schemas use: type, enum, properties, required,
