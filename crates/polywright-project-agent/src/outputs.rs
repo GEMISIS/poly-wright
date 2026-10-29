@@ -62,7 +62,7 @@ use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
 use polywright_core::kind::animation::job::STAGING;
-use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
+use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING, TILE_SIZE, tile_of};
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
@@ -79,6 +79,7 @@ mod animation;
 mod cutout;
 mod length;
 mod pieces;
+mod sheet;
 
 /// The extension of a file whose type names none.
 pub(crate) const NO_EXTENSION: &str = "bin";
@@ -311,6 +312,8 @@ impl Service {
                 }
             };
             let one = !slot.many;
+            let sheet = sheet::is_sheet(landing, &key, slot);
+            let still = |mime: &MimeType| mime.matches_any(&slot.accepts).then(|| mime.clone());
             let slot = slot.name.clone();
             // A slot that keeps one file keeps the first the run made for
             // it: a second would leave the item's record malformed, and
@@ -344,7 +347,16 @@ impl Service {
                 true => None,
                 false => Some(item.parts.as_slice()),
             };
-            match self.land_output(landing, output, (&key, &slot, held), mime) {
+            // A sheet is kept as a still picture of its grid, never as the
+            // model's own format.
+            let sheet = sheet
+                .then_some(&item.fields)
+                .filter(|fields| fields.get(TILE_SIZE).and_then(tile_of).is_some());
+            let mime = match sheet.is_some() && !STILL_FORMATS.contains(&mime.as_str()) {
+                true => redrawn_for(&still).unwrap_or(mime),
+                false => mime,
+            };
+            match self.land_output(landing, output, (&key, &slot, held), (mime, sheet)) {
                 Ok(part) => {
                     let real = part.blob.mime_type.to_string();
                     if real != output.mime && !real.starts_with("image/") {
@@ -393,7 +405,7 @@ impl Service {
         landing: &Landing<'_>,
         output: &RunOutput,
         (key, slot, held): (&ItemKey, &str, Option<&[PartRef]>),
-        mime: MimeType,
+        (mime, sheet): (MimeType, Option<&serde_json::Map<String, Value>>),
     ) -> Result<PartRef, String> {
         // A part the run holds is fetched by its hash; a file it handed
         // back, by its name.
@@ -428,19 +440,26 @@ impl Service {
             .catalog
             .slot(key.kind.as_str(), slot)
             .and_then(|slot| slot.image.as_ref());
-        // A picture is redrawn or cut to fit when it can be; bytes that
-        // aren't a picture stay as they are, and the part says what they are.
-        let converted = match spec {
-            Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
-                Some(made_to_fit(&bytes, spec, &mime))
+        // A sheet is its item's grid of tiles, or it isn't kept.
+        let still = STILL_FORMATS.contains(&mime.as_str()).then_some(&mime);
+        if let Some(fitted) = sheet.and_then(|fields| sheet::fit(&bytes, (fields, spec), still)) {
+            bytes = fitted?;
+        } else {
+            // A picture is redrawn or cut to fit when it can be; bytes that
+            // aren't a picture stay as they are, and the part says what
+            // they are.
+            let converted = match spec {
+                Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
+                    Some(made_to_fit(&bytes, spec, &mime))
+                }
+                _ if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) => {
+                    Some(redraw(&bytes, &mime))
+                }
+                _ => None,
+            };
+            if let Some(Ok(drawn)) = converted {
+                bytes = drawn;
             }
-            _ if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) => {
-                Some(redraw(&bytes, &mime))
-            }
-            _ => None,
-        };
-        if let Some(Ok(drawn)) = converted {
-            bytes = drawn;
         }
         let dir = &landing.workspace.dir;
         files::write_atomic(&dir.join(path.as_str()), &bytes)

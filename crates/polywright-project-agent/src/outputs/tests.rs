@@ -13,13 +13,13 @@ use crate::tests::support::*;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n frame";
 
-fn task() -> TaskId {
+pub(super) fn task() -> TaskId {
     TaskId("task_1".to_string())
 }
 
 /// A rig with the story, and the task's workspace open with the project's
 /// records copied in, as a real workspace has them.
-fn rig() -> (Unit, PathBuf) {
+pub(super) fn rig() -> (Unit, PathBuf) {
     let rig = Rig::new(Vec::new());
     with_story(&rig);
     let workspace = rig.lander.open(&task()).unwrap();
@@ -40,7 +40,7 @@ fn rig() -> (Unit, PathBuf) {
     (rig.unit(), workspace.dir)
 }
 
-fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
+pub(super) fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
     ItemPlan {
         agent: "storyboard-artist".to_string(),
         produces: produces
@@ -61,7 +61,7 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
     }
 }
 
-fn record(plan: ItemPlan) -> TaskRecord {
+pub(super) fn record(plan: ItemPlan) -> TaskRecord {
     TaskRecord {
         id: task(),
         conversation: None,
@@ -88,7 +88,7 @@ fn record(plan: ItemPlan) -> TaskRecord {
     }
 }
 
-fn output(name: &str, path: &str, mime: &str) -> RunOutput {
+pub(super) fn output(name: &str, path: &str, mime: &str) -> RunOutput {
     RunOutput {
         name: name.to_string(),
         path: path.to_string(),
@@ -106,14 +106,14 @@ fn result(outputs: Vec<RunOutput>) -> TaskResult {
     }
 }
 
-fn keep(unit: &Unit, record: &TaskRecord, outputs: Vec<RunOutput>) -> Vec<String> {
+pub(super) fn keep(unit: &Unit, record: &TaskRecord, outputs: Vec<RunOutput>) -> Vec<String> {
     let mut result = result(outputs);
     unit.service
         .keep_outputs(record, &TaskStatus::Succeeded, &mut result);
     result.notes
 }
 
-fn saved(dir: &Path, text: &str) -> Option<ItemRecord> {
+pub(super) fn saved(dir: &Path, text: &str) -> Option<ItemRecord> {
     made(dir).load_item(&key(text)).unwrap()
 }
 
