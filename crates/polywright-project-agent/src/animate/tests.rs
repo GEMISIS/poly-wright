@@ -325,6 +325,29 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
         "{prompt}"
     );
     assert!(prompt.contains("attach the key pose alone"), "{prompt}");
+    // Live run 8's idle frames faced the viewer beside a side-view key
+    // pose: the key pose names its view and facing, the plan passes them
+    // to each state's worker, and each frame's brief keeps them.
+    let plan = stage(&graph, "plan")["system_prompt"].as_str().unwrap();
+    assert!(
+        plan.contains("facing one way, both named in words (a side view, facing right)"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("each from that same view and facing"),
+        "{plan}"
+    );
+    let states = stage(&graph, "states");
+    let split = states["mode"]["fan_out"]["split_prompt"].as_str().unwrap();
+    assert!(
+        split.contains("the key pose's view, facing and colors, from brief"),
+        "{split}"
+    );
+    assert!(!states["hide"].as_array().unwrap().contains(&json!("brief")));
+    assert!(
+        prompt.contains("seen from the key pose's view and facing its way"),
+        "{prompt}"
+    );
     let third = stage(&graph, "load_walk_left_3")["system_prompt"]
         .as_str()
         .unwrap()
