@@ -58,7 +58,7 @@ pub use panel::PanelView;
 pub use registry::Registry;
 pub use theme::Theme;
 pub use view::{
-    ComponentState, FieldEdit, FileEdit, FrameRequest, Props, Reorder, SurfaceKind,
+    ComponentState, FieldEdit, FileEdit, FrameRequest, MarkerMove, Props, Reorder, SurfaceKind,
     SurfacePlacement, Timeline, ViewComponent, ViewCx, ViewHost, ViewNeeds, ViewResponse,
 };
 

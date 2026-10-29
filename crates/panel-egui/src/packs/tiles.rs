@@ -15,8 +15,10 @@
 //! else `cells`) or `SetPartValue` at the same place in the part's file:
 //! the cell alone when one changes, its row when all are in one row, else
 //! all the rows. A row of characters is written whole. Cells that already
-//! hold the tile are left alone. Off, with its reason, when the map's edit
-//! policy refuses.
+//! hold the tile are left alone. A thing placed on a part's map dragged
+//! to another cell, whatever the hand holds, is one `SetPartValue` of
+//! where the part holds it, in the form it is held. Off, with its reason,
+//! when the map's edit policy refuses.
 
 use egui::{Sense, Ui, vec2};
 use panel_spec::PackRef;
@@ -236,7 +238,7 @@ impl ControllerPack for TilePaint {
         response: &ViewResponse,
     ) -> PackOutput {
         let mut out = PackOutput::default();
-        if response.cells.is_empty() {
+        if response.cells.is_empty() && response.marker.is_none() {
             return out;
         }
         let props = props_of(cx);
@@ -244,6 +246,11 @@ impl ControllerPack for TilePaint {
         let Ok(map) = map_of(slice, &props, cx) else {
             return out;
         };
+        if let Some(moved) = &response.marker {
+            out.mutations
+                .extend(map.move_entity(&moved.pointer, moved.to));
+            return out;
+        }
         let palette = map.palette(PLAIN);
         let value = match hand(state, cx, &palette) {
             Hand::Tile(one) => one.value.clone(),

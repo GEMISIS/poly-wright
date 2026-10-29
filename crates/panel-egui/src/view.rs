@@ -392,6 +392,15 @@ pub struct FieldEdit {
     pub value: Value,
 }
 
+/// A thing placed on a tile map that the user dragged to another cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkerMove {
+    /// Where the map's part holds it: `/flies/2`.
+    pub pointer: String,
+    /// The cell it was dropped on, `[row, column]`.
+    pub to: [u32; 2],
+}
+
 /// A project file's text the user edited, as a view reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEdit {
@@ -442,6 +451,9 @@ pub struct ViewResponse {
     /// passed them (one, for a click), when cells are wanted: reported
     /// once, when the gesture ends.
     pub cells: Vec<[u32; 2]>,
+    /// A thing on a tile map dragged to another cell, when cells are
+    /// wanted: reported once, when the drag ends.
+    pub marker: Option<MarkerMove>,
     /// Where the user asked the playhead to go, when transport is wanted.
     pub seek: Option<u64>,
     /// How long the content runs, from a timeline view, for the transport.
