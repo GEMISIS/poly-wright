@@ -68,7 +68,8 @@ pub struct FrameOutput {
     /// Buttons' work to stop (a Stop pressed beside a running button), by
     /// key.
     pub stops: Vec<ActionKey>,
-    /// Agents to check again whether they can run, by id, from a press.
+    /// Agents (by id) and command items (by key) to check again whether
+    /// they can run, from a press.
     pub rechecks: Vec<String>,
     /// Bindings with a heavy transform to start, from a Refresh press.
     pub refreshes: Vec<RefreshRequest>,
@@ -77,6 +78,11 @@ pub struct FrameOutput {
     pub errors: Vec<PanelError>,
     /// The selections that changed this frame.
     pub selections_changed: Vec<String>,
+    /// Items the user clicked in a view with nothing else to do on a
+    /// click (no pack takes it), by key: the host opens what it can open
+    /// of them (a task in its drawer, a file in its editor) and leaves the
+    /// rest.
+    pub opens: Vec<String>,
     /// Whether the view state changed, for the host to save (debounced).
     pub state_changed: bool,
     /// The rectangles views left this frame for the host to fill or put a

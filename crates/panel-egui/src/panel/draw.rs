@@ -284,6 +284,21 @@ impl PanelView {
         self.slot_filling(ui, host, slot, theme, false, out);
     }
 
+    /// The one component in `slot`, when it holds just one.
+    fn lone_instance(&self, slot: &str) -> Option<Arc<Instance>> {
+        let here = self.in_slot(slot);
+        (here.len() == 1).then(|| Arc::clone(&here[0]))
+    }
+
+    /// The components in `slot`, in order.
+    fn in_slot(&self, slot: &str) -> Vec<Arc<Instance>> {
+        self.instances
+            .iter()
+            .filter(|instance| !instance.header && instance.slot.as_deref() == Some(slot))
+            .cloned()
+            .collect()
+    }
+
     /// The components that fill `slot`, stacked; with `fill`, a lone one
     /// takes the room's height.
     fn slot_filling(
@@ -295,12 +310,7 @@ impl PanelView {
         fill: bool,
         out: &mut FrameOutput,
     ) {
-        let here: Vec<Arc<Instance>> = self
-            .instances
-            .iter()
-            .filter(|instance| !instance.header && instance.slot.as_deref() == Some(slot))
-            .cloned()
-            .collect();
+        let here = self.in_slot(slot);
         let fill = fill && here.len() == 1;
         for instance in &here {
             self.framed(ui, host, instance, theme, fill, out);
@@ -431,8 +441,30 @@ impl PanelView {
         // What the pane needs at least, for the split to size it next
         // frame; a pane in it counts towards its own and this one's.
         let outer = std::mem::take(&mut self.pane_least);
-        match scroll {
-            Some(height) => {
+        // A pane of one component keeps its card where the pane is and
+        // scrolls inside it: scrolled with the card, its edge left and
+        // what scrolled ran up to the pane's edge bare (live run 11's
+        // Level Editor fields).
+        let lone = match layout {
+            Layout::Single(slot) => self.lone_instance(slot),
+            _ => None,
+        };
+        match (scroll, lone) {
+            (Some(_), Some(instance)) => {
+                card(&mut child, theme, |ui| {
+                    let inner = ui.available_height().max(0.0);
+                    ui.set_min_height(inner);
+                    egui::ScrollArea::vertical()
+                        .id_salt(("pane", &path))
+                        .max_height(inner)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            self.instance_body(ui, host, &instance, theme, true, out);
+                        });
+                });
+            }
+            (Some(height), None) => {
                 egui::ScrollArea::vertical()
                     .id_salt(("pane", &path))
                     .max_height(height)
@@ -442,7 +474,7 @@ impl PanelView {
                         self.pane(ui, host, layout, &path, theme, out);
                     });
             }
-            None => self.pane(&mut child, host, layout, &path, theme, out),
+            (None, _) => self.pane(&mut child, host, layout, &path, theme, out),
         }
         let least = std::mem::replace(&mut self.pane_least, 0.0);
         self.pane_least = outer.max(least);
@@ -831,16 +863,15 @@ impl PanelView {
                 }
                 let props = Props::new(&instance.props);
                 response = match pinned {
+                    // A view taller than the room it is left scrolls in
+                    // it, so the controls pinned under it stay in view.
                     Some(height) => {
-                        let room = egui::Rect::from_min_size(
-                            ui.cursor().min,
-                            vec2(ui.available_width(), height),
-                        );
-                        let builder = egui::UiBuilder::new().max_rect(room);
-                        let inner = ui.scope_builder(builder, |ui| {
-                            view.render(ui, &cx, &slice, &props, &mut state)
-                        });
-                        inner.inner
+                        egui::ScrollArea::vertical()
+                            .id_salt(id.with("pinned view"))
+                            .max_height(height)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| view.render(ui, &cx, &slice, &props, &mut state))
+                            .inner
                     }
                     None => view.render(ui, &cx, &slice, &props, &mut state),
                 };
@@ -860,6 +891,13 @@ impl PanelView {
             if let Some(mut surface) = response.surface.clone() {
                 surface.component = instance.id.clone();
                 out.surfaces.push(surface);
+            }
+            // A click no pack takes asks the host to open what was
+            // clicked (live run 11's Build Progress tasks did nothing).
+            if instance.packs.is_empty()
+                && let Some(key) = &response.clicked
+            {
+                out.opens.push(key.clone());
             }
             let mut outputs: Vec<(usize, PackOutput)> = Vec::new();
             for (at, attached) in instance.packs.iter().enumerate() {
@@ -913,7 +951,11 @@ impl PanelView {
                 if alone {
                     let height = controls.response.rect.height() + theme.gap;
                     remember_height(ui, under, height);
-                    self.pane_least = self.pane_least.max(height + LEAST_VIEW + CARD_CHROME);
+                    // The view's own least, when it says (a canvas with a
+                    // row of pictures over it needs more than most).
+                    let view = crate::view::least_height(ui, id)
+                        .map_or(LEAST_VIEW, |least| least.max(LEAST_VIEW));
+                    self.pane_least = self.pane_least.max(height + view + CARD_CHROME);
                 }
             }
             let bound = Bound {

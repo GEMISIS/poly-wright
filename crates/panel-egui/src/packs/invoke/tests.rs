@@ -345,3 +345,24 @@ fn an_agent_button_no_model_runs_is_off_with_why_and_asks_again_on_a_press() {
     assert_eq!(out.rechecks, ["maker"]);
     assert!(out.invokes.is_empty());
 }
+
+#[test]
+fn a_run_button_whose_program_is_missing_is_off_with_why_and_asks_again_on_a_press() {
+    let mut host = runner_host();
+    host.unavailable
+        .insert("command/test".into(), "cargo isn't installed".into());
+    let mut h = harness(RUNNER, host, None);
+    assert!(disabled(&h, "Test"));
+    assert!(
+        h.query_by_label_contains("Can't run: cargo isn't installed")
+            .is_some()
+    );
+    h.get_by_label("Test").click();
+    h.run_ok();
+    assert!(h.state_mut().taken().runs.is_empty());
+    h.get_by_role_and_label(Role::Button, CHECK_AGAIN).click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(out.rechecks, ["command/test"]);
+    assert!(out.runs.is_empty());
+}

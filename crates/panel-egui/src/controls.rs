@@ -55,15 +55,13 @@ pub fn button(ui: &mut Ui, label: &str, style: ButtonStyle, enabled: bool) -> Re
     response
 }
 
-/// Add `slider`, `width` wide (egui's default when `None`), filled up to
+/// Add `slider`, `width` wide, filled up to
 /// its value, on a rail that shows on a card: egui draws the rail in the
 /// inactive widget fill, which a raised card shares, so it takes the
 /// hairline's color instead.
-pub fn slider_on_card(ui: &mut Ui, width: Option<f32>, slider: egui::Slider<'_>) -> Response {
+pub fn slider_on_card(ui: &mut Ui, width: f32, slider: egui::Slider<'_>) -> Response {
     ui.scope(|ui| {
-        if let Some(width) = width {
-            ui.spacing_mut().slider_width = width;
-        }
+        ui.spacing_mut().slider_width = width;
         let rail = ui.visuals().widgets.noninteractive.bg_stroke.color;
         ui.visuals_mut().widgets.inactive.bg_fill = rail;
         ui.add(slider.trailing_fill(true))
@@ -114,6 +112,7 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
         let name = ui.label(spec.label);
         let response = match (spec.slider, spec.min, spec.max) {
             (true, Some(min), Some(max)) => {
+                let rail = rail_width(ui, spec, [min, max, *value], &unit);
                 let slider = egui::Slider::new(value, min..=max).suffix(unit);
                 let slider = match spec.step.or(spec.integer.then_some(1.0)) {
                     Some(step) => slider.step_by(step),
@@ -123,7 +122,7 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
                     true => slider.fixed_decimals(0),
                     false => slider,
                 };
-                slider_on_card(ui, None, slider)
+                slider_on_card(ui, rail, slider)
             }
             _ => {
                 let low = spec.min.unwrap_or(f64::NEG_INFINITY);
@@ -142,6 +141,32 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
         response.labelled_by(name.id)
     })
     .inner
+}
+
+/// The shortest a slider's rail gets to leave its number room.
+pub const MIN_RAIL: f32 = 40.0;
+
+/// How long a slider's rail is, so the rail and its number (the widest of
+/// `values` with `unit`) fit what is left of the row; at most the style's
+/// slider width, at least [`MIN_RAIL`] (live run 11's SFX Duration ran
+/// its "0.40 seconds" past a narrow column's edge).
+fn rail_width(ui: &Ui, spec: &NumberSpec<'_>, values: [f64; 3], unit: &str) -> f32 {
+    let decimals = match (spec.integer, spec.step) {
+        (true, _) => 0,
+        (false, Some(step)) if step > 0.0 => (-step.log10()).ceil().clamp(0.0, 4.0) as usize,
+        (false, _) => 2,
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let widest = values
+        .iter()
+        .map(|value| crate::fit::natural(ui, &format!("{value:.decimals$}{unit}"), font.clone()))
+        .fold(0.0_f32, f32::max);
+    let spacing = ui.spacing();
+    let number = widest + spacing.button_padding.x * 2.0 + spacing.item_spacing.x + 4.0;
+    // What is left of the row, not the row (a wrapping row says its whole
+    // width is available).
+    let left = ui.available_rect_before_wrap().width();
+    (left - number).clamp(MIN_RAIL, spacing.slider_width.max(MIN_RAIL))
 }
 
 /// How many lines a multiline text field grows to before it scrolls.

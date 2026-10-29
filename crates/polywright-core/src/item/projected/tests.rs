@@ -306,9 +306,11 @@ fn a_conversation_reads_as_a_conversation_item() {
     ];
     let item = conversation_item(&id, &records);
     fits(&item);
+    // Named by its first message from the user (live run 11's Build
+    // Progress listed conversations by their ids).
     assert_eq!(
         Value::Object(item.fields.clone()),
-        json!({"kind": "project_agent", "messages": 2})
+        json!({"kind": "project_agent", "messages": 2, "title": "\u{201c}hello\u{201d}"})
     );
     assert_eq!((item.created, item.updated), (Some(at(30)), Some(at(40))));
 
@@ -319,10 +321,27 @@ fn a_conversation_reads_as_a_conversation_item() {
     fits(&item);
     assert_eq!(item.fields["kind"], "creator");
     assert_eq!(item.fields["mode"], "existing_project");
+    assert_eq!(item.fields["title"], CREATOR_TITLE);
     assert_eq!((item.created, item.updated), (None, None));
 
     let unknown = conversation_item(&id, &[]);
-    assert_eq!(Value::Object(unknown.fields), json!({"messages": 0}));
+    assert_eq!(
+        Value::Object(unknown.fields),
+        json!({"messages": 0, "title": AGENT_TITLE})
+    );
+}
+
+#[test]
+fn a_long_first_message_names_a_conversation_cut_short() {
+    let mut first = message(1);
+    if let TranscriptRecord::Message { message } = &mut first {
+        message.content = MessageContent::Text {
+            text: format!("{}\nsecond line", "word ".repeat(30)),
+        };
+    }
+    let title = conversation_title(&[first], 20);
+    assert_eq!(title, "\u{201c}word word word word\u{2026}\u{201d}");
+    assert_eq!(cut("short", 9), "short");
 }
 
 #[test]

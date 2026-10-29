@@ -8,6 +8,12 @@
 //! one); what changed goes to the views with the rest of the model
 //! ([`polywright_core::worker::ModelSnapshot::unavailable`]). Checking
 //! never starts anything: a press does that.
+//!
+//! Each `command` item is kept the same way, by its key (`command/<id>`,
+//! which no agent id is): whether the program it names is there
+//! ([`super::runner::unavailable`]), for its run buttons. It is looked at
+//! when the project opens, when the command items change, and on Check
+//! again or a press.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -22,17 +28,18 @@ use super::lock;
 use crate::designing::Ready;
 use crate::service::Service;
 
-/// Which agents can't run, by id, with why.
+/// Which agents (by id) and commands (by key) can't run, with why.
 #[derive(Debug, Default)]
 pub(crate) struct Availability {
-    /// The agents that can't run now, as last checked.
+    /// The agents and commands that can't run now, as last checked.
     blocked: Mutex<BTreeMap<String, String>>,
     /// Held while a check runs, so two never interleave their writes.
     checking: Mutex<()>,
 }
 
 impl Availability {
-    /// The agents that can't run now, by id, with why.
+    /// The agents (by id) and commands (by key) that can't run now, with
+    /// why.
     pub(crate) fn blocked(&self) -> BTreeMap<String, String> {
         lock(&self.blocked).clone()
     }
@@ -92,9 +99,9 @@ impl Service {
         }
     }
 
-    /// Check again whether the agents `only` names (every agent, for
-    /// `None`) can run, keep what was found, and tell the views when it
-    /// changed. Nothing is started.
+    /// Check again whether the agents and commands `only` names (by id
+    /// and by key; every one, for `None`) can run, keep what was found,
+    /// and tell the views when it changed. Nothing is started.
     pub(crate) fn check_agents(&self, only: Option<&[String]>) {
         let _checking = lock(&self.panels.availability.checking);
         let wanted = |id: &str| only.is_none_or(|only| only.iter().any(|one| one == id));
@@ -112,10 +119,20 @@ impl Service {
                 found.insert(id.clone(), why);
             }
         }
+        let commands = self.command_items();
+        let root = &self.project.root;
+        for (key, spec) in commands.iter().filter(|(key, _)| wanted(key)) {
+            if let Some(why) = super::runner::unavailable(root, spec) {
+                found.insert(key.clone(), why);
+            }
+        }
+        let known = |id: &str| {
+            agents.iter().any(|agent| agent == id) || commands.iter().any(|(key, _)| key == id)
+        };
         let changed = {
             let mut blocked = lock(&self.panels.availability.blocked);
             let before = blocked.clone();
-            blocked.retain(|id, _| !wanted(id) && agents.contains(id));
+            blocked.retain(|id, _| !wanted(id) && known(id));
             blocked.extend(found);
             *blocked != before
         };

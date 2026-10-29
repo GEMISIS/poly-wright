@@ -9,8 +9,8 @@
 //! Whether a run may start at all (the project's autonomy rules and "Always
 //! allow") is decided before this, in [`super::runs`].
 
-use std::ffi::OsStr;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -152,16 +152,64 @@ pub(crate) fn start(
     Ok(stop)
 }
 
-/// Start `spec`'s process in the project at `root`.
-fn spawn(root: &Path, spec: &CommandSpec, jobs: &Jobs) -> Result<tokio::process::Child, String> {
+/// Where `spec` runs in the project at `root`, and the argv it runs
+/// there ([`through_interpreter`]); or why it can't.
+fn resolved(root: &Path, spec: &CommandSpec) -> Result<(PathBuf, Vec<String>), String> {
     let cwd = match &spec.cwd {
         Some(cwd) => project_file::contained(root, cwd)?,
         None => root.to_path_buf(),
     };
     let argv = through_interpreter(&cwd, &spec.argv);
-    let Some((program, args)) = argv.split_first() else {
+    if argv.is_empty() {
         return Err(format!("the command {:?} names no program", spec.label()));
+    }
+    Ok((cwd, argv))
+}
+
+/// Why `spec` can't start in the project at `root`, looked at without
+/// running anything: the program it names isn't installed (not on its
+/// `PATH`: the command's own, else PolyWright's), or isn't there (named by
+/// its path, from the folder it runs in), or it names none; `None` when it
+/// is there.
+pub(crate) fn unavailable(root: &Path, spec: &CommandSpec) -> Option<String> {
+    let (cwd, argv) = match resolved(root, spec) {
+        Ok(found) => found,
+        Err(why) => return Some(why),
     };
+    let program = &argv[0];
+    if program.contains('/') {
+        return (!runnable(&cwd.join(program))).then(|| format!("{program} isn't there"));
+    }
+    let path = spec
+        .env
+        .get("PATH")
+        .map(OsString::from)
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let installed = std::env::split_paths(&path).any(|dir| runnable(&dir.join(program)));
+    (!installed).then(|| format!("{program} isn't installed"))
+}
+
+/// Whether `path` is a file the system can run.
+#[cfg(unix)]
+fn runnable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether `path` is a file the system can run.
+#[cfg(not(unix))]
+fn runnable(path: &Path) -> bool {
+    path.is_file() || path.with_extension("exe").is_file()
+}
+
+/// Start `spec`'s process in the project at `root`.
+fn spawn(root: &Path, spec: &CommandSpec, jobs: &Jobs) -> Result<tokio::process::Child, String> {
+    let (cwd, argv) = resolved(root, spec)?;
+    let (program, args) = argv
+        .split_first()
+        .expect("a resolved command names a program");
     let mut std_command = process::command(OsStr::new(program));
     std_command
         .args(args)

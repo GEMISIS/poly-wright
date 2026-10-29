@@ -1,22 +1,18 @@
 //! What stands on a tile map besides its tiles, read from the same JSON
 //! part: a level's flies, beetles, spawn and goal, drawn as markers over
 //! their cells (live run 10's map showed tiles only, so its flies and
-//! beetle patrol could not be seen).
+//! beetle patrol could not be seen; live run 11's, placed as bare
+//! `[x, y]` cells, showed none either).
 //!
-//! The part is the one contract: any member other than the rows, the
-//! legend, the tile order and `meta` that is a placed thing (an object
-//! with a cell, `tile_x`/`tile_y` or `col`/`row`, or a position `x`/`y`),
-//! or a list of them, is one. A position is in pixels when the part
-//! says its tile size (`tile_size`, at the top or under `meta`), else in
-//! cells.
+//! The part is the one contract, read by [`panel_spec::placed`]'s rule:
+//! a member that is a pair of numbers, or an object with its cell or
+//! position, or a list of them, on the map; its rows and what describes
+//! it left out.
 
+use panel_spec::placed::{self, Placed};
 use serde_json::Value;
 
-use super::{LEGEND_MEMBERS, ORDER_MEMBERS};
 use crate::fields::humanize;
-
-/// The member a part keeps its own description in.
-pub const META: &str = "meta";
 
 /// One thing placed on the map.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,75 +23,31 @@ pub struct Entity {
     pub label: String,
     /// Its cell, `[row, col]`.
     pub cell: [usize; 2],
+    /// How it is placed, as the part holds it: where (`/flies/1`), to
+    /// move it.
+    pub placed: Placed,
 }
 
 /// The things placed in `doc`, a tile map's part whose rows are its
 /// member `rows` (`/tiles`), on a map `size` (`[rows, cols]`) big; those
 /// off the map are left out.
 pub fn entities_of(doc: &Value, rows: &str, size: [usize; 2]) -> Vec<Entity> {
-    let Some(members) = doc.as_object() else {
-        return Vec::new();
-    };
-    let tile = tile_size(doc);
-    let skipped = |name: &str| {
-        name == META
-            || rows.strip_prefix('/') == Some(name)
-            || LEGEND_MEMBERS.contains(&name)
-            || ORDER_MEMBERS.contains(&name)
-    };
-    let mut found = Vec::new();
-    for (name, value) in members.iter().filter(|(name, _)| !skipped(name)) {
-        let group = humanize(name);
-        let placed: Vec<(String, [usize; 2])> = match value {
-            Value::Array(list) => list
-                .iter()
-                .enumerate()
-                .filter_map(|(at, one)| Some((format!("{group} {}", at + 1), cell_of(one, tile)?)))
-                .collect(),
-            one => cell_of(one, tile)
-                .map(|cell| (group.clone(), cell))
-                .into_iter()
-                .collect(),
-        };
-        found.extend(
-            placed
-                .into_iter()
-                .filter(|(_, [row, col])| *row < size[0] && *col < size[1])
-                .map(|(label, cell)| Entity {
-                    group: name.clone(),
-                    label,
-                    cell,
-                }),
-        );
-    }
-    found
-}
-
-/// The tile size `doc` says, at its top or under [`META`].
-fn tile_size(doc: &Value) -> Option<f64> {
-    [
-        doc.get("tile_size"),
-        doc.get(META).and_then(|meta| meta.get("tile_size")),
-    ]
-    .into_iter()
-    .flatten()
-    .find_map(Value::as_f64)
-    .filter(|size| *size > 0.0)
-}
-
-/// The cell `one` stands on, when it is a placed thing: its cell named
-/// as one, else its position, in pixels of `tile` when given.
-fn cell_of(one: &Value, tile: Option<f64>) -> Option<[usize; 2]> {
-    let pair = |x: &str, y: &str| Some([one.get(y)?.as_f64()?, one.get(x)?.as_f64()?]);
-    let [row, col] = match pair("tile_x", "tile_y").or_else(|| pair("col", "row")) {
-        Some(cell) => cell,
-        None => {
-            let [row, col] = pair("x", "y")?;
-            let side = tile.unwrap_or(1.0);
-            [row / side, col / side]
-        }
-    };
-    (row >= 0.0 && col >= 0.0).then(|| [row.floor() as usize, col.floor() as usize])
+    placed::placed_in(doc, rows, size)
+        .into_iter()
+        .map(|placed| {
+            let group = humanize(&placed.member);
+            let label = match placed.index {
+                Some(at) => format!("{group} {}", at + 1),
+                None => group,
+            };
+            Entity {
+                group: placed.member.clone(),
+                label,
+                cell: placed.cell,
+                placed,
+            }
+        })
+        .collect()
 }
 
 /// What the map says it holds besides tiles: each group and how many.

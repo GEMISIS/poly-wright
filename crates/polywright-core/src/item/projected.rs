@@ -20,7 +20,7 @@ use polywright_context::backend::{ItemStore, WriteToken};
 
 use super::files::Files;
 use super::{ItemKey, ItemRecord, ItemRef, PartRef};
-use crate::conversation::ConversationKind;
+use crate::conversation::{ConversationKind, Message, MessageContent, Role};
 use crate::decision::DecisionRecord;
 use crate::kind::{self, KindDef, KindId};
 use crate::panel::{self, PanelStorage};
@@ -223,11 +223,60 @@ pub fn decision_item(decision: &DecisionRecord) -> ItemRecord {
     record
 }
 
+/// What a Project Creator interview with no message from the user yet is
+/// called.
+pub const CREATOR_TITLE: &str = "Project Creator interview";
+/// What a conversation with the Project Agent with no message from the
+/// user yet is called.
+pub const AGENT_TITLE: &str = "Conversation with the Project Agent";
+/// The most characters of its first message a conversation's title keeps.
+pub const TITLE_CHARS: usize = 60;
+
+/// `text` cut to `max` characters, with an ellipsis when it was cut.
+pub fn cut(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}\u{2026}", text.get(..at).unwrap_or_default().trim_end()),
+        None => text.to_string(),
+    }
+}
+
+/// A conversation's name, from its transcript `records`: the first line
+/// of its first message from the user, quoted and cut to `max`
+/// characters; else what kind of conversation it is.
+pub fn conversation_title(records: &[TranscriptRecord], max: usize) -> String {
+    let first = records.iter().find_map(|record| match record {
+        TranscriptRecord::Message {
+            message:
+                Message {
+                    role: Role::User,
+                    content: MessageContent::Text { text },
+                    ..
+                },
+        } => text
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|line| !line.is_empty()),
+        _ => None,
+    });
+    let creator = records
+        .iter()
+        .find_map(TranscriptRecord::kind)
+        .is_some_and(ConversationKind::is_creator);
+    match first {
+        Some(text) => format!("\u{201c}{}\u{201d}", cut(text, max)),
+        None if creator => CREATOR_TITLE.to_owned(),
+        None => AGENT_TITLE.to_owned(),
+    }
+}
+
 /// The conversation `id`, whose transcript is `records`, as a
-/// `conversation` item: which conversation it is, how many messages it
-/// has, and when the first and last were written.
+/// `conversation` item: what it is called ([`conversation_title`]), which
+/// conversation it is, how many messages it has, and when the first and
+/// last were written.
 pub fn conversation_item(id: &ConversationId, records: &[TranscriptRecord]) -> ItemRecord {
-    let mut record = item(kind::CONVERSATION, &id.0, json!({}));
+    let title = conversation_title(records, TITLE_CHARS);
+    let mut record = item(kind::CONVERSATION, &id.0, json!({ "title": title }));
     match records.iter().find_map(TranscriptRecord::kind) {
         Some(ConversationKind::ProjectAgent) => {
             record

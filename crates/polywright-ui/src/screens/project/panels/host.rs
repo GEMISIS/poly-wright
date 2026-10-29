@@ -351,6 +351,10 @@ impl ViewHost for UiHost<'_> {
         self.model.unavailable.get(agent).cloned()
     }
 
+    fn command_unavailable(&self, command: &str) -> Option<String> {
+        self.model.unavailable.get(command).cloned()
+    }
+
     fn kind_schema(&self, kind: &str) -> Option<Value> {
         self.model.kinds.get(kind)?.schema.clone()
     }

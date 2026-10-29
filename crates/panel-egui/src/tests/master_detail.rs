@@ -506,3 +506,28 @@ fn a_component_this_build_cannot_draw_says_so_inline() {
     // The rest of the panel still works.
     assert!(harness.text_input("Honolulu shoreline reference").is_some());
 }
+
+#[test]
+fn a_row_of_a_list_with_nothing_to_do_on_a_click_asks_the_host_to_open_it() {
+    // Live run 11's Build Progress: its tasks' rows did nothing clicked.
+    let yaml = r#"
+panel_id: progress
+title: "Progress"
+layout: { single: assets }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+"#;
+    let mut harness = panel_harness(
+        view_of(yaml, None),
+        FakeHost::brand(),
+        egui::vec2(800.0, 600.0),
+    );
+    click_row(&mut harness, "Primary logo");
+    assert_eq!(harness.state_mut().taken().opens, ["brand_asset/logo"]);
+    // A list whose click picks something opens nothing.
+    let mut harness = brand_harness();
+    click_row(&mut harness, "Primary logo");
+    assert!(harness.state_mut().taken().opens.is_empty());
+}

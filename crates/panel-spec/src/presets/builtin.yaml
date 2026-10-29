@@ -139,6 +139,39 @@ bundles:
           bind: { linked: ["${item}", "${tiles}"] }
           controllers: [ctl.navigate]
 
+  tileset-editor:
+    summary: "A tile set (any part of many pictures): pick a tile in its gallery, paint that tile on the canvas, edit the set's fields"
+    params:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string }
+        tiles: { type: string, default: tiles }
+      additionalProperties: false
+    spec:
+      layout:
+        split:
+          direction: horizontal
+          ratio: 0.32
+          a: tiles
+          b: { split: { direction: vertical, ratio: 0.72, a: canvas, b: fields } }
+      selections:
+        tileset: { kind: "${kind}", default: first }
+      components:
+        - slot: tiles
+          component: view.gallery
+          bind: { items: ["${kind}"] }
+          props: { asset: "${tiles}" }
+          controllers: [{ pack: ctl.select, into: tileset }]
+        - slot: canvas
+          component: view.image_canvas
+          bind: { item: $tileset, asset: "${tiles}" }
+          controllers: [ctl.pixel_edit, ctl.navigate]
+        - slot: fields
+          component: view.field_grid
+          bind: { item: $tileset }
+          controllers: [ctl.field_edit]
+
   item-clip-timeline:
     summary: "Clips on lanes over time, with the item's fields"
     params:

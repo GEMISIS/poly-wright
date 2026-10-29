@@ -4,15 +4,22 @@
 //!
 //! For each part of its kind laid out on a grid ([`is_grid`]) that keeps
 //! JSON, the new item gets a copy of a sibling's map as a file of its
-//! own: the same size, every cell the legend's empty tile, the sibling's
-//! own placed things (lists of objects: its flies) left out, and what
-//! named the sibling (its key, its title) naming the new item. And it
-//! links, through each one-item link, what every sibling links there.
-//! All of it is the user's, from their press, and undone like any edit.
+//! own: the same size, every cell the legend's empty tile, nothing the
+//! sibling placed on it ([`panel_spec::placed`]: its flies, its start and
+//! goal; live run 11's level 2 started with level 1's), and what named
+//! the sibling (its key, its title) naming the new item. When the
+//! siblings' values are bound to a values file the code reads
+//! ([`VALUES_SLOT`]), the new item gets one of its own beside theirs,
+//! holding the same members from its own fields, so tuning it changes its
+//! file and not theirs (run 11's level 2 had none). And it links, through
+//! each one-item link, what every sibling links there. All of it is the
+//! user's, from their press, and undone like any edit.
 
 use panel_spec::path::ProjectPath;
+use panel_spec::placed;
 use panel_spec::slice::{Actor, Mutation, Origin};
 use polywright_context::Envelope;
+use polywright_context::bound::{self, VALUES_SLOT};
 use polywright_core::files::write_atomic;
 use polywright_core::item::{ItemKey, ItemRecord};
 use serde_json::Value;
@@ -66,8 +73,14 @@ impl Service {
                 .as_ref()
                 .and_then(|layout| layout.path_for(&record.id.0, &slot.name, 1, "json").ok());
             if let (Some(doc), Some(path)) = (copied, path) {
-                self.write_map(&record, &slot.name, &path, &doc, &apply);
+                self.write_part(&record, &slot.name, &path, &doc, &apply);
             }
+        }
+        let values = siblings
+            .iter()
+            .find_map(|sibling| self.sibling_values(sibling, &record));
+        if let Some((path, doc)) = values {
+            self.write_part(&record, VALUES_SLOT, &path, &doc, &apply);
         }
         let links = def.refs.iter().filter(|link| !link.many);
         for (link, to) in links.filter_map(|link| Some((link, shared_link(&siblings, &link.name)?)))
@@ -89,10 +102,39 @@ impl Service {
         emptied(doc, sibling, record)
     }
 
-    /// Write `doc` at `path` as `record`'s map in `slot` and point the
+    /// `record`'s values file, from `sibling`'s ([`VALUES_SLOT`]): where it
+    /// goes (where `sibling`'s is, named for `record`) and what it holds
+    /// (each of its members `record` has a field for, from that field).
+    /// None when `sibling` has no values file that is a JSON object, or
+    /// `record` has none of its fields.
+    fn sibling_values(
+        &self,
+        sibling: &ItemRecord,
+        record: &ItemRecord,
+    ) -> Option<(ProjectPath, Value)> {
+        let part = sibling.parts.iter().find(|part| part.slot == VALUES_SLOT)?;
+        let bytes = std::fs::read(self.project.root.join(part.path.as_str())).ok()?;
+        let members = bound::values_of(&bytes).ok()?;
+        let own: serde_json::Map<String, Value> = members
+            .keys()
+            .filter_map(|name| Some((name.clone(), record.fields.get(name)?.clone())))
+            .collect();
+        let kind = record.kind.as_str();
+        let was = bound::values_path(kind, &sibling.id.0);
+        let path = match part.path.as_str() {
+            at if at == was => bound::values_path(kind, &record.id.0),
+            at => at.replacen(&sibling.id.0, &record.id.0, 1),
+        };
+        let path = ProjectPath::new(&path)
+            .ok()
+            .filter(|path| *path != part.path)?;
+        (!own.is_empty()).then_some((path, Value::Object(own)))
+    }
+
+    /// Write `doc` at `path` as `record`'s part in `slot` and point the
     /// slot at it with `apply`; nothing when the file is there already,
     /// and the file taken away again when the slot can't be set.
-    fn write_map(
+    fn write_part(
         &self,
         record: &ItemRecord,
         slot: &str,
@@ -132,15 +174,17 @@ fn shared_link(siblings: &[ItemRecord], link: &str) -> Option<String> {
 }
 
 /// `doc`, `sibling`'s map, emptied for `record`: every cell its legend's
-/// empty tile (else the top left cell's value), its lists of placed
-/// things empty, and what names `sibling` naming `record`. `None` when it
-/// has no rows of cells.
+/// empty tile (else the top left cell's value), nothing placed on it
+/// ([`placed::clear_placed`]), and what names `sibling` naming `record`.
+/// `None` when it has no rows of cells.
 fn emptied(mut doc: Value, sibling: &ItemRecord, record: &ItemRecord) -> Option<Value> {
     let member = GRID_MEMBERS
         .iter()
         .find(|name| doc.get(**name).is_some_and(Value::is_array))
         .map_or_else(String::new, |name| format!("/{name}"));
     let empty = empty_value(&doc, &member)?;
+    let size = placed::size_of(&doc, &member);
+    placed::clear_placed(&mut doc, &member, size);
     let blank: String = empty.as_str().unwrap_or(" ").chars().take(1).collect();
     let rows = doc.pointer_mut(&member).and_then(Value::as_array_mut);
     for row in rows.into_iter().flatten() {
@@ -149,15 +193,6 @@ fn emptied(mut doc: Value, sibling: &ItemRecord, record: &ItemRecord) -> Option<
             Value::String(text) => Value::from(blank.repeat(text.chars().count())),
             other => other.clone(),
         };
-    }
-    let rows_name = member.trim_start_matches('/').to_owned();
-    for (name, value) in doc.as_object_mut().into_iter().flatten() {
-        let placed = value
-            .as_array()
-            .is_some_and(|list| !list.is_empty() && list.iter().all(Value::is_object));
-        if placed && *name != rows_name {
-            *value = Value::Array(Vec::new());
-        }
     }
     let renamed = [names(sibling), names(record)];
     rename(&mut doc, &renamed);

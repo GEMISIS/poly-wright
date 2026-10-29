@@ -6,22 +6,16 @@
 //! user's field to fit the file; it measures each sound or video part it
 //! lands ([`crate::panel_host::track::length_ms`]) and, when the item has
 //! a length field (a number in seconds, `unit:seconds`, or milliseconds,
-//! `unit:ms`) the file is off by more than [`SLACK_MS`] or [`SLACK_SHARE`]
-//! of, says so in the task's notes: the user decides which to change.
+//! `unit:ms`) the file is off by more than a second or a twentieth of
+//! ([`panel_spec::length::matches`], as a panel's field decides it too),
+//! says so in the task's notes: the user decides which to change.
 
 use std::path::Path;
 
+use panel_spec::length;
 use polywright_core::item::{ItemRecord, PartRef};
 use polywright_core::kind::KindCatalog;
 use serde_json::Value;
-
-/// How far, in milliseconds, a file may run from its item's length and
-/// still match it.
-const SLACK_MS: f64 = 1000.0;
-
-/// How far, as a share of its item's length, a file may run from it and
-/// still match it.
-const SLACK_SHARE: f64 = 0.05;
 
 /// The fields of `item`'s kind in `catalog` that hold a length, each with
 /// how many milliseconds one of its units is: those a number in seconds
@@ -34,10 +28,9 @@ fn length_fields(catalog: &KindCatalog, item: &ItemRecord) -> Vec<(String, f64)>
         .as_ref()
         .and_then(|fields| fields.get("properties"))
         .and_then(Value::as_object);
-    let unit = |field: &Value| match field.get("format").and_then(Value::as_str) {
-        Some("unit:seconds" | "unit:s") => Some(1000.0),
-        Some("unit:ms") => Some(1.0),
-        _ => None,
+    let unit = |field: &Value| {
+        let format = field.get("format").and_then(Value::as_str)?;
+        length::unit_ms(format.strip_prefix("unit:")?)
     };
     properties
         .into_iter()
@@ -70,14 +63,11 @@ pub(crate) fn mismatch(
         .collect();
     let (name, wanted, unit) = asked.into_iter().next()?;
     let runs = crate::panel_host::track::length_ms(&dir.join(part.path.as_str()))? as f64;
-    let off = (runs - wanted * unit).abs();
-    if off <= SLACK_MS.max(wanted * unit * SLACK_SHARE) {
+    if length::matches(wanted * unit, runs) {
         return None;
     }
-    let (runs, unit_word) = match unit == 1.0 {
-        true => (format!("{runs:.0}"), "ms"),
-        false => (format!("{:.1}", runs / unit), "s"),
-    };
+    let unit_word = if unit == 1.0 { "ms" } else { "s" };
+    let runs = length::in_unit(runs, unit);
     Some(format!(
         "{}'s {} runs {runs} {unit_word}, but its {name} asks for {wanted} {unit_word}. \
          PolyWright kept {name} as it was: make the {} again to match it, or set {name} to \

@@ -527,6 +527,20 @@ impl Service {
     /// History's timeline.
     pub(crate) fn model_changed(&self, changed: &Changed) {
         self.refresh_slices(changed);
+        // A command item changed: whether its program is there is looked
+        // at again (nothing runs).
+        let commands: Vec<String> = changed
+            .keys
+            .iter()
+            .filter(|key| {
+                key.split_once('/')
+                    .is_some_and(|(kind, _)| kind == polywright_core::kind::COMMAND)
+            })
+            .cloned()
+            .collect();
+        if !commands.is_empty() {
+            self.check_agents(Some(&commands));
+        }
         self.emit_model();
         if !changed.kinds.is_empty() {
             self.sync_panels();

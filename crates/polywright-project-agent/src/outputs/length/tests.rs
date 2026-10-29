@@ -32,6 +32,8 @@ fn catalog() -> KindCatalog {
     track.fields = Some(json!({"properties": {
         "duration": {"type": "number", "format": "unit:seconds"},
         "tempo": {"type": "integer", "format": "unit:bpm"},
+        "title": {"type": "string"},
+        "notes": {"type": "string", "format": "textarea"},
     }}));
     let mut clip = KindDef::new(KindId::new("clip").unwrap(), "Clip");
     clip.fields = Some(json!({"properties": {"length": {"type": "number", "format": "unit:ms"}}}));

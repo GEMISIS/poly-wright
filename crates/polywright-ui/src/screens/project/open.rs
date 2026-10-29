@@ -30,6 +30,35 @@ pub(crate) fn request(egui: &Context, ctx: &mut Ctx<'_>, asked: &OpenRequest) {
     }
 }
 
+/// What clicking the item `key` in a panel opens, where PolyWright keeps
+/// it: a task in the drawer, a decision on the Decisions page, a panel, a
+/// file in the editor, an agent on the Agents page; `None` for an item it
+/// has no place for (live run 11's Build Progress tasks did nothing
+/// clicked).
+pub(crate) fn item_request(key: &str) -> Option<OpenRequest> {
+    let (kind, id) = key.split_once('/')?;
+    let target = match kind {
+        "file" => {
+            return panel_spec::path::ProjectPath::new(id)
+                .ok()
+                .map(OpenRequest::file);
+        }
+        "task" => TASK,
+        "decision" => DECISION,
+        "panel" => PANEL,
+        "agent" => AGENTS,
+        _ => return None,
+    };
+    Some(OpenRequest {
+        target: target.to_owned(),
+        id: (target != AGENTS).then(|| id.to_owned()),
+        path: None,
+        line: None,
+        column: None,
+        extra: Default::default(),
+    })
+}
+
 /// Open what `request` names, or say why it can't be.
 fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
     let id = request.id.as_deref();

@@ -3422,6 +3422,7 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         "item-sprite-editor",
         "sprite-viewer",
         "item-map-editor",
+        "tileset-editor",
         "item-clip-timeline",
         "task-board",
         "check-runner",
@@ -3442,8 +3443,10 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
         assert!(catalog.packs.contains_key(named), "{named}");
     }
     assert!(catalog.components.contains_key("view.agent_status"));
-    // Small: the catalog in brief, never the old 53 KB guide.
-    assert!(guide.len() < 17_000, "{} bytes", guide.len());
+    // Small: the catalog in brief, never the old 53 KB guide. A kilobyte
+    // more for the tileset-editor preset (live run 11: a tile set's tiles
+    // had nothing to paint them in).
+    assert!(guide.len() < 18_000, "{} bytes", guide.len());
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
         .graph
         .clone();

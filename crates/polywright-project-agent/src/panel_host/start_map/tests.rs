@@ -247,18 +247,18 @@ fn a_map_is_written_only_where_nothing_is_and_kept_only_once_set() {
     // A file there already is never written over.
     let taken = ProjectPath::new("levels/taken.json").unwrap();
     std::fs::write(root.join(taken.as_str()), b"mine").unwrap();
-    service.write_map(&level, "layout", &taken, &doc, &|_| {
+    service.write_part(&level, "layout", &taken, &doc, &|_| {
         panic!("set over a file")
     });
     assert_eq!(std::fs::read(root.join(taken.as_str())).unwrap(), b"mine");
     // One that can't be written sets nothing.
     let under_a_file = ProjectPath::new("levels/taken.json/map.json").unwrap();
-    service.write_map(&level, "layout", &under_a_file, &doc, &|_| {
+    service.write_part(&level, "layout", &under_a_file, &doc, &|_| {
         panic!("set unwritten")
     });
     // One whose slot can't be set is taken away again.
     let refused = ProjectPath::new("levels/refused.json").unwrap();
-    service.write_map(&level, "layout", &refused, &doc, &|_| false);
+    service.write_part(&level, "layout", &refused, &doc, &|_| false);
     assert!(!root.join(refused.as_str()).exists());
 }
 
@@ -327,4 +327,146 @@ fn a_link_every_sibling_shares_is_the_new_ones_too() {
     let fresh = record(&unit, "level/fresh");
     assert_eq!(fresh.refs.len(), 1);
     assert_eq!(fresh.parts.len(), 1);
+}
+
+/// Live run 11's levels: a layout placing its things as bare `[x, y]`
+/// cells, and a values file the game reads its fields from.
+fn pondside_hop() -> Unit {
+    let unit = Rig::new(Vec::new()).unit();
+    apply(
+        &unit,
+        Mutation::RegisterType {
+            kind: "level".to_owned(),
+            definition: json!({
+                "name": "Level",
+                "fields": {"type": "object", "properties": {
+                    "title": {"type": "string"},
+                    "flies": {"type": "integer"},
+                    "order": {"type": "integer"}}},
+                "parts": [{"name": "layout", "accepts": ["application/json"],
+                           "description": "The tile map layout, laid out on a tile grid."}],
+                "layout": {"folder": "levels", "file": "{id}-{slot}.{ext}"},
+            }),
+        },
+    );
+    apply(
+        &unit,
+        Mutation::CreateItem {
+            kind: "level".to_owned(),
+            id: Some("level-01".to_owned()),
+            fields: fields(json!({"title": "Pondside Hop", "flies": 5, "order": 1})),
+        },
+    );
+    let layout = json!({
+        "beetle_patrol_tiles": [12, 19], "beetle_start": [15, 9],
+        "flies": [[1, 8], [5, 6]], "goal": [19, 9], "hero_start": [1, 9],
+        "height": 12, "width": 20, "tile_size": 16,
+        "rows": vec![vec!["empty"; 20]; 12],
+    });
+    let root = &unit.service.project.root;
+    for (slot, path, doc) in [
+        ("layout", "levels/level-01-layout.json", layout),
+        (
+            "values",
+            "data/level/level-01.json",
+            json!({"flies": 5, "order": 1}),
+        ),
+    ] {
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), serde_json::to_vec(&doc).unwrap()).unwrap();
+        apply(
+            &unit,
+            Mutation::SetAsset {
+                item: "level/level-01".to_owned(),
+                slot: slot.to_owned(),
+                path: path.to_owned(),
+            },
+        );
+    }
+    unit
+}
+
+#[test]
+fn a_new_level_starts_with_nothing_placed_and_a_values_file_of_its_own() {
+    let unit = pondside_hop();
+    let service = Arc::clone(&unit.service);
+    let press = Mutation::CreateItem {
+        kind: "level".to_owned(),
+        id: Some("level-02".to_owned()),
+        fields: fields(json!({"title": "Level 2", "flies": 8, "order": 2})),
+    };
+    service.submit("levels", "header[0]", CREATE, vec![press]);
+    let new = record(&unit, "level/level-02");
+    let root = &service.project.root;
+    let read = |path: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(root.join(path)).unwrap()).unwrap()
+    };
+    // Level 1's flies, hero, beetle and goal are its own: none is copied.
+    let map = read("levels/level-02-layout.json");
+    assert_eq!(map["flies"], json!([]));
+    for gone in ["hero_start", "beetle_start", "goal"] {
+        assert!(map.get(gone).is_none(), "{gone} copied: {map}");
+    }
+    assert_eq!(
+        (map["width"].clone(), map["tile_size"].clone()),
+        (json!(20), json!(16))
+    );
+    // Level 2's values are bound to a file of its own, seeded from its
+    // fields, so tuning it (the store rewrites a bound values file's
+    // members) never changes level 1's.
+    let values = new.parts.iter().find(|part| part.slot == "values");
+    assert_eq!(values.unwrap().path.as_str(), "data/level/level-02.json");
+    assert_eq!(
+        read("data/level/level-02.json"),
+        json!({"flies": 8, "order": 2})
+    );
+    assert_eq!(
+        read("data/level/level-01.json"),
+        json!({"flies": 5, "order": 1})
+    );
+}
+
+#[test]
+fn a_values_file_goes_where_the_siblings_does_named_for_the_new_item() {
+    let unit = pondside_hop();
+    let service = &unit.service;
+    let root = &service.project.root;
+    let mut sibling = record(&unit, "level/level-01");
+    let new = |fields_of: Value| {
+        let mut new = sibling.clone();
+        new.id = polywright_core::ItemId("level-02".to_owned());
+        new.fields = fields(fields_of);
+        new
+    };
+    let at = |path: &str, bytes: &[u8]| {
+        let mut moved = sibling.clone();
+        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        std::fs::write(root.join(path), bytes).unwrap();
+        let part = moved
+            .parts
+            .iter_mut()
+            .find(|p| p.slot == VALUES_SLOT)
+            .unwrap();
+        part.path = ProjectPath::new(path).unwrap();
+        moved
+    };
+    let two = new(json!({"flies": 3, "title": "Two"}));
+    // Beside the sibling's, wherever it is, with only the members it has.
+    let custom = at("config/levels/level-01.json", b"{\"flies\": 5}");
+    let (path, doc) = service.sibling_values(&custom, &two).unwrap();
+    assert_eq!(path.as_str(), "config/levels/level-02.json");
+    assert_eq!(doc, json!({"flies": 3}));
+    // A file not named for the sibling would be the sibling's own.
+    let shared = at("config/levels.json", b"{\"flies\": 5}");
+    assert_eq!(service.sibling_values(&shared, &two), None);
+    // No field to seed it from; not an object; not there; no values part.
+    let untitled = new(json!({"title": "Two"}));
+    assert_eq!(service.sibling_values(&sibling, &untitled), None);
+    let list = at("data/level/level-01.json", b"[1]");
+    assert_eq!(service.sibling_values(&list, &two), None);
+    let gone = at("data/level/gone.json", b"{}");
+    std::fs::remove_file(root.join("data/level/gone.json")).unwrap();
+    assert_eq!(service.sibling_values(&gone, &two), None);
+    sibling.parts.retain(|part| part.slot != VALUES_SLOT);
+    assert_eq!(service.sibling_values(&sibling, &two), None);
 }

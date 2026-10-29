@@ -174,6 +174,13 @@ pub trait ViewHost {
     fn agent_unavailable(&self, _agent: &str) -> Option<String> {
         None
     }
+
+    /// Why the command item `command` (by key, `command/<id>`) can't run
+    /// now (the program it names isn't installed, say), as the worker last
+    /// checked; `None` when it can, or the host doesn't know.
+    fn command_unavailable(&self, _command: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What the attached controller packs ask of a view, so a view with none
@@ -232,6 +239,28 @@ pub struct ViewCx<'a> {
     /// any) under it: a view that sizes itself to the room (a tile map)
     /// fits the pane, leaving them room under it.
     pub alone: bool,
+}
+
+/// Where egui's memory keeps the least height a view said it needs, under
+/// its instance's id.
+const LEAST_HEIGHT: &str = "least height";
+
+/// Say that the view drawing with `cx` needs at least `height` over its
+/// pane's pinned controls (a canvas: what stands over its picture, the
+/// least picture and the row under it), for the pane to be sized by it
+/// next frame; drawn again when it changed.
+pub fn keep_least_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
+    let id = cx.id.with(LEAST_HEIGHT);
+    let known: Option<f32> = ui.data(|data| data.get_temp(id));
+    if known.is_none_or(|known| (known - height).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(id, height));
+        ui.ctx().request_repaint();
+    }
+}
+
+/// The least height the view of the instance `id` last said it needs.
+pub fn least_height(ui: &Ui, id: Id) -> Option<f32> {
+    ui.data(|data| data.get_temp(id.with(LEAST_HEIGHT)))
 }
 
 /// Where a view's own state holds the panel's picked tiles: item key ->
@@ -392,6 +421,15 @@ pub struct FieldEdit {
     pub value: Value,
 }
 
+/// A thing placed on a tile map that the user dragged to another cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkerMove {
+    /// Where the map's part holds it: `/flies/2`.
+    pub pointer: String,
+    /// The cell it was dropped on, `[row, column]`.
+    pub to: [u32; 2],
+}
+
 /// A project file's text the user edited, as a view reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEdit {
@@ -442,6 +480,9 @@ pub struct ViewResponse {
     /// passed them (one, for a click), when cells are wanted: reported
     /// once, when the gesture ends.
     pub cells: Vec<[u32; 2]>,
+    /// A thing on a tile map dragged to another cell, when cells are
+    /// wanted: reported once, when the drag ends.
+    pub marker: Option<MarkerMove>,
     /// Where the user asked the playhead to go, when transport is wanted.
     pub seek: Option<u64>,
     /// How long the content runs, from a timeline view, for the transport.

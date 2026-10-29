@@ -16,7 +16,8 @@
 //! when it ends, and drawn with the tile in hand until the map shows
 //! them; else with `ctl.select_region` a drag selects a range of cells;
 //! else with `ctl.navigate` it pans. A secondary drag pans and a pinch
-//! zooms.
+//! zooms. Where it paints, a press on a thing placed on the map
+//! ([`entities`]) drags it to another cell ([`drag`]).
 
 use egui::{Color32, Painter, PointerButton, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, Mutation, Region, SliceItem};
@@ -185,6 +186,8 @@ pub struct Grid<'a> {
     pub numeric: bool,
     /// What stands on it besides tiles, from its part (`entities`).
     pub entities: Vec<entities::Entity>,
+    /// Its part's whole value, when it is a part's.
+    pub part: Option<&'a Value>,
 }
 
 /// The rows in `value`: lists of cells, or, when any row is a string,
@@ -402,6 +405,7 @@ pub fn grid_of<'a>(
         names: order,
         numeric,
         entities: Vec::new(),
+        part: doc,
     };
     if let (Some(doc), Target::Part { path, .. }) = (doc, &grid.target) {
         grid.entities = entities::entities_of(doc, path, grid.size());
@@ -605,6 +609,27 @@ impl Grid<'_> {
         }
         let all = rows.iter().map(row_value).collect();
         self.target.write("", Value::Array(all))
+    }
+
+    /// The one change that moves the thing its part holds at `pointer` to
+    /// the cell `to`, in the form it is held ([`panel_spec::placed::moved`]);
+    /// none when it is not on the map, stays put, or the map is no part.
+    pub fn move_entity(&self, pointer: &str, to: [u32; 2]) -> Option<Mutation> {
+        let (Target::Part { item, slot, .. }, Some(doc)) = (&self.target, self.part) else {
+            return None;
+        };
+        let entity = self
+            .entities
+            .iter()
+            .find(|one| one.placed.pointer == pointer)?;
+        let to = [to[0] as usize, to[1] as usize];
+        let value = panel_spec::placed::moved(doc, &entity.placed, to)?;
+        Some(Mutation::SetPartValue {
+            item: item.clone(),
+            slot: slot.clone(),
+            path: pointer.to_owned(),
+            value,
+        })
     }
 
     /// The value the cell `[row, col]` (one that is there) holds, as a
@@ -946,7 +971,17 @@ impl ViewComponent for TileGrid {
                 egui::StrokeKind::Inside,
             );
         }
-        for entity in &grid.entities {
+        let dragged = cx.needs.cells
+            && drag::follow(
+                ui,
+                cx,
+                (&grid, &layout, &response),
+                tool(state) != "select",
+                &mut out,
+            );
+        let moving = drag::moving(ui, cx);
+        let still = |entity: &&entities::Entity| moving.as_ref() != Some(&entity.placed.pointer);
+        for entity in grid.entities.iter().filter(still) {
             draw_entity(
                 &painter,
                 theme,
@@ -963,7 +998,9 @@ impl ViewComponent for TileGrid {
             .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Image, true, name.clone()));
         let at = response.interact_pointer_pos();
         let key = cx.id.with("cells");
-        if cx.needs.cells && tool(state) != "select" {
+        if dragged {
+            // The press moves a marker: it paints, selects and pans nothing.
+        } else if cx.needs.cells && tool(state) != "select" {
             paint_gesture(ui, cx, (&grid, &layout, &response), state, &mut out);
         } else if cx.needs.region {
             if let Some(start) = at
@@ -1040,6 +1077,7 @@ pub const MARKER_COLORS: [Color32; 5] = [
     Color32::from_rgb(52, 199, 89),
 ];
 
+mod drag;
 pub mod entities;
 
 #[cfg(test)]

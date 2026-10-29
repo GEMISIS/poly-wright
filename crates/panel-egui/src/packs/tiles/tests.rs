@@ -333,3 +333,50 @@ fn a_swatch_says_what_it_writes() {
     };
     assert_eq!(swatch.label(), "Tile 1");
 }
+
+#[test]
+fn a_dragged_marker_is_one_change_of_where_its_part_holds_it() {
+    let theme = Theme::default();
+    let host = FakeHost::default();
+    let decls = BTreeMap::new();
+    let attached = PackRef::new("ctl.tile_paint");
+    let mut binding = Binding::new(Source::Item(ItemRef::Key("level/one".into())));
+    binding.props.insert("part".into(), json!("layout"));
+    let cx = pack_cx(&theme, &host, &attached, &decls, Some(&binding));
+    let with_goal = |policy| {
+        let mut one = laid_out(policy);
+        let part = one.parts[0].value.as_mut().unwrap();
+        part["goal"] = json!([2, 1]);
+        ModelSlice::Item { item: one }
+    };
+    let dropped = |pointer: &str, to: [u32; 2]| ViewResponse {
+        marker: Some(crate::view::MarkerMove {
+            pointer: pointer.into(),
+            to,
+        }),
+        ..ViewResponse::default()
+    };
+    // Whatever the hand holds, the goal moves in the form it is kept.
+    let slice = with_goal(EditPolicy::Authored);
+    let response = dropped("/goal", [0, 0]);
+    let out = TilePaint.handle_input(&cx, &mut hand(json!("select")), &slice, &response);
+    assert_eq!(
+        out.mutations,
+        [Mutation::SetPartValue {
+            item: "level/one".into(),
+            slot: "layout".into(),
+            path: "/goal".into(),
+            value: json!([0, 0]),
+        }]
+    );
+    // Nothing placed there, a locked level, or a map in a field: nothing.
+    let none = |slice: &ModelSlice, response: &ViewResponse| {
+        TilePaint
+            .handle_input(&cx, &mut ViewState::default(), slice, response)
+            .is_empty()
+    };
+    assert!(none(&slice, &dropped("/flies/0", [0, 0])));
+    assert!(none(&slice, &dropped("/goal", [1, 2])));
+    assert!(none(&with_goal(EditPolicy::Locked), &response));
+    assert!(none(&level(EditPolicy::Authored), &response));
+}

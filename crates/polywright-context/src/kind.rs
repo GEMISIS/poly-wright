@@ -574,6 +574,7 @@ fn core_defs() -> Vec<KindDef> {
             "Conversation",
             "A conversation with the Project Agent or the Project Creator.",
             Some(json!({"type": "object", "properties": {
+                "title": string(),
                 "kind": {"enum": ["project_agent", "creator"]},
                 "mode": string(),
                 "messages": {"type": "integer", "minimum": 0},

@@ -625,6 +625,10 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
     model
         .unavailable
         .insert("singer".to_owned(), "no model sings".to_owned());
+    model.unavailable.insert(
+        "command/playtest".to_owned(),
+        "godot isn't installed".to_owned(),
+    );
     let live = LiveFrames::default();
     let tasks = [task];
     let host = UiHost {
@@ -649,4 +653,10 @@ fn an_agent_stands_where_its_newest_task_leaves_it() {
         Some("no model sings")
     );
     assert_eq!(host.agent_unavailable("painter"), None);
+    // And where a command can't.
+    assert_eq!(
+        host.command_unavailable("command/playtest").as_deref(),
+        Some("godot isn't installed")
+    );
+    assert_eq!(host.command_unavailable("command/test"), None);
 }

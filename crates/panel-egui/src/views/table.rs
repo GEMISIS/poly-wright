@@ -299,16 +299,18 @@ impl ViewComponent for Table {
                         for at in shown {
                             let item = &items[order[at]];
                             let running = busy.contains(&item.key);
-                            let response = row(ui, cx, item, (columns, &widths), (at, running));
+                            let (response, cut) =
+                                row(ui, cx, item, (columns, &widths), (at, running));
                             if response.clicked() {
                                 out.clicked = Some(item.key.clone());
                             }
                             if response.hovered() {
                                 out.hovered = Some(item.key.clone());
                             }
-                            let response = match left_out.is_empty() {
-                                true => response,
-                                false => response.on_hover_text(rest_of(item, &left_out)),
+                            let cut: Vec<&Column> = cut.iter().map(|at| &columns[*at]).collect();
+                            let response = match row_hover(item, &cut, &left_out) {
+                                Some(text) => response.on_hover_text(text),
+                                None => response,
                             };
                             if arrange {
                                 drag_item(ui, cx, state, &item.key, at, &response, &mut out);
@@ -476,14 +478,27 @@ fn header(
     hit
 }
 
-/// One row; its response (click, hover, drag).
+/// What hovering a row of `item` says: the whole of each of its `cut`
+/// cells (live run 11's Decisions cut a summary that could be read
+/// nowhere), then what the `left_out` columns say ([`rest_of`]); `None`
+/// when every cell shows whole.
+pub fn row_hover(item: &SliceItem, cut: &[&Column], left_out: &[Column]) -> Option<String> {
+    let mut lines: Vec<String> = cut.iter().map(|column| shown(item, column)).collect();
+    if !left_out.is_empty() {
+        lines.push(rest_of(item, left_out));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// One row; its response (click, hover, drag) and the places of the
+/// columns whose cells it cut short.
 fn row(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     item: &SliceItem,
     (columns, widths): (&[Column], &[f32]),
     (at, running): (usize, bool),
-) -> egui::Response {
+) -> (egui::Response, Vec<usize>) {
     let theme = cx.theme;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
@@ -498,9 +513,13 @@ fn row(
             .rect_filled(rect, 6.0, theme.raised_hover.gamma_multiply(0.4));
     }
     let mut left = rect.left();
-    for (column, width) in columns.iter().zip(widths) {
+    let mut cut = Vec::new();
+    for (place, (column, width)) in columns.iter().zip(widths).enumerate() {
         let text = shown(item, column);
-        let (galley, _) = fit::line(ui, &text, theme.font(theme.body_size), width - 2.0 * PAD);
+        let (galley, short) = fit::line(ui, &text, theme.font(theme.body_size), width - 2.0 * PAD);
+        if short {
+            cut.push(place);
+        }
         let top = rect.center().y - galley.size().y / 2.0;
         ui.painter()
             .galley(pos2(left + PAD, top), galley, theme.text);
@@ -521,7 +540,7 @@ fn row(
     response.widget_info(move || {
         egui::WidgetInfo::selected(egui::Role::Button, true, picked, label.clone())
     });
-    response
+    (response, cut)
 }
 
 #[cfg(test)]

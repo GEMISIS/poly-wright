@@ -168,6 +168,77 @@ fn a_locked_field_is_shown_not_edited_and_says_why() {
     assert!(harness.query_by_label("3").is_some());
 }
 
+/// Live run 11's track: a 16-second duration asked, its audio landed
+/// `runs_ms` long.
+fn track_bench(runs_ms: u64) -> ViewBench {
+    use panel_spec::slice::SlicePart;
+    let mut item = crate::tests::item(
+        "track",
+        "loop",
+        json!({"title": "Pondside Loop", "duration": 16}),
+    );
+    item.parts
+        .push(SlicePart::made("audio", "music/loop.mp3", "audio/mpeg"));
+    let mut bench = editable(ModelSlice::Item { item });
+    bench.host.schemas.insert(
+        "track".into(),
+        json!({"type": "object", "properties": {
+            "title": {"type": "string"},
+            "duration": {"type": "number", "format": "unit:seconds"}
+        }}),
+    );
+    bench.host.durations.insert("track/loop".into(), runs_ms);
+    bench
+}
+
+#[test]
+fn a_length_its_file_does_not_run_says_so_on_the_field() {
+    // Live run 11's music model made 30.7 seconds for a 16-second track:
+    // the task said so in its notes, and no panel did.
+    let harness = view_harness(FieldGrid, track_bench(30_700), size());
+    let said = "The audio runs 30.7 s, not the 16 s Duration asks for: make it again, \
+                or set Duration to 30.7.";
+    assert!(harness.query_by_label(said).is_some());
+    // Within a second (or a twentieth) of it, nothing is said.
+    let harness = view_harness(FieldGrid, track_bench(16_400), size());
+    assert!(harness.query_by_label_contains("runs").is_none());
+    // Nor when the file can't be measured.
+    let mut unmeasured = track_bench(0);
+    unmeasured.host.durations.clear();
+    let harness = view_harness(FieldGrid, unmeasured, size());
+    assert!(harness.query_by_label_contains("runs").is_none());
+}
+
+#[test]
+fn a_video_length_in_ms_says_so_and_a_length_with_no_file_or_number_does_not() {
+    use panel_spec::slice::SlicePart;
+    let clip = |fields: serde_json::Value, parts: Vec<SlicePart>| {
+        let mut item = crate::tests::item("clip", "intro", fields);
+        item.parts = parts;
+        let mut bench = editable(ModelSlice::Item { item });
+        bench.host.schemas.insert(
+            "clip".into(),
+            json!({"type": "object", "properties": {
+                "length": {"type": "number", "format": "unit:ms"}
+            }}),
+        );
+        bench.host.durations.insert("clip/intro".into(), 5000);
+        view_harness(FieldGrid, bench, size())
+    };
+    let poster = SlicePart::made("poster", "art/intro.png", "image/png");
+    let video = SlicePart::made("video", "media/intro.mp4", "video/mp4");
+    let harness = clip(json!({"length": 2000}), vec![poster, video]);
+    let said = "The video runs 5000 ms, not the 2000 ms Length asks for: make it again, \
+                or set Length to 5000.";
+    assert!(harness.query_by_label(said).is_some());
+    // No sound or video made, or no number asked: nothing to say.
+    let harness = clip(json!({"length": 2000}), Vec::new());
+    assert!(harness.query_by_label_contains("runs").is_none());
+    let video = SlicePart::made("video", "media/intro.mp4", "video/mp4");
+    let harness = clip(json!({"length": null}), vec![video]);
+    assert!(harness.query_by_label_contains("runs").is_none());
+}
+
 #[test]
 fn a_field_the_form_cannot_edit_is_never_an_input() {
     let theme = crate::theme::Theme::default();
@@ -618,8 +689,10 @@ fn a_card_shows_a_picture_only_when_its_item_has_one() {
 
 #[test]
 fn fields_sit_side_by_side_when_wide() {
-    assert_eq!(field_columns(1000.0, 16.0, 4), 2);
+    assert_eq!(field_columns(1000.0, 16.0, 4), 3);
     assert_eq!(field_columns(1000.0, 16.0, 1), 1);
     assert_eq!(field_columns(500.0, 16.0, 4), 1);
+    // Live run 11's Music & SFX fields, 608 points wide: two columns.
+    assert_eq!(field_columns(608.0, 16.0, 4), 2);
     assert_eq!(field_columns(3000.0, 16.0, 6), MAX_FIELD_COLUMNS);
 }

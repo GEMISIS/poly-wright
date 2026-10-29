@@ -3,7 +3,9 @@
 //! nothing, and it runs again when the agents or the models change and
 //! when the user asks.
 
+use panel_spec::slice::{Actor, Origin};
 use polywright_backend::BackendStatus;
+use polywright_context::{Envelope, Mutation};
 use polywright_core::capability::{ConnectHow, ProviderAuth, ProviderInfo, ProviderOffer};
 use polywright_core::worker::{Event, PanelCommand, PanelEvent};
 use polywright_testkit::wait_until;
@@ -12,6 +14,7 @@ use serde_json::json;
 use polywright_core::store::StateStore;
 
 use super::*;
+use crate::panel_host::tests::wait_for;
 use crate::tests::routing::{mine, obj};
 use crate::tests::support::{Rig, Unit};
 
@@ -151,6 +154,105 @@ fn a_change_of_agents_or_models_and_a_press_check_again() {
         agents: vec!["mesh-checker".to_owned()],
     });
     wait_until("checked when asked", &mut || checked());
+    unit.service.stop_panels();
+}
+
+/// Apply `mutation` to `unit`'s model, as the user.
+fn apply(unit: &Unit, mutation: Mutation) {
+    let envelope = Envelope::new(mutation, Actor::User, Origin::System);
+    unit.service.model().apply(envelope).unwrap();
+}
+
+/// A command item `command/<id>` running `argv`.
+fn command(unit: &Unit, id: &str, argv: &[&str]) {
+    let fields = json!({"title": format!("Run {id}"), "argv": argv});
+    apply(
+        unit,
+        Mutation::CreateItem {
+            kind: polywright_core::kind::COMMAND.to_owned(),
+            id: Some(id.to_owned()),
+            fields: fields.as_object().cloned().unwrap(),
+        },
+    );
+}
+
+#[test]
+fn a_command_whose_program_is_missing_is_published_with_why_and_nothing_runs() {
+    let unit = Rig::new(Vec::new()).unit();
+    command(
+        &unit,
+        "playtest",
+        &["polywright-no-such-program", "--path", "."],
+    );
+    command(&unit, "list", &["ls"]);
+    unit.link.drain();
+    unit.service.check_agents(None);
+    let blocked = unit.service.panels.availability.blocked();
+    assert_eq!(
+        blocked.get("command/playtest").map(String::as_str),
+        Some("polywright-no-such-program isn't installed")
+    );
+    assert!(!blocked.contains_key("command/list"), "{blocked:?}");
+    let sent = published(&unit);
+    assert!(sent.last().unwrap().contains_key("command/playtest"));
+    // A press is refused with why: no approval asked, nothing started.
+    unit.service.panel(PanelCommand::Run {
+        panel: "p".to_owned(),
+        command: "command/playtest".to_owned(),
+    });
+    let refused = wait_for(&unit, "the refusal", |event| match event {
+        Event::Panel(PanelEvent::Refused { errors, .. }) => Some(errors.clone()),
+        Event::Panel(PanelEvent::Approval { .. }) => panic!("a missing program is never asked"),
+        _ => None,
+    });
+    assert_eq!(
+        refused[0].message,
+        "“Run playtest” can't run: polywright-no-such-program isn't installed"
+    );
+    let items = unit.service.model().backend().load_all_items().unwrap();
+    let mut kinds = items.iter().map(|item| item.kind.as_str());
+    assert!(kinds.all(|kind| kind != polywright_core::kind::RUN));
+}
+
+#[test]
+fn a_change_of_a_command_and_check_again_look_again() {
+    let unit = Rig::new(Vec::new()).unit();
+    command(&unit, "playtest", &["polywright-no-such-program"]);
+    unit.service.start_panels();
+    let blocked = || unit.service.panels.availability.blocked();
+    // On open.
+    wait_until("checked on open", &mut || {
+        blocked().contains_key("command/playtest")
+    });
+    // Checking something else keeps what was found of it.
+    unit.service.check_agents(Some(&["scout".to_owned()]));
+    assert!(blocked().contains_key("command/playtest"));
+    // Its program changed to one that is there: checked again.
+    apply(
+        &unit,
+        Mutation::SetField {
+            item: "command/playtest".to_owned(),
+            path: "/argv".to_owned(),
+            value: json!(["ls"]),
+        },
+    );
+    wait_until("checked when it changed", &mut || blocked().is_empty());
+    // Asked again, a deleted one is forgotten.
+    lock(&unit.service.panels.availability.blocked)
+        .insert("command/playtest".to_owned(), "stale".to_owned());
+    apply(
+        &unit,
+        Mutation::DeleteItem {
+            item: "command/playtest".to_owned(),
+        },
+    );
+    lock(&unit.service.panels.availability.blocked)
+        .insert("command/playtest".to_owned(), "stale".to_owned());
+    unit.service.panel(PanelCommand::CheckAgents {
+        panel: "p".to_owned(),
+        agents: vec!["command/playtest".to_owned()],
+    });
+    wait_until("checked when asked", &mut || blocked().is_empty());
     unit.service.stop_panels();
 }
 

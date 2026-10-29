@@ -187,3 +187,55 @@ fn a_run_that_cant_start_says_why() {
     elsewhere.cwd = Some("../outside".to_owned());
     assert!(start(rig.temp.path(), &elsewhere, &rig.jobs, done()).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_command_whose_program_is_missing_says_so_without_running_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = TempProject::named("m")
+        .with_file("sub/tool", "#!/bin/sh\ntouch ran\n")
+        .with_file("sub/plain", "not a program\n")
+        .with_file("bin/godot", "#!/bin/sh\ntouch ran\n");
+    let root = temp.path();
+    let mode = std::fs::Permissions::from_mode(0o755);
+    std::fs::set_permissions(root.join("bin/godot"), mode).unwrap();
+    let why = |spec: &CommandSpec| unavailable(root, spec);
+    assert_eq!(
+        why(&spec(&["polywright-no-such-program", "--path", "."])).as_deref(),
+        Some("polywright-no-such-program isn't installed")
+    );
+    // On PolyWright's PATH.
+    assert_eq!(why(&spec(&["sh", "-c", "true"])), None);
+    // Its own PATH is the one it runs with.
+    let mut own = spec(&["godot", "--path", "."]);
+    own.env
+        .insert("PATH".to_owned(), root.join("bin").display().to_string());
+    assert_eq!(why(&own), None);
+    own.env.insert("PATH".to_owned(), "/nowhere".to_owned());
+    assert_eq!(why(&own).as_deref(), Some("godot isn't installed"));
+    own.env
+        .insert("PATH".to_owned(), root.join("sub").display().to_string());
+    let mut plain = own.clone();
+    plain.argv = vec!["plain".to_owned()];
+    assert_eq!(
+        why(&plain).as_deref(),
+        Some("plain isn't installed"),
+        "not executable"
+    );
+    // Named by its path, from the folder it runs in.
+    let mut script = spec(&["./tool"]);
+    script.cwd = Some("sub".to_owned());
+    assert_eq!(why(&script), None, "a script runs through its interpreter");
+    script.argv = vec!["./missing.sh".to_owned()];
+    assert_eq!(why(&script).as_deref(), Some("./missing.sh isn't there"));
+    assert_eq!(
+        why(&spec(&["./tool"])).as_deref(),
+        Some("./tool isn't there")
+    );
+    // What can't start at all says why.
+    assert!(why(&spec(&[])).unwrap().contains("names no program"));
+    let mut elsewhere = spec(&["true"]);
+    elsewhere.cwd = Some("../outside".to_owned());
+    assert!(why(&elsewhere).is_some());
+    assert!(!root.join("sub/ran").exists() && !root.join("ran").exists());
+}

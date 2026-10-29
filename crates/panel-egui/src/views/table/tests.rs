@@ -442,6 +442,53 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
 }
 
 #[test]
+fn a_cell_cut_short_shows_whole_on_hover() {
+    // Live run 11's Build Progress Decisions: "One setup note before I
+    // propose: Godot isn't in the installed tools check_envir..." could not
+    // be read anywhere.
+    let long = "One setup note before I propose: Godot isn't in the installed tools \
+                check_environment knows, so I will ask before running it.";
+    let decision = item(
+        "decision",
+        "d1",
+        json!({"summary": long, "status": "accepted"}),
+    );
+    let bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![decision.clone()],
+    })
+    .props(json!({"columns": ["summary", "status"]}));
+    let mut harness = view_harness(Table, bench, egui::vec2(420.0, 300.0));
+    let row = harness.get_by_role_and_label(Role::Button, long).rect();
+    harness.hover_at(row.center());
+    for _ in 0..90 {
+        harness.step();
+    }
+    assert!(
+        harness.query_by_role_and_label(Role::Label, long).is_some(),
+        "the whole summary on hover"
+    );
+    // A cell that fits says nothing more.
+    let columns = columns_of(&["summary", "status"]);
+    assert_eq!(row_hover(&decision, &[], &columns[2..]), None);
+    assert_eq!(
+        row_hover(&decision, &[&columns[0]], &columns[1..]).as_deref(),
+        Some(format!("{long}\nstatus: accepted").as_str())
+    );
+}
+
+/// Columns of `specs`, each headed by its spec.
+fn columns_of(specs: &[&str]) -> Vec<Column> {
+    specs
+        .iter()
+        .map(|spec| Column {
+            spec: (*spec).to_owned(),
+            header: (*spec).to_owned(),
+            unit: None,
+        })
+        .collect()
+}
+
+#[test]
 fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
     // Live run 10's Godot table listed files' sizes as bare byte counts.
     let files = vec![

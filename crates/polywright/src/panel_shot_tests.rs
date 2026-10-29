@@ -238,6 +238,9 @@ fn a_scene_s_host_answers_from_its_model_and_media() {
     model
         .unavailable
         .insert("painter".into(), "no model draws".into());
+    model
+        .unavailable
+        .insert("command/playtest".into(), "godot isn't installed".into());
     let slices = |_: &Binding, _: &ViewState| ModelSlice::Pending;
     let scene = Scene {
         spec: &spec,
@@ -253,6 +256,11 @@ fn a_scene_s_host_answers_from_its_model_and_media() {
         Some("no model draws")
     );
     assert_eq!(host.agent_unavailable("scout"), None);
+    assert_eq!(
+        host.command_unavailable("command/playtest").as_deref(),
+        Some("godot isn't installed")
+    );
+    assert_eq!(host.command_unavailable("command/test"), None);
     assert!(host.kind_schema("entry").is_some());
     assert_eq!(host.kind_schema("ghost"), None);
     assert_eq!(host.pickable("entry").len(), 1);

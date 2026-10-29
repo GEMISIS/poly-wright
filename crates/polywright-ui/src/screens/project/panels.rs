@@ -415,7 +415,18 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             std::mem::take(&mut out.refreshes),
         ));
         let state = out.state_changed.then(|| page.view.view_state().clone());
+        let opens = std::mem::take(&mut out.opens);
         handle(ctx, id, out, state);
+        open_clicked(ui.ctx(), ctx, &opens);
+    }
+}
+
+/// Open the items clicked in a panel's views with nothing else to do on a
+/// click, where PolyWright keeps them (a task in the drawer, a file in
+/// the editor); an item it has no place for is left.
+pub(crate) fn open_clicked(egui: &Context, ctx: &mut Ctx<'_>, keys: &[String]) {
+    for request in keys.iter().filter_map(|key| super::open::item_request(key)) {
+        super::open::request(egui, ctx, &request);
     }
 }
 

@@ -1,18 +1,25 @@
 //! `view.log`: the mutation log, newest first.
 //!
-//! One line per entry: when, who, and what changed, in words. Long lines
-//! are cut with an ellipsis, never wrapped past the room. A click is
+//! Each entry: when and who on a quiet line, what changed under it in
+//! words, on up to [`WHAT_LINES`] lines; longer is cut with an ellipsis
+//! (the whole of it on hover), never wrapped past the room. A click is
 //! reported as the key of the item the entry touched.
 
-use egui::{Sense, Ui, pos2, vec2};
+use egui::text::LayoutJob;
+use egui::{Sense, TextFormat, Ui, pos2, vec2};
 use panel_spec::slice::{Actor, ModelSlice, Mutation};
 
 use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
 
-/// A line's height.
-pub const ROW: f32 = 24.0;
+/// An entry's height: its when-and-who line and [`WHAT_LINES`] lines of
+/// what changed.
+pub const ROW: f32 = 56.0;
+/// How many lines what an entry changed takes before it is cut (live run
+/// 11's Playtest log, 260 points wide, cut every entry after "created
+/// co").
+pub const WHAT_LINES: usize = 2;
 /// The tallest the log gets before it scrolls.
 pub const MAX_HEIGHT: f32 = 360.0;
 /// What an empty log says.
@@ -150,19 +157,29 @@ impl ViewComponent for Log {
                     if response.hovered() {
                         ui.painter().rect_filled(rect, 6.0, theme.raised_hover);
                     }
-                    let text = format!(
-                        "{}  {}  {}",
-                        when(&entry.at),
-                        actor_name(&entry.actor),
-                        describe(&entry.mutation)
+                    let said = format!("{}  {}", when(&entry.at), actor_name(&entry.actor));
+                    let what = describe(&entry.mutation);
+                    let width = rect.width() - 16.0;
+                    let (head, _) = fit::line(ui, &said, theme.font(theme.caption_size), width);
+                    let mut job = LayoutJob::single_section(
+                        fit::one_line(&what),
+                        TextFormat::simple(theme.font(theme.body_size), theme.text),
                     );
-                    let (galley, _) =
-                        fit::line(ui, &text, theme.font(theme.body_size), rect.width() - 16.0);
-                    ui.painter().galley(
-                        pos2(rect.left() + 8.0, rect.center().y - galley.size().y / 2.0),
-                        galley,
-                        theme.text,
-                    );
+                    job.wrap.max_width = width.max(0.0);
+                    job.wrap.max_rows = WHAT_LINES;
+                    let body = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                    let top = rect.top() + 6.0;
+                    let below = top + head.size().y + 2.0;
+                    ui.painter()
+                        .galley(pos2(rect.left() + 8.0, top), head, theme.text_secondary);
+                    let cut = body.elided;
+                    ui.painter()
+                        .galley(pos2(rect.left() + 8.0, below), body, theme.text);
+                    let text = format!("{said}  {what}");
+                    let response = match cut {
+                        true => response.on_hover_text(&text),
+                        false => response,
+                    };
                     let name = text.clone();
                     response.widget_info(move || {
                         egui::WidgetInfo::labeled(egui::Role::ListItem, true, name.clone())

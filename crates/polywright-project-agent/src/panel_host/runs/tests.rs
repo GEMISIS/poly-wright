@@ -206,12 +206,59 @@ fn what_is_not_a_runnable_command_is_refused() {
             _ => None,
         });
     }
+    // A program that isn't there is refused before anything starts.
     press(&unit, "nowhere");
-    let why = wait_for(&unit, "the start failure", |event| match event {
+    let why = wait_for(&unit, "the missing program", |event| match event {
         Event::Panel(PanelEvent::Refused { errors, .. }) => Some(errors[0].message.clone()),
+        Event::Panel(PanelEvent::Approval { .. }) => panic!("never asked"),
         _ => None,
     });
-    assert!(why.contains("couldn't start"), "{why}");
+    assert_eq!(
+        why,
+        "“Run nowhere” can't run: polywright-no-such-program isn't installed"
+    );
+    let items = unit.service.model().backend().load_all_items().unwrap();
+    assert!(items.iter().all(|record| record.kind.as_str() != RUN));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_program_that_is_there_but_cant_start_says_why() {
+    // Its program is there, but its arguments are longer than the system
+    // takes: it won't start it.
+    let long = "x".repeat(4 << 20);
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[("garbage", &["true", &long], "check")],
+    );
+    press(&unit, "garbage");
+    let key = panel_spec::ActionKey::command("command/garbage");
+    let (mut refused, mut failed) = (None, None);
+    wait_until(
+        "the start failure, on the panel and its button",
+        &mut || {
+            for event in unit.link.drain() {
+                match event {
+                    Event::Panel(PanelEvent::Refused { errors, .. }) => {
+                        refused = Some(errors[0].message.clone());
+                    }
+                    Event::Panel(PanelEvent::Actions { actions, .. }) => {
+                        let found = actions.into_iter().find(|action| action.key == key);
+                        if let Some(ActionState::Failed { reason }) =
+                            found.map(|action| action.state)
+                        {
+                            failed = Some(reason);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            refused.is_some() && failed.is_some()
+        },
+    );
+    for why in [refused.unwrap(), failed.unwrap()] {
+        assert!(why.contains("couldn't start"), "{why}");
+    }
     assert_eq!(ended_run(&unit)["status"], "failed");
 }
 
@@ -397,7 +444,6 @@ fn a_failed_run_says_why_on_its_button() {
                 ],
                 "check",
             ),
-            ("nowhere", &["polywright-no-such-program"], "check"),
             ("good", &["true"], "check"),
         ],
     );
@@ -408,12 +454,6 @@ fn a_failed_run_says_why_on_its_button() {
         ActionState::Failed {
             reason: "no such file".to_owned()
         }
-    );
-    press(&unit, "nowhere");
-    let failed = state_told(&unit, "nowhere", "failed");
-    assert!(
-        matches!(&failed.state, ActionState::Failed { reason } if reason.contains("couldn't start")),
-        "{failed:?}"
     );
     press(&unit, "good");
     state_told(&unit, "good", "done");

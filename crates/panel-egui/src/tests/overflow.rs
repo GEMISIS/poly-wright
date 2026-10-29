@@ -308,6 +308,110 @@ fn an_editors_controls_stay_in_its_pane_whatever_the_window() {
     }
 }
 
+/// Live run 11's Pixel Art: four buttons over the panel, and a picture
+/// whose slot holds two pictures (a key pose and a sheet), so a row of
+/// them stands over the picture with the unsaved-edits badge.
+fn run11_host() -> FakeHost {
+    let mut host = studio_host();
+    let honolulu = host.items.get_mut("brand_asset/honolulu").unwrap();
+    let mut key = honolulu.parts[0].clone();
+    key.path = Some("assets/honolulu-key.png".into());
+    key.working = None;
+    honolulu.parts.push(key);
+    host
+}
+
+/// Live run 11's Pixel Art layout: pickers on the left; tabs on the
+/// right, the picture beside the animation over the strip and fields.
+const RUN11: &str = r#"
+panel_id: pixel
+title: "Pixel Art"
+layout:
+  split:
+    direction: horizontal
+    ratio: 0.28
+    a: assets
+    b:
+      tabs:
+        - title: Hero
+          content:
+            split:
+              direction: vertical
+              ratio: 0.65
+              a: { split: { direction: horizontal, ratio: 0.55, a: preview, b: play } }
+              b: { split: { direction: horizontal, ratio: 0.5, a: strip, b: details } }
+        - title: Tiles
+          content: { single: strip }
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Remake }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Add one }]
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.image_canvas
+    bind: { item: $asset, asset: content }
+    controllers: [ctl.navigate, ctl.pixel_edit]
+  - slot: play
+    component: view.animation
+    bind: { linked: ["sprite/hero", frames] }
+    controllers: [ctl.transport]
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: ["sprite/hero", frames] }
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    controllers: [ctl.field_edit]
+"#;
+
+#[test]
+fn an_editor_with_a_row_of_pictures_keeps_save_in_its_pane_at_1200_by_800() {
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let mut harness = panel_harness(view_of(RUN11, None), run11_host(), size);
+        // The app's spacing: its controls are taller than egui's own.
+        harness.ctx.all_styles_mut(|style| {
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 4.0);
+            style.spacing.interact_size.y = 28.0;
+        });
+        harness.run_ok();
+        let picture = canvas(&harness);
+        // The pane's end: the animation's card beside it ends there, and
+        // the strip's card starts a gap under it.
+        let all = cards(&harness);
+        let beside = all
+            .iter()
+            .filter(|card| card.left() > picture.right() && card.top() < picture.center().y)
+            .map(|card| card.bottom())
+            .fold(f32::INFINITY, f32::min);
+        let under = all
+            .iter()
+            .filter(|card| card.top() > picture.bottom() && card.left() < picture.center().x)
+            .map(|card| card.top())
+            .fold(f32::INFINITY, f32::min);
+        for label in [crate::packs::pixel::SAVE, "Pencil"] {
+            let control = harness.get_by_label(label).rect();
+            assert!(
+                control.bottom() <= beside - 8.0 && control.bottom() < under,
+                "at {size:?} {label} ends at {} but its pane at {beside} (the next at {under})",
+                control.bottom(),
+            );
+        }
+        // Every card of the pane ends with the pane: none runs into the
+        // one under it.
+        for card in all.iter().filter(|card| card.contains(picture.center())) {
+            assert!(card.bottom() < under, "{card:?} runs past {under}");
+        }
+    }
+}
+
 /// Live run 10's Tileset tab: a list filling the top half of a vertical
 /// split, a picture with its tools under it.
 const OVER_AND_UNDER: &str = r#"
@@ -536,6 +640,81 @@ components:
     controllers: [ctl.transport]
 "#;
 
+/// Live run 11's Music tab: a list beside a player over four fields (a
+/// title, a description, two numbers).
+const LIST_BESIDE_PLAYER_AND_FIELDS: &str = r#"
+panel_id: music
+title: "Music"
+header:
+  - component: view.agent_status
+    bind: { item: agent/brand-asset-maker }
+  - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset }]
+layout:
+  tabs:
+    - title: Music
+      content:
+        split:
+          direction: horizontal
+          ratio: 0.45
+          a: assets
+          b: { split: { direction: vertical, ratio: 0.4, a: music, b: details } }
+    - title: Other
+      content: { single: assets }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: music
+    component: view.audio
+    bind: { item: sfx/song, asset: audio }
+    controllers: [ctl.transport]
+  - slot: details
+    component: view.field_grid
+    bind: { item: $asset }
+    props: { fields: [title, rights_notes, type, weight] }
+    controllers: [ctl.field_edit]
+"#;
+
+#[test]
+fn a_player_over_fields_shows_every_field_at_1200_by_800() {
+    // Live run 11's Music & SFX: the fields beside the list were one
+    // column, Duration under the fold.
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        // Each field with a line of help under it, as a live kind's are.
+        let mut host = music_host();
+        let mut schema = crate::tests::brand_schema();
+        let properties = schema["properties"].as_object_mut().unwrap();
+        for (name, field) in properties.iter_mut() {
+            field["description"] = json!(format!("What the {name} is."));
+        }
+        host.schemas.insert("brand_asset".into(), schema);
+        let mut harness = panel_harness(view_of(LIST_BESIDE_PLAYER_AND_FIELDS, None), host, size);
+        harness.ctx.all_styles_mut(|style| {
+            style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+            style.spacing.button_padding = egui::vec2(12.0, 4.0);
+            style.spacing.interact_size.y = 28.0;
+        });
+        harness.run_ok();
+        let last = harness
+            .get_by_role_and_label(egui::Role::Slider, "Weight")
+            .rect();
+        let card = cards(&harness)
+            .into_iter()
+            .filter(|card| card.contains(last.center()))
+            .min_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("the fields' card");
+        assert!(
+            last.bottom() < card.bottom() - 8.0,
+            "at {size:?} the last field ends at {}, past its card at {}",
+            last.bottom(),
+            card.bottom()
+        );
+    }
+}
+
 /// Three agents' statuses over a button and a list.
 const STATUSES: &str = r#"
 panel_id: review
@@ -657,4 +836,52 @@ fn a_wide_short_pane_of_fields_shows_them_all() {
             last.bottom()
         );
     }
+}
+
+#[test]
+fn a_scrolled_pane_keeps_its_card_and_scrolls_inside_it() {
+    // Live run 11's Level Editor at 1200 x 800: its fields' pane scrolled
+    // card and all, so the card's top edge left and the fields ran up to
+    // the pane's edge with nothing round them.
+    let size = egui::vec2(700.0, 420.0);
+    let mut harness = panel_harness(view_of(TOP_AND_BOTTOM, None), FakeHost::brand(), size);
+    let lowest = |harness: &Harness<'static, Bench>| {
+        cards(harness)
+            .into_iter()
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("the fields' card")
+    };
+    let card = lowest(&harness);
+    let title = harness
+        .get_text_input("Honolulu shoreline reference")
+        .rect();
+    harness.hover_at(card.center());
+    for _ in 0..8 {
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -120.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        harness.step();
+    }
+    harness.run_ok();
+    let moved = harness
+        .get_text_input("Honolulu shoreline reference")
+        .rect();
+    assert!(moved.top() < title.top(), "the fields scrolled: {moved:?}");
+    let after = lowest(&harness);
+    assert_eq!(after, card, "the card stays where the pane is");
+    // What scrolls is clipped inside the card.
+    let clipped = harness
+        .output()
+        .shapes
+        .iter()
+        .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
+        .filter(|shape| {
+            shape.clip_rect.top() > card.top() - 1.0 && shape.clip_rect.top() < card.bottom()
+        })
+        .all(|shape| shape.clip_rect.top() >= card.top());
+    assert!(clipped, "text is clipped inside the card");
 }

@@ -105,6 +105,25 @@ fn viewports_map_pixels_and_screen() {
 }
 
 #[test]
+fn a_small_picture_is_fitted_at_a_whole_scale_on_whole_points() {
+    // Live run 11's 128 x 64 sheet in a well 96 high was drawn 1.25
+    // times: its pixels came out one and two points wide, unevenly.
+    let well = Rect::from_min_size(pos2(372.5, 235.0), vec2(413.0, 96.0));
+    let viewport = Viewport::new(well, [128, 64], [0.0, 0.0], 1.0);
+    assert_eq!(viewport.shown.size(), vec2(128.0, 64.0));
+    assert_eq!(viewport.shown.min, viewport.shown.min.round());
+    assert!(well.contains_rect(viewport.shown));
+    // Room for twice its size: twice, never 2.4 times.
+    let well = Rect::from_min_size(pos2(0.0, 0.0), vec2(420.0, 170.0));
+    let viewport = Viewport::new(well, [128, 64], [0.0, 0.0], 1.0);
+    assert_eq!(viewport.shown.size(), vec2(256.0, 128.0));
+    // A picture larger than its well is shrunk to fit, as before.
+    let well = Rect::from_min_size(pos2(0.0, 0.0), vec2(216.0, 116.0));
+    let viewport = Viewport::new(well, [2048, 1024], [0.0, 0.0], 1.0);
+    assert_eq!(viewport.shown.size(), vec2(200.0, 100.0));
+}
+
+#[test]
 fn a_picture_shows_fitted_with_its_size_and_no_controls_when_view_only() {
     let harness = harness(bench());
     well(&harness);
