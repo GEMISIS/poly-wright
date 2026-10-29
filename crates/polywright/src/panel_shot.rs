@@ -236,6 +236,10 @@ impl ViewHost for SceneHost<'_> {
         self.scene.model.unavailable.get(agent).cloned()
     }
 
+    fn command_unavailable(&self, command: &str) -> Option<String> {
+        self.scene.model.unavailable.get(command).cloned()
+    }
+
     fn kind_policy(&self, kind: &str) -> EditPolicy {
         self.scene
             .model
