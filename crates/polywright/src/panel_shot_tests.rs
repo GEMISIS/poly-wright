@@ -487,8 +487,8 @@ fn level_project(root: &Path, tiles: usize) -> Store {
           contract: tile_map@1\n    spec: { width: 4, height: 3, tileset: tileset, entities: [{ name: start }] }\n\
           refs:\n  - { name: tileset, kind: tile-set }\n",
     );
-    let row = &"gdwsg"[..tiles];
-    let picture = painted(&[row], 8, |letter| match letter {
+    let row: String = "gdwsg".chars().take(tiles).collect();
+    let picture = painted(&[row.as_str()], 8, |letter| match letter {
         'g' => [40, 160, 60, 255],
         'd' => [120, 80, 40, 255],
         'w' => MAGENTA,
