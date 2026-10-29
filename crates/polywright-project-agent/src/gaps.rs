@@ -198,6 +198,8 @@ pub(crate) struct Subjects {
     /// The fields a panel can tune that no code of the project reads, by
     /// kind ([`crate::tuning`]).
     pub(crate) unread: BTreeMap<String, BTreeSet<String>>,
+    /// The gaps in how the values are bound ([`Service::binding_gaps`]).
+    pub(crate) bindings: Vec<String>,
 }
 
 /// The pack of a Run button.
@@ -561,6 +563,7 @@ pub(crate) fn gaps(
     lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
     lines.extend(subjects.missing.iter().cloned());
     lines.extend(crate::tuning::untuned(subjects, specs));
+    lines.extend(subjects.bindings.iter().cloned());
     for (job, _) in &subjects.jobs {
         let planned: Vec<&str> = covers
             .iter()
@@ -771,9 +774,9 @@ impl Service {
             })
         });
         let missing = crate::references::missing(&self.project.root);
-        let unread = crate::tuning::unread(&self.project.root, &self.tunable_fields());
         Subjects {
-            unread,
+            unread: self.unread_fields(),
+            bindings: self.binding_gaps(),
             kinds,
             missing: missing
                 .iter()

@@ -14,13 +14,17 @@
 //!   cut where the index puts them;
 //! - each part a media piece did not fill, with how its piece went, so the
 //!   code names no path for it;
-//! - the slice's items' values (numbers and switches) and the record that
-//!   keeps them, so the code reads a value a panel tunes rather than a
-//!   constant of its own.
+//! - the slice's items' values (numbers and switches), each item's values
+//!   file, and the two ways to bind them ([`VALUES`]): a values file the
+//!   code loads, or named constants marked for PolyWright
+//!   ([`polywright_context::bound`]). The code never reads PolyWright's own
+//!   `.polywright/` folder: live run 7's coder, told to read the values
+//!   "from the item's record", parsed `.polywright/items/*.yaml` at run time
+//!   with a YAML reader of its own.
 
 use polywright_backend::tools::SlicePlanned;
 use polywright_core::creation::CreationRecord;
-use polywright_core::item::ItemKey;
+use polywright_core::item::{ItemKey, ItemRecord};
 use serde_json::Value;
 
 use crate::service::Service;
@@ -37,10 +41,17 @@ pub(crate) const MISSING: &str = "Planned, but not made, so no file is there: na
 
 /// What the code task is told before the items' values.
 pub(crate) const VALUES: &str = "The items' values, which the user tunes in PolyWright's \
-    panels. Code that uses one reads it at run time from the item's record listed (a YAML \
-    file: the value under its `fields:`), falling back to the value listed only when the \
-    record can't be read, and names what holds it after the field (move_speed), so a change \
-    made in a panel changes the project. Never keep a value of your own for one:";
+    panels. The project's code never reads PolyWright's own `.polywright/` folder (not its \
+    records, not anything in it). Bind the values one way for the whole project, picked by \
+    how it is built, and say which in your summary. A values file, for a project that ships \
+    data files and loads them at run time (a Godot, web or Python game): write each item's \
+    values as a JSON object of its fields (`{\"speed\": 120}`) at exactly the values file \
+    listed, and load it at run time; PolyWright rewrites it when a panel changes a value. \
+    Constants, for a project whose values are compiled in: define each value once, as a named \
+    constant with a plain literal, and end its line with a comment `polywright: \
+    <item>.<field>` (`const MOVE_SPEED := 120.0 # polywright: character/frog-hero.speed`); \
+    PolyWright rewrites that literal when a panel changes the value. Either way, never keep a \
+    value of your own for one:";
 
 /// The longest index the code task is shown whole, in bytes.
 pub(crate) const MAX_INDEX: usize = 3_000;
@@ -83,13 +94,17 @@ pub(crate) fn tuned(fields: &serde_json::Map<String, Value>) -> Vec<String> {
         .collect()
 }
 
-/// The record of the item `key` (`kind/id`), relative to the project.
-pub(crate) fn record_path(key: &str) -> String {
-    format!(
-        "{}/{}/{key}.{}",
-        polywright_context::MARKER_DIR,
-        polywright_context::backend::ITEMS_DIR,
-        polywright_context::backend::RECORD_EXTENSION
+/// Where the values file of the item `key` (`kind/id`) goes: the one its
+/// values part holds, else [`polywright_context::bound::values_path`].
+pub(crate) fn values_file(item: Option<&ItemRecord>, key: &str) -> String {
+    let held = item
+        .into_iter()
+        .flat_map(|item| &item.parts)
+        .find(|part| part.slot == polywright_context::bound::VALUES_SLOT);
+    let (kind, id) = key.split_once('/').unwrap_or((key, key));
+    held.map_or_else(
+        || polywright_context::bound::values_path(kind, id),
+        |part| part.path.to_string(),
     )
 }
 
@@ -165,17 +180,17 @@ impl Service {
         }
         for planned in &plan.items {
             let key = format!("{}/{}", planned.kind, planned.item);
-            let fields = ItemKey::parse(&key)
+            let item = ItemKey::parse(&key)
                 .ok()
-                .and_then(|key| self.store.load_item(&key).ok().flatten())
-                .map(|item| item.fields)
-                .unwrap_or_default();
-            let values = tuned(&fields);
+                .and_then(|key| self.store.load_item(&key).ok().flatten());
+            let fields = item.as_ref().map(|item| item.fields.clone());
+            let values = tuned(&fields.unwrap_or_default());
             if !values.is_empty() {
-                let record = record_path(&key);
-                landed
-                    .values
-                    .push(format!("- {key}, in {record}: {}", values.join(", ")));
+                let file = values_file(item.as_ref(), &key);
+                landed.values.push(format!(
+                    "- {key} (values file: {file}): {}",
+                    values.join(", ")
+                ));
             }
         }
         landed

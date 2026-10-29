@@ -600,9 +600,8 @@ impl Service {
         let items = self.store.load_all_items().unwrap_or_default();
         let mut text = format!("Jobs:\n{}", jobs.text());
         let tunable = self.tunable_fields();
-        let words: std::collections::BTreeSet<String> =
-            tunable.values().flatten().cloned().collect();
-        let read = crate::tuning::read_by_code(&self.project.root, &words);
+        let root = &self.project.root;
+        let texts = crate::tuning::code_texts(root);
         let none = std::collections::BTreeSet::new();
         let lines: Vec<String> = items
             .iter()
@@ -616,6 +615,8 @@ impl Service {
                 if !parts.is_empty() {
                     said.push(format!("parts: {}", parts.join(", ")));
                 }
+                let read =
+                    (!texts.is_empty()).then(|| crate::tuning::read_fields(root, item, &texts));
                 let values = crate::tuning::values_words(fields, read.as_ref());
                 if !values.is_empty() {
                     said.push(values);

@@ -429,7 +429,17 @@ then take the `blocked` edge so the summary asks the user.
   project uses git, make sure `.gitignore` lists the tool's output folder.
 - Stay inside this working copy. Never edit anything under `.polywright/`:
   it is PolyWright's own state. The files `maintained` names are the one
-  exception.
+  exception. The project's code never reads `.polywright/` either, at run
+  time or build time: not its item records, not anything in it.
+- Values a panel tunes (`task` lists the items' values) are bound one way
+  for the whole project, picked by how it is built; say which in your
+  summary. A project that ships data files and loads them at run time (a
+  Godot, web or Python game) reads each item's values file: a JSON object
+  of its fields, at exactly the path `task` lists. A project whose values
+  are compiled in defines each value once as a named constant with a plain
+  literal, its line ending in a comment `polywright: <item>.<field>`
+  (`const MOVE_SPEED := 120.0 # polywright: character/frog-hero.speed`).
+  PolyWright rewrites that file or literal when the user changes the value.
 - Do not commit, push, or switch or create branches. PolyWright commits this
   working copy itself when you finish, and the user applies or discards it.
 - Add a dependency only when the plan or the task calls for it; record it in
@@ -560,7 +570,7 @@ check:
 - Correctness: does it do what `task` asks, meet every line of `acceptance`,
   and respect every line of `constraints`?
 - Scope: nothing beyond what the task needs, nothing under `.polywright/`,
-  no commits. A change outside `focus` is right when the task needs it and
+  no code that reads `.polywright/`, no commits. A change outside `focus` is right when the task needs it and
   it is made properly (the fix where the problem is, not a workaround);
   check that `changelog` or `decisions` says why.
 - Tests: do they prove the acceptance criteria, or only exercise the code?

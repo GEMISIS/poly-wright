@@ -255,11 +255,30 @@ type = "number"
     let input = unit.service.jobs_input().unwrap();
     let neither = "- character/frog (values no code reads, so tune none: hop_strength, move_speed)";
     assert!(input.ends_with(neither), "{input}");
+    // Code that only names a field, as live run 7's did while parsing
+    // PolyWright's records, doesn't read it.
     std::fs::write(
         root.join("player.gd"),
         "var speed = fields[\"move_speed\"]\n",
     )
     .unwrap();
+    let input = unit.service.jobs_input().unwrap();
+    assert!(input.ends_with(neither), "{input}");
+    // Bound to a constant the code defines once, it is read.
+    std::fs::write(
+        root.join("player.gd"),
+        "const MOVE_SPEED = 90 # polywright: character/frog.move_speed\n",
+    )
+    .unwrap();
+    let mut bound = frog.clone();
+    bound
+        .constants
+        .push(polywright_context::bound::ConstantBinding {
+            field: "move_speed".into(),
+            path: panel_spec::path::ProjectPath::new("player.gd").unwrap(),
+            name: "MOVE_SPEED".into(),
+        });
+    unit.rig.store.inner.save_item(&bound).unwrap();
     let input = unit.service.jobs_input().unwrap();
     assert!(
         input.contains(
@@ -1302,6 +1321,6 @@ states = [{ name = "idle", frames = 4 }]
     assert_eq!(landed.missing, ["- track/loop: failed: no model"]);
     assert_eq!(
         landed.values,
-        ["- character/frog, in .polywright/items/character/frog.yaml: move_speed = 90"]
+        ["- character/frog (values file: data/character/frog.json): move_speed = 90"]
     );
 }

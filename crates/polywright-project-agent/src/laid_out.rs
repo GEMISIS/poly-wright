@@ -17,6 +17,11 @@
 //! store once they landed ([`crate::place`]). A file anywhere else, or one
 //! the item already holds, is left alone; no item is made.
 //!
+//! A task's code binds its items' values the same way
+//! ([`polywright_context::bound`]): a JSON object it writes at an item's
+//! values file path becomes that item's values part, and a constant it
+//! marks `polywright: <item>.<field>` is bound to that field.
+//!
 //! Only the run's own items take a file: ones in its workspace (as it was
 //! given them, or as it made them), and, for a run with a desk, only the
 //! ones its scope lets it change. Each is guarded by the version the run
@@ -26,6 +31,7 @@ use std::collections::BTreeSet;
 
 use chrono::Utc;
 use panel_spec::path::ProjectPath;
+use polywright_context::bound;
 use polywright_context::stage::StagedRun;
 use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, detect_mime};
@@ -139,6 +145,7 @@ impl Service {
                     attached = true;
                 }
             }
+            attached |= bind_values(&workspace.dir, &written, &mut item, &registry);
             if !attached {
                 continue;
             }
@@ -160,6 +167,53 @@ impl Service {
             }
         }
     }
+}
+
+/// Bind `item`'s values to what the task wrote under `dir` (`written`):
+/// a JSON object at its values file's path
+/// ([`bound::values_path`]) becomes its values part, and each constant
+/// a written file marks for one of its fields ([`bound::markers`]) is
+/// bound to it. Whether anything was bound.
+fn bind_values(
+    dir: &std::path::Path,
+    written: &[String],
+    item: &mut ItemRecord,
+    registry: &leviath_core::mime::MimeRegistry,
+) -> bool {
+    let key = item.key().to_string();
+    let values = bound::values_path(item.kind.as_str(), &item.id.0);
+    let mut bound_any = false;
+    let own = format!("{}/", polywright_context::MARKER_DIR);
+    for path in written.iter().filter(|path| !path.starts_with(&own)) {
+        let (Ok(at), Ok(bytes)) = (ProjectPath::new(path), std::fs::read(dir.join(path))) else {
+            continue;
+        };
+        let held = item.parts.iter().any(|part| part.path.as_str() == path);
+        if *path == values && !held && bound::values_of(&bytes).is_ok() {
+            item.parts.retain(|part| part.slot != bound::VALUES_SLOT);
+            item.parts.push(PartRef::detect(
+                bound::VALUES_SLOT,
+                at.clone(),
+                bytes.clone(),
+                registry,
+            ));
+            bound_any = true;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        for marker in bound::markers(&text).into_iter().filter(|m| m.item == key) {
+            let binding = bound::ConstantBinding {
+                field: marker.field,
+                path: at.clone(),
+                name: marker.name,
+            };
+            if !item.constants.contains(&binding) {
+                item.constants.retain(|old| old.field != binding.field);
+                item.constants.push(binding);
+                bound_any = true;
+            }
+        }
+    }
+    bound_any
 }
 
 /// The written files (`written`) whose names clearly name one of `items`'

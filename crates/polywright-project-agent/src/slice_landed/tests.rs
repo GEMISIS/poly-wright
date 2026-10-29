@@ -24,11 +24,34 @@ fn only_numbers_and_switches_are_values_a_panel_tunes() {
 }
 
 #[test]
-fn an_item_s_record_is_under_the_project_s_items() {
+fn an_items_values_file_is_its_values_part_or_goes_under_data() {
+    // Live run 7's coder was pointed at the item's record and read
+    // `.polywright/items/character/frog-hero.yaml` at run time.
     assert_eq!(
-        record_path("character/frog-hero"),
-        ".polywright/items/character/frog-hero.yaml"
+        values_file(None, "character/frog-hero"),
+        "data/character/frog-hero.json"
     );
+    let mut item = ItemRecord::new(
+        polywright_core::kind::KindId::new("character").unwrap(),
+        polywright_core::ItemId("frog-hero".into()),
+    );
+    item.parts.push(polywright_core::item::PartRef::detect(
+        polywright_context::bound::VALUES_SLOT,
+        panel_spec::path::ProjectPath::new("game/frog.json").unwrap(),
+        b"{}".to_vec(),
+        &leviath_core::mime::MimeRegistry::builtin(),
+    ));
+    assert_eq!(
+        values_file(Some(&item), "character/frog-hero"),
+        "game/frog.json"
+    );
+}
+
+#[test]
+fn the_code_is_told_never_to_read_polywrights_folder_and_how_to_bind_values() {
+    assert!(!VALUES.contains("item's record"), "{VALUES}");
+    assert!(VALUES.contains("never reads PolyWright's own `.polywright/` folder"));
+    assert!(VALUES.contains(polywright_context::bound::MARKER));
 }
 
 #[test]

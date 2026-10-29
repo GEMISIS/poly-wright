@@ -240,7 +240,7 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
             crate::slice_landed::MISSING
         ),
         &format!(
-            "{}\n- enemy/slime, in .polywright/items/enemy/slime.yaml: hp = 3",
+            "{}\n- enemy/slime (values file: data/enemy/slime.json): hp = 3",
             crate::slice_landed::VALUES
         ),
     ] {

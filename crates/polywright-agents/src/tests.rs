@@ -1767,6 +1767,31 @@ fn the_coder_and_scaffolder_keep_the_files_panels_show_current() {
 }
 
 #[test]
+fn the_coder_binds_tuned_values_and_never_reads_polywrights_folder() {
+    // Live run 7's coder parsed `.polywright/items/*.yaml` at run time.
+    let catalog = catalog();
+    let graph = &specialist(&catalog, CODER_ID).graph;
+    let writer = stages(graph)
+        .iter()
+        .find(|stage| tools_of(stage).contains(&"edit_file"))
+        .expect("a stage that edits");
+    let prompt = writer["system_prompt"].as_str().expect("a prompt");
+    for words in [
+        "The project's code never reads `.polywright/`",
+        "values file",
+        "`polywright: <item>.<field>`",
+        "say which in your",
+    ] {
+        assert!(prompt.contains(words), "{words}");
+    }
+    let review = stages(graph)
+        .iter()
+        .filter_map(|stage| stage["system_prompt"].as_str())
+        .any(|prompt| prompt.contains("no code that reads `.polywright/`"));
+    assert!(review, "the review checks it");
+}
+
+#[test]
 fn the_coder_writes_a_live_view_client_from_the_protocol_and_checks_it() {
     let catalog = catalog();
     let graph = &specialist(&catalog, CODER_ID).graph;

@@ -1,5 +1,7 @@
 use serde_json::json;
 
+use polywright_core::item::ItemKey;
+
 use super::*;
 
 #[test]
@@ -16,44 +18,115 @@ fn a_panel_tunes_a_kind_s_numbers_and_switches() {
     assert!(tunable(&json!({})).is_empty());
 }
 
-#[test]
-fn a_field_is_read_when_code_names_it_as_a_whole_word() {
-    assert!(names_word("var move_speed = 1", "move_speed"));
-    assert!(names_word("get(\"move_speed\")", "move_speed"));
-    assert!(names_word("move_speed", "move_speed"));
-    assert!(!names_word("var move_speed_max = 1", "move_speed"));
-    assert!(!names_word("remove_speed", "move_speed"));
-    assert!(!names_word("RUN_SPEED", "move_speed"));
+/// The frog of `kind`, its values file at `values` (when given) and its
+/// `move_speed` bound to `MOVE_SPEED` in `player.gd`.
+fn frog(values: Option<&str>) -> ItemRecord {
+    let mut frog = ItemRecord::new(
+        polywright_core::kind::KindId::new("character").unwrap(),
+        polywright_core::ItemId("frog".into()),
+    );
+    if let Some(values) = values {
+        frog.parts.push(polywright_core::item::PartRef::detect(
+            VALUES_SLOT,
+            panel_spec::path::ProjectPath::new(values).unwrap(),
+            b"{}".to_vec(),
+            &leviath_core::mime::MimeRegistry::builtin(),
+        ));
+    }
+    frog.constants
+        .push(polywright_context::bound::ConstantBinding {
+            field: "move_speed".into(),
+            path: panel_spec::path::ProjectPath::new("player.gd").unwrap(),
+            name: "MOVE_SPEED".into(),
+        });
+    frog
 }
 
 #[test]
-fn only_code_counts_and_a_project_with_none_says_nothing() {
+fn a_field_the_code_only_names_is_not_read_and_one_bound_to_it_is() {
+    // Live run 7: the code named every field while parsing PolyWright's
+    // own records; naming a field is not binding it.
     let dir = tempfile::tempdir().unwrap();
-    let words: BTreeSet<String> = ["move_speed", "hop_strength"]
+    let root = dir.path();
+    let words: BTreeSet<String> = ["move_speed", "hop_strength", "lives"]
         .into_iter()
         .map(str::to_string)
         .collect();
     let fields = BTreeMap::from([("character".to_string(), words.clone())]);
-    std::fs::write(dir.path().join("README.md"), "move_speed and hop_strength").unwrap();
-    assert_eq!(read_by_code(dir.path(), &words), None);
-    assert!(unread(dir.path(), &fields).is_empty());
+    let items = [frog(Some("data/character/frog.json"))];
+    std::fs::write(root.join("README.md"), "move_speed and hop_strength").unwrap();
+    assert!(
+        unread(root, &items, &fields).is_empty(),
+        "no code, nothing said"
+    );
     std::fs::write(
-        dir.path().join("player.gd"),
-        "var s = fields[\"move_speed\"]",
+        root.join("player.gd"),
+        "var s = read(\"res://.polywright/items/character/frog.yaml\")[\"move_speed\"]\n",
     )
     .unwrap();
-    let read: Vec<String> = read_by_code(dir.path(), &words)
-        .unwrap()
-        .into_iter()
-        .collect();
-    assert_eq!(read, ["move_speed"]);
-    let left: Vec<String> = unread(dir.path(), &fields)["character"]
+    assert_eq!(
+        unread(root, &items, &fields)["character"],
+        words,
+        "named is not read"
+    );
+    // Bound to a constant the code defines once.
+    std::fs::write(root.join("player.gd"), "const MOVE_SPEED = 90\n").unwrap();
+    let left: Vec<String> = unread(root, &items, &fields)["character"]
         .iter()
         .cloned()
         .collect();
-    assert_eq!(left, ["hop_strength"]);
-    std::fs::write(dir.path().join("hop.gd"), "var h = hop_strength").unwrap();
-    assert!(unread(dir.path(), &fields).is_empty());
+    assert_eq!(left, ["hop_strength", "lives"]);
+    // A member of a values file the code loads, by its path or its folder.
+    std::fs::create_dir_all(root.join("data/character")).unwrap();
+    std::fs::write(
+        root.join("data/character/frog.json"),
+        "{\"hop_strength\": 2}",
+    )
+    .unwrap();
+    std::fs::write(root.join("load.gd"), "load(\"res://data/character/\" + id)").unwrap();
+    let left: Vec<String> = unread(root, &items, &fields)["character"]
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(left, ["lives"]);
+    // A values file at the root, named by its path; an item of another
+    // kind, or merged away, says nothing.
+    let at_root = [frog(Some("frog.json"))];
+    std::fs::write(
+        root.join("frog.json"),
+        "{\"lives\": 3, \"hop_strength\": 1}",
+    )
+    .unwrap();
+    std::fs::write(root.join("load.gd"), "load(\"frog.json\")").unwrap();
+    assert!(unread(root, &at_root, &fields).is_empty());
+    let mut merged = frog(None);
+    merged.tombstone = Some(ItemKey::parse("character/other").unwrap());
+    let other = ItemRecord::new(
+        polywright_core::kind::KindId::new("level").unwrap(),
+        polywright_core::ItemId("one".into()),
+    );
+    assert!(unread(root, &[merged, other], &fields).is_empty());
+}
+
+#[test]
+fn code_that_reads_polywrights_folder_is_a_gap() {
+    let texts = [
+        (
+            "scripts/enemy.gd".to_string(),
+            "load(\"res://.polywright/items/x.yaml\")".to_string(),
+        ),
+        (
+            "scripts/ok.gd".to_string(),
+            "# polywright: character/frog.speed".to_string(),
+        ),
+    ];
+    assert_eq!(
+        own_folder_reads(&texts),
+        [
+            "scripts/enemy.gd reads PolyWright's own .polywright/ folder, which the project's code \
+          never may: bind the values it needs through a values file or marked constants instead."
+        ]
+    );
 }
 
 #[test]
@@ -112,7 +185,8 @@ components:
         ..Subjects::default()
     };
     let line = "Playtest tunes the character's hop_strength, which no code of the project reads: \
-                tuning it changes nothing until the code reads it from the item.";
+                tuning it changes nothing until it is bound to the code, through the item's \
+                values file or a marked constant.";
     assert_eq!(untuned(&subjects, &specs), [line, line]);
     assert!(untuned(&Subjects::default(), &specs).is_empty());
 }

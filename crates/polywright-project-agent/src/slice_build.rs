@@ -228,8 +228,8 @@ pub(crate) const LOADS_LANDED: &str = "Every file the code loads that an agent m
     listed as landed, at its listed path, read as its listed type, a sheet cut as its index says";
 
 /// What the slice's code task is held to when its items have values.
-pub(crate) const READS_VALUES: &str = "Each item value the code uses is read from the item's \
-    record at run time, the listed value only its fallback";
+pub(crate) const READS_VALUES: &str = "Each item value the code uses is bound to it, through \
+    the item's values file or a marked constant, and no code reads `.polywright/`";
 
 /// What the slice's code task is told of its items' parts no other agent
 /// makes, before the list of them and their paths.
