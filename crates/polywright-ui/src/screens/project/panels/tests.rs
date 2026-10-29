@@ -43,14 +43,24 @@ fn an_agent_button_asks_with_everything_it_was_given() {
         halo: Some(0.2),
         slot: Some("sheet".to_owned()),
         only: true,
+        pieces: Some("add".to_owned()),
     };
-    let asked = ask(request);
+    let asked = ask(request.clone());
     assert_eq!(asked.agent, "painter");
     assert_eq!(asked.items, ["art/a"]);
     assert!(asked.region.is_some());
     assert_eq!(asked.halo, Some(0.2));
     assert_eq!(asked.slot.as_deref(), Some("sheet"));
     assert!(asked.only);
+    assert_eq!(asked.pieces, PiecesAsk::Add);
+    // Named by none, or by a word the check refuses, it remakes.
+    for pieces in [None, Some("more".to_owned())] {
+        let asked = ask(InvokeRequest {
+            pieces,
+            ..request.clone()
+        });
+        assert_eq!(asked.pieces, PiecesAsk::Remake);
+    }
 }
 
 #[test]

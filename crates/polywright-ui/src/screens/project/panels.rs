@@ -32,6 +32,7 @@ use panel_spec::presets::PresetLayers;
 use panel_spec::spec::PanelSpec;
 use panel_spec::{Catalog, PanelError};
 use polywright_core::Command;
+use polywright_core::kind::pieces::PiecesAsk;
 use polywright_core::worker::{
     ConflictCard, HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict, SliceRequest,
     selections_for, slice_key,
@@ -528,6 +529,11 @@ pub(crate) fn ask(request: InvokeRequest) -> InvokeAsk {
         only: request.only,
         region: request.region,
         halo: request.halo,
+        pieces: request
+            .pieces
+            .as_deref()
+            .and_then(PiecesAsk::parse)
+            .unwrap_or_default(),
     }
 }
 

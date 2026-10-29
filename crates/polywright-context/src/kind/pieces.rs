@@ -239,6 +239,54 @@ impl PiecesJob {
     }
 }
 
+/// What an agent button asks of a part of several pictures (its
+/// `ctl.invoke` `pieces` param): which of its pieces to draw.
+///
+/// Live run 7's Tileset panel had Regenerate tiles and Request variant
+/// buttons on the tiles part; both remade all six tiles, so asking for a
+/// variant would have drawn over every tile. A variant is one more piece.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PiecesAsk {
+    /// Draw each piece again, in place (the part's count stays).
+    #[default]
+    Remake,
+    /// Draw only the pieces whose file is gone.
+    Missing,
+    /// Draw one more piece, after those the part has, keeping them.
+    Add,
+}
+
+impl PiecesAsk {
+    /// The words a `pieces` param is written in.
+    pub const WORDS: [&str; 3] = ["remake", "missing", "add"];
+
+    /// The ask a `pieces` param's `word` names; `None` for any other.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "remake" => Some(Self::Remake),
+            "missing" => Some(Self::Missing),
+            "add" => Some(Self::Add),
+            _ => None,
+        }
+    }
+
+    /// The dispatch's count and whether it draws only what is missing, for
+    /// a part that holds `held` files: a remake asks for neither (the
+    /// part's names, else its files, count it); an addition asks for one
+    /// file more than it holds, only what is missing, so only the new one
+    /// is drawn.
+    #[must_use]
+    pub fn asked(self, held: usize) -> (Option<u32>, bool) {
+        match self {
+            Self::Remake => (None, false),
+            Self::Missing => (None, true),
+            Self::Add => (Some(held as u32 + 1), true),
+        }
+    }
+}
+
 /// The most words a piece's name has.
 pub const MAX_NAME_WORDS: usize = 4;
 

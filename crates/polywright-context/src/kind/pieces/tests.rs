@@ -186,6 +186,58 @@ fn each_draw_is_told_to_draw_its_one_piece_alone() {
 }
 
 #[test]
+fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
+    assert_eq!(PiecesAsk::default(), PiecesAsk::Remake);
+    for word in PiecesAsk::WORDS {
+        let ask = PiecesAsk::parse(word).unwrap();
+        assert_eq!(serde_json::to_value(ask).unwrap(), word);
+    }
+    assert_eq!(PiecesAsk::parse("variant"), None);
+    assert_eq!(PiecesAsk::Remake.asked(6), (None, false));
+    assert_eq!(PiecesAsk::Missing.asked(6), (None, true));
+    assert_eq!(PiecesAsk::Add.asked(6), (Some(7), true));
+    // Live run 7's Request variant on its six tiles: one new tile, after
+    // them, and none of the six drawn again.
+    let (layout, kind) = (layout(), tiles());
+    let held: Vec<String> = (1..=6)
+        .map(|n| match n {
+            1 => "art/tiles/pond-tiles.png".to_owned(),
+            n => format!("art/tiles/pond-tiles-{n}.png"),
+        })
+        .collect();
+    let names: Vec<String> = ["grass", "dirt", "stone", "water", "leaf", "fly"]
+        .map(str::to_owned)
+        .to_vec();
+    let (count, missing) = PiecesAsk::Add.asked(held.len());
+    let ask = Planning {
+        count,
+        missing,
+        names: &names,
+        held: &held,
+        ..planning(&layout, &kind)
+    };
+    let job = PiecesJob::plan(ask, &|path| held.iter().any(|file| file == path)).unwrap();
+    assert_eq!(job.count, 7);
+    assert_eq!(paths(&job), ["art/tiles/pond-tiles-7.png"]);
+    assert_eq!(job.pieces[0].n, 7);
+    assert_eq!(job.pieces[0].name, None);
+    // A remake draws all six again, in place.
+    let (count, missing) = PiecesAsk::Remake.asked(held.len());
+    let ask = Planning {
+        count,
+        missing,
+        names: &names,
+        held: &held,
+        ..planning(&layout, &kind)
+    };
+    let job = PiecesJob::plan(ask, &|_| true).unwrap();
+    assert_eq!(
+        paths(&job),
+        held.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_piece_s_name_is_what_its_words_begin_with() {
     // Live run 7's plan wrote each piece's region this way.
     for (text, name) in [
