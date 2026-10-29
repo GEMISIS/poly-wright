@@ -160,3 +160,19 @@ fn a_binding_that_can_not_follow_or_a_store_with_no_project_is_left_be() {
     let memory = crate::fixture_tests::memory();
     assert_eq!(memory.check_bindings(&[mira(&p)]), Checked::default());
 }
+
+#[test]
+fn a_field_bound_to_a_constant_the_code_lost_is_locked_in_its_slice_with_why() {
+    let p = project();
+    bound_mira(&p);
+    let catalog = p.store.catalog().unwrap();
+    let slice = |root| crate::query::slice_item(&mira(&p), &catalog, root);
+    assert!(slice(Some(p.root())).locked.is_empty());
+    p.file("scripts/mira.gd", b"AGE = 1\nAGE = 2\n");
+    assert_eq!(
+        slice(Some(p.root())).locked["age"],
+        "age's constant AGE is defined 2 times in scripts/mira.gd, so which one is bound is \
+         unclear"
+    );
+    assert!(slice(None).locked.is_empty());
+}

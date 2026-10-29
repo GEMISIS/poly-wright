@@ -190,3 +190,36 @@ components:
     assert_eq!(untuned(&subjects, &specs), [line, line]);
     assert!(untuned(&Subjects::default(), &specs).is_empty());
 }
+
+#[test]
+fn the_gap_review_flags_code_reading_polywright_and_values_that_drifted() {
+    use crate::tests::support::Rig;
+    use polywright_context::testing::Seed;
+    let rig = Rig::new(Vec::new());
+    let character: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"character\"\nname = \"Character\"\n[fields]\ntype = \"object\"\n\
+         [fields.properties.move_speed]\ntype = \"number\"\n",
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&character).unwrap();
+    let mut item = frog(None);
+    item.fields.insert("move_speed".into(), json!(120));
+    rig.store.inner.save_item(&item).unwrap();
+    let root = rig.project.root.clone();
+    std::fs::write(
+        root.join("player.gd"),
+        "const MOVE_SPEED = 90\nvar r = \"res://.polywright/items\"\n",
+    )
+    .unwrap();
+    let unit = rig.unit();
+    let gaps = unit.service.subjects(None).bindings;
+    assert_eq!(
+        gaps,
+        [
+            "player.gd reads PolyWright's own .polywright/ folder, which the project's code \
+             never may: bind the values it needs through a values file or marked constants \
+             instead.",
+            "character/frog's move_speed is 120, but MOVE_SPEED in player.gd is 90.",
+        ]
+    );
+}

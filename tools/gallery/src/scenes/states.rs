@@ -4,7 +4,11 @@
 //! refusal, a working copy gone stale under an outside edit, and a heavy
 //! transform waiting on Refresh.
 
+use panel_spec::path::ProjectPath;
+use panel_spec::slice::{Actor, Origin};
 use panel_spec::{ErrorCode, PanelError, Where};
+use polywright_context::bound::ConstantBinding;
+use polywright_context::item::ItemKey;
 use polywright_core::Event;
 use polywright_core::worker::{ConflictCard, PanelEvent, SettleOption};
 use serde_json::json;
@@ -12,6 +16,8 @@ use serde_json::json;
 use super::Scene;
 use super::kit::{self, single};
 use crate::art;
+use crate::model::Model;
+use crate::stage::Stage;
 use crate::studio;
 
 /// Every state's scene.
@@ -65,6 +71,7 @@ pub fn scenes() -> Vec<Scene> {
             }));
             stage.settle();
         }),
+        Scene::script("state-broken-binding", broken_binding),
         Scene::script("state-stale-working-copy", |stage| {
             let mut model = studio::model();
             let item = "brand_asset/honolulu-shoreline";
@@ -120,4 +127,73 @@ pub fn scenes() -> Vec<Scene> {
             kit::open(stage, model, &[&yaml]);
         }),
     ]
+}
+
+/// The frog hero's speed bound to `MOVE_SPEED` in `scripts/player.gd`,
+/// which no longer defines it; two other files do: the field can't be
+/// edited, says why, and its item's card offers the fixes.
+fn broken_binding(stage: &mut Stage) {
+    const CHARACTER: &str = "id: character\nname: Character\nfields:\n  type: object\n  \
+        properties:\n    title: { type: string }\n    speed: { type: number }\n    \
+        hit_points: { type: integer }\n";
+    let mut model = Model::new(&[CHARACTER]);
+    model.create(
+        "character",
+        "frog-hero",
+        json!({"title": "Frog Hero", "speed": 120, "hit_points": 3}),
+    );
+    model.file("scripts/player.gd", b"extends CharacterBody2D\n");
+    model.file("scripts/tuning.gd", b"const MOVE_SPEED := 120.0\n");
+    model.file("scripts/old_tuning.gd", b"const MOVE_SPEED := 90.0\n");
+    let key = ItemKey::parse("character/frog-hero").expect("a key");
+    let mut record = model
+        .store
+        .backend()
+        .load_item(&key)
+        .ok()
+        .flatten()
+        .expect("the frog");
+    record.constants = vec![ConstantBinding {
+        field: "speed".to_owned(),
+        path: ProjectPath::new("scripts/player.gd").expect("a path"),
+        name: "MOVE_SPEED".to_owned(),
+    }];
+    model
+        .store
+        .apply_record(record, Actor::User, Origin::System, None)
+        .expect("bound");
+    model.store.check_files();
+    for broken in model.store.broken_bindings() {
+        let mut options: Vec<SettleOption> = broken
+            .candidates
+            .iter()
+            .map(|path| SettleOption {
+                choice: format!("use:{path}"),
+                label: format!("Bind it to {} in {path}", broken.name),
+                loses: "Panel edits change that file's constant from now on.".to_owned(),
+            })
+            .collect();
+        options.push(SettleOption {
+            choice: "agent".to_owned(),
+            label: "Ask the Project Agent to fix it".to_owned(),
+            loses: "Nothing until the agent proposes a fix.".to_owned(),
+        });
+        model.conflicts.push(ConflictCard {
+            id: format!("binding:{}#{}", broken.item, broken.field),
+            item: broken.item.clone(),
+            title: broken.reason(),
+            why: "PolyWright won't change a constant it can't find exactly once, so the field \
+                  can't be edited until its binding is fixed."
+                .to_owned(),
+            options,
+        });
+    }
+    let yaml = single(
+        "frog",
+        "Frog hero",
+        "view.field_grid",
+        "{ item: character/frog-hero }",
+        "    controllers: [ctl.field_edit]\n",
+    );
+    kit::open(stage, model, &[&yaml]);
 }

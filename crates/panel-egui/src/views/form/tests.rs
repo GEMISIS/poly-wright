@@ -124,6 +124,28 @@ fn a_fields_prop_naming_a_field_that_is_not_there_skips_it() {
 }
 
 #[test]
+fn a_locked_field_is_shown_not_edited_and_says_why() {
+    let mut item = crate::tests::item("pet", "rex", json!({"name": "Rex", "age": 3}));
+    item.locked.insert(
+        "age".into(),
+        "age's constant AGE is no longer in scripts/rex.gd".into(),
+    );
+    let mut bench = editable(ModelSlice::Item { item });
+    bench.host.schemas.insert(
+        "pet".into(),
+        json!({"type": "object", "properties": {
+            "name": {"type": "string"}, "age": {"type": "integer"}
+        }}),
+    );
+    let harness = view_harness(FieldGrid, bench, size());
+    let why = format!("age's constant AGE is no longer in scripts/rex.gd. {LOCKED_FIX}");
+    assert!(harness.query_by_label(&why).is_some());
+    // The name is an input; the age only reads.
+    assert_eq!(harness.query_all_by_role(Role::TextInput).count(), 1);
+    assert!(harness.query_by_label("3").is_some());
+}
+
+#[test]
 fn a_field_the_form_cannot_edit_is_never_an_input() {
     let theme = crate::theme::Theme::default();
     let host = crate::tests::FakeHost::brand();
