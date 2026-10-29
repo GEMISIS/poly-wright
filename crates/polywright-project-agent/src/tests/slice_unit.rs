@@ -1788,3 +1788,40 @@ fn a_media_piece_whose_linked_media_landed_nothing_is_told_so() {
     let uses = crate::slice_build::USES_LANDED.to_string();
     assert!(!map.acceptance.contains(&uses), "{:?}", map.acceptance);
 }
+
+#[test]
+fn the_code_is_told_where_each_tile_of_a_sheet_is() {
+    // Live run 14's coder was told only "art/tilesets/pond-meadow-tiles.png
+    // (image/png, 4646x468)", and ordered the tiles by its map.
+    let (rig, record) = pond();
+    let mut tiles = rig
+        .store
+        .inner
+        .load_item(&super::kinds::key("tile-set/pond"))
+        .unwrap()
+        .unwrap();
+    tiles.fields.insert("tile_size".to_string(), json!(16));
+    let mut png = Vec::new();
+    image::RgbaImage::new(112, 16)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    tiles.parts = vec![super::kinds::part(
+        "tiles",
+        "art/tiles/pond-tiles.png",
+        "image/png",
+        &png,
+    )];
+    rig.store.inner.save_item(&tiles).unwrap();
+    let unit = unit(rig, Some(record.clone()));
+    let plan: SlicePlanned = serde_json::from_value(record.slice.clone().unwrap()).unwrap();
+    let landed = unit.service.slice_landed(&plan, &record);
+    assert_eq!(
+        landed.parts[0],
+        "- tile-set/pond's tiles: art/tiles/pond-tiles.png (image/png, 112x16), its index: \
+         {\"columns\":7,\"rows\":1,\"tile_size\":\"16x16\",\"tiles\":[{\"name\":\"grass-top\",\
+         \"x\":0,\"y\":0},{\"name\":\"dirt-fill\",\"x\":16,\"y\":0},{\"name\":\"stone-block\",\
+         \"x\":32,\"y\":0},{\"name\":\"water-surface\",\"x\":48,\"y\":0},{\"name\":\"water-fill\",\
+         \"x\":64,\"y\":0},{\"name\":\"lily-pad\",\"x\":80,\"y\":0},{\"name\":\"sandy-shore\",\
+         \"x\":96,\"y\":0}]}"
+    );
+}

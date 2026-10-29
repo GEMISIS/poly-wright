@@ -662,9 +662,11 @@ same. Build it as Leviath runs media:
   part; each frame then runs as a short step on Spark that copies its
   pose into a small brief, so never design a loop of your own over frames.
 - A produced kind whose slot keeps several pictures (many: a tile set's
-  tiles): the same two stages. For a task on one item's part, PolyWright
-  draws each piece on your picture stage's model, one picture a file, so
-  never design a loop of your own over pieces.
+  tiles), or one sheet of the tiles its item names (`tile_names`, at its
+  `tile_size`): the same two stages. For a task on one item's part,
+  PolyWright draws each piece on your picture stage's model, one picture a
+  piece, and packs a sheet's pieces itself, so never design a loop of your
+  own over pieces, nor a stage that draws the whole sheet.
 - Several produced kinds, each with its own media stage: branch from the
   planning stage, one edge to each media stage, each hinted with the kind it
   makes ("The task is for a tile set's tiles"), each going on to the check

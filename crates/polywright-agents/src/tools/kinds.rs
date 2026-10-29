@@ -48,7 +48,7 @@ pub(super) fn proposed_kind() -> Value {
                         "accepts": text("The mime patterns its files may have, comma-separated: type/subtype, type/* or */*, such as \"image/*\", \"video/mp4\", \"audio/*\", \"model/gltf-binary\" or \"text/markdown\"."),
                         "many": many,
                         "description": text("What goes in it."),
-                        "image_size": text("Only for pictures that must be a set size, such as a game's sprites, icons or tiles: <width>x<height> in pixels, such as \"64x64\". Leave the image_ fields out for photos, art and anything else kept as it is."),
+                        "image_size": text("Only for pictures that must be a set size, such as a game's sprites, icons or tiles: <width>x<height> in pixels, such as \"64x64\". Leave the image_ fields out for photos, art and anything else kept as it is. A tile set's one sheet of tiles takes no image_size: PolyWright sizes it from the item's tile_size and tile_names."),
                         "image_alpha": {"type": "boolean", "description": "true for a transparent background: the picture is cut out of the plain background it was drawn on."},
                         "image_pixel_art": {"type": "boolean", "description": "true for pixel art, scaled with hard edges."},
                         "animation_size": text("Only for a picture that moves, such as a character's sprite: the size of every frame, <width>x<height> in pixels, such as \"64x64\". The slot must accept image/*. The frames are made and edited later; this says what they are."),

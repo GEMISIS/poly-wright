@@ -2830,6 +2830,10 @@ fn the_working_agents_report_what_they_changed_beyond_their_focus() {
         for phrase in [
             "Never a kind for code (a crate, a package, a module or a source file)",
             "An agent that works on code works by its focus and consumes no kind.",
+            // Live run 14's tile set kind declared no sheet size; the sheet
+            // is sized from its tiles, never by the kind's author.
+            "its slot declares `alpha` and `pixel_art` but no `size`, its kind has a \
+             `tile_size` field",
         ] {
             assert!(creator.contains(phrase), "says {phrase:?}");
         }

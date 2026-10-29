@@ -60,6 +60,31 @@ fn a_value_that_describes_a_file_is_never_made_to_control_it() {
 }
 
 #[test]
+fn a_tile_sheet_is_told_with_its_index_of_each_named_tile() {
+    // Live run 14's coder, told only the sheet's path and size, ordered
+    // its tiles by where its map first used them.
+    let fields = |value: Value| value.as_object().unwrap().clone();
+    let pond = fields(json!({"tile_size": 16, "tile_names": ["grass-top", "dirt", "water"]}));
+    assert_eq!(
+        sheet_index(&pond, Some((48, 16))).unwrap(),
+        "{\"columns\":3,\"rows\":1,\"tile_size\":\"16x16\",\"tiles\":[{\"name\":\"grass-top\",\
+         \"x\":0,\"y\":0},{\"name\":\"dirt\",\"x\":16,\"y\":0},{\"name\":\"water\",\"x\":32,\
+         \"y\":0}]}"
+    );
+    // A picture that isn't a whole grid holding every tile has none.
+    for dims in [Some((4646, 468)), Some((32, 16)), None] {
+        assert_eq!(sheet_index(&pond, dims), None, "{dims:?}");
+    }
+    assert_eq!(
+        sheet_index(&fields(json!({"tile_size": 16})), Some((48, 16))),
+        None
+    );
+    let unsized_ = fields(json!({"tile_names": ["a"]}));
+    assert_eq!(sheet_index(&unsized_, Some((48, 16))), None);
+    assert!(LANDED.contains("a tile sheet's tiles are where its index puts them"));
+}
+
+#[test]
 fn a_tile_set_s_picture_is_told_by_its_name_and_place() {
     let names = ["grass-top".to_string(), String::new()];
     assert_eq!(tile_named(&names, 0), ", tile 0: grass-top");
