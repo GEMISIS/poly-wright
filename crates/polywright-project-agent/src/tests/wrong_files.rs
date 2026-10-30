@@ -158,9 +158,13 @@ pub(crate) fn wrong_files() -> Vec<WrongFile> {
             slot: "music",
             name: "one.wav",
             mime: "audio/wav",
-            bytes: wav(61.0),
-            error: ContractError::new("", "a sound of about 60 s (within 0.5 s)", "one of 61.0 s")
-                .fix("make it again at the spec's length, or change the spec's seconds"),
+            bytes: wav(62.0),
+            error: ContractError::new(
+                "",
+                "a sound of about 60 s (within 3%, 58.2-61.8 s)",
+                "one of 62.0 s",
+            )
+            .fix("make it again at the spec's length, or change the spec's seconds"),
         },
         WrongFile {
             item: "portrait/frog",

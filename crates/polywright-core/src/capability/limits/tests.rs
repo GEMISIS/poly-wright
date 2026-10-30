@@ -299,7 +299,7 @@ fn what_a_model_made_counts_only_when_it_shows_a_limit() {
     assert_eq!(limits["lyria-3-clip-preview"].made(), Some(30.8));
     // It made what it was asked (within the tolerance): no limit is shown,
     // yet the record keeps it from being measured again.
-    measured(&mut limits, "lyria-002", 2.3);
+    measured(&mut limits, "lyria-002", 2.05);
     assert!(limits.contains_key("lyria-002"));
     assert_eq!(limits["lyria-002"].made(), None);
     // A shortfall and a measurement: the longer counts.
@@ -364,4 +364,14 @@ fn the_models_to_measure_are_each_maker_of_sound_or_clip_with_no_record() {
         .map(|one| one.model.model)
         .collect();
     assert_eq!(left, ["lyria-002", "veo-3.1-lite"]);
+}
+
+#[test]
+fn a_spec_exceeds_a_limit_only_past_the_band_of_the_limit() {
+    // 60 s against a 30.8 s limit is refused; 31 s against 30.4 is within
+    // 3% of it and passes.
+    assert!(exceeds(60.0, 30.8));
+    assert!(!exceeds(31.0, 30.4));
+    assert!(!exceeds(30.8, 30.0));
+    assert!(exceeds(31.0, 30.0));
 }

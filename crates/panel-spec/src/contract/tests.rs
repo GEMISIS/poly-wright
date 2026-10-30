@@ -826,12 +826,17 @@ fn a_sound_is_checked_by_its_length_within_the_tolerance() {
             ("the length", sound_of(60.0), None),
             ("a little over", sound_of(60.4), None),
             ("a little under", sound_of(59.6), None),
+            ("the edge of the band", sound_of(61.8), None),
             (
-                "a second over",
-                sound_of(61.0),
+                "two seconds over",
+                sound_of(62.0),
                 Some(
-                    ContractError::new("", "a sound of about 60 s (within 0.5 s)", "one of 61.0 s")
-                        .fix("make it again at the spec's length, or change the spec's seconds"),
+                    ContractError::new(
+                        "",
+                        "a sound of about 60 s (within 3%, 58.2-61.8 s)",
+                        "one of 62.0 s",
+                    )
+                    .fix("make it again at the spec's length, or change the spec's seconds"),
                 ),
             ),
             (
@@ -890,8 +895,12 @@ fn a_clip_is_checked_by_its_size_and_length() {
                 "too long",
                 clip_of(640, 480, 12.0),
                 Some(
-                    ContractError::new("", "a clip of about 10 s (within 0.5 s)", "one of 12.0 s")
-                        .fix("make it again at the spec's length, or change the spec's seconds"),
+                    ContractError::new(
+                        "",
+                        "a clip of about 10 s (within 3%, 9.7-10.3 s)",
+                        "one of 12.0 s",
+                    )
+                    .fix("make it again at the spec's length, or change the spec's seconds"),
                 ),
             ),
             (
@@ -1184,4 +1193,38 @@ fn a_piece_is_read_back_from_its_file() {
     assert_eq!(image::piece_name("deck", "deck-red-door.jpg"), "red-door");
     assert_eq!(image::piece_name("deck", "art/other.png"), "other");
     assert_eq!(image::piece_name("deck", "cover"), "cover");
+}
+
+#[test]
+fn a_length_holds_within_three_percent_with_a_floor_for_short_sounds() {
+    assert_eq!(media::band(30.0), (29.1, 30.9));
+    let (least, most) = media::band(60.0);
+    assert!((least - 58.2).abs() < 1e-9 && (most - 61.8).abs() < 1e-9);
+    // A 30.8 s take of a 30 s spec holds, 31.0 s doesn't.
+    assert!(media::within(30.0, 30.8));
+    assert!(!media::within(30.0, 31.0));
+    // A one-second sound effect: 3% would be 30 ms, so the floor admits
+    // a twentieth.
+    assert!(media::within(1.0, 0.97));
+    assert!(media::within(1.0, 1.04));
+    assert!(!media::within(1.0, 0.9));
+    let spec = spec_of(Contract::Audio, json!({"seconds": 30}));
+    assert!(checked(Contract::Audio, &spec, &sound_of(30.8)).is_empty());
+    let refused = checked(Contract::Audio, &spec, &sound_of(31.0));
+    assert_eq!(
+        refused[0].expected,
+        "a sound of about 30 s (within 3%, 29.1-30.9 s)"
+    );
+    assert_eq!(refused[0].actual, "one of 31.0 s");
+}
+
+#[test]
+fn the_schemas_say_the_tolerance_a_length_is_held_to() {
+    let schemas = schemas();
+    for id in ["audio@1", "video@1"] {
+        let said = schemas[id]["spec"]["properties"]["seconds"]["description"]
+            .as_str()
+            .unwrap();
+        assert!(said.contains("within 3% of it (at least 0.05 s"), "{said}");
+    }
 }

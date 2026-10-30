@@ -373,13 +373,13 @@ impl Contract {
             Self::Audio => json!({
                 "loop": switch(false, "Whether it loops seamlessly."),
                 "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600,
-                            "description": "About how long it lasts."},
+                            "description": format!("About how long it lasts. {}", media::tolerance_words())},
             }),
             Self::Video => json!({
                 "width": whole(image::MAX_SIDE, "Its width in pixels."),
                 "height": whole(image::MAX_SIDE, "Its height in pixels."),
                 "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600,
-                            "description": "About how long it lasts."},
+                            "description": format!("About how long it lasts. {}", media::tolerance_words())},
             }),
             Self::Text => json!({
                 "format": {"type": "string", "description": "Its mime type, such as text/markdown."},
