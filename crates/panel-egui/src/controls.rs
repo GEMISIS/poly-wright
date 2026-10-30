@@ -329,14 +329,20 @@ pub fn chips(
     response
 }
 
-/// A row of tabs; `changed` when the user picked one.
+/// A row of tabs, each a tab to a reader; `changed` when the user picked
+/// one.
 pub fn tabs(ui: &mut Ui, id: Id, labels: &[String], selected: &mut usize) -> Response {
     let shown = ui.push_id(id, |ui| {
         // Onto more lines when they don't fit on one.
         ui.horizontal_wrapped(|ui| {
             let mut picked = None;
             for (at, label) in labels.iter().enumerate() {
-                if ui.selectable_label(*selected == at, label).clicked() {
+                let open = *selected == at;
+                let tab = ui.selectable_label(open, label);
+                tab.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Tab, true, open, label.clone())
+                });
+                if tab.clicked() {
                     picked = Some(at);
                 }
             }

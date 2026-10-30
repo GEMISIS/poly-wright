@@ -96,6 +96,7 @@ pub(super) fn video_maker() -> ProjectSpecialist {
                        video model, so sora-2 first and sora-2-pro if it can't."
             .to_string(),
         graph: GRAPH.parse().expect("a JSON graph"),
+        stages: Vec::new(),
         created_at: fixtures::ago(60 * 24).into(),
     }
 }

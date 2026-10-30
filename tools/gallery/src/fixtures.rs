@@ -205,7 +205,6 @@ pub fn finished_task(id: &str, title: &str, minutes_ago: u64) -> TaskRecord {
         }),
         result: Some(TaskResult {
             areas: Vec::new(),
-            beyond_focus: None,
             summary: "Added a quick-add bar above the roadmap. Press N to focus it; Enter adds a \
                       goal to the current quarter."
                 .to_string(),
@@ -223,6 +222,7 @@ pub fn finished_task(id: &str, title: &str, minutes_ago: u64) -> TaskRecord {
             outputs: Vec::new(),
             cost_micros: None,
             notes: Vec::new(),
+            report: None,
         }),
         ..task(id, title, "coder", TaskStatus::Succeeded, minutes_ago)
     }

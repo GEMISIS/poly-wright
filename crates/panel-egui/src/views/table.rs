@@ -42,6 +42,10 @@ pub const MIN_COLUMN: f32 = 56.0;
 pub const MIN_LEAD: f32 = 100.0;
 /// What the table's own frame leaves inside its hairline, on each side.
 pub const INSET: f32 = 4.0;
+/// The widest a column counts towards what its table asks of the split
+/// it is in: a longer text is cut, and read whole on hover, as a list
+/// leaves the whole to the detail beside it.
+pub const FULL_COLUMN: f32 = 240.0;
 /// The most columns a table makes by itself.
 pub const AUTO_COLUMNS: usize = 5;
 /// What marks the sorted column, ascending and descending.
@@ -291,9 +295,10 @@ impl ViewComponent for Table {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                // What it needs to show every column, for the split it is
-                // beside to widen its pane to that.
-                crate::view::keep_least_width(ui, cx, least_width(columns.len()));
+                // What it needs to show every cell of every column whole,
+                // for the split it is beside to widen its pane to that.
+                let natural = natural_widths(ui, cx, items, &columns);
+                crate::view::keep_least_width(ui, cx, least_width(&natural));
                 // The columns there is room for, each still readable: what
                 // each row is, then where it stands, then the rest.
                 let fit = columns_that_fit(columns.len(), ui.available_width());
@@ -323,19 +328,14 @@ impl ViewComponent for Table {
                         for at in shown {
                             let item = &items[order[at]];
                             let running = busy.contains(&item.key);
-                            let (response, cut) =
-                                row(ui, cx, item, (columns, &widths), (at, running));
+                            let response =
+                                row(ui, cx, item, (columns, &widths, &left_out), (at, running));
                             if response.clicked() {
                                 out.clicked = Some(item.key.clone());
                             }
                             if response.hovered() {
                                 out.hovered = Some(item.key.clone());
                             }
-                            let cut: Vec<&Column> = cut.iter().map(|at| &columns[*at]).collect();
-                            let response = match row_hover(item, &cut, &left_out) {
-                                Some(text) => response.on_hover_text(text),
-                                None => response,
-                            };
                             if arrange {
                                 drag_item(ui, cx, state, &item.key, at, &response, &mut out);
                             }
@@ -394,13 +394,21 @@ pub fn keep_floors(widths: &[f32], floors: &[f32]) -> Vec<f32> {
 /// Each column's width: as wide as its widest text, shared out to fit,
 /// every header shown whole when there is room for that, else cut short.
 fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> Vec<f32> {
-    let font = cx.theme.font(cx.theme.body_size);
     let caption = cx.theme.font(cx.theme.caption_size);
     let floors: Vec<f32> = columns
         .iter()
         .map(|column| fit::natural(ui, &column.header, caption.clone()) + 2.0 * PAD + 2.0)
         .collect();
-    let natural: Vec<f32> = columns
+    let natural = natural_widths(ui, cx, items, columns);
+    let shared = share_leading(&natural, ui.available_width(), MIN_COLUMN);
+    keep_floors(&shared, &floors)
+}
+
+/// Each column's natural width: its widest text (of the first 200 rows,
+/// or its heading) with its padding, at least a column's narrowest.
+fn natural_widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> Vec<f32> {
+    let font = cx.theme.font(cx.theme.body_size);
+    columns
         .iter()
         .map(|column| {
             let heading = fit::natural(ui, &column.header, font.clone()) + 14.0;
@@ -412,9 +420,7 @@ fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> 
                 .max(MIN_COLUMN - 2.0 * PAD)
                 + 2.0 * PAD
         })
-        .collect();
-    let shared = share_leading(&natural, ui.available_width(), MIN_COLUMN);
-    keep_floors(&shared, &floors)
+        .collect()
 }
 
 /// Which `fit` of `columns` a narrow table keeps, in their order: the
@@ -458,12 +464,16 @@ pub fn columns_that_fit(count: usize, room: f32) -> usize {
     count.min(1 + others)
 }
 
-/// The width a table of `columns` columns needs to show every one still
-/// readable, in its frame: the room [`columns_that_fit`] keeps them all
-/// in, the frame's hairline and inset on each side, and a point over so
-/// a pane sized to it exactly isn't short by a rounding.
-pub fn least_width(columns: usize) -> f32 {
-    MIN_LEAD + MIN_COLUMN * columns.saturating_sub(1) as f32 + 2.0 * (INSET + 1.0) + 1.0
+/// The width a table whose columns are `natural` wide needs to show every
+/// cell whole, within reason: each column up to [`FULL_COLUMN`], and at
+/// least the room [`columns_that_fit`] keeps them all in (the lead at
+/// [`MIN_LEAD`], every other at [`MIN_COLUMN`]); in its frame, the
+/// hairline and inset on each side, and a point over so a pane sized to
+/// it exactly isn't short by a rounding.
+pub fn least_width(natural: &[f32]) -> f32 {
+    let readable = MIN_LEAD + MIN_COLUMN * natural.len().saturating_sub(1) as f32;
+    let whole: f32 = natural.iter().map(|width| width.min(FULL_COLUMN)).sum();
+    readable.max(whole) + 2.0 * (INSET + 1.0) + 1.0
 }
 
 /// The header row; the column clicked, to sort by.
@@ -524,15 +534,17 @@ pub fn row_hover(item: &SliceItem, cut: &[&Column], left_out: &[Column]) -> Opti
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// One row; its response (click, hover, drag) and the places of the
-/// columns whose cells it cut short.
+/// One row; its response (click, hover, drag). What it can't show whole
+/// (its cut cells, the `left_out` columns) is told on hover, and is its
+/// accessibility value, so a reader or a headless listing of the panel
+/// gets it too.
 fn row(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
     item: &SliceItem,
-    (columns, widths): (&[Column], &[f32]),
+    (columns, widths, left_out): (&[Column], &[f32], &[Column]),
     (at, running): (usize, bool),
-) -> (egui::Response, Vec<usize>) {
+) -> egui::Response {
     let theme = cx.theme;
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
@@ -571,10 +583,17 @@ fn row(
         running_badge(ui, theme, corner);
         label = format!("{label} ({RUNNING_BADGE})");
     }
-    response.widget_info(move || {
-        egui::WidgetInfo::selected(egui::Role::Button, true, picked, label.clone())
+    let cut: Vec<&Column> = cut.iter().map(|at| &columns[*at]).collect();
+    let hidden = row_hover(item, &cut, left_out);
+    let told = hidden.clone();
+    response.widget_info(move || egui::WidgetInfo {
+        current_text_value: told.clone(),
+        ..egui::WidgetInfo::selected(egui::Role::Button, true, picked, label.clone())
     });
-    (response, cut)
+    match hidden {
+        Some(text) => response.on_hover_text(text),
+        None => response,
+    }
 }
 
 #[cfg(test)]

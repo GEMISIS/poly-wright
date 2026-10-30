@@ -374,6 +374,21 @@ fn headers_keep_their_width_when_the_others_can_spare_it() {
 }
 
 #[test]
+fn a_table_needs_its_cells_whole_within_reason_and_its_columns_readable_at_least() {
+    let frame = 2.0 * (INSET + 1.0) + 1.0;
+    // Narrow columns: what keeps them all readable.
+    assert_eq!(least_width(&[10.0]), MIN_LEAD + frame);
+    assert_eq!(least_width(&[]), MIN_LEAD + frame);
+    assert_eq!(
+        least_width(&[10.0; 5]) - least_width(&[10.0]),
+        4.0 * MIN_COLUMN
+    );
+    // Wide ones: their texts whole, each up to FULL_COLUMN.
+    assert_eq!(least_width(&[150.0, 90.0]), 240.0 + frame);
+    assert_eq!(least_width(&[1000.0, 90.0]), FULL_COLUMN + 90.0 + frame);
+}
+
+#[test]
 fn a_narrow_table_shrinks_its_columns_and_leaves_out_the_last_only_when_unreadable() {
     // Room for all at their least: all show, cut short.
     assert_eq!(columns_that_fit(4, MIN_LEAD + 3.0 * MIN_COLUMN), 4);
@@ -401,6 +416,15 @@ fn a_narrow_table_shrinks_its_columns_and_leaves_out_the_last_only_when_unreadab
     harness.get_by_label("Primary logo").hover();
     harness.run_ok();
     assert!(harness.query_by_label_contains("Rights notes: ").is_some());
+    // What the hover tells is the row's value too, for a reader or a
+    // headless listing; a row showing whole has none.
+    let value = |harness: &egui_kittest::Harness<'static, ViewBench>, row: &str| {
+        harness.get_by_label(row).accesskit_node().value()
+    };
+    let told = value(&harness, "Primary logo").unwrap_or_default();
+    assert!(told.ends_with("Rights notes: Ours"), "{told:?}");
+    let wide = view_harness(Table, bench(), egui::vec2(900.0, 300.0));
+    assert_eq!(value(&wide, "Primary logo"), None);
     // Sorted by a column left out: sorted still, no header marked.
     let mut sorted = bench();
     sorted.state = json!({"sort": [2, true]});

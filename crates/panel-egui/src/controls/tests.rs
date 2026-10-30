@@ -298,6 +298,12 @@ fn tabs_report_the_one_picked() {
     harness.get_by_label("Two").click();
     harness.run_ok();
     assert_eq!(harness.state().tab, 1);
+    // Each is a tab to a reader.
+    let tabs: Vec<String> = harness
+        .query_all_by_role(Role::Tab)
+        .map(|node| node.accesskit_node().label().unwrap_or_default())
+        .collect();
+    assert_eq!(tabs, ["One", "Two"]);
     // Picking the one already there changes nothing.
     harness.get_by_label("Two").click();
     harness.run_ok();

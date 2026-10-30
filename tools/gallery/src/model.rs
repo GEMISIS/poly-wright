@@ -1,8 +1,10 @@
 //! The panels' model for a scene: a real model store over a throwaway
-//! project folder, seeded with kinds and items, answering the panel
-//! commands the shell sends the way the worker's panel host does
-//! (bindings resolved through the store and its transforms, pictures and
-//! layers decoded from the folder's files, sounds' timelines).
+//! project folder, seeded with kinds and items, with what PolyWright
+//! keeps itself (its agents) read in as items of the core kinds the way
+//! the worker's store reads them, answering the panel commands the shell
+//! sends the way the worker's panel host does (bindings resolved through
+//! the store and its transforms, pictures and layers decoded from the
+//! folder's files, sounds' timelines).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -10,11 +12,14 @@ use std::sync::Arc;
 use panel_spec::slice::{Actor, EditLayer, LayerKind, ModelSlice, Mutation, Origin};
 use panel_spec::{Catalog, PanelError};
 use polywright_context::item::{ItemKey, PartRef};
-use polywright_context::kind::KindDef;
+use polywright_context::kind::{KindDef, leviath_registry};
 use polywright_context::store::OnDuplicate;
 use polywright_context::testing::Seed;
 use polywright_context::transforms::Transforms;
 use polywright_context::{Envelope, FsItems, Store};
+use polywright_core::item::projected::WithCore;
+use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
+use polywright_core::store::{FsStateStore, StateStore};
 use polywright_core::worker::{
     ConflictCard, DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent,
     TrackInfo,
@@ -27,6 +32,9 @@ use crate::art;
 pub struct Model {
     /// The project folder, removed when the model is dropped.
     temp: tempfile::TempDir,
+    /// What PolyWright keeps of the project itself (its agents), read
+    /// into the store as items of the core kinds.
+    state: Arc<dyn StateStore>,
     /// The store.
     pub store: Store,
     /// The transforms bindings resolve with (no heavy runner: a heavy step
@@ -49,9 +57,12 @@ impl Model {
             let kind: KindDef = panel_spec::yaml::from_yaml(text).expect("a kind");
             items.save_kind(&kind).expect("a kind saved");
         }
-        let store = Store::new(Arc::new(items));
+        let state: Arc<dyn StateStore> = Arc::new(FsStateStore::new(temp.path()));
+        let registry = leviath_registry(&BTreeMap::new()).expect("the built-in mime registry");
+        let store = Store::new(Arc::new(WithCore::new(Arc::clone(&state), registry)));
         Self {
             temp,
+            state,
             store,
             transforms: Transforms::new(Catalog::builtin()),
             pending: BTreeSet::new(),
@@ -84,6 +95,32 @@ impl Model {
             id: Some(id.to_owned()),
             fields,
         });
+    }
+
+    /// Make the agent `id`, named `name`, the way PolyWright keeps one: a
+    /// project specialist saved to the project, read as an `agent` item
+    /// a panel shows and never changes.
+    pub fn agent(&self, id: &str, name: &str, description: &str) {
+        let specialist = ProjectSpecialist {
+            schema: SPECIALIST_SCHEMA,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            description: description.to_owned(),
+            read_only: false,
+            focus: None,
+            needs: Vec::new(),
+            consumes: Vec::new(),
+            produces: Vec::new(),
+            regions: Vec::new(),
+            route: None,
+            model_reason: String::new(),
+            graph: serde_json::json!({}),
+            stages: Vec::new(),
+            created_at: chrono::Utc::now(),
+        };
+        self.state
+            .save_specialist(&specialist)
+            .expect("the gallery's agent saved");
     }
 
     /// Write `bytes` to the project file `path`.

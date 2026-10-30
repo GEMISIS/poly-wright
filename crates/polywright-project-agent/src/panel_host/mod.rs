@@ -89,7 +89,7 @@ pub(crate) use dispatch::{Dispatched, Going, SELECTION};
 use frames::Frames;
 pub(crate) use jobs::Jobs;
 use jobs::Lane;
-pub(crate) use load::snapshot;
+pub use load::snapshot;
 use media::{Ask, Media};
 use previews::Previews;
 use runs::Runs;

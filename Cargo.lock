@@ -5363,6 +5363,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "polywright-render"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "egui_kittest",
+ "leviath-core",
+ "panel-egui",
+ "panel-spec",
+ "polywright-context",
+ "polywright-core",
+ "polywright-project-agent",
+ "polywright-testkit",
+ "polywright-ui",
+ "serde_json",
+]
+
+[[package]]
 name = "polywright-testkit"
 version = "0.1.0"
 dependencies = [

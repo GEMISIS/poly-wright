@@ -84,8 +84,10 @@ fn check(
 }
 
 /// What views need of `store`'s model besides slices: each kind's schema
-/// and edit policy, and each kind's items as `(key, label)`.
-pub(crate) fn snapshot(store: &Store) -> ModelSnapshot {
+/// and edit policy, and each kind's items as `(key, label)`. Public as
+/// [`crate::model_snapshot`], so a panel drawn outside the service (an
+/// audit's render) is given what the service gives one.
+pub fn snapshot(store: &Store) -> ModelSnapshot {
     let mut snapshot = ModelSnapshot::default();
     // A catalog that can't be read describes the core kinds only.
     for def in store.catalog().unwrap_or_default().kinds() {

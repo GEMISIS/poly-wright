@@ -237,10 +237,10 @@ pub fn brand(m: &Model) {
         json!({"title": "App icon", "type": "icon", "rights_notes": "Ours.", "tags": ["web"],
                "approved": false, "priority": 5}),
     );
-    m.create(
-        "agent",
+    m.agent(
         "brand-asset-maker",
-        json!({"name": "Brand Asset Maker", "status": "ready", "now": "Waiting for a request"}),
+        "Brand Asset Maker",
+        "Makes a brand asset from a request, in the brand's look.",
     );
 }
 
