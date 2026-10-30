@@ -20,6 +20,7 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use leviath_core::mime::{MimeRegistry, MimeType};
+use panel_spec::contract::image;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
@@ -428,6 +429,26 @@ impl Service {
                         image.describe()
                     ),
                 };
+                // A set of pictures: each is a picture of its own, as the
+                // spec names it.
+                let set = spec.as_ref().filter(|_| slot.many);
+                let set = set.map(|spec| image::pieces_of(&spec.spec));
+                let set: Vec<String> = set
+                    .into_iter()
+                    .flatten()
+                    .map(|piece| match piece.look.is_empty() {
+                        true => piece.name,
+                        false => format!("{} ({})", piece.name, piece.look),
+                    })
+                    .collect();
+                if !set.is_empty() {
+                    let _ = writeln!(
+                        text,
+                        "  It is a set of {} separate pictures, one a file, each drawn alone: {}.",
+                        set.len(),
+                        set.join("; ")
+                    );
+                }
             }
         }
         (!text.is_empty()).then(|| {

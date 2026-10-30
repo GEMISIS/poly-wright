@@ -29,6 +29,7 @@
 //! object ([`Service::part_context`]): the spec, the file's schema and,
 //! for a map, its tile set's tiles by name, in order.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use panel_spec::contract::{self, Contract, ContractError, FileFacts};
@@ -115,6 +116,21 @@ pub(crate) fn problems_of(
         let checked = files::check_file(catalog, record, slot, (&bytes, mime), sheet, load);
         if let Some(Err(errors)) = checked {
             lines.push(said(&format!("{key}'s {slot}"), &errors));
+        }
+    }
+    // A set of pictures is held to the pieces its spec names, once: a
+    // missing or extra piece is a line of the slot (a spec problem the
+    // files said already is not said again).
+    let slots: BTreeSet<&str> = record.parts.iter().map(|part| part.slot.as_str()).collect();
+    for slot in slots
+        .into_iter()
+        .filter(|slot| only.is_none_or(|only| only == *slot))
+    {
+        if let Some(Err(errors)) = files::check_pieces(catalog, record, slot, &[]) {
+            let line = said(&format!("{key}'s {slot}"), &errors);
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
         }
     }
     lines

@@ -34,6 +34,7 @@ use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
+use panel_spec::contract::image::PieceSpec;
 use panel_spec::contract::tile_sheet::SheetSpec;
 
 use super::{KindId, Layout};
@@ -256,6 +257,54 @@ impl PiecesJob {
         }
     }
 
+    /// The job of drawing each picture of the set `specs` (an `image@1`
+    /// spec's `pieces`) names, for the item `id`'s part `slot` of `kind`: a
+    /// piece each, in the spec's order, saved as its own file
+    /// `<id>-<name>.<ext>` where `layout` keeps the part's files, never
+    /// packed. When `have` is given, a piece whose file it says is there
+    /// is not drawn again (the others are made already, and these match
+    /// them). The spec, checked by its contract, names 1 to
+    /// [`MAX_PIECES`] pieces.
+    pub fn named(
+        part: (&KindId, &str),
+        (id, layout, ext): (&str, &Layout, &str),
+        specs: &[PieceSpec],
+        have: Option<&dyn Fn(&str) -> bool>,
+    ) -> Result<Self, String> {
+        let (kind, slot) = part;
+        let mut files = Vec::new();
+        let mut pieces = Vec::new();
+        for (spec, n) in specs.iter().zip(1..) {
+            let path = layout.named_path_for(id, slot, &spec.name, ext)?;
+            let path = path.as_str().to_owned();
+            if !have.is_some_and(|there| there(&path)) {
+                pieces.push(Piece {
+                    n,
+                    name: Some(spec.name.clone()),
+                    path: path.clone(),
+                    shape: None,
+                    look: spec.look.clone(),
+                });
+            }
+            files.push(path);
+        }
+        if pieces.is_empty() {
+            return Err(format!(
+                "every one of the {} pieces of the {slot} part has its file already",
+                files.len()
+            ));
+        }
+        Ok(Self {
+            kind: kind.clone(),
+            slot: slot.to_owned(),
+            count: u32::try_from(files.len()).unwrap_or(MAX_PIECES),
+            pieces,
+            files,
+            rules: String::new(),
+            sheet: None,
+        })
+    }
+
     /// The staging file piece `n` is handed back as.
     #[must_use]
     pub fn staged(n: u32) -> String {
@@ -341,7 +390,8 @@ impl PiecesJob {
             let what = match (piece.shape, piece.look.is_empty()) {
                 (Some(shape), true) => format!(", a {}", shape.word()),
                 (Some(shape), false) => format!(", a {}: {}", shape.word(), piece.look),
-                (None, _) => String::new(),
+                (None, true) => String::new(),
+                (None, false) => format!(": {}", piece.look),
             };
             let _ = writeln!(
                 text,
