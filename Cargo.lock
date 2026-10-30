@@ -5292,10 +5292,13 @@ name = "polywright-leviath"
 version = "0.1.0"
 dependencies = [
  "apollo-compiler",
+ "async-trait",
  "base64 0.23.1",
  "futures-util",
  "getrandom 0.4.3",
  "leviath-core",
+ "leviath-runtime",
+ "polywright-agents",
  "polywright-backend",
  "polywright-core",
  "polywright-testkit",

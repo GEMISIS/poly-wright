@@ -277,11 +277,15 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
 /// An artist's graph: a brief, then one picture drawn from it, with the
 /// edges and stages `edit` adds.
 pub(crate) fn one_picture(edit: impl FnOnce(&mut serde_json::Value)) -> serde_json::Value {
+    use crate::tests::support::{layout, pinned, taking, task_input};
     let mut graph = serde_json::json!({
         "entry": "brief",
-        "edges": [{"from": "brief", "to": "sprite"}],
+        "edges": [{"name": "briefed", "from": "brief", "to": "sprite"}],
+        "inputs": [task_input()],
+        "layout": layout(vec![pinned("task"), taking("sprites", "image/*")]),
         "stages": [
-            {"name": "brief", "tools": ["context_write"]},
+            // The brief sees the task alone: it reads no pictures.
+            {"name": "brief", "tools": ["context_write"], "layout": layout(vec![pinned("task")])},
             {"name": "sprite", "mode": "output", "tools": ["submit_output"],
              "require_output": true, "allow_complete": true,
              "model": {"models": [{"model": "brush-1"}]},

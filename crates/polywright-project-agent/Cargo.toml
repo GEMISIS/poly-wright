@@ -53,9 +53,10 @@ leviath-core = { workspace = true }
 leviath-runtime = { workspace = true }
 
 [dev-dependencies]
-# Leviath's own check of the inputs a launch sends against its graph, so a
-# test holds a shipped graph to what its launch sends.
-polywright-leviath = { workspace = true }
+# Leviath's own spawn-time check, run in process, so the fake backend
+# refuses every launch Leviath would: a shipped graph with what its launch
+# sends, and a designed agent's own graph.
+polywright-leviath = { workspace = true, features = ["offline-check"] }
 polywright-context = { workspace = true, features = ["test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.

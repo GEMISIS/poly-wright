@@ -369,7 +369,7 @@ fn a_batch_left_by_a_restart_waits_for_the_user_and_can_go_again() {
     // Nothing more to release.
     unit.service.tidy();
     unit.service.resolve_stale(HERO, PICTURE, true);
-    assert_eq!(unit.rig.backend.started().len(), 2, "picked again");
+    assert_eq!(unit.rig.backend.wait_started(2).len(), 2, "picked again");
 }
 
 #[test]

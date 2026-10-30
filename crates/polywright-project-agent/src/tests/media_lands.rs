@@ -48,15 +48,15 @@ const SHA: &str = "c917a8f7a4de";
 /// Muse Spark, music on Lyria in a stage that routes nothing, and a report
 /// that hands back only text.
 fn composer_graph() -> Value {
-    let region = |name: &str| json!({"name": name, "kind": "pinned", "budget": "4%"});
     json!({
         "entry": "brief",
-        "layout": {"regions": [
-            region("task"),
-            region("brief"),
-            region("findings"),
-            {"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 40}, "budget": "30%"},
-        ]},
+        "inputs": [task_input()],
+        "layout": layout(vec![
+            pinned("task"),
+            pinned("brief"),
+            pinned("findings"),
+            json!({"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 40}, "budget": "30%"}),
+        ]),
         "stages": [
             {"name": "brief", "tools": ["read_file", "context_append"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},

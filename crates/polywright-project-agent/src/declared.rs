@@ -18,7 +18,17 @@ use serde_json::{Value, json};
 
 /// What each input PolyWright sends is, and the share of the window its
 /// region gets; any other gets [`OTHER`].
-const KNOWN: [(&str, &str, &str); 9] = [
+const KNOWN: [(&str, &str, &str); 11] = [
+    (
+        "constraints",
+        "1%",
+        "What the task must not do, one per line.",
+    ),
+    (
+        "acceptance",
+        "1%",
+        "How to tell the task is done, one criterion per line.",
+    ),
     (
         "items",
         "3%",
@@ -88,37 +98,58 @@ pub(crate) fn known(name: &str) -> (&'static str, &'static str) {
 /// no layout is left as it is, and the launch says what it lacks.
 pub(crate) fn declare_context(graph: &mut Value, context: &[(String, String)]) {
     for (name, text) in context {
-        if name == "task" || text.trim().is_empty() || declares(&graph["inputs"], name) {
+        if name == "task" || text.trim().is_empty() {
             continue;
         }
-        let (share, about) = known(name);
-        let Some(regions) = graph
-            .get_mut("layout")
-            .and_then(|layout| layout.get_mut("regions"))
-            .and_then(Value::as_array_mut)
-        else {
-            continue;
-        };
-        if !regions.iter().any(|region| region["name"] == name.as_str()) {
-            regions.push(json!({
-                "name": name, "kind": "pinned", "budget": share, "volatility": "stable",
-            }));
-        }
-        let input = json!({
-            "name": name,
-            "type": {"kind": "text", "multiline": true},
-            "description": about,
-            "binds": [{"region": name}],
-        });
-        match graph.get_mut("inputs").and_then(Value::as_array_mut) {
-            Some(inputs) => inputs.push(input),
-            None => graph["inputs"] = json!([input]),
+        declare(graph, name);
+    }
+}
+
+/// Declare, on `graph`, the brief's `constraints` and `acceptance` when
+/// the task has any and the graph does not declare them: the launch sends
+/// each as the input of its name, and a design that left them out (or an
+/// agent saved before they were declared) still launches.
+pub(crate) fn declare_brief(graph: &mut Value, constraints: &[String], acceptance: &[String]) {
+    for (name, lines) in [("constraints", constraints), ("acceptance", acceptance)] {
+        if lines.iter().any(|line| !line.trim().is_empty()) {
+            declare(graph, name);
         }
     }
 }
 
+/// Declare the text input `name` on `graph`, bound to a pinned region of
+/// the same name, unless the graph declares it already.
+fn declare(graph: &mut Value, name: &str) {
+    if declares(&graph["inputs"], name) {
+        return;
+    }
+    let (share, about) = known(name);
+    let Some(regions) = graph
+        .get_mut("layout")
+        .and_then(|layout| layout.get_mut("regions"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    if !regions.iter().any(|region| region["name"] == name) {
+        regions.push(json!({
+            "name": name, "kind": "pinned", "budget": share, "volatility": "stable",
+        }));
+    }
+    let input = json!({
+        "name": name,
+        "type": {"kind": "text", "multiline": true},
+        "description": about,
+        "binds": [{"region": name}],
+    });
+    match graph.get_mut("inputs").and_then(Value::as_array_mut) {
+        Some(inputs) => inputs.push(input),
+        None => graph["inputs"] = json!([input]),
+    }
+}
+
 /// Whether `inputs`, a graph's input list, has one named `name`.
-fn declares(inputs: &Value, name: &str) -> bool {
+pub(crate) fn declares(inputs: &Value, name: &str) -> bool {
     inputs
         .as_array()
         .is_some_and(|inputs| inputs.iter().any(|input| input["name"] == name))

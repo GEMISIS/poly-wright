@@ -1533,9 +1533,14 @@ fn every_graph_is_a_well_formed_inline_graph() {
         }
         expected.push(AUTONOMY_INPUT);
         // Items are dispatched to these four: what a dispatch sends is named.
+        // A panel's button sends the three the Project Agent dispatches a
+        // selection and a scope too.
         let takes_items = [CODER_ID, INVESTIGATOR_ID, SCAFFOLDER_ID, PANEL_DESIGNER_ID];
         if takes_items.contains(&id.as_str()) {
             expected.extend([ITEMS_INPUT, PANEL_INPUT]);
+            if id != PANEL_DESIGNER_ID {
+                expected.extend(["selection", "scope"]);
+            }
             if id != CODER_ID {
                 expected.push(LIVE_VIEW_PROTOCOL_INPUT);
             }
