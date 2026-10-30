@@ -42,7 +42,9 @@ fn status(run: &str, status: &str, stage: &str) -> Frame {
 }
 
 fn tool(run: &str, tool: &str) -> Frame {
-    frame(json!({ "__typename": "ToolCallStartedEvent", "runId": run, "tool": tool }))
+    frame(
+        json!({ "__typename": "ToolCallStartedEvent", "runId": run, "tool": tool, "arguments": {} }),
+    )
 }
 
 fn stage(run: &str, to: &str) -> Frame {
@@ -592,7 +594,7 @@ async fn a_watcher_sends_a_tree_three_levels_deep_as_it_grows_and_once_more_at_t
             spawn_json("r2", "r1"),
             spawn_json("r3", "r2"),
             spawn_json("r4", "r3"),
-            json!({ "__typename": "ToolCallStartedEvent", "runId": "r4", "tool": "read_files" }),
+            json!({ "__typename": "ToolCallStartedEvent", "runId": "r4", "tool": "read_files", "arguments": {} }),
             json!({ "__typename": "RunCompletedEvent", "runId": "r1", "status": "COMPLETE", "error": null }),
         ] {
             conn.frame(frame).await;

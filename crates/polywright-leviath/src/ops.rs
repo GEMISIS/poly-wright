@@ -115,7 +115,7 @@ pub const EVENTS: &str = "subscription PolywrightEvents(
       waitReason { reason remedy needsAPerson }
     }
     ... on StageTransitionedEvent { runId from to }
-    ... on ToolCallStartedEvent { runId tool }
+    ... on ToolCallStartedEvent { runId tool arguments }
     ... on ToolCallFinishedEvent { runId tool ok summary }
     ... on InteractionOpenedEvent {
       runId
@@ -665,6 +665,8 @@ pub enum Frame {
         run_id: String,
         /// The tool.
         tool: String,
+        /// What the model sent it, as an object cut to fit 4 KiB.
+        arguments: Value,
     },
     /// A tool call finished.
     ToolCallFinishedEvent {

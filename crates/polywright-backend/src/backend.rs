@@ -126,6 +126,14 @@ pub enum TaskEvent {
         /// The tool's name.
         tool: String,
     },
+    /// A `submit_output` call of its own run was refused. Only the names of
+    /// the arguments it sent: their values can be large.
+    SubmissionRefused {
+        /// The task.
+        task: TaskId,
+        /// The names of the arguments the refused call sent, sorted.
+        keys: Vec<String>,
+    },
     /// How many of its sub-agents are running now: the runs below its own,
     /// at any depth. Sent when that number changes.
     SubAgents {

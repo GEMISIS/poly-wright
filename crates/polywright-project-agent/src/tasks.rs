@@ -19,8 +19,7 @@ use std::sync::{Arc, mpsc::Receiver};
 use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
 use polywright_backend::{
-    BackendStatus, Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest,
-    TaskSink,
+    Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink,
 };
 use polywright_core::contain;
 use polywright_core::conversation::{
@@ -39,6 +38,7 @@ use polywright_core::{
     TaskId,
 };
 
+pub(crate) use crate::backend_problem::backend_problem;
 use crate::calls::NO_STATE;
 use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
@@ -94,6 +94,7 @@ pub(crate) struct LiveTask {
     pub(crate) accepts: Option<bool>,
     /// Whether it starts again when its models are gone ([`crate::retired`]).
     pub(crate) retry: Retry,
+    pub(crate) refused: crate::refusals::Refused,
 }
 
 impl LiveTask {
@@ -506,6 +507,7 @@ impl Service {
                 stopping: false,
                 doing: Doing::default(),
                 accepts: None,
+                refused: crate::refusals::Refused::default(),
                 retry,
             },
         );
@@ -556,6 +558,7 @@ impl Service {
         // in the user's order: an agent saved before designs were held to
         // that may still name one.
         crate::bare_names::bare_models(&mut graph);
+        self.note_output(&task, &graph);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,
@@ -684,6 +687,7 @@ impl Service {
                 });
             }
             TaskEvent::Agents { tree, .. } => self.agents_moved(task, tree),
+            TaskEvent::SubmissionRefused { keys, .. } => self.note_refusal(task, keys),
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
             TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
@@ -809,7 +813,7 @@ impl Service {
             true => TaskStatus::Cancelled,
             false => {
                 // A task whose models are gone starts again, or says why not.
-                let plain = crate::refusals::plain(status);
+                let plain = crate::refusals::plain(status, &live.refused);
                 match self.gone_models(&mut live, plain.clone()) {
                     same if same == plain => self.media_refusal(
                         (&live.record, live.doing.stage.as_deref()),
@@ -1103,25 +1107,6 @@ pub(crate) fn changed_file(change: &LandedChange) -> ChangedFile {
     ChangedFile {
         path: path.clone(),
         change,
-    }
-}
-
-/// Why the backend cannot run specialists, or `None` when it is ready.
-pub(crate) fn backend_problem(status: &BackendStatus) -> Option<String> {
-    match status {
-        BackendStatus::Ready { .. } => None,
-        BackendStatus::NotInstalled { hint } => Some(format!(
-            "Leviath, which runs specialists, is not installed: {hint}. Ask the user to install \
-             it, then try again."
-        )),
-        BackendStatus::NeedsAttention { problem, remedy } => Some(format!(
-            "Leviath needs attention before it can run specialists: {problem}. {remedy}"
-        )),
-        BackendStatus::Unknown => Some(
-            "Leviath has not been checked yet. Ask the user to open Settings so PolyWright can \
-             check it, then try again."
-                .to_string(),
-        ),
     }
 }
 
