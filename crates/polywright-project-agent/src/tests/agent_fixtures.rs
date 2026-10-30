@@ -5,6 +5,7 @@
 //! take, or that Leviath's reader does not take, fails to start here.
 
 use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_context::testing::Seed;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
@@ -143,4 +144,99 @@ fn every_agent_a_live_run_designed_starts_as_the_project_agent_dispatches_it() {
         );
         h.stop();
     }
+}
+
+/// The tools of the stage `name` of `graph`.
+fn tools_of(graph: &serde_json::Value, name: &str) -> Vec<String> {
+    graph["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["name"] == name)
+        .and_then(|stage| stage["tools"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The composer, saved before check stages were given a measure, is given
+/// one as it is dispatched; and its verify stage, asking check_made about
+/// the 61 s track its compose stage made against the level's 60 s music,
+/// gets back exactly what landing will refuse it for.
+#[test]
+fn the_composer_s_verify_stage_measures_the_track_its_run_made() {
+    use crate::tests::wrong_files::{hop_items, hop_kinds, wav, wrong_files};
+    let (id, text) = DESIGNS[0];
+    let design: ProjectSpecialist = toml::from_str(text).unwrap();
+    assert!(
+        !tools_of(&design.graph, "verify").contains(&"items__check_made".to_owned()),
+        "the saved design predates the tool"
+    );
+    let args = json!({
+        "specialist": id,
+        "title": "Compose level one's track",
+        "task": "Compose the track for level one.",
+        "items": ["level/one"]
+    });
+    let rig = Rig::new(vec![
+        calls(vec![call("d", DISPATCH_SPECIALIST, args)]),
+        reply("Started."),
+    ])
+    .settings(UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    });
+    // The context tools read the project on disk, as the real server does.
+    let on_disk = polywright_context::backend::FsItems::new(&rig.project.root);
+    std::fs::create_dir_all(on_disk.dir()).unwrap();
+    for kind in hop_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+        on_disk.save_kind(&kind).unwrap();
+    }
+    for item in hop_items() {
+        rig.store.inner.save_item(&item).unwrap();
+        on_disk.save_item(&item).unwrap();
+    }
+    rig.store.inner.save_specialist(&design).unwrap();
+    rig.backend.inner.on_models(Ok(models()));
+    rig.backend.inner.on_providers(Ok(providers()));
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Compose level one's track");
+    let started = h.rig.backend.wait_started(1);
+    let verify = tools_of(&started[0].graph, "verify");
+    assert!(
+        verify.contains(&"items__check_made".to_owned()),
+        "{verify:?}"
+    );
+    // The run's verify stage asks for the track; the service, reading the
+    // task's desk while it runs, fetches it from the run as landing would,
+    // and the tool holds it to the music's contract.
+    let task = started[0].task.clone();
+    h.rig.backend.inner.on_run_file(Ok(wav(61)));
+    h.rig.backend.emit(
+        &task,
+        polywright_backend::TaskEvent::Accepted {
+            task: task.clone(),
+            run_id: "run_15".to_owned(),
+        },
+    );
+    let site = crate::context_mcp::ContextSite {
+        project: h.rig.project.root.clone(),
+        run: task.0.clone(),
+    };
+    let asker = std::thread::spawn(move || {
+        let args = json!({"made": "level-one.wav", "item": "level/one", "slot": "music"});
+        crate::context_mcp::call(&site, "check_made", &args)
+    });
+    let checked = asker.join().unwrap();
+    let text = checked["content"][0]["text"].as_str().unwrap();
+    let checked: serde_json::Value = serde_json::from_str(text).unwrap();
+    assert_eq!(checked["holds"], false, "{checked}");
+    let errors: Vec<panel_spec::contract::ContractError> =
+        serde_json::from_value(checked["errors"].clone()).unwrap();
+    assert_eq!(errors, [wrong_files()[1].error.clone()]);
+    h.stop();
 }

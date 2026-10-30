@@ -16,15 +16,17 @@
 //! a sheet handed back.
 
 use leviath_core::mime::MimeRegistry;
-use panel_spec::contract::{Contract, ContractError};
+use panel_spec::contract::{Contract, ContractError, FileFacts, media};
 use panel_spec::error::{ErrorCode, PanelError};
 use panel_spec::path::ProjectPath;
 use polywright_context::item::{ItemKey, ItemRecord, PartRef};
 use polywright_context::kind::project_registry;
+use polywright_context::measure;
 use polywright_core::kind::contracts::files;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::{Run, answered, failed, item_arg, string};
+use super::{Run, answered, args, failed, item_arg, string};
+use crate::made_desk::{self, MADE_POLL};
 
 /// `key`'s record as the store has it, else a new item of its kind with
 /// no fields (one the run proposes to make).
@@ -75,6 +77,93 @@ pub(super) fn describe_part(run: &Run, args: &Value) -> Result<Value, PanelError
             format!("{key} has no part {slot:?} that names a contract"),
         )),
     }
+}
+
+/// check_made: the file `made` the run's own media stage made, measured
+/// and held to the contract of `item`'s part `slot`, as landing will hold
+/// it: what it is, every problem, and what can't be measured (a loop is
+/// heard, not measured). The file comes through the run's made desk
+/// ([`made_desk::ask`]), within `wait`.
+pub(super) fn check_made(
+    run: &Run,
+    args: &Value,
+    wait: std::time::Duration,
+) -> Result<Value, PanelError> {
+    let args::CheckMade { made, item, slot } = args::parse(args)?;
+    let catalog = run.store.catalog().map_err(failed)?;
+    let record = record_of(run, &item)?;
+    let spec = catalog
+        .part_spec(record.kind.as_str(), &slot, &record.fields)
+        .ok_or_else(|| {
+            PanelError::new(
+                ErrorCode::BindingUnresolvable,
+                format!("{item} has no part {slot:?} that names a contract"),
+            )
+        })?;
+    let spec = spec.map_err(|errors| {
+        refusal(
+            &format!("{item}'s {slot} spec isn't complete, so nothing can be held to it"),
+            &errors,
+        )
+    })?;
+    let bytes = made_desk::ask(run.staged.dir(), &made, wait, MADE_POLL)
+        .map_err(|why| PanelError::new(ErrorCode::AssetUnavailable, why))?;
+    let at = ProjectPath::new(&made)
+        .unwrap_or_else(|_| ProjectPath::new("made.bin").expect("a file name"));
+    let mime = PartRef::detect(&slot, at, bytes.clone(), &registry(run))
+        .blob
+        .mime_type;
+    let load = |key: &ItemKey| lookup(run, key);
+    let file = (bytes.as_slice(), mime.as_str());
+    // What the file is, whether or not it holds: the agent sees the length
+    // it made beside the length asked for.
+    let facts = measure::facts(bytes.as_slice(), mime.as_str()).ok();
+    let errors = match files::check_file(&catalog, &record, &slot, file, None, &load) {
+        Some(Err(errors)) => errors,
+        _ => Vec::new(),
+    };
+    let measured = match &facts {
+        Some(FileFacts::Image {
+            width,
+            height,
+            alpha,
+        }) => {
+            json!({"width": width, "height": height, "alpha": alpha})
+        }
+        Some(FileFacts::Audio {
+            seconds,
+            channels,
+            sample_rate,
+        }) => {
+            json!({"seconds": seconds, "channels": channels, "sample_rate": sample_rate})
+        }
+        Some(FileFacts::Video {
+            width,
+            height,
+            seconds,
+        }) => {
+            json!({"width": width, "height": height, "seconds": seconds})
+        }
+        _ => Value::Null,
+    };
+    let looping = spec.contract.contract == Contract::Audio && spec.spec["loop"] == true;
+    let unmeasured = looping.then(|| {
+        json!({"loop": format!(
+            "not measured: the spec says it loops, and whether its end meets its start is \
+             heard, not measured; listen, and if it doesn't, report this finding: {}",
+            serde_json::to_string(&media::not_a_loop()).expect("an error is JSON")
+        )})
+    });
+    Ok(answered(json!({
+        "made": made,
+        "contract": spec.contract.to_string(),
+        "mime": mime.as_str(),
+        "is": facts.as_ref().map(FileFacts::describe),
+        "measured": measured,
+        "holds": errors.is_empty(),
+        "errors": errors,
+        "unmeasured": unmeasured,
+    })))
 }
 
 /// The project's mime types, as the run's store has them, the built-in

@@ -10,7 +10,9 @@
 //!
 //! - **Read:** `describe_registry`, `describe_catalog`, `find_items`,
 //!   `read_item`, `read_asset` (the composite picture, or its layer stack),
-//!   `describe_part` (a part's contract and spec) and `check_model` (the
+//!   `describe_part` (a part's contract and spec), `check_made` (a file the
+//!   run's own media stage made, measured and held to a part's contract,
+//!   through the made desk) and `check_model` (the
 //!   kind design check, for the model designer).
 //!   Reading an item pins the version the run saw: what it proposes about
 //!   the item is held if the item changes after.
@@ -75,13 +77,14 @@ pub const COMMAND: &str = "context-mcp";
 pub const SERVER: &str = "items";
 
 /// The tools that read.
-pub const READ_TOOLS: [&str; 7] = [
+pub const READ_TOOLS: [&str; 8] = [
     "describe_registry",
     "describe_catalog",
     "find_items",
     "read_item",
     "read_asset",
     "describe_part",
+    "check_made",
     "check_model",
 ];
 
@@ -375,7 +378,7 @@ fn core_view(project: &Path) -> Store {
 /// don't fit the tool's input schema are refused before it reads them
 /// ([`args::check`]), once the run may use it; none at all are an empty
 /// object.
-fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
+pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
     let none = json!({});
     let args = if args.is_null() { &none } else { args };
     let schema = specs::input_schema(name).unwrap_or_default();
@@ -405,6 +408,7 @@ fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "read_item" => read_item(&mut run, args),
         "read_asset" => read_asset(&run, args),
         "describe_part" => parts::describe_part(&run, args),
+        "check_made" => parts::check_made(&run, args, crate::made_desk::MADE_WAIT),
         "check_panel_spec" => check_panel(&run, args).map(|checked| {
             let clean = checked.errors.is_empty();
             let mut answer = json!({"errors": checked.errors});

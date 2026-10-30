@@ -1,12 +1,13 @@
 //! A run is told a part's contract, and the file it points a part at is
 //! held to it.
 
+use panel_spec::contract::ContractError;
 use polywright_context::backend::FsItems;
 use polywright_context::ids::ItemId;
 use polywright_context::item::{ItemRecord, ItemRef};
 use polywright_context::kind::{KindDef, KindId};
 use polywright_context::testing::Seed;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::context_mcp::tests::{Fixture, fixture};
 
@@ -195,4 +196,88 @@ fn the_same_wrong_file_is_refused_by_a_proposal_with_the_one_check_s_error() {
         assert_eq!(refusal["actual"], wrong.error.actual, "{}", wrong.name);
         assert!(f.staged().is_empty(), "{} was staged", wrong.name);
     }
+}
+
+/// Leave the service's answer for `made` in the fixture's run: `bytes` as
+/// the file, or `error` as why there is none.
+fn answered(f: &Fixture, made: &str, bytes: Option<&[u8]>, error: Option<&str>) {
+    use crate::made_desk::{MadeAnswer, request_id, write_answer};
+    let staged = polywright_context::stage::StagedRun::new(f.root(), &f.site.run);
+    let answer = MadeAnswer {
+        made: made.to_owned(),
+        error: error.map(str::to_owned),
+    };
+    write_answer(staged.dir(), &request_id(made), &answer, bytes);
+}
+
+#[test]
+fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
+    // Live run 15's composer could only guess at its track's length: a
+    // check stage sees stand-ins. check_made measures the made file and
+    // holds it to the part's contract, with landing's own check.
+    use crate::tests::wrong_files::{png_of, wav, wrong_files};
+    let f = hop();
+    answered(&f, "one.wav", Some(&wav(61)), None);
+    let args = json!({"made": "one.wav", "item": "level/one", "slot": "music"});
+    let (checked, error) = f.call("check_made", args);
+    assert!(!error, "{checked}");
+    assert_eq!(checked["contract"], "audio@1");
+    assert_eq!(checked["mime"], "audio/wav");
+    assert_eq!(checked["holds"], false);
+    assert_eq!(checked["measured"]["seconds"], 61.0);
+    assert_eq!(checked["is"], "a 61.0 s sound, 1 channels at 8000 Hz");
+    let errors: Vec<ContractError> = serde_json::from_value(checked["errors"].clone()).unwrap();
+    assert_eq!(errors, [wrong_files()[1].error.clone()]);
+    // What can't be measured is said so: the spec says it loops.
+    let unmeasured = checked["unmeasured"]["loop"].as_str().unwrap();
+    assert!(
+        unmeasured.starts_with("not measured: the spec says it loops"),
+        "{unmeasured}"
+    );
+    assert!(
+        unmeasured.contains("end doesn't meet its start"),
+        "{unmeasured}"
+    );
+    // A right file holds, measured, with nothing unmeasured.
+    answered(&f, "frog.png", Some(&png_of(32, 32)), None);
+    let args = json!({"made": "frog.png", "item": "portrait/frog", "slot": "picture"});
+    let (checked, error) = f.call("check_made", args);
+    assert!(!error, "{checked}");
+    assert_eq!(checked["holds"], true);
+    assert_eq!(checked["errors"], json!([]));
+    assert_eq!(
+        checked["measured"],
+        json!({"width": 32, "height": 32, "alpha": true})
+    );
+    assert_eq!(checked["unmeasured"], Value::Null);
+}
+
+#[test]
+fn check_made_refuses_what_the_run_did_not_make_and_a_part_it_cannot_hold_to() {
+    use crate::made_desk::NOT_MADE;
+    let f = hop();
+    // A sha256 the run has no part of, as the service answered it.
+    let sha = "ab".repeat(32);
+    answered(&f, &sha, None, Some(&format!("{sha:?} is {NOT_MADE}")));
+    let args = json!({"made": sha, "item": "level/one", "slot": "music"});
+    let (refused, error) = f.call("check_made", args);
+    assert!(error);
+    assert_eq!(refused["error"]["code"], "AssetUnavailable");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(NOT_MADE),
+        "{refused}"
+    );
+    // A path is nothing a run made, and is refused without asking.
+    let args = json!({"made": "../one.wav", "item": "level/one", "slot": "music"});
+    assert_eq!(f.refused("check_made", args), "AssetUnavailable");
+    // A part with no contract, a spec that isn't complete, a guessed key.
+    let args = json!({"made": "one.wav", "item": "shot/opening", "slot": "frame"});
+    assert_eq!(f.refused("check_made", args), "BindingUnresolvable");
+    let args = json!({"made": "one.wav", "item": "tileset/bare", "slot": "tiles"});
+    assert_eq!(f.refused("check_made", args), "SchemaViolation");
+    let args = json!({"made": "one.wav", "item": "level/one", "slot": "music", "sha": "x"});
+    assert_eq!(f.refused("check_made", args), "SchemaViolation");
 }

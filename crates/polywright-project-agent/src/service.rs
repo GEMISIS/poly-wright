@@ -214,6 +214,10 @@ pub(crate) struct Service {
     /// How often an agent creator run's model desk is read for
     /// registrations, in milliseconds ([`crate::model_registry`]).
     pub(crate) model_desk_poll_ms: AtomicU64,
+    /// How often a running task's made desk is read for the files its
+    /// check stage asks to measure, in milliseconds
+    /// ([`crate::made_desk`]).
+    pub(crate) made_poll_ms: AtomicU64,
     /// Held while a panel changes, from its state before to its state after
     /// ([`Service::panel_change`]).
     pub(crate) versioning: Mutex<()>,
@@ -304,6 +308,7 @@ impl Service {
             looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
             look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
             model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
+            made_poll_ms: AtomicU64::new(crate::made_desk::MADE_EVERY_MS),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             given_paths: Mutex::new(BTreeSet::new()),

@@ -17,10 +17,17 @@
 //! - **Unreachable stages** ([`reachable`]): one no edge leads to is wired
 //!   from the stages left with no way on (else the stage before it); one
 //!   that also leads nowhere is dropped, a leftover such as a second check.
+//! - **Checking made media** ([`check_made`]): a stage declared to check,
+//!   reached from one declared to make media, is given the context tool
+//!   that measures what the run made and holds it to its part's contract;
+//!   without it the stage sees stand-ins alone and can check nothing.
 
 use std::collections::{HashSet, VecDeque};
 
+use polywright_core::specialist::stages::{StageDecl, StageRole};
 use serde_json::{Map, Value, json};
+
+use crate::context_mcp::tool_name;
 
 /// The conditions that follow a stage's failure or limit, not its work.
 const FAILURES: [&str; 4] = ["error", "dead_end", "max_iterations", "stuck"];
@@ -308,6 +315,64 @@ pub(crate) fn reachable(graph: &mut Value) -> Vec<String> {
     }
     if !notes.is_empty() {
         notes.extend(edge_names(graph));
+    }
+    notes
+}
+
+/// The tool a check stage measures the run's made media with, as a stage
+/// lists it.
+pub(crate) fn check_made_tool() -> String {
+    tool_name("check_made")
+}
+
+/// The stages `declared` to check that an edge leads to, however many
+/// stages on, from one declared to make media (its `outputs` say so): by
+/// name, each with the maker it follows. Nothing is read from words: the
+/// roles and outputs are the declarations', the edges the graph's.
+pub(crate) fn checks_after_makers(graph: &Value, declared: &[StageDecl]) -> Vec<(String, String)> {
+    let makers = declared
+        .iter()
+        .filter(|decl| decl.role == StageRole::Make && !decl.outputs.is_empty());
+    let mut found = Vec::new();
+    for maker in makers {
+        let reached = walk(graph, [maker.name.clone()], "from", "to");
+        for check in declared.iter().filter(|decl| decl.role == StageRole::Check) {
+            let after = reached.contains(&check.name) && check.name != maker.name;
+            if after && !found.iter().any(|(name, _)| *name == check.name) {
+                found.push((check.name.clone(), maker.name.clone()));
+            }
+        }
+    }
+    found
+}
+
+/// Give each stage `declared` to check that follows one declared to make
+/// media ([`checks_after_makers`]) the tool that measures what was made
+/// ([`check_made_tool`]), when it lacks it; a note for each given.
+pub(crate) fn check_made(graph: &mut Value, declared: &[StageDecl]) -> Vec<String> {
+    let tool = check_made_tool();
+    let mut notes = Vec::new();
+    for (check, maker) in checks_after_makers(graph, declared) {
+        for stage in objects(graph, &["stages"]) {
+            if stage.get("name").and_then(Value::as_str) != Some(check.as_str()) {
+                continue;
+            }
+            let given = stage
+                .get("tools")
+                .and_then(Value::as_array)
+                .is_some_and(|tools| tools.iter().any(|named| named == tool.as_str()));
+            if given {
+                continue;
+            }
+            match stage.get_mut("tools").and_then(Value::as_array_mut) {
+                Some(tools) => tools.push(json!(tool)),
+                None => drop(stage.insert("tools".to_owned(), json!([tool]))),
+            }
+            notes.push(format!(
+                "Gave the stage {check}, which checks what {maker} makes, {tool}: it measures \
+                 a made file and holds it to its part's contract."
+            ));
+        }
     }
     notes
 }
