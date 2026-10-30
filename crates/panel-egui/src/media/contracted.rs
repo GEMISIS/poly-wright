@@ -5,7 +5,7 @@
 //! another, or whose spec isn't complete, is a problem the view shows,
 //! never a shape it guesses.
 
-use panel_spec::contract::{Contract, ContractError, ContractRef};
+use panel_spec::contract::{Contract, ContractError, ContractRef, FileFacts};
 use panel_spec::slice::{SliceItem, SliceSpec, split_slot};
 use serde_json::Value;
 
@@ -64,6 +64,17 @@ pub fn complete(found: &SliceSpec, want: ContractRef) -> Result<&Value, Vec<Cont
                 .fix("give the part's spec its parameters"),
         ]),
         ref spec => Ok(spec),
+    }
+}
+
+/// What the host knows of a picture it holds, for
+/// [`panel_spec::contract::check`]: its
+/// `size`, and that it hands pictures over as RGBA, with an alpha channel.
+pub fn sized([width, height]: [u32; 2]) -> FileFacts {
+    FileFacts::Image {
+        width,
+        height,
+        alpha: true,
     }
 }
 

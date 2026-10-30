@@ -10,7 +10,7 @@
 use serde_json::{Value, json};
 
 use panel_spec::contract::{
-    self, Contract, ContractError, tile_map, tile_sheet::SheetSpec, values,
+    self, Contract, ContractError, FileFacts, Linked, tile_map, tile_sheet::SheetSpec,
 };
 
 use super::PartSpec;
@@ -43,23 +43,29 @@ pub fn check_json(
             return Some(Err(vec![error]));
         }
     };
-    if let Some(map) = spec.map() {
-        return Some(tile_map::read(&doc, &map, tiles).map(|read| {
-            format!(
-                "{}x{} cells, {} placed",
-                read.width,
-                read.height,
-                read.entities.len()
-            )
-        }));
-    }
-    let errors = match contract {
-        Contract::Data => contract::from_schema(
-            panel_spec::schema::validate(&spec.spec["schema"], &doc),
-            &doc,
-        ),
-        _ => values::check(&doc, fields),
+    let linked = Linked {
+        tiles: tiles.map(<[String]>::to_vec),
+        fields: fields.cloned(),
+        sheet: None,
     };
+    if contract == Contract::TileMap {
+        return Some(
+            tile_map::TileMap::read(&doc, &spec.spec, &linked).map(|read| {
+                format!(
+                    "{}x{} cells, {} placed",
+                    read.width,
+                    read.height,
+                    read.entities.len()
+                )
+            }),
+        );
+    }
+    let errors = contract::check(
+        spec.contract,
+        &spec.spec,
+        &FileFacts::Json(doc.clone()),
+        &linked,
+    );
     Some(match errors.is_empty() {
         true => Ok(format!(
             "{} values",

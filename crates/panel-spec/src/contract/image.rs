@@ -34,11 +34,24 @@ impl ImageSpec {
     pub const fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
+
+    /// The spec in words, such as "64x64 pixels, pixel art, transparent
+    /// background".
+    pub fn describe(&self) -> String {
+        let mut words = vec![format!("{}x{} pixels", self.width, self.height)];
+        if self.pixel_art {
+            words.push("pixel art".to_owned());
+        }
+        if self.alpha {
+            words.push("transparent background".to_owned());
+        }
+        words.join(", ")
+    }
 }
 
 /// What is wrong with a picture of `size` held to `want` (width, height):
 /// nothing when it is exactly that size.
-pub fn check_size(size: (u32, u32), want: (u32, u32)) -> Vec<ContractError> {
+pub(super) fn check_size(size: (u32, u32), want: (u32, u32)) -> Vec<ContractError> {
     match size == want {
         true => Vec::new(),
         false => vec![

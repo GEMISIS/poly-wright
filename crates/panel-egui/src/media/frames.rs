@@ -29,8 +29,8 @@
 //! transport.
 
 use egui::{Rect, Sense, Stroke, TextureId, Ui, pos2, vec2};
-use panel_spec::contract::sprite::{SpriteSpec, check_index};
-use panel_spec::contract::{Contract, ContractError};
+use panel_spec::contract::sprite::SpriteSpec;
+use panel_spec::contract::{self, Contract, ContractError, ContractRef, FileFacts, Linked};
 use panel_spec::slice::{ModelSlice, SliceItem, split_slot};
 use serde_json::Value;
 
@@ -259,8 +259,8 @@ pub struct SheetState {
 /// `None` when the slot keeps no index and holds to no such contract (a
 /// plain sheet), or isn't made; else its states, or every problem when
 /// its part names no contract, another, or a spec that isn't complete, or
-/// its index doesn't hold to the spec ([`check_index`], every frame inside
-/// the sheet when its size, `sheet`, is known).
+/// its index doesn't hold to the spec ([`contract::check`], every frame
+/// inside the sheet when its size, `sheet`, is known).
 pub fn sprite_states(
     item: &SliceItem,
     address: &str,
@@ -301,7 +301,12 @@ fn read_index(
                 .fix("give the sprite's spec its frame size and states"),
         ]
     })?;
-    let errors = check_index(index, &sprite, sheet.map(|[w, h]| (w, h)));
+    let linked = Linked {
+        sheet: sheet.map(|[w, h]| (w, h)),
+        ..Linked::default()
+    };
+    let contract = ContractRef::current(Contract::SpriteAnimation);
+    let errors = contract::check(contract, spec, &FileFacts::Json(index.clone()), &linked);
     if !errors.is_empty() {
         return Err(errors);
     }

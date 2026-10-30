@@ -21,7 +21,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::{ContractError, NAME_PATTERN};
+use super::{Contract, ContractError, ContractRef, FileFacts, Linked, NAME_PATTERN};
 
 /// The most cells a side has.
 pub const MAX_SIDE: u32 = 1000;
@@ -162,7 +162,7 @@ impl MapSpec {
 /// `doc` read as a map held to `spec`, its cells naming the tiles `tiles`
 /// (the linked sheet's, in order; `None` when no sheet is linked, which
 /// leaves the cells' names unchecked); every problem when it is not one.
-pub fn read(
+pub(super) fn read(
     doc: &Value,
     spec: &MapSpec,
     tiles: Option<&[String]>,
@@ -172,13 +172,19 @@ pub fn read(
     if !errors.is_empty() {
         return Err(errors);
     }
-    let map: TileMap = serde_json::from_value(doc.clone())
-        .map_err(|why| vec![ContractError::new("", "a tile map", why.to_string())])?;
+    let map = parse(doc)?;
     let errors = check(&map, spec, tiles);
     match errors.is_empty() {
         true => Ok(map),
         false => Err(errors),
     }
+}
+
+/// `doc`, which holds to the file schema, as a map; the problem when its
+/// numbers are past what a cell holds.
+fn parse(doc: &Value) -> Result<TileMap, Vec<ContractError>> {
+    serde_json::from_value(doc.clone())
+        .map_err(|why| vec![ContractError::new("", "a tile map", why.to_string())])
 }
 
 /// The rules no schema says, for `map`.
@@ -259,6 +265,19 @@ fn check(map: &TileMap, spec: &MapSpec, tiles: Option<&[String]>) -> Vec<Contrac
 }
 
 impl TileMap {
+    /// `doc` read as the map its part's resolved `spec` (a `tile_map@1`
+    /// spec, [`super::resolve`]) describes, checked by its contract
+    /// ([`super::check`]) with `linked` for its tile set's names; every
+    /// problem when it doesn't hold to it. The one typed reader of a map.
+    pub fn read(doc: &Value, spec: &Value, linked: &Linked) -> Result<Self, Vec<ContractError>> {
+        let contract = ContractRef::current(Contract::TileMap);
+        let errors = super::check(contract, spec, &FileFacts::Json(doc.clone()), linked);
+        match errors.is_empty() {
+            true => parse(doc),
+            false => Err(errors),
+        }
+    }
+
     /// The tile name at `[row, col]`, `None` for an empty cell or one
     /// that is not there.
     pub fn cell(&self, row: usize, col: usize) -> Option<&str> {

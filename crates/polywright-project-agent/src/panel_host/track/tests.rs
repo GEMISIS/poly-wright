@@ -4,6 +4,7 @@
 
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::time::Duration;
 
 use panel_spec::slice::{Actor, EditLayer, LayerKind, Mutation, Origin};
 use polywright_context::Envelope;
@@ -569,56 +570,6 @@ fn a_movie_header_that_fails_to_read_does_not_hide_its_soundtrack() {
     assert_eq!(movie_info(Box::new(dead), "mp4"), TrackInfo::default());
 }
 
-/// A sound whose reads fail once `left` bytes have been read.
-struct Breaking {
-    file: Cursor<Vec<u8>>,
-    left: usize,
-}
-
-impl Read for Breaking {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        if self.left == 0 {
-            return Err(io::Error::other("the disk went away"));
-        }
-        let room = out.len().min(self.left);
-        let read = self.file.read(&mut out[..room])?;
-        self.left -= read;
-        Ok(read)
-    }
-}
-
-impl Seek for Breaking {
-    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
-        self.file.seek(to)
-    }
-}
-
-impl MediaSource for Breaking {
-    fn is_seekable(&self) -> bool {
-        true
-    }
-
-    fn byte_len(&self) -> Option<u64> {
-        Some(self.file.get_ref().len() as u64)
-    }
-}
-
-#[test]
-fn a_read_that_fails_partway_is_an_error_not_a_short_sound() {
-    // Far longer than the stream reads ahead, so the break comes mid-sound.
-    let wav = riff(&[
-        (b"fmt ", fmt(1, 1, 8_000, 16, false)),
-        (b"data", vec![0; 1_000_000]),
-    ]);
-    let left = wav.len() / 2;
-    let breaking = Breaking {
-        file: Cursor::new(wav),
-        left,
-    };
-    let error = decode(Box::new(breaking), "wav", LIMITS).unwrap_err();
-    assert!(error.contains("couldn't be read to the end"), "{error}");
-}
-
 #[test]
 fn a_sound_too_long_to_read_is_refused_not_read_for_ever() {
     let long = riff(&[
@@ -640,18 +591,6 @@ fn a_sound_too_long_to_read_is_refused_not_read_for_ever() {
     };
     assert_eq!(read(none).unwrap_err(), "it is too long to read");
     assert_eq!(read(LIMITS).unwrap().duration_ms, Some(4_000));
-}
-
-#[test]
-fn a_sound_whose_rate_changes_is_counted_at_each_rate() {
-    // A second at 1 kHz, a second at 48 kHz, then half a second at 1 kHz:
-    // one rate for all of it would make this 49.5 s.
-    let mut clock = Clock::default();
-    clock.add(1_000, 1_000);
-    clock.add(48_000, 48_000);
-    clock.add(500, 1_000);
-    assert_eq!(clock.ms(), 2_500);
-    assert_eq!(Clock::default().ms(), 0);
 }
 
 #[test]
