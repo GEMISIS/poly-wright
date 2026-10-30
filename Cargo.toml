@@ -248,11 +248,11 @@ apollo-compiler = "1"
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
 # release carries them; deny.toml allows this one git source.
-leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "7fa5496155746fea17fca21e824cabfe227b6be7" }
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "9eedaf01ceebd798752a2c09ec7742c24aae1c6c" }
 # Leviath's region kinds (polywright-project-agent), and its spawn-time
 # resolver, which polywright-leviath runs in process behind `offline-check`
 # so a test checks a launch the way Leviath checks it.
-leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "7fa5496155746fea17fca21e824cabfe227b6be7" }
+leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "9eedaf01ceebd798752a2c09ec7742c24aae1c6c" }
 # Leviath's `ResolveEnv` is an async trait, so the offline check's machine
 # implements it with the crate Leviath declares it with.
 async-trait = "0.1"
