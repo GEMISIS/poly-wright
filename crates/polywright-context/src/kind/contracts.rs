@@ -81,15 +81,17 @@ impl PartSpec {
 /// picture, or whose spec gives no size.
 fn picture_rules(contract: Contract, spec: &Value) -> Option<ImageSpec> {
     let flag = |name: &str| spec[name].as_bool().unwrap_or(false);
-    let (width, height) = match contract {
+    // A spec here is resolved, so a sheet's or sprite's size reads.
+    let size = match contract {
         Contract::Image => return ImageSpec::of(spec),
-        Contract::TileSheet => {
-            let side = u32::try_from(spec["tile_size"].as_u64()?).ok()?;
-            (side, side)
-        }
-        Contract::SpriteAnimation => sprite::dimensions(spec["frame_size"].as_str()?)?,
-        _ => return None,
+        Contract::TileSheet => spec["tile_size"]
+            .as_u64()
+            .and_then(|side| u32::try_from(side).ok())
+            .map(|side| (side, side)),
+        Contract::SpriteAnimation => spec["frame_size"].as_str().and_then(sprite::dimensions),
+        _ => None,
     };
+    let (width, height) = size?;
     Some(ImageSpec {
         width,
         height,
