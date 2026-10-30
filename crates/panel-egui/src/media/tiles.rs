@@ -32,9 +32,7 @@ use crate::theme::Theme;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewHost, ViewResponse};
 use crate::views::flow;
 
-pub use grid::{
-    CELLS, GRID, Grid, Look, Read, Swatch, TILE_LINK, Target, Unreadable, grid_of, link_of,
-};
+pub use grid::{CELLS, GRID, Grid, Look, Read, Swatch, Target, Unreadable, grid_of, link_of};
 
 /// A cell's side at zoom 1 when the `cell_size` prop names none.
 pub const CELL: f32 = 32.0;

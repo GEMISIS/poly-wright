@@ -60,13 +60,30 @@ fn pond() -> ModelSlice {
     }
 }
 
-/// A level whose `cells` field is run 14's grid, linked to the set by
-/// the default tile link.
+/// The link a field grid's level links its set through, which only the
+/// `tiles_via_link` prop names ([`via`]).
+const VIA: &str = "tiles";
+
+/// A level whose `cells` field is run 14's grid, linked to the set
+/// through [`VIA`].
 fn field_level() -> ModelSlice {
     let grid = pond_map()["grid"].clone();
     let mut one = item("level", "two", json!({"cells": grid}));
-    one.refs.insert(TILE_LINK.into(), vec![SET.into()]);
+    one.refs.insert(VIA.into(), vec![SET.into()]);
     ModelSlice::Item { item: one }
+}
+
+/// The props that name a field grid's link.
+fn via() -> Value {
+    json!({"tiles_via_link": VIA})
+}
+
+/// [`via`], as a view's props.
+fn via_props() -> Map<String, Value> {
+    let Value::Object(props) = via() else {
+        unreachable!()
+    };
+    props
 }
 
 fn looks(grid: &Grid<'_>) -> Vec<Look> {
@@ -413,29 +430,61 @@ fn what_a_map_says_of_its_tile_set() {
 }
 
 #[test]
-fn the_link_is_the_props_else_the_maps_spec_else_tiles() {
+fn the_link_is_the_props_else_the_maps_spec_else_none() {
     let one = level(None);
     let props = |value: Value| match value {
         Value::Object(map) => map,
         _ => Map::new(),
     };
     let named = props(json!({"tiles_via_link": "set"}));
-    assert_eq!(link_of(&one, &Props::new(&named)), "set");
+    assert_eq!(link_of(&one, &Props::new(&named)).as_deref(), Some("set"));
     let part = props(json!({"part": LAYOUT}));
-    assert_eq!(link_of(&one, &Props::new(&part)), "tileset");
-    assert_eq!(link_of(&one, &Props::new(&Map::new())), "tileset");
+    assert_eq!(
+        link_of(&one, &Props::new(&part)).as_deref(),
+        Some("tileset")
+    );
+    assert_eq!(
+        link_of(&one, &Props::new(&Map::new())).as_deref(),
+        Some("tileset")
+    );
+    // Nothing names one: no link, never `tiles` taken on faith.
     let mut bare = item("level", "bare", json!({}));
-    assert_eq!(link_of(&bare, &Props::new(&Map::new())), TILE_LINK);
+    assert_eq!(link_of(&bare, &Props::new(&Map::new())), None);
     bare.specs
         .insert(LAYOUT.into(), spec(Contract::TileMap, json!({})));
-    assert_eq!(link_of(&bare, &Props::new(&part)), TILE_LINK);
+    assert_eq!(link_of(&bare, &Props::new(&part)), None);
+}
+
+#[test]
+fn a_field_grid_with_a_tiles_link_nobody_names_draws_no_set() {
+    // The level links its set through `tiles`, as field grids once did by
+    // default: with no prop naming it, no set is linked, its names are
+    // drawn as names, and the grid says so.
+    let slice = field_level();
+    let found = read_with(&slice, &Map::new(), [128, 16]).unwrap();
+    assert_eq!(found.sheet, None);
+    assert_eq!(found.look(1, 2), Look::Named("water-top".into()));
+    assert!(found.palette().is_empty());
+    let harness = grid(bench(field_level(), json!({}), [128, 16]));
+    assert!(
+        harness
+            .query_by_label_contains("No tile set is linked")
+            .is_some()
+    );
+    assert!(harness.query_by_label_contains("tiles_via_link").is_some());
+    // Named, it draws from the set.
+    let found = read_with(&slice, &via_props(), [128, 16]).unwrap();
+    assert!(found.sheet.is_some());
+    assert_eq!(found.look(1, 2), Look::Tile(4));
+    let harness = grid(bench(field_level(), via(), [128, 16]));
+    assert!(harness.query_by_label_contains("No tile set").is_none());
 }
 
 #[test]
 fn a_grid_field_holds_rows_of_tile_names_or_null() {
     let slice = field_level();
-    let empty = Map::new();
-    let found = read_with(&slice, &empty, [128, 16]).unwrap();
+    let props = via_props();
+    let found = read_with(&slice, &props, [128, 16]).unwrap();
     assert_eq!(found.size(), [3, 4]);
     assert_eq!(
         found.target,
@@ -454,9 +503,9 @@ fn a_grid_field_holds_rows_of_tile_names_or_null() {
         json!([["lava"]]),
     ] {
         let mut odd = item("level", "odd", json!({"cells": cells}));
-        odd.refs.insert(TILE_LINK.into(), vec![SET.into()]);
+        odd.refs.insert(VIA.into(), vec![SET.into()]);
         let slice = ModelSlice::Item { item: odd };
-        let found = read_with(&slice, &empty, [128, 16]).unwrap_err();
+        let found = read_with(&slice, &props, [128, 16]).unwrap_err();
         assert!(found.errors[0].pointer.starts_with("/cells"), "{found:?}");
         assert_eq!(found.start, None);
     }
@@ -466,19 +515,19 @@ fn a_grid_field_holds_rows_of_tile_names_or_null() {
         path: "/rows".into(),
         value: json!([["flower", null], []]),
     };
-    let found = read_with(&field, &empty, [128, 16]).unwrap();
+    let found = read_with(&field, &props, [128, 16]).unwrap();
     assert_eq!(found.width(1), 0);
     assert_eq!(found.look(0, 0), Look::Named("flower".into()));
     let value = ModelSlice::Value {
         value: json!([["flower"]]),
     };
-    let found = read_with(&value, &empty, [128, 16]).unwrap();
+    let found = read_with(&value, &props, [128, 16]).unwrap();
     assert_eq!(found.target, Target::Nowhere);
     assert_eq!(found.paint(&[[0, 0]], &Value::Null), None);
     assert!(
         grid_of(
             &ModelSlice::Pending,
-            &Props::new(&empty),
+            &Props::new(&props),
             None,
             &host([1, 1])
         )
@@ -489,7 +538,7 @@ fn a_grid_field_holds_rows_of_tile_names_or_null() {
     let bare = ModelSlice::Item {
         item: item("level", "bare", json!({})),
     };
-    assert_eq!(read_with(&bare, &empty, [1, 1]).unwrap().size(), [0, 0]);
+    assert_eq!(read_with(&bare, &props, [1, 1]).unwrap().size(), [0, 0]);
     let harness = grid(bench(bare, json!({}), [128, 16]));
     assert!(harness.query_by_label("Nothing here").is_some());
     let wrong = ModelSlice::Item {
@@ -531,7 +580,7 @@ fn painting_writes_names_and_erasing_writes_null() {
     assert_eq!(found.paint(&[[0, 9], [9, 0]], &json!("dirt")), None);
     // A field is painted where it is.
     let slice = field_level();
-    let found = read_with(&slice, &Map::new(), [128, 16]).unwrap();
+    let found = read_with(&slice, &via_props(), [128, 16]).unwrap();
     assert_eq!(
         found.paint(&[[1, 1]], &json!("dirt")),
         Some(Mutation::SetField {
@@ -560,12 +609,12 @@ fn a_thing_on_the_map_moves_to_another_cell() {
     assert_eq!(found.move_entity("/entities/9", [0, 0]), None);
     assert_eq!(entities::summary(&found.entities), "Start 1, Fly 1, Goal 1");
     let slice = field_level();
-    let field = read_with(&slice, &Map::new(), [128, 16]).unwrap();
+    let field = read_with(&slice, &via_props(), [128, 16]).unwrap();
     assert_eq!(field.move_entity("/entities/0", [0, 0]), None);
 }
 
 fn painting(state: Value) -> egui_kittest::Harness<'static, ViewBench> {
-    let mut bench = bench(field_level(), json!({}), [128, 16]);
+    let mut bench = bench(field_level(), via(), [128, 16]);
     bench.needs.cells = true;
     bench.state = state;
     grid(bench)
@@ -583,7 +632,7 @@ fn painted(harness: &egui_kittest::Harness<'static, ViewBench>) -> Vec<Vec<[u32;
 
 #[test]
 fn a_map_reports_nothing_when_view_only() {
-    let mut bench = bench(field_level(), json!({}), [128, 16]);
+    let mut bench = bench(field_level(), via(), [128, 16]);
     bench.region = Some(Region::CellRange {
         row0: 0,
         col0: 0,
@@ -711,7 +760,7 @@ fn a_click_pressed_and_let_go_in_one_frame_is_one_gesture() {
 
 #[test]
 fn a_drag_selects_cells_or_pans() {
-    let mut bench = bench(field_level(), json!({}), [128, 16]);
+    let mut bench = bench(field_level(), via(), [128, 16]);
     bench.needs.cells = true;
     bench.needs.region = true;
     bench.state = json!({"tool": "select"});
@@ -733,7 +782,7 @@ fn a_drag_selects_cells_or_pans() {
             col1: 2
         })
     );
-    let mut bench = self::bench(field_level(), json!({}), [128, 16]);
+    let mut bench = self::bench(field_level(), via(), [128, 16]);
     bench.needs.navigate = true;
     let mut harness = grid(bench);
     let from = cell_center(&harness, 0.0, 0.0);
@@ -765,7 +814,7 @@ fn pending_and_wrong_slices_say_so() {
 
 #[test]
 fn cells_panned_out_of_the_well_are_not_drawn() {
-    let mut bench = bench(field_level(), json!({}), [128, 16]);
+    let mut bench = bench(field_level(), via(), [128, 16]);
     bench.state = json!({"pan": [-2000.0, 0.0], "zoom": 1.0});
     let harness = grid(bench);
     assert!(harness.query_by_label(MAP).is_some());
