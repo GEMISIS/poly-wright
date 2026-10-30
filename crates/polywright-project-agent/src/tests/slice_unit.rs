@@ -450,6 +450,62 @@ fn effects_need() -> polywright_core::capability::ContentNeed {
 }
 
 #[test]
+fn a_slice_s_music_longer_than_every_music_model_makes_is_not_started() {
+    // The slice asks for the track at the kind's 60 s; this machine saw
+    // Lyria, the one music model, make 30.8 s. The piece is refused before
+    // its run starts, with the finding, and nothing is spent.
+    let mut limits = polywright_core::capability::limits::Limits::new();
+    polywright_core::capability::limits::note_shortfall(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (60.0, 30.8),
+        Utc::now(),
+    );
+    let rig = Rig::new(Vec::new()).settings(polywright_core::settings::UserSettings {
+        limits,
+        ..polywright_core::settings::UserSettings::default()
+    });
+    let sound: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "sound"
+name = "Sound"
+[[parts]]
+name = "audio"
+accepts = ["audio/*"]
+contract = "audio@1"
+spec = { seconds = 60 }
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&sound).unwrap();
+    rig.store
+        .inner
+        .save_specialist(&mine("composer", Vec::new(), false))
+        .unwrap();
+    let models = vec![super::kinds::muse(), super::media_lands::lyria()];
+    rig.backend.inner.on_models(Ok(models));
+    let plan = json!({
+        "summary": "s",
+        "media": [{"item": "sound/theme", "slot": "audio", "agent": "composer",
+                   "what": "Looping chiptune theme music for the pond level."}]
+    });
+    let record = approved(plan);
+    let unit = unit(rig, Some(record.clone()));
+    let done = built(&unit, &record);
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(done[0].0, format!("{SLICE_PART}media_0"));
+    assert!(
+        done[0].1.starts_with(
+            "Not started, so nothing was spent: sound/theme's audio at /seconds: expected a \
+             sound of at most 30.8 s"
+        ),
+        "{}",
+        done[0].1
+    );
+    assert!(unit.rig.backend.started().is_empty());
+}
+
+#[test]
 fn a_sound_effect_no_model_makes_is_held_at_once_when_its_request_was_declined() {
     let record = approved(effect_plan());
     let unit = unit(soundless(), Some(record.clone()));

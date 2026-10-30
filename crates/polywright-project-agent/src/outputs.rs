@@ -455,15 +455,21 @@ impl Service {
             bytes = drawn?;
         }
         // Then held to its contract: what a part is, measured, against
-        // its spec, the one check every path shares.
+        // its spec, the one check every path shares. A sound or clip
+        // refused short teaches what its model makes ([`crate::limits`]).
         let load = |key: &ItemKey| landing.load(key).ok().flatten();
-        contract::holds(
+        let checked = contract::holds(
             &landing.catalog,
             &record,
             slot,
             (&bytes, mime.as_str()),
             &load,
-        )?;
+        );
+        if let Err(problem) = checked {
+            let part = (&landing.catalog, &record, slot);
+            self.note_shortfall(landing.record, part, (&bytes, mime.as_str()));
+            return Err(problem);
+        }
         let info = landing.registry.info(&mime);
         let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
         let layout = landing

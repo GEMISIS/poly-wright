@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::is_record_id;
 use crate::files::{append_line, read_if_exists, write_atomic};
 use crate::item::ItemRecord;
+use crate::kind::contracts::Ceiling;
 use crate::store::{Envelope, RunScope};
 
 /// The staged runs' folder, in `.polywright/`.
@@ -105,6 +106,11 @@ pub struct RunDesk {
     /// For a slice-operate-replace run, the part it replaces.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slice: Option<SliceScope>,
+    /// For the model designer, the most the models connected were seen to
+    /// make of each media type and purpose ([`Ceiling`]), so its design
+    /// check refuses a length none makes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ceilings: Vec<Ceiling>,
 }
 
 /// Whether `count` is none, so a desk that writes no new panels says

@@ -738,6 +738,7 @@ impl Service {
         let files = needing_a_panel(&self.project.root, files);
         let kinds = self.seen().kinds;
         let mut subjects = Subjects::default();
+        let ceilings = self.ceilings();
         let catalog = self.kinds().map(|(catalog, _)| catalog).ok();
         let kinds_of = |catalog| (catalog, KindCatalog::kinds(catalog));
         let each = catalog.iter().map(kinds_of);
@@ -759,6 +760,9 @@ impl Service {
             subjects.parts.insert(id.clone(), parts.collect());
             subjects.empty.extend(self.empty_parts_of(kind));
             subjects.stubs.extend(self.stub_parts_of(catalog, kind));
+            subjects
+                .stubs
+                .extend(self.over_limit_parts_of(&ceilings, catalog, kind));
             // A kind whose schema names no fields has an empty set: unknown.
             let schema = kind.fields.iter();
             let fields = schema.filter_map(|schema| schema["properties"].as_object());

@@ -39,7 +39,7 @@ fn a_part_with_no_contract_is_held_to_nothing_and_a_right_file_is_measured() {
         })
     );
     let one = crate::tests::kinds::item("level/one");
-    let music = holds(&catalog, &one, "music", (&wav(60), "audio/wav"), &load);
+    let music = holds(&catalog, &one, "music", (&wav(60.0), "audio/wav"), &load);
     assert!(music.unwrap().is_some());
 }
 

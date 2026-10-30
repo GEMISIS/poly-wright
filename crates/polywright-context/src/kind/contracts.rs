@@ -18,10 +18,15 @@
 //! kind must give or holding what it does not take; a tile map's tile set
 //! must be a one-item ref to a kind whose part is a tile sheet. Each
 //! problem is a [`ContractError`] whose pointer is into the kind
-//! (`/parts/0/spec/tile_size`), with how to fix it.
+//! (`/parts/0/spec/tile_size`), with how to fix it. A sound's or clip's
+//! `seconds` is also held to what the models that could make it were seen
+//! to manage ([`Ceiling`]), when the caller knows that: a length no model
+//! connected has made is refused before anything is spent on it.
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use panel_spec::contract::media::SECONDS_TOLERANCE;
 use panel_spec::contract::{
     self, Contract, ContractError, ContractRef, Need, sprite, sprite::SpriteSpec, tile_map::MapSpec,
 };
@@ -319,18 +324,91 @@ pub fn slot_errors(slot: &PartSlot) -> Vec<ContractError> {
     errors
 }
 
+/// The longest sound or clip the models that could make a media type for
+/// a purpose were seen to make, in seconds: present only when every one
+/// of them was seen to fall short of a length asked of it, so a spec
+/// asking for more is refused before anything is spent on it. Leviath's
+/// catalog carries no length for any model; PolyWright learns these from
+/// what lands (live run 16's music model answered 60 s with 30.8 s,
+/// twice).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ceiling {
+    /// The media type, a family such as `audio/*`.
+    pub mime: String,
+    /// What the media is for, such as `music`; `None` for media with no
+    /// purpose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    /// The longest any of them made, in seconds.
+    pub seconds: f64,
+}
+
+/// What a kind's slot's media can be made at most, in seconds, as the
+/// caller knows it ([`Ceiling`]); `None` when nothing is known to be
+/// short, so the spec passes.
+pub type Ceilings<'a> = &'a dyn Fn(&KindDef, &PartSlot) -> Option<f64>;
+
+/// No ceiling known: every length passes the design check.
+pub fn no_ceiling(_: &KindDef, _: &PartSlot) -> Option<f64> {
+    None
+}
+
+/// Whether a `seconds` asked of a model with the ceiling `limit` is more
+/// than it makes: over the limit by more than the tolerance a landed
+/// length is held within, since a spec that close to the limit lands.
+pub fn exceeds(seconds: f64, limit: f64) -> bool {
+    seconds > limit + SECONDS_TOLERANCE
+}
+
+/// The problem with a sound or clip (`contract`) whose spec asks for
+/// `seconds` when `limit` is the most any model that could make it was
+/// seen to make: the one finding the design check, the gap review and a
+/// dispatch share. Its pointer is into the spec.
+pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError {
+    let what = match contract {
+        Contract::Video => "clip",
+        _ => "sound",
+    };
+    ContractError::new(
+        "/seconds",
+        format!(
+            "a {what} of at most {limit} s: the most any model connected that makes it was seen \
+             to make"
+        ),
+        format!("{seconds} s"),
+    )
+    .fix(format!(
+        "lower seconds to {limit} or less, or connect a model that makes a {what} that long"
+    ))
+}
+
+/// [`over_limit`] for `slot` of `def`, when it holds a sound or clip whose
+/// spec's `seconds` is over what `ceiling` says can be made.
+fn length_error(def: &KindDef, slot: &PartSlot, ceiling: Ceilings<'_>) -> Option<ContractError> {
+    let contract = slot.contract?.contract;
+    if !matches!(contract, Contract::Audio | Contract::Video) {
+        return None;
+    }
+    let seconds = slot.spec.get("seconds").and_then(Value::as_f64)?;
+    let limit = ceiling(def, slot)?;
+    exceeds(seconds, limit).then(|| over_limit(contract, seconds, limit).under("/spec"))
+}
+
 /// Every problem with `def`'s parts' contracts, its links considered:
-/// each of its slots ([`slot_errors`]), and each tile map's tile set a
+/// each of its slots ([`slot_errors`]), each tile map's tile set a
 /// one-item ref of `def` to a kind `kind_of` finds whose part is a tile
-/// sheet. Pointers are into the kind.
+/// sheet, and each sound's or clip's length within what `ceiling` says
+/// can be made ([`over_limit`]). Pointers are into the kind.
 pub fn design_errors(
     def: &KindDef,
     kind_of: &dyn Fn(&str) -> Option<KindDef>,
+    ceiling: Ceilings<'_>,
 ) -> Vec<ContractError> {
     let mut errors = Vec::new();
     for (at, slot) in def.parts.iter().enumerate() {
         let base = format!("/parts/{at}");
         errors.extend(slot_errors(slot).into_iter().map(|e| e.under(&base)));
+        errors.extend(length_error(def, slot, ceiling).map(|e| e.under(&base)));
         if slot.holds(Contract::TileMap)
             && let Some(link) = slot.spec.get("tileset").and_then(Value::as_str)
             && let Some(problem) = tileset_problem(def, link, kind_of)
@@ -343,8 +421,9 @@ pub fn design_errors(
 
 /// [`design_errors`] for every kind of `defs`, each a sentence naming its
 /// kind (`The kind "level" at /parts/0/spec/width: expected ...`), the
-/// kinds looked up among `defs` and the core kinds.
-pub fn design_lines(defs: &[KindDef]) -> Vec<String> {
+/// kinds looked up among `defs` and the core kinds, lengths held to
+/// `ceiling`.
+pub fn design_lines(defs: &[KindDef], ceiling: Ceilings<'_>) -> Vec<String> {
     let core = super::core_kinds();
     let kind_of = |id: &str| {
         defs.iter()
@@ -354,7 +433,7 @@ pub fn design_lines(defs: &[KindDef]) -> Vec<String> {
     };
     defs.iter()
         .flat_map(|def| {
-            design_errors(def, &kind_of)
+            design_errors(def, &kind_of, ceiling)
                 .into_iter()
                 .map(|error| format!("The kind {:?} {error}", def.id.as_str()))
                 .collect::<Vec<_>>()

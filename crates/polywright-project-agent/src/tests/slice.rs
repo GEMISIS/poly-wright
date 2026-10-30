@@ -27,6 +27,19 @@ use polywright_context::testing::Seed;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_testkit::wait_until;
 
+/// [`game`], with a track kind whose music holds to `audio@1` at 60 s,
+/// as live run 16's level music did.
+fn game_with_music(autonomy: &str) -> Value {
+    let mut game = game(autonomy);
+    game["kinds"].as_array_mut().unwrap().push(json!({
+        "id": "track", "name": "Track", "description": "A level's theme music.",
+        "parts": [{"name": "music", "accepts": "audio/*", "contract": "audio@1",
+                   "spec": {"seconds": 60, "loop": true}}],
+        "folder": "music"
+    }));
+    game
+}
+
 /// A small game: one kind of its own, no agents, nothing to scaffold.
 pub(crate) fn game(autonomy: &str) -> Value {
     json!({
@@ -153,10 +166,15 @@ fn design(h: &mut Harness, task: &TaskId, written: &[(&str, Option<&str>)], answ
 /// A new game, accepted under `autonomy`, until the slice planner starts:
 /// the harness, the Project Agent's conversation and the planner's task.
 fn planning(autonomy: &str) -> (Harness, ConversationId, TaskId) {
+    planning_game(game(autonomy))
+}
+
+/// [`planning`] for the proposal `game`.
+fn planning_game(game: Value) -> (Harness, ConversationId, TaskId) {
     let mut rig = with_designer(creator_rig(vec![calls(vec![call(
         "p",
         PROPOSE_PROJECT,
-        game(autonomy),
+        game,
     )])]))
     .with_lander();
     let designer = rig.catalog.specialists.pop().unwrap();
@@ -644,6 +662,68 @@ fn the_slice_s_media_is_made_in_one_take_at_its_spec_by_the_project_s_own_agent(
     let deriver = h.task_started();
     assert_eq!(started(&h, &deriver).specialist, "job-deriver");
     let _ = home;
+    h.stop();
+}
+
+#[test]
+fn a_slice_s_music_that_lands_short_is_held_with_the_finding_and_the_limit_is_learned() {
+    // Live run 16, end to end: the slice asks the composer for the track at
+    // its 60 s; Lyria hands back 30.8 s; landing holds the piece with the
+    // contract's finding, the slice says so of the piece and goes on, and
+    // the user's settings now say what Lyria makes, so the next design on
+    // this machine asking for more is caught before it runs.
+    use super::media_lands::{
+        composer, ended, finish as hand_back, lyria, passed, seen_limit, the_wav,
+    };
+    use super::wrong_files::wav;
+    let (mut h, _, planner) = planning_game(game_with_music("autonomous"));
+    let mut composer = composer();
+    composer.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("track").unwrap(),
+        slot: Some("music".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&composer).unwrap();
+    let models = vec![super::kinds::muse(), lyria()];
+    h.rig.backend.inner.on_models(Ok(models));
+    let plan = json!({
+        "summary": "One level and its theme.",
+        "items": [{"kind": "track", "item": "theme", "fields": {}}],
+        "media": [{"item": "track/theme", "slot": "music", "agent": "composer",
+                   "what": "A looping chiptune theme."}],
+        "code": [], "wire": "", "checks": [], "notes": ""
+    });
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let media = h.task_started();
+    let request = started(&h, &media);
+    assert_eq!(request.specialist, "composer");
+    // The stage that makes it is asked for the spec's length, as before.
+    let compose = request.graph["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["name"] == "compose")
+        .unwrap();
+    assert_eq!(compose["model"]["params"]["extra"]["duration"], 60.0);
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), None);
+    h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    hand_back(&h, &media, &passed("A 60 s loop."), vec![the_wav(30.8)]);
+    let record = ended(&mut h, &media);
+    let held = matches!(&record.status,
+        TaskStatus::Failed { message } if message.starts_with("Nothing landed"));
+    assert!(held, "{:?}", record.status);
+    let notes = record.result.unwrap().notes.join("\n");
+    assert!(
+        notes.contains("expected a sound of about 60 s (within 0.5 s), found one of 30.8 s"),
+        "{notes}"
+    );
+    assert!(!h.rig.project.root.join("music/theme-music.wav").exists());
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), Some((60.0, 30.8)));
+    // The slice goes on to its jobs, saying how the piece went.
+    let deriver = h.task_started();
+    assert_eq!(started(&h, &deriver).specialist, "job-deriver");
+    let creation = h.rig.store.inner.load_creation().unwrap().unwrap();
+    let piece = &creation.slice_done[&format!("{}media_0", polywright_core::creation::SLICE_PART)];
+    assert!(piece.starts_with("failed: Nothing landed"), "{piece}");
     h.stop();
 }
 

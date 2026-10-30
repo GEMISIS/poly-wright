@@ -852,8 +852,13 @@ impl Service {
         let agent = self
             .project_specialist(&media.agent)
             .ok_or_else(|| self.no_agent(&media.agent))?;
-        // No model makes what it needs: its agent would only say so.
+        // No model makes what it needs: its agent would only say so. Nor
+        // one as long as its spec asks ([`crate::limits`]).
         if let Some(why) = self.media_unmade(media) {
+            return Err(why);
+        }
+        let slot = Some(media.slot.trim()).filter(|slot| !slot.is_empty());
+        if let Some(why) = self.length_refusal(&media.item, slot) {
             return Err(why);
         }
         let definition = match self

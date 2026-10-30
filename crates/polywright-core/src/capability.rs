@@ -548,6 +548,7 @@ pub fn guide(provider: &str) -> Option<&'static ProviderGuide> {
 
 pub mod choices;
 pub mod clarity;
+pub mod limits;
 pub mod lookup;
 pub mod purposes;
 pub mod resolve;

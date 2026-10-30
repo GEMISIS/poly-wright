@@ -171,6 +171,30 @@ pub fn resolve_routed(
     Routed { pick, reason }
 }
 
+/// Every model set up that an agent's stage making what `need` writes
+/// could run on, as `catalog` says: one that puts out each type for the
+/// stage's purpose and that `unfit` doesn't mark unable to, in the
+/// catalog's order. Empty for a stage that writes nothing. What
+/// [`resolve_routed`] picks from, for a stage that makes media.
+pub fn makers_of(need: &StageNeed, catalog: &Catalog<'_>, unfit: &UnfitMarks) -> Vec<ModelInfo> {
+    let makes: Vec<ContentNeed> = need
+        .content()
+        .into_iter()
+        .filter(|want| want.direction == Direction::Write)
+        .collect();
+    if makes.is_empty() {
+        return Vec::new();
+    }
+    let purpose = need.purpose.as_deref();
+    catalog
+        .models
+        .iter()
+        .filter(|model| model.configured && handles(model, &makes))
+        .filter(|model| !purpose.is_some_and(|purpose| unfit.is_unfit(&model.model, purpose)))
+        .cloned()
+        .collect()
+}
+
 /// Every model Leviath knows that can handle `mime` in `direction`, in
 /// `scope`: Meta's Muse models alone for PolyWright's own work. Set-up
 /// models first, then the user's order, as the catalog lists them

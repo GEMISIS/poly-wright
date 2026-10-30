@@ -1,0 +1,284 @@
+//! What was seen to be short is held to before anything is spent: by a
+//! dispatch, by the gap review, and in what the model designer is told.
+
+use polywright_context::testing::Seed;
+use polywright_core::capability::ModelInfo;
+use polywright_core::capability::limits::{Limits, note_shortfall};
+use polywright_core::item::ItemRecord;
+use polywright_core::kind::{KindDef, KindId};
+use polywright_core::settings::UserSettings;
+use polywright_core::store::StateStore;
+use polywright_core::task::TaskStatus;
+use serde_json::json;
+
+use super::*;
+use crate::tests::kinds::muse;
+use crate::tests::media_lands::{composer, lyria};
+use crate::tests::support::{Rig, Unit};
+
+/// A level kind whose music asks for `seconds`, as live run 16's did.
+const LEVEL: &str = r#"
+id = "level"
+name = "Level"
+description = "A playable level."
+[[parts]]
+name = "music"
+accepts = ["audio/*"]
+description = "The level's looping theme music."
+contract = "audio@1"
+spec = { seconds = SECONDS, loop = true }
+[layout]
+folder = "levels"
+file = "{id}-{slot}.{ext}"
+"#;
+
+/// A second music model, with no record.
+fn lyria_002() -> ModelInfo {
+    ModelInfo {
+        model: "lyria-002".to_string(),
+        ..lyria()
+    }
+}
+
+/// `limits` with Lyria seen to make 30.8 s of 60 asked.
+fn seen_short() -> Limits {
+    let mut limits = Limits::new();
+    note_shortfall(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (60.0, 30.8),
+        Utc::now(),
+    );
+    limits
+}
+
+/// A project with a level whose music asks `seconds`, an unmade
+/// `level/pond-hop`, the composer that makes it, `models` set up, and
+/// `limits` seen.
+fn project(seconds: u32, models: Vec<ModelInfo>, limits: Limits) -> Unit {
+    let rig = Rig::new(Vec::new()).settings(UserSettings {
+        limits,
+        ..UserSettings::default()
+    });
+    let level: KindDef = toml::from_str(&LEVEL.replace("SECONDS", &seconds.to_string())).unwrap();
+    rig.store.inner.save_kind(&level).unwrap();
+    let pond = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("pond-hop".to_string()),
+    );
+    rig.store.inner.save_item(&pond).unwrap();
+    let mut composer = composer();
+    composer.produces = vec![polywright_core::kind::KindRef {
+        kind: KindId::new("level").unwrap(),
+        slot: Some("music".to_string()),
+    }];
+    rig.store.inner.save_specialist(&composer).unwrap();
+    rig.backend.inner.on_models(Ok(models));
+    rig.unit()
+}
+
+/// The one finding, for the level's music asking `seconds`.
+fn finding(seconds: u32) -> String {
+    format!(
+        "level/pond-hop's music at /seconds: expected a sound of at most 30.8 s: the most any \
+         model connected that makes it was seen to make, found {seconds} s. lower seconds to \
+         30.8 or less, or connect a model that makes a sound that long"
+    )
+}
+
+#[test]
+fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap_review() {
+    let unit = project(60, vec![muse(), lyria()], seen_short());
+    let refused = unit.service.length_refusal("level/pond-hop", Some("music"));
+    assert_eq!(
+        refused,
+        Some(format!(
+            "Not started, so nothing was spent: {}.",
+            finding(60)
+        ))
+    );
+    // The part is found without its slot named: the kind's one sound.
+    let refused = unit.service.length_refusal("level/pond-hop", None);
+    assert!(refused.is_some());
+    // An item not saved yet is held to its kind's spec the same.
+    let refused = unit.service.length_refusal("level/new", Some("music"));
+    assert!(refused.is_some());
+    // The gap review says so of the unmade part, as it says a part that
+    // breaks its contract.
+    let stubs = unit.service.subjects(None).stubs;
+    assert_eq!(stubs, vec![finding(60)]);
+    // The ceilings say the one thing known: music, 30.8 s.
+    let ceilings = unit.service.ceilings();
+    let music = ceilings
+        .iter()
+        .find(|c| c.purpose.as_deref() == Some("music"))
+        .unwrap();
+    assert_eq!((music.mime.as_str(), music.seconds), ("audio/*", 30.8));
+}
+
+#[test]
+fn music_within_the_limit_and_media_with_no_length_pass() {
+    let unit = project(30, vec![muse(), lyria()], seen_short());
+    assert_eq!(
+        unit.service.length_refusal("level/pond-hop", Some("music")),
+        None
+    );
+    assert!(unit.service.subjects(None).stubs.is_empty());
+    // A part that is no sound or clip, or an item nobody can parse, has
+    // nothing to refuse.
+    assert_eq!(
+        unit.service.length_refusal("level/pond-hop", Some("map")),
+        None
+    );
+    assert_eq!(unit.service.length_refusal("no such key", None), None);
+    assert_eq!(unit.service.length_refusal("nokind/x", None), None);
+}
+
+#[test]
+fn a_spec_passes_while_a_model_that_could_make_it_has_no_record() {
+    // Two music models set up, one seen short: the other may well make
+    // 60 s, so nothing is refused, and the first shortfall will teach it.
+    let unit = project(60, vec![muse(), lyria(), lyria_002()], seen_short());
+    assert_eq!(
+        unit.service.length_refusal("level/pond-hop", Some("music")),
+        None
+    );
+    assert!(unit.service.subjects(None).stubs.is_empty());
+    assert!(
+        unit.service
+            .ceilings()
+            .iter()
+            .all(|c| c.purpose.as_deref() != Some("music"))
+    );
+    // And a made part is the contract check's business, not this one's.
+    let made = project(60, vec![muse(), lyria()], seen_short());
+    let mut pond = made
+        .service
+        .item(&polywright_core::item::ItemKey::parse("level/pond-hop").unwrap())
+        .unwrap()
+        .unwrap();
+    std::fs::create_dir_all(made.rig.project.root.join("levels")).unwrap();
+    let bytes = crate::tests::wrong_files::wav(30.8);
+    std::fs::write(
+        made.rig.project.root.join("levels/pond-hop-music.wav"),
+        &bytes,
+    )
+    .unwrap();
+    pond.parts.push(crate::tests::kinds::part(
+        "music",
+        "levels/pond-hop-music.wav",
+        "audio/wav",
+        &bytes,
+    ));
+    made.rig.store.inner.save_item(&pond).unwrap();
+    let stubs = made.service.subjects(None).stubs;
+    assert_eq!(stubs.len(), 1, "{stubs:?}");
+    assert!(stubs[0].contains("found one of 30.8 s"), "{stubs:?}");
+}
+
+#[test]
+fn nothing_seen_short_means_no_ceilings_and_no_model_read() {
+    let unit = project(600, vec![muse(), lyria()], Limits::new());
+    assert_eq!(unit.service.ceilings(), vec![]);
+    assert_eq!(unit.service.known_limits(), json!({}));
+    assert_eq!(unit.service.length_refusal("level/pond-hop", None), None);
+    let read = |call: &polywright_backend::fake::FakeBackendCall| {
+        matches!(call, polywright_backend::fake::FakeBackendCall::Models)
+    };
+    assert!(!unit.rig.backend.calls().iter().any(read), "no model read");
+    // Models that can't be read: nothing is known to be short either.
+    let blind = project(60, vec![muse(), lyria()], seen_short());
+    blind
+        .rig
+        .backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Unavailable(
+            "down".to_string(),
+        )));
+    // The fake answers its first reply once, then its last from then on.
+    assert!(blind.service.snapshot().is_ok());
+    assert_eq!(blind.service.ceilings(), vec![]);
+}
+
+#[test]
+fn the_model_designer_is_told_each_limit_as_structured_json() {
+    let unit = project(60, vec![muse(), lyria()], seen_short());
+    assert_eq!(
+        unit.service.known_limits(),
+        json!({"lyria-3-clip-preview": {"seconds": 30.8}})
+    );
+}
+
+#[test]
+fn the_model_a_family_was_made_on_is_the_routed_stage_s_first_bare_model() {
+    let unit = project(60, vec![muse(), lyria()], Limits::new());
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    assert_eq!(
+        unit.service.made_on(&task, "audio/wav"),
+        Some("lyria-3-clip-preview".to_string())
+    );
+    // No stage of the composer draws; a built-in specialist's task names
+    // no project agent; an agent waiting for a model ran on none.
+    assert_eq!(unit.service.made_on(&task, "image/png"), None);
+    task.specialist = "coder".to_string();
+    assert_eq!(unit.service.made_on(&task, "audio/wav"), None);
+    let waiting = project(60, vec![muse()], Limits::new());
+    task.specialist = "composer".to_string();
+    assert_eq!(waiting.service.made_on(&task, "audio/wav"), None);
+}
+
+#[test]
+fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_model() {
+    let unit = project(60, vec![muse(), lyria()], Limits::new());
+    let (catalog, _) = unit.service.kinds().unwrap();
+    let pond = ItemRecord::new(
+        KindId::new("level").unwrap(),
+        polywright_core::ItemId("pond-hop".to_string()),
+    );
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    let wav = crate::tests::wrong_files::wav(30.8);
+    let seen = |unit: &Unit| {
+        polywright_core::settings::SettingsStore::load(&unit.rig.settings.inner)
+            .unwrap()
+            .limits
+    };
+    // Bytes that aren't a sound, a part with no length, and a length as
+    // asked: no news.
+    let part = (&catalog, &pond, "music");
+    unit.service
+        .note_shortfall(&task, part, (b"not a sound", "audio/wav"));
+    unit.service
+        .note_shortfall(&task, (&catalog, &pond, "map"), (&wav, "audio/wav"));
+    let whole = crate::tests::wrong_files::wav(60.0);
+    unit.service
+        .note_shortfall(&task, part, (&whole, "audio/wav"));
+    assert!(seen(&unit).is_empty());
+    // A task that is no project agent's: the model isn't known.
+    task.specialist = "coder".to_string();
+    unit.service
+        .note_shortfall(&task, part, (&wav, "audio/wav"));
+    assert!(seen(&unit).is_empty());
+    // The composer's: noted.
+    task.specialist = "composer".to_string();
+    unit.service
+        .note_shortfall(&task, part, (&wav, "audio/wav"));
+    let noted = seen(&unit);
+    let short = noted["lyria-3-clip-preview"].seconds.as_ref().unwrap();
+    assert_eq!((short.asked, short.made), (60.0, 30.8));
+    // Settings that can't be saved are warned about, and the run goes on.
+    unit.rig.settings.fail.set("save");
+    let longer = crate::tests::wrong_files::wav(40.0);
+    unit.service
+        .note_shortfall(&task, part, (&longer, "audio/wav"));
+    unit.rig.settings.fail.clear("save");
+    assert_eq!(
+        seen(&unit)["lyria-3-clip-preview"]
+            .seconds
+            .as_ref()
+            .unwrap()
+            .made,
+        30.8
+    );
+}

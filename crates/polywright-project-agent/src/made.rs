@@ -93,12 +93,7 @@ impl Service {
             .map(|item| item.fields)
             .unwrap_or_default();
         let def = catalog.get(target.kind.as_str())?;
-        let timed = |contract: Contract| matches!(contract, Contract::Audio | Contract::Video);
-        let slot = def
-            .parts
-            .iter()
-            .filter(|part| slot.is_none_or(|named| named == part.name))
-            .find(|slot| slot.contract.is_some_and(|c| timed(c.contract)))?;
+        let slot = crate::limits::timed_slot(def, slot)?;
         let spec = catalog
             .part_spec(target.kind.as_str(), &slot.name, &fields)
             .and_then(Result::ok)?;
