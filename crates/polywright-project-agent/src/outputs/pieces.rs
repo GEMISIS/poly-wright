@@ -72,10 +72,12 @@ impl Packing {
             .map(|picture| picture.to_rgba8())
             .filter(|pixels| pixels.dimensions() == sheet.size)
             .unwrap_or_else(|| image::RgbaImage::new(width, height));
-        let (tw, th) = sheet.tile;
+        let (width, height) = sheet.tile;
         let spec = ImageSpec {
-            size: Some(format!("{tw}x{th}")),
-            ..spec.cloned().unwrap_or_default()
+            width,
+            height,
+            alpha: spec.is_some_and(|spec| spec.alpha),
+            pixel_art: spec.is_some_and(|spec| spec.pixel_art),
         };
         Self {
             sheet,

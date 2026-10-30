@@ -220,11 +220,36 @@ impl SpriteSpec {
     }
 }
 
+/// What is wrong with a sheet picture of `size` held to `spec`: nothing
+/// when it is exactly the sheet's grid, a row per state, the longest
+/// state's frames across.
+pub(super) fn check_sheet(size: (u32, u32), spec: &SpriteSpec) -> Vec<ContractError> {
+    let want = spec.sheet_size().unwrap_or((1, 1));
+    match size == want {
+        true => Vec::new(),
+        false => vec![
+            ContractError::new(
+                "",
+                format!(
+                    "a sheet of exactly {}x{} pixels: {} states of {} frames, each {}",
+                    want.0,
+                    want.1,
+                    spec.states.len(),
+                    spec.states.iter().map(|s| s.frames).max().unwrap_or(0),
+                    spec.frame_size
+                ),
+                format!("{}x{} pixels", size.0, size.1),
+            )
+            .fix("make the sprite again: a row per state, its frames left to right"),
+        ],
+    }
+}
+
 /// What is wrong with the index `doc` of a sprite held to `spec`, whose
 /// sheet is `sheet` pixels when it has one: the schema, the frame size,
 /// its states (the spec's, by name and frame count, in order), and every
 /// frame inside the sheet.
-pub fn check_index(
+pub(super) fn check_index(
     doc: &Value,
     spec: &SpriteSpec,
     sheet: Option<(u32, u32)>,

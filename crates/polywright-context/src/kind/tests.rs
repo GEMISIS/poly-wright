@@ -638,19 +638,12 @@ fn a_slot_says_what_its_pictures_look_like_by_its_contract() {
     )
     .unwrap();
     let spec = def.parts[0].image().unwrap();
-    assert_eq!(spec.dimensions(), Some((64, 32)));
+    assert_eq!(spec.size(), (64, 32));
     assert_eq!(
         spec.describe(),
         "64x32 pixels, pixel art, transparent background"
     );
     assert_eq!(def.parts[1].image(), None);
-    let sized = ImageSpec {
-        size: Some("8x8".to_owned()),
-        ..ImageSpec::default()
-    };
-    assert_eq!(sized.describe(), "8x8 pixels");
-    assert_eq!(ImageSpec::default().describe(), "");
-    assert_eq!(ImageSpec::default().dimensions(), None);
     assert!(def.parts.iter().all(|slot| slot.check().is_ok()));
     // It round-trips, leaving out what is not set.
     let text = toml::to_string(&def).unwrap();
@@ -659,21 +652,7 @@ fn a_slot_says_what_its_pictures_look_like_by_its_contract() {
 }
 
 #[test]
-fn an_image_size_must_be_width_by_height_in_pixels() {
-    for good in ["1x1", "64x64", "640X480", " 8 x 8 ", "4096x4096"] {
-        let spec = ImageSpec {
-            size: Some(good.to_owned()),
-            ..ImageSpec::default()
-        };
-        assert!(spec.dimensions().is_some(), "{good}");
-    }
-    for bad in ["64", "0x8", "8x0", "4097x8", "axb", "8x", ""] {
-        let spec = ImageSpec {
-            size: Some(bad.to_owned()),
-            ..ImageSpec::default()
-        };
-        assert_eq!(spec.dimensions(), None, "{bad}");
-    }
+fn an_image_size_must_be_within_the_contract() {
     let slot = PartSlot {
         name: "frame".to_owned(),
         accepts: vec!["image/*".to_owned()],

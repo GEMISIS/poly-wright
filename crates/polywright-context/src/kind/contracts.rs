@@ -23,12 +23,12 @@
 use serde_json::{Map, Value, json};
 
 use panel_spec::contract::{
-    self, Contract, ContractError, ContractRef, Need, image, sprite::SpriteSpec, tile_map::MapSpec,
+    self, Contract, ContractError, ContractRef, Need, sprite, sprite::SpriteSpec, tile_map::MapSpec,
 };
 
 pub use panel_spec::contract::tile_sheet::SheetSpec;
 
-use super::{AnimationSpec, AnimationState, AnimationStorage, ImageSpec, KindDef, PartSlot};
+use super::{AnimationSpec, ImageSpec, KindDef, PartSlot};
 
 /// A part's contract and its resolved spec.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,51 +70,32 @@ impl PartSpec {
 
     /// Its animation as the frames' jobs and files take it, for a sprite.
     pub fn animation(&self) -> Option<AnimationSpec> {
-        self.sprite().map(|sprite| animation_of(&sprite))
+        self.sprite()
+            .map(|sprite| AnimationSpec::from_sprite(&sprite))
     }
 }
 
-/// The picture rules `spec` (of `contract`) says.
+/// The picture rules `spec` (of `contract`) says: an image's own spec; a
+/// tile sheet's or a sprite's at the size of one tile or frame, with the
+/// part's background and pixel-art flags. `None` for a part that keeps no
+/// picture, or whose spec gives no size.
 fn picture_rules(contract: Contract, spec: &Value) -> Option<ImageSpec> {
     let flag = |name: &str| spec[name].as_bool().unwrap_or(false);
-    let size = match contract {
-        Contract::Image => {
-            let image = image::ImageSpec::of(spec)?;
-            Some(format!("{}x{}", image.width, image.height))
+    let (width, height) = match contract {
+        Contract::Image => return ImageSpec::of(spec),
+        Contract::TileSheet => {
+            let side = u32::try_from(spec["tile_size"].as_u64()?).ok()?;
+            (side, side)
         }
-        Contract::TileSheet => spec["tile_size"]
-            .as_u64()
-            .map(|side| format!("{side}x{side}")),
-        Contract::SpriteAnimation => spec["frame_size"].as_str().map(str::to_owned),
+        Contract::SpriteAnimation => sprite::dimensions(spec["frame_size"].as_str()?)?,
         _ => return None,
     };
     Some(ImageSpec {
-        size,
+        width,
+        height,
         alpha: flag("alpha"),
         pixel_art: flag("pixel_art"),
     })
-}
-
-/// A sprite spec as an [`AnimationSpec`].
-fn animation_of(sprite: &SpriteSpec) -> AnimationSpec {
-    AnimationSpec {
-        frame_size: sprite.frame_size.clone(),
-        fps: sprite.fps,
-        storage: match sprite.storage.as_str() {
-            "frames" => AnimationStorage::Frames,
-            _ => AnimationStorage::Sheet,
-        },
-        states: sprite
-            .states
-            .iter()
-            .map(|state| AnimationState {
-                name: state.name.clone(),
-                frames: state.frames,
-                looping: state.looping,
-                fps: state.fps,
-            })
-            .collect(),
-    }
 }
 
 impl PartSlot {
@@ -138,9 +119,8 @@ impl PartSlot {
     pub fn animation(&self) -> Option<AnimationSpec> {
         let (contract, spec) = self.kind_spec()?;
         (contract == Contract::SpriteAnimation)
-            .then(|| SpriteSpec::of(&spec))
+            .then(|| AnimationSpec::of(&spec))
             .flatten()
-            .map(|sprite| animation_of(&sprite))
     }
 
     /// Whether it holds to `contract`.

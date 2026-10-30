@@ -5,9 +5,11 @@ use super::*;
 /// A real Muse Image answer, shrunk: a slime on a baked-in checkerboard.
 const SLIME: &[u8] = include_bytes!("fixtures/slime-checkerboard.webp");
 
-fn spec(size: Option<&str>, alpha: bool, pixel_art: bool) -> ImageSpec {
+fn spec(size: &str, alpha: bool, pixel_art: bool) -> ImageSpec {
+    let (width, height) = panel_spec::contract::sprite::dimensions(size).unwrap();
     ImageSpec {
-        size: size.map(str::to_string),
+        width,
+        height,
         alpha,
         pixel_art,
     }
@@ -30,7 +32,7 @@ fn square(w: u32, h: u32, back: [u8; 4], fore: [u8; 4], at: (u32, u32), size: u3
 
 #[test]
 fn a_baked_checkerboard_becomes_transparent_and_the_subject_is_scaled_to_the_size() {
-    let fitted = fit(&slime(), &spec(Some("64x64"), true, true))
+    let fitted = fit(&slime(), &spec("64x64", true, true))
         .unwrap()
         .to_rgba8();
     assert_eq!(fitted.dimensions(), (64, 64));
@@ -59,7 +61,9 @@ fn an_inner_patch_the_color_of_the_background_stays() {
     if let DynamicImage::ImageRgba8(pixels) = &mut picture {
         pixels.put_pixel(20, 20, Rgba([255, 255, 255, 255]));
     }
-    let fitted = fit(&picture, &spec(None, true, false)).unwrap().to_rgba8();
+    let fitted = fit(&picture, &spec("20x20", true, false))
+        .unwrap()
+        .to_rgba8();
     assert_eq!(fitted.dimensions(), (20, 20));
     assert_eq!(fitted.get_pixel(10, 10), &Rgba([255, 255, 255, 255]));
     assert_eq!(fitted.get_pixel(0, 0), &Rgba([200, 0, 0, 255]));
@@ -74,7 +78,7 @@ fn a_wide_subject_fits_the_size_centered_and_a_picture_without_alpha_fills_it() 
         }
     }
     let picture = DynamicImage::ImageRgba8(picture);
-    let fitted = fit(&picture, &spec(Some("20x20"), true, false))
+    let fitted = fit(&picture, &spec("20x20", true, false))
         .unwrap()
         .to_rgba8();
     assert_eq!(fitted.dimensions(), (20, 20));
@@ -82,7 +86,7 @@ fn a_wide_subject_fits_the_size_centered_and_a_picture_without_alpha_fills_it() 
     assert_eq!(fitted.get_pixel(10, 10)[3], 255);
     assert_eq!(fitted.get_pixel(10, 19)[3], 0);
     // Without alpha the whole picture is scaled to the size, background and all.
-    let filled = fit(&picture, &spec(Some("20x20"), false, false))
+    let filled = fit(&picture, &spec("20x20", false, false))
         .unwrap()
         .to_rgba8();
     assert_eq!(filled.dimensions(), (20, 20));
@@ -92,7 +96,7 @@ fn a_wide_subject_fits_the_size_centered_and_a_picture_without_alpha_fills_it() 
 #[test]
 fn a_picture_that_is_all_background_cannot_be_cut_out() {
     let blank = DynamicImage::ImageRgba8(RgbaImage::from_pixel(8, 8, Rgba([255, 255, 255, 255])));
-    let problem = fit(&blank, &spec(None, true, false)).unwrap_err();
+    let problem = fit(&blank, &spec("8x8", true, false)).unwrap_err();
     assert!(problem.contains("nothing is left"), "{problem}");
 }
 
@@ -127,9 +131,12 @@ fn a_chroma_key_is_removed_wherever_it_is_and_its_fringe_with_it() {
     // A blended edge pixel, and a solid one of the subject beside the pocket.
     pixels.put_pixel(9, 30, Rgba([215, 35, 220, 255]));
     pixels.put_pixel(19, 30, Rgba([200, 60, 120, 255]));
-    let fitted = fit(&DynamicImage::ImageRgba8(pixels), &spec(None, true, false))
-        .unwrap()
-        .to_rgba8();
+    let fitted = fit(
+        &DynamicImage::ImageRgba8(pixels),
+        &spec("41x40", true, false),
+    )
+    .unwrap()
+    .to_rgba8();
     // Trimmed to the ring and the blended pixel left of it: (9, 10) is
     // now (0, 0).
     assert_eq!(fitted.dimensions(), (41, 40));
@@ -194,9 +201,11 @@ fn a_dark_outline_blended_into_the_key_leaves_no_magenta_fringe() {
     });
     assert!(shows_magenta(&blend(0.65)), "the case is the real one");
     let picture = DynamicImage::ImageRgba8(picture);
-    // At full size, no solid pixel holds much of the key, and none
-    // visible shows it.
-    let cut = fit(&picture, &spec(None, true, false)).unwrap().to_rgba8();
+    // At full size (the disc's own 145 pixels), no solid pixel holds much
+    // of the key, and none visible shows it.
+    let cut = fit(&picture, &spec("145x145", true, false))
+        .unwrap()
+        .to_rgba8();
     let solid_key = cut
         .pixels()
         .filter(|pixel| pixel[3] >= SOLID && magenta_share(pixel) >= 30)
@@ -209,7 +218,7 @@ fn a_dark_outline_blended_into_the_key_leaves_no_magenta_fringe() {
         &Rgba([60, 140, 80, 255])
     );
     // Scaled down as a sprite's key frame is, it shows none either.
-    let sprite = fit(&picture, &spec(Some("64x64"), true, true))
+    let sprite = fit(&picture, &spec("64x64", true, true))
         .unwrap()
         .to_rgba8();
     assert_eq!(
@@ -261,7 +270,7 @@ fn a_pixel_art_tile_shows_no_dark_purple_fringe() {
         purplish(&picture.to_rgba8().get_pixel(400, 97).to_owned()),
         "the band is the real one"
     );
-    let tile = fit(&picture, &spec(Some("16x16"), true, true))
+    let tile = fit(&picture, &spec("16x16", true, true))
         .unwrap()
         .to_rgba8();
     let fringe: Vec<_> = tile.pixels().filter(|pixel| purplish(pixel)).collect();
@@ -376,7 +385,7 @@ fn framed_tile() -> DynamicImage {
 fn an_opaque_tile_drawn_on_a_margin_is_cropped_to_the_tile_before_it_is_scaled() {
     // Live run 8's seven tiles each kept a pastel border: the whole
     // picture, margin and all, was scaled to 16 by 16.
-    let fitted = fit(&framed_tile(), &spec(Some("16x16"), false, true))
+    let fitted = fit(&framed_tile(), &spec("16x16", false, true))
         .unwrap()
         .to_rgba8();
     assert_eq!(fitted.dimensions(), (16, 16));
@@ -389,7 +398,7 @@ fn an_opaque_tile_drawn_on_a_margin_is_cropped_to_the_tile_before_it_is_scaled()
     assert_eq!(fitted.get_pixel(8, 2), &Rgba([70, 170, 60, 255]));
     assert_eq!(fitted.get_pixel(8, 10), &Rgba([150, 90, 50, 255]));
     // Scaled smoothly, the margin is cut away just the same.
-    let smooth = fit(&framed_tile(), &spec(Some("16x16"), false, false))
+    let smooth = fit(&framed_tile(), &spec("16x16", false, false))
         .unwrap()
         .to_rgba8();
     assert!(!(1..15).any(|at| pastel(smooth.get_pixel(at, 0)) || pastel(smooth.get_pixel(0, at))));
@@ -409,9 +418,7 @@ fn an_opaque_picture_whose_subject_is_small_or_not_a_block_keeps_its_background(
     }
     let sky = DynamicImage::ImageRgba8(sky);
     assert_eq!(frame(&sky.to_rgba8()), None);
-    let fitted = fit(&sky, &spec(Some("10x10"), false, true))
-        .unwrap()
-        .to_rgba8();
+    let fitted = fit(&sky, &spec("10x10", false, true)).unwrap().to_rgba8();
     assert_eq!(fitted.get_pixel(0, 0), &Rgba([90, 150, 230, 255]));
     // A small block on a margin is a subject on a background too.
     let small = square(100, 100, [255, 255, 255, 255], [0, 0, 0, 255], (40, 40), 20);
@@ -512,7 +519,7 @@ fn landed_as(name: &str, fill: bool, fitted: &RgbaImage) {
 fn run_9s_tiles_land_as_fills_edge_to_edge_and_subjects_cut_out() {
     // Live run 9's eight tiles were opaque: five kept the pastel square
     // each was drawn on, and the sky, dirt and stone their drawn frames.
-    let tile = spec(Some("16x16"), false, true);
+    let tile = spec("16x16", false, true);
     for (name, fill, picture) in drawn::run9() {
         // As the plan says what each is.
         let fitted = fit_piece(&picture, &tile, (Some(shape(fill)), true))
@@ -534,7 +541,7 @@ fn a_surface_drawn_edge_to_edge_is_kept_as_drawn() {
     let dirt = drawn::bare_dirt();
     assert_eq!(peel(&dirt.to_rgba8(), OUTLINE).colors, Vec::<Color>::new());
     assert_eq!(shape_of(&dirt.to_rgba8()), PieceShape::Fill);
-    let tile = spec(Some("16x16"), false, true);
+    let tile = spec("16x16", false, true);
     let fitted = fit_piece(&dirt, &tile, (None, true)).unwrap().to_rgba8();
     assert!(fitted.pixels().all(|pixel| pixel[3] == 255));
     // Its specks reach its edges: one is at the left.
@@ -543,14 +550,14 @@ fn a_surface_drawn_edge_to_edge_is_kept_as_drawn() {
 
 #[test]
 fn a_subject_kept_as_a_jpeg_or_said_to_be_a_fill_stays_solid() {
-    let tile = spec(Some("16x16"), false, true);
+    let tile = spec("16x16", false, true);
     let leaf = drawn::leaf();
     let solid = fit_piece(&leaf, &tile, (Some(PieceShape::Subject), false))
         .unwrap()
         .to_rgba8();
     assert!(solid.pixels().all(|pixel| pixel[3] == 255));
     // A fill in a slot that keeps transparency is solid all the same.
-    let clear = spec(Some("16x16"), true, true);
+    let clear = spec("16x16", true, true);
     let fill = fit_piece(&drawn::dirt(), &clear, (Some(PieceShape::Fill), true))
         .unwrap()
         .to_rgba8();
@@ -695,7 +702,7 @@ fn a_fill_whose_pattern_runs_to_its_border_keeps_it() {
     });
     let fitted = fit_piece(
         &DynamicImage::ImageRgba8(wall),
-        &spec(Some("16x16"), false, true),
+        &spec("16x16", false, true),
         (Some(PieceShape::Fill), true),
     )
     .unwrap()
@@ -715,7 +722,7 @@ fn a_fill_whose_pattern_runs_to_its_border_keeps_it() {
     });
     let fitted = fit_piece(
         &DynamicImage::ImageRgba8(framed),
-        &spec(Some("16x16"), false, true),
+        &spec("16x16", false, true),
         (Some(PieceShape::Fill), true),
     )
     .unwrap()

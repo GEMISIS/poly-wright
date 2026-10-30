@@ -10,7 +10,7 @@ use super::ContractError;
 /// are `fields` (a fields schema with `properties`; `None` takes any
 /// members): it must be an object, and each member a field, its value one
 /// the field takes.
-pub fn check(doc: &Value, fields: Option<&Value>) -> Vec<ContractError> {
+pub(super) fn check(doc: &Value, fields: Option<&Value>) -> Vec<ContractError> {
     let Some(members) = doc.as_object() else {
         return vec![
             ContractError::new(

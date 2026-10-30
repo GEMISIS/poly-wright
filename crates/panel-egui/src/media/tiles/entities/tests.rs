@@ -1,12 +1,11 @@
-use panel_spec::contract::tile_map::{self, MapSpec};
+use panel_spec::contract::Linked;
 use serde_json::json;
 
 use super::*;
 use crate::tests::contracts::{map_spec, pond_map};
 
 fn map() -> TileMap {
-    let spec = MapSpec::of(&map_spec(4, 3).spec).unwrap();
-    tile_map::read(&pond_map(), &spec, None).unwrap()
+    TileMap::read(&pond_map(), &map_spec(4, 3).spec, &Linked::default()).unwrap()
 }
 
 #[test]

@@ -40,13 +40,15 @@ use super::{Landing, cutout, item_key, record};
 
 /// The picture rules a frame is made to fit: the frame size, and the
 /// part's own background and pixel-art rules (a transparent background
-/// when it says none).
-fn frame_rules(spec: &AnimationSpec, own: Option<&ImageSpec>) -> ImageSpec {
-    ImageSpec {
-        size: Some(spec.frame_size.clone()),
+/// when it says none). `None` when the spec's frame size isn't one.
+fn frame_rules(spec: &AnimationSpec, own: Option<&ImageSpec>) -> Option<ImageSpec> {
+    let (width, height) = spec.frame_dimensions()?;
+    Some(ImageSpec {
+        width,
+        height,
         alpha: own.is_none_or(|own| own.alpha),
         pixel_art: own.is_some_and(|own| own.pixel_art),
-    }
+    })
 }
 
 /// Remove the staging folder of the copy at `dir` (gone already is as
@@ -273,10 +275,13 @@ impl crate::service::Service {
             .part_spec(job.kind.as_str(), &job.slot, &item.fields)
             .and_then(Result::ok);
         let found = landing.catalog.slot(job.kind.as_str(), &job.slot);
-        let Some((slot, part, spec)) = found
-            .zip(part)
-            .and_then(|(slot, part)| part.animation().map(|spec| (slot, part, spec)))
-        else {
+        let Some((slot, spec, rules)) = found.zip(part).and_then(|(slot, part)| {
+            let spec = part.animation();
+            let rules = spec
+                .as_ref()
+                .and_then(|spec| frame_rules(spec, part.picture_rules().as_ref()));
+            spec.zip(rules).map(|(spec, rules)| (slot, spec, rules))
+        }) else {
             clear(dir);
             notes.push(format!(
                 "{}'s part {} is no longer animated by a complete spec, so its frames weren't \
@@ -286,7 +291,6 @@ impl crate::service::Service {
             return None;
         };
         let spec = &spec;
-        let rules = frame_rules(spec, part.picture_rules().as_ref());
         let drawn = drawn(dir, job, &rules, notes);
         clear(dir);
         if drawn.key.is_none() && drawn.frames.is_empty() {

@@ -119,14 +119,18 @@ fn nothing_is_said_without_a_length_to_check() {
     broken.truncate(30);
     let (item, part) = landed(dir, "track", json!({"duration": 1}), ("d.wav", broken));
     assert_eq!(mismatch(&catalog, &item, &part, dir), None);
-    // A file with no extension, none at all, or a movie that says no length.
-    use crate::panel_host::track::length_ms;
-    std::fs::write(dir.join("e"), wav(1)).unwrap();
-    std::fs::write(dir.join("f.mp4"), b"not a movie").unwrap();
-    assert_eq!(length_ms(&dir.join("e")), None);
-    assert_eq!(length_ms(&dir.join("gone.wav")), None);
-    assert_eq!(length_ms(&dir.join("f.mp4")), None);
-    assert_eq!(length_ms(&dir.join("a.wav")), Some(3000));
+    // A sound with nothing in it can't be measured either.
+    let (item, part) = landed(dir, "track", json!({"duration": 1}), ("g.wav", wav(0)));
+    assert_eq!(part.blob.mime_type.as_str(), "audio/wav");
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+    // A movie that isn't one.
+    let (item, part) = landed(
+        dir,
+        "track",
+        json!({"duration": 1}),
+        ("f.mp4", b"not a movie".to_vec()),
+    );
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
 }
 
 #[test]

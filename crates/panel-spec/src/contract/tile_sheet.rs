@@ -188,7 +188,7 @@ impl SheetSpec {
 
 /// What is wrong with a sheet picture of `size` held to `sheet`: nothing
 /// when it is exactly the sheet's grid.
-pub fn check_picture(size: (u32, u32), sheet: &SheetSpec) -> Vec<ContractError> {
+pub(super) fn check_picture(size: (u32, u32), sheet: &SheetSpec) -> Vec<ContractError> {
     let want = sheet.size();
     match size == want {
         true => Vec::new(),

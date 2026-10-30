@@ -22,9 +22,10 @@
 //! ([`crate::place`]): held, for the conflict resolver, when the item
 //! changed meanwhile in a way it can't merge.
 //!
-//! A slot may say what its pictures must look like
-//! ([`ImageSpec`](polywright_core::kind::ImageSpec)): a sprite's slot says a
-//! size and a transparent background. A model draws large, on a background
+//! A slot's contract says what its pictures must look like
+//! ([`ImageSpec`](polywright_core::kind::ImageSpec), the contract's own): a
+//! sprite's slot says a size and a transparent background. A model draws
+//! large, on a background
 //! of its own, so such a picture is kept as PNG, cut out of its background,
 //! trimmed and scaled to the size ([`cutout`]).
 //!

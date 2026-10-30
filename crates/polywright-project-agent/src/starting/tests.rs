@@ -51,7 +51,7 @@ fn a_proposed_kind_reads_as_a_project_kind() {
     );
     assert_eq!(recipe.parts[0].accepts, ["image/png", "image/jpeg"]);
     let image = recipe.parts[0].image().unwrap();
-    assert_eq!(image.dimensions(), Some((64, 64)));
+    assert_eq!(image.size(), (64, 64));
     assert!(image.alpha && image.pixel_art);
     assert_eq!(
         recipe.parts[1].contract.map(|c| c.to_string()).as_deref(),
