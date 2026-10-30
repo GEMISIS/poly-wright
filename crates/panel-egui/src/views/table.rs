@@ -522,12 +522,22 @@ fn header(
     hit
 }
 
+/// The field an item keeps the whole of a title it shortened in.
+pub const OPENING: &str = "opening";
+
 /// What hovering a row of `item` says: the whole of each of its `cut`
 /// cells (live run 11's Decisions cut a summary that could be read
-/// nowhere), then what the `left_out` columns say ([`rest_of`]); `None`
-/// when every cell shows whole.
+/// nowhere), the whole of a title the item shortened itself
+/// ([`OPENING`]: a conversation's first line), then what the `left_out`
+/// columns say ([`rest_of`]); `None` when every cell shows whole.
 pub fn row_hover(item: &SliceItem, cut: &[&Column], left_out: &[Column]) -> Option<String> {
     let mut lines: Vec<String> = cut.iter().map(|column| shown(item, column)).collect();
+    let opening = item.fields.get(OPENING).and_then(Value::as_str);
+    lines.extend(
+        opening
+            .filter(|whole| !lines.iter().any(|line| line == whole))
+            .map(str::to_owned),
+    );
     if !left_out.is_empty() {
         lines.push(rest_of(item, left_out));
     }

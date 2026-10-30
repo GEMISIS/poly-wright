@@ -232,19 +232,29 @@ pub const AGENT_TITLE: &str = "Conversation with the Project Agent";
 /// The most characters of its first message a conversation's title keeps.
 pub const TITLE_CHARS: usize = 60;
 
-/// `text` cut to `max` characters, with an ellipsis when it was cut.
+/// `text` cut to about `max` characters at a word boundary (the last
+/// whole word that fits; one longer than `max` is cut where it stands),
+/// with an ellipsis when it was cut.
 pub fn cut(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((at, _)) => format!("{}\u{2026}", text.get(..at).unwrap_or_default().trim_end()),
-        None => text.to_string(),
-    }
+    let Some((at, _)) = text.char_indices().nth(max) else {
+        return text.to_string();
+    };
+    let head = text.get(..at).unwrap_or_default();
+    let whole = text
+        .get(at..)
+        .is_some_and(|rest| rest.starts_with(char::is_whitespace));
+    let words = match whole {
+        true => head,
+        false => head
+            .rsplit_once(char::is_whitespace)
+            .map_or(head, |(words, _)| words),
+    };
+    format!("{}\u{2026}", words.trim_end())
 }
 
-/// A conversation's name, from its transcript `records`: the first line
-/// of its first message from the user, quoted and cut to `max`
-/// characters; else what kind of conversation it is.
-pub fn conversation_title(records: &[TranscriptRecord], max: usize) -> String {
-    let first = records.iter().find_map(|record| match record {
+/// The first line of the first message from the user in `records`.
+fn opening(records: &[TranscriptRecord]) -> Option<&str> {
+    records.iter().find_map(|record| match record {
         TranscriptRecord::Message {
             message:
                 Message {
@@ -258,7 +268,14 @@ pub fn conversation_title(records: &[TranscriptRecord], max: usize) -> String {
             .map(str::trim)
             .filter(|line| !line.is_empty()),
         _ => None,
-    });
+    })
+}
+
+/// A conversation's name, from its transcript `records`: the first line
+/// of its first message from the user, quoted and cut to about `max`
+/// characters at a word boundary; else what kind of conversation it is.
+pub fn conversation_title(records: &[TranscriptRecord], max: usize) -> String {
+    let first = opening(records);
     let creator = records
         .iter()
         .find_map(TranscriptRecord::kind)
@@ -277,6 +294,10 @@ pub fn conversation_title(records: &[TranscriptRecord], max: usize) -> String {
 pub fn conversation_item(id: &ConversationId, records: &[TranscriptRecord]) -> ItemRecord {
     let title = conversation_title(records, TITLE_CHARS);
     let mut record = item(kind::CONVERSATION, &id.0, json!({ "title": title }));
+    // The whole line a long title cut short, for a view to show on hover.
+    if let Some(line) = opening(records).filter(|line| cut(line, TITLE_CHARS) != *line) {
+        record.fields.insert("opening".to_owned(), json!(line));
+    }
     match records.iter().find_map(TranscriptRecord::kind) {
         Some(ConversationKind::ProjectAgent) => {
             record

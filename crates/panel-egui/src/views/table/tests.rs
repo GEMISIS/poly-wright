@@ -500,6 +500,30 @@ fn a_cell_cut_short_shows_whole_on_hover() {
     );
 }
 
+#[test]
+fn a_title_an_item_shortened_shows_its_whole_line_on_hover() {
+    // Live run 16's Decisions & Chats: a conversation's opening message,
+    // cut in its title, could be read nowhere.
+    let whole = "One setup note before I propose: Godot isn't in the installed tools.";
+    let chat = item(
+        "conversation",
+        "c1",
+        json!({"title": "\u{201c}One setup note before I propose:\u{2026}\u{201d}", "opening": whole}),
+    );
+    let columns = columns_of(&["title"]);
+    assert_eq!(row_hover(&chat, &[], &columns[1..]).as_deref(), Some(whole));
+    // Once, even when its cell is the one cut.
+    let bare = item(
+        "conversation",
+        "c2",
+        json!({"title": whole, "opening": whole}),
+    );
+    assert_eq!(
+        row_hover(&bare, &[&columns[0]], &columns[1..]).as_deref(),
+        Some(whole)
+    );
+}
+
 /// Columns of `specs`, each headed by its spec.
 fn columns_of(specs: &[&str]) -> Vec<Column> {
     specs
