@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use polywright_backend::BackendStatus;
 use polywright_core::task::{ChangedFile, FileChange};
 
 use super::*;
