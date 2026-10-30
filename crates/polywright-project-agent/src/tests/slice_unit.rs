@@ -1453,6 +1453,36 @@ states = [{ name = "idle", frames = 4 }]
         landed.values,
         ["- character/frog (values file: data/character/frog.json): move_speed = 90"]
     );
+    assert!(landed.attached.is_empty());
+    // An index too long to show goes with the task as the item's file, and
+    // the line says to read it there; one that isn't JSON is said to be
+    // unreadable. Neither is passed over in silence.
+    let long = json!({"states": [{"name": "idle", "frames": vec![json!({"x": 0, "y": 0}); 400]}]});
+    std::fs::write(root.join("art/frog-sprite.json"), long.to_string()).unwrap();
+    let landed = unit.service.slice_landed(&plan, &record);
+    let bytes = long.to_string().len();
+    assert!(bytes > crate::slice_landed::MAX_INDEX);
+    assert!(
+        landed.parts[0].contains(&format!(
+            "art/frog-sprite.json (application/json), its index is {bytes} bytes, too long to \
+             show here: the item's files go with this task, so read it whole from the attached \
+             art/frog-sprite.json; "
+        )),
+        "{:?}",
+        landed.parts
+    );
+    assert_eq!(landed.attached, ["character/frog"]);
+    std::fs::write(root.join("art/frog-sprite.json"), "not json").unwrap();
+    let landed = unit.service.slice_landed(&plan, &record);
+    assert!(
+        landed.parts[0].contains(
+            "art/frog-sprite.json (application/json), its index could not be read as JSON: cut \
+             nothing by a guess, and say so in your summary; "
+        ),
+        "{:?}",
+        landed.parts
+    );
+    assert!(landed.attached.is_empty());
 }
 
 /// Live run 8's pond: a tile sheet of seven named tiles, and a level that
@@ -1533,7 +1563,7 @@ folder = "levels"
         "summary": "s",
         "items": [{"kind": "tile-set", "item": "pond"}, {"kind": "level", "item": "one"}],
         "media": [{"item": "tile-set/pond", "slot": "tiles", "agent": "artist",
-                   "what": "Seven tiles.", "units": 7}],
+                   "what": "Seven tiles."}],
         "code": [{"what": "Load the level."}]
     }));
     (rig, record)
@@ -1695,7 +1725,7 @@ fn a_level_map_drawn_by_its_own_agent_waits_for_its_tile_set_and_is_told_its_til
             {"item": "level/one", "slot": "map", "agent": "level-designer",
              "what": "The pond's map."},
             {"item": "tile-set/pond", "slot": "tiles", "agent": "storyboard-artist",
-             "what": "Seven tiles.", "units": 7}
+             "what": "Seven tiles."}
         ],
         "code": [{"what": "Load the level."}]
     }));

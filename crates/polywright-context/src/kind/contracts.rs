@@ -81,15 +81,17 @@ impl PartSpec {
 /// picture, or whose spec gives no size.
 fn picture_rules(contract: Contract, spec: &Value) -> Option<ImageSpec> {
     let flag = |name: &str| spec[name].as_bool().unwrap_or(false);
-    let (width, height) = match contract {
+    // A spec here is resolved, so a sheet's or sprite's size reads.
+    let size = match contract {
         Contract::Image => return ImageSpec::of(spec),
-        Contract::TileSheet => {
-            let side = u32::try_from(spec["tile_size"].as_u64()?).ok()?;
-            (side, side)
-        }
-        Contract::SpriteAnimation => sprite::dimensions(spec["frame_size"].as_str()?)?,
-        _ => return None,
+        Contract::TileSheet => spec["tile_size"]
+            .as_u64()
+            .and_then(|side| u32::try_from(side).ok())
+            .map(|side| (side, side)),
+        Contract::SpriteAnimation => spec["frame_size"].as_str().and_then(sprite::dimensions),
+        _ => None,
     };
+    let (width, height) = size?;
     Some(ImageSpec {
         width,
         height,
@@ -100,11 +102,12 @@ fn picture_rules(contract: Contract, spec: &Value) -> Option<ImageSpec> {
 
 impl PartSlot {
     /// The slot's spec as the kind gives it, over the contract's defaults,
-    /// unchecked; `None` with no contract.
+    /// checked as a kind's must be; `None` with no contract, or a spec that
+    /// fails the check: a part is never read by a spec the design check
+    /// would refuse.
     fn kind_spec(&self) -> Option<(Contract, Value)> {
         let contract = self.contract?.contract;
-        let spec = contract::resolve(contract, &[&self.spec], Need::Kind)
-            .unwrap_or_else(|_| Value::Object(self.spec.clone()));
+        let spec = contract::resolve(contract, &[&self.spec], Need::Kind).ok()?;
         Some((contract, spec))
     }
 

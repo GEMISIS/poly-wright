@@ -6,7 +6,7 @@
 //! (an editor shows a state the kind declares and the index lacks as an
 //! empty one). Each state left out is then drawn again by the same agent,
 //! on the same item and part, through the per-state dispatch
-//! ([`AnimationAsk::state`]), at the same budget, once. So is a state that
+//! ([`AnimationAsk::state`]), at the frames its spec declares, once. So is a state that
 //! came back short of frames (two of its four): the index lists the frames
 //! it has, and its redraw draws only those it lacks, keeping the rest
 //! ([`AnimationAsk::missing`]):

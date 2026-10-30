@@ -17,7 +17,7 @@ fn full_slice() -> Value {
             "links": [{"name": "level", "items": ["level/one"]}],
             "text": {"slot": "notes", "content": "Slow, bouncy."}
         }],
-        "media": [{"item": "enemy/slime", "slot": "sprite", "agent": "sprite-artist", "what": "A green slime, idle and hop.", "units": 4, "states": ["idle", "hop"]}],
+        "media": [{"item": "enemy/slime", "slot": "sprite", "agent": "sprite-artist", "what": "A green slime, idle and hop.", "states": ["idle", "hop"]}],
         "code": [{"what": "The level scene and its spawn points.", "files": ["level.tscn"]}],
         "wire": "Load the slime's sheet in the enemy scene.",
         "checks": ["godot --headless --quit"],
@@ -89,12 +89,21 @@ fn both_only_read_and_answer_in_json_after_an_open_study() {
     }
     let words = prompt_words(designer_stage(&catalog.slice_planner.graph, "survey"));
     for phrase in [
-        "cheap",
+        "real media at each part's spec",
+        "never a count of your own",
         "Never media as code or text",
         "never placeholders or",
         "is three, and one left out unsaid is never made",
     ] {
         assert!(words.contains(phrase), "the slice planner says {phrase:?}");
+    }
+    // Counts come from each part's spec: the plan names none, in no words.
+    let whole = catalog.slice_planner.graph.to_string();
+    for gone in ["cheap", "few frames", "units", "short loops", "small sizes"] {
+        assert!(
+            !whole.contains(gone),
+            "the slice planner still says {gone:?}"
+        );
     }
     let words = prompt_words(designer_stage(&catalog.job_deriver.graph, "study"));
     for phrase in [

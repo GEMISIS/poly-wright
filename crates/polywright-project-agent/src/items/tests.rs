@@ -3,7 +3,7 @@
 
 use polywright_context::testing::Seed;
 use polywright_core::store::{ItemStore, StateStore};
-use serde_json::json;
+use serde_json::{Map, json};
 
 use super::*;
 use crate::tests::kinds::*;
@@ -542,6 +542,25 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
         ),
         "{kinds}"
     );
+    // Aimed at an item whose own fields size its frame, the guide gives
+    // the item's size, resolved over the kind's, and no frame of its own.
+    let mut giant = item("sprite/giant");
+    giant.fields.insert("width".to_string(), json!(128));
+    giant.fields.insert("height".to_string(), json!(96));
+    unit.rig.store.inner.save_item(&giant).unwrap();
+    let args = handing("spriter", &[], Some("sprite/giant"));
+    let root = &unit.rig.project.root;
+    let (_, text) = unit
+        .service
+        .hand_items(&args, &json!({}), root)
+        .unwrap()
+        .guide
+        .unwrap();
+    assert!(
+        text.starts_with("- sprite's frame is kept as a picture of 128x96 pixels, pixel art"),
+        "{text}"
+    );
+    assert!(!text.contains("square"), "{text}");
     // A task for a kind without rules is told none of another's, though
     // its agent makes both.
     let mut both = spriter.clone();
@@ -557,7 +576,7 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     unit.rig.store.fail.set("load_kinds");
     assert_eq!(
         unit.service
-            .drawing_guide(spriter.produces.iter().collect(), (None, None)),
+            .drawing_guide(spriter.produces.iter().collect(), (None, None), &Map::new()),
         None
     );
 }
@@ -624,7 +643,7 @@ fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
     };
     let text = unit
         .service
-        .drawing_guide(vec![&tiles], (None, Some(&job)))
+        .drawing_guide(vec![&tiles], (None, Some(&job)), &Map::new())
         .unwrap();
     assert!(
         text.contains(
@@ -638,7 +657,7 @@ fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
     job.slot = "other".to_owned();
     let text = unit
         .service
-        .drawing_guide(vec![&tiles], (None, Some(&job)))
+        .drawing_guide(vec![&tiles], (None, Some(&job)), &Map::new())
         .unwrap();
     assert!(
         text.contains("is kept as a picture of 16x16 pixels"),

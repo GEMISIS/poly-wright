@@ -140,8 +140,10 @@ fn a_new_level_starts_with_the_empty_map_its_spec_says() {
     let tileset = new.refs.iter().find(|r| r.name == "tileset").unwrap();
     assert_eq!(tileset.id.0, "pondside");
     assert!(!new.refs.iter().any(|r| r.name == "enemies"));
-    // The music is made, not started: no part.
+    // The music is made, not started: no part. Nor a values file: no
+    // sibling binds its values through one.
     assert!(!new.parts.iter().any(|part| part.slot == "music"));
+    assert!(!new.parts.iter().any(|part| part.slot == VALUES_SLOT));
     let key = ItemKey::parse(&format!("level/{}", new.id.0)).unwrap();
     assert!(service.model().backend().load_item(&key).unwrap().is_some());
 }
@@ -328,48 +330,48 @@ fn a_new_level_starts_with_nothing_placed_and_a_values_file_of_its_own() {
 }
 
 #[test]
-fn a_values_file_goes_where_the_siblings_does_named_for_the_new_item() {
+fn a_values_file_starts_from_the_kinds_fields_never_from_a_siblings() {
     let unit = pondside_hop();
-    let service = &unit.service;
-    let root = &service.project.root;
-    let mut sibling = record(&unit, "level/level-01");
-    let new = |fields_of: Value| {
-        let mut new = sibling.clone();
-        new.id = polywright_core::ItemId("level-02".to_owned());
-        new.fields = fields(fields_of);
-        new
+    let catalog = unit.service.model().catalog().unwrap();
+    let mut level = catalog.get("level").cloned().unwrap();
+    let mut two = record(&unit, "level/level-01");
+    two.id = polywright_core::ItemId("level-02".to_owned());
+    // Each number and switch of the kind, at the item's value, else the
+    // field's default; a field with neither, and a text, are left out. The
+    // file goes at the kind's values path, whatever a sibling's is at.
+    let properties = level.fields.as_mut().unwrap()["properties"]
+        .as_object_mut()
+        .unwrap();
+    properties.insert(
+        "dark".to_owned(),
+        json!({"type": "boolean", "default": false}),
+    );
+    properties.insert(
+        "gravity".to_owned(),
+        json!({"type": "number", "default": 9.8}),
+    );
+    two.fields = fields(json!({"flies": 3, "title": "Two", "gravity": 12}));
+    let (path, doc) = kind_values(&level, &two).unwrap();
+    assert_eq!(path.as_str(), "data/level/level-02.json");
+    assert_eq!(doc, json!({"dark": false, "flies": 3, "gravity": 12}));
+    // No field a panel tunes with a value: no file. Nor for a kind with no
+    // fields.
+    two.fields = fields(json!({"title": "Two"}));
+    let untuned = KindDef {
+        fields: Some(json!({"type": "object", "properties": {"title": {"type": "string"}}})),
+        ..level.clone()
     };
-    let at = |path: &str, bytes: &[u8]| {
-        let mut moved = sibling.clone();
-        std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
-        std::fs::write(root.join(path), bytes).unwrap();
-        let part = moved
-            .parts
-            .iter_mut()
-            .find(|p| p.slot == VALUES_SLOT)
-            .unwrap();
-        part.path = ProjectPath::new(path).unwrap();
-        moved
+    assert_eq!(kind_values(&untuned, &two), None);
+    let bare = KindDef {
+        fields: None,
+        ..level.clone()
     };
-    let two = new(json!({"flies": 3, "title": "Two"}));
-    // Beside the sibling's, wherever it is, with only the members it has.
-    let custom = at("config/levels/level-01.json", b"{\"flies\": 5}");
-    let (path, doc) = service.sibling_values(&custom, &two).unwrap();
-    assert_eq!(path.as_str(), "config/levels/level-02.json");
-    assert_eq!(doc, json!({"flies": 3}));
-    // A file not named for the sibling would be the sibling's own.
-    let shared = at("config/levels.json", b"{\"flies\": 5}");
-    assert_eq!(service.sibling_values(&shared, &two), None);
-    // No field to seed it from; not an object; not there; no values part.
-    let untitled = new(json!({"title": "Two"}));
-    assert_eq!(service.sibling_values(&sibling, &untitled), None);
-    let list = at("data/level/level-01.json", b"[1]");
-    assert_eq!(service.sibling_values(&list, &two), None);
-    let gone = at("data/level/gone.json", b"{}");
-    std::fs::remove_file(root.join("data/level/gone.json")).unwrap();
-    assert_eq!(service.sibling_values(&gone, &two), None);
-    sibling.parts.retain(|part| part.slot != VALUES_SLOT);
-    assert_eq!(service.sibling_values(&sibling, &two), None);
+    assert_eq!(kind_values(&bare, &two), None);
+    let shapeless = KindDef {
+        fields: Some(json!({"type": "object"})),
+        ..level
+    };
+    assert_eq!(kind_values(&shapeless, &two), None);
 }
 
 #[test]

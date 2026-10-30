@@ -240,7 +240,14 @@ impl Service {
                 let target = plan.target.as_ref().map(|key| &key.kind);
                 let aimed = crate::outputs::aimed(&plan.produces, target);
                 let sheet = plan.pieces.as_ref().filter(|job| job.sheet.is_some());
-                self.drawing_guide(aimed, (plan.slot.as_deref(), sheet))
+                // The sizes are the target item's own, as its spec resolves.
+                let fields = plan
+                    .target
+                    .as_ref()
+                    .and_then(|key| self.item(key).ok().flatten())
+                    .map(|item| item.fields)
+                    .unwrap_or_default();
+                self.drawing_guide(aimed, (plan.slot.as_deref(), sheet), &fields)
             })
             .map(|text| (DRAWING.to_string(), text));
         let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
@@ -368,6 +375,7 @@ impl Service {
         &self,
         produces: Vec<&KindRef>,
         (only, sheet): (Option<&str>, Option<&PiecesJob>),
+        fields: &serde_json::Map<String, Value>,
     ) -> Option<String> {
         let (catalog, _) = self.kinds().ok()?;
         let mut text = String::new();
@@ -375,9 +383,21 @@ impl Service {
         for named in produces {
             let slots = named.slots(&catalog).into_iter();
             for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
-                // An animation's frames have a guide of their own
-                // ([`crate::animate`]).
-                let still = slot.image().filter(|_| slot.animation().is_none());
+                // The size is the target item's, as its spec resolves over
+                // the kind's (`fields` are the item's); the kind's alone
+                // when the item's isn't complete yet (a sheet whose tiles
+                // aren't named). An animation's frames have a guide of their
+                // own ([`crate::animate`]).
+                let spec = catalog
+                    .part_spec(named.kind.as_str(), &slot.name, fields)
+                    .and_then(Result::ok);
+                if slot.animation().is_some() {
+                    continue;
+                }
+                let still = spec
+                    .as_ref()
+                    .and_then(|spec| spec.picture_rules())
+                    .or_else(|| slot.image());
                 let Some(image) = still else { continue };
                 pieces |= crate::pieces::many_stills(slot);
                 // A sheet packed from its tiles is drawn a tile at a time:
@@ -407,8 +427,9 @@ impl Service {
         }
         (!text.is_empty()).then(|| {
             format!(
-                "{text}Draw each picture as one subject, centered and filling most of a square \
-                 frame, on a plain flat single-color background that the subject does not use. \
+                "{text}Draw each picture as one subject, centered and filling most of the frame, \
+                 in the proportions of the size its line gives, on a plain flat single-color \
+                 background that the subject does not use. \
                  Never a sheet, grid or set of several in one picture, even when asked for \
                  several things: draw the one that matters most, and say which others are left \
                  to draw. \
