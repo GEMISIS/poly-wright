@@ -185,7 +185,7 @@ fn kind_values(def: &KindDef, record: &ItemRecord) -> Option<(ProjectPath, Value
     let spec_fields: Vec<String> = def
         .parts
         .iter()
-        .filter_map(|slot| Some((slot, slot.contract?.contract.spec_schema())))
+        .filter_map(|slot| slot.contract.map(|c| (slot, c.contract.spec_schema())))
         .flat_map(|(slot, schema)| {
             let params: Vec<String> = schema["properties"]
                 .as_object()
@@ -209,9 +209,13 @@ fn kind_values(def: &KindDef, record: &ItemRecord) -> Option<(ProjectPath, Value
             Some((name.clone(), value.clone()))
         })
         .collect();
+    if members.is_empty() {
+        return None;
+    }
     let path = bound::values_path(record.kind.as_str(), &record.id.0);
-    let path = ProjectPath::new(&path).ok()?;
-    (!members.is_empty()).then_some((path, Value::Object(members)))
+    ProjectPath::new(&path)
+        .ok()
+        .map(|path| (path, Value::Object(members)))
 }
 
 /// What every one of `siblings` links through their one-item link

@@ -288,6 +288,13 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
         cost(0, &unsaid, &models).unknown,
         ["track/loop by composer"]
     );
+    // A unit price that doesn't read as one is not a price.
+    let unpriced = vec![model("acme", "brush-1", true, priced("free", "IMAGE"))];
+    let drawn = [(&art, frames, route("brush-1"))];
+    assert_eq!(
+        cost(0, &drawn, &unpriced).unknown,
+        ["enemy/slime by artist"]
+    );
     // Nothing priced: said as such.
     let unknown = cost(1, &[(&art, Takes::default(), None)], &[]);
     assert_eq!(unknown.dollars, 0.0);

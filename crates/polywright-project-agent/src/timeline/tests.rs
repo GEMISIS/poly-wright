@@ -87,13 +87,18 @@ fn a_landing_is_logged_and_its_undo_reaches_the_lander() {
     service.record_landed(&task, "coder", &landing);
     assert_eq!(service.landed_seq(&task), Some(1));
     // Undoing the task goes through its entry; the Lander has no record
-    // of it, which the user is told.
+    // of it, which the user is told. The refusal comes from the undo the
+    // store's handler spawned ([`crate::land`]), on its own thread, so it
+    // can arrive before the store appends the entry's undo: the log is
+    // waited on, not read after the refusal.
     service.undo_task(task.clone());
     wait_for(&unit, "the undo's refusal", |event| match event {
         Event::Refused { message, .. } => Some(message.clone()),
         _ => None,
     });
-    assert_eq!(service.landed_seq(&task), None, "undone in the log");
+    polywright_testkit::wait_until("the landing undone in the log", &mut || {
+        service.landed_seq(&task).is_none()
+    });
     // Once undone, undoing the task goes straight to the Lander.
     service.undo_task(task);
     wait_for(&unit, "the direct undo's refusal", |event| match event {

@@ -788,6 +788,14 @@ fn what_a_media_piece_takes_is_its_part_s_spec_s() {
     opening.fields.insert("tiles".to_string(), json!(tiles));
     unit.rig.store.inner.save_item(&opening).unwrap();
     assert_eq!(takes("shot/opening", &slot, &[]), pictures(3));
+    // A kind with no media part, and no slot named: one picture.
+    let note: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"note\"\nname = \"Note\"\n[[parts]]\nname = \"text\"\naccepts = \
+         [\"text/markdown\"]\ncontract = \"text@1\"\n",
+    )
+    .unwrap();
+    unit.rig.store.inner.save_kind(&note).unwrap();
+    assert_eq!(takes("note/a", "", &[]), pictures(1));
     // A project whose kinds can't be read takes one picture.
     unit.rig.store.fail.set("load_kinds");
     assert_eq!(takes("shot/opening", &slot, &[]), pictures(1));
@@ -832,6 +840,17 @@ fn the_states_a_media_piece_asks_for_are_those_its_plan_lists() {
             "{item}"
         );
     }
+    // So does an item whose own field breaks its spec: nothing is drawn by
+    // a spec that doesn't resolve.
+    let key = ItemKey::parse("hero/knight").unwrap();
+    let mut knight = polywright_core::item::ItemRecord::new(key.kind.clone(), key.id.clone());
+    knight.fields.insert("frame_size".to_string(), json!(7));
+    unit.rig.store.inner.save_item(&knight).unwrap();
+    assert!(
+        unit.service
+            .asked_states(&media("hero/knight", ""))
+            .is_empty()
+    );
     unit.rig.store.fail.set("load_kinds");
     assert!(
         unit.service

@@ -255,9 +255,7 @@ impl Service {
                                  files go with this task, so read it whole from the attached {}",
                                 part.path
                             ));
-                            if !landed.attached.contains(&media.item) {
-                                landed.attached.push(media.item.clone());
-                            }
+                            crate::repair::push_new(&mut landed.attached, media.item.clone());
                         }
                         IndexTold::Unreadable => file.push_str(
                             ", its index could not be read as JSON: cut nothing by a guess, and \

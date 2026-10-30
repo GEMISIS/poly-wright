@@ -276,6 +276,11 @@ fn the_length_a_task_makes_is_its_target_s_spec_s_seconds() {
     assert_eq!(length(Some("ghost/x"), None), None);
     assert_eq!(length(Some("reel"), None), None);
     assert_eq!(length(None, None), None);
+    // An item whose own field breaks the spec says none either.
+    let mut odd = ItemRecord::new(kind("sound"), polywright_core::ItemId("odd".into()));
+    odd.fields.insert("seconds".to_string(), json!("long"));
+    unit.rig.store.inner.save_item(&odd).unwrap();
+    assert_eq!(length(Some("sound/odd"), None), None);
     // A dispatch sends it to the stage that makes the sound, and nothing
     // to one whose target says none.
     let mut graph = json!({"stages": [

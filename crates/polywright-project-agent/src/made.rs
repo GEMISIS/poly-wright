@@ -100,11 +100,11 @@ impl Service {
             .filter(|part| slot.is_none_or(|named| named == part.name))
             .find(|slot| slot.contract.is_some_and(|c| timed(c.contract)))?;
         let spec = catalog
-            .part_spec(target.kind.as_str(), &slot.name, &fields)?
-            .ok()?;
+            .part_spec(target.kind.as_str(), &slot.name, &fields)
+            .and_then(Result::ok)?;
         match spec.contract.contract {
-            Contract::Audio => AudioSpec::of(&spec.spec)?.seconds,
-            _ => VideoSpec::of(&spec.spec)?.seconds,
+            Contract::Audio => AudioSpec::of(&spec.spec).and_then(|audio| audio.seconds),
+            _ => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
         }
     }
 }
