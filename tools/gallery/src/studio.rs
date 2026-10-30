@@ -34,20 +34,21 @@ fields:
   type: object
   properties:
     name: { type: string }
-    fps: { type: number }
-refs:
-  - { name: frames, kind: frame, many: true }
-"#,
-    r#"
-id: frame
-name: Frame
-fields:
-  type: object
-  properties:
-    order: { type: integer }
-    duration_ms: { type: integer }
+    description: { type: string }
 parts:
-  - { name: content, accepts: ["image/*"] }
+  - name: sprite
+    accepts: ["image/*", "application/json"]
+    many: false
+    description: "The animated sprite: its index and one sheet."
+    contract: "sprite_animation@1"
+    spec:
+      alpha: true
+      facing: right
+      fps: 8
+      frame_size: "32x32"
+      pixel_art: true
+      states:
+        - { name: bounce, frames: 4, loop: true }
 "#,
     r#"
 id: tile-set
@@ -244,25 +245,23 @@ pub fn brand(m: &Model) {
     );
 }
 
-/// The slime: four frames of a bounce.
+/// The slime: one bounce of four frames, as an animated sprite is kept
+/// (its JSON index and the sheet it names, one row of 32 x 32 frames).
 pub fn sprite(m: &Model) {
-    m.create("sprite", "slime", json!({"name": "Slime", "fps": 8}));
-    for at in 0..4u32 {
-        let id = format!("slime-{at}");
-        m.create(
-            "frame",
-            &id,
-            json!({"order": at, "duration_ms": if at == 2 { 180 } else { 120 }}),
-        );
-        let key = format!("frame/{id}");
-        m.asset(
-            &key,
-            "content",
-            &format!("sprites/slime/{at}.png"),
-            &art::png(&art::slime(at)),
-        );
-        m.link("sprite/slime", "frames", &key);
-    }
+    let index = json!({
+        "frame_size": "32x32", "fps": 8, "storage": "sheet", "sheet": "slime-sheet.png",
+        "states": [{"name": "bounce", "loop": true,
+                    "frames": [{"x": 0, "y": 0}, {"x": 32, "y": 0}, {"x": 64, "y": 0}, {"x": 96, "y": 0}]}]
+    });
+    m.sprite(
+        "slime",
+        json!({"name": "Slime", "description": "A slime that bounces in place."}),
+        ("sprites/slime.json", index.to_string().into_bytes()),
+        (
+            "sprites/slime-sheet.png",
+            art::png(&art::sheet(4, art::slime)),
+        ),
+    );
 }
 
 /// Level 1: a beach, 12 by 8 cells of grass, sand, water and stone, its

@@ -54,31 +54,28 @@ components:
     controllers: [ctl.field_edit]
 "#;
 
-/// A sprite editor: the frame picked in the strip on the canvas, its
-/// fields beside, the bounce playing under.
+/// A sprite editor: the sheet on the canvas, its frames as a strip and
+/// the bounce playing under, the sprite's fields beside.
 const SPRITE: &str = r#"
 panel_id: sprite-editor
 title: "Slime sprite"
 layout: { template: editor, main: canvas, side: [fields], bottom: [frames, play] }
-selections:
-  frame: { kind: frame, cardinality: one, default: first }
 components:
   - slot: canvas
     component: view.image_canvas
-    bind: { item: $frame, asset: content }
+    bind: { item: sprite/slime, asset: sprite }
     controllers: [ctl.pixel_edit, ctl.navigate]
   - slot: frames
     component: view.sprite_sheet
-    bind: { linked: [sprite/slime, frames] }
-    controllers: [{ pack: ctl.select, into: frame }, ctl.sprite_frames]
+    bind: { item: sprite/slime, asset: sprite }
+    controllers: [ctl.sprite_frames]
   - slot: play
     component: view.animation
-    bind: { linked: [sprite/slime, frames] }
-    props: { fps: 8 }
+    bind: { item: sprite/slime, asset: sprite }
     controllers: [ctl.transport]
   - slot: fields
     component: view.field_grid
-    bind: { item: $frame }
+    bind: { item: sprite/slime }
     controllers: [ctl.field_edit]
 "#;
 

@@ -3085,6 +3085,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "image",
+ "leviath-core",
  "panel-egui",
  "panel-spec",
  "polywright-audio",
