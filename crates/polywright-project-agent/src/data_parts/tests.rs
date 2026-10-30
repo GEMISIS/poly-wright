@@ -426,3 +426,82 @@ fn the_pass_over_the_parts_takes_one_slot_and_a_sheet_it_cannot_measure() {
     assert_eq!(junk.len(), 1, "{junk:?}");
     assert!(junk[0].contains("isn't a picture"), "{junk:?}");
 }
+
+/// A deck keeping a set of three 8x8 pictures (cover, back, spine) and a
+/// logo of one.
+const DECK: &str = r#"
+id = "deck"
+name = "Deck"
+[[parts]]
+name = "cards"
+accepts = ["image/*"]
+many = true
+contract = "image@1"
+spec = { width = 8, height = 8, pieces = [{ name = "cover" }, { name = "back" }, { name = "spine" }] }
+[[parts]]
+name = "logo"
+accepts = ["image/*"]
+contract = "image@1"
+spec = { width = 8, height = 8 }
+"#;
+
+/// The deck `spring` with a picture on disk at `root` for each of `files`,
+/// each a part of its cards.
+fn spring(root: &Path, files: &[&str]) -> ItemRecord {
+    let mut spring = item("deck/spring");
+    let bytes = crate::tests::wrong_files::png_of(8, 8);
+    std::fs::create_dir_all(root.join("art")).unwrap();
+    for file in files {
+        std::fs::write(root.join(file), &bytes).unwrap();
+        spring.parts.push(part("cards", file, "image/png", &bytes));
+    }
+    spring
+}
+
+#[test]
+fn the_pass_flags_a_set_missing_a_piece_or_holding_an_extra_one() {
+    let root = tempfile::tempdir().unwrap();
+    let catalog = KindCatalog::with_project(vec![toml::from_str(DECK).unwrap()]).0;
+    let whole = [
+        "art/spring-cover.png",
+        "art/spring-back.png",
+        "art/spring-spine.png",
+    ];
+    let full = spring(root.path(), &whole);
+    assert_eq!(
+        problems_of(root.path(), &catalog, &full, None, &|_| None),
+        Vec::<String>::new()
+    );
+    // Two of three: the third is said at its place in the spec.
+    let two = spring(root.path(), &whole[..2]);
+    let lines = problems_of(root.path(), &catalog, &two, None, &|_| None);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("deck/spring's cards at /pieces/2: expected a picture of the piece"),
+        "{lines:?}"
+    );
+    // A picture of no piece is extra.
+    let mut files = whole.to_vec();
+    files.push("art/spring-title.png");
+    let extra = spring(root.path(), &files);
+    let lines = problems_of(root.path(), &catalog, &extra, None, &|_| None);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("at /pieces/3"), "{lines:?}");
+    assert!(
+        lines[0].contains("another picture of \"title\""),
+        "{lines:?}"
+    );
+    // Another slot's pass leaves the set alone.
+    let logo = problems_of(root.path(), &catalog, &two, Some("logo"), &|_| None);
+    assert_eq!(logo, Vec::<String>::new());
+    let cards = problems_of(root.path(), &catalog, &two, Some("cards"), &|_| None);
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    // A spec the set can't be read by is said by each file, and not again
+    // for the set.
+    let mut odd = spring(root.path(), &whole[..2]);
+    odd.fields
+        .insert("pieces".to_owned(), json!([{"name": "A b"}]));
+    let lines = problems_of(root.path(), &catalog, &odd, None, &|_| None);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("/pieces"), "{lines:?}");
+}

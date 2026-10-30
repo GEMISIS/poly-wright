@@ -160,6 +160,7 @@ fn a_saved_design_making_two_kinds_one_after_another_branches_when_it_runs() {
     });
     let mut kinds = hop_kinds();
     kinds[0].parts[0].many = false;
+    kinds[0].parts[0].spec.remove("pieces");
     for kind in kinds {
         rig.store.inner.save_kind(&kind).unwrap();
     }
@@ -185,20 +186,23 @@ fn a_saved_design_making_two_kinds_one_after_another_branches_when_it_runs() {
 }
 
 #[test]
-fn a_dispatch_for_more_pieces_than_a_task_draws_is_refused_before_it_starts() {
+fn a_dispatch_for_a_set_of_more_pieces_than_a_task_draws_is_refused_before_it_starts() {
     let rig = Rig::new(Vec::new());
     for kind in hop_kinds() {
         rig.store.inner.save_kind(&kind).unwrap();
     }
     rig.store.inner.save_specialist(&sprite_artist()).unwrap();
+    let mut set = item("tileset/pond-tiles");
+    let names: Vec<_> = (0..25).map(|n| json!({"name": format!("p{n}")})).collect();
+    set.fields.insert("pieces".to_owned(), json!(names));
+    rig.store.inner.save_item(&set).unwrap();
     let unit = rig.unit();
     let copy = tempfile::tempdir().unwrap();
     let args = polywright_backend::tools::DispatchArgs {
         slot: Some("tiles".to_owned()),
-        count: Some(99),
         ..handing("sprite-artist", &[], Some("tileset/pond-tiles"))
     };
     let graph = sprite_artist().graph;
     let refused = unit.service.hand_items(&args, &graph, copy.path());
-    assert!(refused.unwrap_err().contains("1 to 24"));
+    assert!(refused.unwrap_err().contains("/pieces"));
 }

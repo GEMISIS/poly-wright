@@ -12,7 +12,7 @@
 use serde_json::{Value, json};
 
 use panel_spec::contract::{
-    self, Contract, ContractError, FileFacts, Linked, tile_map, tile_sheet::SheetSpec,
+    self, Contract, ContractError, FileFacts, Linked, image, tile_map, tile_sheet::SheetSpec,
 };
 
 use super::PartSpec;
@@ -185,6 +185,44 @@ pub fn check_file(
     Some(match errors.is_empty() {
         true => Ok(facts),
         false => Err(errors),
+    })
+}
+
+/// The set of pictures `record`'s part `slot` holds, once it holds to the
+/// pieces its spec names ([`contract::check`] of [`FileFacts::Pieces`],
+/// each file a piece by its name, [`panel_spec::contract::image::piece_name`]):
+/// the files of `record`'s part and `more`, files about to be kept. A piece
+/// with no picture or a picture of none is a problem, the one landing, the
+/// gap review and a proposal share. `None` for a part that does not keep
+/// many pictures. A spec that isn't complete is its problems.
+pub fn check_pieces(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    more: &[&str],
+) -> Option<Result<FileFacts, Vec<ContractError>>> {
+    let kind = record.kind.as_str();
+    let image = catalog
+        .slot(kind, slot)
+        .is_some_and(|part| part.many && part.holds(Contract::Image));
+    let spec = catalog.part_spec(kind, slot, &record.fields);
+    spec.filter(|_| image).map(|spec| {
+        let spec = spec?;
+        let held = record
+            .parts
+            .iter()
+            .filter(|part| part.slot == slot)
+            .map(|part| part.path.as_str());
+        let names = held
+            .chain(more.iter().copied())
+            .map(|path| image::piece_name(&record.id.0, path))
+            .collect();
+        let facts = FileFacts::Pieces(names);
+        let errors = contract::check(spec.contract, &spec.spec, &facts, &Linked::default());
+        match errors.is_empty() {
+            true => Ok(facts),
+            false => Err(errors),
+        }
     })
 }
 

@@ -31,7 +31,9 @@ use polywright_core::kind::ImageSpec;
 use polywright_core::kind::pieces::{Piece, PieceShape, PiecesJob, STAGING, Sheet};
 
 use super::{Landing, STILL_FORMATS, cutout, draw, piece_fitted, piece_to_fit, record, redraw};
+use panel_spec::contract;
 use polywright_core::files;
+use polywright_core::kind::contracts::files::check_pieces;
 
 /// Remove the staging folder of the copy at `dir` (gone already is as
 /// good as removed).
@@ -209,6 +211,16 @@ impl crate::service::Service {
             return None;
         }
         in_order(&mut item, job);
+        // The set holds to the pieces its spec names, as every other path
+        // checks it ([`files::check_pieces`]): a piece still missing is
+        // said as the contract says it.
+        if let Some(Err(errors)) = check_pieces(&landing.catalog, &item, &job.slot, &[]) {
+            notes.push(format!(
+                "{key}'s {} isn't the whole set yet:\n{}",
+                job.slot,
+                contract::lines(&errors)
+            ));
+        }
         let planned = job.pieces.len();
         let missing: Vec<String> = job
             .pieces

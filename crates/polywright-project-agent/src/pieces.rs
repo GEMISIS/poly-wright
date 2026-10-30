@@ -48,11 +48,12 @@ use std::path::Path;
 
 use leviath_core::mime::MimeType;
 use panel_spec::contract;
+use panel_spec::contract::image;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning, STAGING};
+use polywright_core::kind::pieces::{PieceShape, PiecesJob, STAGING};
 use polywright_core::kind::{
-    Contract, ContractError, DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot,
+    Contract, ContractError, DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot, PartSpec,
 };
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::MADE_REGION;
@@ -161,27 +162,22 @@ pub(crate) fn prepare(
     let fields = target
         .map(|record| record.fields.clone())
         .unwrap_or_default();
-    let rules = match catalog.part_spec(kind, &slot.name, &fields) {
+    let spec = match catalog.part_spec(kind, &slot.name, &fields) {
         Some(Err(errors)) => return Err(spec_problem(&slot.name, &errors)),
-        found => found
-            .and_then(Result::ok)
-            .and_then(|spec| spec.picture_rules()),
+        found => found.and_then(Result::ok),
     };
-    let held: Vec<String> = target
-        .map(|record| {
-            let parts = record.parts.iter().filter(|part| part.slot == slot.name);
-            parts.map(|part| part.path.as_str().to_owned()).collect()
-        })
+    let rules = spec.as_ref().and_then(PartSpec::picture_rules);
+    let named = spec
+        .map(|spec| image::pieces_of(&spec.spec))
         .unwrap_or_default();
-    let planning = Planning {
-        part: (&aim.kind, &slot.name),
-        id: &aim.id.0,
-        layout: (&layout, ext),
-        count: args.count,
-        held: &held,
-        missing: args.missing,
+    let on_disk = |path: &str| {
+        let held =
+            target.is_some_and(|record| record.parts.iter().any(|part| part.path.as_str() == path));
+        held && root.join(path).is_file()
     };
-    let mut job = PiecesJob::plan(planning, &|path| root.join(path).is_file())?;
+    let have = args.missing.then_some(&on_disk as &dyn Fn(&str) -> bool);
+    let part = (&aim.kind, slot.name.as_str());
+    let mut job = PiecesJob::named(part, (&aim.id.0, &layout, ext), &named, have)?;
     job.rules = rules.map(|rules| rules.describe()).unwrap_or_default();
     Ok(Some(job))
 }
@@ -237,8 +233,12 @@ fn packed(
 pub(crate) fn inputs(job: &PiecesJob) -> Vec<(String, String)> {
     let mut sent = vec![(PIECES.to_owned(), job.brief())];
     for piece in &job.pieces {
+        let said = match piece.look.is_empty() {
+            true => "draw it as the task describes it.".to_owned(),
+            false => format!("it looks like this: {}", piece.look),
+        };
         let text = format!(
-            "{} of the {} in the {} part: draw it as the task describes it.",
+            "{} of the {} in the {} part: {said}",
             PiecesJob::called(piece),
             job.count,
             job.slot

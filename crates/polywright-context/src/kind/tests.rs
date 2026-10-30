@@ -744,3 +744,24 @@ fn a_field_is_labelled_by_its_title_else_its_name_in_words() {
     assert_eq!(catalog.field_label("nothing", "hp"), "Hp");
     assert_eq!(catalog.field_label("loose", "max_hp"), "Max hp");
 }
+
+#[test]
+fn a_named_piece_is_a_file_of_the_item_in_the_folder_of_the_part() {
+    let layout = Layout::new("art/cards", DEFAULT_LAYOUT_FILE);
+    let path = layout
+        .named_path_for("spring", "cards", "cover", "png")
+        .unwrap();
+    assert_eq!(path.as_str(), "art/cards/spring-cover.png");
+    let dirs = Layout::new("art/cards", "{id}/{slot}.{ext}");
+    let path = dirs
+        .named_path_for("spring", "cards", "back", "jpg")
+        .unwrap();
+    assert_eq!(path.as_str(), "art/cards/spring/spring-back.jpg");
+    // A layout that can't name a file says so.
+    let outside = Layout::new("../out", DEFAULT_LAYOUT_FILE);
+    assert!(
+        outside
+            .named_path_for("spring", "cards", "cover", "png")
+            .is_err()
+    );
+}
