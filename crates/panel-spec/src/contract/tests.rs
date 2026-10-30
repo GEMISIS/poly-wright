@@ -1084,3 +1084,104 @@ fn facts_are_described_as_what_was_found() {
         "64x32 pixels"
     );
 }
+
+fn names(list: &[&str]) -> FileFacts {
+    FileFacts::Pieces(list.iter().map(|name| (*name).to_owned()).collect())
+}
+
+fn cards() -> Value {
+    spec_of(
+        Contract::Image,
+        json!({"width": 8, "height": 8, "pieces": [
+            {"name": "cover", "look": "a red door"},
+            {"name": "back"},
+            {"name": "spine", "look": "a thin strip"},
+        ]}),
+    )
+}
+
+#[test]
+fn an_image_spec_names_the_pieces_of_a_set() {
+    let schema = Contract::Image.spec_schema();
+    assert_eq!(schema["properties"]["pieces"]["minItems"], 1);
+    assert!(schemas()["image@1"]["spec"]["properties"]["pieces"].is_object());
+    let spec = cards();
+    let pieces = image::pieces_of(&spec);
+    assert_eq!(pieces.len(), 3);
+    assert_eq!(
+        (pieces[0].name.as_str(), pieces[0].look.as_str()),
+        ("cover", "a red door")
+    );
+    assert_eq!(pieces[1].look, "");
+    assert!(image::pieces_of(&json!({"width": 8})).is_empty());
+    // The picture's own rules read as before.
+    assert_eq!(ImageSpec::of(&spec).unwrap().size(), (8, 8));
+    assert!(describe(&spec).contains("pieces"));
+}
+
+#[test]
+fn a_spec_s_pieces_are_named_once_in_the_name_pattern_and_not_empty() {
+    let bad = |pieces: Value| {
+        resolve(
+            Contract::Image,
+            &[&map(json!({"width": 8, "height": 8, "pieces": pieces}))],
+            Need::Make,
+        )
+        .unwrap_err()
+    };
+    let again = bad(json!([{"name": "a"}, {"name": "b"}, {"name": "a"}]));
+    assert_eq!(
+        again,
+        vec![
+            ContractError::new("/pieces/2/name", "a name no other piece has", "\"a\" again")
+                .fix("give each piece its own name")
+        ]
+    );
+    assert!(!bad(json!([{"name": "Not A Name"}])).is_empty());
+    assert!(!bad(json!([])).is_empty());
+    assert!(!bad(json!([{"look": "no name"}])).is_empty());
+}
+
+#[test]
+fn a_set_of_pictures_is_exactly_the_spec_s_pieces() {
+    let spec = cards();
+    assert!(checked(Contract::Image, &spec, &names(&["back", "cover", "spine"])).is_empty());
+    // A missing piece is at its place in the list.
+    let short = checked(Contract::Image, &spec, &names(&["cover", "back"]));
+    assert_eq!(
+        short,
+        vec![
+            ContractError::new("/pieces/2", "a picture of the piece \"spine\"", "none")
+                .fix("draw the piece \"spine\" (ask for the missing pieces)")
+        ]
+    );
+    // A picture of no piece, or a second of one, is after the list.
+    let extra = checked(
+        Contract::Image,
+        &spec,
+        &names(&["cover", "back", "spine", "title", "cover"]),
+    );
+    assert_eq!(extra.len(), 2);
+    assert_eq!(extra[0].pointer, "/pieces/3");
+    assert_eq!(extra[0].actual, "another picture of \"title\"");
+    assert_eq!(extra[1].pointer, "/pieces/4");
+    assert!(extra[0].expected.contains("cover, back, spine"));
+    assert!(extra[0].fix.contains("remove the file"));
+    // A spec naming no pieces holds no set.
+    let single = spec_of(Contract::Image, json!({"width": 8, "height": 8}));
+    let none = checked(Contract::Image, &single, &names(&["cover"]));
+    assert_eq!(none[0].pointer, "/pieces");
+    assert!(none[0].fix.contains("[{name, look}]"));
+    // A set is no file of another contract.
+    let wrong = checked(Contract::Text, &json!({}), &names(&["cover"]));
+    assert_eq!(wrong[0].expected, "a file text@1 takes (text/*)");
+    assert_eq!(names(&["a", "b"]).describe(), "pictures of the pieces a, b");
+}
+
+#[test]
+fn a_piece_is_read_back_from_its_file() {
+    assert_eq!(image::piece_name("deck", "art/deck-cover.png"), "cover");
+    assert_eq!(image::piece_name("deck", "deck-red-door.jpg"), "red-door");
+    assert_eq!(image::piece_name("deck", "art/other.png"), "other");
+    assert_eq!(image::piece_name("deck", "cover"), "cover");
+}
