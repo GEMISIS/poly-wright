@@ -175,10 +175,10 @@ components:
     controllers: [ctl.text_edit]
   - slot: sheet
     component: view.sprite_sheet
-    bind: { linked: ["sprite/hero", frames] }
+    bind: { item: "sprite/hero", asset: sprite }
   - slot: play
     component: view.animation
-    bind: { linked: ["sprite/hero", frames] }
+    bind: { item: "sprite/hero", asset: sprite }
     controllers: [ctl.transport]
 "#;
 
@@ -217,7 +217,7 @@ fn an_animation_under_its_sheet_shows_whole_with_its_transport() {
     // Its sheet as a strip of frames, and as the live panel had it: the
     // sheet's picture on a canvas.
     let canvas = PLAYTEST.replace(
-        "    component: view.sprite_sheet\n    bind: { linked: [\"sprite/hero\", frames] }",
+        "    component: view.sprite_sheet\n    bind: { item: \"sprite/hero\", asset: sprite }",
         "    component: view.image_canvas\n    bind: { item: \"brand_asset/honolulu\", asset: content }\n    controllers: [ctl.navigate]",
     );
     assert_ne!(canvas, PLAYTEST);

@@ -27,7 +27,7 @@ use egui::Ui;
 use panel_spec::slice::{ModelSlice, SelectionValue, ViewState};
 use panel_spec::spec::{Layout, PanelSpec};
 use panel_spec::{
-    Binding, Catalog, ErrorCode, PackRef, PackSpec, PanelError, Source, Where,
+    Binding, Catalog, ErrorCode, ItemRef, PackRef, PackSpec, PanelError, Source, Where,
     presets::PresetLayers,
 };
 use serde_json::{Map, Value};
@@ -70,9 +70,9 @@ pub(crate) struct Instance {
     pub component: Option<String>,
     /// Its binding with named bindings expanded.
     pub binding: Option<Binding>,
-    /// The items its binding's item links to, resolved beside it, for a
-    /// view that draws from them ([`linked_binding`]).
-    pub linked: Option<Binding>,
+    /// The item whose tile link is followed, for a view that draws from the
+    /// items it links to, resolved beside it ([`linked_binding`]).
+    pub linked: Option<ItemRef>,
     /// Its props.
     pub props: Map<String, Value>,
     /// The packs attached that this build can run.
@@ -369,13 +369,13 @@ impl PanelView {
                 },
                 (Some(binding), None) => self.resolve_binding(host, binding),
             };
-            match instance
+            let linked = instance
                 .linked
                 .as_ref()
                 .filter(|_| instance.fatal.is_none())
-            {
+                .and_then(|from| tile_link(from, &slice, &instance.props));
+            match linked {
                 Some(linked) => {
-                    let linked = relinked(linked, &slice, &instance.props);
                     let items = self.resolve_binding(host, &linked);
                     self.linked.insert(id.clone(), Arc::new(items));
                 }
@@ -685,7 +685,7 @@ fn prepare(
         .flat_map(|binding| binding.props.clone())
         .collect();
     props.extend(component.props.clone());
-    let linked = linked_binding(component.component.as_deref(), binding.as_ref(), &props);
+    let linked = linked_binding(component.component.as_deref(), binding.as_ref());
     let heavy = binding.iter().any(|binding| {
         binding
             .transform
@@ -712,44 +712,33 @@ const PLAYED: &str = "view.audio";
 /// The pack that plays it.
 const TRANSPORT: &str = "ctl.transport";
 
-/// The binding of the items a tile map's item links to through its tile
-/// link (`tiles_via_link`, else `tiles` until its item's map names its
-/// own: [`relinked`]): its tile set, which its cells and palette are
-/// drawn from. `None` for any other component, or one not
-/// bound to one item.
+/// The item a tile map draws its tile set from, through its tile link
+/// ([`tile_link`], once the item is resolved): the one its binding names.
+/// `None` for any other component, or one not bound to one item.
 pub(crate) fn linked_binding(
     component: Option<&str>,
     binding: Option<&Binding>,
-    props: &Map<String, Value>,
-) -> Option<Binding> {
+) -> Option<ItemRef> {
     let Source::Item(from) = &binding?.source else {
         return None;
     };
-    if component != Some("view.tile_grid") {
-        return None;
-    }
-    let link = props
-        .get("tiles_via_link")
-        .and_then(Value::as_str)
-        .unwrap_or(crate::media::TILE_LINK);
-    Some(Binding::new(Source::Linked {
-        from: from.clone(),
-        link: link.to_owned(),
-    }))
+    (component == Some("view.tile_grid")).then(|| from.clone())
 }
 
-/// `linked`, a tile map's tile link, through the link its item's map
-/// names ([`crate::media::link_of`]: the `tiles_via_link` prop, else its
-/// spec's `tileset` ref); as it is for any other slice.
-fn relinked(linked: &Binding, slice: &ModelSlice, props: &Map<String, Value>) -> Binding {
-    let (ModelSlice::Item { item }, Source::Linked { from, .. }) = (slice, &linked.source) else {
-        return linked.clone();
+/// The binding of the items `from`, a tile map's item resolved as `slice`,
+/// links to through its tile link ([`crate::media::link_of`]: the
+/// `tiles_via_link` prop, else the `tileset` ref its map's spec names):
+/// its tile set, which its cells and palette are drawn from. `None` when
+/// the slice is no item, or nothing names a link.
+fn tile_link(from: &ItemRef, slice: &ModelSlice, props: &Map<String, Value>) -> Option<Binding> {
+    let ModelSlice::Item { item } = slice else {
+        return None;
     };
-    let link = crate::media::link_of(item, &crate::view::Props::new(props));
-    Binding::new(Source::Linked {
+    let link = crate::media::link_of(item, &crate::view::Props::new(props))?;
+    Some(Binding::new(Source::Linked {
         from: from.clone(),
         link,
-    })
+    }))
 }
 
 #[cfg(test)]

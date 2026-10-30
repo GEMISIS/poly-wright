@@ -1,20 +1,16 @@
 //! `view.sprite_sheet` and `view.animation`: a sprite's frames as a
 //! strip, and played in a loop.
 //!
-//! Frames come from a collection of frame items (each its own picture,
-//! ordered by its `order` field and lasting its `duration_ms`), or from
-//! one sheet picture cut into equal frames (`frame_width` by
-//! `frame_height`, square frames as tall as the sheet by default). A frame
-//! with no duration lasts one tick at the `fps` prop (8 by default).
-//!
-//! A sheet with a JSON index in its slot (a sprite as its artist writes
-//! it: the index, the key pose and the sheet) is read by its part's
-//! `sprite_animation@1` spec and nothing else ([`sprite_states`]): cut
-//! where the index says, one named state at a time at the index's speed;
-//! with more than one state, tabs above pick which plays (the `state`
-//! prop first). An index that doesn't hold to its spec, or a part that
-//! names no contract, another, or a spec that isn't complete, shows as
-//! invalid with its problems ([`states::invalid`]), never guessed at.
+//! Frames come from one place: a sprite's part (the index, the key pose
+//! and the sheet, as its artist writes it), read by its `sprite_animation@1`
+//! spec and nothing else ([`sprite_states`]): cut where the index says,
+//! one named state at a time, each frame one tick at the spec's `fps`
+//! (the state's own when the index gives one); with more than one state,
+//! tabs above pick which plays (the `state` prop first). An index that
+//! doesn't hold to its spec, a part that names no contract, another, or a
+//! spec that isn't complete, or a slice that is no part at all (a list of
+//! frame items, as sprites were once kept) shows as invalid with its
+//! problems ([`states::invalid`]), never cut some other way.
 //!
 //! The state shown and the frame picked are shared by every view of the
 //! part on the panel ([`crate::view::FRAMES`]): a tab picked in one picks
@@ -50,8 +46,6 @@ use crate::views::drag_item;
 /// What a sprite whose index can't be read says.
 pub const INVALID_SPRITE: &str =
     "This sprite can't be played: its index doesn't hold to its contract (sprite_animation@1)";
-/// Frames per second when neither a frame nor the `fps` prop says.
-pub const DEFAULT_FPS: f64 = 8.0;
 /// A strip tile's side.
 pub const TILE: f32 = 72.0;
 /// The largest an animation is drawn.
@@ -88,8 +82,8 @@ pub struct Animation;
 /// One frame of a sprite.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
-    /// What a click on it reports: the frame item's key, or for a frame of
-    /// a sheet `key#index`.
+    /// What a click on it reports: `key#state-n`, the item's key, its
+    /// state and its place in it from 0.
     pub key: String,
     /// The item whose picture it is in.
     pub item: String,
@@ -108,62 +102,18 @@ fn whole() -> Rect {
     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
 }
 
-/// The image part of `item` frames are drawn from.
-fn image_slot(item: &SliceItem) -> String {
-    item.parts
-        .iter()
-        .find(|part| {
-            part.mime
-                .as_deref()
-                .is_none_or(|mime| mime.starts_with("image/"))
-        })
-        .map_or_else(|| "content".to_owned(), |part| part.slot.clone())
-}
-
-/// The frames `slice` holds, in play order: of a sheet with an index, the
-/// state of `states` ([`sprite_states`]) named `state` (else its first).
+/// The frames `slice` holds, in play order: the state of `states`
+/// ([`sprite_states`]) named `state` (else its first) of its sprite, each
+/// frame one tick at the state's speed. None of a sprite not made (which
+/// has no states).
 pub fn frames_of(
     ui: &Ui,
     cx: &ViewCx<'_>,
     slice: &ModelSlice,
-    props: &Props<'_>,
     (states, state): (&[SheetState], Option<&str>),
 ) -> Vec<Frame> {
-    let fps = props
-        .f64("fps")
-        .filter(|fps| *fps > 0.0)
-        .unwrap_or(DEFAULT_FPS);
-    let tick = (1000.0 / fps).round().max(1.0) as u64;
-    if let ModelSlice::Collection { items } = slice {
-        let mut items: Vec<&SliceItem> = items.iter().collect();
-        items.sort_by_key(|item| {
-            item.fields
-                .get("order")
-                .and_then(Value::as_i64)
-                .unwrap_or(i64::MAX)
-        });
-        return items
-            .into_iter()
-            .map(|item| {
-                let slot = image_slot(item);
-                let shape = picture_size(ui, cx, &item.key, &slot, None)
-                    .map_or(1.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
-                Frame {
-                    key: item.key.clone(),
-                    item: item.key.clone(),
-                    slot,
-                    uv: whole(),
-                    shape,
-                    duration_ms: item
-                        .fields
-                        .get("duration_ms")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(tick),
-                }
-            })
-            .collect();
-    }
-    let Some((item, part)) = file_of(slice, "image/").filter(|(_, part)| is_made(part)) else {
+    let made = file_of(slice, "image/").filter(|(_, part)| is_made(part));
+    let Some(((item, part), at)) = made.zip(pick_state(states, state)) else {
         return Vec::new();
     };
     let texture = cx.host.image(&item.key, &part.slot, 2048);
@@ -180,57 +130,30 @@ pub fn frames_of(
         shape: w.max(1) as f32 / h.max(1) as f32,
         duration_ms,
     };
-    // A sheet with an index beside it is cut where the index says, one
-    // state at a time; a state kept as files is its files.
-    if let Some(at) = pick_state(states, state) {
-        let picked = &states[at];
-        let tick = picked.fps.map_or(tick, ticks);
-        let key = |n: usize| format!("{}#{}-{n}", item.key, picked.name);
-        let cells = picked.cells.iter().enumerate();
-        let mut frames: Vec<Frame> = cells.map(|(n, cell)| one(key(n), *cell, tick)).collect();
-        let (slot, _) = split_slot(&part.slot);
-        let pictures = item.pictures(slot);
-        for (n, file) in picked.files.iter().enumerate() {
-            let found = pictures.iter().find(|(_, part)| file_name(part) == file);
-            let Some((address, _)) = found else { continue };
-            let shape = picture_size(ui, cx, &item.key, address, None)
-                .map_or(1.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
-            frames.push(Frame {
-                key: key(n),
-                item: item.key.clone(),
-                slot: address.clone(),
-                uv: whole(),
-                shape,
-                duration_ms: tick,
-            });
-        }
-        return frames;
+    // The sheet is cut where the index says, one state at a time; a state
+    // kept as files is its files.
+    let picked = &states[at];
+    let tick = ticks(picked.fps);
+    let key = |n: usize| format!("{}#{}-{n}", item.key, picked.name);
+    let cells = picked.cells.iter().enumerate();
+    let mut frames: Vec<Frame> = cells.map(|(n, cell)| one(key(n), *cell, tick)).collect();
+    let (slot, _) = split_slot(&part.slot);
+    let pictures = item.pictures(slot);
+    for (n, file) in picked.files.iter().enumerate() {
+        let found = pictures.iter().find(|(_, part)| file_name(part) == file);
+        let Some((address, _)) = found else { continue };
+        let shape = picture_size(ui, cx, &item.key, address, None)
+            .map_or(1.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
+        frames.push(Frame {
+            key: key(n),
+            item: item.key.clone(),
+            slot: address.clone(),
+            uv: whole(),
+            shape,
+            duration_ms: tick,
+        });
     }
-    let prop = |name: &str, or: u32| {
-        props
-            .f64(name)
-            .filter(|v| *v >= 1.0)
-            .map_or(or, |v| v as u32)
-    };
-    let frame_h = prop("frame_height", height).min(height).max(1);
-    let frame_w = prop("frame_width", frame_h).min(width).max(1);
-    let (cols, rows) = ((width / frame_w).max(1), (height / frame_h).max(1));
-    (0..rows * cols)
-        .map(|index| {
-            let (col, row) = (index % cols, index / cols);
-            let cell = [col * frame_w, row * frame_h, frame_w, frame_h];
-            one(format!("{}#{index}", item.key), cell, tick)
-        })
-        .collect()
-}
-
-/// What a sprite with no frames says: that its sheet is not made yet, for
-/// one whose slot has no file; else the panel's hint.
-fn empty_hint<'a>(cx: &ViewCx<'a>, slice: &ModelSlice) -> &'a str {
-    match slot_file(slice, "image/") {
-        Some((_, part)) if !is_made(&part) => NOT_MADE,
-        _ => cx.empty_hint,
-    }
+    frames
 }
 
 /// One frame's length at `fps`, in whole milliseconds, at least one.
@@ -240,7 +163,7 @@ fn ticks(fps: f64) -> u64 {
 
 /// One named state of a sprite's index: its frames' cells, each
 /// `[x, y, width, height]` in the sheet's pixels (every frame its spec's
-/// frame size), or the files its frames are kept in, and its own speed.
+/// frame size), or the files its frames are kept in, and its speed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SheetState {
     /// Its name, such as `idle`.
@@ -250,41 +173,44 @@ pub struct SheetState {
     /// Its frames' files' names, in play order, when they are kept as
     /// files.
     pub files: Vec<String>,
-    /// Frames per second, when the index says.
-    pub fps: Option<f64>,
+    /// Frames per second: the index's for the state, else the spec's.
+    pub fps: f64,
 }
 
 /// The states of the sprite in the slot of `address` (`slot` or
 /// `slot#n`) of `item`, read by the part's `sprite_animation@1` spec:
-/// `None` when the slot keeps no index and holds to no such contract (a
-/// plain sheet), or isn't made; else its states, or every problem when
-/// its part names no contract, another, or a spec that isn't complete, or
-/// its index doesn't hold to the spec ([`contract::check`], every frame
-/// inside the sheet when its size, `sheet`, is known).
+/// `None` while the slot isn't made; else its states, or every problem
+/// when its part names no contract, another, or a spec that isn't
+/// complete, keeps no index, or its index doesn't hold to the spec
+/// ([`contract::check`], every frame inside the sheet when its size,
+/// `sheet`, is known).
 pub fn sprite_states(
     item: &SliceItem,
     address: &str,
     sheet: Option<[u32; 2]>,
 ) -> Option<Result<Vec<SheetState>, Vec<ContractError>>> {
     let (slot, _) = split_slot(address);
-    let holds = item
-        .specs
-        .get(slot)
-        .is_some_and(|spec| spec.contract.contract == Contract::SpriteAnimation);
     let made = item
         .parts
         .iter()
         .any(|part| part.slot == slot && is_made(part));
     let index = match item.index(slot) {
         Some(index) => index,
-        None if holds && made => {
-            let error = ContractError::new("", "the sprite's JSON index", "no index")
-                .fix("make the sprite again: its index and its sheet");
-            return Some(Err(vec![error]));
-        }
+        None if made => return Some(no_index(item, slot)),
         None => return None,
     };
     Some(read_index(item, slot, index, sheet))
+}
+
+/// What a made `slot` of `item` with no index is: a part that holds to no
+/// sprite contract (its spec's problems), else a sprite still owed its
+/// index.
+fn no_index(item: &SliceItem, slot: &str) -> Result<Vec<SheetState>, Vec<ContractError>> {
+    spec_of(item, slot, Contract::SpriteAnimation)?;
+    Err(vec![
+        ContractError::new("", "the sprite's JSON index", "no index")
+            .fix("make the sprite again: its index and its sheet"),
+    ])
 }
 
 /// `index`, the sprite in `slot` of `item`, read by its spec.
@@ -311,7 +237,7 @@ fn read_index(
         return Err(errors);
     }
     let (w, h) = sprite.frame().unwrap_or((1, 1));
-    let fps = index["fps"].as_f64();
+    let fps = f64::from(sprite.fps);
     let states = index["states"].as_array().map_or(&[][..], Vec::as_slice);
     Ok(states
         .iter()
@@ -328,21 +254,30 @@ fn read_index(
                     .iter()
                     .filter_map(|frame| frame["file"].as_str().map(str::to_owned))
                     .collect(),
-                fps: state["fps"].as_f64().or(fps),
+                fps: state["fps"].as_f64().unwrap_or(fps),
             }
         })
         .collect())
 }
 
 /// The states of the sprite `slice` shows ([`sprite_states`]), its sheet's
-/// size the host's.
+/// size the host's. A slice that is no part of an item (a list of frame
+/// items, a field, a value) holds to no contract: its problem.
 fn shown_states(
     ui: &Ui,
     cx: &ViewCx<'_>,
     slice: &ModelSlice,
 ) -> Option<Result<Vec<SheetState>, Vec<ContractError>>> {
-    let (item, part) = file_of(slice, "image/")?;
-    let size = is_made(part)
+    let Some((item, part)) = slot_file(slice, "image/") else {
+        let error = ContractError::new(
+            "",
+            "one part held to sprite_animation@1: a sprite's index and sheet",
+            states::shape_of(slice),
+        )
+        .fix("bind the sprite's part, and ask its agent to make it as an index and a sheet");
+        return Some(Err(vec![error]));
+    };
+    let size = is_made(&part)
         .then(|| picture_size(ui, cx, &item.key, &part.slot, None))
         .flatten();
     sprite_states(item, &part.slot, size)
@@ -515,9 +450,10 @@ impl ViewComponent for SpriteSheet {
         };
         let shown = state_picker(ui, cx, (slice, &sheet), props, state);
         let name = shown.as_ref().map(|shown| shown.state.as_str());
-        let frames = frames_of(ui, cx, slice, props, (&sheet, name));
+        let frames = frames_of(ui, cx, slice, (&sheet, name));
+        // No frames: the sprite is not made yet.
         if frames.is_empty() {
-            states::empty(ui, cx.theme, empty_hint(cx, slice));
+            states::empty(ui, cx.theme, NOT_MADE);
             return out;
         }
         let playing = (cx.needs.transport && cx.playback.playing)
@@ -601,7 +537,7 @@ impl ViewComponent for Animation {
         let top = ui.cursor().top();
         let shown = state_picker(ui, cx, (slice, &sheet), props, state);
         let name = shown.as_ref().map(|shown| shown.state.as_str());
-        let frames = frames_of(ui, cx, slice, props, (&sheet, name));
+        let frames = frames_of(ui, cx, slice, (&sheet, name));
         // What it needs at least over its pane's pinned controls: its
         // states' tabs, the least stage and its caption (live run 13's
         // animation under its sheet was cropped, its transport out of
@@ -613,7 +549,7 @@ impl ViewComponent for Animation {
             ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
         well(ui, cx.theme, rect);
         if frames.is_empty() {
-            note(ui, cx.theme, rect, empty_hint(cx, slice));
+            note(ui, cx.theme, rect, NOT_MADE);
             return out;
         }
         // On its own it loops by the clock; with a transport it follows
