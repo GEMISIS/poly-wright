@@ -451,6 +451,7 @@ impl ViewComponent for ImageCanvas {
                     title: crate::media::frames::INVALID_SPRITE,
                     errors: &errors,
                     fix: None,
+                    part: &super::part_name(slice),
                 };
                 states::invalid(ui, cx.theme, &invalid);
                 None

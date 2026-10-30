@@ -188,6 +188,7 @@ impl PanelView {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = theme.section_gap / 2.0;
+                states::forget_notices(ui);
                 let header = self.header_now();
                 // A run of buttons (entries with no component: ctl.create,
                 // ctl.invoke, ctl.run) shares one row that wraps when

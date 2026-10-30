@@ -293,6 +293,7 @@ fn readable(ui: &mut Ui, cx: &ViewCx<'_>, slice: &ModelSlice) -> Option<Vec<Shee
                 title: INVALID_SPRITE,
                 errors: &errors,
                 fix: None,
+                part: &super::part_name(slice),
             };
             states::invalid(ui, cx.theme, &invalid);
             None

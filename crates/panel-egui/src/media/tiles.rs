@@ -580,6 +580,7 @@ fn unreadable_state(
             title,
             errors: &unreadable.errors,
             fix,
+            part: &super::part_name(slice),
         };
         return states::invalid(ui, cx.theme, &invalid);
     }

@@ -660,7 +660,12 @@ fn sprite_viewer() -> Harness<'static, Bench> {
         .expand_bundle("sprite-viewer", params.as_object().unwrap())
         .unwrap();
     let spec = expansion.into_spec("frog-sprite", "Frog");
-    let yaml = panel_spec::yaml::to_canonical_yaml(&spec);
+    frog_panel(&panel_spec::yaml::to_canonical_yaml(&spec), false)
+}
+
+/// A panel `yaml` over the frog item, whose spec names one more frame of
+/// hop than its index holds when `broken`.
+fn frog_panel(yaml: &str, broken: bool) -> Harness<'static, Bench> {
     let mut frog = item("hero", "frog", json!({"title": "Frog"}));
     let mut index = SlicePart::made("sprite", "art/frog.json", "application/json");
     index.value = Some(json!({
@@ -675,7 +680,8 @@ fn sprite_viewer() -> Harness<'static, Bench> {
         ],
     }));
     frog.parts.push(index);
-    let states = json!([{"name": "idle", "frames": 4}, {"name": "hop", "frames": 2}]);
+    let hops = if broken { 3 } else { 2 };
+    let states = json!([{"name": "idle", "frames": 4}, {"name": "hop", "frames": hops}]);
     frog.specs.insert(
         "sprite".into(),
         super::contracts::spec(
@@ -692,7 +698,7 @@ fn sprite_viewer() -> Harness<'static, Bench> {
     host.images
         .insert("hero/frog".into(), egui::TextureId::Managed(0));
     host.sizes.insert("hero/frog".into(), [128, 64]);
-    panel_harness(view_of(&yaml, None), host, egui::vec2(1000.0, 700.0))
+    panel_harness(view_of(yaml, None), host, egui::vec2(1000.0, 700.0))
 }
 
 #[test]
@@ -735,4 +741,50 @@ fn the_sprite_viewer_shares_its_picks_between_the_raw_sheet_and_its_playback() {
     assert!(harness.query_all_by_label_contains("of 4").next().is_some());
     let frames = &harness.state().view.view_state().components[crate::view::SHARED_FRAMES];
     assert_eq!(frames["hero/frog@sprite"], json!({"state": "idle"}));
+}
+
+/// Three views of one sprite: its sheet, its playback and a strip.
+const THREE_VIEWS: &str = r#"
+panel_id: frog
+title: "Frog"
+layout: { split: { direction: horizontal, ratio: 0.5, a: sheet, b: playback } }
+components:
+  - slot: sheet
+    component: view.image_canvas
+    bind: { item: "hero/frog", asset: sprite }
+  - slot: playback
+    component: view.animation
+    bind: { item: "hero/frog", asset: sprite }
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { item: "hero/frog", asset: sprite }
+"#;
+
+#[test]
+fn three_views_of_one_invalid_sprite_show_its_notice_once() {
+    let harness = frog_panel(THREE_VIEWS, true);
+    assert_eq!(
+        harness
+            .query_all_by_label(crate::media::INVALID_SPRITE)
+            .count(),
+        1
+    );
+    let same = format!("{}: hero/frog.sprite", crate::states::SAME_AS_ABOVE);
+    assert_eq!(harness.query_all_by_label(&same).count(), 2);
+}
+
+#[test]
+fn a_sprite_that_holds_has_no_notice_at_all() {
+    let harness = frog_panel(THREE_VIEWS, false);
+    assert!(
+        harness
+            .query_by_label(crate::media::INVALID_SPRITE)
+            .is_none()
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains(crate::states::SAME_AS_ABOVE)
+            .next()
+            .is_none()
+    );
 }
