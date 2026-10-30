@@ -3529,7 +3529,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 [[package]]
 name = "leviath-core"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
+source = "git+https://github.com/GEMISIS/leviath?rev=9eedaf01ceebd798752a2c09ec7742c24aae1c6c#9eedaf01ceebd798752a2c09ec7742c24aae1c6c"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3549,7 +3549,7 @@ dependencies = [
 [[package]]
 name = "leviath-net"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
+source = "git+https://github.com/GEMISIS/leviath?rev=9eedaf01ceebd798752a2c09ec7742c24aae1c6c#9eedaf01ceebd798752a2c09ec7742c24aae1c6c"
 dependencies = [
  "encoding_rs",
  "http",
@@ -3563,7 +3563,7 @@ dependencies = [
 [[package]]
 name = "leviath-providers"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
+source = "git+https://github.com/GEMISIS/leviath?rev=9eedaf01ceebd798752a2c09ec7742c24aae1c6c#9eedaf01ceebd798752a2c09ec7742c24aae1c6c"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3589,7 +3589,7 @@ dependencies = [
 [[package]]
 name = "leviath-runtime"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
+source = "git+https://github.com/GEMISIS/leviath?rev=9eedaf01ceebd798752a2c09ec7742c24aae1c6c#9eedaf01ceebd798752a2c09ec7742c24aae1c6c"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3620,7 +3620,7 @@ dependencies = [
 [[package]]
 name = "leviath-scripting"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
+source = "git+https://github.com/GEMISIS/leviath?rev=9eedaf01ceebd798752a2c09ec7742c24aae1c6c#9eedaf01ceebd798752a2c09ec7742c24aae1c6c"
 dependencies = [
  "base64 0.23.1",
  "leviath-core",
@@ -3635,7 +3635,7 @@ dependencies = [
 [[package]]
 name = "leviath-sys"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
+source = "git+https://github.com/GEMISIS/leviath?rev=9eedaf01ceebd798752a2c09ec7742c24aae1c6c#9eedaf01ceebd798752a2c09ec7742c24aae1c6c"
 dependencies = [
  "fs4",
  "keyring",
@@ -3651,7 +3651,7 @@ dependencies = [
 [[package]]
 name = "leviath-tools"
 version = "0.6.4"
-source = "git+https://github.com/GEMISIS/leviath?rev=7fa5496155746fea17fca21e824cabfe227b6be7#7fa5496155746fea17fca21e824cabfe227b6be7"
+source = "git+https://github.com/GEMISIS/leviath?rev=9eedaf01ceebd798752a2c09ec7742c24aae1c6c#9eedaf01ceebd798752a2c09ec7742c24aae1c6c"
 dependencies = [
  "anyhow",
  "chrono",

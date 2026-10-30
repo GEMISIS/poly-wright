@@ -1,8 +1,9 @@
-//! The agents a live run's creator designed (run 15's hop game), each
-//! saved into a project and dispatched the way the Project Agent
-//! dispatches one, through the real launch: the fake backend resolves it
-//! as Leviath would, so a design the launch sends something it does not
-//! take, or that Leviath's reader does not take, fails to start here.
+//! The agents a live run's creator designed (run 15's hop game, kept as
+//! `polywright_testkit::projects::hop_run15`), each saved into a project
+//! and dispatched the way the Project Agent dispatches one, through the
+//! real launch: the fake backend resolves it as Leviath would, so a design
+//! the launch sends something it does not take, or that Leviath's reader
+//! does not take, fails to start here.
 
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_context::testing::Seed;
@@ -11,30 +12,39 @@ use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::UserSettings;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::StateStore;
+use polywright_testkit::projects::hop_run15;
 use serde_json::json;
 
 use super::support::*;
 
-/// The five designs, as the run saved them.
-const DESIGNS: [(&str, &str); 5] = [
-    ("composer", include_str!("fixtures/agents/composer.toml")),
-    (
-        "godot-developer",
-        include_str!("fixtures/agents/godot-developer.toml"),
-    ),
-    (
-        "level-designer",
-        include_str!("fixtures/agents/level-designer.toml"),
-    ),
-    (
-        "sound-designer",
-        include_str!("fixtures/agents/sound-designer.toml"),
-    ),
-    (
-        "sprite-artist",
-        include_str!("fixtures/agents/sprite-artist.toml"),
-    ),
-];
+/// The five designs, as the run saved them: each agent's id and its
+/// file, the composer first.
+pub(crate) fn designs() -> Vec<(String, String)> {
+    let dir = hop_run15().join(".polywright/agents");
+    let mut designs: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .map(|path| {
+            let id = path.file_stem().unwrap().to_string_lossy().into_owned();
+            (id, std::fs::read_to_string(&path).unwrap())
+        })
+        .collect();
+    designs.sort();
+    assert_eq!(
+        designs
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "composer",
+            "godot-developer",
+            "level-designer",
+            "sound-designer",
+            "sprite-artist",
+        ]
+    );
+    designs
+}
 
 /// A model `provider` serves that reads `inputs` and makes `outputs`.
 fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str], tools: bool) -> ModelInfo {
@@ -100,7 +110,7 @@ fn providers() -> (Vec<ProviderInfo>, Vec<String>) {
 /// Nothing of the run's machine came along with the designs.
 #[test]
 fn the_designs_carry_nothing_of_the_machine_they_were_made_on() {
-    for (id, text) in DESIGNS {
+    for (id, text) in designs() {
         for secret in ["/Users/", "api_key", "API_KEY", "token=", "sk-"] {
             assert!(!text.contains(secret), "{id} holds {secret}");
         }
@@ -112,8 +122,8 @@ fn the_designs_carry_nothing_of_the_machine_they_were_made_on() {
 /// the backend: Leviath's resolver takes what PolyWright sends it.
 #[test]
 fn every_agent_a_live_run_designed_starts_as_the_project_agent_dispatches_it() {
-    for (id, text) in DESIGNS {
-        let design: ProjectSpecialist = toml::from_str(text).expect(id);
+    for (id, text) in designs() {
+        let design: ProjectSpecialist = toml::from_str(&text).expect(&id);
         assert_eq!(design.id, id);
         let args = json!({
             "specialist": id,
@@ -152,7 +162,7 @@ fn every_agent_a_live_run_designed_starts_as_the_project_agent_dispatches_it() {
 /// passes the design.
 #[test]
 fn the_composer_s_design_is_given_check_made_and_passes_the_design_check() {
-    let (_, text) = DESIGNS[0];
+    let (_, text) = &designs()[0];
     let design: ProjectSpecialist = toml::from_str(text).unwrap();
     let rig = Rig::new(Vec::new());
     for kind in crate::tests::wrong_files::hop_kinds() {
@@ -211,7 +221,7 @@ fn tools_of(graph: &serde_json::Value, name: &str) -> Vec<String> {
 #[test]
 fn the_composer_s_verify_stage_measures_the_track_its_run_made() {
     use crate::tests::wrong_files::{hop_items, hop_kinds, wav, wrong_files};
-    let (id, text) = DESIGNS[0];
+    let (id, text) = &designs()[0];
     let design: ProjectSpecialist = toml::from_str(text).unwrap();
     assert!(
         !tools_of(&design.graph, "verify").contains(&"items__check_made".to_owned()),

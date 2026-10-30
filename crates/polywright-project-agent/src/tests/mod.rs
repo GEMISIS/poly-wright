@@ -1,7 +1,7 @@
 //! Shared test support and the end-to-end tests, which drive the service
 //! through the UI's channel with fakes for every seam.
 
-mod agent_fixtures;
+pub(crate) mod agent_fixtures;
 mod agent_page;
 mod agents;
 pub(crate) mod animation;
@@ -25,6 +25,7 @@ mod explore;
 mod flow;
 mod kind_agents;
 pub(crate) mod kinds;
+mod landed_project;
 pub(crate) mod lander;
 mod landing;
 mod media_fallback;

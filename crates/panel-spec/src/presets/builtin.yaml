@@ -91,7 +91,7 @@ bundles:
         - slot: frames
           component: view.sprite_sheet
           bind: { linked: ["${item}", "${frames}"] }
-          controllers: [ctl.sprite_frames, ctl.transport]
+          controllers: [ctl.transport]
         - slot: fields
           component: view.field_grid
           bind: { item: "${item}" }

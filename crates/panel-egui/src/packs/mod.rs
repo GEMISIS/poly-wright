@@ -2,14 +2,13 @@
 //! [`ControllerPack`] per catalog id, plus the small things they share.
 //!
 //! The media packs are here too: `ctl.pixel_edit`, `ctl.select_region`,
-//! `ctl.sprite_frames`, `ctl.tile_paint` and `ctl.transport`.
+//! `ctl.tile_paint` and `ctl.transport`.
 //! `ctl.web_bridge` is the host's (it speaks to a web page), added with
 //! [`crate::Registry::add_pack`].
 
 mod arrange;
 mod create;
 mod edit;
-pub mod frames;
 pub(crate) mod invoke;
 pub mod pixel;
 pub mod region;
@@ -26,7 +25,6 @@ use crate::pack::{ControllerPack, PackCx, SelectionWrite};
 pub use arrange::Arrange;
 pub use create::Create;
 pub use edit::{Annotate, FieldEdit, TextEdit};
-pub use frames::{SpriteFrames, duplicate, sprite};
 pub use invoke::{Invoke, Run};
 pub use pixel::{PixelEdit, layer_mutation, target};
 pub use region::{SelectRegion, describe, whole};
@@ -48,7 +46,6 @@ pub fn builtin() -> Vec<Box<dyn ControllerPack>> {
         Box::new(Run),
         Box::new(PixelEdit),
         Box::new(SelectRegion),
-        Box::new(SpriteFrames),
         Box::new(TilePaint),
         Box::new(Transport),
     ]

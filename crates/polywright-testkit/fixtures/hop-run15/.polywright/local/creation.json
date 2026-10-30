@@ -226,7 +226,6 @@
         "agent": "sprite-artist",
         "item": "tileset/meadow-tiles",
         "slot": "sheet",
-        "units": 1,
         "what": "Make the 16x16 meadow tile sheet: grass ground, dirt, stone, platform, leaf sprig and lily-pad goal marker."
       },
       {
@@ -237,7 +236,6 @@
           "idle",
           "hop"
         ],
-        "units": 10,
         "what": "Make the frog hero animation: 4-frame looping idle and 6-frame hop, 32x32 pixel art facing right."
       },
       {
@@ -248,42 +246,36 @@
           "idle",
           "walk"
         ],
-        "units": 6,
         "what": "Make the beetle enemy animation: 2-frame looping idle and 4-frame looping walk, 32x32 pixel art facing left."
       },
       {
         "agent": "level-designer",
         "item": "level/level-1-meadow-hop",
         "slot": "map",
-        "units": 1,
         "what": "Lay out the 40x12 Level 1 tile map with hop-reachable platforms, start, goal, one beetle and 3 flies."
       },
       {
         "agent": "composer",
         "item": "level/level-1-meadow-hop",
         "slot": "music",
-        "units": 60,
         "what": "Compose one 60-second looping chiptune background track for Level 1."
       },
       {
         "agent": "sound-designer",
         "item": "sound_effect/hop-sound",
         "slot": "audio",
-        "units": 1,
         "what": "Make the short 0.5s springy hop sound effect."
       },
       {
         "agent": "sound-designer",
         "item": "sound_effect/collect-sound",
         "slot": "audio",
-        "units": 1,
         "what": "Make the short 0.5s bright collect chime sound effect."
       },
       {
         "agent": "sound-designer",
         "item": "sound_effect/hit-sound",
         "slot": "audio",
-        "units": 1,
         "what": "Make the short 0.5s dull hit thud sound effect."
       }
     ],

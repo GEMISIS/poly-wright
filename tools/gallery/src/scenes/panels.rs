@@ -68,7 +68,6 @@ components:
   - slot: frames
     component: view.sprite_sheet
     bind: { item: sprite/slime, asset: sprite }
-    controllers: [ctl.sprite_frames]
   - slot: play
     component: view.animation
     bind: { item: sprite/slime, asset: sprite }

@@ -22,9 +22,9 @@ use leviath_core::JsonDoc;
 use leviath_core::mime::MimeRegistry;
 use leviath_runtime::BasicToolService;
 use leviath_runtime::bind::host;
-use leviath_runtime::resolve::{ResolveMode, resolve};
+use leviath_runtime::resolve::check;
 use leviath_runtime::spec::env::{
-    Caller, CodeFiles, CodeUse, CompactionPlan, LoadedBlueprint, ModelPlan, ResolveEnv, SeedCx,
+    CodeFiles, CodeUse, CompactionPlan, LoadedBlueprint, ModelPlan, ResolveEnv, SeedCx,
     SpawnLimits, StageTools,
 };
 use leviath_runtime::spec::graph::{CodeRef, DependencyDef, MimeRows, RunGraph, Seed, StageDef};
@@ -190,7 +190,9 @@ impl ResolveEnv for OfflineEnv {
 
     /// Leviath's built-in tools, the ones installed for every agent, then
     /// every tool of each MCP server the graph lists that this machine
-    /// has, picked for the stage as Leviath picks them.
+    /// has, picked for the stage as Leviath picks them: a stage naming a
+    /// tool of a server the graph lists that the server does not offer is
+    /// refused.
     async fn tools(
         &self,
         graph: &RunGraph,
@@ -206,7 +208,7 @@ impl ResolveEnv for OfflineEnv {
                 catalog.extend(tools.iter().cloned());
             }
         }
-        host::select_tools(&catalog, stage).map(StageTools::from)
+        host::select_tools(&catalog, stage, &graph.mcp_servers).map(StageTools::from)
     }
 
     async fn code(&self, code: &CodeRef, base: Option<&Path>) -> Result<Vec<u8>, String> {
@@ -351,10 +353,9 @@ pub async fn check_launch(
     env: &OfflineEnv,
 ) -> Result<(), String> {
     let spawn = offline_request(request, graph, "offline", "check")?;
-    match resolve(&spawn, &Caller::TopLevel, env, ResolveMode::Check).await {
-        Ok(_) => Ok(()),
-        Err(issues) => Err(issues.to_string()),
-    }
+    check(&spawn, env)
+        .await
+        .map_err(|issues| issues.to_string())
 }
 
 /// [`check_launch`], on a runtime of its own, for a caller that is not

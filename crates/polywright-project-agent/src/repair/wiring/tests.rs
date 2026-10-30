@@ -381,7 +381,8 @@ fn the_small_repairs_leave_what_isnt_there_alone() {
 /// The composer a live run designed, as saved: brief, compose (which makes
 /// audio), verify (which checks) and deliver.
 fn composer() -> polywright_core::specialist::ProjectSpecialist {
-    toml::from_str(include_str!("../../tests/fixtures/agents/composer.toml")).unwrap()
+    let (_, text) = &crate::tests::agent_fixtures::designs()[0];
+    toml::from_str(text).unwrap()
 }
 
 /// The tools of the stage `name` of `graph`.

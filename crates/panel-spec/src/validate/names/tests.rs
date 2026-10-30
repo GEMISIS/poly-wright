@@ -170,6 +170,22 @@ fn an_axis_is_a_field_of_its_sort() {
 }
 
 #[test]
+fn a_link_among_a_field_grid_s_fields_is_a_picker_and_is_no_field_of_a_sort() {
+    // Run 15's Level Maps panel: the level's tile set, a link, among the
+    // fields its grid shows.
+    let picker = "    component: view.field_grid\n    bind: { item: \"game.sprite/hero\" }\n    props: { fields: [name, frames] }\n";
+    assert_eq!(errors(picker), vec![]);
+    // Plotted, a link is no number.
+    let plotted = only(
+        "    component: view.chart\n    bind: { items: [game.sprite] }\n    props: { y: [frames] }\n",
+    );
+    assert_eq!(
+        plotted.message,
+        "props.y[0]: game.sprite has no field \"frames\""
+    );
+}
+
+#[test]
 fn a_field_of_rows_and_a_kind_with_none() {
     // A list field is rows; a text one is not, and the kind has no rows.
     assert_eq!(
@@ -221,7 +237,7 @@ fn pack_params_name_fields_parts_and_links() {
         Some("one of game.sprite's: frames")
     );
     let frames = only(
-        "    component: view.sprite_sheet\n    bind: { linked: [\"game.sprite/hero\", frames] }\n    controllers: [{ pack: ctl.sprite_frames, asset: images, order_field: index }]\n",
+        "    component: view.gallery\n    bind: { items: [game.frame] }\n    props: { asset: images }\n",
     );
     assert_eq!(frames.code, ErrorCode::AssetUnavailable);
     assert_eq!(frames.suggestions, ["image"]);

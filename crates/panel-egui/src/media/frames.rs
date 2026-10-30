@@ -19,10 +19,9 @@
 //! frame.
 //!
 //! The strip highlights the selected frame (and, while it plays, the one
-//! playing, and the one picked), reports a click on a frame, and with
-//! `ctl.sprite_frames` drags to reorder. The animation plays by itself, or with
-//! `ctl.transport` follows its playhead. Both report their length for the
-//! transport.
+//! playing, and the one picked) and reports a click on a frame. The
+//! animation plays by itself, or with `ctl.transport` follows its
+//! playhead. Both report their length for the transport.
 
 use egui::{Rect, Sense, Stroke, TextureId, Ui, pos2, vec2};
 use panel_spec::contract::sprite::SpriteSpec;
