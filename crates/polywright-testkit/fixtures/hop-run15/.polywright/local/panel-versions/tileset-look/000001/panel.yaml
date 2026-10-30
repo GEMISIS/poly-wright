@@ -1,0 +1,84 @@
+panel_id: tileset-look
+title: Tileset Look
+description: "Paint and remake the meadow sheet until it tiles seamlessly and matches the frog and beetle; check it in the level below."
+layout:
+  split:
+    a: tiles
+    b:
+      split:
+        a:
+          split:
+            a: canvas
+            b: fields
+            direction: horizontal
+            ratio: 0.62
+        b: reference
+        direction: vertical
+        ratio: 0.62
+    direction: horizontal
+    ratio: 0.28
+selections:
+  tileset:
+    kind: tileset
+    default: first
+header:
+  - component: view.agent_status
+    bind:
+      item: agent/sprite-artist
+  - controllers:
+      - pack: ctl.invoke
+        agent: sprite-artist
+        item: tileset/meadow-tiles
+        label: Regenerate sheet
+        prompt: Redraw the meadow tiles sheet so ground, dirt, stone and platform tile seamlessly at 16x16 and leaf and goal read cleanly, matching the frog and beetle style. Keep the same tile names and order.
+        slot: sheet
+  - controllers:
+      - pack: ctl.invoke
+        agent: level-designer
+        item: tileset/meadow-tiles
+        label: Check levels against revised sheet
+        prompt: Check and re-lay level maps against the revised meadow sheet so edges stay seamless.
+components:
+  - slot: tiles
+    component: view.gallery
+    bind:
+      items:
+        - tileset
+    props:
+      asset: sheet
+    controllers:
+      - pack: ctl.select
+        into: tileset
+  - slot: canvas
+    component: view.image_canvas
+    bind:
+      item: $tileset
+      asset: sheet
+    props:
+      grid: true
+    controllers:
+      - ctl.pixel_edit
+      - ctl.navigate
+  - slot: fields
+    component: view.field_grid
+    bind:
+      item: $tileset
+    props:
+      fields:
+        - title
+        - theme
+        - description
+    controllers:
+      - pack: ctl.field_edit
+        fields:
+          - title
+          - theme
+          - description
+  - slot: reference
+    component: view.tile_grid
+    bind:
+      item: level/level-1-meadow-hop
+    props:
+      part: map
+    controllers:
+      - ctl.navigate

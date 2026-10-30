@@ -90,13 +90,28 @@ pub const CARD_CHROME: f32 = 40.0;
 /// The widths of a horizontal split's two panes in `total` with `gap`
 /// between, `ratio` going to the first: a pane short of
 /// [`COMFORTABLE_PANE`] takes it from the other while that one keeps as
-/// much.
-pub fn pane_widths(total: f32, gap: f32, ratio: f32) -> (f32, f32) {
+/// much. A pane that needs more than its share (`least`, each pane's: a
+/// table's columns, see [`crate::views::table::least_width`]) takes it
+/// from the other, as far as the other keeps its own need and
+/// [`MIN_PANE`]; when both need more than there is, each keeps its share
+/// (live run 15's Level Maps at 1200 x 800: a five-column table in a 0.3
+/// pane dropped its last column and cut its cells while the pane beside
+/// it had slack).
+pub fn pane_widths(total: f32, gap: f32, ratio: f32, least: [f32; 2]) -> (f32, f32) {
     let room = total - gap;
-    let first = room * ratio.clamp(0.1, 0.9);
+    let share = room * ratio.clamp(0.1, 0.9);
     let comfortable = COMFORTABLE_PANE.min(room / 2.0);
-    let first = first.clamp(comfortable, (room - comfortable).max(comfortable));
-    (first, room - first)
+    let first = share.clamp(comfortable, (room - comfortable).max(comfortable));
+    let second = room - first;
+    // What a pane that `has` less than it `needs` takes from the other's
+    // slack over its own need.
+    let widened = |has: f32, needs: f32, other: f32, other_needs: f32| {
+        let slack = other - other_needs.max(MIN_PANE);
+        has + (needs - has).clamp(0.0, slack.max(0.0))
+    };
+    let first = widened(first, least[0], second, least[1]);
+    let second = widened(room - first, least[1], first, least[0]);
+    (room - second, second)
 }
 
 /// Where the layout keeps its own view state (which tab each tab row
@@ -353,18 +368,19 @@ impl PanelView {
         let room = ui.available_height() - PANE_INSET;
         let total = ui.available_width();
         let ratio = split.ratio as f32;
+        // What each half said it needs last frame, along the split.
+        let least = |axis: &str| {
+            ["a", "b"].map(|half| {
+                let id = least_id(&self.spec.panel_id, &format!("{path}/{half}"), axis);
+                ui.data(|data| data.get_temp(id)).unwrap_or(0.0)
+            })
+        };
         let panes = match split.direction {
             Direction::Horizontal => {
-                let (first, second) = pane_widths(total, gap, ratio);
+                let (first, second) = pane_widths(total, gap, ratio, least(WIDTH));
                 (first >= MIN_PANE && second >= MIN_PANE).then_some((first, second))
             }
-            Direction::Vertical => {
-                let least = ["a", "b"].map(|half| {
-                    let id = least_id(&self.spec.panel_id, &format!("{path}/{half}"));
-                    ui.data(|data| data.get_temp(id)).unwrap_or(0.0)
-                });
-                pane_heights(room, gap, ratio, least)
-            }
+            Direction::Vertical => pane_heights(room, gap, ratio, least(HEIGHT)),
         };
         let Some((first, second)) = panes else {
             self.layout(ui, host, &split.a, &format!("{path}/a"), theme, out);
@@ -450,6 +466,7 @@ impl PanelView {
         // What the pane needs at least, for the split to size it next
         // frame; a pane in it counts towards its own and this one's.
         let outer = std::mem::take(&mut self.pane_least);
+        let outer_short = self.pane_short.take();
         // A pane of one component keeps its card where the pane is and
         // scrolls inside it: scrolled with the card, its edge left and
         // what scrolled ran up to the pane's edge bare (live run 11's
@@ -487,7 +504,12 @@ impl PanelView {
         }
         let least = std::mem::replace(&mut self.pane_least, 0.0);
         self.pane_least = outer.max(least);
-        remember_height(ui, least_id(&self.spec.panel_id, &path), least);
+        remember(ui, least_id(&self.spec.panel_id, &path, HEIGHT), least);
+        // The width it needs: its own, and what its view is short of it.
+        let short = self.pane_short.take();
+        let width = short.map_or(0.0, |short| rect.width() + short);
+        remember(ui, least_id(&self.spec.panel_id, &path, WIDTH), width);
+        self.pane_short = outer_short.into_iter().chain(short).reduce(f32::max);
         child.min_rect().bottom()
     }
 
@@ -900,6 +922,12 @@ impl PanelView {
                         (response, ui.cursor().top() - start)
                     }
                 };
+                // What it is short of the width it needs, for the split
+                // beside it to widen its pane by.
+                if alone && let Some(width) = crate::view::least_width(ui, id) {
+                    let short = width - ui.available_width();
+                    self.pane_short = Some(short);
+                }
                 for ((kept, lent), before) in SHARED.iter().zip(&shared) {
                     let now = state.as_object_mut().and_then(|view| view.remove(*lent));
                     if let Some(now) = now.filter(|now| Some(now) != before.as_ref()) {
@@ -977,7 +1005,7 @@ impl PanelView {
                 });
                 if alone {
                     let height = controls.response.rect.height() + theme.gap;
-                    remember_height(ui, under, height);
+                    remember(ui, under, height);
                     controls_height = Some(height);
                 }
             }
@@ -1106,16 +1134,21 @@ pub fn row_height(room: f32, gap: f32, rows: usize) -> Option<f32> {
     (share.is_finite() && share >= MIN_HALF_HEIGHT).then_some(share)
 }
 
-/// Where the least height of the pane at `path` of `panel` is kept.
-fn least_id(panel: &str, path: &str) -> Id {
-    Id::unique(("pane least", panel, path))
+/// The axis of a pane's least kept under [`least_id`]: its height.
+const HEIGHT: &str = "height";
+/// The axis of a pane's least kept under [`least_id`]: its width.
+const WIDTH: &str = "width";
+
+/// Where the least `axis` of the pane at `path` of `panel` is kept.
+fn least_id(panel: &str, path: &str, axis: &str) -> Id {
+    Id::unique(("pane least", panel, path, axis))
 }
 
-/// Keep `height` at `id` for the next frame, drawing again when it moved.
-fn remember_height(ui: &Ui, id: Id, height: f32) {
+/// Keep `least` at `id` for the next frame, drawing again when it moved.
+fn remember(ui: &Ui, id: Id, least: f32) {
     let known: Option<f32> = ui.data(|data| data.get_temp(id));
-    if known.is_none_or(|known| (known - height).abs() > 0.5) {
-        ui.data_mut(|data| data.insert_temp(id, height));
+    if known.is_none_or(|known| (known - least).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(id, least));
         ui.ctx().request_repaint();
     }
 }

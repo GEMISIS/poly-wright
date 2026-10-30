@@ -1,0 +1,47 @@
+id: enemy
+name: Enemy
+description: A beetle enemy that patrols platforms and harms the frog on contact.
+fields:
+  properties:
+    description:
+      description: How the beetle looks and moves.
+      format: textarea
+      type: string
+    patrol_speed:
+      default: 40
+      format: "unit:px/s"
+      maximum: 200
+      minimum: 10
+      title: Patrol speed
+      type: number
+    title:
+      type: string
+  type: object
+  x-order:
+    - title
+    - description
+    - patrol_speed
+parts:
+  - name: sprite
+    accepts:
+      - "image/*"
+      - application/json
+    many: false
+    description: Animated beetle sprite sheet with idle and walk states.
+    contract: "sprite_animation@1"
+    spec:
+      alpha: true
+      facing: left
+      fps: 6
+      frame_size: "32x32"
+      pixel_art: true
+      states:
+        - frames: 2
+          loop: true
+          name: idle
+        - frames: 4
+          loop: true
+          name: walk
+layout:
+  folder: art/enemies
+  file: "{id}-{slot}.{ext}"

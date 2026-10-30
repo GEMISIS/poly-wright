@@ -1,0 +1,17 @@
+id: collect-sound
+kind: sound_effect
+created: "2026-10-29T21:01:37.112067Z"
+updated: "2026-10-29T21:01:37.112067Z"
+fields:
+  description: "Bright short chime/pop when a fly is collected, ~0.5s."
+  title: Collect Sound
+  trigger: collect
+provenance:
+  agent: project-agent
+  created_by:
+    type: agent
+    id: project-agent
+  modified_by:
+    type: agent
+    id: project-agent
+version: 1

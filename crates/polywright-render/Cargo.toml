@@ -1,0 +1,31 @@
+[package]
+name = "polywright-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "A real project's panels drawn headless through the real panel host, for audits and tests"
+
+[dependencies]
+polywright-core = { workspace = true }
+polywright-context = { workspace = true }
+polywright-project-agent = { workspace = true }
+polywright-ui = { workspace = true }
+panel-spec = { workspace = true }
+panel-egui = { workspace = true }
+leviath-core = { workspace = true }
+egui = { workspace = true }
+serde_json = { workspace = true }
+# Headless: the panels are laid out and read through accesskit here. The
+# `wgpu` feature that renders them to pixels is `tools/render`'s, outside
+# the workspace, so it never reaches the workspace's headless UI tests.
+egui_kittest = { workspace = true }
+
+[dev-dependencies]
+polywright-testkit = { workspace = true }
+
+[lints]
+workspace = true

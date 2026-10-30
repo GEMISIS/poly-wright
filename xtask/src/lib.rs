@@ -10,6 +10,7 @@
 //! | `hooks [--check]` | Install, or check, the pre-commit hook where git runs it ([`hooks`]) |
 //! | `demo [--dir PATH]` | Copy `samples/todo-web` into a fresh git repository to try PolyWright on ([`demo`]) |
 //! | `gallery [--scene NAME] [--out DIR]` | Render the screenshot gallery of the real shell ([`gallery`]) |
+//! | `render PROJECT [--sizes WxH,..] [--out DIR]` | Draw every panel of a real project, with a listing of what each shows ([`render`]) |
 //! | `icons` | Regenerate the app icon from the logo mark ([`icons`]) |
 //! | `package [--target T] [--out DIR] [--no-build]` | Build this platform's installer ([`package`]) |
 //! | `install [--dest DIR]` | Build and install where the installer would ([`install`]) |
@@ -30,6 +31,7 @@ pub mod icons;
 pub mod install;
 pub mod linux_test;
 pub mod package;
+pub mod render;
 pub mod runner;
 pub mod structure;
 pub mod version;
@@ -46,6 +48,7 @@ use icons::IconsMode;
 use install::InstallMode;
 use linux_test::LinuxTestMode;
 use package::PackageMode;
+use render::RenderMode;
 use structure::StructureMode;
 use version::VersionMode;
 
@@ -71,6 +74,10 @@ Commands:
   gallery [--scene NAME] [--out DIR] [--theme dark|light] [--size WxH] [--scale N] [--list]
                             Render the screenshot gallery (tools/gallery) to PNGs, by
                             default every scene into target/gallery/
+  render PROJECT [--sizes WxH,..] [--out DIR] [--panel NAME]
+                            Draw every panel of the project at PROJECT (tools/render) to
+                            PNGs, each tab and scrolled, with a listing of what each
+                            shows; by default at 1200x800 and 1400x900 into target/render/
   icons                     Regenerate the app icon (packaging/icons) from the logo mark,
                             through the gallery; the .icns only on macOS
   package [--target T] [--out DIR] [--no-build]
@@ -89,20 +96,35 @@ Commands:
 /// Route the arguments (after the binary name) to the real handlers.
 pub fn dispatch(args: &[String]) -> Result<()> {
     route_linux(args, linux_test::run, |args| {
-        route(args, gallery::run, |args| {
-            route_release(args, icons::run, package::run, install::run, |args| {
-                dispatch_with(
-                    args,
-                    coverage::run,
-                    structure::run,
-                    version::run,
-                    debug::run,
-                    hooks::run,
-                    demo::run,
-                )
+        route_render(args, render::run, |args| {
+            route(args, gallery::run, |args| {
+                route_release(args, icons::run, package::run, install::run, |args| {
+                    dispatch_with(
+                        args,
+                        coverage::run,
+                        structure::run,
+                        version::run,
+                        debug::run,
+                        hooks::run,
+                        demo::run,
+                    )
+                })
             })
         })
     })
+}
+
+/// Send `render` to its handler with its parsed mode, and every other
+/// command to `rest`.
+pub fn route_render(
+    args: &[String],
+    run_render: impl FnOnce(RenderMode) -> Result<()>,
+    rest: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<()> {
+    match args.split_first() {
+        Some((command, more)) if command == "render" => run_render(RenderMode::parse(more)?),
+        _ => rest(args),
+    }
 }
 
 /// Send `linux-test` to its handler with its parsed mode, and every other
@@ -241,6 +263,7 @@ mod tests {
             "hooks",
             "demo",
             "gallery",
+            "render",
             "icons",
             "package",
             "install",
@@ -248,6 +271,41 @@ mod tests {
         ] {
             assert!(HELP.contains(command), "{command}");
         }
+    }
+
+    #[test]
+    fn render_gets_its_parsed_mode_and_everything_else_passes_on() {
+        let mut got = None;
+        route_render(
+            &args(&["render", "hop", "--sizes", "1200x800"]),
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            |_| anyhow::bail!("not the render"),
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            Some(RenderMode {
+                project: std::path::PathBuf::from("hop"),
+                out: None,
+                flags: args(&["--sizes", "1200x800"]),
+            })
+        );
+        let mut passed = None;
+        route_render(
+            &args(&["gallery"]),
+            |_| anyhow::bail!("not the gallery"),
+            |rest| {
+                passed = Some(rest.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(passed, Some(args(&["gallery"])));
+        let ok = |_: &[String]| Ok(());
+        assert!(route_render(&args(&["render"]), |_| Ok(()), ok).is_err());
     }
 
     #[test]

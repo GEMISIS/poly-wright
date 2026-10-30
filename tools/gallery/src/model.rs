@@ -1,20 +1,29 @@
 //! The panels' model for a scene: a real model store over a throwaway
-//! project folder, seeded with kinds and items, answering the panel
-//! commands the shell sends the way the worker's panel host does
-//! (bindings resolved through the store and its transforms, pictures and
-//! layers decoded from the folder's files, sounds' timelines).
+//! project folder, seeded with kinds and items, with what PolyWright
+//! keeps itself (its agents) read in as items of the core kinds the way
+//! the worker's store reads them, answering the panel commands the shell
+//! sends the way the worker's panel host does (bindings resolved through
+//! the store and its transforms, pictures and layers decoded from the
+//! folder's files, sounds' timelines).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use leviath_core::mime::MimeRegistry;
+use panel_spec::path::ProjectPath;
 use panel_spec::slice::{Actor, EditLayer, LayerKind, ModelSlice, Mutation, Origin};
 use panel_spec::{Catalog, PanelError};
-use polywright_context::item::{ItemKey, PartRef};
-use polywright_context::kind::KindDef;
+use polywright_context::ids::ItemId;
+use polywright_context::item::{ItemKey, ItemRecord, PartRef};
+use polywright_context::kind::animation::files::picture_part;
+use polywright_context::kind::{KindDef, KindId, leviath_registry};
 use polywright_context::store::OnDuplicate;
 use polywright_context::testing::Seed;
 use polywright_context::transforms::Transforms;
 use polywright_context::{Envelope, FsItems, Store};
+use polywright_core::item::projected::WithCore;
+use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
+use polywright_core::store::{FsStateStore, StateStore};
 use polywright_core::worker::{
     ConflictCard, DecodedImage, HostedPanel, KindView, ModelSnapshot, PanelCommand, PanelEvent,
     TrackInfo,
@@ -27,8 +36,13 @@ use crate::art;
 pub struct Model {
     /// The project folder, removed when the model is dropped.
     temp: tempfile::TempDir,
+    /// What PolyWright keeps of the project itself (its agents), read
+    /// into the store as items of the core kinds.
+    state: Arc<dyn StateStore>,
     /// The store.
     pub store: Store,
+    /// The mime types parts are described with.
+    registry: MimeRegistry,
     /// The transforms bindings resolve with (no heavy runner: a heavy step
     /// with nothing made yet is pending).
     transforms: Transforms,
@@ -49,10 +63,17 @@ impl Model {
             let kind: KindDef = panel_spec::yaml::from_yaml(text).expect("a kind");
             items.save_kind(&kind).expect("a kind saved");
         }
-        let store = Store::new(Arc::new(items));
+        let state: Arc<dyn StateStore> = Arc::new(FsStateStore::new(temp.path()));
+        let registry = leviath_registry(&BTreeMap::new()).expect("the built-in mime registry");
+        let store = Store::new(Arc::new(WithCore::new(
+            Arc::clone(&state),
+            registry.clone(),
+        )));
         Self {
             temp,
+            state,
             store,
+            registry,
             transforms: Transforms::new(Catalog::builtin()),
             pending: BTreeSet::new(),
             conflicts: Vec::new(),
@@ -86,6 +107,32 @@ impl Model {
         });
     }
 
+    /// Make the agent `id`, named `name`, the way PolyWright keeps one: a
+    /// project specialist saved to the project, read as an `agent` item
+    /// a panel shows and never changes.
+    pub fn agent(&self, id: &str, name: &str, description: &str) {
+        let specialist = ProjectSpecialist {
+            schema: SPECIALIST_SCHEMA,
+            id: id.to_owned(),
+            name: name.to_owned(),
+            description: description.to_owned(),
+            read_only: false,
+            focus: None,
+            needs: Vec::new(),
+            consumes: Vec::new(),
+            produces: Vec::new(),
+            regions: Vec::new(),
+            route: None,
+            model_reason: String::new(),
+            graph: serde_json::json!({}),
+            stages: Vec::new(),
+            created_at: chrono::Utc::now(),
+        };
+        self.state
+            .save_specialist(&specialist)
+            .expect("the gallery's agent saved");
+    }
+
     /// Write `bytes` to the project file `path`.
     pub fn file(&self, path: &str, bytes: &[u8]) {
         let full = self.temp.path().join(path);
@@ -101,6 +148,26 @@ impl Model {
             slot: slot.to_owned(),
             path: path.to_owned(),
         });
+    }
+
+    /// Make the sprite `id` with `fields`, its `sprite` part the `index`
+    /// file and the `sheet` file it names (each `(path, bytes)`), as an
+    /// agent lands one: both files recorded in the one slot.
+    pub fn sprite(&self, id: &str, fields: Value, index: (&str, Vec<u8>), sheet: (&str, Vec<u8>)) {
+        let kind = KindId::new("sprite").expect("a kind id");
+        let mut record = ItemRecord::new(kind, ItemId(id.to_owned()));
+        record.fields = fields.as_object().cloned().unwrap_or_default();
+        for (path, bytes) in [index, sheet] {
+            self.file(path, &bytes);
+            let path = ProjectPath::new(path).expect("a project path");
+            record
+                .parts
+                .push(PartRef::detect("sprite", path, bytes, &self.registry));
+        }
+        self.store
+            .backend()
+            .save_item(&record)
+            .expect("the gallery's sprite saved");
     }
 
     /// Link `from` to `to` by `link`.
@@ -320,11 +387,21 @@ impl Model {
         }
     }
 
-    /// `item`'s `slot` decoded from its file.
+    /// `item`'s `slot` decoded from its file: the sheet its index names,
+    /// else its first picture, as the worker's media reads it.
     fn picture(&self, item: &str, slot: &str) -> Result<DecodedImage, String> {
-        let path = self
-            .part_path(item, slot)
-            .ok_or_else(|| format!("{item}'s {slot} isn't made yet."))?;
+        let missing = || format!("{item}'s {slot} isn't made yet.");
+        let key = ItemKey::parse(item).map_err(|_| missing())?;
+        let record = self
+            .store
+            .backend()
+            .load_item(&key)
+            .ok()
+            .flatten()
+            .ok_or_else(missing)?;
+        let at =
+            picture_part(Some(self.temp.path()), &record, slot, "image/").ok_or_else(missing)?;
+        let path = record.parts[at].path.to_string();
         let bytes = std::fs::read(self.temp.path().join(&path)).map_err(|e| e.to_string())?;
         let image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
         Ok(decoded(&image.to_rgba8()))

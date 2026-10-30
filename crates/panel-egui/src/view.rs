@@ -246,15 +246,31 @@ pub struct ViewCx<'a> {
 /// its instance's id.
 const LEAST_HEIGHT: &str = "least height";
 
+/// Where egui's memory keeps the least width a view said it needs, under
+/// its instance's id.
+const LEAST_WIDTH: &str = "least width";
+
 /// Say that the view drawing with `cx` needs at least `height` over its
 /// pane's pinned controls (a canvas: what stands over its picture, the
 /// least picture and the row under it), for the pane to be sized by it
 /// next frame; drawn again when it changed.
 pub fn keep_least_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
-    let id = cx.id.with(LEAST_HEIGHT);
+    keep(ui, cx.id.with(LEAST_HEIGHT), height);
+}
+
+/// Say that the view drawing with `cx` needs at least `width` to show
+/// whole (a table: its lead column and every other at its narrowest), for
+/// the split it is beside to size its pane by it next frame; drawn again
+/// when it changed.
+pub fn keep_least_width(ui: &Ui, cx: &ViewCx<'_>, width: f32) {
+    keep(ui, cx.id.with(LEAST_WIDTH), width);
+}
+
+/// Keep `least` at `id` for the next frame, drawing again when it moved.
+fn keep(ui: &Ui, id: Id, least: f32) {
     let known: Option<f32> = ui.data(|data| data.get_temp(id));
-    if known.is_none_or(|known| (known - height).abs() > 0.5) {
-        ui.data_mut(|data| data.insert_temp(id, height));
+    if known.is_none_or(|known| (known - least).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(id, least));
         ui.ctx().request_repaint();
     }
 }
@@ -262,6 +278,11 @@ pub fn keep_least_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
 /// The least height the view of the instance `id` last said it needs.
 pub fn least_height(ui: &Ui, id: Id) -> Option<f32> {
     ui.data(|data| data.get_temp(id.with(LEAST_HEIGHT)))
+}
+
+/// The least width the view of the instance `id` last said it needs.
+pub fn least_width(ui: &Ui, id: Id) -> Option<f32> {
+    ui.data(|data| data.get_temp(id.with(LEAST_WIDTH)))
 }
 
 /// Where a view's own state holds the panel's picked tiles: item key ->

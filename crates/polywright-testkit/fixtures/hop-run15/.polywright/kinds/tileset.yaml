@@ -1,0 +1,57 @@
+id: tileset
+name: Tileset
+description: The shared 16x16 pixel-art tile set all levels are built from.
+fields:
+  properties:
+    description:
+      description: The look and mood of the tiles.
+      format: textarea
+      type: string
+    theme:
+      description: Overall visual theme.
+      enum:
+        - meadow
+        - pond
+        - cave
+      type: string
+    title:
+      type: string
+  type: object
+  x-order:
+    - title
+    - theme
+    - description
+parts:
+  - name: sheet
+    accepts:
+      - "image/*"
+    many: false
+    description: "One sheet of 16px tiles: ground, dirt, stone, platform, leaf/decoration and goal tiles, each item naming its tiles."
+    contract: "tile_sheet@1"
+    spec:
+      alpha: true
+      columns: 4
+      pixel_art: true
+      tile_size: 16
+      tiles:
+        - look: Grass-topped solid ground block that tiles seamlessly.
+          name: ground
+          shape: fill
+        - look: Dark earthy dirt block that tiles seamlessly below ground.
+          name: dirt
+          shape: fill
+        - look: Grey stone block that tiles seamlessly.
+          name: stone
+          shape: fill
+        - look: Wooden or leafy platform surface that tiles seamlessly.
+          name: platform
+          shape: fill
+        - look: A small leafy decoration sprig on a transparent background.
+          name: leaf
+          shape: subject
+        - look: A bright goal marker or lily-pad flag on a transparent background.
+          name: goal
+          shape: subject
+layout:
+  folder: art/tilesets
+  file: "{id}-{slot}.{ext}"

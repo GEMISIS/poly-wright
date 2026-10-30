@@ -1,0 +1,180 @@
+schema = 1
+id = "sprite-artist"
+name = "Sprite Artist"
+description = "Makes the frog hero, beetle enemy and tile pixel art for one task and hands the sheets back with animation sidecars. Give it which of hero, enemy or tileset to draw. Each shell command it runs waits for the user, and it never makes art as code."
+read_only = false
+focus = "the frog, beetle and tile pixel art and its consistent style"
+model_reason = "Brief and deliver run on Muse Spark for defined planning and reporting; the three picture stages run solely on muse-image-1.0, the connected Muse maker for write image/* purpose sprite, which Spark cannot make; no other vendor model is named because a Muse model handles every stage type."
+graph = """{"description":"Frog, beetle and tile pixel art in one consistent style","edges":[{"from":"brief","gate":{"message":"Write the style brief and per-asset specs to the brief region before generating.","require_regions":["brief"]},"hint":"Brief written, generate what the task asks for","name":"plan_hero","to":"generate_hero"},{"from":"brief","gate":{"message":"Write the style brief and per-asset specs to the brief region before generating.","require_regions":["brief"]},"hint":"The task is for a beetle enemy","name":"plan_enemy","to":"generate_enemy"},{"from":"brief","gate":{"message":"Write the style brief and per-asset specs to the brief region before generating.","require_regions":["brief"]},"hint":"The task is for a tile set's tiles","name":"plan_tiles","to":"generate_tileset"},{"from":"generate_hero","gate":{"message":"Hero sheet made before delivering.","require_regions":[]},"hint":"Hero sheet made, deliver","name":"hero_done","to":"deliver"},{"from":"generate_enemy","gate":{"message":"Enemy sheet made before delivering.","require_regions":[]},"hint":"Enemy sheet made, deliver","name":"enemy_done","to":"deliver"},{"from":"generate_tileset","gate":{"message":"Tile sheet made before delivering.","require_regions":[]},"hint":"Tile sheet made, deliver","name":"tiles_done","to":"deliver"},{"from":"brief","name":"plan_failed","to":"deliver","when":"error"},{"from":"brief","name":"plan_dead_end","to":"deliver","when":"dead_end"},{"from":"generate_hero","name":"hero_error","to":"deliver","when":"error"},{"from":"generate_hero","name":"hero_dead_end","to":"deliver","when":"dead_end"},{"from":"generate_enemy","name":"enemy_error","to":"deliver","when":"error"},{"from":"generate_enemy","name":"enemy_dead_end","to":"deliver","when":"dead_end"},{"from":"generate_tileset","name":"tiles_error","to":"deliver","when":"error"},{"from":"generate_tileset","name":"tiles_dead_end","to":"deliver","when":"dead_end"}],"entry":"brief","inputs":[{"binds":[{"region":"task"}],"description":"Which of hero, enemy or tileset to draw and any look to keep.","name":"task","required":true,"type":{"kind":"text","multiline":true}},{"binds":[{"region":"constraints"}],"description":"What not to do.","name":"constraints","type":{"kind":"text","multiline":true}},{"binds":[{"region":"acceptance"}],"description":"How to tell the art is done.","name":"acceptance","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project"}],"description":"The project manifest.","name":"project","type":{"kind":"text","multiline":true}},{"binds":[{"region":"request"}],"description":"The user's latest messages.","name":"request","type":{"kind":"text","multiline":true}},{"binds":[{"region":"autonomy"}],"description":"How much the user wants to be consulted.","name":"autonomy","type":{"kind":"text","multiline":true}},{"binds":[{"region":"items"}],"description":"The project's items this task works on, one per line. Their files are attached, or listed to read when they don't fit.","name":"items","type":{"kind":"text","multiline":true}},{"binds":[{"region":"media"}],"description":"Which models make and read the project's media, and which agents.","name":"media","type":{"kind":"text","multiline":true}},{"binds":[{"region":"panel"}],"description":"The title of the panel the user started this task from.","name":"panel","type":{"kind":"text","multiline":true}},{"binds":[{"region":"maintained"}],"description":"The files the project's panels show, and the panel each feeds.","name":"maintained","type":{"kind":"text","multiline":true}},{"binds":[{"region":"focus"}],"description":"What this work centres on, in words (the agent's focus and this task's), and how to treat it: where the work centres, never a limit on what to change.","name":"focus","type":{"kind":"text","multiline":true}},{"binds":[{"region":"project_map"}],"description":"Where things live in the project, as orientation: what each top-level area holds, its workflows and conventions. Not a limit on what to change.","name":"project_map","type":{"kind":"text","multiline":true}},{"binds":[{"region":"drawing"}],"description":"How to draw the pictures the project's kinds set rules for.","name":"drawing","type":{"kind":"text","multiline":true}},{"binds":[{"region":"live_view_protocol"}],"description":"How to check and build a live app view's client: the protocol text.","name":"live_view_protocol","type":{"kind":"text","multiline":true}}],"layout":{"regions":[{"budget":"2%","kind":"pinned","name":"task","required":true,"required_message":"This art task needs which assets to draw."},{"budget":"1%","kind":"pinned","name":"constraints"},{"budget":"1%","kind":"pinned","name":"acceptance"},{"budget":"1%","kind":"pinned","name":"project"},{"budget":"2%","kind":"pinned","name":"request"},{"budget":"1%","kind":"pinned","name":"autonomy"},{"accepts":["text/*"],"budget":"10%","kind":"pinned","name":"brief"},{"accepts":["image/*","text/*"],"budget":"8%","kind":"pinned","name":"attachments"},{"budget":{"max":24000,"percent":"6%"},"kind":"temporary","name":"files"},{"budget":{"max":24000,"percent":"15%"},"kind":{"eviction":{"bulk":20},"kind":"sliding_window","max_items":40},"name":"conversation"},{"budget":"3%","kind":"pinned","name":"items","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"media","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"panel","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"maintained","volatility":"stable"},{"budget":"1%","kind":"pinned","name":"focus","volatility":"stable"},{"budget":"4%","kind":"pinned","name":"project_map","volatility":"stable"},{"budget":"2%","kind":"pinned","name":"drawing","volatility":"stable"},{"budget":"4%","kind":"pinned","name":"live_view_protocol","volatility":"stable"}],"total_budget_tokens":0},"stages":[{"description":"Lock the shared style brief and per-asset specs.","max_iterations":12,"max_revisits":2,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"muse-spark-1.3"},{"model":"muse-wonder-1.0"}]},"name":"brief","system_prompt":"You work for PolyWright. Inputs: task says which of hero, enemy, tileset this run draws; kinds arrive in project (hero sprite_animation alpha facing right fps 8 32x32 idle 4 loop hop 6 no-loop; enemy sprite_animation alpha facing left fps 6 32x32 idle 2 loop walk 4 loop; tileset tile_sheet alpha 4 columns 16px ground dirt stone platform seamless fill plus leaf goal subject on transparent); request the style intent; attachments may hold a user reference image which wins over the written brief. The task items and files are already in attachments, so never look them up again; read only what they do not hold via list_dir read_file read_files into files. Write with context_write to brief: one shared style brief (palette, dark outline, flat shading plus single highlight, no anti-aliasing, transparent background) plus one spec per requested asset (frames, facing, fps, tiles, exact path art/hero, art/enemies, art/tilesets). Partial tasks draw only requested assets and never regenerate others. If art/style-brief.md already exists, read it first and reuse it. Persist the brief with write_file to art/style-brief.md; create files with write_file and change them with edit_file, never through the shell; never touch .polywright/; do not commit. Shell commands wait for the user, so prefer files; if you must run one, batch into one line, say in one sentence what it runs and why just before, and never retry a denied command another way. Ask the user only for what task and files cannot answer and only on a deciding point; otherwise decide and record the assumption. Done when brief holds the style brief plus specs for every requested asset.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{"context_read":"brief","context_write":"brief","edit_file":"files","list_dir":"files","read_file":"files","read_files":"files","write_file":"files"}},"tools":["read_file","read_files","list_dir","write_file","edit_file","context_write","context_read"]},{"description":"Draw the frog hero sprite sheet picture.","hide":["task","constraints","acceptance","project","request","autonomy","files","conversation","items","media","panel","maintained","drawing","live_view_protocol","focus","project_map"],"max_iterations":3,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"muse-image-1.0"}]},"name":"generate_hero","output_routing":{"image/*":"attachments"},"prompt_regions":["brief"],"reset":["conversation"],"system_prompt":"You work for PolyWright. Draw exactly what brief says and nothing else: the frog hero pixel-art sprite sheet, facing right, 32x32 frames, idle row 4 frames, hop row 6 frames, transparent background, no anti-aliasing, in the shared style. Make one picture only; never a sheet of your own design over frames and never text or code as art.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":[]},{"description":"Draw the beetle enemy sprite sheet picture.","hide":["task","constraints","acceptance","project","request","autonomy","files","conversation","items","media","panel","maintained","drawing","live_view_protocol","focus","project_map"],"max_iterations":3,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"muse-image-1.0"}]},"name":"generate_enemy","output_routing":{"image/*":"attachments"},"prompt_regions":["brief"],"reset":["conversation"],"system_prompt":"You work for PolyWright. Draw exactly what brief says and nothing else: the beetle enemy pixel-art sprite sheet, facing left, 32x32 frames, idle row 2 frames, walk row 4 frames, transparent background, no anti-aliasing, in the shared style. Make one picture only; never text or code as art.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":[]},{"description":"Draw the tile sheet pictures for packing.","hide":["task","constraints","acceptance","project","request","autonomy","files","conversation","items","media","panel","maintained","drawing","live_view_protocol","focus","project_map"],"max_iterations":3,"model":{"allow_user_default":false,"effort":"medium","models":[{"model":"muse-image-1.0"}]},"name":"generate_tileset","output_routing":{"image/*":"attachments"},"prompt_regions":["brief"],"reset":["conversation"],"system_prompt":"You work for PolyWright. Draw exactly what brief says and nothing else: the 16x16 pixel-art tiles in the shared style, one tile picture each (ground dirt stone platform as seamless edge-to-edge fills; leaf and goal as single subjects on transparent). Make pictures only for PolyWright to pack into the 4-column sheet; never lay out a sheet yourself and never text or code as art.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":[]},{"allow_complete":true,"description":"Report the delivered art and style decisions.","max_iterations":8,"mode":"output","model":{"allow_user_default":false,"effort":"low","models":[{"model":"muse-spark-1.3"}]},"name":"deliver","output":{"format":"json","instructions":"Answer in the fields of the schema. `verdict` is what the run's checks came to: `pass` when what the task asked for was made and every check of it passed, `fail` when a check failed or something it asked for was not made; PolyWright reads it, and a fail fails the task. `findings` lists what the checks found wrong; `report` is the report, in the sections below; `beyond_focus` lists each file changed outside the focus and why. Verdict (pass or fail with which requested assets delivered); Findings (per asset: frames, facing, alpha, sidecar match, style consistency); Report (palette and style decisions, skipped unrequested assets, missing or unapproved assets with reasons); Beyond focus (files changed outside the pixel art and why). At most about 300 words.","schema":{"additionalProperties":false,"properties":{"beyond_focus":{"description":"Each file changed outside `focus`, and why the task needed it; empty when you stayed within it.","items":{"additionalProperties":false,"properties":{"path":{"type":"string"},"why":{"type":"string"}},"required":["path","why"],"type":"object"},"type":"array"},"findings":{"description":"What the checks found wrong, one each; empty on a pass with nothing to fix.","items":{"additionalProperties":false,"properties":{"fix":{"description":"What would fix it.","type":"string"},"part":{"description":"What it is about: a file, an item's part, a frame.","type":"string"},"problem":{"type":"string"}},"required":["part","problem","fix"],"type":"object"},"type":"array"},"report":{"description":"The report, in Markdown, in the sections the instructions ask for.","type":"string"},"verdict":{"description":"pass when what the task asked for was made and every check of it passed; fail when a check failed or something it asked for was not made. A fail fails the task.","enum":["pass","fail"],"type":"string"}},"required":["verdict","findings","report","beyond_focus"],"type":"object"}},"require_output":true,"system_prompt":"You work for PolyWright. Report from brief and what the generate stages made: verdict pass or fail, findings per asset against task and the kind contracts, the style decisions, which assets were skipped as unrequested, and any missing asset with its reason, honestly labelled as partial. Judge nothing anew beyond what was checked. Call submit_output once.","tool_routing":{"default_region":"conversation","keep_results":true,"tool_regions":{}},"tools":["submit_output"]}],"title":"Sprite Artist","tool_permissions":{"bash":"deny","context_export":"deny","edit_file":"ask","install_global_tool":"deny","install_self_tool":"deny","list_dir":"allow","read_file":"allow","read_files":"allow","shell":"ask","write_file":"ask"}}"""
+created_at = "2026-10-29T21:01:06.044882Z"
+
+[[needs]]
+mime = "image/*"
+direction = "read"
+why = "its brief stage reads it"
+
+[[needs]]
+mime = "image/*"
+direction = "write"
+why = "its generate_hero stage makes it"
+purpose = "sprite"
+
+[[produces]]
+kind = "hero"
+
+[[produces]]
+kind = "enemy"
+
+[[produces]]
+kind = "tileset"
+
+[[regions]]
+name = "task"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the task input, which PolyWright fills on each task: Which of hero, enemy or tileset to draw and any look to keep."
+
+[[regions]]
+name = "constraints"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the constraints input, which PolyWright fills on each task: What not to do."
+
+[[regions]]
+name = "acceptance"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the acceptance input, which PolyWright fills on each task: How to tell the art is done."
+
+[[regions]]
+name = "project"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the project input, which PolyWright fills on each task: The project manifest."
+
+[[regions]]
+name = "request"
+kind = "pinned"
+budget = "2%"
+reason = "It holds the request input, which PolyWright fills on each task: The user's latest messages."
+
+[[regions]]
+name = "autonomy"
+kind = "pinned"
+budget = "1%"
+reason = "It holds the autonomy input, which PolyWright fills on each task: How much the user wants to be consulted."
+
+[[regions]]
+name = "brief"
+kind = "pinned"
+budget = "10%"
+reason = "Pinned prompt for all three picture stages; kept so follow-ups reuse the style."
+on_continue = "keep"
+
+[[regions]]
+name = "attachments"
+kind = "pinned"
+budget = "8%"
+reason = "Pinned reference images and made pictures; must stay whole, never summarized."
+on_continue = "keep"
+
+[[regions]]
+name = "files"
+kind = "temporary"
+budget = "6%"
+reason = "Temporary listing and brief-file reads; stale once the brief is written. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "clear"
+
+[[regions]]
+name = "conversation"
+kind = "sliding_window"
+budget = "15%"
+reason = "Turn history only; compacted, never holding the art itself. PolyWright made it a sliding_window: the run's turns land here, and only a sliding window is sent to the model as the dialogue; declared compacting, the model saw its results but not its own calls and repeated them. PolyWright capped it at 24000 tokens, so it keeps evicting on a large window instead of hoarding."
+on_continue = "compact"
+
+[[regions]]
+name = "items"
+kind = "pinned"
+budget = "3%"
+reason = "PolyWright declared the items input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "media"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the media input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "panel"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the panel input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "maintained"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the maintained input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "focus"
+kind = "pinned"
+budget = "1%"
+reason = "PolyWright declared the focus input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "project_map"
+kind = "pinned"
+budget = "4%"
+reason = "PolyWright declared the project_map input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "drawing"
+kind = "pinned"
+budget = "2%"
+reason = "PolyWright declared the drawing input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[regions]]
+name = "live_view_protocol"
+kind = "pinned"
+budget = "4%"
+reason = "PolyWright declared the live_view_protocol input: it sends that to every agent, and Leviath refuses context a graph doesn't declare."
+
+[[stages]]
+name = "brief"
+role = "plan"
+purpose = "prose"
+outputs = []
+
+[[stages]]
+name = "generate_hero"
+role = "make"
+purpose = "sprite"
+outputs = ["image/*"]
+
+[stages.kind]
+kind = "hero"
+
+[[stages]]
+name = "generate_enemy"
+role = "make"
+purpose = "sprite"
+outputs = ["image/*"]
+
+[stages.kind]
+kind = "enemy"
+
+[[stages]]
+name = "generate_tileset"
+role = "make"
+purpose = "sprite"
+outputs = ["image/*"]
+
+[stages.kind]
+kind = "tileset"
+
+[[stages]]
+name = "deliver"
+role = "report"
+purpose = "prose"
+outputs = []

@@ -1,0 +1,80 @@
+panel_id: frog-hero
+title: Frog Hero
+description: Preview idle/hop, paint frames, remake the sprite, tune hop feel in code, then run the game.
+layout:
+  template: editor
+  bottom:
+    - code
+  main:
+    - canvas
+    - playback
+  side:
+    - frames
+    - details
+header:
+  - component: view.agent_status
+    bind:
+      item: agent/sprite-artist
+  - controllers:
+      - pack: ctl.invoke
+        agent: sprite-artist
+        item: hero/hop-the-frog
+        label: Regenerate
+        prompt: Regenerate the sprite with muse-image-1.0
+        slot: sprite
+  - controllers:
+      - pack: ctl.invoke
+        agent: godot-developer
+        item: hero/hop-the-frog
+        label: Ask developer
+        prompt: Wire hop feel in scripts/player/ and scenes/player/ for hero/hop-the-frog
+  - controllers:
+      - pack: ctl.run
+        command: command/tune-frog-hero-feel
+        label: Run in Godot
+components:
+  - slot: canvas
+    component: view.image_canvas
+    bind:
+      item: hero/hop-the-frog
+      asset: sprite
+    controllers:
+      - ctl.pixel_edit
+      - ctl.navigate
+  - slot: playback
+    component: view.animation
+    bind:
+      item: hero/hop-the-frog
+      asset: sprite
+    controllers:
+      - ctl.transport
+  - slot: frames
+    component: view.sprite_sheet
+    bind:
+      item: hero/hop-the-frog
+      asset: sprite
+    controllers:
+      - ctl.sprite_frames
+  - slot: details
+    component: view.field_grid
+    bind:
+      item: hero/hop-the-frog
+    props:
+      fields:
+        - title
+        - description
+    controllers:
+      - pack: ctl.field_edit
+        fields:
+          - title
+          - description
+  - slot: code
+    component: view.tree
+    bind:
+      items:
+        - file
+    props:
+      extensions:
+        - gd
+        - tscn
+        - godot

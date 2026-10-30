@@ -116,6 +116,10 @@ pub struct PanelView {
     /// While a pane is drawn, the least height it needs: an editor's
     /// pinned controls and the least of its view (see `draw::pane_in`).
     pane_least: f32,
+    /// While a pane is drawn, how much more width than it has the view
+    /// alone in it needs (a table's columns); negative when it has slack,
+    /// `None` when it says nothing (see `draw::pane_in`).
+    pane_short: Option<f32>,
     theme: Arc<Theme>,
     resolves: usize,
 }
@@ -183,6 +187,7 @@ impl PanelView {
             pending: Vec::new(),
             refreshing: BTreeSet::new(),
             pane_least: 0.0,
+            pane_short: None,
             theme: Arc::new(Theme::default()),
             resolves: 0,
         }

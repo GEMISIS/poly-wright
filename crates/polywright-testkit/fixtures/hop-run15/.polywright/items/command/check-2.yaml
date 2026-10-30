@@ -1,0 +1,19 @@
+id: check-2
+kind: command
+created: "2026-10-29T21:22:43.436918Z"
+updated: "2026-10-29T21:22:43.436918Z"
+fields:
+  argv:
+    - /Applications/Godot.app/Contents/MacOS/Godot
+    - "--headless"
+    - "--path"
+    - "."
+    - "--import"
+  category: check
+  title: "Check: Godot --headless --path . --import"
+provenance:
+  created_by:
+    type: system
+  modified_by:
+    type: system
+version: 1

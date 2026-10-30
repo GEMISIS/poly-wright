@@ -1,0 +1,36 @@
+id: sound_effect
+name: Sound Effect
+description: A short sound effect triggered by gameplay.
+fields:
+  properties:
+    description:
+      description: What the effect should sound like.
+      format: textarea
+      type: string
+    title:
+      type: string
+    trigger:
+      description: What gameplay event plays it.
+      enum:
+        - hop
+        - collect
+        - hit
+      type: string
+  type: object
+  x-order:
+    - title
+    - trigger
+    - description
+parts:
+  - name: audio
+    accepts:
+      - "audio/*"
+    many: false
+    description: The short effect sound.
+    contract: "audio@1"
+    spec:
+      loop: false
+      seconds: 0.5
+layout:
+  folder: audio/sound-effects
+  file: "{id}-{slot}.{ext}"

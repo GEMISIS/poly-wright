@@ -1,0 +1,26 @@
+[package]
+name = "polywright-render-tool"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Renders every panel of a real PolyWright project to PNG, with a listing of what each shows"
+
+# A workspace of its own, deliberately outside the root one, as the gallery
+# is: egui_kittest's `wgpu` feature needs a GPU, and the root workspace's
+# headless UI tests must never get it through feature unification. The
+# panels are laid out by `polywright-render` in the workspace; this binary
+# only adds the pixels. Run it with `cargo xtask render`.
+[workspace]
+
+[dependencies]
+polywright-render = { path = "../../crates/polywright-render" }
+egui = "0.37"
+egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+anyhow = "1"
+
+# wgpu, naga and egui's tessellation are slow unoptimized; the tool itself
+# stays quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 2

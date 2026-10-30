@@ -1,0 +1,73 @@
+id: level
+name: Level
+description: "One short playable level: its tile-map layout and its looping music track."
+fields:
+  properties:
+    description:
+      description: What this level is about and how it plays.
+      format: textarea
+      type: string
+    difficulty:
+      default: easy
+      enum:
+        - easy
+        - medium
+        - hard
+      type: string
+    flies:
+      default: 5
+      format: "unit:flies"
+      maximum: 20
+      minimum: 1
+      title: Flies to collect
+      type: integer
+      x-widget: slider
+    order:
+      default: 1
+      maximum: 3
+      minimum: 1
+      title: Level number
+      type: integer
+      x-widget: slider
+    title:
+      type: string
+  type: object
+  x-order:
+    - title
+    - difficulty
+    - description
+    - order
+    - flies
+parts:
+  - name: map
+    accepts:
+      - application/json
+    many: false
+    description: Tile-grid layout edited on the tile-grid panel, with frog start, goal, beetles and flies placed.
+    contract: "tile_map@1"
+    spec:
+      entities:
+        - name: start
+        - name: goal
+        - name: enemy
+        - name: fly
+      height: 12
+      tileset: tileset
+      width: 40
+  - name: music
+    accepts:
+      - "audio/*"
+    many: false
+    description: Looping chiptune background track for this level.
+    contract: "audio@1"
+    spec:
+      loop: true
+      seconds: 60
+refs:
+  - name: tileset
+    kind: tileset
+    many: false
+    description: "The tile set this level's map is built from."
+layout:
+  folder: levels
+  file: "{id}-{slot}.{ext}"

@@ -13,6 +13,7 @@ members = [
     "crates/polywright-project-agent",
     "crates/polywright-landing",
     "crates/polywright-testkit",
+    "crates/polywright-render",
     "crates/panel-egui",
     "crates/panel-spec",
     "crates/panel-web",
@@ -22,10 +23,11 @@ members = [
     "crates/media-frames",
     "xtask",
 ]
-# The screenshot gallery renders through egui_kittest's `wgpu` feature, which
-# needs a GPU; it is its own workspace so that feature never unifies into the
-# headless UI tests here. Run it with `cargo xtask gallery`.
-exclude = ["tools/gallery"]
+# The screenshot gallery and the project render draw through egui_kittest's
+# `wgpu` feature, which needs a GPU; each is its own workspace so that feature
+# never unifies into the headless UI tests here. Run them with `cargo xtask
+# gallery` and `cargo xtask render`.
+exclude = ["tools/gallery", "tools/render"]
 
 [workspace.package]
 version = "0.1.0"
@@ -79,6 +81,9 @@ polywright-agents = { path = "crates/polywright-agents" }
 polywright-project-agent = { path = "crates/polywright-project-agent" }
 polywright-landing = { path = "crates/polywright-landing" }
 polywright-testkit = { path = "crates/polywright-testkit" }
+# A real project's panels drawn headless through the real panel host, for
+# the audits' render (tools/render) and the tests over a landed project.
+polywright-render = { path = "crates/polywright-render" }
 # Panels: generic crates that never depend on a polywright-* crate (`cargo
 # xtask structure` enforces it). panel-spec is the declarative spec,
 # panel-egui its egui renderer, panel-web its webview surfaces.

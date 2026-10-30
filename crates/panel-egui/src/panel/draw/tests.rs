@@ -57,23 +57,102 @@ fn a_horizontal_split_puts_its_halves_side_by_side_and_stacks_when_narrow() {
 
 #[test]
 fn a_pane_short_of_comfortable_takes_it_from_the_other() {
+    let none = [0.0, 0.0];
     // As asked, when both are comfortable.
-    let (first, second) = pane_widths(1010.0, 10.0, 0.5);
+    let (first, second) = pane_widths(1010.0, 10.0, 0.5, none);
     assert_eq!((first, second), (500.0, 500.0));
     // A narrow list is widened, the detail keeping as much.
-    let (first, second) = pane_widths(810.0, 10.0, 0.2);
+    let (first, second) = pane_widths(810.0, 10.0, 0.2, none);
     assert_eq!(
         (first, second),
         (COMFORTABLE_PANE, 800.0 - COMFORTABLE_PANE)
     );
-    let (first, second) = pane_widths(810.0, 10.0, 0.9);
+    let (first, second) = pane_widths(810.0, 10.0, 0.9, none);
     assert_eq!(
         (first, second),
         (800.0 - COMFORTABLE_PANE, COMFORTABLE_PANE)
     );
     // Too little room for both to be comfortable: halves.
-    let (first, second) = pane_widths(410.0, 10.0, 0.2);
+    let (first, second) = pane_widths(410.0, 10.0, 0.2, none);
     assert_eq!((first, second), (200.0, 200.0));
+}
+
+#[test]
+fn a_pane_that_needs_more_than_its_share_takes_it_from_the_other_s_slack() {
+    // The first needs 400 of a 0.3 share (357): the second gives it.
+    let (first, second) = pane_widths(1200.0, 10.0, 0.3, [400.0, 0.0]);
+    assert_eq!((first, second), (400.0, 790.0));
+    // The second needs 700 of its 833: the first gives it.
+    let (first, second) = pane_widths(1200.0, 10.0, 0.3, [0.0, 900.0]);
+    assert_eq!((first, second), (290.0, 900.0));
+    // The other keeps its own need: the first gets what is over 500.
+    let (first, second) = pane_widths(1200.0, 10.0, 0.3, [800.0, 500.0]);
+    assert_eq!((first, second), (690.0, 500.0));
+    // And never less than MIN_PANE.
+    let (first, second) = pane_widths(1200.0, 10.0, 0.3, [2000.0, 0.0]);
+    assert_eq!((first, second), (1190.0 - MIN_PANE, MIN_PANE));
+    // Both need more than there is: each keeps its share.
+    let (first, second) = pane_widths(700.0, 10.0, 0.3, [500.0, 500.0]);
+    assert_eq!((first, second), pane_widths(700.0, 10.0, 0.3, [0.0, 0.0]));
+    assert!(first >= MIN_PANE && second >= MIN_PANE);
+}
+
+/// A table of `columns` on the left of a 0.3 split, a card on the right.
+fn table_beside_card(columns: &str) -> String {
+    format!(
+        "panel_id: p\ntitle: P\nlayout: {{ split: {{ direction: horizontal, ratio: 0.3, a: \
+         list, b: card }} }}\ncomponents:\n  - slot: list\n    component: view.table\n    \
+         bind: {{ items: [brand_asset] }}\n    props: {{ columns: [{columns}] }}\n{}",
+        cell("card", "brand_asset", "logo")
+    )
+}
+
+#[test]
+fn a_table_s_pane_is_widened_to_show_every_column() {
+    // Five columns need more than 0.3 of 1200; the card beside has slack.
+    let harness = run(
+        &table_beside_card("title, type, approved, priority, tags"),
+        1200.0,
+    );
+    // The leftmost and rightmost of what is labelled so: the table's
+    // header or cell on the left, the card's field on the right.
+    let edges = |harness: &egui_kittest::Harness<'static, Bench>, label: &str| {
+        let rects: Vec<egui::Rect> = harness
+            .query_all_by_label(label)
+            .map(|n| n.rect())
+            .collect();
+        assert!(!rects.is_empty(), "{label}");
+        let left = rects
+            .iter()
+            .map(|r| r.right())
+            .fold(f32::INFINITY, f32::min);
+        let right = rects
+            .iter()
+            .map(|r| r.left())
+            .fold(f32::NEG_INFINITY, f32::max);
+        (left, right)
+    };
+    for header in ["Title", "Type", "Approved", "Priority", "Tags"] {
+        edges(&harness, header);
+    }
+    let (table_right, _) = edges(&harness, "Tags");
+    let (_, card_left) = edges(&harness, "Primary logo");
+    assert!(
+        card_left > table_right,
+        "card at {card_left} beside the table ending {table_right}"
+    );
+    assert!(
+        card_left > 1200.0 * 0.3 + 32.0,
+        "the table's pane was widened past its share"
+    );
+    assert!(
+        card_left < 1200.0 - MIN_PANE + 2.0 * 16.0,
+        "the card kept its least"
+    );
+    // Two columns fit the share as it is: the ratio holds.
+    let harness = run(&table_beside_card("title, type"), 1200.0);
+    let (_, card_left) = edges(&harness, "Primary logo");
+    assert!(card_left < 1200.0 * 0.3 + 60.0, "{card_left}");
 }
 
 /// A lone list on the left; three cards stacked on the right.

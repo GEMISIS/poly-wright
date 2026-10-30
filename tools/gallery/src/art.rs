@@ -106,6 +106,21 @@ pub fn slime(at: u32) -> RgbaImage {
     })
 }
 
+/// `frames` frames of `frame` side by side in one row: a sprite sheet of
+/// one state.
+pub fn sheet(frames: u32, frame: fn(u32) -> RgbaImage) -> RgbaImage {
+    let first = frame(0);
+    let (w, h) = (first.width(), first.height());
+    let mut sheet = RgbaImage::new(w * frames, h);
+    for at in 0..frames {
+        let one = frame(at);
+        for (x, y, pixel) in one.enumerate_pixels() {
+            sheet.put_pixel(at * w + x, y, *pixel);
+        }
+    }
+    sheet
+}
+
 /// The tiles `names`, side by side in one row of 16 px cells: a tile
 /// sheet exactly its spec's grid.
 pub fn tile_sheet(names: &[&str]) -> RgbaImage {
