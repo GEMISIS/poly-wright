@@ -20,7 +20,7 @@
 //!    Autonomous goes ahead and is told what it costs. The user can also
 //!    skip the slice, or say what to change, which plans it again.
 //! 3. **Slice build** ([`CreationStep::SliceBuild`], defined work): small
-//!    pieces, fanned out ([`crate::slice_build`]).
+//!    pieces, in waves ([`crate::slice_build`]).
 //! 4. **Jobs** ([`CreationStep::Jobs`]): the job deriver, on open work,
 //!    lists the jobs that recur, saved as the project's [`Jobs`].
 //! 5. **Panels** ([`CreationStep::Panels`]): the panel designer, planning
@@ -145,8 +145,8 @@ pub(crate) fn slice_task(domain: Option<&domains::DomainProfile>) -> String {
 
 /// How the slice planner's task starts.
 pub(crate) const SLICE_TASK: &str = "Plan this new project's slice: the smallest version of it \
-    that works end to end, with real items, cheap real media made by its own agents, and the \
-    code or files that make it run.";
+    that works end to end, with real items, real media made by its own agents at each part's \
+    spec, and the code or files that make it run.";
 
 /// What the job deriver is asked.
 pub(crate) const JOBS_TASK_TEXT: &str = "List the jobs that recur in this project: what its \
@@ -725,7 +725,8 @@ pub(crate) fn approval_question(words: &str) -> Question {
         options: vec![
             QuestionOption {
                 label: "Build it".to_string(),
-                description: "Build the slice with cheap media, then plan the panels from it."
+                description: "Build the slice, its media at each part's spec, then plan the \
+                              panels from it."
                     .to_string(),
             },
             QuestionOption {

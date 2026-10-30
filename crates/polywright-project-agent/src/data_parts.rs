@@ -200,7 +200,6 @@ impl Service {
                     "Write {key}'s {slot} whole, as its contract and spec say (the plan's draft \
                      broke it: {problem})."
                 ),
-                units: 1,
                 states: Vec::new(),
             });
         }

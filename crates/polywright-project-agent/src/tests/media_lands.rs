@@ -274,6 +274,43 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
 }
 
 #[test]
+fn the_compose_stage_is_sent_the_sound_s_length_from_its_spec_as_its_duration() {
+    // The part holds to audio@1 at 60 s, looping: the stage that makes it
+    // is asked for exactly that, and nothing in the design says a number.
+    let timed = format!(
+        "{}\ncontract = \"audio@1\"\nspec = {{ seconds = 60, loop = true }}\n[layout]{}",
+        SOUND.split("[layout]").next().unwrap(),
+        SOUND.split("[layout]").nth(1).unwrap()
+    );
+    let (h, _) = composing_into(&timed);
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let stages = request.graph["stages"].as_array().unwrap();
+    let params = |name: &str| {
+        stages
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .map(|stage| stage["model"]["params"].clone())
+            .unwrap()
+    };
+    assert_eq!(params("compose"), json!({"extra": {"duration": 60.0}}));
+    assert_eq!(params("brief"), Value::Null);
+    assert_eq!(params("report"), Value::Null);
+    // The length is a parameter, not a word in the brief.
+    let told = format!(
+        "{}\n{}",
+        request.instructions,
+        request
+            .context
+            .iter()
+            .map(|(name, text)| format!("{name}: {text}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(!told.contains("duration"), "{told}");
+    h.stop();
+}
+
+#[test]
 fn a_media_task_whose_run_handed_back_no_file_fails_saying_what_is_missing() {
     let (mut h, task) = composing();
     finish(

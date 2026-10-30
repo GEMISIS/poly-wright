@@ -29,3 +29,28 @@ fn a_run_that_ended_without_its_output_says_so_plainly() {
     );
     assert_eq!(plain(TaskStatus::Succeeded), TaskStatus::Succeeded);
 }
+
+#[test]
+fn every_submission_refused_as_not_json_names_the_fix() {
+    // Live run 15's coder, as its task's failure read: its nine
+    // submissions passed the report's fields (`content`, `files`,
+    // `caveats`, `blocked`, `beyond_focus`) as the tool's arguments, with
+    // prose as `content`, which Leviath read as the JSON.
+    let run15 = "the run finished without the final output it requires; stage 'summary' \
+                 submitted 9 times, every submission was refused; last refusal: [error] the \
+                 final output is not valid json: expected value at line 1 column 1";
+    assert_eq!(
+        plain(TaskStatus::Failed {
+            message: run15.to_string()
+        }),
+        TaskStatus::Failed {
+            message: format!("{run15}; {FIELDS_AS_ARGUMENTS}")
+        }
+    );
+    // A refusal for another reason, or a run that never submitted, is not
+    // told this fix.
+    let other = format!("{EVERY_REFUSED}; last refusal: [error] missing field `verdict`");
+    assert_eq!(with_fix(&other), other);
+    let never = format!("{RUN_WITHOUT_OUTPUT}; {NOT_JSON}");
+    assert_eq!(with_fix(&never), never);
+}

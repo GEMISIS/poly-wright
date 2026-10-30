@@ -623,7 +623,15 @@ same. Build it as Leviath runs media:
   hands the files back with no submit_output call. A stage that makes
   media before a stage that checks or reports routes nothing itself:
   PolyWright routes what its model makes to its "made" region, where the
-  run hands it back, so never name a region "made". A stage that makes
+  run hands it back, so never name a region "made". A check stage after it
+  sees stand-ins for that media, never the files: it measures what was made
+  with items__check_made ({"made": <the file's name or sha256>, "item",
+  "slot"}), which answers with the file's measured facts and what the
+  part's contract would refuse, and it judges only what that tool and its
+  own model can perceive. It never searches the disk for the media, never
+  writes or places a media file (PolyWright lands what the run made into
+  the item's part), and never fails the run only because it could not
+  measure: it reports what it could and could not check. A stage that makes
   media names no tools: "tools": [], or ["submit_output"] when it is the
   output stage. Its model takes no tool definitions, and a stage that names
   any (even context_read) is sent as a tool call, not a request for the
@@ -637,11 +645,12 @@ same. Build it as Leviath runs media:
   to make. Give a video or 3D
   stage "request_timeout_secs": 900 in its "model", and the model's own
   settings in "params": {"extra": {...}} when `models` or the task names
-  them, as values the provider takes: a length in seconds ({"duration": 4}
-  or "4s"; Leviath refuses one it cannot read before anything is billed), a
-  resolution such as "720p" or an aspect ratio such
-  as "16:9". Never a word such as "lowest", "shortest" or "draft", which a
-  provider refuses: leave a setting out to get its default.
+  them, as values the provider takes: a resolution such as "720p" or an
+  aspect ratio such as "16:9". Never a length: PolyWright sets a sound's or
+  clip's length from the item's part spec (its `seconds`) on each dispatch,
+  so a "duration" in the design would be the same number for every item.
+  Never a word such as "lowest", "shortest" or "draft", which a provider
+  refuses: leave a setting out to get its default.
 - Its model: declare the ordered candidates and effort explicitly in the
   stage's `model` block. Use `resolved_models` as evidence about which models
   can make or read the type and purpose, then name a deliberate first choice
