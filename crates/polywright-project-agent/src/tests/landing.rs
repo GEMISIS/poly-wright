@@ -1005,6 +1005,7 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             doing: Default::default(),
             stopping: false,
             accepts: None,
+            refused: crate::refusals::Refused::default(),
             retry: crate::retired::Retry::Never,
         },
     );

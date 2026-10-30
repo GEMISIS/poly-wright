@@ -276,7 +276,13 @@ pub struct Tracker {
     reported: u32,
     /// Whether the run took messages when last read; `None` until it says.
     accepts: Option<bool>,
+    /// The argument names of the task's own run's last `submit_output`
+    /// call, until its result says whether it was refused.
+    submitted: Vec<String>,
 }
+
+/// The tool whose refusals are reported.
+const SUBMIT: &str = "submit_output";
 
 impl Tracker {
     /// A tracker for `task`, running as `run_id`.
@@ -290,6 +296,7 @@ impl Tracker {
             stream_lost: false,
             reported: 0,
             accepts: None,
+            submitted: Vec::new(),
         }
     }
 
@@ -479,9 +486,19 @@ impl Tracker {
                 self.acted(1, out);
                 Next::Reread
             }
-            Frame::ToolCallStartedEvent { tool, .. } => {
+            Frame::ToolCallStartedEvent {
+                tool, arguments, ..
+            } => {
                 let run = self.run_id.clone();
                 self.book.tool(&run, tool);
+                if tool == SUBMIT {
+                    self.submitted = arguments
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .map(|(key, _)| key.clone())
+                        .collect();
+                }
                 out.push(TaskEvent::Tool {
                     task: self.task.clone(),
                     tool: tool.clone(),
@@ -492,6 +509,12 @@ impl Tracker {
             Frame::ToolCallFinishedEvent {
                 tool, ok, summary, ..
             } => {
+                if !ok && tool == SUBMIT {
+                    out.push(TaskEvent::SubmissionRefused {
+                        task: self.task.clone(),
+                        keys: std::mem::take(&mut self.submitted),
+                    });
+                }
                 if !ok {
                     let doing = sentence(tool_phrase(tool));
                     let said = match missing(tool, summary) {

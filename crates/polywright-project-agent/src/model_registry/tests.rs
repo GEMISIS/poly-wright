@@ -306,6 +306,7 @@ fn creating(unit: &Unit) -> polywright_core::TaskId {
             doing: Default::default(),
             stopping: false,
             accepts: None,
+            refused: crate::refusals::Refused::default(),
             retry: crate::retired::Retry::Never,
         },
     );
