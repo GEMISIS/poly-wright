@@ -216,7 +216,11 @@ fn a_sound_s_or_clip_s_length_is_sent_to_the_stage_that_makes_it_in_whole_second
          "model": {"models": [{"model": "muse-spark-1.3"}]}},
     ]});
     let registry = MimeRegistry::builtin();
-    assert_eq!(set_length(&mut graph, &registry, 60.4), ["music", "film"]);
+    let takes = |model: &str| model != "brush-1";
+    assert_eq!(
+        set_length(&mut graph, &registry, 60.4, &takes),
+        ["music", "film"]
+    );
     assert_eq!(
         graph["stages"][0]["model"]["params"]["extra"],
         json!({"duration": 61.0, "voice": "verse"})
@@ -229,10 +233,30 @@ fn a_sound_s_or_clip_s_length_is_sent_to_the_stage_that_makes_it_in_whole_second
     assert_eq!(graph["stages"][3]["model"]["params"], Value::Null);
     // Never under a second: a provider refuses nothing, which is its own
     // default length.
-    assert_eq!(set_length(&mut graph, &registry, 0.3), ["music", "film"]);
+    assert_eq!(
+        set_length(&mut graph, &registry, 0.3, &takes),
+        ["music", "film"]
+    );
     assert_eq!(
         graph["stages"][1]["model"]["params"]["extra"][DURATION],
         json!(1.0)
+    );
+    // A stage whose first model isn't known to take it is sent none, and
+    // one that names no model is sent none.
+    let mut graph = json!({"stages": [
+        {"name": "music", "tools": [], "output_routing": {"audio/*": MADE_REGION},
+         "model": {"models": [{"model": "lyria-3-clip-preview"}]}},
+        {"name": "film", "tools": [], "output_routing": {"video/*": MADE_REGION}},
+    ]});
+    let nothing = |_: &str| false;
+    assert_eq!(
+        set_length(&mut graph, &registry, 60.0, &nothing),
+        Vec::<String>::new()
+    );
+    let anything = |_: &str| true;
+    assert_eq!(
+        set_length(&mut graph, &registry, 60.0, &anything),
+        ["music"]
     );
 }
 
@@ -293,6 +317,16 @@ fn the_length_a_task_makes_is_its_target_s_spec_s_seconds() {
     };
     unit.service.send_length(&args("jingle/hit"), &mut graph);
     assert_eq!(graph["stages"][0]["model"]["params"], Value::Null);
+    // A model the catalog lists no duration for is sent none, whatever the
+    // spec says.
+    unit.rig
+        .backend
+        .take_parameters(&[("lyria-3-clip-preview", &["seed"])]);
+    unit.service.send_length(&args("sound/theme"), &mut graph);
+    assert_eq!(graph["stages"][0]["model"]["params"], Value::Null);
+    unit.rig
+        .backend
+        .take_parameters(&[("lyria-3-clip-preview", &["seed", "duration"])]);
     unit.service.send_length(&args("sound/theme"), &mut graph);
     assert_eq!(
         graph["stages"][0]["model"]["params"]["extra"][DURATION],

@@ -7,6 +7,7 @@ use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_testkit::{Recorder, with_silenced_panics};
 
 use super::*;
+use crate::Parameters;
 use crate::reasoner::{BlobSource, CancelToken, StopReason, TurnItem, Usage};
 
 /// Panic while holding `mutex`, so every later lock sees it poisoned: the
@@ -438,6 +439,8 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
     let key = Some(Secret::new("sk-acme".to_string()));
     let graph = serde_json::json!({"entry": "a"});
     assert_eq!(backend.models().await, Ok(vec![]));
+    // A backend that lists no parameters answers none.
+    assert_eq!(backend.model_parameters().await, Ok(Parameters::new()));
     assert_eq!(backend.providers().await, Ok((vec![], vec![])));
     assert_eq!(
         backend.connect(how.clone(), key.clone()).await,

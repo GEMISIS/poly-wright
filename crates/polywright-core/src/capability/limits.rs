@@ -21,9 +21,16 @@
 //!   candidate with no record means no ceiling: the spec passes, and the
 //!   first shortfall teaches it.
 //!
-//! On a fresh machine the first project's first long piece is held once,
-//! with the finding; from then on the next design is caught before it
-//! runs.
+//! - **Measuring.** Nothing is known before a first shortfall, so a first
+//!   project would hold a piece it could never make. A model a project
+//!   would make a sound or clip with, with no record, is measured once
+//!   per machine ([`unmeasured`], [`note_probe`]): a task asks it for a
+//!   two-second sample and keeps what it made. A model that made what was
+//!   asked has no limit to learn; one that made more has made what it
+//!   makes whatever it is asked, and that is its ceiling.
+//!
+//! With a model measured or seen short, even a first project's design is
+//! held to what its models make.
 
 use std::collections::BTreeMap;
 
@@ -50,12 +57,46 @@ pub struct Shortfall {
     pub at: DateTime<Utc>,
 }
 
+/// A sound or clip a model made when measured: asked for a short sample,
+/// and what it made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Probe {
+    /// The length the sample asked, in seconds.
+    pub asked: f64,
+    /// The length it made, in seconds.
+    pub made: f64,
+    /// When it was measured.
+    pub at: DateTime<Utc>,
+}
+
 /// What one model was seen to make at most.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Observed {
     /// The longest sound or clip it made when asked for more, when it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<Shortfall>,
+    /// What it made when measured on its own, when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<Probe>,
+}
+
+impl Observed {
+    /// The most it was seen to make, in seconds: the longest of its
+    /// shortfall and its measurement. A measurement counts only when the
+    /// model made more than it was asked, since one that made what it was
+    /// asked has shown no limit. `None` when nothing shows one.
+    pub fn made(&self) -> Option<f64> {
+        let short = self.seconds.as_ref().map(|short| short.made);
+        let measured = self
+            .probe
+            .as_ref()
+            .filter(|probe| exceeds(probe.made, probe.asked))
+            .map(|probe| probe.made);
+        match (short, measured) {
+            (Some(short), Some(measured)) => Some(short.max(measured)),
+            (short, measured) => short.or(measured),
+        }
+    }
 }
 
 /// What every model was seen to make at most, by its bare name.
@@ -85,15 +126,79 @@ pub fn note_shortfall(
     true
 }
 
+/// Keep in `limits` that `model`, with no record yet, made `made` seconds
+/// of the sample of `asked` seconds it was measured with, at `at`.
+/// Whether anything was written: a model with any record is left as it is,
+/// and a sample of no length says nothing.
+pub fn note_probe(
+    limits: &mut Limits,
+    model: &str,
+    (asked, made): (f64, f64),
+    at: DateTime<Utc>,
+) -> bool {
+    let model = bare_id(model).to_string();
+    if made <= 0.0 || limits.contains_key(&model) {
+        return false;
+    }
+    let probe = Probe { asked, made, at };
+    limits.insert(
+        model,
+        Observed {
+            probe: Some(probe),
+            ..Observed::default()
+        },
+    );
+    true
+}
+
 /// The most the models `makers` were seen to make, in seconds: the
-/// longest of their records in `limits`, when every one has one. `None`
+/// longest of their records in `limits`, when every one shows one. `None`
 /// with no maker, or one with no record: nothing is known to be short.
 pub fn ceiling(makers: &[ModelInfo], limits: &Limits) -> Option<f64> {
     let known = makers
         .iter()
-        .map(|model| limits.get(bare_id(&model.model))?.seconds.as_ref())
+        .map(|model| limits.get(bare_id(&model.model))?.made())
         .collect::<Option<Vec<_>>>()?;
-    known.into_iter().map(|short| short.made).reduce(f64::max)
+    known.into_iter().reduce(f64::max)
+}
+
+/// A model to measure and the media family to measure it with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unmeasured {
+    /// The model.
+    pub model: ModelInfo,
+    /// The family of what it makes the sample in (`audio/*`).
+    pub mime: String,
+}
+
+/// The models set up that a project would make a sound or clip with
+/// and `limits` has no record of, each once, with the family to measure it
+/// in (the first of audio and video it makes): any that [`makers_of`] says could
+/// make one for some purpose. A model made for speech is left out: how
+/// long it runs follows the text it is given, so it has no length to
+/// measure.
+pub fn unmeasured(catalog: &Catalog<'_>, unfit: &UnfitMarks, limits: &Limits) -> Vec<Unmeasured> {
+    let mut found: Vec<Unmeasured> = Vec::new();
+    for mime in TIMED {
+        let need = StageNeed {
+            stage: mime.to_string(),
+            writes: vec![mime.to_string()],
+            ..StageNeed::default()
+        };
+        for model in makers_of(&need, catalog, unfit) {
+            let name = bare_id(&model.model).to_string();
+            let spoken = purposes::fitness(&name, "speech") == purposes::Fitness::Verified;
+            let once = found.iter().any(|one| bare_id(&one.model.model) == name);
+            if spoken || once || limits.contains_key(&name) {
+                continue;
+            }
+            found.push(Unmeasured {
+                model,
+                mime: mime.to_string(),
+            });
+        }
+    }
+    found
 }
 
 /// The ceiling of every timed media family for every purpose PolyWright

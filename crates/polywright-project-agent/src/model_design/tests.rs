@@ -5,7 +5,7 @@ use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::TaskId;
 use polywright_core::capability::ModelInfo;
 use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone};
-use polywright_core::settings::UserSettings;
+use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::TaskStatus;
@@ -341,4 +341,351 @@ fn a_run_that_ends_with_no_setup_waiting_is_passed_over_and_a_desk_that_fails_is
     let copy = tempfile::tempdir().unwrap();
     unit.service.model_desk(&task.id, copy.path(), &mut graph);
     assert!(graph.get("mcp_servers").is_none(), "{graph}");
+}
+
+// ── Measuring the media models before the model is designed ─────────────
+
+/// A project whose proposal was accepted, with a model designer, on a
+/// machine whose `settings` are the user's and whose backend knows
+/// `models`; nothing started yet is waited for.
+fn accepted_with(settings: UserSettings, models: Vec<ModelInfo>) -> Harness {
+    let mut rig =
+        creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, sketched())])]).settings(settings);
+    rig.catalog.model_designer.graph = json!({"stages": ["design", "review", "done"]});
+    rig.backend.inner.on_models(Ok(models));
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A small game");
+    accept_proposal(&mut h, &creator);
+    h
+}
+
+/// A second music model, beside Lyria.
+fn lyria_two() -> ModelInfo {
+    ModelInfo {
+        model: "lyria-002".to_string(),
+        ..crate::tests::media_lands::lyria()
+    }
+}
+
+/// The sample task `task` made a `seconds` long sound: its run hands back
+/// the one file, and the backend holds its bytes.
+fn sampled(h: &Harness, task: &TaskId, seconds: f64) {
+    use crate::tests::media_lands::{finish as hand_back, the_wav};
+    h.rig
+        .backend
+        .inner
+        .on_run_file(Ok(crate::tests::wrong_files::wav(seconds)));
+    hand_back(h, task, "", vec![the_wav(seconds)]);
+}
+
+/// The model each started sample task asks, by its bare name.
+fn sampled_models(h: &Harness) -> Vec<String> {
+    let started = h.rig.backend.started();
+    let probes = started
+        .iter()
+        .filter(|request| request.specialist == "media-probe");
+    probes
+        .map(|request| request.graph["stages"][0]["model"]["models"][0]["model"].to_string())
+        .collect()
+}
+
+/// The model the sample task `task` asks, by its bare name.
+fn sampled_model(h: &Harness, task: &TaskId) -> String {
+    let request = h.rig.backend.started_task(task);
+    let model = &request.graph["stages"][0]["model"]["models"][0]["model"];
+    model.as_str().unwrap().to_string()
+}
+
+/// What the user's settings keep of the model `model`.
+fn kept(h: &Harness, model: &str) -> Option<polywright_core::capability::limits::Observed> {
+    h.rig
+        .settings
+        .inner
+        .load()
+        .unwrap()
+        .limits
+        .get(model)
+        .cloned()
+}
+
+#[test]
+fn a_first_project_measures_its_music_model_once_then_designs_within_what_it_made() {
+    // Fresh machine, Lyria the one music model. Before the model designer
+    // runs, one sample is asked of it (the shortest, cheapest brief);
+    // Lyria makes 30.8 s of it whatever it is asked; that is its record;
+    // and the designer is told so, its check refuses 60 s of music and
+    // accepts 30, and a model it hands back with 60 is not approved.
+    let models = vec![
+        crate::tests::kinds::muse(),
+        crate::tests::media_lands::lyria(),
+    ];
+    let mut h = accepted_with(UserSettings::default(), models);
+    let sample = h.task_started();
+    let request = h.rig.backend.started_task(&sample);
+    assert_eq!(request.specialist, "media-probe");
+    // The brief is the whole prompt: nothing else is sent a media model.
+    assert_eq!(request.title, "A two-second test tone.");
+    assert_eq!(request.instructions, "");
+    assert_eq!(request.context, Vec::<(String, String)>::new());
+    assert_eq!(
+        request.graph["stages"][0]["model"]["models"][0]["model"],
+        "lyria-3-clip-preview"
+    );
+    assert_eq!(
+        request.graph["stages"][0]["output_routing"],
+        json!({"audio/*": "made"})
+    );
+    // Nothing else is under way: the designer waits for the sample.
+    assert_eq!(h.rig.backend.started().len(), 1);
+    assert_eq!(last(&mut h, CreationStep::MeasureMedia), StepState::Running);
+    assert_eq!(kept(&h, "lyria-3-clip-preview"), None);
+    sampled(&h, &sample, 30.8);
+    let task = h.task_started();
+    let request = h.rig.backend.started_task(&task);
+    assert_eq!(request.specialist, "model-designer");
+    assert_eq!(last(&mut h, CreationStep::MeasureMedia), StepState::Done);
+    let detail = progress(&h.all())
+        .into_iter()
+        .rev()
+        .find(|progress| {
+            progress.step == CreationStep::MeasureMedia && progress.state == StepState::Done
+        })
+        .and_then(|progress| progress.detail);
+    assert_eq!(detail.as_deref(), Some("lyria-3-clip-preview: 30.8 s"));
+    // The record: a measurement, by the bare name, no shortfall.
+    let record = kept(&h, "lyria-3-clip-preview").unwrap();
+    let probe = record.probe.unwrap();
+    assert_eq!((probe.asked, probe.made), (2.0, 30.8));
+    assert_eq!(record.seconds, None);
+    // The designer is told, and its desk holds to it.
+    let contracts = request
+        .context
+        .iter()
+        .find(|(input, _)| input == "contracts")
+        .map(|(_, text)| serde_json::from_str::<Value>(text).unwrap())
+        .unwrap();
+    assert_eq!(
+        contracts["limits"],
+        json!({"lyria-3-clip-preview": {"seconds": 30.8}})
+    );
+    let site = crate::context_mcp::ContextSite {
+        project: h.rig.project.root.clone(),
+        run: task.0.clone(),
+    };
+    let check = |seconds: u32| {
+        let args = json!({"model": {"kinds": [track(seconds)]}});
+        let answer = crate::context_mcp::call(&site, "check_model", &args);
+        let text = answer["content"][0]["text"].as_str().unwrap();
+        serde_json::from_str::<Value>(text).unwrap()
+    };
+    assert_eq!(check(60)["ok"], false);
+    assert_eq!(check(30)["ok"], true);
+    let answer = json!({"verdict": "approve", "kinds": [track(60)], "findings": []});
+    finish(&h, &task, TaskStatus::Succeeded, &answer.to_string());
+    let (_, messages) = project_agent_opened(&mut h);
+    let said = format!("{messages:?}");
+    assert!(said.contains("/parts/0/spec/seconds"), "{said}");
+    h.stop();
+}
+
+#[test]
+fn what_a_sample_made_is_never_landed_or_kept() {
+    let models = vec![
+        crate::tests::kinds::muse(),
+        crate::tests::media_lands::lyria(),
+    ];
+    let mut h = accepted_with(UserSettings::default(), models);
+    let sample = h.task_started();
+    sampled(&h, &sample, 30.8);
+    let _designer = h.task_started();
+    let root = h.rig.project.root.clone();
+    let mut files = vec![root];
+    let mut found = Vec::new();
+    while let Some(dir) = files.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            match entry.path().is_dir() {
+                true => files.push(entry.path()),
+                false => found.push(entry.path()),
+            }
+        }
+    }
+    let audio: Vec<_> = found
+        .iter()
+        .filter(|path| path.extension().is_some_and(|ext| ext == "wav"))
+        .collect();
+    assert!(audio.is_empty(), "{audio:?}");
+    let items = h
+        .rig
+        .store
+        .inner
+        .load_items(&polywright_core::kind::KindId::new("hero").unwrap());
+    assert!(items.unwrap_or_default().is_empty());
+    h.stop();
+}
+
+#[test]
+fn a_second_setup_on_the_same_machine_measures_nothing() {
+    // The first project's record is in the settings: the model designer is
+    // the first task, and no sample is ever asked, of a model measured or
+    // of one seen short.
+    let mut limits = polywright_core::capability::limits::Limits::new();
+    let at = chrono::Utc::now();
+    polywright_core::capability::limits::note_probe(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (2.0, 30.8),
+        at,
+    );
+    polywright_core::capability::limits::note_shortfall(&mut limits, "lyria-002", (60.0, 30.0), at);
+    let settings = UserSettings {
+        limits,
+        ..UserSettings::default()
+    };
+    let models = vec![
+        crate::tests::kinds::muse(),
+        crate::tests::media_lands::lyria(),
+        lyria_two(),
+    ];
+    let mut h = accepted_with(settings, models);
+    let task = h.task_started();
+    assert_eq!(
+        h.rig.backend.started_task(&task).specialist,
+        "model-designer"
+    );
+    assert_eq!(sampled_models(&h), Vec::<String>::new());
+    assert!(
+        progress(&h.all())
+            .iter()
+            .all(|progress| progress.step != CreationStep::MeasureMedia)
+    );
+    h.stop();
+}
+
+#[test]
+fn a_sample_that_fails_records_nothing_says_so_and_never_stops_the_setup() {
+    // Two music models, sampled together. One's run fails, the other's
+    // makes a clip no longer than it was asked; the step says what came of
+    // each, the model that failed has no record, and the designer starts
+    // once both are in.
+    let models = vec![
+        crate::tests::kinds::muse(),
+        crate::tests::media_lands::lyria(),
+        lyria_two(),
+    ];
+    let mut h = accepted_with(UserSettings::default(), models);
+    let (first, second) = (h.task_started(), h.task_started());
+    let (broken, fine) = match sampled_model(&h, &first).as_str() {
+        "lyria-3-clip-preview" => (first, second),
+        _ => (second, first),
+    };
+    h.rig.backend.wait_started(2);
+    assert_eq!(sampled_models(&h).len(), 2, "sampled together");
+    finish(
+        &h,
+        &broken,
+        TaskStatus::Failed {
+            message: "refused".to_string(),
+        },
+        "refused",
+    );
+    // One still out: the designer waits.
+    assert_eq!(last(&mut h, CreationStep::MeasureMedia), StepState::Running);
+    assert_eq!(h.rig.backend.started().len(), 2);
+    sampled(&h, &fine, 2.0);
+    let designer = h.task_started();
+    assert_eq!(
+        h.rig.backend.started_task(&designer).specialist,
+        "model-designer"
+    );
+    let detail = progress(&h.all())
+        .into_iter()
+        .rev()
+        .find(|progress| {
+            progress.step == CreationStep::MeasureMedia && progress.state == StepState::Done
+        })
+        .and_then(|progress| progress.detail)
+        .unwrap();
+    assert!(
+        detail.contains("not measured (failed: refused)"),
+        "{detail}"
+    );
+    // The one that made what it was asked has a record, and shows no
+    // limit; the one that failed has none, and the designer is told of
+    // neither.
+    let (broken, fine) = (sampled_model(&h, &broken), sampled_model(&h, &fine));
+    assert_eq!(kept(&h, &broken), None);
+    let record = kept(&h, &fine).unwrap();
+    assert_eq!(record.made(), None);
+    let request = h.rig.backend.started_task(&designer);
+    let contracts = request
+        .context
+        .iter()
+        .find(|(input, _)| input == "contracts")
+        .unwrap();
+    assert!(contracts.1.contains("\"limits\":{}"), "{}", contracts.1);
+    h.stop();
+}
+
+#[test]
+fn a_sample_with_no_file_or_a_file_that_cannot_be_read_is_not_a_measurement() {
+    let models = vec![
+        crate::tests::kinds::muse(),
+        crate::tests::media_lands::lyria(),
+        lyria_two(),
+    ];
+    let mut h = accepted_with(UserSettings::default(), models);
+    let (first, second) = (h.task_started(), h.task_started());
+    // One hands back nothing; the other hands back bytes that are no sound.
+    crate::tests::media_lands::finish(&h, &first, "", Vec::new());
+    h.rig.backend.inner.on_run_file(Ok(b"not a sound".to_vec()));
+    crate::tests::media_lands::finish(
+        &h,
+        &second,
+        "",
+        vec![crate::tests::media_lands::the_wav(5.0)],
+    );
+    let _designer = h.task_started();
+    let detail = progress(&h.all())
+        .into_iter()
+        .rev()
+        .find(|progress| {
+            progress.step == CreationStep::MeasureMedia && progress.state == StepState::Done
+        })
+        .and_then(|progress| progress.detail)
+        .unwrap();
+    assert!(detail.contains("(it made no file)"), "{detail}");
+    assert!(detail.contains("its file couldn't be read"), "{detail}");
+    let limits = h.rig.settings.inner.load().unwrap().limits;
+    assert!(limits.is_empty(), "{limits:?}");
+    h.stop();
+}
+
+#[test]
+fn a_sample_that_cannot_start_records_nothing_and_setup_goes_on_to_say_what_fails_next() {
+    let mut rig = Rig::with(
+        vec![calls(vec![call("p", PROPOSE_PROJECT, sketched())])],
+        Vec::new(),
+        BackendStatus::NotInstalled {
+            hint: "brew install leviath".to_string(),
+        },
+    )
+    .without_state();
+    rig.catalog.model_designer.graph = json!({"stages": ["design"]});
+    rig.backend.inner.on_models(Ok(vec![
+        crate::tests::kinds::muse(),
+        crate::tests::media_lands::lyria(),
+    ]));
+    let mut h = rig.start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A small game");
+    accept_proposal(&mut h, &creator);
+    project_agent_opened(&mut h);
+    assert_eq!(last(&mut h, CreationStep::MeasureMedia), StepState::Done);
+    assert_eq!(
+        last(&mut h, CreationStep::DesignModel),
+        StepState::Failed(NO_MODEL.to_string())
+    );
+    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
+    h.stop();
 }
