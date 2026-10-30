@@ -22,6 +22,13 @@ use crate::kind::KindCatalog;
 /// How an item is looked up by its key.
 pub type Lookup<'a> = &'a dyn Fn(&ItemKey) -> Option<ItemRecord>;
 
+/// The lookup of a check whose part links no other item (a sprite's: its
+/// index and pictures name nothing beyond the slot): nothing is found, so
+/// a map checked with it has its cells' names unchecked.
+pub fn unlinked(_: &ItemKey) -> Option<ItemRecord> {
+    None
+}
+
 /// `bytes`, a JSON part held to `spec`, checked: a short result when it
 /// holds to its contract, else every problem. `tiles` are the names of
 /// the tiles a map's linked set has, `None` when it links none; `fields`

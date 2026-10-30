@@ -94,6 +94,7 @@ fn the_requests_are_those_not_answered_yet_in_order() {
         std::fs::write(desk_file(dir, id, "request.json"), text).unwrap();
     }
     std::fs::write(desk_file(dir, "c", "request.json"), "nope").unwrap();
+    std::fs::create_dir(desk_file(dir, "d", "request.json")).unwrap();
     let asked: Vec<String> = requests(dir)
         .into_iter()
         .map(|(_, request)| request.made)

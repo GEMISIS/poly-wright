@@ -580,3 +580,54 @@ fn a_frame_s_rules_are_its_spec_s_size_and_none_without_one() {
     no_size.frame_size = "big".to_owned();
     assert_eq!(frame_rules(&no_size, None), None);
 }
+
+#[test]
+fn a_redraw_that_still_leaves_a_state_short_is_refused_whole() {
+    let (unit, dir) = rig();
+    let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("hero/knight")));
+    stage(
+        &dir,
+        &[
+            ("key.png", drawn(16)),
+            ("idle-1.png", drawn(16)),
+            ("idle-2.png", drawn(16)),
+            ("walk-1.png", drawn(16)),
+        ],
+    );
+    land(&unit, job("hero", &whole()));
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let catalog = KindCatalog::with_project(animated_kinds()).0;
+    let slot = catalog.get("hero").unwrap().parts[0].clone();
+    let index = files::load_index(&dir, &knight, "sprite").map(|(_, index)| index);
+    let ask = AnimationAsk {
+        state: Some("walk".to_string()),
+        missing: true,
+        redraw: Some(polywright_context::kind::animation::job::Redraw {
+            of: task(),
+            then: Vec::new(),
+        }),
+        ..whole()
+    };
+    let redraw = AnimationJob::plan(
+        (&kind("hero"), "sprite"),
+        &slot.animation().unwrap(),
+        &ask,
+        index.as_ref(),
+    )
+    .unwrap();
+    assert!(redraw.redraw.is_some());
+    // Its one redraw hands back one of the two frames walk lacks: the part
+    // still breaks its contract, and nothing of the redraw is kept.
+    stage(&dir, &[("walk-2.png", drawn(16))]);
+    let result = land(&unit, redraw);
+    let refused = result
+        .notes
+        .iter()
+        .find(|note| note.contains("on their one redraw the part still breaks its contract"))
+        .unwrap();
+    assert!(
+        refused.contains("at /states/1/frames: expected 3 frames, found 2 frames"),
+        "{refused}"
+    );
+    assert_eq!(result.summary, "", "nothing was kept");
+}

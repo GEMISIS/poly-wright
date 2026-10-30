@@ -2,6 +2,7 @@
 //! held to it.
 
 use panel_spec::contract::ContractError;
+use panel_spec::error::ErrorCode;
 use polywright_context::backend::FsItems;
 use polywright_context::ids::ItemId;
 use polywright_context::item::{ItemRecord, ItemRef};
@@ -9,6 +10,8 @@ use polywright_context::kind::{KindDef, KindId};
 use polywright_context::testing::Seed;
 use serde_json::{Value, json};
 
+use super::check_made;
+use crate::context_mcp::Run;
 use crate::context_mcp::tests::{Fixture, fixture};
 
 /// The fixture, with a tile set kind, a level kind whose 3x2 map is drawn
@@ -224,7 +227,6 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     assert_eq!(checked["contract"], "audio@1");
     assert_eq!(checked["mime"], "audio/wav");
     assert_eq!(checked["holds"], false);
-    assert_eq!(checked["measured"]["seconds"], 61.0);
     assert_eq!(checked["is"], "a 61.0 s sound, 1 channels at 8000 Hz");
     let errors: Vec<ContractError> = serde_json::from_value(checked["errors"].clone()).unwrap();
     assert_eq!(errors, [wrong_files()[1].error.clone()]);
@@ -245,11 +247,14 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     assert!(!error, "{checked}");
     assert_eq!(checked["holds"], true);
     assert_eq!(checked["errors"], json!([]));
-    assert_eq!(
-        checked["measured"],
-        json!({"width": 32, "height": 32, "alpha": true})
-    );
+    assert_eq!(checked["is"], "a 32x32 picture with an alpha channel");
     assert_eq!(checked["unmeasured"], Value::Null);
+    // A tile sheet is never pointed at whole: PolyWright packs it.
+    let path = "made/tiles.png";
+    std::fs::create_dir_all(f.workspace.path().join("made")).unwrap();
+    std::fs::write(f.workspace.path().join(path), png_of(16, 16)).unwrap();
+    let args = json!({"item": "tileset/meadow", "slot": "tiles", "path": path});
+    assert_eq!(f.refused("propose_set_asset", args), "OutOfScope");
 }
 
 #[test]
@@ -280,4 +285,14 @@ fn check_made_refuses_what_the_run_did_not_make_and_a_part_it_cannot_hold_to() {
     assert_eq!(f.refused("check_made", args), "SchemaViolation");
     let args = json!({"made": "one.wav", "item": "level/one", "slot": "music", "sha": "x"});
     assert_eq!(f.refused("check_made", args), "SchemaViolation");
+    let args = json!({"made": "one.wav", "item": "Not An Item", "slot": "music"});
+    assert_eq!(f.refused("check_made", args), "BindingUnresolvable");
+    // Past the schema, the arguments are read whole; a store that can't be
+    // read is said.
+    let run = Run::open(&f.site).unwrap();
+    let junk = check_made(&run, &json!({"junk": true}), std::time::Duration::ZERO);
+    assert_eq!(junk.unwrap_err().code, ErrorCode::SchemaViolation);
+    std::fs::create_dir_all(f.root().join(".polywright/kinds/bad.yaml")).unwrap();
+    let args = json!({"made": "one.wav", "item": "level/one", "slot": "music"});
+    assert_eq!(f.refused("check_made", args), "MutationNotPermitted");
 }

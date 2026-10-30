@@ -888,6 +888,15 @@ fn a_picture_that_cannot_be_made_to_fit_its_rules_is_refused_whatever_its_format
         "{notes:?}"
     );
     assert!(saved(&dir, "sprite/jpg").is_none_or(|item| item.parts.is_empty()));
+    // A slot that keeps neither PNG nor JPEG keeps its fitted picture as
+    // PNG, which has alpha.
+    let (unit, dir) = sprite_rig("image/webp", spec);
+    unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
+    let webp = record(plan(&[("sprite", None)], None));
+    let made = vec![output("slime", "s.webp", "image/webp")];
+    assert_eq!(keep(&unit, &webp, made), Vec::<String>::new());
+    let item = saved(&dir, "sprite/slime").unwrap();
+    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
     // Without the see-through rule, the fitted JPEG is kept.
     let (unit, dir) = sprite_rig("image/jpeg", "{ width = 4, height = 4 }");
     unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
@@ -1037,7 +1046,7 @@ fn a_slot_that_holds_many_with_a_type_whose_extension_makes_no_path_says_so() {
     let rows: toml::Table =
         toml::from_str("[\"image/x-polywright-odd\"]\nextensions = [\"a/../b\"]\n").unwrap();
     unit.rig.store.inner.save_mime_rows(&rows).unwrap();
-    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    unit.rig.backend.inner.on_run_file(Ok(png()));
     let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
     boards.slot = Some("boards".to_string());
     let notes = keep(

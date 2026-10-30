@@ -146,6 +146,49 @@ fn every_agent_a_live_run_designed_starts_as_the_project_agent_dispatches_it() {
     }
 }
 
+/// The composer, submitted to the design check as the creator designed it:
+/// its verify stage follows a stage that makes audio, so the repairs give
+/// it check_made, and the check that refuses a check stage without it
+/// passes the design.
+#[test]
+fn the_composer_s_design_is_given_check_made_and_passes_the_design_check() {
+    let (_, text) = DESIGNS[0];
+    let design: ProjectSpecialist = toml::from_str(text).unwrap();
+    let rig = Rig::new(Vec::new());
+    for kind in crate::tests::wrong_files::hop_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    rig.backend.inner.on_models(Ok(models()));
+    rig.backend.inner.on_providers(Ok(providers()));
+    let unit = rig.unit();
+    let submission = json!({
+        "id": design.id,
+        "name": design.name,
+        "description": design.description,
+        "read_only": false,
+        "produces": design.produces,
+        "needs": design.needs,
+        "stages": design.stages,
+        "graph": design.graph,
+    });
+    let args = serde_json::from_value(crate::tests::routing::creating(false, Vec::new())).unwrap();
+    let drafted = unit
+        .service
+        .drafted(
+            &args,
+            None,
+            &submission.to_string(),
+            crate::designing::By::Creator("Compose the levels' tracks"),
+        )
+        .unwrap_or_else(|_| panic!("the design is read"));
+    assert_eq!(drafted.issues, Vec::<String>::new());
+    let verify = tools_of(&drafted.specialist.graph, "verify");
+    assert!(
+        verify.contains(&"items__check_made".to_owned()),
+        "{verify:?}"
+    );
+}
+
 /// The tools of the stage `name` of `graph`.
 fn tools_of(graph: &serde_json::Value, name: &str) -> Vec<String> {
     graph["stages"]

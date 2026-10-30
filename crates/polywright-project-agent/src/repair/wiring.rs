@@ -337,7 +337,7 @@ pub(crate) fn checks_after_makers(graph: &Value, declared: &[StageDecl]) -> Vec<
     for maker in makers {
         let reached = walk(graph, [maker.name.clone()], "from", "to");
         for check in declared.iter().filter(|decl| decl.role == StageRole::Check) {
-            let after = reached.contains(&check.name) && check.name != maker.name;
+            let after = reached.contains(&check.name);
             if after && !found.iter().any(|(name, _)| *name == check.name) {
                 found.push((check.name.clone(), maker.name.clone()));
             }

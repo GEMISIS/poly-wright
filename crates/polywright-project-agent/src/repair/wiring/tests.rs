@@ -1,6 +1,7 @@
 //! The graph repairs, on the mistakes real agent creator runs made: each
 //! one cost a whole new design run before it was fixed here.
 
+use polywright_core::specialist::stages::StageRole;
 use serde_json::{Value, json};
 
 use super::*;
@@ -450,4 +451,17 @@ fn a_check_stage_after_a_media_stage_is_given_the_tool_that_measures_what_was_ma
     });
     assert!(check_made(&mut text_only, &declared).is_empty());
     assert!(checks_after_makers(&json!({}), &[]).is_empty());
+    // A check two makers lead to is given the tool once, for the first.
+    declared[1].outputs = vec!["audio/*".to_owned()];
+    declared[0].role = StageRole::Make;
+    declared[0].outputs = vec!["image/*".to_owned()];
+    let mut two = json!({
+        "stages": [{"name": "plan"}, {"name": "make"}, {"name": "check"}, {"name": "report"}],
+        "edges": [edge("drawn", "plan", "check"), edge("made", "make", "check")],
+    });
+    assert_eq!(
+        checks_after_makers(&two, &declared),
+        [("check".to_owned(), "plan".to_owned())]
+    );
+    assert_eq!(check_made(&mut two, &declared).len(), 1);
 }

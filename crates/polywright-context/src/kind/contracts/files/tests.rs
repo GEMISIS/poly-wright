@@ -95,8 +95,11 @@ fn a_map_is_read_by_its_spec_and_its_linked_sets_tiles() {
         .unwrap()
         .unwrap_err();
     assert_eq!(errors[0].pointer, "/grid/0/2");
-    // With the set gone, the cells' names go unchecked.
+    // With the set gone, or a lookup that links nothing, the cells' names
+    // go unchecked.
     let alone = check_part(&catalog, &level(), "map", lava.as_bytes(), &|_| None);
+    assert!(alone.unwrap().is_ok());
+    let alone = check_part(&catalog, &level(), "map", lava.as_bytes(), &unlinked);
     assert!(alone.unwrap().is_ok());
     let (id, sheet) = tiles_of(
         &catalog,

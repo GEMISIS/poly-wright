@@ -18,8 +18,7 @@
 use leviath_core::mime::MimeRegistry;
 use panel_spec::contract::{Contract, ContractError, FileFacts, media};
 use panel_spec::error::{ErrorCode, PanelError};
-use panel_spec::path::ProjectPath;
-use polywright_context::item::{ItemKey, ItemRecord, PartRef};
+use polywright_context::item::{ItemKey, ItemRecord, detect_mime};
 use polywright_context::kind::project_registry;
 use polywright_context::measure;
 use polywright_core::kind::contracts::files;
@@ -108,11 +107,7 @@ pub(super) fn check_made(
     })?;
     let bytes = made_desk::ask(run.staged.dir(), &made, wait, MADE_POLL)
         .map_err(|why| PanelError::new(ErrorCode::AssetUnavailable, why))?;
-    let at = ProjectPath::new(&made)
-        .unwrap_or_else(|_| ProjectPath::new("made.bin").expect("a file name"));
-    let mime = PartRef::detect(&slot, at, bytes.clone(), &registry(run))
-        .blob
-        .mime_type;
+    let mime = detect_mime(&bytes, &made, &registry(run));
     let load = |key: &ItemKey| lookup(run, key);
     let file = (bytes.as_slice(), mime.as_str());
     // What the file is, whether or not it holds: the agent sees the length
@@ -121,30 +116,6 @@ pub(super) fn check_made(
     let errors = match files::check_file(&catalog, &record, &slot, file, None, &load) {
         Some(Err(errors)) => errors,
         _ => Vec::new(),
-    };
-    let measured = match &facts {
-        Some(FileFacts::Image {
-            width,
-            height,
-            alpha,
-        }) => {
-            json!({"width": width, "height": height, "alpha": alpha})
-        }
-        Some(FileFacts::Audio {
-            seconds,
-            channels,
-            sample_rate,
-        }) => {
-            json!({"seconds": seconds, "channels": channels, "sample_rate": sample_rate})
-        }
-        Some(FileFacts::Video {
-            width,
-            height,
-            seconds,
-        }) => {
-            json!({"width": width, "height": height, "seconds": seconds})
-        }
-        _ => Value::Null,
     };
     let looping = spec.contract.contract == Contract::Audio && spec.spec["loop"] == true;
     let unmeasured = looping.then(|| {
@@ -159,7 +130,6 @@ pub(super) fn check_made(
         "contract": spec.contract.to_string(),
         "mime": mime.as_str(),
         "is": facts.as_ref().map(FileFacts::describe),
-        "measured": measured,
         "holds": errors.is_empty(),
         "errors": errors,
         "unmeasured": unmeasured,
@@ -198,12 +168,10 @@ pub(super) fn holds_contract(
             ),
         ));
     }
-    let at = ProjectPath::new(path)
-        .map_err(|error| PanelError::new(ErrorCode::SchemaViolation, error.to_string()))?;
-    let part = PartRef::detect(slot, at, bytes.to_vec(), &registry(run));
-    let mime = part.blob.mime_type.as_str();
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let mime = detect_mime(bytes, name, &registry(run));
     let load = |key: &ItemKey| lookup(run, key);
-    match files::check_file(&catalog, &record, slot, (bytes, mime), None, &load) {
+    match files::check_file(&catalog, &record, slot, (bytes, mime.as_str()), None, &load) {
         Some(Err(errors)) => Err(refusal(
             &format!("the file breaks the contract of {item}'s {slot}; fix it and propose again"),
             &errors,

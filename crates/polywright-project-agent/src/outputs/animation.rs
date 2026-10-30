@@ -40,6 +40,7 @@ use image::RgbaImage;
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::animation::files::{self, Animation};
 use polywright_core::kind::animation::job::{AnimationJob, KeyPose, PREVIOUS, STAGING};
+use polywright_core::kind::contracts::files::unlinked;
 use polywright_core::kind::{AnimationSpec, DEFAULT_LAYOUT_FILE, ImageSpec, Layout};
 use polywright_core::task::RunOutput;
 
@@ -318,9 +319,9 @@ impl crate::service::Service {
             notes.push(format!("{key}'s frames weren't kept: {problem}"));
             return None;
         }
-        let load = |key: &ItemKey| landing.load(key).ok().flatten();
-        let catalog = &landing.catalog;
-        let problems = crate::data_parts::problems_of(dir, catalog, &item, Some(&slot.name), &load);
+        // A sprite links no other item, so its check looks none up.
+        let (catalog, only) = (&landing.catalog, Some(slot.name.as_str()));
+        let problems = crate::data_parts::problems_of(dir, catalog, &item, only, &unlinked);
         if !problems.is_empty() {
             let findings = problems.join("\n");
             if job.redraw.is_some() {
