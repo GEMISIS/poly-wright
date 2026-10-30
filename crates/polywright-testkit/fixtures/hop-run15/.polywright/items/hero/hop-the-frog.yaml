@@ -10,11 +10,11 @@ fields:
 parts:
   - slot: sprite
     path: art/hero/hop-the-frog-sprite.json
-    sha256: "89c447ea0735c0ff1ae5537d0d7a8b8f585ec78600be8d8c94213d1bf1f54139"
+    sha256: f8a78fdae063d0441b6418cb2d0b9aafa7ca23d94c728b098e33c565bae56030
     mime_type: application/json
-    size: 775
-    tokens: 194
-    stand_in: "[application/json, 775 B] hop-the-frog-sprite.json"
+    size: 893
+    tokens: 224
+    stand_in: "[application/json, 893 B] hop-the-frog-sprite.json"
   - slot: sprite
     path: art/hero/hop-the-frog-sprite-key.png
     sha256: "8fb26ac0238c7903e6d8ec0b4923b9236201144a00de42cb79ab04e694136c0c"
@@ -26,13 +26,13 @@ parts:
     stand_in: "[image/png 32x32, 1011 B] hop-the-frog-sprite-key.png"
   - slot: sprite
     path: art/hero/hop-the-frog-sprite.png
-    sha256: b2eb68239bc1d66e20545346576669123a255a1d42718cb0c28c6b018e17761f
+    sha256: a3a0c61e06e5903923bcdae11190cdaddec4b4a69f35a32af08e3539cc37410b
     mime_type: image/png
-    size: 7222
-    width: 128
+    size: 9125
+    width: 192
     height: 64
-    tokens: 11
-    stand_in: "[image/png 128x64, 7 KB] hop-the-frog-sprite.png"
+    tokens: 17
+    stand_in: "[image/png 192x64, 9 KB] hop-the-frog-sprite.png"
 provenance:
   agent: sprite-artist
   task: task_01a18977e13671a9ba50adbbf0d82f89

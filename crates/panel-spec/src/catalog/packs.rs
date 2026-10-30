@@ -238,21 +238,6 @@ pub fn packs() -> Vec<PackSpec> {
             none(),
         ),
         pack(
-            "ctl.sprite_frames",
-            "Add, remove, reorder and retime frames (a duplicate shares its frame's picture)",
-            &["view.sprite_sheet", "view.animation"],
-            &[SetField, AddLink, RemoveLink, CreateItem, SetAsset],
-            None,
-            object(
-                json!({
-                    "asset": named("part", "The frames' picture slot"),
-                    "duration_field": named("field:number", "The frames' duration field (default duration_ms)"),
-                    "order_field": named("field:number", "The frames' order field (default order)")
-                }),
-                &[],
-            ),
-        ),
-        pack(
             "ctl.transport",
             "Play, pause and scrub",
             &[

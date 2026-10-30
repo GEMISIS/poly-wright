@@ -32,7 +32,7 @@ const COMPONENTS: [&str; 22] = [
     "view.agent_status",
 ];
 
-const PACKS: [&str; 15] = [
+const PACKS: [&str; 14] = [
     "ctl.navigate",
     "ctl.field_edit",
     "ctl.annotate",
@@ -40,7 +40,6 @@ const PACKS: [&str; 15] = [
     "ctl.arrange",
     "ctl.text_edit",
     "ctl.pixel_edit",
-    "ctl.sprite_frames",
     "ctl.transport",
     "ctl.tile_paint",
     "ctl.run",

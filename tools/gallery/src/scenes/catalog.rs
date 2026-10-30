@@ -10,7 +10,7 @@
 //! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
 //! | `view-image-canvas` | `view.image_canvas` | `ctl.navigate`, `ctl.pixel_edit` |
-//! | `view-sprite-sheet` | `view.sprite_sheet` | `ctl.sprite_frames`, `ctl.transport` |
+//! | `view-sprite-sheet` | `view.sprite_sheet` | `ctl.transport` |
 //! | `view-animation` | `view.animation` | `ctl.transport` |
 //! | `view-tile-grid` | `view.tile_grid` | `ctl.tile_paint`, `ctl.navigate` |
 //! | `view-lanes` | `view.lanes` | `ctl.arrange`, `ctl.select_region`, `ctl.transport` |
@@ -97,7 +97,7 @@ pub fn scenes() -> Vec<Scene> {
                 "Slime frames",
                 "view.sprite_sheet",
                 "{ linked: [sprite/slime, frames] }",
-                "    controllers: [ctl.sprite_frames, ctl.transport]\n",
+                "    controllers: [ctl.transport]\n",
             ),
         ),
         scene(

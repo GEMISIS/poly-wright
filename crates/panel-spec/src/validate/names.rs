@@ -119,11 +119,16 @@ impl Bound<'_> {
     }
 
     /// What is wrong with `name` as a field of `sort`: none there, or one
-    /// of another sort; either way, with the nearest fields of the sort.
+    /// of another sort; either way, with the nearest fields of the sort. A
+    /// link of the kind is a field of no sort: named among a field grid's
+    /// fields, it is a picker.
     fn field(&self, sort: Option<FieldSort>, name: &str, place: &str) -> Option<PanelError> {
         let fields = self.fields;
         // A kind that declares no fields says nothing of its items' fields.
         if fields.is_empty() {
+            return None;
+        }
+        if sort.is_none() && self.info.links.contains_key(name) {
             return None;
         }
         let fits =

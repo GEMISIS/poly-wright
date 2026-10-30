@@ -99,8 +99,12 @@ pub fn game_folder(root: &Path) {
 /// game files the agents wrote (the engine's project, scene and script
 /// files are test data only; nothing reads them as that engine's).
 /// Conversations, tasks, logs and previews are left out, and no key,
-/// token or home path is in it (a test of this module checks).
-/// Read-only: a test that writes copies it first.
+/// token or home path is in it (a test of this module checks). It holds
+/// to what the code now requires of a project: the hero sprite the run
+/// landed with four hop frames was re-landed with the six its kind asks,
+/// through the animation writer, and its record of setting up and its
+/// panels follow the current schemas and catalog. Read-only: a test that
+/// writes copies it first.
 pub fn hop_run15() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/hop-run15")
 }

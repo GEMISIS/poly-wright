@@ -19,7 +19,7 @@ components:
   - slot: frames
     component: view.sprite_sheet
     bind: { linked: ["game.sprite/hero", frames] }
-    controllers: [ctl.sprite_frames, ctl.transport]
+    controllers: [ctl.transport]
   - slot: fields
     component: view.field_grid
     bind: *sprite

@@ -57,17 +57,13 @@ fn every_panel_shows_its_parts_and_cuts_no_cell_at_either_size() {
             }
             let shown = lines.join("\n");
             // The parts the run never made (music, sound effects: no
-            // model could), and the hop sprite the run landed with four
-            // frames of the six its contract asks (re-landed by Phase
-            // 4a's fixture work, not patched here), are the only ones
-            // with a notice.
+            // model could) are the only ones with a notice.
             let noticed: Vec<&String> = lines
                 .iter()
                 .filter(|line| NOTICES.iter().any(|notice| line.contains(notice)))
                 .collect();
             for line in &noticed {
-                let known = panel == "level-music-and-sound"
-                    || (panel == "frog-hero" && line.contains("sprite_animation@1"));
+                let known = panel == "level-music-and-sound";
                 assert!(known, "{panel} at {size:?} says {line}\n{shown}");
             }
             // A table row with a value has a cell cut short or a column
@@ -166,7 +162,7 @@ fn the_host_answers_from_the_model_and_the_project_s_files() {
     assert!(host.image("hero/hop-the-frog", "sprite", 2048).is_some());
     assert_eq!(
         host.image_size("hero/hop-the-frog", "sprite"),
-        Some([128, 64])
+        Some([192, 64])
     );
     assert!(host.raster("hero/hop-the-frog", "sprite").is_some());
     assert_eq!(host.image("hero/hop-the-frog", "nothing", 2048), None);

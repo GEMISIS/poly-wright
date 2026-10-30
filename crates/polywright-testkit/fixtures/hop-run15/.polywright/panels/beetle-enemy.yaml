@@ -58,8 +58,6 @@ components:
     bind:
       item: enemy/meadow-beetle
       asset: sprite
-    controllers:
-      - ctl.sprite_frames
   - slot: details
     component: view.field_grid
     bind:

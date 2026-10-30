@@ -519,10 +519,9 @@ pub(crate) fn sprite_host() -> FakeHost {
     host
 }
 
-/// A sprite's frames as they were once kept, and as `ctl.sprite_frames`
-/// still works on them: `sprite/hero` linking three frame items through
-/// `frames`, each its own picture with an `order` and a `duration_ms`. No
-/// view plays this shape any more.
+/// A sprite's frames as they were once kept: `sprite/hero` linking three
+/// frame items through `frames`, each its own picture with an `order` and
+/// a `duration_ms`. No view plays this shape any more.
 pub(crate) fn frame_items_host() -> FakeHost {
     let mut host = FakeHost::default();
     let mut hero = item("sprite", "hero", json!({"name": "Hero"}));
@@ -589,8 +588,7 @@ fn the_transport_only_changes_view_state() {
     assert!(!playback.playing);
 }
 
-/// A strip of frame items with the frames pack, as sprites were once
-/// edited.
+/// A strip of frame items, as sprites were once edited.
 const FRAME_ITEMS: &str = r#"
 panel_id: hero
 title: "Hero"
@@ -599,20 +597,11 @@ components:
   - slot: strip
     component: view.sprite_sheet
     bind: { linked: ["sprite/hero", frames] }
-    controllers: [ctl.transport, ctl.sprite_frames]
+    controllers: [ctl.transport]
 "#;
 
-/// A view state with the frame `key` picked in the strip's frames pack.
-pub(crate) fn frame_picked(key: &str) -> panel_spec::slice::ViewState {
-    let mut state = panel_spec::slice::ViewState::default();
-    state
-        .components
-        .insert("strip/ctl.sprite_frames".into(), json!({"frame": key}));
-    state
-}
-
 #[test]
-fn frame_items_show_the_notice_in_a_panel_and_the_pack_still_edits_a_pick() {
+fn frame_items_show_the_notice_in_a_panel() {
     // The old shape in a panel: the strip shows why it can't be played,
     // with no frame to click, and the transport has nothing to play.
     let harness = panel_harness(
@@ -639,45 +628,6 @@ fn frame_items_show_the_notice_in_a_panel_and_the_pack_still_edits_a_pick() {
             .unwrap()
             .accesskit_node()
             .is_disabled()
-    );
-    assert!(harness.query_by_label(crate::packs::frames::PICK).is_some());
-    // The pack works on the frame items themselves, so a frame picked
-    // earlier can still be moved, copied, retimed and removed.
-    let mut harness = panel_harness(
-        view_of(FRAME_ITEMS, Some(frame_picked("frame/f1"))),
-        frame_items_host(),
-        egui::vec2(700.0, 900.0),
-    );
-    assert!(harness.query_by_label("Frame 2 of 3").is_some());
-    for label in ["Move earlier", "Move later", "Duplicate", "Remove"] {
-        harness.get_by_role_and_label(Role::Button, label).click();
-        harness.run_ok();
-    }
-    let taken = harness.state_mut().taken();
-    let kinds: Vec<MutationKind> = taken.mutations().iter().map(|m| m.kind()).collect();
-    assert!(kinds.contains(&MutationKind::CreateItem), "{kinds:?}");
-    assert!(kinds.contains(&MutationKind::SetAsset));
-    assert!(kinds.contains(&MutationKind::AddLink));
-    assert!(kinds.contains(&MutationKind::RemoveLink));
-    assert!(taken.errors.is_empty(), "{:?}", taken.errors);
-    let spin = harness.get_by_role_and_label(Role::SpinButton, "Shows for");
-    spin.focus();
-    harness.run_ok();
-    harness
-        .get_by_role_and_label(Role::SpinButton, "Shows for")
-        .type_text("250");
-    harness.run_ok();
-    harness.key_press(egui::Key::Enter);
-    harness.run_ok();
-    let taken = harness.state_mut().taken();
-    assert!(
-        taken.mutations().contains(&&Mutation::SetField {
-            item: "frame/f1".into(),
-            path: "/duration_ms".into(),
-            value: json!(250),
-        }),
-        "{:?}",
-        taken.mutations()
     );
 }
 

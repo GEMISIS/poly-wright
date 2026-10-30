@@ -724,7 +724,7 @@ fn the_state_key_names_the_instance_and_the_pack() {
 fn every_pack_this_crate_runs_is_in_the_catalog() {
     let catalog = panel_spec::Catalog::builtin();
     let packs = builtin();
-    assert_eq!(packs.len(), 14);
+    assert_eq!(packs.len(), 13);
     for pack in packs {
         assert!(catalog.pack(pack.id()).is_some(), "{}", pack.id());
     }
