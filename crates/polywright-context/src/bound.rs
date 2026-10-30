@@ -515,6 +515,32 @@ fn field_names(catalog: &KindCatalog, record: &ItemRecord) -> Vec<String> {
         .collect()
 }
 
+/// What is wrong with the values file `members` of `record`, whose kind's
+/// fields are `names`: it names a member that is no field of the kind
+/// (the file's members are the kind's fields, nothing else). `None` when
+/// every member is one.
+fn unknown_members(
+    names: &[String],
+    record: &ItemRecord,
+    members: &Map<String, Value>,
+) -> Option<String> {
+    let unknown: Vec<&str> = members
+        .keys()
+        .filter(|name| !names.contains(name))
+        .map(String::as_str)
+        .collect();
+    let (verb, fields) = match unknown.len() {
+        0 => return None,
+        1 => ("is", "field"),
+        _ => ("are", "fields"),
+    };
+    Some(format!(
+        "names {}, which {verb} no {fields} of {}",
+        unknown.join(", "),
+        record.kind
+    ))
+}
+
 /// `record`'s fields with every member of the values file `members` taken
 /// in; or why not: a member that names no field of its kind in `catalog`
 /// (the file's members are the kind's fields, nothing else).
@@ -524,18 +550,8 @@ pub fn taken(
     members: &Map<String, Value>,
 ) -> Result<Map<String, Value>, String> {
     let names = field_names(catalog, record);
-    let unknown: Vec<&str> = members
-        .keys()
-        .filter(|name| !names.contains(name))
-        .map(String::as_str)
-        .collect();
-    if !unknown.is_empty() {
-        return Err(format!(
-            "names {}, which {} no field of {}",
-            unknown.join(", "),
-            if unknown.len() == 1 { "is" } else { "are" },
-            record.kind
-        ));
+    if let Some(why) = unknown_members(&names, record, members) {
+        return Err(why);
     }
     let mut fields = record.fields.clone();
     for name in names {
@@ -590,8 +606,8 @@ pub fn markers(text: &str) -> Vec<Marker> {
 /// Where `record` and the files its values are bound to disagree, a line
 /// each, with `read` giving a project file's bytes (`None`: not there):
 /// a values file that isn't there or isn't a JSON object, a member of it
-/// whose value isn't the field's, a constant that can't be found once, or
-/// whose value isn't the field's.
+/// that is no field of the kind or whose value isn't the field's, a
+/// constant that can't be found once, or whose value isn't the field's.
 pub fn drift(
     catalog: &KindCatalog,
     record: &ItemRecord,
@@ -613,6 +629,9 @@ pub fn drift(
                 continue;
             }
         };
+        if let Some(why) = unknown_members(&names, record, &members) {
+            lines.push(format!("{key}'s values file {path} {why}"));
+        }
         for name in &names {
             let (Some(file), item) = (members.get(name), record.fields.get(name)) else {
                 continue;

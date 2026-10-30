@@ -104,18 +104,16 @@ fn whole() -> Rect {
 
 /// The frames `slice` holds, in play order: the state of `states`
 /// ([`sprite_states`]) named `state` (else its first) of its sprite, each
-/// frame one tick at the state's speed. None of a sprite not made, or
-/// with no state to play.
+/// frame one tick at the state's speed. None of a sprite not made (which
+/// has no states).
 pub fn frames_of(
     ui: &Ui,
     cx: &ViewCx<'_>,
     slice: &ModelSlice,
     (states, state): (&[SheetState], Option<&str>),
 ) -> Vec<Frame> {
-    let Some((item, part)) = file_of(slice, "image/").filter(|(_, part)| is_made(part)) else {
-        return Vec::new();
-    };
-    let Some(at) = pick_state(states, state) else {
+    let made = file_of(slice, "image/").filter(|(_, part)| is_made(part));
+    let Some(((item, part), at)) = made.zip(pick_state(states, state)) else {
         return Vec::new();
     };
     let texture = cx.host.image(&item.key, &part.slot, 2048);
@@ -156,15 +154,6 @@ pub fn frames_of(
         });
     }
     frames
-}
-
-/// What a sprite with no frames says: that its sheet is not made yet, for
-/// one whose slot has no file; else the panel's hint.
-fn empty_hint<'a>(cx: &ViewCx<'a>, slice: &ModelSlice) -> &'a str {
-    match slot_file(slice, "image/") {
-        Some((_, part)) if !is_made(&part) => NOT_MADE,
-        _ => cx.empty_hint,
-    }
 }
 
 /// One frame's length at `fps`, in whole milliseconds, at least one.
@@ -462,8 +451,9 @@ impl ViewComponent for SpriteSheet {
         let shown = state_picker(ui, cx, (slice, &sheet), props, state);
         let name = shown.as_ref().map(|shown| shown.state.as_str());
         let frames = frames_of(ui, cx, slice, (&sheet, name));
+        // No frames: the sprite is not made yet.
         if frames.is_empty() {
-            states::empty(ui, cx.theme, empty_hint(cx, slice));
+            states::empty(ui, cx.theme, NOT_MADE);
             return out;
         }
         let playing = (cx.needs.transport && cx.playback.playing)
@@ -559,7 +549,7 @@ impl ViewComponent for Animation {
             ui.allocate_exact_size(vec2(ui.available_width(), side), Sense::hover());
         well(ui, cx.theme, rect);
         if frames.is_empty() {
-            note(ui, cx.theme, rect, empty_hint(cx, slice));
+            note(ui, cx.theme, rect, NOT_MADE);
             return out;
         }
         // On its own it loops by the clock; with a transport it follows

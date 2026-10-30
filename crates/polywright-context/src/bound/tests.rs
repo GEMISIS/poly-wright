@@ -256,6 +256,7 @@ fn drift_says_where_an_item_and_its_files_disagree() {
     assert_eq!(
         lines,
         [
+            "character/frog's values file data/ok.json names extra, which is no field of character",
             "character/frog's values file data/off.json says hit_points is 2, but the item says nothing",
             "character/frog's values file data/off.json says speed is 150, but the item says 120",
             "character/frog's values file data/list.json isn't a JSON object",

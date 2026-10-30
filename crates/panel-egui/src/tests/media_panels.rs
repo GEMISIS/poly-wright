@@ -381,6 +381,33 @@ fn level_host() -> FakeHost {
 }
 
 #[test]
+fn a_map_naming_no_tile_link_has_no_set_to_draw_from() {
+    // The level links its set through `tiles`, as every map once did by
+    // default: with nothing naming that link, the panel resolves no set,
+    // and the map says so instead of painting from a link taken on faith.
+    let unnamed = LEVEL.replace(", tiles_via_link: tiles", "");
+    assert_ne!(unnamed, LEVEL);
+    let harness = panel_harness(
+        view_of(&unnamed, None),
+        level_host(),
+        egui::vec2(600.0, 600.0),
+    );
+    assert!(
+        harness
+            .query_by_label_contains("No tile set is linked")
+            .is_some()
+    );
+    assert!(harness.query_by_label("Tile dirt").is_none());
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Image, "Tile map, 3 x 2 cells")
+            .accesskit_node()
+            .label()
+            .is_some()
+    );
+}
+
+#[test]
 fn painting_a_cell_sets_that_cell_to_the_tile_in_hand() {
     let mut harness = panel_harness(view_of(LEVEL, None), level_host(), egui::vec2(600.0, 600.0));
     harness
