@@ -246,6 +246,10 @@ pub struct ViewCx<'a> {
 /// its instance's id.
 const LEAST_HEIGHT: &str = "least height";
 
+/// Where egui's memory keeps the height a view said must show whole,
+/// under its instance's id.
+const WHOLE_HEIGHT: &str = "whole height";
+
 /// Where egui's memory keeps the least width a view said it needs, under
 /// its instance's id.
 const LEAST_WIDTH: &str = "least width";
@@ -256,6 +260,14 @@ const LEAST_WIDTH: &str = "least width";
 /// next frame; drawn again when it changed.
 pub fn keep_least_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
     keep(ui, cx.id.with(LEAST_HEIGHT), height);
+}
+
+/// Say that the top `height` of the view drawing with `cx` must show
+/// whole (a sprite's notice, with its pointer and fix): the room it
+/// scrolls in over its pane's pinned controls is never less, the pane
+/// scrolling the controls under it instead. `0` when nothing must.
+pub fn keep_whole_height(ui: &Ui, cx: &ViewCx<'_>, height: f32) {
+    keep(ui, cx.id.with(WHOLE_HEIGHT), height);
 }
 
 /// Say that the view drawing with `cx` needs at least `width` to show
@@ -273,6 +285,13 @@ fn keep(ui: &Ui, id: Id, least: f32) {
         ui.data_mut(|data| data.insert_temp(id, least));
         ui.ctx().request_repaint();
     }
+}
+
+/// The height of the top of the view of the instance `id` that last said
+/// it must show whole (see [`keep_whole_height`]).
+pub fn whole_height(ui: &Ui, id: Id) -> f32 {
+    ui.data(|data| data.get_temp(id.with(WHOLE_HEIGHT)))
+        .unwrap_or(0.0)
 }
 
 /// The least height the view of the instance `id` last said it needs.

@@ -73,6 +73,14 @@ pub fn pane_heights(room: f32, gap: f32, ratio: f32, least: [f32; 2]) -> Option<
     let floor = MIN_HALF_HEIGHT.min(left - b);
     let share = left * ratio.clamp(0.1, 0.9);
     let first = share.max(a).min(left - b).clamp(floor, most);
+    // A first pane that needs more than [`MIN_HALF_HEIGHT`] leaves the
+    // second (a sprite's whole notice over its pinned controls) takes it
+    // from a second that needs less, down to [`MIN_SQUEEZED_HEIGHT`].
+    let kept = least[1].max(MIN_SQUEEZED_HEIGHT);
+    let first = match least[0] > most {
+        true => first.max(least[0].min(left - kept)),
+        false => first,
+    };
     Some((first, left - first))
 }
 
@@ -901,6 +909,7 @@ impl PanelView {
                     // A view taller than the room it is left scrolls in
                     // it, so the controls pinned under it stay in view.
                     Some(height) => {
+                        let height = height.max(crate::view::whole_height(ui, id));
                         let shown = egui::ScrollArea::vertical()
                             .id_salt(id.with("pinned view"))
                             .max_height(height)

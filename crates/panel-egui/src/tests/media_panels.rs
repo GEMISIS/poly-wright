@@ -660,12 +660,16 @@ fn sprite_viewer() -> Harness<'static, Bench> {
         .expand_bundle("sprite-viewer", params.as_object().unwrap())
         .unwrap();
     let spec = expansion.into_spec("frog-sprite", "Frog");
-    frog_panel(&panel_spec::yaml::to_canonical_yaml(&spec), false)
+    frog_panel(
+        &panel_spec::yaml::to_canonical_yaml(&spec),
+        false,
+        egui::vec2(1000.0, 700.0),
+    )
 }
 
 /// A panel `yaml` over the frog item, whose spec names one more frame of
 /// hop than its index holds when `broken`.
-fn frog_panel(yaml: &str, broken: bool) -> Harness<'static, Bench> {
+fn frog_panel(yaml: &str, broken: bool, size: egui::Vec2) -> Harness<'static, Bench> {
     let mut frog = item("hero", "frog", json!({"title": "Frog"}));
     let mut index = SlicePart::made("sprite", "art/frog.json", "application/json");
     index.value = Some(json!({
@@ -698,7 +702,7 @@ fn frog_panel(yaml: &str, broken: bool) -> Harness<'static, Bench> {
     host.images
         .insert("hero/frog".into(), egui::TextureId::Managed(0));
     host.sizes.insert("hero/frog".into(), [128, 64]);
-    panel_harness(view_of(yaml, None), host, egui::vec2(1000.0, 700.0))
+    panel_harness(view_of(yaml, None), host, size)
 }
 
 #[test]
@@ -762,7 +766,7 @@ components:
 
 #[test]
 fn three_views_of_one_invalid_sprite_show_its_notice_once() {
-    let harness = frog_panel(THREE_VIEWS, true);
+    let harness = frog_panel(THREE_VIEWS, true, egui::vec2(1000.0, 700.0));
     assert_eq!(
         harness
             .query_all_by_label(crate::media::INVALID_SPRITE)
@@ -775,7 +779,7 @@ fn three_views_of_one_invalid_sprite_show_its_notice_once() {
 
 #[test]
 fn a_sprite_that_holds_has_no_notice_at_all() {
-    let harness = frog_panel(THREE_VIEWS, false);
+    let harness = frog_panel(THREE_VIEWS, false, egui::vec2(1000.0, 700.0));
     assert!(
         harness
             .query_by_label(crate::media::INVALID_SPRITE)
@@ -787,4 +791,49 @@ fn a_sprite_that_holds_has_no_notice_at_all() {
             .next()
             .is_none()
     );
+}
+
+/// Frog Hero's shape: the canvas with its pinned paint controls over the
+/// animation.
+const EDITOR: &str = r#"
+panel_id: frog
+title: "Frog"
+layout:
+  template: editor
+  main: [canvas, playback]
+components:
+  - slot: canvas
+    component: view.image_canvas
+    bind: { item: "hero/frog", asset: sprite }
+    controllers: [ctl.pixel_edit, ctl.navigate]
+  - slot: playback
+    component: view.animation
+    bind: { item: "hero/frog", asset: sprite }
+    controllers: [ctl.transport]
+"#;
+
+#[test]
+fn the_first_notice_is_whole_over_the_pinned_controls() {
+    // Run 16: the sheet's notice was clipped to its title by the pane it
+    // was in, and its pointer and fix showed nowhere in the panel.
+    for size in [egui::vec2(1200.0, 800.0), egui::vec2(1400.0, 900.0)] {
+        let harness = frog_panel(EDITOR, true, size);
+        let notice = harness.get_by_label(crate::media::INVALID_SPRITE).rect();
+        let pointer = harness
+            .query_all_by_label_contains("expected 3 frames")
+            .next()
+            .expect("the pointer is said")
+            .rect();
+        let ask = format!("You can {}", crate::states::ASK_AGENT);
+        let fix = harness.get_by_label(&ask).rect();
+        let controls = harness.get_by_label("Pencil").rect();
+        assert!(notice.top() < pointer.top() && pointer.bottom() < fix.top());
+        // The card ends over the controls, never under them.
+        assert!(
+            fix.bottom() <= controls.top(),
+            "{size:?}: {fix:?} {controls:?}"
+        );
+        let full = harness.query_all_by_label(crate::media::INVALID_SPRITE);
+        assert_eq!(full.count(), 1);
+    }
 }
