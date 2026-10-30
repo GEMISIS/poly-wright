@@ -1,0 +1,55 @@
+id: hero
+name: Hero
+description: The frog hero the player controls, with its animated sprite.
+fields:
+  properties:
+    description:
+      description: How the frog looks and hops.
+      format: textarea
+      type: string
+    hop_height:
+      default: 120
+      format: "unit:px"
+      maximum: 300
+      minimum: 30
+      title: Hop height
+      type: number
+    hop_speed:
+      default: 180
+      format: "unit:px/s"
+      maximum: 400
+      minimum: 50
+      title: Hop speed
+      type: number
+    title:
+      type: string
+  type: object
+  x-order:
+    - title
+    - description
+    - hop_speed
+    - hop_height
+parts:
+  - name: sprite
+    accepts:
+      - "image/*"
+      - application/json
+    many: false
+    description: Animated frog sprite sheet with idle and hop states.
+    contract: "sprite_animation@1"
+    spec:
+      alpha: true
+      facing: right
+      fps: 8
+      frame_size: "32x32"
+      pixel_art: true
+      states:
+        - frames: 4
+          loop: true
+          name: idle
+        - frames: 6
+          loop: false
+          name: hop
+layout:
+  folder: art/hero
+  file: "{id}-{slot}.{ext}"

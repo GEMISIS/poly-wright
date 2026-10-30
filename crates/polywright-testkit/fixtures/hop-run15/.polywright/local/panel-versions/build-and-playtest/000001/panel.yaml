@@ -1,0 +1,169 @@
+panel_id: build-and-playtest
+title: "Build & Playtest"
+description: Review coder tasks, edit gameplay code, run the desktop game, playtest Meadow Hop, and re-run checks.
+layout:
+  split:
+    a:
+      split:
+        a: tasks
+        b: task_detail
+        direction: vertical
+        ratio: 0.55
+    b:
+      split:
+        a:
+          split:
+            a: files
+            b: code
+            direction: horizontal
+            ratio: 0.32
+        b:
+          split:
+            a: level
+            b:
+              grid:
+                cells:
+                  - split:
+                      a: cmd1
+                      b: log1
+                      direction: vertical
+                      ratio: 0.45
+                  - split:
+                      a: cmd2
+                      b: log2
+                      direction: vertical
+                      ratio: 0.45
+                  - split:
+                      a: cmd3
+                      b: log3
+                      direction: vertical
+                      ratio: 0.45
+                cols: 3
+                rows: 1
+            direction: horizontal
+            ratio: 0.36
+        direction: vertical
+        ratio: 0.45
+    direction: horizontal
+    ratio: 0.34
+selections:
+  file:
+    kind: file
+    default: first
+  task:
+    kind: task
+    default: first
+header:
+  - component: view.agent_status
+    bind:
+      item: agent/godot-developer
+  - controllers:
+      - pack: ctl.run
+        command: command/tune-frog-hero-feel
+        label: Run game in Godot
+  - controllers:
+      - pack: ctl.invoke
+        agent: godot-developer
+        hint: Fix the jumps in scripts/player.gd
+        item: level/level-1-meadow-hop
+        label: Ask godot-developer
+        prompt: Build or fix gameplay code such as scripts/player.gd, scripts/main.gd and scenes/main.tscn
+  - controllers:
+      - pack: ctl.invoke
+        agent: level-designer
+        item: level/level-1-meadow-hop
+        label: Fix level map
+        slot: map
+components:
+  - slot: tasks
+    component: view.table
+    bind:
+      items:
+        - task
+    props:
+      columns:
+        - title
+        - status
+    controllers:
+      - pack: ctl.select
+        into: task
+  - slot: task_detail
+    component: view.field_grid
+    bind:
+      item: $task
+    props:
+      fields:
+        - title
+        - status
+        - status_detail
+        - instructions
+  - slot: files
+    component: view.tree
+    bind:
+      items:
+        - file
+    props:
+      extensions:
+        - gd
+        - tscn
+        - godot
+    controllers:
+      - pack: ctl.select
+        into: file
+  - slot: code
+    component: view.text_doc
+    bind:
+      item: $file
+    controllers:
+      - ctl.text_edit
+  - slot: level
+    component: view.item_card
+    bind:
+      item: level/level-1-meadow-hop
+    props:
+      fields:
+        - title
+        - difficulty
+        - description
+    controllers:
+      - pack: ctl.invoke
+        agent: level-designer
+        item: level/level-1-meadow-hop
+        label: Fix level map
+        slot: map
+  - slot: cmd1
+    component: view.command
+    bind:
+      item: command/check
+    controllers:
+      - ctl.run
+  - slot: log1
+    component: view.log
+    bind:
+      log:
+        item: command/check
+        limit: 50
+  - slot: cmd2
+    component: view.command
+    bind:
+      item: command/check-2
+    controllers:
+      - ctl.run
+  - slot: log2
+    component: view.log
+    bind:
+      log:
+        item: command/check-2
+        limit: 50
+  - slot: cmd3
+    component: view.command
+    bind:
+      item: command/check-3
+    controllers:
+      - ctl.run
+  - slot: log3
+    component: view.log
+    bind:
+      log:
+        item: command/check-3
+        limit: 50

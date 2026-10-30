@@ -1,0 +1,27 @@
+{
+  "width": 40,
+  "height": 12,
+  "tileset": "meadow-tiles",
+  "grid": [
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "platform", "platform", null, null, null],
+    [null, null, null, null, null, "platform", "platform", "platform", null, null, null, "platform", "platform", "platform", null, null, null, null, null, null, "platform", "platform", "platform", null, null, null, null, null, null, null, "platform", "platform", "platform", null, null, null, null, null, null, null],
+    [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null],
+    [null, null, null, "leaf", null, null, null, null, null, null, null, null, null, null, null, null, "leaf", null, null, null, null, null, null, null, "leaf", "stone", "stone", null, null, null, null, null, null, "leaf", null, null, null, null, "goal", null],
+    ["ground", "ground", "ground", "ground", "ground", "ground", "ground", "ground", null, null, "ground", "ground", "ground", "ground", "ground", "ground", "ground", "ground", null, null, "ground", "ground", "ground", "ground", "ground", "ground", "ground", "ground", null, null, "ground", "ground", "ground", "ground", "ground", "ground", "ground", "ground", "ground", "ground"],
+    ["dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", null, null, "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", null, null, "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", null, null, "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt", "dirt"]
+  ],
+  "entities": [
+    {"kind": "start", "x": 1, "y": 9},
+    {"kind": "enemy", "x": 14, "y": 9},
+    {"kind": "goal", "x": 38, "y": 9},
+    {"kind": "fly", "x": 6, "y": 6},
+    {"kind": "fly", "x": 12, "y": 6},
+    {"kind": "fly", "x": 31, "y": 6}
+  ]
+}

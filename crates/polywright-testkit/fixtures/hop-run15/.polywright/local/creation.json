@@ -1,0 +1,311 @@
+{
+  "mode": "new_project",
+  "name": "Hop",
+  "interview": "conv_01a189721241722e8f84ce2912f89cbb",
+  "call": "call_01a18972fd5572ed9f3f3861cd6398ba",
+  "agent": "conv_01a189767ed7726c84a2b2f77ec0787a",
+  "steps": [
+    {
+      "step": "save_config",
+      "state": "done",
+      "detail": null
+    },
+    {
+      "step": "design_model",
+      "state": "done",
+      "detail": "5 kinds"
+    },
+    {
+      "step": "review_model",
+      "state": "done",
+      "detail": "approved"
+    },
+    {
+      "step": "scaffold",
+      "state": "done",
+      "detail": null
+    },
+    {
+      "step": "slice_plan",
+      "state": "done",
+      "detail": "7 items, 8 media, 3 code pieces"
+    },
+    {
+      "step": "approve_slice",
+      "state": "done",
+      "detail": "Approved, as your autonomy setting allows"
+    },
+    {
+      "step": "slice_build",
+      "state": "done",
+      "detail": "10 pieces, 5 didn't finish"
+    },
+    {
+      "step": "jobs",
+      "state": "done",
+      "detail": "8 jobs, 8 need panels"
+    },
+    {
+      "step": "panels",
+      "state": "done",
+      "detail": "6 panels"
+    },
+    {
+      "step": "gap_review",
+      "state": "done",
+      "detail": "11 gaps left"
+    }
+  ],
+  "tasks": {
+    "jobs": "task_01a1898abc5474fab3fe7486a5727470",
+    "model": "task_01a18973770575c3b20d831418723bcf",
+    "panels": "task_01a1898b34227345904b9c711d4519ad",
+    "scaffold": "task_01a18974a92f7371b783034b29199102",
+    "slice_code": "task_01a189809c5b71c2ba6e2c67a35108bc",
+    "slice_media_0": "task_01a18977e09b75d88402e16f025cdc32",
+    "slice_media_1": "task_01a18977e13671a9ba50adbbf0d82f89",
+    "slice_media_2": "task_01a18977e1d274ada49ddb2a77c0cbc2",
+    "slice_media_3": "task_01a1897b1ab8764c8da2296826975317",
+    "slice_media_4": "task_01a1897b1c0c76db8516a14f088a29cf",
+    "slice_plan": "task_01a189767f3e72dea0fb2469db90e77e"
+  },
+  "panels_request": "The starting panels for this new project.\n\nThe proposal the user accepted:\nName: Hop\nDescription: Hop is a small 2D pixel-art platformer in Godot 4 for desktop, where a frog hero hops across three short levels, dodging beetle enemies and collecting flies.\nKind: 2D pixel-art platformer game\nTools: Godot 4, GDScript\nWhy: Built around what you specified: Godot 4 and GDScript (godot is installed on your machine, per check_environment), desktop as the first target (your choice), a 16x16 tile set, three levels, and frog/beetle/flies gameplay. Plain-text GDScript and JSON tile maps keep everything agents can build, read and edit in PolyWright's panels. Image sprites and looping music have reachable models (muse-image-1.0 and lyria-3-clip-preview, per check_capability); no reachable model can yet make the hop/collect/hit sound effects, so that agent is proposed anyway and will run once the provider scout's model is connected — it does not block the rest. Version control is not proposed: none of your other projects use git, so there is no evidence you version this kind of work that way.\nStarting setup: Create the smallest runnable Godot 4 desktop skeleton: project.godot (2D, desktop), a README saying what Hop is and how its workflow runs (design characters/tiles, lay out levels, add music/SFX, build scenes/scripts, playtest in Godot), a main scene that loads level 1, and placeholder folders for scenes and GDScript so the Godot developer agent can add player/enemy scenes and scripts. No test runner or test command (playtesting is in-editor), no .gitignore, and no template content standing in for the kinds below — PolyWright keeps those itself.",
+  "workflow": "- Design frog, beetle and tiles:  -> hero, enemy, tileset, by the Project Agent\n- Make hero and enemy sprite animations and tile art:  -> hero, enemy, tileset, by the agent sprite-artist\n- Lay out each level's tile map: tileset -> level, by the agent level-designer\n- Compose looping chiptune track per level:  -> level, by the agent composer\n- Make hop, collect and hit sound effects:  -> sound_effect, by the agent sound-designer\n- Build Godot scenes and GDScript for player and enemies: hero, enemy, tileset, level, sound_effect -> , by the agent godot-developer\n- Playtest on desktop and tune hops: level -> , by the user\n- sprite-artist (Sprite Artist): consumes none named; produces hero, enemy, tileset (being set up): Makes the frog hero sprite animation (idle and hop), the beetle enemy sprite animation (idle and walk), and the 16x16 pixel-art tile sheet, keeping a consistent pixel-art look across all three.\n- level-designer (Level Designer): consumes tileset; produces level (its map) (being set up): Lays out the three 40x12 tile-map levels from the shared tileset, placing the frog start, goal, beetle enemies and collectible flies with hop-reachable platforms.\n- composer (Composer): consumes none named; produces level (its music) (being set up): Composes one distinct looping chiptune background track for each of the three levels.\n- sound-designer (Sound Designer): consumes none named; produces sound_effect (being set up): Makes the short hop, collect and hit sound effects. Note: no model the user can currently reach makes sound effects, so this agent waits for the provider scout to connect one and runs then; propose it anyway.\n- godot-developer (Godot Developer): consumes hero, enemy, tileset, level, sound_effect; produces none named (being set up): Builds the Godot 4 scenes and GDScript for the player (hop movement, idle/hop animation, fly collection, hit response) and beetle enemies (patrol), wiring in the hero/enemy sprites, tileset, level maps, music and sound effects for a runnable desktop game. Works on code by focus and produces no kind items.",
+  "live_view": null,
+  "briefs": [],
+  "panels": [
+    "beetle-enemy",
+    "build-and-playtest",
+    "frog-hero",
+    "level-maps",
+    "level-music-and-sound",
+    "tileset-look"
+  ],
+  "finished": true,
+  "slice_first": true,
+  "slice": {
+    "checks": [
+      "test -x /Applications/Godot.app/Contents/MacOS/Godot",
+      "/Applications/Godot.app/Contents/MacOS/Godot --headless --path . --import",
+      "/Applications/Godot.app/Contents/MacOS/Godot --headless --path . --quit-after 120"
+    ],
+    "code": [
+      {
+        "files": [
+          "scenes/player/player.tscn",
+          "scripts/player/player.gd",
+          "scenes/enemies/beetle.tscn",
+          "scripts/enemies/beetle.gd"
+        ],
+        "what": "Build frog player (move/hop, idle/hop animation, hop/collect/hit signals) and patrolling beetle enemy (edge turns, idle/walk, contact hit)"
+      },
+      {
+        "files": [
+          "scenes/levels/level_1.tscn",
+          "scripts/levels/level_1.gd",
+          "scenes/collectibles/fly.tscn",
+          "scripts/collectibles/fly.gd"
+        ],
+        "what": "Assemble Level 1: TileMapLayer from sheet, load map JSON, spawn player/beetle/flies/goal, HUD counter, looping music and SFX players tolerant of missing SFX"
+      },
+      {
+        "files": [
+          "project.godot",
+          "scenes/main.tscn",
+          "scripts/main.gd",
+          "README.md"
+        ],
+        "what": "Wire main scene to Level 1, add InputMap move_left/move_right/hop, confirm desktop settings, update README play instructions"
+      }
+    ],
+    "deferred": [
+      {
+        "what": "Level 2",
+        "why": "Slice proves the loop on one playable level first; level 2 reuses the same tileset, agents and code once Level 1 plays."
+      },
+      {
+        "what": "Level 3",
+        "why": "Slice proves the loop on one playable level first; level 3 reuses the same tileset, agents and code once Level 1 plays."
+      },
+      {
+        "what": "Looping music tracks for levels 2-3",
+        "why": "Deferred with their levels; only the Level 1 track is needed for the slice."
+      }
+    ],
+    "items": [
+      {
+        "fields": {
+          "description": "Bright meadow 16x16 pixel-art tiles: grass-topped ground over dark dirt, grey stone, leafy wooden platforms, a leaf sprig decoration and a lily-pad goal marker.",
+          "theme": "meadow",
+          "title": "Meadow Tiles"
+        },
+        "item": "meadow-tiles",
+        "kind": "tileset",
+        "links": [],
+        "text": null
+      },
+      {
+        "fields": {
+          "description": "Small green frog hero, facing right, with a looping idle blink/bob and a stretched hop arc pose sequence.",
+          "hop_height": 120,
+          "hop_speed": 180,
+          "title": "Hop the Frog"
+        },
+        "item": "hop-the-frog",
+        "kind": "hero",
+        "links": [],
+        "text": null
+      },
+      {
+        "fields": {
+          "description": "Dark-shelled beetle that patrols back and forth along its platform and harms the frog on contact.",
+          "patrol_speed": 40,
+          "title": "Meadow Beetle"
+        },
+        "item": "meadow-beetle",
+        "kind": "enemy",
+        "links": [],
+        "text": null
+      },
+      {
+        "fields": {
+          "description": "Short introductory meadow level: hop across grass and leafy platforms, collect 3 flies, dodge one patrolling beetle, reach the lily-pad goal.",
+          "difficulty": "easy",
+          "flies": 3,
+          "order": 1,
+          "title": "Level 1: Meadow Hop"
+        },
+        "item": "level-1-meadow-hop",
+        "kind": "level",
+        "links": [
+          {
+            "items": [
+              "tileset/meadow-tiles"
+            ],
+            "name": "tileset"
+          }
+        ],
+        "text": null
+      },
+      {
+        "fields": {
+          "description": "Short soft springy boing for the frog's hop, ~0.5s.",
+          "title": "Hop Sound",
+          "trigger": "hop"
+        },
+        "item": "hop-sound",
+        "kind": "sound_effect",
+        "links": [],
+        "text": null
+      },
+      {
+        "fields": {
+          "description": "Bright short chime/pop when a fly is collected, ~0.5s.",
+          "title": "Collect Sound",
+          "trigger": "collect"
+        },
+        "item": "collect-sound",
+        "kind": "sound_effect",
+        "links": [],
+        "text": null
+      },
+      {
+        "fields": {
+          "description": "Short dull thud/buzz when the beetle hits the frog, ~0.5s.",
+          "title": "Hit Sound",
+          "trigger": "hit"
+        },
+        "item": "hit-sound",
+        "kind": "sound_effect",
+        "links": [],
+        "text": null
+      }
+    ],
+    "media": [
+      {
+        "agent": "sprite-artist",
+        "item": "tileset/meadow-tiles",
+        "slot": "sheet",
+        "units": 1,
+        "what": "Make the 16x16 meadow tile sheet: grass ground, dirt, stone, platform, leaf sprig and lily-pad goal marker."
+      },
+      {
+        "agent": "sprite-artist",
+        "item": "hero/hop-the-frog",
+        "slot": "sprite",
+        "states": [
+          "idle",
+          "hop"
+        ],
+        "units": 10,
+        "what": "Make the frog hero animation: 4-frame looping idle and 6-frame hop, 32x32 pixel art facing right."
+      },
+      {
+        "agent": "sprite-artist",
+        "item": "enemy/meadow-beetle",
+        "slot": "sprite",
+        "states": [
+          "idle",
+          "walk"
+        ],
+        "units": 6,
+        "what": "Make the beetle enemy animation: 2-frame looping idle and 4-frame looping walk, 32x32 pixel art facing left."
+      },
+      {
+        "agent": "level-designer",
+        "item": "level/level-1-meadow-hop",
+        "slot": "map",
+        "units": 1,
+        "what": "Lay out the 40x12 Level 1 tile map with hop-reachable platforms, start, goal, one beetle and 3 flies."
+      },
+      {
+        "agent": "composer",
+        "item": "level/level-1-meadow-hop",
+        "slot": "music",
+        "units": 60,
+        "what": "Compose one 60-second looping chiptune background track for Level 1."
+      },
+      {
+        "agent": "sound-designer",
+        "item": "sound_effect/hop-sound",
+        "slot": "audio",
+        "units": 1,
+        "what": "Make the short 0.5s springy hop sound effect."
+      },
+      {
+        "agent": "sound-designer",
+        "item": "sound_effect/collect-sound",
+        "slot": "audio",
+        "units": 1,
+        "what": "Make the short 0.5s bright collect chime sound effect."
+      },
+      {
+        "agent": "sound-designer",
+        "item": "sound_effect/hit-sound",
+        "slot": "audio",
+        "units": 1,
+        "what": "Make the short 0.5s dull hit thud sound effect."
+      }
+    ],
+    "notes": "Hop has no spell or attack by design; the frog's hop is its one move, with collect and hit responses. SFX items are planned but their audio has no reachable model yet, so the game runs silently until the provider scout connects one.",
+    "summary": "One playable desktop level of Hop: frog hops platforms, collects 3 flies, dodges one beetle, reaches the goal, with real sprites, tiles and looping music wired in Godot 4.",
+    "wire": "Sprite-artist makes tileset, hero and beetle art, then level-designer lays out Level 1 on that tileset, composer and sound-designer add music and SFX, and godot-developer builds the player, beetle, level assembly and main-scene wiring so F5 playtests the full loop."
+  },
+  "slice_cost": "about $1.18, plus what isn't priced yet: level/level-1-meadow-hop by level-designer; level/level-1-meadow-hop by composer; sound_effect/hop-sound by sound-designer; sound_effect/collect-sound by sound-designer; sound_effect/hit-sound by sound-designer",
+  "slice_notes": null,
+  "approval": null,
+  "approved": true,
+  "slice_done": {
+    "slice_code": "failed: the run finished without the final output it requires; stage 'summary' submitted 9 times, every submission was refused; last refusal: [error] the final output is not valid json: expected value at line 1 column 1",
+    "slice_items": "made 7 of 7 items",
+    "slice_media_0": "done",
+    "slice_media_1": "done",
+    "slice_media_2": "done",
+    "slice_media_3": "done",
+    "slice_media_4": "failed: The agent's own check of its work failed: levels/level-1-meadow-hop-music file: No 60s looping music file was placed; verify hit iteration cap with no brief or verification recorded (fix: Re-run composer verify to measure the Lyria WAVs, write levels/level-1-meadow-hop-music file, and record brief plus verification notes).",
+    "slice_media_5": "no model makes sound effect audio yet (you declined connecting one)",
+    "slice_media_6": "no model makes sound effect audio yet (you declined connecting one)",
+    "slice_media_7": "no model makes sound effect audio yet (you declined connecting one)"
+  },
+  "gap_rounds": 0
+}

@@ -1,0 +1,20 @@
+id: check-3
+kind: command
+created: "2026-10-29T21:22:43.453779Z"
+updated: "2026-10-29T21:22:43.453779Z"
+fields:
+  argv:
+    - /Applications/Godot.app/Contents/MacOS/Godot
+    - "--headless"
+    - "--path"
+    - "."
+    - "--quit-after"
+    - "120"
+  category: check
+  title: "Check: Godot --headless --path . --quit-after 120"
+provenance:
+  created_by:
+    type: system
+  modified_by:
+    type: system
+version: 1

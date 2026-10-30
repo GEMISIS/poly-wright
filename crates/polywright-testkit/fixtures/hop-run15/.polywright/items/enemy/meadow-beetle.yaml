@@ -1,0 +1,46 @@
+id: meadow-beetle
+kind: enemy
+created: "2026-10-29T21:01:37.049236Z"
+updated: "2026-10-29T21:05:08.175830Z"
+fields:
+  description: Dark-shelled beetle that patrols back and forth along its platform and harms the frog on contact.
+  patrol_speed: 40
+  title: Meadow Beetle
+parts:
+  - slot: sprite
+    path: art/enemies/meadow-beetle-sprite.json
+    sha256: f41bf88d972a37296292b85adb800f67a4daba0955ca49111c3173c5c2411bf1
+    mime_type: application/json
+    size: 663
+    tokens: 166
+    stand_in: "[application/json, 663 B] meadow-beetle-sprite.json"
+  - slot: sprite
+    path: art/enemies/meadow-beetle-sprite-key.png
+    sha256: "4c7a26fcb76f99a778aeaabf2d0bd343c67530e6ecc5c0fc852cdbb9e1cf2d14"
+    mime_type: image/png
+    size: 1176
+    width: 32
+    height: 32
+    tokens: 2
+    stand_in: "[image/png 32x32, 1 KB] meadow-beetle-sprite-key.png"
+  - slot: sprite
+    path: art/enemies/meadow-beetle-sprite.png
+    sha256: "482f19659b1e2e8a0635309b8f7f39a720f9fcc82e0ce60216bf16743f567b62"
+    mime_type: image/png
+    size: 6519
+    width: 128
+    height: 64
+    tokens: 11
+    stand_in: "[image/png 128x64, 6 KB] meadow-beetle-sprite.png"
+provenance:
+  agent: sprite-artist
+  task: task_01a18977e1d274ada49ddb2a77c0cbc2
+  prompt: "Make the beetle enemy animation: 2-frame looping idle and 4-frame looping walk, 32x32 pixel art facing left.\n\nThe item's sprite part: It holds to its contract, exactly: {\"contract\":\"sprite_animation@1\",\"file_schema\":{\"properties\":{\"fps\":{\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"frame_size\":{\"pattern\":\"^[1-9][0-9]{0,3}x[1-9][0-9]{0,3}$\",\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"sheet\":{\"type\":\"string\"},\"states\":{\"items\":{\"properties\":{\"fps\":{\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"frames\":{\"items\":{\"anyOf\":[{\"required\":[\"x\",\"y\"]},{\"required\":[\"file\"]}],\"properties\":{\"file\":{\"type\":\"string\"},\"x\":{\"minimum\":0,\"type\":\"integer\"},\"y\":{\"minimum\":0,\"type\":\"integer\"}},\"type\":\"object\"},\"type\":\"array\"},\"loop\":{\"type\":\"boolean\"},\"name\":{\"type\":\"string\"}},\"required\":[\"name\",\"frames\"],\"type\":\"object\"},\"type\":\"array\"},\"storage\":{\"enum\":[\"sheet\",\"frames\"]}},\"required\":[\"frame_size\",\"fps\",\"states\"],\"type\":\"object\"},\"slot\":\"sprite\",\"spec\":{\"alpha\":true,\"facing\":\"left\",\"fps\":6,\"frame_size\":\"32x32\",\"pixel_art\":true,\"states\":[{\"frames\":2,\"loop\":true,\"name\":\"idle\"},{\"frames\":4,\"loop\":true,\"name\":\"walk\"}],\"storage\":\"sheet\"},\"summary\":\"an animated picture: a JSON index and one sheet, one row per state, its frames left to right, every frame frame_size\"}\n\nIt fills the item's sprite part."
+  created_by:
+    type: agent
+    id: project-agent
+  modified_by:
+    type: agent
+    id: sprite-artist
+    run: task_01a18977e1d274ada49ddb2a77c0cbc2
+version: 2

@@ -1,0 +1,94 @@
+panel_id: level-maps
+title: Level Maps
+description: Pick a level on the left, then paint its tile map, check its tileset sheet, and edit its fields.
+layout:
+  split:
+    a: levels
+    b:
+      split:
+        a: map
+        b:
+          split:
+            a: sheet
+            b: fields
+            direction: horizontal
+            ratio: 0.5
+        direction: vertical
+        ratio: 0.62
+    direction: horizontal
+    ratio: 0.3
+selections:
+  level:
+    kind: level
+    default: first
+header:
+  - component: view.agent_status
+    bind:
+      item: agent/level-designer
+  - controllers:
+      - pack: ctl.create
+        kind: level
+        select: level
+  - controllers:
+      - pack: ctl.invoke
+        agent: level-designer
+        item: $level
+        label: Regenerate map
+        slot: map
+  - controllers:
+      - pack: ctl.invoke
+        agent: godot-developer
+        item: $level
+        label: Wire level in Godot
+        prompt: Wire/fix this level in scenes/levels/
+  - controllers:
+      - pack: ctl.run
+        command: command/tune-frog-hero-feel
+        label: Run in Godot
+components:
+  - slot: levels
+    component: view.table
+    bind:
+      items:
+        - level
+    props:
+      columns:
+        - title
+        - difficulty
+        - order
+        - "part_status:map"
+        - "part_status:music"
+    controllers:
+      - pack: ctl.select
+        into: level
+  - slot: map
+    component: view.tile_grid
+    bind:
+      item: $level
+    props:
+      part: map
+    controllers:
+      - ctl.tile_paint
+      - ctl.navigate
+  - slot: sheet
+    component: view.gallery
+    bind:
+      linked:
+        - $level
+        - tileset
+    props:
+      asset: sheet
+    controllers:
+      - ctl.navigate
+  - slot: fields
+    component: view.field_grid
+    bind:
+      item: $level
+    props:
+      fields:
+        - title
+        - description
+        - difficulty
+        - tileset
+    controllers:
+      - ctl.field_edit

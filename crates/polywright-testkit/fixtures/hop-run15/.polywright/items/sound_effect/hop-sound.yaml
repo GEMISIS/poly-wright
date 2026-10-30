@@ -1,0 +1,17 @@
+id: hop-sound
+kind: sound_effect
+created: "2026-10-29T21:01:37.092028Z"
+updated: "2026-10-29T21:01:37.092028Z"
+fields:
+  description: "Short soft springy boing for the frog's hop, ~0.5s."
+  title: Hop Sound
+  trigger: hop
+provenance:
+  agent: project-agent
+  created_by:
+    type: agent
+    id: project-agent
+  modified_by:
+    type: agent
+    id: project-agent
+version: 1

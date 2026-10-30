@@ -1,0 +1,17 @@
+id: hit-sound
+kind: sound_effect
+created: "2026-10-29T21:01:37.132971Z"
+updated: "2026-10-29T21:01:37.132971Z"
+fields:
+  description: "Short dull thud/buzz when the beetle hits the frog, ~0.5s."
+  title: Hit Sound
+  trigger: hit
+provenance:
+  agent: project-agent
+  created_by:
+    type: agent
+    id: project-agent
+  modified_by:
+    type: agent
+    id: project-agent
+version: 1

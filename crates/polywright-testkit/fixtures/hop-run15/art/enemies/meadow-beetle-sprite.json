@@ -1,0 +1,45 @@
+{
+  "frame_size": "32x32",
+  "fps": 6,
+  "storage": "sheet",
+  "sheet": "meadow-beetle-sprite.png",
+  "key": "meadow-beetle-sprite-key.png",
+  "states": [
+    {
+      "name": "idle",
+      "loop": true,
+      "frames": [
+        {
+          "x": 0,
+          "y": 0
+        },
+        {
+          "x": 32,
+          "y": 0
+        }
+      ]
+    },
+    {
+      "name": "walk",
+      "loop": true,
+      "frames": [
+        {
+          "x": 0,
+          "y": 32
+        },
+        {
+          "x": 32,
+          "y": 32
+        },
+        {
+          "x": 64,
+          "y": 32
+        },
+        {
+          "x": 96,
+          "y": 32
+        }
+      ]
+    }
+  ]
+}

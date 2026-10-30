@@ -1,0 +1,11 @@
+schema = 1
+name = "Hop"
+description = "Hop is a small 2D pixel-art platformer in Godot 4 for desktop, where a frog hero hops across three short levels, dodging beetle enemies and collecting flies."
+kind = "2D pixel-art platformer game"
+tools = [
+    "Godot 4",
+    "GDScript",
+]
+
+[preferences]
+autonomy = "autonomous"

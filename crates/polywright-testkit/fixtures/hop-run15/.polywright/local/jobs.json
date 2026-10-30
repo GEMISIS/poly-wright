@@ -1,0 +1,270 @@
+{
+  "jobs": [
+    {
+      "id": "tune-frog-hero-feel",
+      "title": "Tune frog hero feel",
+      "what": "Tweak hero hop speed, hop height and idle/hop animation timing until hops feel right.",
+      "frequency": "constant",
+      "need": "panel",
+      "kinds": [
+        "hero",
+        "file",
+        "task",
+        "run",
+        "command"
+      ],
+      "files": [
+        "data/hero/hop-the-frog.json",
+        "art/hero/hop-the-frog-sprite.png",
+        "scripts/player/",
+        "scenes/player/"
+      ],
+      "agents": [
+        "sprite-artist",
+        "godot-developer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    },
+    {
+      "id": "build-godot-gameplay-code",
+      "title": "Build gameplay code",
+      "what": "Review coder tasks, scenes and GDScript changes and re-run the game.",
+      "frequency": "constant",
+      "need": "panel",
+      "kinds": [
+        "file",
+        "task",
+        "run",
+        "command",
+        "hero",
+        "enemy",
+        "tileset",
+        "level",
+        "sound_effect"
+      ],
+      "files": [
+        "scenes/main.tscn",
+        "scenes/player/",
+        "scenes/enemies/",
+        "scenes/levels/",
+        "scripts/main.gd",
+        "scripts/player/",
+        "scripts/enemies/",
+        "project.godot"
+      ],
+      "agents": [
+        "godot-developer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    },
+    {
+      "id": "playtest-desktop-level",
+      "title": "Playtest desktop level",
+      "what": "Run the game in Godot 4 desktop, hop platforms, collect flies, dodge beetle and tune difficulty.",
+      "frequency": "constant",
+      "need": "panel",
+      "kinds": [
+        "level",
+        "hero",
+        "enemy",
+        "file",
+        "run",
+        "command",
+        "task"
+      ],
+      "files": [
+        "project.godot",
+        "scenes/main.tscn",
+        "levels/level-1-meadow-hop-map.json"
+      ],
+      "agents": [
+        "godot-developer",
+        "level-designer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    },
+    {
+      "id": "tune-beetle-enemy",
+      "title": "Tune beetle enemy",
+      "what": "Tweak beetle patrol speed, walk timing and per-level placement until dodging feels fair.",
+      "frequency": "per_item",
+      "need": "panel",
+      "kinds": [
+        "enemy",
+        "file",
+        "task",
+        "run",
+        "command"
+      ],
+      "files": [
+        "data/enemy/meadow-beetle.json",
+        "art/enemies/meadow-beetle-sprite.png",
+        "scripts/enemies/",
+        "scenes/enemies/"
+      ],
+      "agents": [
+        "sprite-artist",
+        "godot-developer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    },
+    {
+      "id": "lay-out-level-maps",
+      "title": "Lay out level maps",
+      "what": "Place platforms, flies, beetles, start and goal for each 40x12 level with hop-reachable platforms.",
+      "frequency": "per_item",
+      "need": "panel",
+      "kinds": [
+        "level",
+        "tileset",
+        "file",
+        "task",
+        "run",
+        "command"
+      ],
+      "files": [
+        "levels/level-1-meadow-hop-map.json",
+        "data/level/level-1-meadow-hop.json",
+        "scenes/levels/"
+      ],
+      "agents": [
+        "level-designer",
+        "godot-developer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    },
+    {
+      "id": "direct-level-music",
+      "title": "Direct level music",
+      "what": "Request and judge each 60s looping chiptune track by listening in-game.",
+      "frequency": "per_item",
+      "need": "panel",
+      "kinds": [
+        "level",
+        "file",
+        "task"
+      ],
+      "files": [
+        "levels/level-1-meadow-hop-music.mp3"
+      ],
+      "agents": [
+        "composer",
+        "godot-developer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    },
+    {
+      "id": "direct-sound-effects",
+      "title": "Direct sound effects",
+      "what": "Request and judge short hop, collect and hit effects by hearing them on trigger events.",
+      "frequency": "per_item",
+      "need": "panel",
+      "kinds": [
+        "sound_effect",
+        "file",
+        "task"
+      ],
+      "files": [
+        "audio/sound-effects/"
+      ],
+      "agents": [
+        "sound-designer",
+        "godot-developer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    },
+    {
+      "id": "iterate-tileset-look",
+      "title": "Iterate tileset look",
+      "what": "Revise the shared 16x16 tile sheet pixels until seamless and consistent with frog and beetle.",
+      "frequency": "occasional",
+      "need": "panel",
+      "kinds": [
+        "tileset",
+        "file",
+        "task"
+      ],
+      "files": [
+        "art/tilesets/meadow-tiles-sheet.png",
+        "data/level/level-1-meadow-hop.json"
+      ],
+      "agents": [
+        "sprite-artist",
+        "level-designer",
+        "godot-developer"
+      ],
+      "commands": [
+        "godot"
+      ]
+    }
+  ],
+  "notes": "",
+  "seen": {
+    "kinds": [
+      "enemy",
+      "hero",
+      "level",
+      "sound_effect",
+      "tileset"
+    ],
+    "agents": [
+      "composer",
+      "godot-developer",
+      "level-designer",
+      "sound-designer",
+      "sprite-artist"
+    ]
+  },
+  "offered": {
+    "kinds": [
+      "enemy",
+      "hero",
+      "level",
+      "sound_effect",
+      "tileset"
+    ],
+    "agents": [
+      "composer",
+      "godot-developer",
+      "level-designer",
+      "sound-designer",
+      "sprite-artist"
+    ]
+  },
+  "covers": {
+    "beetle-enemy": [
+      "tune-beetle-enemy"
+    ],
+    "build-and-playtest": [
+      "build-godot-gameplay-code",
+      "playtest-desktop-level"
+    ],
+    "frog-hero": [
+      "tune-frog-hero-feel"
+    ],
+    "level-maps": [
+      "lay-out-level-maps"
+    ],
+    "level-music-and-sound": [
+      "direct-level-music",
+      "direct-sound-effects"
+    ],
+    "tileset-look": [
+      "iterate-tileset-look"
+    ]
+  }
+}
