@@ -166,6 +166,24 @@ pub fn fitness(model: &str, purpose: &str) -> Fitness {
     }
 }
 
+/// Every purpose PolyWright knows a word for: those the bundled table
+/// says a family serves or avoids, those its keywords infer, and those
+/// learned from the scout, in the table's form, each once, sorted.
+pub fn known() -> Vec<String> {
+    let learned = LEARNED.read().unwrap_or_else(PoisonError::into_inner);
+    let mut all: Vec<String> = PURPOSES
+        .family
+        .iter()
+        .flat_map(|family| family.serves.iter().chain(&family.avoid))
+        .chain(PURPOSES.infer.iter().map(|entry| &entry.purpose))
+        .chain(learned.iter().flat_map(|entry| &entry.serves))
+        .map(|word| normalize(word))
+        .collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
 /// A provider whose models are made for a purpose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Maker {

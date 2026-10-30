@@ -29,7 +29,7 @@ mod landed_project;
 pub(crate) mod lander;
 mod landing;
 mod media_fallback;
-mod media_lands;
+pub(crate) mod media_lands;
 mod media_purpose;
 mod media_routing;
 mod media_tools;

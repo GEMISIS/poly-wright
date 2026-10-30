@@ -962,7 +962,7 @@ impl KindCatalog {
                 .or_else(|| pending.iter().find(|k| k.id.as_str() == id))
                 .cloned()
         };
-        match contracts::design_errors(kind, &kind_of)
+        match contracts::design_errors(kind, &kind_of, &contracts::no_ceiling)
             .into_iter()
             .find(|error| error.pointer.ends_with("/spec/tileset"))
         {

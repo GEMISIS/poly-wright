@@ -57,8 +57,8 @@ fn a_request_waits_for_its_answer_and_reads_the_file_or_the_refusal() {
         made: "one.wav".to_owned(),
         error: None,
     };
-    write_answer(dir, &id, &answer, Some(&wav(1)));
-    assert_eq!(ask(dir, "one.wav", short, short).unwrap(), wav(1));
+    write_answer(dir, &id, &answer, Some(&wav(1.0)));
+    assert_eq!(ask(dir, "one.wav", short, short).unwrap(), wav(1.0));
     std::fs::remove_file(desk_file(dir, &id, "blob")).unwrap();
     let gone = ask(dir, "one.wav", short, short).unwrap_err();
     assert!(gone.starts_with("the made file couldn't be read"), "{gone}");
@@ -176,8 +176,8 @@ fn the_service_fetches_a_made_file_from_the_run_alone() {
     // one the run doesn't have is nothing it made; a fetch that fails says
     // why. The backend's replies, in that order (its last one stays).
     let task = live(&unit, "task_1", Some("run_1"));
-    unit.rig.backend.inner.on_run_file(Ok(wav(1)));
-    unit.rig.backend.inner.on_run_file(Ok(wav(2)));
+    unit.rig.backend.inner.on_run_file(Ok(wav(1.0)));
+    unit.rig.backend.inner.on_run_file(Ok(wav(2.0)));
     unit.rig
         .backend
         .inner
@@ -189,12 +189,15 @@ fn the_service_fetches_a_made_file_from_the_run_alone() {
     let sha = "ab".repeat(32);
     let dir = asked(&root, &task, &sha);
     unit.service.answer_made(&task);
-    assert_eq!(ask(&dir, &sha, Duration::ZERO, Duration::ZERO), Ok(wav(1)));
+    assert_eq!(
+        ask(&dir, &sha, Duration::ZERO, Duration::ZERO),
+        Ok(wav(1.0))
+    );
     asked(&root, &task, "one.wav");
     unit.service.answer_made(&task);
     assert_eq!(
         ask(&dir, "one.wav", Duration::ZERO, Duration::ZERO),
-        Ok(wav(2))
+        Ok(wav(2.0))
     );
     asked(&root, &task, "ghost.wav");
     unit.service.answer_made(&task);
@@ -228,7 +231,7 @@ fn the_desk_is_read_while_the_task_runs_and_let_go_after() {
     let root = unit.service.project.root.clone();
     let task = live(&unit, "task_p", Some("run_p"));
     let dir = asked(&root, &task, "one.wav");
-    unit.rig.backend.inner.on_run_file(Ok(wav(1)));
+    unit.rig.backend.inner.on_run_file(Ok(wav(1.0)));
     unit.service.poll_made(&task);
     wait_until("the made file's answer", &mut || {
         read_answer(&dir, &request_id("one.wav")).is_some()

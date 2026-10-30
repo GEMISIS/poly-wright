@@ -198,7 +198,7 @@ fn a_sprite_and_a_map_resolve_to_their_own_specs() {
 fn the_design_check_refuses_a_part_with_no_contract() {
     let mut set = tileset();
     set.parts[0].contract = None;
-    let errors = design_errors(&set, &|_| None);
+    let errors = design_errors(&set, &|_| None, &no_ceiling);
     assert_eq!(errors[0].pointer, "/parts/0/contract");
     assert!(errors[0].fix.contains("tile_sheet"));
     // The catalog still reads such a kind, as an uncontracted part.
@@ -211,7 +211,7 @@ fn the_design_check_refuses_types_and_specs_the_contract_does_not_take() {
     let mut set = tileset();
     set.parts[0].accepts = vec!["audio/*".to_owned()];
     set.parts[0].spec = Map::new();
-    let errors = design_errors(&set, &|_| None);
+    let errors = design_errors(&set, &|_| None, &no_ceiling);
     let at: Vec<&str> = errors.iter().map(|e| e.pointer.as_str()).collect();
     assert_eq!(at, vec!["/parts/0/accepts/0", "/parts/0/spec/tile_size"]);
     assert!(errors[0].fix.contains("image/*"));
@@ -220,15 +220,19 @@ fn the_design_check_refuses_types_and_specs_the_contract_does_not_take() {
 #[test]
 fn a_maps_tile_set_must_be_a_one_item_link_to_a_tile_sheet() {
     let sets = |id: &str| (id == "tileset").then(tileset);
-    assert!(design_errors(&level("tileset"), &sets).is_empty());
-    let errors = design_errors(&level("tiles"), &sets);
+    assert!(design_errors(&level("tileset"), &sets, &no_ceiling).is_empty());
+    let errors = design_errors(&level("tiles"), &sets, &no_ceiling);
     assert_eq!(errors[0].pointer, "/parts/0/spec/tileset");
     assert!(errors[0].fix.contains("add a ref"));
-    let errors = design_errors(&level("tileset"), &|_| None);
+    let errors = design_errors(&level("tileset"), &|_| None, &no_ceiling);
     assert!(errors[0].actual.contains("a ref to tileset"));
     let mut any = level("tileset");
     any.refs[0].kind = None;
-    assert!(design_errors(&any, &sets)[0].actual.contains("any kind"));
+    assert!(
+        design_errors(&any, &sets, &no_ceiling)[0]
+            .actual
+            .contains("any kind")
+    );
     let mut plain = tileset();
     plain.parts[0] = slot(
         "tiles",
@@ -267,15 +271,70 @@ fn spec_fields_pass_over_what_names_no_contract_or_no_parameter() {
     assert_eq!(with_spec_fields(set).fields.unwrap()["properties"], 3);
 }
 
+/// A track kind whose music part asks for `seconds` of audio.
+fn track(seconds: f64) -> KindDef {
+    let mut track = tileset();
+    track.id = KindId::new("track").unwrap();
+    track.parts[0] = slot(
+        "music",
+        "audio/*",
+        Contract::Audio,
+        json!({"seconds": seconds}),
+    );
+    track
+}
+
+#[test]
+fn a_length_over_what_every_model_connected_makes_is_refused_at_design() {
+    // Live run 16: the model designer asked for 60 s of music, and the one
+    // music model connected was seen to make 30.8 s. With that known, the
+    // spec is refused at its seconds, with the limit and both ways out.
+    let known = |_: &KindDef, _: &PartSlot| Some(30.8);
+    let errors = design_errors(&track(60.0), &|_| None, &known);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].pointer, "/parts/0/spec/seconds");
+    assert_eq!(errors[0].actual, "60 s");
+    assert!(
+        errors[0].expected.contains("a sound of at most 30.8 s"),
+        "{}",
+        errors[0]
+    );
+    assert!(
+        errors[0].fix.contains("lower seconds to 30.8 or less"),
+        "{}",
+        errors[0]
+    );
+    assert!(
+        errors[0]
+            .fix
+            .contains("or connect a model that makes a sound that long")
+    );
+    // A length within the limit passes, as does one over it by no more
+    // than a landed length may run off its spec; a part asking no length
+    // has nothing to refuse.
+    assert!(design_errors(&track(30.0), &|_| None, &known).is_empty());
+    assert!(design_errors(&track(31.0), &|_| None, &known).is_empty());
+    let mut open = track(1.0);
+    open.parts[0].spec.remove("seconds");
+    assert!(design_errors(&open, &|_| None, &known).is_empty());
+    // And with nothing known to be short, any length passes.
+    assert!(design_errors(&track(600.0), &|_| None, &no_ceiling).is_empty());
+    // A clip is said to be one.
+    let clip = over_limit(Contract::Video, 12.0, 8.0);
+    assert!(clip.expected.starts_with("a clip of at most 8 s"), "{clip}");
+    assert!(clip.fix.ends_with("a clip that long"), "{clip}");
+    assert!(exceeds(8.6, 8.0) && !exceeds(8.5, 8.0));
+}
+
 #[test]
 fn every_kind_s_design_problems_are_said_after_its_name() {
     let mut set = tileset();
     set.parts[0].contract = None;
-    let lines = design_lines(&[set, level("tileset")]);
+    let lines = design_lines(&[set, level("tileset")], &no_ceiling);
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[0].starts_with("The kind \"tileset\" at /parts/0/contract"));
     assert!(lines[1].starts_with("The kind \"level\" at /parts/0/spec/tileset"));
-    assert!(design_lines(&[tileset(), level("tileset")]).is_empty());
+    assert!(design_lines(&[tileset(), level("tileset")], &no_ceiling).is_empty());
 }
 
 #[test]

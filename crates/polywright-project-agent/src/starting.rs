@@ -46,6 +46,7 @@ use polywright_backend::tools::{
     StepBy, WorkflowStep,
 };
 use polywright_core::ConversationId;
+use polywright_core::capability::limits::{Ceilings, ceiling_of};
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
@@ -132,7 +133,9 @@ impl Service {
     /// What is wrong with `args`' kinds, workflow and agents, a sentence
     /// each; empty when they can be set up.
     pub(crate) fn proposal_problems(&self, args: &ProposeProjectArgs) -> Vec<String> {
-        let (catalog, mut problems) = model_problems(&args.kinds);
+        let ceilings = self.ceilings();
+        let ceiling = |kind: &KindDef, slot: &PartSlot| ceiling_of(&ceilings, kind, slot);
+        let (catalog, mut problems) = model_problems(&args.kinds, &ceiling);
         let mut agents: BTreeSet<&str> = BTreeSet::new();
         for agent in &args.agents {
             if let Some(problem) = self.id_problem(&agent.id) {
@@ -826,17 +829,21 @@ fn default_value(name: &str, field: &ProposedField, text: &str) -> Result<Value,
 }
 
 /// `kinds` as a catalog, and what is wrong with them, a sentence each: the
-/// kind design check, every part held to its contract
+/// kind design check, every part held to its contract and each sound's or
+/// clip's length to what `ceiling` says can be made
 /// ([`contracts::design_lines`]), and the catalog's own checks. What a
 /// proposal and the model designer's model are both held to.
-pub(crate) fn model_problems(kinds: &[ProposedKind]) -> (KindCatalog, Vec<String>) {
+pub(crate) fn model_problems(
+    kinds: &[ProposedKind],
+    ceiling: Ceilings<'_>,
+) -> (KindCatalog, Vec<String>) {
     let (defs, mut problems) = kind_defs(kinds);
     for def in &defs {
         if let Err(why) = lint::reserved(def) {
             problems.push(format!("The kind {:?}: {why}.", def.id.as_str()));
         }
     }
-    problems.extend(contracts::design_lines(&defs));
+    problems.extend(contracts::design_lines(&defs, ceiling));
     let (catalog, invalid) = KindCatalog::with_project(defs);
     problems.extend(invalid.iter().map(ToString::to_string));
     (catalog, problems)

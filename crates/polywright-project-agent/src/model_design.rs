@@ -28,9 +28,11 @@ use std::sync::Arc;
 
 use polywright_backend::tools::{ModelDesigned, ModelVerdict};
 use polywright_core::ConversationId;
+use polywright_core::capability::limits::ceiling_of;
 use polywright_core::conversation::CreatorMode;
 use polywright_core::conversation::NoticeTone;
 use polywright_core::creation::MODEL_TASK;
+use polywright_core::kind::{KindDef, PartSlot};
 use polywright_core::task::TaskRecord;
 use polywright_core::worker::{CreationStep, StepState};
 
@@ -71,7 +73,8 @@ impl Service {
     }
 
     /// Give the model designer's task `task`, working in `copy`, a desk
-    /// that reads (its `check_model` is the context server's), and declare
+    /// that reads (its `check_model` is the context server's, which holds
+    /// each sound's or clip's length to the desk's ceilings), and declare
     /// the context tools on `graph`.
     pub(crate) fn model_desk(
         &self,
@@ -83,6 +86,7 @@ impl Service {
             run: task.0.clone(),
             agent: self.catalog.model_designer.id.clone(),
             workspace: Some(copy.to_path_buf()),
+            ceilings: self.ceilings(),
             ..polywright_context::stage::RunDesk::default()
         };
         if let Err(error) = self.open_desk(&desk, graph, crate::context_mcp::Access::Read) {
@@ -103,13 +107,14 @@ impl Service {
         let mut request = starting_request(proposal);
         let workflow = crate::starting::workflow_words(proposal);
         request.push_str(&workflow.map(|w| format!("\n\n{w}")).unwrap_or_default());
+        // The contracts, with the most the models connected were seen to
+        // make of a sound or clip, so the designer asks for no more.
+        let mut contracts = panel_spec::contract::schemas();
+        contracts["limits"] = self.known_limits();
         let context = vec![
             ("request".to_string(), request),
             ("sketch".to_string(), sketch),
-            (
-                "contracts".to_string(),
-                panel_spec::contract::schemas().to_string(),
-            ),
+            ("contracts".to_string(), contracts.to_string()),
         ];
         let definition = self.catalog.model_designer.clone();
         let home = pending.conversation.clone();
@@ -150,7 +155,9 @@ impl Service {
             })
             .collect();
         if answer.verdict == ModelVerdict::Approve {
-            problems.extend(model_problems(&answer.kinds).1);
+            let ceilings = self.ceilings();
+            let ceiling = |kind: &KindDef, slot: &PartSlot| ceiling_of(&ceilings, kind, slot);
+            problems.extend(model_problems(&answer.kinds, &ceiling).1);
         }
         if answer.verdict == ModelVerdict::Revise || !problems.is_empty() {
             return self.model_failed(pending, (CreationStep::ReviewModel, NOT_APPROVED), problems);

@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::capability::limits::Limits;
 use crate::capability::purposes::Learned;
 use crate::capability::routing::Retired;
 use crate::decision::AutonomyLevel;
@@ -37,7 +38,7 @@ pub const SETTINGS_FILE_NAME: &str = "settings.toml";
 pub const ONBOARDING_VERSION: u32 = 1;
 
 /// The user's settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UserSettings {
     /// The default autonomy level for projects that do not set their own.
     #[serde(default)]
@@ -86,6 +87,12 @@ pub struct UserSettings {
     /// bundled table ([`crate::capability::purposes`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub purposes: Vec<Learned>,
+    /// What the media models PolyWright ran were seen to make at most
+    /// ([`crate::capability::limits`]): a sound or clip that landed shorter
+    /// than its spec asked, by the bare model name, for every project on
+    /// this machine. Only landing writes it, only on such a shortfall.
+    #[serde(default, skip_serializing_if = "Limits::is_empty")]
+    pub limits: Limits,
 }
 
 fn default_model() -> String {
@@ -110,6 +117,7 @@ impl Default for UserSettings {
             commit_landed: false,
             routing: Retired::default(),
             purposes: Vec::new(),
+            limits: Limits::new(),
         }
     }
 }

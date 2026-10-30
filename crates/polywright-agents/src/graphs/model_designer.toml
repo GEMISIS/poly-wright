@@ -111,7 +111,10 @@ every part:
   request places on it (start, goal, enemies, pickups).
 Keep sizes consistent across linked kinds: a map's tiles are its tile
 set's tile_size, a sprite that walks a map is sized to its tiles. Every
-asset the request names is a part with a complete spec.
+asset the request names is a part with a complete spec. A sound's or
+clip's `seconds` above a limit in `contracts.limits` (the most that model
+was seen to make) is refused: ask for less, or the user connects a model
+that makes it.
 
 Call check_model with {"model": ...} and fix what it says until it answers
 ok. Then write exactly that JSON into `model` (context_write) and take the

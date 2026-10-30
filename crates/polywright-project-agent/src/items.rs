@@ -203,13 +203,18 @@ impl Service {
             .project_specialist(&args.specialist)
             .map(|specialist| specialist.produces)
             .unwrap_or_default();
-        match produces.iter().any(|kind| kind.kind == key.kind) {
-            true => Ok(()),
-            false => Err(format!(
+        if !produces.iter().any(|kind| kind.kind == key.kind) {
+            return Err(format!(
                 "The {} specialist doesn't make {} items, so its output can't fill {key}. \
                  Leave target out, or dispatch a specialist that produces them.",
                 args.specialist, key.kind
-            )),
+            ));
+        }
+        // A sound or clip no model connected makes as long as its spec
+        // asks is refused here, before the run is paid for.
+        match self.length_refusal(target, args.slot.as_deref()) {
+            Some(problem) => Err(problem),
+            None => Ok(()),
         }
     }
 

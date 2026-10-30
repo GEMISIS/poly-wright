@@ -80,10 +80,11 @@ pub(crate) fn hop_items() -> Vec<ItemRecord> {
     vec![meadow, one, item("creature/frog"), item("portrait/frog")]
 }
 
-/// A mono 16-bit WAV of `seconds` at 8 kHz, silent.
-pub(crate) fn wav(seconds: u32) -> Vec<u8> {
+/// A mono 16-bit WAV of `seconds` (a fraction allowed) at 8 kHz, silent.
+pub(crate) fn wav(seconds: f64) -> Vec<u8> {
     let rate = 8000_u32;
-    let data = vec![0_u8; (rate * seconds * 2) as usize];
+    let samples = (f64::from(rate) * seconds).round() as usize;
+    let data = vec![0_u8; samples * 2];
     let mut out = b"RIFF".to_vec();
     out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
     out.extend_from_slice(b"WAVEfmt ");
@@ -157,7 +158,7 @@ pub(crate) fn wrong_files() -> Vec<WrongFile> {
             slot: "music",
             name: "one.wav",
             mime: "audio/wav",
-            bytes: wav(61),
+            bytes: wav(61.0),
             error: ContractError::new("", "a sound of about 60 s (within 0.5 s)", "one of 61.0 s")
                 .fix("make it again at the spec's length, or change the spec's seconds"),
         },

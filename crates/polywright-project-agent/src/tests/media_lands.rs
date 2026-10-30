@@ -22,11 +22,13 @@ use serde_json::{Value, json};
 use super::designer::running_in;
 use super::kinds::*;
 use super::support::*;
+use super::wrong_files::wav;
 use crate::self_check::VERDICT_RULE;
 use polywright_core::report::CheckedReport;
+use polywright_core::settings::SettingsStore;
 
 /// The project's sound kind, as the setup made it.
-const SOUND: &str = r#"
+pub(crate) const SOUND: &str = r#"
 id = "sound"
 name = "Sound"
 description = "A piece of music, a sound effect or ambience."
@@ -76,7 +78,7 @@ fn composer_graph() -> Value {
     })
 }
 
-fn composer() -> ProjectSpecialist {
+pub(crate) fn composer() -> ProjectSpecialist {
     ProjectSpecialist {
         schema: SPECIALIST_SCHEMA,
         id: "composer".to_string(),
@@ -99,7 +101,7 @@ fn composer() -> ProjectSpecialist {
     }
 }
 
-fn lyria() -> ModelInfo {
+pub(crate) fn lyria() -> ModelInfo {
     ModelInfo {
         provider: "google".to_string(),
         model: "lyria-3-clip-preview".to_string(),
@@ -120,6 +122,15 @@ fn composing() -> (Harness, TaskId) {
 
 /// [`composing`], into the sound kind `sound` defines.
 fn composing_into(sound: &str) -> (Harness, TaskId) {
+    let mut h = composing_with(sound, UserSettings::default());
+    let task = h.task_started();
+    (h, task)
+}
+
+/// The Project Agent asked to compose into the sound kind `sound`
+/// defines, autonomously, with the user's `settings` otherwise; the task
+/// is started, or refused, by the time the harness is back.
+pub(crate) fn composing_with(sound: &str, settings: UserSettings) -> Harness {
     let args = json!({
         "specialist": "composer",
         "title": "Slice: sound/whispering-gate-theme",
@@ -132,7 +143,7 @@ fn composing_into(sound: &str) -> (Harness, TaskId) {
     ])
     .settings(UserSettings {
         autonomy: AutonomyLevel::Autonomous,
-        ..UserSettings::default()
+        ..settings
     })
     .with_lander();
     let sound: KindDef = toml::from_str(sound).unwrap();
@@ -144,12 +155,21 @@ fn composing_into(sound: &str) -> (Harness, TaskId) {
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Compose the gate's theme");
-    let task = h.task_started();
-    (h, task)
+    h
+}
+
+/// [`SOUND`] holding to `audio@1` at 60 s, looping: what live run 16's
+/// level music asked.
+pub(crate) fn timed_sound() -> String {
+    format!(
+        "{}\ncontract = \"audio@1\"\nspec = {{ seconds = 60, loop = true }}\n[layout]{}",
+        SOUND.split("[layout]").next().unwrap(),
+        SOUND.split("[layout]").nth(1).unwrap()
+    )
 }
 
 /// The run ends with `summary` as its answer, handing back `outputs`.
-fn finish(h: &Harness, task: &TaskId, summary: &str, outputs: Vec<RunOutput>) {
+pub(crate) fn finish(h: &Harness, task: &TaskId, summary: &str, outputs: Vec<RunOutput>) {
     running_in(h, task, "Music-Composer-1793005905-57702a5df581", "report");
     h.rig.backend.emit(
         task,
@@ -166,7 +186,7 @@ fn finish(h: &Harness, task: &TaskId, summary: &str, outputs: Vec<RunOutput>) {
 }
 
 /// A report whose check passed, with `report` its words.
-fn passed(report: &str) -> String {
+pub(crate) fn passed(report: &str) -> String {
     serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
         .to_string()
 }
@@ -196,7 +216,7 @@ fn the_mp3() -> RunOutput {
 }
 
 /// The task's record once it has ended.
-fn ended(h: &mut Harness, task: &TaskId) -> polywright_core::task::TaskRecord {
+pub(crate) fn ended(h: &mut Harness, task: &TaskId) -> polywright_core::task::TaskRecord {
     let task = task.clone();
     h.until("the task ends", &|seen: &[Event]| {
         seen.iter().any(|e| {
@@ -277,12 +297,7 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
 fn the_compose_stage_is_sent_the_sound_s_length_from_its_spec_as_its_duration() {
     // The part holds to audio@1 at 60 s, looping: the stage that makes it
     // is asked for exactly that, and nothing in the design says a number.
-    let timed = format!(
-        "{}\ncontract = \"audio@1\"\nspec = {{ seconds = 60, loop = true }}\n[layout]{}",
-        SOUND.split("[layout]").next().unwrap(),
-        SOUND.split("[layout]").nth(1).unwrap()
-    );
-    let (h, _) = composing_into(&timed);
+    let (h, _) = composing_into(&timed_sound());
     let request = h.rig.backend.wait_started(1)[0].clone();
     let stages = request.graph["stages"].as_array().unwrap();
     let params = |name: &str| {
@@ -395,6 +410,97 @@ fn a_report_whose_own_check_failed_fails_the_task_even_when_its_file_landed() {
     // Nothing of a failed task lands, so it never says what was kept.
     let summary = record.result.unwrap().summary;
     assert!(!summary.contains("Kept as"), "{summary}");
+    h.stop();
+}
+
+/// A WAV the run made as its part, `seconds` long, held by the run under
+/// a hash of its own.
+pub(crate) fn the_wav(seconds: f64) -> RunOutput {
+    RunOutput {
+        name: "audio-1.wav".to_string(),
+        path: "audio-1.wav".to_string(),
+        mime: "audio/wav".to_string(),
+        sha256: Some(format!("wav{seconds}")),
+        size: Some(wav(seconds).len() as u64),
+        part: true,
+    }
+}
+
+/// What the user's settings say the model `model` was seen to make.
+pub(crate) fn seen_limit(h: &Harness, model: &str) -> Option<(f64, f64)> {
+    let limits = h.rig.settings.inner.load().unwrap().limits;
+    let seen = limits.get(model)?.seconds.as_ref()?;
+    Some((seen.asked, seen.made))
+}
+
+#[test]
+fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_makes() {
+    // Live run 16: the level's music asked 60 s, Lyria made 30.8 s. The
+    // task is held with the contract's finding, as before; and the user's
+    // settings now say what lyria-3-clip-preview was seen to make, by its
+    // bare name, for every project on this machine.
+    let (mut h, task) = composing_into(&timed_sound());
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), None);
+    h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(30.8)]);
+    let record = ended(&mut h, &task);
+    let held = matches!(&record.status,
+        TaskStatus::Failed { message } if message.starts_with("Nothing landed"));
+    assert!(held, "{:?}", record.status);
+    let notes = record.result.unwrap().notes.join("\n");
+    assert!(
+        notes.contains(
+            "it breaks its contract audio@1:\nat the whole: expected a sound of about 60 s \
+             (within 0.5 s), found one of 30.8 s"
+        ),
+        "{notes}"
+    );
+    assert!(!h.rig.project.root.join("sounds").exists());
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), Some((60.0, 30.8)));
+    let written = toml::to_string(&h.rig.settings.inner.load().unwrap()).unwrap();
+    assert!(!written.contains("google"), "{written}");
+    h.stop();
+}
+
+#[test]
+fn music_that_lands_as_asked_teaches_nothing() {
+    let (mut h, task) = composing_into(&timed_sound());
+    h.rig.backend.inner.on_run_file(Ok(wav(60.0)));
+    finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(60.0)]);
+    let record = ended(&mut h, &task);
+    assert_eq!(record.status, TaskStatus::Succeeded);
+    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
+    h.stop();
+}
+
+#[test]
+fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_starts() {
+    // A machine that saw Lyria make 30.8 s of 60 asked: the next dispatch
+    // for 60 s of music, the one model that makes music, is refused with
+    // the finding, and no run starts, so nothing is spent.
+    let mut limits = polywright_core::capability::limits::Limits::new();
+    polywright_core::capability::limits::note_shortfall(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (60.0, 30.8),
+        chrono::Utc::now(),
+    );
+    let settings = UserSettings {
+        limits,
+        ..UserSettings::default()
+    };
+    let mut h = composing_with(&timed_sound(), settings);
+    h.turn_finished();
+    let (said, is_error) = result_of(&h.requests(2)[1], "d");
+    assert!(is_error, "{said}");
+    assert_eq!(
+        said,
+        "Not started, so nothing was spent: sound/whispering-gate-theme's audio at /seconds: \
+         expected a sound of at most 30.8 s: the most any model connected that makes it was \
+         seen to make, found 60 s. lower seconds to 30.8 or less, or connect a model that \
+         makes a sound that long."
+    );
+    assert!(h.rig.backend.started().is_empty());
     h.stop();
 }
 

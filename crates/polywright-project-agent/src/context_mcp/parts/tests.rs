@@ -220,7 +220,7 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     // holds it to the part's contract, with landing's own check.
     use crate::tests::wrong_files::{png_of, wav, wrong_files};
     let f = hop();
-    answered(&f, "one.wav", Some(&wav(61)), None);
+    answered(&f, "one.wav", Some(&wav(61.0)), None);
     let args = json!({"made": "one.wav", "item": "level/one", "slot": "music"});
     let (checked, error) = f.call("check_made", args);
     assert!(!error, "{checked}");
