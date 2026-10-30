@@ -32,6 +32,10 @@ use crate::{ConversationId, QuestionId, TaskId};
 pub enum CreationStep {
     /// Saving the project's configuration with its code.
     SaveConfig,
+    /// Measuring what each media model that has no record makes, one
+    /// sample each, so the model is designed within it. Reported only when
+    /// a model needs it.
+    MeasureMedia,
     /// Designing the project's model: its kinds, each part's contract and
     /// spec, and their links, as structured data.
     DesignModel,

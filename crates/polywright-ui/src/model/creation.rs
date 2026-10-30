@@ -36,6 +36,7 @@ pub(crate) struct Creation {
 pub(crate) fn step_label(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Save project configuration",
+        CreationStep::MeasureMedia => "Measure the media models",
         CreationStep::DesignModel => "Design the model",
         CreationStep::ReviewModel => "Review the model",
         CreationStep::Scaffold => "Set up the project",
@@ -53,6 +54,7 @@ pub(crate) fn step_label(step: CreationStep) -> &'static str {
 pub(crate) fn step_now(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Saving",
+        CreationStep::MeasureMedia => "Measuring the media models",
         CreationStep::DesignModel => "Designing the model",
         CreationStep::ReviewModel => "Reviewing the model",
         CreationStep::Scaffold => "Starting setup",
@@ -84,6 +86,7 @@ pub(crate) const PHASES: [Phase; 3] = [Phase::Design, Phase::FirstSlice, Phase::
 pub(crate) fn phase_of(step: CreationStep) -> Phase {
     match step {
         CreationStep::SaveConfig
+        | CreationStep::MeasureMedia
         | CreationStep::DesignModel
         | CreationStep::ReviewModel
         | CreationStep::Scaffold => Phase::Design,

@@ -21,7 +21,11 @@ impl Service {
         self.programs_input(launch);
         // Every specialist hears how much the user wants to be consulted, so
         // it asks about what they would want a say in, and decides the rest.
-        let autonomy = policy::for_specialists(&self.preferences());
-        launch.context.push((AUTONOMY.to_string(), autonomy));
+        // A media sample is sent its brief alone: a media model is given
+        // everything its stage sees as the prompt.
+        if launch.args.specialist != crate::probe::PROBE {
+            let autonomy = policy::for_specialists(&self.preferences());
+            launch.context.push((AUTONOMY.to_string(), autonomy));
+        }
     }
 }

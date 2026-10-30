@@ -131,6 +131,16 @@ fn composing_into(sound: &str) -> (Harness, TaskId) {
 /// defines, autonomously, with the user's `settings` otherwise; the task
 /// is started, or refused, by the time the harness is back.
 pub(crate) fn composing_with(sound: &str, settings: UserSettings) -> Harness {
+    composing_listing(sound, settings, &[])
+}
+
+/// [`composing_with`], on a backend whose catalog lists these request
+/// parameters for these models.
+pub(crate) fn composing_listing(
+    sound: &str,
+    settings: UserSettings,
+    listed: &[(&str, &[&str])],
+) -> Harness {
     let args = json!({
         "specialist": "composer",
         "title": "Slice: sound/whispering-gate-theme",
@@ -150,6 +160,7 @@ pub(crate) fn composing_with(sound: &str, settings: UserSettings) -> Harness {
     rig.store.inner.save_kind(&sound).unwrap();
     rig.store.inner.save_specialist(&composer()).unwrap();
     rig.backend.inner.on_models(Ok(vec![muse(), lyria()]));
+    rig.backend.take_parameters(listed);
     std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
     std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
     let mut h = rig.start();
@@ -295,9 +306,15 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
 
 #[test]
 fn the_compose_stage_is_sent_the_sound_s_length_from_its_spec_as_its_duration() {
-    // The part holds to audio@1 at 60 s, looping: the stage that makes it
-    // is asked for exactly that, and nothing in the design says a number.
-    let (h, _) = composing_into(&timed_sound());
+    // The part holds to audio@1 at 60 s, looping: when its model takes a
+    // duration, the stage that makes it is asked for exactly that, and
+    // nothing in the design says a number.
+    let mut h = composing_listing(
+        &timed_sound(),
+        UserSettings::default(),
+        &[("lyria-3-clip-preview", &["max_tokens", "duration"])],
+    );
+    let _ = h.task_started();
     let request = h.rig.backend.wait_started(1)[0].clone();
     let stages = request.graph["stages"].as_array().unwrap();
     let params = |name: &str| {
@@ -323,6 +340,36 @@ fn the_compose_stage_is_sent_the_sound_s_length_from_its_spec_as_its_duration() 
     );
     assert!(!told.contains("duration"), "{told}");
     h.stop();
+}
+
+#[test]
+fn a_model_not_known_to_take_a_duration_is_sent_none_and_the_brief_states_the_length() {
+    // Lyria's listing names no duration (max_tokens, temperature, top_p,
+    // seed, response_format): a provider drops one it is sent, so the stage
+    // is sent nothing, and the spec's length is the contract's alone.
+    let listed: &[(&str, &[&str])] = &[(
+        "lyria-3-clip-preview",
+        &[
+            "max_tokens",
+            "temperature",
+            "top_p",
+            "seed",
+            "response_format",
+        ],
+    )];
+    for listing in [listed, &[]] {
+        let mut h = composing_listing(&timed_sound(), UserSettings::default(), listing);
+        let _ = h.task_started();
+        let request = h.rig.backend.wait_started(1)[0].clone();
+        let compose = request.graph["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stage| stage["name"] == "compose")
+            .unwrap();
+        assert_eq!(compose["model"]["params"], Value::Null);
+        h.stop();
+    }
 }
 
 #[test]

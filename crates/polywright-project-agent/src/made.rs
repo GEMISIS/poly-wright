@@ -26,10 +26,13 @@
 
 use leviath_core::mime::MimeRegistry;
 use panel_spec::contract::media::{AudioSpec, VideoSpec};
+use polywright_backend::Parameters;
 use polywright_backend::tools::DispatchArgs;
+use polywright_core::capability::resolve::bare_id;
 use polywright_core::capability::{ModelInfo, overlaps};
 use polywright_core::item::ItemKey;
 use polywright_core::kind::{Contract, KindCatalog, KindRef};
+use polywright_core::specialist::stage_models;
 use polywright_core::task::MADE_REGION;
 use serde_json::{Map, Value, json};
 
@@ -48,16 +51,30 @@ pub(crate) const DURATION: &str = "duration";
 /// audio or video) the length `seconds`, as [`DURATION`] in its model's
 /// `params.extra`, rounded up to a whole second (Leviath refuses a
 /// fraction, and a provider asked for nothing runs at its own default,
-/// which can be longer and cost more); the stages set. A design never
+/// which can be longer and cost more); the stages set. Only a stage whose
+/// first model `takes` the parameter is sent it: a provider drops one its
+/// model doesn't list (a music model on a gateway makes what it makes
+/// whatever it is sent), so a stage whose model isn't known to take it is
+/// sent nothing, and its brief states the length alone. A design never
 /// bakes one in: it would be the same for every item.
-pub(crate) fn set_length(graph: &mut Value, registry: &MimeRegistry, seconds: f64) -> Vec<String> {
+pub(crate) fn set_length(
+    graph: &mut Value,
+    registry: &MimeRegistry,
+    seconds: f64,
+    takes: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
     let whole = seconds.ceil().max(1.0);
     let timed = |pattern: &String| pattern.starts_with("audio/") || pattern.starts_with("video/");
+    let named = stage_models(graph);
     let makers: Vec<usize> = stage_needs(graph, registry)
         .iter()
         .enumerate()
         .filter(|(_, need)| need.writes.iter().any(timed))
         .map(|(at, _)| at)
+        .filter(|at| {
+            let first = named.get(*at).and_then(|stage| stage.models.first());
+            first.is_some_and(|model| takes(model))
+        })
         .collect();
     let mut set = Vec::new();
     for at in makers {
@@ -71,12 +88,27 @@ pub(crate) fn set_length(graph: &mut Value, registry: &MimeRegistry, seconds: f6
 impl Service {
     /// Send the length the dispatch `args` makes its media at, when its
     /// target's part says one ([`Self::spec_length`]), to the stages of
-    /// `graph` that make it ([`set_length`]).
+    /// `graph` that make it on a model that takes it ([`set_length`]).
     pub(crate) fn send_length(&self, args: &DispatchArgs, graph: &mut Value) {
         let seconds = self.spec_length(args.target.as_deref(), args.slot.as_deref());
         if let (Some(seconds), Ok((_, registry))) = (seconds, self.kinds()) {
-            set_length(graph, &registry, seconds);
+            let known = self.model_parameters();
+            let takes = |model: &str| {
+                let listed = known.get(bare_id(model));
+                listed.is_some_and(|listed| listed.iter().any(|name| name == DURATION))
+            };
+            set_length(graph, &registry, seconds, &takes);
         }
+    }
+
+    /// The request parameters each model takes, by its bare name, where the
+    /// backend lists them; none when it lists none or can't be read.
+    fn model_parameters(&self) -> Parameters {
+        let listed = self.runtime.block_on(self.backend.model_parameters());
+        listed.unwrap_or_else(|error| {
+            tracing::warn!(%error, "the models' parameters could not be read");
+            Parameters::new()
+        })
     }
 
     /// The length the part a task fills on `target` (`kind/id`) is made
