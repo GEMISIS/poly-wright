@@ -110,6 +110,7 @@ mod pictures;
 mod pieces;
 mod place;
 pub mod policy;
+mod probe;
 mod record;
 mod redraw;
 mod references;

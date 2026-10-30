@@ -15,9 +15,9 @@ use polywright_backend::fake::{
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
-    CredentialProvider, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
-    SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent,
-    TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
+    CredentialProvider, InteractionAnswer, McpServer, MimeRows, Parameters, Providers, Reasoner,
+    ReasonerError, SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec,
+    TurnEvent, TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
 use polywright_context::bound::reads::CodeReads;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
@@ -483,6 +483,9 @@ pub(crate) struct TestBackend {
     /// workspaces are empty folders where the real one's are copies.
     project: PathBuf,
     held: Mutex<BTreeMap<TaskId, TaskSink>>,
+    /// What `model_parameters` answers, the way a catalog that listed each
+    /// model's parameters would.
+    pub(crate) parameters: Mutex<Parameters>,
 }
 
 /// The graph `id` ships with, when it is a built-in agent's.
@@ -588,6 +591,17 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
 }
 
 impl TestBackend {
+    /// The models take these request parameters from now on, by bare name.
+    pub(crate) fn take_parameters(&self, listed: &[(&str, &[&str])]) {
+        let listed = listed.iter().map(|(model, names)| {
+            (
+                model.to_string(),
+                names.iter().map(|name| name.to_string()).collect(),
+            )
+        });
+        *self.parameters.lock().unwrap() = listed.collect();
+    }
+
     pub(crate) fn calls(&self) -> Vec<FakeBackendCall> {
         self.inner.calls()
     }
@@ -759,6 +773,16 @@ impl Backend for TestBackend {
     }
     fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>> {
         self.inner.models()
+    }
+    fn model_parameters(&self) -> BoxFuture<'_, Result<Parameters, BackendError>> {
+        let listed = self.parameters.lock().unwrap().clone();
+        let down = self.fail.has("model_parameters");
+        Box::pin(async move {
+            match down {
+                true => Err(BackendError::Transport("a test failure".to_string())),
+                false => Ok(listed),
+            }
+        })
     }
     fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
         self.inner.providers()
@@ -1340,6 +1364,7 @@ impl Rig {
                 check_launches: AtomicBool::new(true),
                 project: root,
                 held: Mutex::new(BTreeMap::new()),
+                parameters: Mutex::new(Parameters::new()),
             }),
             reasoner: Arc::new(TestReasoner::new(steps)),
             catalog: catalog(),

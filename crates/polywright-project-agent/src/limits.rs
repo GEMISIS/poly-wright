@@ -113,7 +113,7 @@ impl Service {
     pub(crate) fn known_limits(&self) -> Value {
         let limits = self.user_settings().limits;
         let known = limits.iter().filter_map(|(model, seen)| {
-            let seconds = seen.seconds.as_ref()?.made;
+            let seconds = seen.made()?;
             Some((model.clone(), json!({"seconds": seconds})))
         });
         Value::Object(known.collect())

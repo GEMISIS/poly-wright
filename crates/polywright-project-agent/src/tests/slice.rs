@@ -9,6 +9,7 @@ use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::conversation::{Answer, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::item::ItemKey;
 use polywright_core::jobs::Need;
+use polywright_core::settings::UserSettings;
 use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::TaskStatus;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
@@ -30,11 +31,16 @@ use polywright_testkit::wait_until;
 /// [`game`], with a track kind whose music holds to `audio@1` at 60 s,
 /// as live run 16's level music did.
 fn game_with_music(autonomy: &str) -> Value {
+    game_with_music_of(autonomy, 60)
+}
+
+/// [`game_with_music`], its music holding to `seconds`.
+fn game_with_music_of(autonomy: &str, seconds: u32) -> Value {
     let mut game = game(autonomy);
     game["kinds"].as_array_mut().unwrap().push(json!({
         "id": "track", "name": "Track", "description": "A level's theme music.",
         "parts": [{"name": "music", "accepts": "audio/*", "contract": "audio@1",
-                   "spec": {"seconds": 60, "loop": true}}],
+                   "spec": {"seconds": seconds, "loop": true}}],
         "folder": "music"
     }));
     game
@@ -171,11 +177,17 @@ fn planning(autonomy: &str) -> (Harness, ConversationId, TaskId) {
 
 /// [`planning`] for the proposal `game`.
 fn planning_game(game: Value) -> (Harness, ConversationId, TaskId) {
+    planning_game_with(game, UserSettings::default())
+}
+
+/// [`planning_game`] on a machine whose settings are `settings`.
+fn planning_game_with(game: Value, settings: UserSettings) -> (Harness, ConversationId, TaskId) {
     let mut rig = with_designer(creator_rig(vec![calls(vec![call(
         "p",
         PROPOSE_PROJECT,
         game,
     )])]))
+    .settings(settings)
     .with_lander();
     let designer = rig.catalog.specialists.pop().unwrap();
     rig.catalog = slice_catalog();
@@ -696,14 +708,15 @@ fn a_slice_s_music_that_lands_short_is_held_with_the_finding_and_the_limit_is_le
     let media = h.task_started();
     let request = started(&h, &media);
     assert_eq!(request.specialist, "composer");
-    // The stage that makes it is asked for the spec's length, as before.
+    // Lyria's listing names no duration, so the stage is sent none: the
+    // spec's length is the contract's, and the brief states it.
     let compose = request.graph["stages"]
         .as_array()
         .unwrap()
         .iter()
         .find(|stage| stage["name"] == "compose")
         .unwrap();
-    assert_eq!(compose["model"]["params"]["extra"]["duration"], 60.0);
+    assert_eq!(compose["model"]["params"], Value::Null);
     assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), None);
     h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
     hand_back(&h, &media, &passed("A 60 s loop."), vec![the_wav(30.8)]);
@@ -724,6 +737,55 @@ fn a_slice_s_music_that_lands_short_is_held_with_the_finding_and_the_limit_is_le
     let creation = h.rig.store.inner.load_creation().unwrap().unwrap();
     let piece = &creation.slice_done[&format!("{}media_0", polywright_core::creation::SLICE_PART)];
     assert!(piece.starts_with("failed: Nothing landed"), "{piece}");
+    h.stop();
+}
+
+#[test]
+fn a_slice_s_music_set_within_what_its_model_was_measured_to_make_lands() {
+    // The second project on a machine whose setup measured Lyria at 30.8 s:
+    // the model designer held the track to 30 s, so the slice's music
+    // is asked at 30 s and lands as made.
+    use super::media_lands::{composer, ended, finish as hand_back, lyria, passed, the_wav};
+    use super::wrong_files::wav;
+    let mut limits = polywright_core::capability::limits::Limits::new();
+    let at = chrono::Utc::now();
+    polywright_core::capability::limits::note_probe(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (2.0, 30.8),
+        at,
+    );
+    let settings = UserSettings {
+        limits,
+        ..UserSettings::default()
+    };
+    let (mut h, _, planner) = planning_game_with(game_with_music_of("autonomous", 30), settings);
+    let mut composer = composer();
+    composer.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("track").unwrap(),
+        slot: Some("music".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&composer).unwrap();
+    h.rig
+        .backend
+        .inner
+        .on_models(Ok(vec![super::kinds::muse(), lyria()]));
+    let plan = json!({
+        "summary": "One level and its theme.",
+        "items": [{"kind": "track", "item": "theme", "fields": {}}],
+        "media": [{"item": "track/theme", "slot": "music", "agent": "composer",
+                   "what": "A looping chiptune theme."}],
+        "code": [], "wire": "", "checks": [], "notes": ""
+    });
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let media = h.task_started();
+    assert_eq!(started(&h, &media).specialist, "composer");
+    h.rig.backend.inner.on_run_file(Ok(wav(30.0)));
+    hand_back(&h, &media, &passed("A 30 s loop."), vec![the_wav(30.0)]);
+    let record = ended(&mut h, &media);
+    assert_eq!(record.status, TaskStatus::Succeeded, "{:?}", record.status);
+    let landed = h.rig.project.root.join("music/theme-music.wav");
+    h.until("the music lands", &|_: &[Event]| landed.exists());
     h.stop();
 }
 

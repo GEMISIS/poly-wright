@@ -304,6 +304,9 @@ impl Service {
         if part == crate::gaps::REFRESH_JOBS {
             return self.jobs_refreshed(task);
         }
+        if part.starts_with(crate::probe::PROBE_PART) {
+            return self.probe_ended(part, task);
+        }
         if part == polywright_core::creation::MODEL_TASK {
             return self.model_designed(task);
         }

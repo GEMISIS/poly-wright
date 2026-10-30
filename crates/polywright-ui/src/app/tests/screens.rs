@@ -349,6 +349,7 @@ fn running_steps_say_what_they_are_doing() {
     assert_eq!(doing(CreationStep::Scaffold), "Starting the setup");
     assert_eq!(doing(CreationStep::Panels), "Choosing the panels");
     for step in [
+        CreationStep::MeasureMedia,
         CreationStep::DesignModel,
         CreationStep::ReviewModel,
         CreationStep::SlicePlan,
@@ -361,6 +362,15 @@ fn running_steps_say_what_they_are_doing() {
     }
     // The model's own stages are named, now and as they run.
     use crate::model::creation::{Phase, phase_of, step_label, step_now};
+    assert_eq!(
+        step_label(CreationStep::MeasureMedia),
+        "Measure the media models"
+    );
+    assert_eq!(
+        step_now(CreationStep::MeasureMedia),
+        "Measuring the media models"
+    );
+    assert_eq!(phase_of(CreationStep::MeasureMedia), Phase::Design);
     assert_eq!(step_label(CreationStep::DesignModel), "Design the model");
     assert_eq!(step_label(CreationStep::ReviewModel), "Review the model");
     assert_eq!(step_now(CreationStep::DesignModel), "Designing the model");
