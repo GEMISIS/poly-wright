@@ -106,6 +106,7 @@ fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
 fn every_step_has_a_name() {
     let names: Vec<&str> = [
         CreationStep::SaveConfig,
+        CreationStep::MeasureMedia,
         CreationStep::DesignModel,
         CreationStep::ReviewModel,
         CreationStep::Scaffold,
@@ -123,6 +124,7 @@ fn every_step_has_a_name() {
         names,
         [
             "Save the configuration",
+            "Measure the media models",
             "Design the model",
             "Review the model",
             "Scaffold",

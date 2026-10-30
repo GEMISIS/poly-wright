@@ -332,6 +332,16 @@ fn the_length_a_task_makes_is_its_target_s_spec_s_seconds() {
         graph["stages"][0]["model"]["params"]["extra"][DURATION],
         json!(60.0)
     );
+    // A catalog that can't be read lists none: nothing is sent.
+    unit.rig
+        .backend
+        .take_parameters(&[("lyria-3-clip-preview", &["duration"])]);
+    unit.rig.backend.fail.set("model_parameters");
+    let mut silent = json!({"stages": [
+        {"name": "music", "tools": [], "output_routing": {"audio/*": MADE_REGION},
+         "model": {"models": [{"model": "lyria-3-clip-preview"}]}}]});
+    unit.service.send_length(&args("sound/theme"), &mut silent);
+    assert_eq!(silent["stages"][0]["model"]["params"], Value::Null);
     // Kinds that can't be read say nothing either.
     unit.rig.store.fail.set("load_kinds");
     assert_eq!(length(Some("sound/theme"), Some("audio")), None);

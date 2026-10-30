@@ -776,7 +776,13 @@ impl Backend for TestBackend {
     }
     fn model_parameters(&self) -> BoxFuture<'_, Result<Parameters, BackendError>> {
         let listed = self.parameters.lock().unwrap().clone();
-        Box::pin(async move { Ok(listed) })
+        let down = self.fail.has("model_parameters");
+        Box::pin(async move {
+            match down {
+                true => Err(BackendError::Transport("a test failure".to_string())),
+                false => Ok(listed),
+            }
+        })
     }
     fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
         self.inner.providers()

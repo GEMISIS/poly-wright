@@ -257,9 +257,7 @@ impl Service {
             .map_err(|error| format!("its file couldn't be fetched: {error}"))?;
         let facts = measure::facts(&bytes, &output.mime);
         let facts = facts.map_err(|error| format!("its file couldn't be read: {error}"))?;
-        facts
-            .seconds()
-            .ok_or_else(|| "its file has no length".to_string())
+        facts.seconds().ok_or("its file has no length".to_string())
     }
 
     /// The sample `part` came to `seconds` (or why not): record what the
@@ -281,15 +279,12 @@ impl Service {
         };
         let done = {
             let mut state = self.state();
-            let Some(measuring) = state.measuring.as_mut() else {
-                return;
-            };
-            measuring.waiting.remove(part);
-            measuring.lines.push(line);
-            match measuring.waiting.is_empty() {
-                true => state.measuring.take(),
-                false => None,
-            }
+            let last = state.measuring.as_mut().is_some_and(|measuring| {
+                measuring.waiting.remove(part);
+                measuring.lines.push(line);
+                measuring.waiting.is_empty()
+            });
+            last.then(|| state.measuring.take()).flatten()
         };
         if let Some(Measuring { pending, lines, .. }) = done {
             self.progress(
