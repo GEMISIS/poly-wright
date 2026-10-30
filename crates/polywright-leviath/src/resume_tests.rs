@@ -107,7 +107,7 @@ async fn a_reconnect_resumes_where_the_stream_left_off() {
     let first = seen.clone();
     rig.mock.ws_script(move |mut conn| async move {
         accept(&mut conn, &first, 5, "s1").await;
-        conn.frame(json!({ "__typename": "ToolCallStartedEvent", "seq": 6, "runId": "r1", "tool": "read_file" }))
+        conn.frame(json!({ "__typename": "ToolCallStartedEvent", "seq": 6, "runId": "r1", "tool": "read_file", "arguments": {} }))
             .await;
         // A frame PolyWright has no use for moves the count on too.
         conn.frame(json!({ "__typename": "LogLineWrittenEvent", "seq": 8 }))

@@ -144,6 +144,7 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
             doing: Default::default(),
             stopping: false,
             accepts: None,
+            refused: crate::refusals::Refused::default(),
             retry: crate::retired::Retry::Never,
         },
     );

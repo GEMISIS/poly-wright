@@ -1,5 +1,8 @@
 //! Leviath's words for a run that ended without its output, said plainly.
 
+use polywright_core::report::CodeReport;
+use serde_json::json;
+
 use super::*;
 
 #[test]
@@ -22,35 +25,76 @@ fn leviaths_words_for_an_ending_without_output_are_replaced() {
 fn a_run_that_ended_without_its_output_says_so_plainly() {
     let leviath = format!("{RUN_WITHOUT_OUTPUT}; {STAGE_NEVER_SUBMITTED}");
     assert_eq!(
-        plain(TaskStatus::Failed { message: leviath }),
+        plain(TaskStatus::Failed { message: leviath }, &Refused::default()),
         TaskStatus::Failed {
             message: RUN_ENDED.to_string()
         }
     );
-    assert_eq!(plain(TaskStatus::Succeeded), TaskStatus::Succeeded);
+    assert_eq!(
+        plain(TaskStatus::Succeeded, &Refused::default()),
+        TaskStatus::Succeeded
+    );
+}
+
+/// Live run 15's coder, as its task's failure read: its nine submissions
+/// passed the report's fields as the tool's arguments, with prose as
+/// `content`, which Leviath read as the JSON.
+const RUN15: &str = "the run finished without the final output it requires; stage 'summary' \
+                     submitted 9 times, every submission was refused; last refusal: [error] the \
+                     final output is not valid json: expected value at line 1 column 1";
+
+/// A refusal record for a graph whose output stage declares the coder's
+/// report, after calls that sent `keys`.
+fn refused(keys: &[&str]) -> Refused {
+    let graph = json!({"stages": [
+        {"name": "work", "mode": "agent"},
+        {"name": "summary", "mode": "output", "output": {"schema": CodeReport::schema()}},
+    ]});
+    let mut refused = Refused::default();
+    refused.declare(&graph);
+    refused.refuse(keys.iter().map(|key| key.to_string()).collect());
+    refused
+}
+
+fn failed(message: &str) -> TaskStatus {
+    TaskStatus::Failed {
+        message: message.to_string(),
+    }
 }
 
 #[test]
-fn every_submission_refused_as_not_json_names_the_fix() {
-    // Live run 15's coder, as its task's failure read: its nine
-    // submissions passed the report's fields (`content`, `files`,
-    // `caveats`, `blocked`, `beyond_focus`) as the tool's arguments, with
-    // prose as `content`, which Leviath read as the JSON.
-    let run15 = "the run finished without the final output it requires; stage 'summary' \
-                 submitted 9 times, every submission was refused; last refusal: [error] the \
-                 final output is not valid json: expected value at line 1 column 1";
+fn arguments_holding_the_schema_s_fields_name_the_fix() {
+    let sent = ["beyond_focus", "blocked", "caveats", "content", "files"];
     assert_eq!(
-        plain(TaskStatus::Failed {
-            message: run15.to_string()
-        }),
-        TaskStatus::Failed {
-            message: format!("{run15}; {FIELDS_AS_ARGUMENTS}")
-        }
+        plain(failed(RUN15), &refused(&sent)),
+        failed(&format!("{RUN15}; {FIELDS_AS_ARGUMENTS}"))
     );
-    // A refusal for another reason, or a run that never submitted, is not
-    // told this fix.
+}
+
+#[test]
+fn arguments_showing_nothing_of_the_schema_leave_the_failure_as_it_is() {
+    // Only `content`, which every call has: Leviath's own words already
+    // say every submission was refused, and show the last refusal.
+    assert_eq!(plain(failed(RUN15), &refused(&["content"])), failed(RUN15));
+    assert_eq!(plain(failed(RUN15), &Refused::default()), failed(RUN15));
+}
+
+#[test]
+fn the_fix_needs_every_submission_refused_as_not_json() {
+    let sent = refused(&["files"]);
     let other = format!("{EVERY_REFUSED}; last refusal: [error] missing field `verdict`");
-    assert_eq!(with_fix(&other), other);
+    assert_eq!(with_fix(&other, &sent), other);
     let never = format!("{RUN_WITHOUT_OUTPUT}; {NOT_JSON}");
-    assert_eq!(with_fix(&never), never);
+    assert_eq!(with_fix(&never, &sent), never);
+}
+
+#[test]
+fn only_an_output_stage_declares_fields() {
+    let mut refused = Refused::default();
+    refused.declare(&json!({"stages": [
+        {"mode": "agent", "output": {"schema": {"properties": {"files": {}}}}},
+        {"mode": "output", "output": {"format": "markdown"}},
+    ]}));
+    refused.refuse(vec!["files".to_string()]);
+    assert!(!refused.sent_fields());
 }
