@@ -154,10 +154,15 @@ fn a_run_s_planned_frames_land_as_the_target_s_sheet_and_index() {
         ".pw-animation/notes.txt was left out",
         ".pw-animation/walk-3.png wasn't kept",
         "walk frame 3 wasn't drawn, so the state has 2 of its 3 frames.",
+        // What was written is held to the contract, and the findings said
+        // with it: the state short of a frame, the sheet short of its grid.
+        "hero/knight's sprite doesn't hold to its contract yet:\nhero/knight's sprite at \
+         /states/1/frames: expected 3 frames, found 2 frames\nhero/knight's sprite at the \
+         whole: expected a sheet of exactly 12x8 pixels",
     ] {
         assert!(says(notes, said), "{said}: {notes:?}");
     }
-    assert_eq!(notes.len(), 5, "{notes:?}");
+    assert_eq!(notes.len(), 6, "{notes:?}");
     // Live run 6: the frog's idle came back with 2 of its 4 frames and its
     // index listed 4, two of them blank. A frame not drawn is no frame.
     assert_eq!(
@@ -541,30 +546,25 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
 }
 
 #[test]
-fn what_is_left_out_is_said_for_one_state_many_and_a_redraw() {
-    let mut planned = job("hero", &whole());
-    assert_eq!(left_out(&planned, &[]), "");
-    let many = left_out(&planned, &["walk".to_string(), "jump".to_string()]);
+fn what_is_left_out_is_said_for_one_state_and_for_many() {
+    assert_eq!(left_out(&[]), "");
+    let many = left_out(&["walk".to_string(), "jump".to_string()]);
     assert!(
         many.contains("leaves them out; each is being redrawn on their own"),
         "{many}"
     );
-    planned.redraw = Some(polywright_context::kind::animation::job::Redraw {
-        of: task(),
-        then: Vec::new(),
-    });
-    let again = left_out(&planned, &["walk".to_string()]);
-    assert_eq!(
-        again,
-        " No frame of walk came back on its one redraw either, so it stays missing."
+    let one = left_out(&["walk".to_string()]);
+    assert!(
+        one.contains("leaves it out; it is being redrawn on its own"),
+        "{one}"
     );
     let short = [("walk".to_string(), "1 of 3 frames".to_string())];
     assert_eq!(
-        fewer(&planned, &short),
-        " Only what came back is indexed: walk has 1 of 3 frames; the frames missing stay \
-         missing."
+        fewer(&short),
+        " Only what came back is indexed: walk has 1 of 3 frames; the frames missing are \
+         being drawn on their own, once."
     );
-    assert_eq!(fewer(&planned, &[]), "");
+    assert_eq!(fewer(&[]), "");
 }
 
 #[test]
@@ -579,4 +579,55 @@ fn a_frame_s_rules_are_its_spec_s_size_and_none_without_one() {
     let mut no_size = spec;
     no_size.frame_size = "big".to_owned();
     assert_eq!(frame_rules(&no_size, None), None);
+}
+
+#[test]
+fn a_redraw_that_still_leaves_a_state_short_is_refused_whole() {
+    let (unit, dir) = rig();
+    let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("hero/knight")));
+    stage(
+        &dir,
+        &[
+            ("key.png", drawn(16)),
+            ("idle-1.png", drawn(16)),
+            ("idle-2.png", drawn(16)),
+            ("walk-1.png", drawn(16)),
+        ],
+    );
+    land(&unit, job("hero", &whole()));
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let catalog = KindCatalog::with_project(animated_kinds()).0;
+    let slot = catalog.get("hero").unwrap().parts[0].clone();
+    let index = files::load_index(&dir, &knight, "sprite").map(|(_, index)| index);
+    let ask = AnimationAsk {
+        state: Some("walk".to_string()),
+        missing: true,
+        redraw: Some(polywright_context::kind::animation::job::Redraw {
+            of: task(),
+            then: Vec::new(),
+        }),
+        ..whole()
+    };
+    let redraw = AnimationJob::plan(
+        (&kind("hero"), "sprite"),
+        &slot.animation().unwrap(),
+        &ask,
+        index.as_ref(),
+    )
+    .unwrap();
+    assert!(redraw.redraw.is_some());
+    // Its one redraw hands back one of the two frames walk lacks: the part
+    // still breaks its contract, and nothing of the redraw is kept.
+    stage(&dir, &[("walk-2.png", drawn(16))]);
+    let result = land(&unit, redraw);
+    let refused = result
+        .notes
+        .iter()
+        .find(|note| note.contains("on their one redraw the part still breaks its contract"))
+        .unwrap();
+    assert!(
+        refused.contains("at /states/1/frames: expected 3 frames, found 2 frames"),
+        "{refused}"
+    );
+    assert_eq!(result.summary, "", "nothing was kept");
 }

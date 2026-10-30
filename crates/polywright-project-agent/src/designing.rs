@@ -328,6 +328,9 @@ impl Service {
             tracing::info!(%note, "repaired the agent creator's graph");
         }
         repair::follow_wiring(&before, &graph, &mut stages);
+        for note in repair::check_made(&mut graph, &stages) {
+            tracing::info!(%note, "gave the agent creator's check stage its measure");
+        }
         keep_asking(&mut graph);
         open_ends(&mut graph);
         repairs.extend(repair::kind_regions(
@@ -529,6 +532,9 @@ impl Service {
             regions::fit_budgets(&mut definition.graph);
         }
         repair::media_stages(&mut definition.graph, &registry);
+        // A check stage measures what the run made, whenever the agent was
+        // saved.
+        repair::check_made(&mut definition.graph, &specialist.stages);
         let expects_output = definition.graph["stages"]
             .as_array()
             .into_iter()

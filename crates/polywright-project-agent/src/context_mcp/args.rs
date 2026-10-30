@@ -282,6 +282,18 @@ pub(super) struct ReadAsset {
     pub layers: bool,
 }
 
+/// `check_made`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CheckMade {
+    /// The made entry: its name, or its sha256.
+    pub made: String,
+    /// The item whose part it is for.
+    pub item: String,
+    /// The part.
+    pub slot: String,
+}
+
 /// `check_panel_spec` and `write_panel_spec`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

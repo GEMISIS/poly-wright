@@ -51,3 +51,4 @@ mod task_messages;
 pub(crate) mod task_tools;
 mod tasks;
 mod unattended;
+pub(crate) mod wrong_files;

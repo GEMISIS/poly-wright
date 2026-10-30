@@ -529,6 +529,68 @@ fn an_asset_slot_is_pointed_at_a_file_it_takes() {
     );
     let slot = asset("sheeet", "art/mira.png").unwrap_err();
     assert!(slot.panel_error().suggestions.contains(&"sheet".to_owned()));
+    // A file that breaks the part's contract is refused with the check's
+    // findings: a values file holds only the item's fields.
+    p.file("data/mira.json", br#"{"name": "Mira", "extra": 1}"#);
+    let refused = asset(crate::bound::VALUES_SLOT, "data/mira.json").unwrap_err();
+    let error = refused.panel_error();
+    assert_eq!(error.code, ErrorCode::SchemaViolation);
+    assert!(
+        error
+            .message
+            .starts_with("data/mira.json breaks the contract of character/mira's values:\n"),
+        "{}",
+        error.message
+    );
+    assert_eq!(error.actual.as_deref(), Some("\"extra\""));
+    assert_eq!(
+        error.suggestions,
+        ["keep only the item's fields in its values file"]
+    );
+    p.file("data/mira.json", br#"{"name": "Mira"}"#);
+    asset(crate::bound::VALUES_SLOT, "data/mira.json").unwrap();
+    // A map's cells are held to the tile set the level links to.
+    let items = crate::backend::FsItems::new(p.root());
+    for text in [
+        "id: tileset\nname: Tile set\nparts:\n  - { name: tiles, accepts: [\"image/*\"], contract: tile_sheet@1, spec: { tile_size: 16 } }\n",
+        "id: level\nname: Level\nparts:\n  - { name: map, accepts: [application/json], contract: tile_map@1, spec: { width: 2, height: 1, tileset: tileset } }\nrefs:\n  - { name: tileset, kind: tileset }\n",
+    ] {
+        let kind: crate::kind::KindDef = panel_spec::yaml::from_yaml(text).unwrap();
+        items.save_kind(&kind).unwrap();
+    }
+    create(
+        &p.store,
+        "tileset",
+        "meadow",
+        json!({"tiles": [{"name": "grass", "shape": "fill"}]}),
+    )
+    .unwrap();
+    create(&p.store, "level", "one", json!({})).unwrap();
+    p.store
+        .apply(env(Mutation::AddLink {
+            from: "level/one".into(),
+            link: "tileset".into(),
+            to: "tileset/meadow".into(),
+        }))
+        .unwrap();
+    p.file(
+        "levels/one.json",
+        br#"{"width":2,"height":1,"tileset":"meadow","grid":[["grass","lava"]],"entities":[]}"#,
+    );
+    let map = |path: &str| {
+        p.store.apply(env(Mutation::SetAsset {
+            item: "level/one".into(),
+            slot: "map".into(),
+            path: path.into(),
+        }))
+    };
+    let error = map("levels/one.json").unwrap_err().panel_error();
+    assert_eq!(error.actual.as_deref(), Some("\"lava\""));
+    p.file(
+        "levels/one.json",
+        br#"{"width":2,"height":1,"tileset":"meadow","grid":[["grass",null]],"entities":[]}"#,
+    );
+    map("levels/one.json").unwrap();
     // In memory there are no files: what it points at reads as empty.
     let store = memory();
     character(&store, "mira", "Mira");

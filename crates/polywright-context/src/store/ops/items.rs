@@ -13,8 +13,9 @@ use super::super::{OnDuplicate, Refusal, Relation};
 use super::{Ctx, writes};
 use crate::backend::is_record_id;
 use crate::ids::ItemId;
-use crate::item::{Annotation, ItemRecord, ItemRef, PartRef, Provenance};
+use crate::item::{Annotation, ItemKey, ItemRecord, ItemRef, PartRef, Provenance, detect_mime};
 use crate::kind::KindId;
+use crate::kind::contracts::files;
 use crate::registry;
 
 /// The fields an item's readable id is made from, first found first.
@@ -242,20 +243,47 @@ pub(super) fn set_asset(
             })?,
         None => Vec::new(),
     };
-    let part = PartRef::detect(slot, file, bytes, &ctx.registry()?);
-    if !part.blob.mime_type.matches_any(&def.accepts) {
+    let read = ctx.backend.project_root().is_some();
+    let registry = ctx.registry()?;
+    let mime = detect_mime(&bytes, file.file_name(), &registry);
+    if !mime.matches_any(&def.accepts) {
         return Err(Refusal::Rejected(
             PanelError::new(
                 ErrorCode::SchemaViolation,
-                format!(
-                    "{path} is {}, which {slot} does not take",
-                    part.blob.mime_type
-                ),
+                format!("{path} is {mime}, which {slot} does not take"),
             )
             .expected(def.accepts.join(", "))
-            .actual(part.blob.mime_type.to_string()),
+            .actual(mime.to_string()),
         ));
     }
+    // The file is held to the part's contract, measured, the one check
+    // landing and a proposal's own check make: a store with no files to
+    // read has nothing to measure.
+    let load = |key: &ItemKey| ctx.backend.load_item(key).ok().flatten();
+    let checked = read
+        .then(|| {
+            let file = (bytes.as_slice(), mime.as_str());
+            files::check_file(&ctx.catalog, &before, slot, file, None, &load)
+        })
+        .flatten();
+    if let Some(Err(errors)) = checked {
+        let mut error = PanelError::new(
+            ErrorCode::SchemaViolation,
+            format!(
+                "{path} breaks the contract of {item}'s {slot}:\n{}",
+                panel_spec::contract::lines(&errors)
+            ),
+        );
+        error.expected = errors.first().map(|first| first.expected.clone());
+        error.actual = errors.first().map(|first| first.actual.clone());
+        error.suggestions = errors
+            .iter()
+            .filter(|e| !e.fix.is_empty())
+            .map(|e| e.fix.clone())
+            .collect();
+        return Err(Refusal::Rejected(error));
+    }
+    let part = PartRef::detect(slot, file, bytes, &registry);
     let mut record = ctx.touched(&before);
     record.parts.retain(|part| part.slot != slot);
     record.parts.push(part);

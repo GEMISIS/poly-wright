@@ -1,6 +1,7 @@
 //! The graph repairs, on the mistakes real agent creator runs made: each
 //! one cost a whole new design run before it was fixed here.
 
+use polywright_core::specialist::stages::StageRole;
 use serde_json::{Value, json};
 
 use super::*;
@@ -375,4 +376,92 @@ fn the_small_repairs_leave_what_isnt_there_alone() {
     let mut empty = json!({});
     drop_stage(&mut empty, "gone");
     assert_eq!(empty, json!({}));
+}
+
+/// The composer a live run designed, as saved: brief, compose (which makes
+/// audio), verify (which checks) and deliver.
+fn composer() -> polywright_core::specialist::ProjectSpecialist {
+    toml::from_str(include_str!("../../tests/fixtures/agents/composer.toml")).unwrap()
+}
+
+/// The tools of the stage `name` of `graph`.
+fn tools_of(graph: &Value, name: &str) -> Vec<String> {
+    graph["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["name"] == name)
+        .and_then(|stage| stage["tools"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_check_stage_after_a_media_stage_is_given_the_tool_that_measures_what_was_made() {
+    // Live run 15's composer verified its tracks from stand-ins: it could
+    // measure nothing. The roles and outputs are the declarations', the
+    // edges the graph's; nothing is read from the stages' words.
+    let composer = composer();
+    let mut graph = composer.graph.clone();
+    assert!(!tools_of(&graph, "verify").contains(&check_made_tool()));
+    assert_eq!(
+        checks_after_makers(&graph, &composer.stages),
+        [("verify".to_owned(), "compose".to_owned())]
+    );
+    let notes = check_made(&mut graph, &composer.stages);
+    assert_eq!(
+        notes,
+        [
+            "Gave the stage verify, which checks what compose makes, items__check_made: it \
+          measures a made file and holds it to its part's contract."
+        ]
+    );
+    assert!(tools_of(&graph, "verify").contains(&check_made_tool()));
+    for stage in ["brief", "compose", "deliver"] {
+        assert!(
+            !tools_of(&graph, stage).contains(&check_made_tool()),
+            "{stage}"
+        );
+    }
+    // Given once: nothing more to say.
+    assert_eq!(
+        check_made(&mut graph, &composer.stages),
+        Vec::<String>::new()
+    );
+    // A check stage with no tools gets the one; a check reached only
+    // through a stage that makes nothing, or before the maker, gets none.
+    let mut bare = json!({
+        "stages": [{"name": "plan"}, {"name": "make"}, {"name": "check"}, {"name": "report"}],
+        "edges": [edge("made", "make", "check"), edge("checked", "check", "report")],
+    });
+    let mut declared = composer.stages.clone();
+    for (decl, name) in declared.iter_mut().zip(["plan", "make", "check", "report"]) {
+        decl.name = name.to_owned();
+    }
+    let notes = check_made(&mut bare, &declared);
+    assert_eq!(notes.len(), 1);
+    assert_eq!(tools_of(&bare, "check"), [check_made_tool()]);
+    declared[1].outputs.clear();
+    let mut text_only = json!({
+        "stages": [{"name": "plan"}, {"name": "make"}, {"name": "check"}, {"name": "report"}],
+        "edges": [edge("made", "make", "check")],
+    });
+    assert!(check_made(&mut text_only, &declared).is_empty());
+    assert!(checks_after_makers(&json!({}), &[]).is_empty());
+    // A check two makers lead to is given the tool once, for the first.
+    declared[1].outputs = vec!["audio/*".to_owned()];
+    declared[0].role = StageRole::Make;
+    declared[0].outputs = vec!["image/*".to_owned()];
+    let mut two = json!({
+        "stages": [{"name": "plan"}, {"name": "make"}, {"name": "check"}, {"name": "report"}],
+        "edges": [edge("drawn", "plan", "check"), edge("made", "make", "check")],
+    });
+    assert_eq!(
+        checks_after_makers(&two, &declared),
+        [("check".to_owned(), "plan".to_owned())]
+    );
+    assert_eq!(check_made(&mut two, &declared).len(), 1);
 }

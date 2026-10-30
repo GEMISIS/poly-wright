@@ -31,12 +31,11 @@
 //! - every part of an item of the project's own kinds holds a file: a
 //!   level whose tile map was never attached is a gap, said as
 //!   `level/forest has no tilemap file` ([`empty_parts`]), however well a
-//!   panel would show it; and every JSON data part holds what it is for:
-//!   a tile map with only its size is a gap, said as `level/pond-hop's
-//!   tilemap has no cells` ([`crate::data_parts`]); and every state an
-//!   animated part's index lists has every frame its spec declares for
-//!   it: a frog's idle with 2 of its 4 is a gap, said
-//!   with the button that makes the rest ([`short_frames`]).
+//!   panel would show it; and every part holds to its contract, measured:
+//!   a tile map naming a tile its set lacks, a picture of the wrong size,
+//!   a track of the wrong length or a sprite's index short of a state or
+//!   a frame is a gap, said with the check's finding
+//!   ([`crate::data_parts::problems_of`]).
 //!
 //! - every file the project's code names is there: a sprite sheet or a
 //!   track named by a path its agent never landed at is a gap, said with
@@ -189,15 +188,10 @@ pub(crate) struct Subjects {
     /// The parts of the project's own items that hold no file: each item's
     /// key and the part's name.
     pub(crate) empty: Vec<(String, String)>,
-    /// The data parts of the project's own items that hold a stub, a line
-    /// each: `level/pond-hop's tilemap has no cells`
-    /// ([`crate::data_parts::stubs`]).
+    /// The parts of the project's own items that break their contracts, a
+    /// line each: `level/pond-hop's tilemap at /grid/0/1: expected ...`
+    /// ([`crate::data_parts::problems_of`]).
     pub(crate) stubs: Vec<String>,
-    /// The animated parts of the project's own items with a state short of
-    /// frames: each item's key, the part's name, and how many frames of
-    /// which state it has (`has 2 of 4 idle frames`)
-    /// ([`Service::short_frames_of`]).
-    pub(crate) short: Vec<(String, String, String)>,
     /// The files the project's code names that aren't there, a line each
     /// with its fix ([`crate::references`]).
     pub(crate) missing: Vec<String>,
@@ -331,22 +325,6 @@ fn empty_parts(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String
                 None => format!("{item}'s {part}{NOT_MADE}{label} in {panel}."),
             },
             None => format!("{item} has no {part} file."),
-        })
-        .collect()
-}
-
-/// A line for each animated part in `subjects` with a state short of
-/// frames: what it has, and the button in `specs` that makes the rest,
-/// when one does (`character/frog's sprite has 2 of 4 idle frames; the rest
-/// is not made yet: Regenerate in Characters.`).
-fn short_frames(subjects: &Subjects, specs: &[(PanelSpec, String)]) -> Vec<String> {
-    let short = subjects.short.iter();
-    short
-        .map(|(item, part, has)| match maker_button(specs, item, part) {
-            Some((label, panel, _)) => {
-                format!("{item}'s {part} {has}; the rest{NOT_MADE}{label} in {panel}.")
-            }
-            None => format!("{item}'s {part} {has}."),
         })
         .collect()
 }
@@ -586,7 +564,6 @@ pub(crate) fn gaps(
     }
     lines.extend(unshown);
     lines.extend(empty_parts(subjects, specs));
-    lines.extend(short_frames(subjects, specs));
     lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
     lines.extend(subjects.missing.iter().cloned());
     lines.extend(crate::tuning::untuned(subjects, specs));
@@ -781,7 +758,6 @@ impl Service {
             let parts = parts.map(|part| (part.name.clone(), part.accepts.clone()));
             subjects.parts.insert(id.clone(), parts.collect());
             subjects.empty.extend(self.empty_parts_of(kind));
-            subjects.short.extend(self.short_frames_of(kind));
             subjects.stubs.extend(self.stub_parts_of(catalog, kind));
             // A kind whose schema names no fields has an empty set: unknown.
             let schema = kind.fields.iter();

@@ -89,6 +89,7 @@ mod live_gpu;
 mod live_view;
 mod look_desk;
 mod made;
+mod made_desk;
 mod media;
 mod media_refusal;
 mod migrate;
