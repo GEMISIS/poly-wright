@@ -323,7 +323,7 @@ fn a_length_over_what_every_model_connected_makes_is_refused_at_design() {
     let clip = over_limit(Contract::Video, 12.0, 8.0);
     assert!(clip.expected.starts_with("a clip of at most 8 s"), "{clip}");
     assert!(clip.fix.ends_with("a clip that long"), "{clip}");
-    assert!(exceeds(8.6, 8.0) && !exceeds(8.5, 8.0));
+    assert!(exceeds(8.3, 8.0) && !exceeds(8.2, 8.0));
 }
 
 #[test]

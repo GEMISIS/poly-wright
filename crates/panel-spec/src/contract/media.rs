@@ -2,9 +2,9 @@
 //! clip's size) their specs say.
 //!
 //! A clip model makes the length it makes, whatever the brief says, so a
-//! length is held within [`SECONDS_TOLERANCE`] rather than exactly: a
-//! spec's `seconds` is "about how long", and a file a few hundred
-//! milliseconds off is the same sound to a listener. Whether a sound
+//! length is held within [`SECONDS_TOLERANCE`] of it ([`band`]) rather
+//! than exactly: a spec's `seconds` is "about how long", and a file a few
+//! percent off is the same sound to a listener. Whether a sound
 //! loops seamlessly is heard, not measured, so it is checked by the agent
 //! that made it; [`not_a_loop`] is the one shape that problem has.
 
@@ -13,13 +13,43 @@ use serde_json::Value;
 
 use super::ContractError;
 
-/// How far, in seconds, a sound or clip may run off its spec's `seconds`
-/// and still hold to it. A codec rounds a length to its frame (a 26 ms
-/// MP3 frame, a 21 ms AAC one) and an encoder pads it by about a tenth of
-/// a second, so a 60 s request answered with 60.4 s is the sound asked
-/// for; 61 s is a different length, so the tolerance stays under a
-/// second.
-pub const SECONDS_TOLERANCE: f64 = 0.5;
+/// How far, as a fraction of a spec's `seconds`, a sound or clip may run
+/// off it and still hold to it. A model that ignores the length it is
+/// asked makes a roughly fixed length that varies from take to take (a
+/// 30.4 s clip model made 30.8 s the next time), so a fixed margin can't
+/// hold against it, while a proportion scales with the length: 3% admits
+/// 29.1-30.9 s of a 30 s spec and 58.2-61.8 s of a 60 s one, and still
+/// refuses a different length.
+pub const SECONDS_TOLERANCE: f64 = 0.03;
+
+/// The least, in seconds, the tolerance is allowed to shrink to, so a
+/// very short sound (3% of 1 s is 30 ms) isn't held to
+/// milliseconds: a codec rounds a length to its frame (a 26 ms MP3 frame),
+/// so about two frames either way is the least that is the same sound.
+pub const SECONDS_FLOOR: f64 = 0.05;
+
+/// The lengths, in seconds, a spec of `seconds` admits: the shortest and
+/// the longest. The one place the tolerance's arithmetic lives.
+pub fn band(seconds: f64) -> (f64, f64) {
+    let margin = (seconds * SECONDS_TOLERANCE).max(SECONDS_FLOOR);
+    (seconds - margin, seconds + margin)
+}
+
+/// Whether a file of `made` seconds holds to a spec of `spec_seconds`.
+pub fn within(spec_seconds: f64, made: f64) -> bool {
+    let (least, most) = band(spec_seconds);
+    (least..=most).contains(&made)
+}
+
+/// The tolerance as the contract's own words say it, for a spec's
+/// description: what is admitted of `seconds` is [`band`].
+pub fn tolerance_words() -> String {
+    format!(
+        "A made file within {}% of it (at least {} s either way) holds to it.",
+        SECONDS_TOLERANCE * 100.0,
+        SECONDS_FLOOR
+    )
+}
 
 /// An `audio@1` spec, read.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -65,18 +95,24 @@ impl VideoSpec {
 }
 
 /// What is wrong with a `what` (a sound, a clip) that runs `seconds` held
-/// to `want`: nothing when it is within [`SECONDS_TOLERANCE`].
+/// to `want`: nothing when it is [`within`] it.
 fn check_length(what: &str, seconds: f64, want: f64) -> Vec<ContractError> {
-    match (seconds - want).abs() <= SECONDS_TOLERANCE {
+    match within(want, seconds) {
         true => Vec::new(),
-        false => vec![
-            ContractError::new(
-                "",
-                format!("a {what} of about {want} s (within {SECONDS_TOLERANCE} s)"),
-                format!("one of {seconds:.1} s"),
-            )
-            .fix("make it again at the spec's length, or change the spec's seconds"),
-        ],
+        false => {
+            let (least, most) = band(want);
+            vec![
+                ContractError::new(
+                    "",
+                    format!(
+                        "a {what} of about {want} s (within {}%, {least:.1}-{most:.1} s)",
+                        SECONDS_TOLERANCE * 100.0
+                    ),
+                    format!("one of {seconds:.1} s"),
+                )
+                .fix("make it again at the spec's length, or change the spec's seconds"),
+            ]
+        }
     }
 }
 
@@ -88,7 +124,7 @@ pub(super) fn check_sound(spec: &AudioSpec, seconds: f64) -> Vec<ContractError> 
 }
 
 /// What is wrong with a clip of `size` that runs `seconds` held to `spec`:
-/// its size exactly, its length within [`SECONDS_TOLERANCE`].
+/// its size exactly, its length [`within`] the tolerance.
 pub(super) fn check_clip(spec: &VideoSpec, size: (u32, u32), seconds: f64) -> Vec<ContractError> {
     let mut errors = Vec::new();
     if size != spec.size() {

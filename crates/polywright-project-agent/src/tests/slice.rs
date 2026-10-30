@@ -726,7 +726,9 @@ fn a_slice_s_music_that_lands_short_is_held_with_the_finding_and_the_limit_is_le
     assert!(held, "{:?}", record.status);
     let notes = record.result.unwrap().notes.join("\n");
     assert!(
-        notes.contains("expected a sound of about 60 s (within 0.5 s), found one of 30.8 s"),
+        notes.contains(
+            "expected a sound of about 60 s (within 3%, 58.2-61.8 s), found one of 30.8 s"
+        ),
         "{notes}"
     );
     assert!(!h.rig.project.root.join("music/theme-music.wav").exists());

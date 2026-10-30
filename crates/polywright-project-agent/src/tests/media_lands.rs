@@ -172,8 +172,13 @@ pub(crate) fn composing_listing(
 /// [`SOUND`] holding to `audio@1` at 60 s, looping: what live run 16's
 /// level music asked.
 pub(crate) fn timed_sound() -> String {
+    timed_sound_of(60)
+}
+
+/// [`timed_sound`] asking `seconds`.
+fn timed_sound_of(seconds: u32) -> String {
     format!(
-        "{}\ncontract = \"audio@1\"\nspec = {{ seconds = 60, loop = true }}\n[layout]{}",
+        "{}\ncontract = \"audio@1\"\nspec = {{ seconds = {seconds}, loop = true }}\n[layout]{}",
         SOUND.split("[layout]").next().unwrap(),
         SOUND.split("[layout]").nth(1).unwrap()
     )
@@ -498,7 +503,7 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
     assert!(
         notes.contains(
             "it breaks its contract audio@1:\nat the whole: expected a sound of about 60 s \
-             (within 0.5 s), found one of 30.8 s"
+             (within 3%, 58.2-61.8 s), found one of 30.8 s"
         ),
         "{notes}"
     );
@@ -506,6 +511,26 @@ fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_ma
     assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), Some((60.0, 30.8)));
     let written = toml::to_string(&h.rig.settings.inner.load().unwrap()).unwrap();
     assert!(!written.contains("google"), "{written}");
+    h.stop();
+}
+
+#[test]
+fn music_a_model_makes_a_little_off_its_length_lands_within_the_tolerance() {
+    // Live run 17: the probe measured Lyria at 30.4 s, the spec asked 30,
+    // and the take ran 30.8 s: within 3%, so it lands whole.
+    let (mut h, task) = composing_into(&timed_sound_of(30));
+    h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    finish(&h, &task, &passed("A 30 s loop."), vec![the_wav(30.8)]);
+    let record = ended(&mut h, &task);
+    assert_eq!(record.status, TaskStatus::Succeeded);
+    h.until("the task lands", &|seen: &[Event]| {
+        seen.iter().any(|e| {
+            matches!(e, Event::TaskUpdated(record)
+                if record.disposition == TaskDisposition::Landed)
+        })
+    });
+    assert!(h.rig.project.root.join("sounds").exists());
+    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
     h.stop();
 }
 

@@ -26,7 +26,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use panel_spec::contract::media::SECONDS_TOLERANCE;
+use panel_spec::contract::media::band;
 use panel_spec::contract::{
     self, Contract, ContractError, ContractRef, Need, sprite, sprite::SpriteSpec, tile_map::MapSpec,
 };
@@ -387,10 +387,10 @@ pub fn no_ceiling(_: &KindDef, _: &PartSlot) -> Option<f64> {
 }
 
 /// Whether a `seconds` asked of a model with the ceiling `limit` is more
-/// than it makes: over the limit by more than the tolerance a landed
-/// length is held within, since a spec that close to the limit lands.
+/// than it makes: past the longest length a spec of `limit` seconds
+/// admits ([`band`]), since a spec that close to the limit lands.
 pub fn exceeds(seconds: f64, limit: f64) -> bool {
-    seconds > limit + SECONDS_TOLERANCE
+    seconds > band(limit).1
 }
 
 /// The problem with a sound or clip (`contract`) whose spec asks for
