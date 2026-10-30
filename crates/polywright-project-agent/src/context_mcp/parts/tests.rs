@@ -314,7 +314,12 @@ fn deck() -> Fixture {
     let text = "id: deck\nname: Deck\nparts:\n  - { name: cards, accepts: [\"image/*\"], many: true, contract: image@1, spec: { width: 8, height: 8, pieces: [{ name: cover }, { name: back }, { name: spine }] } }\n";
     let kind: KindDef = panel_spec::yaml::from_yaml(text).unwrap();
     items.save_kind(&kind).unwrap();
-    let spring = ItemRecord::new(KindId::new("deck").unwrap(), ItemId("spring".to_owned()));
+    let mut spring = ItemRecord::new(KindId::new("deck").unwrap(), ItemId("spring".to_owned()));
+    // It holds a picture already, which pointing the part elsewhere drops.
+    let old = panel_spec::path::ProjectPath::new("art/spring-old.png").unwrap();
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    let held = polywright_context::item::PartRef::detect("cards", old, vec![1], &registry);
+    spring.parts.push(held);
     items.save_item(&spring).unwrap();
     f.desk(|desk| {
         desk.scope.mutate_items.insert("deck/spring".to_owned());

@@ -259,6 +259,18 @@ fn asked_for_what_is_missing_it_draws_only_the_tiles_whose_file_is_gone() {
         .unwrap();
     let drawn: Vec<u32> = job.pieces.iter().map(|piece| piece.n).collect();
     assert_eq!(drawn, [2, 3, 4, 5, 6]);
+    // With every file there, there is nothing to draw, and it is said.
+    let names = ["grass", "dirt", "stone", "water", "leaf", "flower"];
+    for name in names {
+        let path = format!("art/tiles/pond-tiles-{name}.png");
+        std::fs::write(root.path().join(&path), b"png").unwrap();
+        if !set.parts.iter().any(|held| held.path.as_str() == path) {
+            set.parts.push(part("tiles", &path, "image/png", b"png"));
+        }
+    }
+    let at = (&hop_catalog(), Some(&aim), Some(&set));
+    let all = prepare((&agent, &agent.graph), &args, at, root.path());
+    assert!(all.unwrap_err().contains("every one of the 6 pieces"));
 }
 
 fn stage<'a>(graph: &'a Value, name: &str) -> &'a Value {
