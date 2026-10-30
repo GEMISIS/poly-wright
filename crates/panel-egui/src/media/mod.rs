@@ -87,6 +87,17 @@ pub fn file_of<'a>(slice: &'a ModelSlice, mime: &str) -> Option<(&'a SliceItem, 
     }
 }
 
+/// The name of the part `slice` shows (`hero.sprite`: its item and slot,
+/// or the item alone for an item's slice), for a panel's views of one part
+/// to share their invalid notice; empty for a slice that is no part.
+pub fn part_name(slice: &ModelSlice) -> String {
+    match slice {
+        ModelSlice::Asset { item, slot } => format!("{}.{slot}", item.key),
+        ModelSlice::Item { item } => item.key.clone(),
+        _ => String::new(),
+    }
+}
+
 /// The item and part a media view shows, as [`file_of`] finds them; for an
 /// asset slice whose item has no file in its slot yet, a part of that
 /// slot not made, so the view says so (and its make button still works)

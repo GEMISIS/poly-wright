@@ -128,14 +128,66 @@ pub struct Invalid<'a> {
     /// The fix offered (its label) and whether it can be pressed now;
     /// `None` when there is none.
     pub fix: Option<(&'a str, bool)>,
+    /// The part, named (`hero.sprite`): a panel shows its full notice once
+    /// per part, and the views after the first say `same as above`. Empty
+    /// for a notice that is never shared.
+    pub part: &'a str,
+}
+
+/// What a view says in place of a notice an earlier view of its panel
+/// already showed for the same part.
+pub const SAME_AS_ABOVE: &str = "same as above";
+
+/// Where egui's memory keeps the parts whose notice was drawn this pass.
+const NOTICED: &str = "invalid parts noticed";
+
+/// Forget the parts noticed, for a panel to start its own.
+pub fn forget_notices(ui: &Ui) {
+    ui.data_mut(|data| data.remove::<Noticed>(egui::Id::unique(NOTICED)));
+}
+
+/// The parts noticed so far, and the pass they were noticed in.
+#[derive(Clone, Default)]
+struct Noticed {
+    pass: u64,
+    parts: Vec<String>,
+}
+
+/// Note that `part` has its notice, and whether it had one already this
+/// pass (a new pass starts over).
+fn seen_before(ui: &Ui, part: &str) -> bool {
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|data| {
+        let noticed = data.get_temp_mut_or_default::<Noticed>(egui::Id::unique(NOTICED));
+        if noticed.pass != pass {
+            *noticed = Noticed {
+                pass,
+                parts: Vec::new(),
+            };
+        }
+        let seen = noticed.parts.iter().any(|noticed| noticed == part);
+        if !seen {
+            noticed.parts.push(part.to_owned());
+        }
+        seen
+    })
 }
 
 /// A part that does not hold to its contract: its title, its first
 /// [`MAX_REASONS`] problems (and how many more), and its fix, with the
 /// words that its agent can remake it ([`ASK_AGENT`]). Never
 /// reinterpreted, never fixed by itself: `true` only on a press of the
-/// fix.
+/// fix. A part named in `invalid.part` shows all of this once per panel;
+/// a later view of it shows one grey line ([`SAME_AS_ABOVE`]).
 pub fn invalid(ui: &mut Ui, theme: &Theme, invalid: &Invalid<'_>) -> bool {
+    if !invalid.part.is_empty() && seen_before(ui, invalid.part) {
+        ui.label(
+            egui::RichText::new(format!("{SAME_AS_ABOVE}: {}", invalid.part))
+                .size(theme.caption_size)
+                .color(theme.text_tertiary),
+        );
+        return false;
+    }
     let mut pressed = false;
     egui::Frame::NONE
         .fill(theme.warn.gamma_multiply(0.12))

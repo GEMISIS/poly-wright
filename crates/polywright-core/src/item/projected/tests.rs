@@ -346,6 +346,32 @@ fn a_long_first_message_names_a_conversation_cut_short() {
 }
 
 #[test]
+fn a_title_is_cut_at_a_word_never_inside_one() {
+    // Live run 16's Decisions & Chats: a quote cut mid-word.
+    assert_eq!(cut("one two three", 8), "one two\u{2026}");
+    assert_eq!(cut("one two three", 7), "one two\u{2026}");
+    assert_eq!(cut("one two three", 9), "one two\u{2026}");
+    assert_eq!(cut("unbroken", 4), "unbr\u{2026}");
+}
+
+#[test]
+fn a_conversation_that_cut_its_title_keeps_the_whole_first_line() {
+    let id = ConversationId("conv_1".to_string());
+    let line = "word ".repeat(30).trim_end().to_owned();
+    let mut first = message(1);
+    if let TranscriptRecord::Message { message } = &mut first {
+        message.content = MessageContent::Text {
+            text: format!("{line}\nsecond line"),
+        };
+    }
+    let item = conversation_item(&id, &[first]);
+    fits(&item);
+    assert_eq!(item.fields["opening"], line.as_str());
+    let short = conversation_item(&id, &[message(1)]);
+    assert!(!short.fields.contains_key("opening"));
+}
+
+#[test]
 fn everything_a_store_keeps_reads_as_items() {
     let store = MemoryStateStore::default();
     store

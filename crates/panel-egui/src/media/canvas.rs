@@ -431,10 +431,6 @@ impl ViewComponent for ImageCanvas {
                 }
             });
         }
-        // What the view needs at least over its pane's pinned controls:
-        // what stands over the picture, the least picture and its row.
-        let above = ui.cursor().top() - top;
-        crate::view::keep_least_height(ui, cx, above + MIN_FILLED + FILLED_UNDER);
         let made = is_made(part);
         let texture = made
             .then(|| composite::picture(ui, cx, item, part))
@@ -445,12 +441,14 @@ impl ViewComponent for ImageCanvas {
         let frames = (props.value("grid") != Some(&Value::Bool(false)))
             .then(|| sheet_cells(item, part, size))
             .flatten();
+        let noticed = ui.cursor().top();
         let frames = match frames {
             Some(Err(errors)) => {
                 let invalid = states::Invalid {
                     title: crate::media::frames::INVALID_SPRITE,
                     errors: &errors,
                     fix: None,
+                    part: &super::part_name(slice),
                 };
                 states::invalid(ui, cx.theme, &invalid);
                 None
@@ -458,6 +456,21 @@ impl ViewComponent for ImageCanvas {
             Some(Ok(frames)) => Some(frames),
             None => None,
         };
+        // What the view needs at least over its pane's pinned controls:
+        // what stands over the picture (a sprite's notice whole: never
+        // clipped to its title), the least picture and its row.
+        // A notice is the view's own: the least picture is left to scroll
+        // under it, so its pane grows to the whole card, the pane under it
+        // yielding.
+        let above = ui.cursor().top() - top;
+        let picture = if ui.cursor().top() > noticed {
+            0.0
+        } else {
+            MIN_FILLED + FILLED_UNDER
+        };
+        crate::view::keep_least_height(ui, cx, above + picture);
+        let whole = if picture == 0.0 { above } else { 0.0 };
+        crate::view::keep_whole_height(ui, cx, whole);
         let missing = if made { LOADING } else { NO_PICTURE };
         let label = format!("{} ({})", crate::views::item_title(item), file_name(part));
         let (response, viewport) = show_picture(

@@ -60,11 +60,15 @@ impl Service {
         if !self.store.exists() {
             return Err(NO_STATE.to_string());
         }
-        let hash = self.restore_panel(&args.id, args.version, ChangedBy::Agent)?;
+        let restored = self.restore_panel(&args.id, args.version, ChangedBy::Agent)?;
+        let note = restored
+            .note()
+            .map(|note| format!(" It {note}."))
+            .unwrap_or_default();
         Ok(format!(
-            "Restored version {} of the panel \"{}\": it is at version {hash} now, and the \
-             version before it is kept too.",
-            args.version, args.id
+            "Restored version {} of the panel \"{}\": it is at version {} now, and the \
+             version before it is kept too.{note}",
+            args.version, args.id, restored.hash
         ))
     }
 }
