@@ -171,9 +171,24 @@ pub(super) fn holds_contract(
     let name = path.rsplit('/').next().unwrap_or(path);
     let mime = detect_mime(bytes, name, &registry(run));
     let load = |key: &ItemKey| lookup(run, key);
-    match files::check_file(&catalog, &record, slot, (bytes, mime.as_str()), None, &load) {
-        Some(Err(errors)) => Err(refusal(
+    let file = (bytes, mime.as_str());
+    if let Some(Err(errors)) = files::check_file(&catalog, &record, slot, file, None, &load) {
+        return Err(refusal(
             &format!("the file breaks the contract of {item}'s {slot}; fix it and propose again"),
+            &errors,
+        ));
+    }
+    // Pointing the part at a file makes it the part's only file, so a set
+    // of pictures that file doesn't complete is refused, as landing and the
+    // gap review say it.
+    let mut alone = record.clone();
+    alone.parts.retain(|part| part.slot != slot);
+    match files::check_pieces(&catalog, &alone, slot, &[path]) {
+        Some(Err(errors)) => Err(refusal(
+            &format!(
+                "the file alone isn't the set {item}'s {slot} holds to its contract; the \
+                 pieces are drawn together by a task, not pointed at one at a time"
+            ),
             &errors,
         )),
         _ => Ok(()),

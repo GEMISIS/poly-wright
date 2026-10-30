@@ -257,3 +257,84 @@ fn any_part_s_file_is_measured_and_held_to_its_contract() {
     let errors = check_file(&catalog, &odd, "map", file, None, &found);
     assert_eq!(errors.unwrap().unwrap_err()[0].pointer, "/width");
 }
+
+fn deck() -> KindCatalog {
+    let kind: KindDef = toml::from_str(
+        r#"
+id = "deck"
+name = "Deck"
+[[parts]]
+name = "cards"
+accepts = ["image/*"]
+many = true
+contract = "image@1"
+spec = { width = 8, height = 8, pieces = [{ name = "cover", look = "a red door" }, { name = "back" }, { name = "spine" }] }
+[[parts]]
+name = "logo"
+accepts = ["image/*"]
+contract = "image@1"
+spec = { width = 8, height = 8 }
+"#,
+    )
+    .unwrap();
+    let (catalog, problems) = KindCatalog::with_project(vec![kind]);
+    assert!(problems.is_empty(), "{problems:?}");
+    catalog
+}
+
+/// The deck `spring` holding the pictures at `files`, in its cards part.
+fn deck_of(files: &[&str]) -> ItemRecord {
+    let mut deck = record("deck/spring");
+    let registry = leviath_core::mime::MimeRegistry::builtin();
+    for file in files {
+        let path = panel_spec::path::ProjectPath::new(file).unwrap();
+        let part = crate::item::PartRef::detect("cards", path, vec![1], &registry);
+        deck.parts.push(part);
+    }
+    deck
+}
+
+#[test]
+fn a_set_of_pictures_is_held_to_the_pieces_its_spec_names() {
+    let catalog = deck();
+    let all = [
+        "art/spring-cover.png",
+        "art/spring-back.png",
+        "art/spring-spine.png",
+    ];
+    let whole = check_pieces(&catalog, &deck_of(&all), "cards", &[]);
+    let names = ["cover", "back", "spine"].map(str::to_owned).to_vec();
+    assert_eq!(whole, Some(Ok(FileFacts::Pieces(names))));
+    // Two of three: the third is missing at its place in the spec.
+    let two = check_pieces(&catalog, &deck_of(&all[..2]), "cards", &[]);
+    let errors = two.unwrap().unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].pointer, "/pieces/2");
+    assert!(errors[0].fix.contains("\"spine\""));
+    // Files about to be kept count too.
+    let more = check_pieces(&catalog, &deck_of(&all[..2]), "cards", &[all[2]]);
+    assert!(more.unwrap().is_ok());
+    // A file of no piece is extra.
+    let extra = deck_of(&[all[0], all[1], all[2], "art/spring-title.png"]);
+    let errors = check_pieces(&catalog, &extra, "cards", &[])
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].pointer, "/pieces/3");
+    // A part that keeps one picture, or none, is no set.
+    assert_eq!(check_pieces(&catalog, &deck_of(&all), "logo", &[]), None);
+    assert_eq!(check_pieces(&catalog, &deck_of(&all), "nothing", &[]), None);
+}
+
+#[test]
+fn a_set_whose_item_gives_a_spec_it_cannot_read_is_that_problem() {
+    let catalog = deck();
+    let mut broken = deck_of(&[]);
+    broken
+        .fields
+        .insert("pieces".to_owned(), json!([{"name": "A b"}]));
+    let errors = check_pieces(&catalog, &broken, "cards", &[])
+        .unwrap()
+        .unwrap_err();
+    assert!(errors[0].pointer.starts_with("/pieces"), "{errors:?}");
+}

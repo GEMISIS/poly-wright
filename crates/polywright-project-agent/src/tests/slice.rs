@@ -792,8 +792,8 @@ fn a_slice_s_music_set_within_what_its_model_was_measured_to_make_lands() {
 #[test]
 fn a_slot_of_many_pictures_is_drawn_as_its_part_says_never_as_a_count_of_the_plan_s() {
     // Its design plans on a text model and draws on a picture model, so
-    // one task draws the part's pieces a file a piece: how many is the
-    // part's to say (its files, else one), never the plan's.
+    // one task draws the part's pieces a file a piece: which and how many
+    // is the part's spec's to say (its `pieces`), never the plan's.
     let (mut h, _, planner) = planning("autonomous");
     let mut artist = super::routing::mine("artist", Vec::new(), false);
     artist.graph = crate::slice_build::tests::one_picture(|graph| {
@@ -808,7 +808,16 @@ fn a_slot_of_many_pictures_is_drawn_as_its_part_says_never_as_a_count_of_the_pla
     h.rig.backend.inner.on_models(Ok(models));
     let mut kinds = h.rig.store.inner.load_kinds().unwrap();
     let enemy = kinds.iter_mut().find(|kind| kind.id.as_str() == "enemy");
-    enemy.unwrap().parts[0].many = true;
+    let part = &mut enemy.unwrap().parts[0];
+    part.many = true;
+    part.spec.insert(
+        "pieces".to_owned(),
+        json!([
+            {"name": "idle", "look": "standing still"},
+            {"name": "angry", "look": "teeth bared"},
+            {"name": "asleep"},
+        ]),
+    );
     for kind in &kinds {
         h.rig.store.inner.save_kind(kind).unwrap();
     }
@@ -835,10 +844,21 @@ fn a_slot_of_many_pictures_is_drawn_as_its_part_says_never_as_a_count_of_the_pla
         (landing.slot.as_deref(), landing.count),
         (Some("sprite"), None)
     );
-    assert_eq!(landing.pieces.unwrap().pieces.len(), 1);
+    assert_eq!(landing.pieces.unwrap().pieces.len(), 3);
     let draws = request.graph["stages"].as_array().unwrap().iter();
     let draws = draws.filter(|stage| stage["name"].as_str().unwrap().starts_with("draw_"));
-    assert_eq!(draws.count(), 1);
+    assert_eq!(draws.count(), 3);
+    // The brief the run is sent names every piece, with its look.
+    let brief = request.context.iter().find(|(input, _)| input == "pieces");
+    let brief = &brief.unwrap().1;
+    for said in [
+        "3 separate pictures",
+        "piece 1 (idle): standing still: save it as .pw-pieces/1.png",
+        "piece 2 (angry): teeth bared",
+        "piece 3 (asleep): save it as .pw-pieces/3.png",
+    ] {
+        assert!(brief.contains(said), "{said}: {brief}");
+    }
     h.stop();
 }
 

@@ -248,6 +248,30 @@ fn whole(most: u32, description: &str) -> Value {
     json!({"type": "integer", "minimum": 1, "maximum": most, "description": description})
 }
 
+/// What is wrong with the names in `list`, an array of objects with a
+/// `name` (`what` each is, such as `tile`) at `base`: each is named once.
+fn unique_names(list: &Value, base: &str, what: &str) -> Vec<ContractError> {
+    let names: Vec<&str> = list
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["name"].as_str())
+        .collect();
+    names
+        .iter()
+        .enumerate()
+        .filter(|(at, name)| names[..*at].contains(name))
+        .map(|(at, name)| {
+            ContractError::new(
+                &format!("{base}/{at}/name"),
+                format!("a name no other {what} has"),
+                format!("{name:?} again"),
+            )
+            .fix(format!("give each {what} its own name"))
+        })
+        .collect()
+}
+
 /// A switch, `default` when left out.
 fn switch(default: bool, description: &str) -> Value {
     json!({"type": "boolean", "default": default, "description": description})
@@ -336,6 +360,7 @@ impl Contract {
                 "height": whole(image::MAX_SIDE, "Its height in pixels."),
                 "alpha": switch(false, "Whether its background is transparent."),
                 "pixel_art": switch(false, "Whether it is pixel art, scaled with hard edges."),
+                "pieces": image::pieces_schema(),
             }),
             Self::TileSheet => tile_sheet::spec_properties(),
             Self::SpriteAnimation => sprite::spec_properties(),
@@ -468,6 +493,7 @@ pub fn resolve(
     }
     if errors.is_empty() {
         errors = match contract {
+            Contract::Image => image::check_spec(&spec),
             Contract::TileSheet => tile_sheet::check_spec(&spec),
             Contract::SpriteAnimation => sprite::check_spec(&spec),
             Contract::Data => match schema::check(&spec["schema"]) {
@@ -551,6 +577,9 @@ pub enum FileFacts {
         /// How long it runs.
         seconds: f64,
     },
+    /// The set of pictures a part that keeps many holds: the name of each
+    /// piece it has a file of ([`image::piece_name`]), one for each file.
+    Pieces(Vec<String>),
     /// A JSON file, parsed.
     Json(Value),
     /// Anything else: only its type is known.
@@ -565,7 +594,7 @@ impl FileFacts {
     /// `application` for JSON), and its subtype when that is known.
     fn mime(&self) -> (&str, Option<&str>) {
         match self {
-            Self::Image { .. } => ("image", None),
+            Self::Image { .. } | Self::Pieces(_) => ("image", None),
             Self::Audio { .. } => ("audio", None),
             Self::Video { .. } => ("video", None),
             Self::Json(_) => ("application", Some("json")),
@@ -618,6 +647,7 @@ impl FileFacts {
                 height,
                 seconds,
             } => format!("a {width}x{height} clip of {seconds:.1} s"),
+            Self::Pieces(names) => format!("pictures of the pieces {}", names.join(", ")),
             Self::Json(value) => format!("JSON: {}", pointer::describe(value)),
             Self::Other { mime } => format!("a file of {mime}"),
         }
@@ -690,23 +720,26 @@ pub fn check(
     linked: &Linked,
 ) -> Vec<ContractError> {
     let found = match contract.contract {
-        Contract::Image => picture(contract, facts).map(|(width, height, alpha)| {
-            let Some(image) = image::ImageSpec::of(spec) else {
-                return vec![unreadable_spec(contract)];
-            };
-            let mut errors = image::check_size((width, height), image.size());
-            if image.alpha && !alpha {
-                errors.push(
-                    ContractError::new(
-                        "",
-                        "a picture with a transparent background (an alpha channel)",
-                        "one without an alpha channel",
-                    )
-                    .fix("make it again on a transparent background, kept as a PNG"),
-                );
-            }
-            errors
-        }),
+        Contract::Image => match facts {
+            FileFacts::Pieces(names) => Ok(image::check_pieces(spec, names)),
+            _ => picture(contract, facts).map(|(width, height, alpha)| {
+                let Some(image) = image::ImageSpec::of(spec) else {
+                    return vec![unreadable_spec(contract)];
+                };
+                let mut errors = image::check_size((width, height), image.size());
+                if image.alpha && !alpha {
+                    errors.push(
+                        ContractError::new(
+                            "",
+                            "a picture with a transparent background (an alpha channel)",
+                            "one without an alpha channel",
+                        )
+                        .fix("make it again on a transparent background, kept as a PNG"),
+                    );
+                }
+                errors
+            }),
+        },
         Contract::TileSheet => picture(contract, facts).map(|(width, height, _)| {
             match tile_sheet::SheetSpec::of(spec) {
                 Some(sheet) => tile_sheet::check_picture((width, height), &sheet),
