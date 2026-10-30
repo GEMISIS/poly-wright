@@ -197,6 +197,27 @@ fn a_project_s_files_follow_its_ignore_files_without_git() {
 }
 
 #[test]
+fn a_folder_its_tool_tags_as_a_cache_is_left_out() {
+    // Live run 12 landed 17 files of Godot's editor cache. A folder a tool
+    // tags as its cache (the Cache Directory Tagging Specification, which
+    // Cargo's `target/` follows) is never the project's, ignore file or
+    // not; a tag without the signature tags nothing.
+    let temp = TempProject::new()
+        .with_file(
+            "target/CACHEDIR.TAG",
+            &format!("{CACHE_TAG}\n# made by cargo\n"),
+        )
+        .with_file("target/debug/app", "bin\n")
+        .with_file("notes/CACHEDIR.TAG", "just a note\n")
+        .with_file("notes/a.md", "a\n")
+        .with_file("src/main.rs", "fn main() {}\n");
+    assert_eq!(
+        project_files(temp.path()).unwrap(),
+        set(&["notes/CACHEDIR.TAG", "notes/a.md", "src/main.rs"])
+    );
+}
+
+#[test]
 fn panel_folders_are_walked_whatever_the_ignore_files_say() {
     let temp = TempProject::new()
         .with_file(".gitignore", "build/\n*.js\n")
@@ -440,4 +461,77 @@ fn putting_nothing_removes_the_file_and_its_empty_folders() {
     assert_eq!(fs::read_to_string(root.join("a/b/c.txt")).unwrap(), "d\n");
     put(root, &root.join("a/b/c.txt"), None, None, "a/b/c.txt").unwrap();
     assert!(!root.join("a").exists());
+}
+
+/// A project with every rule landing walks by: ignore files at two
+/// depths, a whitelist, a tagged cache, PolyWright's own state and its
+/// panels, and git's folder.
+fn ruled() -> TempProject {
+    TempProject::new()
+        .with_file(".gitignore", "/.godot/\n*.log\nbuild/\n!keep.log\n[\n")
+        .with_file("src/.gitignore", "generated.js\n")
+        .with_file("src/.ignore", "!generated.js\nlocal.js\n")
+        .with_file("docs/.ignore", "draft.md\n")
+        .with_file(".godot/imported/tiles.png-1a2b.ctex", "c\n")
+        .with_file("art/tiles.png", "p\n")
+        .with_file("art/.godot/kept.txt", "k\n")
+        .with_file("src/app.js", "app\n")
+        .with_file("src/generated.js", "gen\n")
+        .with_file("src/local.js", "l\n")
+        .with_file("debug.log", "log\n")
+        .with_file("keep.log", "log\n")
+        .with_file("build/keep.log", "log\n")
+        .with_file("docs/draft.md", "draft\n")
+        .with_file("target/CACHEDIR.TAG", &format!("{CACHE_TAG}\n"))
+        .with_file("target/debug/app", "bin\n")
+        .with_file(".git/HEAD", "ref\n")
+        .with_file(".polywright/tasks/t.json", "{}\n")
+        .with_file(".polywright/panels/build/a.log", "\n")
+}
+
+#[test]
+fn a_path_is_skipped_exactly_when_the_walk_leaves_it_out() {
+    // The gap review asks of files that may not be there what landing
+    // walks by for files that are: the two never disagree.
+    let temp = ruled();
+    let root = temp.path();
+    let walked = project_files(root).unwrap();
+    let every = plain_files(root).unwrap();
+    for path in &every {
+        assert_eq!(skips(root, path), !walked.contains(path), "{path}");
+    }
+    assert!(
+        walked.contains("src/generated.js"),
+        "its .ignore whitelists it"
+    );
+    assert!(walked.contains("keep.log"));
+    assert!(!walked.contains("build/keep.log"), "its folder is left out");
+}
+
+#[test]
+fn a_path_that_is_not_there_is_skipped_by_the_same_rules() {
+    // Live run 14: a Godot `.import` file names its imported copy under
+    // `res://.godot/imported/`, which the project's `.gitignore` leaves
+    // out and which is never landed.
+    let temp = TempProject::new()
+        .with_file(".gitignore", "/.godot/\n")
+        .with_file("target/CACHEDIR.TAG", &format!("{CACHE_TAG}\n"));
+    let root = temp.path();
+    for skipped in [
+        ".godot/imported/pond-meadow-tiles.png-38e3.ctex",
+        ".godot/imported/level-1-music.mp3-12ab.mp3str",
+        "target/release/app",
+        ".git/config",
+        ".polywright/tasks/t.json",
+    ] {
+        assert!(skips(root, skipped), "{skipped}");
+    }
+    for kept in [
+        "art/tilesets/gone.png",
+        "levels/.godot/x.png",
+        ".polywright/panels/a.json",
+        "",
+    ] {
+        assert!(!skips(root, kept), "{kept}");
+    }
 }

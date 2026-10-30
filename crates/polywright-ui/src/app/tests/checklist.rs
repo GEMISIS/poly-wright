@@ -291,7 +291,7 @@ fn meta_left_out_report() -> SetupReport {
 }
 
 /// Settings' "Let specialists use Meta" button, or with `popover` the one
-/// that confirms it, the lowest on screen.
+/// that confirms it, the one beside its words.
 fn let_specialists_use_meta(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> {
     let mut buttons: Vec<_> = rig
         .harness
@@ -299,10 +299,21 @@ fn let_specialists_use_meta(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> 
         .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
         .collect();
     buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    // The popover keeps inside Settings' sheet, so it opens below the row's
+    // button or above it: its button is the one beside the confirmation's
+    // words, and the row's is the other.
+    let Some(words) = rig.harness.query_all_by_label(META_CONFIRM).next() else {
+        return buttons.remove(0);
+    };
+    let words = words.rect().center().y;
+    buttons.sort_by(|a, b| {
+        let (a, b) = (a.rect().center().y - words, b.rect().center().y - words);
+        a.abs().total_cmp(&b.abs())
+    });
     if popover {
-        buttons.pop().expect("the popover's button")
-    } else {
         buttons.remove(0)
+    } else {
+        buttons.pop().expect("the row's button")
     }
 }
 

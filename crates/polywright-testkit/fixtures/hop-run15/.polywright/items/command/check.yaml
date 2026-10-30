@@ -1,0 +1,17 @@
+id: check
+kind: command
+created: "2026-10-29T21:22:43.422207Z"
+updated: "2026-10-29T21:22:43.422207Z"
+fields:
+  argv:
+    - test
+    - "-x"
+    - /Applications/Godot.app/Contents/MacOS/Godot
+  category: check
+  title: "Check: test -x"
+provenance:
+  created_by:
+    type: system
+  modified_by:
+    type: system
+version: 1

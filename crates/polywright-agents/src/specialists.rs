@@ -13,7 +13,7 @@
 //! declared models are configured and capable, then reports gaps without
 //! rewriting the graph.
 //!
-//! The stages that decide how the work goes (the panel planner's plan, the
+//! The stages that decide how the work goes (the panel designer's plan, the
 //! coder's discover and plan, project setup's plan, the agent creator's
 //! study, the conflict resolver's resolve and review, and the investigator
 //! for a scope question) may ask the user with Leviath's `ask_user_choice`,
@@ -23,11 +23,10 @@
 //! autonomy says to ask about. Fan-out workers and the stages that build,
 //! implement or report never ask.
 //!
-//! The panel designer is two graphs: the planner, which only reads and
-//! hands back a brief per panel, and the builder, which fans out to one
-//! worker per brief, each a stage of its own graph, so nothing has to be
-//! installed for it either. Its builders' answers are checked against the
-//! panel schema PolyWright adds here.
+//! The panel designer plans which panels serve the project's jobs, then
+//! fans out to one writer per panel, each a stage of its own graph, so
+//! nothing has to be installed for it either. Its writers' answers and its
+//! summary are checked against the schemas PolyWright adds here.
 //!
 //! Every output stage submits once and then ends its turn without a tool
 //! call: a model that keeps calling `submit_output` would otherwise keep the
@@ -49,12 +48,12 @@
 //! work around a denial.
 
 use polywright_backend::SpecialistDefinition;
-use polywright_backend::tools::{PANEL_BUILDER_STAGE, RESOLVE_FILE_STAGE};
-use serde_json::Value;
+use polywright_backend::tools::RESOLVE_FILE_STAGE;
+use serde_json::{Value, json};
 
 use crate::{
     AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
-    PANEL_BUILDER_ID, PANEL_DESIGNER_ID, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    PANEL_DESIGNER_ID, PANEL_WRITER_STAGE, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
@@ -64,12 +63,14 @@ const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
 const CONFLICT_RESOLVER: &str = include_str!("graphs/conflict_resolver.toml");
-const PANEL_PLANNER: &str = include_str!("graphs/panel_planner.toml");
-const PANEL_BUILDER: &str = include_str!("graphs/panel_builder.toml");
+const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
 
 /// The agent creator. Its `examples` region is seeded with the
-/// investigator's graph as JSON, and its output stage's schema is the
-/// `SpecialistDraft` PolyWright parses its answer into.
+/// investigator's graph as JSON, and its output stage is held to the
+/// `SpecialistDraft` schema PolyWright parses its answer into: Leviath
+/// refuses a submission that is not one whole JSON object of that shape
+/// (a stray `}`, a closing fence, a missing field) back to the creator,
+/// before PolyWright's own check (`check_design`) sees it.
 pub(crate) fn agent_creator() -> SpecialistDefinition {
     let mut definition = specialist(
         AGENT_CREATOR_ID,
@@ -82,73 +83,29 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
     );
     let example = graph(INVESTIGATOR).to_string();
     seed(&mut definition.graph, "examples", example);
-    say_schema(&mut definition.graph, crate::tools::specialist_draft());
+    set_schema(&mut definition.graph, crate::tools::specialist_draft());
     definition
 }
 
-/// Say `schema` in the instructions of `graph`'s output stage, as Leviath
-/// says an output schema, without making it Leviath's to check: Leviath
-/// parses a submission held to a schema strictly, and refuses a definition
-/// followed by a stray `}` or a closing fence before PolyWright's own check
-/// (the agent creator's `check_design`), which reads the first whole JSON
-/// value and holds it to the same shape, sees it.
-fn say_schema(graph: &mut Value, schema: Value) {
-    let output = graph["stages"]
-        .as_array_mut()
-        .expect("a graph has stages")
-        .iter_mut()
-        .find(|stage| stage["mode"] == "output")
-        .expect("a graph has an output stage");
-    let said = output["output"]["instructions"]
-        .as_str()
-        .unwrap_or_default()
-        .to_string();
-    output["output"]["instructions"] =
-        format!("{said}\n\nIt must be JSON valid against this schema:\n{schema}").into();
-}
-
-/// The panel designer, as the Project Agent dispatches it: the panel
-/// planner's graph, which only reads and answers with a `PanelsPlanned`.
-/// Its task then runs the [`panel_builder`] on the plan. Its `guide` region
-/// is seeded with the panel format ([`crate::guide::panel_guide`]).
+/// The panel designer: its plan stage decides which panels serve which
+/// jobs, and one writer per panel writes its spec through the context
+/// tools. Its `guide` region is seeded with the panel format
+/// ([`crate::guide::panel_guide`]); its writers answer with `{id, title}`
+/// and its summary with a `PanelsDesigned`.
 fn panel_designer() -> SpecialistDefinition {
     let mut definition = specialist(
         PANEL_DESIGNER_ID,
         "Panel designer",
-        "Designs this project's workspace panels and builds them in parallel, one builder per \
-         panel: plans which panels to make and how each works (graphs, tables, charts, \
-         progress), then writes the docs and data files each one shows. Each panel joins the \
-         workspace as soon as it is built. Give it what to make: the starting panels, or one \
-         panel the user asked for, with what it should show.",
+        "Designs this project's workspace panels and writes them in parallel, one writer per \
+         panel: plans which panels serve the project's jobs, then writes each one's spec, bound \
+         to the project's real items, checked and looked at before it is kept. Give it what to \
+         make: the starting panels, or one panel the user asked for, with what it should show.",
         false,
-        PANEL_PLANNER,
+        PANEL_DESIGNER,
     );
     seed(&mut definition.graph, "guide", crate::guide::panel_guide());
-    set_schema(&mut definition.graph, crate::panels::panels_planned());
-    definition
-}
-
-/// The panel builder, which a panel designer task runs on its plan. Its
-/// `guide` region is seeded with the panel format
-/// ([`crate::guide::panel_guide`]); its builders write each panel's file and
-/// answer with its id, title and description, and its summary with a
-/// `PanelsDesigned`.
-pub(crate) fn panel_builder() -> SpecialistDefinition {
-    let mut definition = specialist(
-        PANEL_BUILDER_ID,
-        "Panel builder",
-        "Builds the panels the panel designer planned, one builder per panel, all at once, and \
-         reports which were built.",
-        false,
-        PANEL_BUILDER,
-    );
-    seed(
-        &mut definition.graph,
-        "guide",
-        crate::guide::panel_guide_core(),
-    );
-    stage(&mut definition.graph, PANEL_BUILDER_STAGE)["output"]["schema"] =
-        crate::panels::panel_built();
+    stage(&mut definition.graph, PANEL_WRITER_STAGE)["output"]["schema"] =
+        crate::panels::panel_written();
     set_schema(&mut definition.graph, crate::panels::panels_designed());
     definition
 }
@@ -226,6 +183,25 @@ pub(crate) fn conflict_resolver() -> SpecialistDefinition {
     definition
 }
 
+/// The coder, its summary held to a `CodeReport`, which PolyWright reads
+/// and shows.
+fn coder(mut definition: SpecialistDefinition) -> SpecialistDefinition {
+    use polywright_core::report::{CodeReport, WHOLE_IN_CONTENT};
+    set_schema(&mut definition.graph, CodeReport::schema());
+    let output = definition.graph["stages"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .find(|stage| stage["mode"] == "output")
+        .expect("the coder has an output stage");
+    output["output"]["instructions"] = json!(format!(
+        "{WHOLE_IN_CONTENT} At most about 250 words in all. PolyWright reads its fields and \
+         shows them to the user."
+    ));
+    output["output"]["example"] = json!(CodeReport::example());
+    definition
+}
+
 /// Set the output schema of `graph`'s output stage.
 pub(crate) fn set_schema(graph: &mut Value, schema: Value) {
     let output = graph["stages"]
@@ -240,7 +216,7 @@ pub(crate) fn set_schema(graph: &mut Value, schema: Value) {
 /// Every specialist, in the order the Project Agent sees them.
 pub(crate) fn all() -> Vec<SpecialistDefinition> {
     vec![
-        specialist(
+        coder(specialist(
             CODER_ID,
             "Coder",
             "Makes one bounded code change in its own copy of the project, adds or updates the tests that \
@@ -251,7 +227,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
              command, waits for the user to approve it.",
             false,
             CODER,
-        ),
+        )),
         specialist(
             INVESTIGATOR_ID,
             "Investigator",

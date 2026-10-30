@@ -17,12 +17,15 @@ description = "Renders PolyWright's real shell to PNG screenshots for visual rev
 polywright-ui = { path = "../../crates/polywright-ui" }
 polywright-core = { path = "../../crates/polywright-core" }
 polywright-audio = { path = "../../crates/polywright-audio" }
-pipeui-egui = { path = "../../crates/pipeui-egui" }
-# The item editors, run through their own scripts as the smoke test runs them.
-polywright-project-agent = { path = "../../crates/polywright-project-agent" }
-pipeui-wasm = { path = "../../crates/pipeui-wasm" }
-# A scripted fake app, for a live app view fed real frames.
-pipeui-surface = { path = "../../crates/pipeui-surface", features = ["test-support"] }
+# The panels' model: a real store, seeded, answering the panels' bindings
+# as the worker would.
+panel-spec = { path = "../../crates/panel-spec" }
+# Panels drawn straight from their specs, for the buttons' scenes.
+panel-egui = { path = "../../crates/panel-egui" }
+polywright-context = { path = "../../crates/polywright-context", features = ["test-support"] }
+# The mime registry parts are described with, at the workspace's rev.
+leviath-core = { git = "https://github.com/GEMISIS/leviath", rev = "9eedaf01ceebd798752a2c09ec7742c24aae1c6c" }
+tempfile = "3"
 eframe = { version = "0.37", features = ["persistence"] }
 egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

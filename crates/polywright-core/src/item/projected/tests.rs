@@ -12,7 +12,6 @@ use crate::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact}
 use crate::item::PartStatus;
 use crate::kind::KindCatalog;
 use crate::manifest::ProjectManifest;
-use crate::pipeline::PanelPlan;
 use crate::specialist::SPECIALIST_SCHEMA;
 use crate::store::{FsStateStore, MemoryStateStore};
 use crate::task::{TaskDisposition, TaskStatus};
@@ -53,6 +52,7 @@ fn specialist() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: "its content needs one".to_string(),
         graph: json!({"entry": "check"}),
+        stages: Vec::new(),
         created_at: at(5),
         consumes: Vec::new(),
         produces: Vec::new(),
@@ -149,9 +149,9 @@ fn a_panel_reads_as_a_panel_item_whose_doc_is_its_file() {
     );
     let doc = &item.parts[0];
     assert_eq!(doc.slot, "doc");
-    assert_eq!(doc.path.as_str(), ".polywright/panels/open-todos.json");
-    assert_eq!(doc.blob.mime_type.as_str(), PIPEUI_MIME);
-    let text = panel::to_json(&committed.panel_file());
+    assert_eq!(doc.path.as_str(), ".polywright/panels/open-todos.yaml");
+    assert_eq!(doc.blob.mime_type.as_str(), PANEL_MIME);
+    let text = panel::to_text(&committed.panel_file());
     assert_eq!(doc.blob.sha256, sha256_hex(text.as_bytes()));
 
     let temp = TempProject::new();
@@ -168,7 +168,7 @@ fn a_panel_reads_as_a_panel_item_whose_doc_is_its_file() {
     assert_eq!(local.fields["storage"], "local");
     assert_eq!(
         local.parts[0].path.as_str(),
-        ".polywright/local/panels/drafts.json"
+        ".polywright/local/panels/drafts.yaml"
     );
 }
 
@@ -213,7 +213,46 @@ fn a_task_reads_as_a_task_item_linked_to_its_agent() {
     let plain = task_item(&task("task_1"));
     fits(&plain);
     assert_eq!(plain.created, Some(at(10)));
-    assert_eq!(plain.fields["status"], json!({"state": "running"}));
+    assert_eq!(plain.fields["status"], json!("running"));
+    assert!(plain.fields.get("status_detail").is_none());
+    for (status, word, detail) in [
+        (TaskStatus::Queued, "queued", None),
+        (TaskStatus::Starting, "starting", None),
+        (
+            TaskStatus::Running {
+                stage: Some("build".into()),
+            },
+            "running",
+            Some("build"),
+        ),
+        (
+            TaskStatus::NeedsAttention {
+                reason: "an approval".into(),
+            },
+            "needs_attention",
+            Some("an approval"),
+        ),
+        (TaskStatus::Succeeded, "succeeded", None),
+        (
+            TaskStatus::Failed {
+                message: "no disk".into(),
+            },
+            "failed",
+            Some("no disk"),
+        ),
+        (TaskStatus::Cancelled, "cancelled", None),
+    ] {
+        let item = task_item(&TaskRecord {
+            status,
+            ..task("task_9")
+        });
+        fits(&item);
+        assert_eq!(item.fields["status"], json!(word));
+        assert_eq!(
+            item.fields.get("status_detail"),
+            detail.map(|d| json!(d)).as_ref()
+        );
+    }
     assert_eq!(plain.fields["disposition"], "pending");
     assert_eq!(link_ids(&plain), [("agent", "agent", "coder")]);
 
@@ -268,9 +307,11 @@ fn a_conversation_reads_as_a_conversation_item() {
     ];
     let item = conversation_item(&id, &records);
     fits(&item);
+    // Named by its first message from the user (live run 11's Build
+    // Progress listed conversations by their ids).
     assert_eq!(
         Value::Object(item.fields.clone()),
-        json!({"kind": "project_agent", "messages": 2})
+        json!({"kind": "project_agent", "messages": 2, "title": "\u{201c}hello\u{201d}"})
     );
     assert_eq!((item.created, item.updated), (Some(at(30)), Some(at(40))));
 
@@ -281,10 +322,53 @@ fn a_conversation_reads_as_a_conversation_item() {
     fits(&item);
     assert_eq!(item.fields["kind"], "creator");
     assert_eq!(item.fields["mode"], "existing_project");
+    assert_eq!(item.fields["title"], CREATOR_TITLE);
     assert_eq!((item.created, item.updated), (None, None));
 
     let unknown = conversation_item(&id, &[]);
-    assert_eq!(Value::Object(unknown.fields), json!({"messages": 0}));
+    assert_eq!(
+        Value::Object(unknown.fields),
+        json!({"messages": 0, "title": AGENT_TITLE})
+    );
+}
+
+#[test]
+fn a_long_first_message_names_a_conversation_cut_short() {
+    let mut first = message(1);
+    if let TranscriptRecord::Message { message } = &mut first {
+        message.content = MessageContent::Text {
+            text: format!("{}\nsecond line", "word ".repeat(30)),
+        };
+    }
+    let title = conversation_title(&[first], 20);
+    assert_eq!(title, "\u{201c}word word word word\u{2026}\u{201d}");
+    assert_eq!(cut("short", 9), "short");
+}
+
+#[test]
+fn a_title_is_cut_at_a_word_never_inside_one() {
+    // Live run 16's Decisions & Chats: a quote cut mid-word.
+    assert_eq!(cut("one two three", 8), "one two\u{2026}");
+    assert_eq!(cut("one two three", 7), "one two\u{2026}");
+    assert_eq!(cut("one two three", 9), "one two\u{2026}");
+    assert_eq!(cut("unbroken", 4), "unbr\u{2026}");
+}
+
+#[test]
+fn a_conversation_that_cut_its_title_keeps_the_whole_first_line() {
+    let id = ConversationId("conv_1".to_string());
+    let line = "word ".repeat(30).trim_end().to_owned();
+    let mut first = message(1);
+    if let TranscriptRecord::Message { message } = &mut first {
+        message.content = MessageContent::Text {
+            text: format!("{line}\nsecond line"),
+        };
+    }
+    let item = conversation_item(&id, &[first]);
+    fits(&item);
+    assert_eq!(item.fields["opening"], line.as_str());
+    let short = conversation_item(&id, &[message(1)]);
+    assert!(!short.fields.contains_key("opening"));
 }
 
 #[test]
@@ -345,26 +429,45 @@ impl crate::store::ItemStore for Failing {
     fn load_kinds(&self) -> Result<Vec<crate::kind::KindDef>, StoreError> {
         self.inner.load_kinds()
     }
-    fn save_kind(&self, kind: &crate::kind::KindDef) -> Result<(), StoreError> {
-        self.inner.save_kind(kind)
+    fn write_kind(
+        &self,
+        kind: &crate::kind::KindDef,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.write_kind(kind, token)
     }
-    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
-        self.inner.remove_kind(id)
+    fn delete_kind(
+        &self,
+        id: &KindId,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.delete_kind(id, token)
     }
     fn load_item(&self, key: &crate::item::ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+        self.check("item")?;
         self.inner.load_item(key)
     }
     fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("item")?;
         self.inner.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("items")?;
         self.inner.load_all_items()
     }
-    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
-        self.inner.save_item(item)
+    fn write_item(
+        &self,
+        item: &ItemRecord,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.write_item(item, token)
     }
-    fn remove_item(&self, key: &crate::item::ItemKey) -> Result<(), StoreError> {
-        self.inner.remove_item(key)
+    fn delete_item(
+        &self,
+        key: &crate::item::ItemKey,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.delete_item(key, token)
     }
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
         self.inner.put_blob(sha256, bytes)
@@ -457,14 +560,14 @@ impl StateStore for Failing {
     fn save_jobs(&self, jobs: &crate::jobs::Jobs) -> Result<(), StoreError> {
         self.inner.save_jobs(jobs)
     }
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        self.inner.load_panel_plans()
+    fn load_reads(&self) -> Result<polywright_context::bound::reads::CodeReads, StoreError> {
+        self.inner.load_reads()
     }
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
-        self.inner.save_panel_plan(plan)
-    }
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        self.inner.remove_panel_plan(task)
+    fn save_reads(
+        &self,
+        reads: &polywright_context::bound::reads::CodeReads,
+    ) -> Result<(), StoreError> {
+        self.inner.save_reads(reads)
     }
 }
 
@@ -491,4 +594,172 @@ fn reading_everything_as_items_stops_at_what_could_not_be_read() {
             "{fails}"
         );
     }
+}
+
+#[test]
+fn with_core_reads_projected_kinds_and_forwards_the_rest() {
+    use polywright_context::testing::Seed;
+
+    let temp = TempProject::new();
+    let fs = FsStateStore::new(temp.path());
+    fs.init(&ProjectManifest::named("x")).unwrap();
+    fs.save_task(&task("task_1")).unwrap();
+    let store: Arc<dyn StateStore> = Arc::new(fs);
+    let core = WithCore::new(Arc::clone(&store), MimeRegistry::builtin());
+    let task_kind = KindId::new(kind::TASK).unwrap();
+    let tasks = core.load_items(&task_kind).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].fields["title"], "Task task_1");
+    let key = ItemKey::parse("task/task_1").unwrap();
+    assert_eq!(core.load_item(&key).unwrap().unwrap().id.0, "task_1");
+    let missing = ItemKey::parse("task/task_2").unwrap();
+    assert!(core.load_item(&missing).unwrap().is_none());
+    // A task can be shown, not written or removed.
+    let refused = core.save_item(&tasks[0]).unwrap_err().to_string();
+    assert!(
+        refused.contains("PolyWright keeps each task itself"),
+        "{refused}"
+    );
+    assert!(core.remove_item(&key).is_err());
+    // Any other kind is the store's own.
+    let note = KindDef::new(KindId::new("note").unwrap(), "Note");
+    core.save_kind(&note).unwrap();
+    assert_eq!(core.load_kinds().unwrap().len(), 1);
+    let mut record = ItemRecord::new(note.id.clone(), crate::ItemId("one".to_owned()));
+    record.fields.insert("title".to_owned(), json!("One"));
+    core.save_item(&record).unwrap();
+    assert_eq!(core.load_items(&note.id).unwrap().len(), 1);
+    assert!(core.load_item(&record.key()).unwrap().is_some());
+    // Listing everything is the store's own: nothing projected.
+    assert_eq!(core.load_all_items().unwrap().len(), 1);
+    core.remove_item(&record.key()).unwrap();
+    assert!(core.load_item(&record.key()).unwrap().is_none());
+    core.remove_kind(&note.id).unwrap();
+    assert!(core.load_kinds().unwrap().is_empty());
+    let bytes = b"blob";
+    let sha = sha256_hex(bytes);
+    core.put_blob(&sha, bytes).unwrap();
+    assert_eq!(core.load_blob(&sha).unwrap().unwrap(), bytes);
+    let mut rows = toml::Table::new();
+    rows.insert("x".to_owned(), toml::Value::Integer(1));
+    core.save_mime_rows(&rows).unwrap();
+    assert_eq!(core.load_mime_rows().unwrap(), rows);
+    assert_eq!(core.project_root(), store.project_root());
+    // A projected kind that cannot be read is an error.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "tasks",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin());
+    assert!(core.load_items(&task_kind).is_err());
+    assert!(core.load_item(&key).is_err());
+}
+
+#[test]
+fn listing_core_lists_the_projected_items_after_the_stores_own() {
+    let temp = TempProject::new();
+    let fs = FsStateStore::new(temp.path());
+    fs.init(&ProjectManifest::named("x")).unwrap();
+    fs.save_task(&task("task_1")).unwrap();
+    let store: Arc<dyn StateStore> = Arc::new(fs);
+    let core = WithCore::new(Arc::clone(&store), MimeRegistry::builtin()).listing_core();
+    let keys: Vec<String> = core
+        .load_all_items()
+        .unwrap()
+        .iter()
+        .map(|item| item.key().to_string())
+        .collect();
+    assert_eq!(keys, ["task/task_1"]);
+    // A projected kind that cannot be read fails the listing.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "tasks",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin()).listing_core();
+    assert!(core.load_all_items().is_err());
+    // So does the store's own.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "items",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin()).listing_core();
+    assert!(core.load_all_items().is_err());
+}
+
+#[test]
+fn with_core_reads_the_projects_files_as_file_items() {
+    use polywright_context::testing::Seed;
+
+    let temp = TempProject::new();
+    let fs = FsStateStore::new(temp.path());
+    fs.init(&ProjectManifest::named("x")).unwrap();
+    std::fs::create_dir_all(temp.path().join("scripts")).unwrap();
+    std::fs::write(temp.path().join("scripts/player.gd"), "extends Node\n").unwrap();
+    std::fs::write(temp.path().join("Makefile"), "all:\n").unwrap();
+    let store: Arc<dyn StateStore> = Arc::new(fs);
+    let core = WithCore::new(Arc::clone(&store), MimeRegistry::builtin());
+    let key = ItemKey::parse("file/scripts/player.gd").unwrap();
+    let script = core.load_item(&key).unwrap().unwrap();
+    assert_eq!(script.fields["text"], "extends Node\n");
+    // A file whose path is a record id, with no record under it.
+    let make = ItemKey::parse("file/Makefile").unwrap();
+    assert_eq!(
+        core.load_item(&make).unwrap().unwrap().fields["text"],
+        "all:\n"
+    );
+    // A record the store keeps under that id comes first. Through this
+    // view, none is made over the file: it would hide it.
+    let mut kept = ItemRecord::new(make.kind.clone(), make.id.clone());
+    kept.fields.insert("title".to_owned(), json!("Kept"));
+    let refused = core.save_item(&kept).unwrap_err().to_string();
+    assert!(
+        refused.contains("is the project file Makefile"),
+        "{refused}"
+    );
+    store.save_item(&kept).unwrap();
+    // One the store keeps is written as any record.
+    core.save_item(&kept).unwrap();
+    // A file item that is no file is no record either.
+    let gone = ItemRecord::new(make.kind.clone(), crate::ItemId("gone".to_owned()));
+    core.save_item(&gone).unwrap();
+    store.remove_item(&gone.key()).unwrap();
+    assert_eq!(
+        core.load_item(&make).unwrap().unwrap().fields["title"],
+        "Kept"
+    );
+    let file_kind = KindId::new(kind::FILE).unwrap();
+    let keys: Vec<String> = core
+        .load_items(&file_kind)
+        .unwrap()
+        .iter()
+        .map(|item| item.key().to_string())
+        .collect();
+    assert_eq!(
+        keys,
+        ["file/Makefile", "file/Makefile", "file/scripts/player.gd"]
+    );
+    assert!(
+        core.load_item(&ItemKey::parse("file/gone.gd").unwrap())
+            .unwrap()
+            .is_none()
+    );
+    // Listed with the projected items, never on their own.
+    assert_eq!(core.load_all_items().unwrap().len(), 1);
+    let listing = WithCore::new(Arc::clone(&store), MimeRegistry::builtin()).listing_core();
+    assert_eq!(listing.load_all_items().unwrap().len(), 3);
+    // A store whose records can't be read fails a file kept as a record,
+    // and the listing.
+    let failing: Arc<dyn StateStore> = Arc::new(Failing {
+        inner: MemoryStateStore::default(),
+        fails: "item",
+    });
+    let core = WithCore::new(failing, MimeRegistry::builtin());
+    assert!(core.load_item(&make).is_err());
+    assert!(core.save_item(&kept).is_err());
+    assert!(core.load_items(&file_kind).is_err());
+    // A store not on disk has no files.
+    let memory: Arc<dyn StateStore> = Arc::new(MemoryStateStore::default());
+    let core = WithCore::new(memory, MimeRegistry::builtin());
+    assert!(core.load_item(&key).unwrap().is_none());
+    assert!(core.load_items(&file_kind).unwrap().is_empty());
 }

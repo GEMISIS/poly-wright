@@ -2,7 +2,6 @@
 //! flow, first stage and runs), another stage picked in its flow, a
 //! built-in agent's page, one on its way, and one that can't be read.
 
-use egui_kittest::kittest::Queryable;
 use polywright_core::agent_page::{AgentPage, AgentPageEvent};
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
 use polywright_core::kind::{KindId, KindRef};
@@ -85,7 +84,10 @@ pub(super) fn video_maker() -> ProjectSpecialist {
             why: "its generate stage makes it".to_string(),
             purpose: Some("video".to_string()),
         }],
-        consumes: vec![kind("social_post", None), kind("brand_asset", Some("content"))],
+        consumes: vec![
+            kind("social_post", None),
+            kind("brand_asset", Some("content")),
+        ],
         produces: vec![kind("social_post", Some("video"))],
         regions: Vec::new(),
         route: None,
@@ -94,6 +96,7 @@ pub(super) fn video_maker() -> ProjectSpecialist {
                        video model, so sora-2 first and sora-2-pro if it can't."
             .to_string(),
         graph: GRAPH.parse().expect("a JSON graph"),
+        stages: Vec::new(),
         created_at: fixtures::ago(60 * 24).into(),
     }
 }
@@ -171,7 +174,7 @@ fn page(stage: &mut Stage) {
 
 fn page_stage(stage: &mut Stage) {
     page(stage);
-    stage.harness.get_by_label("Node Generate").click();
+    stage.click("Generate");
     stage.settle();
 }
 

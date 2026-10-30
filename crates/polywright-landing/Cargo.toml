@@ -11,6 +11,8 @@ description = "How a task's changes reach the project: private workspaces, 3-way
 
 [dependencies]
 polywright-core = { workspace = true }
+# Item records are YAML, read and written as panel specs are.
+panel-spec = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }

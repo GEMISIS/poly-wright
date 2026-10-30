@@ -151,7 +151,83 @@ fn opening_history_asks_for_it_again() {
     let mut rig = Rig::new().loaded();
     rig.commands();
     rig.show("History");
-    assert_eq!(rig.commands(), [Command::LoadHistory]);
+    assert_eq!(
+        rig.commands(),
+        [Command::LoadHistory, Command::LoadTimeline]
+    );
+    rig.show("Inbox");
+    assert_eq!(rig.commands(), [Command::LoadInbox]);
+    rig.emit(Event::Inbox(Vec::new()));
+    rig.harness.run();
+    assert!(rig.has_label("Nothing is waiting"));
+}
+
+/// A change to the model, from a panel, at `seq`.
+fn change(seq: u64, summary: &str, undone: bool) -> polywright_core::timeline::TimelineEntry {
+    polywright_core::timeline::TimelineEntry {
+        seq,
+        at: chrono::DateTime::<chrono::Utc>::from(time(1_000_000 + seq)),
+        actor: "user".to_string(),
+        origin: "panel brand".to_string(),
+        kind: polywright_core::timeline::TimelineKind::Mutation,
+        summary: summary.to_string(),
+        keys: vec!["brand_asset/shore".to_string()],
+        undone,
+    }
+}
+
+#[test]
+fn changes_to_the_model_share_the_timeline_and_undo_from_it() {
+    let _trace = tracing_guard();
+    let mut record = landed_task("t1", "Add a footer", &["app.js"]);
+    record.created_at = chrono::DateTime::<chrono::Utc>::from(time(1_000_001));
+    let mut rig = history_with(vec![record], vec![land_record("t1", 1, &["app.js"])]);
+    let landed = polywright_core::timeline::TimelineEntry {
+        kind: polywright_core::timeline::TimelineKind::Landed {
+            task: "t1".to_string(),
+        },
+        ..change(3, "Landed the changes of t1", false)
+    };
+    rig.emit(Event::Timeline(vec![
+        change(5, "Set /title of brand_asset/shore", false),
+        landed,
+        change(2, "Created brand_asset/logo", true),
+    ]));
+    rig.harness.run();
+    assert!(rig.has_label("Set /title of brand_asset/shore"));
+    assert!(
+        !rig.has_label("Landed the changes of t1"),
+        "its task shows it"
+    );
+    rig.click("Set /title of brand_asset/shore");
+    assert!(rig.has_label("brand_asset/shore"));
+    rig.click(crate::views::history::UNDO);
+    // Undo anyway asks first: cancelled, it does nothing.
+    rig.click(crate::views::history::UNDO_ANYWAY);
+    assert!(rig.has_label(crate::views::history::UNDO_ANYWAY_TITLE));
+    rig.click("Cancel");
+    assert!(!rig.has_label(crate::views::history::UNDO_ANYWAY_TITLE));
+    rig.click(crate::views::history::UNDO_ANYWAY);
+    rig.click(crate::views::history::UNDO_OVERWRITE);
+    assert_eq!(
+        rig.commands(),
+        [
+            Command::UndoEntry {
+                seq: 5,
+                force: false
+            },
+            Command::UndoEntry {
+                seq: 5,
+                force: true
+            }
+        ]
+    );
+    rig.click("Created brand_asset/logo");
+    assert!(rig.label_count(crate::views::history::UNDONE) >= 2);
+    assert_eq!(rig.label_count(crate::views::history::UNDO_ANYWAY), 0);
+    // Back to a task.
+    rig.click("Add a footer");
+    assert!(rig.has_label_containing("Landed"));
 }
 
 #[test]
@@ -586,4 +662,27 @@ fn a_big_diff_draws_every_kind_of_row() {
         assert!(rig.has_label(label), "{label}");
     }
     assert!(rig.has_label("2 files changed"));
+}
+
+#[test]
+fn a_diff_shows_its_last_lines_when_the_room_holds_them_all() {
+    use crate::tests::themed;
+    use egui_kittest::kittest::Queryable;
+    let mut diff = String::from("@@ -0,0 +1,12 @@\n");
+    for n in 0..12 {
+        diff.push_str(&format!("+line {n}\n"));
+    }
+    let lines = crate::diff::parse(&diff);
+    // 13 rows of 22 points fit in the 300 the diff is given, however far
+    // apart the page spaces its own items.
+    let mut harness = themed(
+        move |ui: &mut eframe::egui::Ui, _: &mut ()| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.set_max_height(300.0);
+            crate::views::diff_view::lines_view(ui, &lines, "test-diff", f32::INFINITY);
+        },
+        (),
+    );
+    harness.run();
+    assert!(harness.query_by_label("+line 11").is_some());
 }

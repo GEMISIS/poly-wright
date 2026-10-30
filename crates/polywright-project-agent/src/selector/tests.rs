@@ -4,8 +4,9 @@
 use chrono::Utc;
 use leviath_core::mime::{BlobRef, MimeRegistry};
 use polywright_backend::{BackendError, region_text};
+use polywright_context::testing::Seed;
 use polywright_core::conversation::{Answer, Attachment};
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use polywright_core::workspace::{ViewSpec, WorkspaceManifest};
 use polywright_core::{ItemId, MessageId, QuestionId};
 use serde_json::json;
@@ -73,21 +74,31 @@ fn a_project_kind_is_named_by_id_or_name_singular_or_plural() {
     assert!(named("shotgun").is_empty());
 }
 
+/// A spec of the panel `board` with `components`, `selections` and
+/// `bindings`, as its view holds it.
+fn board(components: Value, selections: Value, bindings: Value) -> Value {
+    json!({"panel_id": "board", "title": "Board", "layout": "main",
+           "components": components, "selections": selections, "bindings": bindings})
+}
+
 #[test]
-fn a_panel_shows_the_kinds_it_edits_and_its_items_sources_read() {
-    let doc = json!({
-        "edits": ["shot", 3],
-        "sources": {
-            "cast": {"kind": "items", "of": "character", "query": {"id": "mira"}},
-            "all": {"kind": "items"},
-            "notes": {"kind": "file", "path": "notes.md"}
-        }
-    });
+fn a_panel_shows_the_kinds_its_bindings_and_selections_read() {
+    let doc = board(
+        json!([
+            {"slot": "main", "component": "view.table", "bind": {"items": ["shot"]}},
+            {"slot": "cast", "component": "view.table", "bind": "cast"},
+            {"slot": "one", "component": "view.field_grid", "bind": {"item": "shot/opening"}}
+        ]),
+        json!({"picked": {"kind": "location"}, "any": {}}),
+        json!({"cast": {"items": ["character", {"id": "mira"}]}}),
+    );
     let kinds = panel_kinds(&doc);
     assert_eq!(kinds[0], ("shot".to_string(), None));
-    assert_eq!(kinds[1].0, "character");
-    assert_eq!(kinds[1].1.as_ref().unwrap()["id"], "mira");
-    assert_eq!(kinds.len(), 2);
+    // A named binding is read once, with the rest.
+    assert!(kinds.contains(&("location".to_string(), None)), "{kinds:?}");
+    let cast = kinds.iter().find(|(kind, _)| kind == "character").unwrap();
+    assert_eq!(cast.1.as_ref().unwrap()["id"], "mira");
+    assert_eq!(kinds.len(), 3, "{kinds:?}");
     assert!(panel_kinds(&json!({})).is_empty());
 }
 
@@ -171,7 +182,7 @@ fn a_mentioned_item_and_what_it_links_to_are_in_focus_with_their_files() {
     let text = entries(&focus);
     assert!(text[0].1.contains("the user mentioned it"), "{}", text[0].1);
     assert!(text[1].1.contains("an item in focus links to it"));
-    let sheet = part("sheet", "art/mira.png", "image/png", b"mira").blob;
+    let sheet = part("sheet", "art/mira.png", "image/png", &png()).blob;
     assert_eq!(
         focus.paths.get(&sheet.sha256).map(ProjectPath::as_str),
         Some("art/mira.png")
@@ -247,13 +258,16 @@ fn the_panel_asked_from_brings_the_items_it_shows() {
     let rig = rig();
     with_panel(
         &rig,
-        json!({
-            "edits": ["shot", "Not A Kind"],
-            "sources": {
-                "sheet": {"kind": "file", "path": "art/mira.png"},
-                "cast": {"kind": "items", "of": "character", "query": {"id": "nobody"}}
-            }
-        }),
+        board(
+            json!([
+                {"slot": "main", "component": "view.table", "bind": {"items": ["shot"]}},
+                {"slot": "bad", "component": "view.table", "bind": {"items": ["Not A Kind"]}},
+                {"slot": "cast", "component": "view.table",
+                 "bind": {"items": ["character", {"id": "nobody"}]}}
+            ]),
+            json!({"picked": {"kind": "character"}}),
+            json!({}),
+        ),
     );
     let unit = rig.unit();
     let from = |panel: &str| Asked {
@@ -272,9 +286,11 @@ fn the_panel_asked_from_brings_the_items_it_shows() {
 }
 
 #[test]
-fn a_panel_bound_to_no_files_brings_only_its_kinds() {
+fn a_panel_brings_only_the_kinds_it_shows() {
     let rig = rig();
-    with_panel(&rig, json!({"edits": ["character"]}));
+    let shown =
+        json!([{"slot": "main", "component": "view.table", "bind": {"items": ["character"]}}]);
+    with_panel(&rig, board(shown, json!({}), json!({})));
     let unit = rig.unit();
     let asked = Asked {
         panel: Some("board".to_string()),
@@ -354,7 +370,8 @@ fn an_item_over_the_text_budget_is_cut_and_the_region_stops_at_its_total() {
 fn bytes_come_from_the_recorded_file_while_it_holds_them_or_else_the_blob_cache() {
     let rig = rig();
     let unit = rig.unit();
-    let sheet = part("sheet", "art/mira.png", "image/png", b"mira").blob;
+    let picture = png();
+    let sheet = part("sheet", "art/mira.png", "image/png", &picture).blob;
     let cached = part("content", "x.png", "image/png", b"cached").blob;
     unit.service
         .store
@@ -371,7 +388,7 @@ fn bytes_come_from_the_recorded_file_while_it_holds_them_or_else_the_blob_cache(
         ),
     ]);
     let source = unit.service.blob_source(paths);
-    assert_eq!(source.fetch(&sheet).as_deref(), Some(&b"mira"[..]));
+    assert_eq!(source.fetch(&sheet).as_deref(), Some(&picture[..]));
     assert_eq!(source.fetch(&cached).as_deref(), Some(&b"cached"[..]));
     std::fs::write(unit.rig.project.root.join("art/mira.png"), b"changed").unwrap();
     assert_eq!(source.fetch(&sheet), None, "a changed file is not its part");
@@ -418,4 +435,18 @@ fn the_row_of_the_provider_the_users_order_puts_first_gives_the_input_types() {
         unit.service.model_inputs("muse-spark-1.3"),
         vec!["text/*".to_string()]
     );
+}
+
+#[test]
+fn a_query_keeps_the_items_whose_fields_and_id_it_names() {
+    let mut mira = item("character/mira");
+    mira.fields.insert("name".to_string(), json!("Mira"));
+    let query = |value: Value| value.as_object().cloned();
+    assert!(matches(&mira, None));
+    assert!(matches(
+        &mira,
+        query(json!({"id": "mira", "name": "Mira"})).as_ref()
+    ));
+    assert!(!matches(&mira, query(json!({"name": "Ana"})).as_ref()));
+    assert!(!matches(&mira, query(json!({"id": "ana"})).as_ref()));
 }

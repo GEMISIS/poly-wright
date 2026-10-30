@@ -27,8 +27,8 @@ use crate::land::{
 };
 use crate::migrate::{migrated_notice, not_migrated};
 use crate::resolve::{
-    CONFLICT_RESOLVER, KEPT_CHANGING, NOT_ANSWERED, NOT_FINISHED, NOT_LANDED, NOT_STARTED,
-    NOT_WRITTEN, STILL_MARKED, UNFENCED,
+    CONFLICT_RESOLVER, KEPT_CHANGING, NOT_ANSWERED, NOT_FINISHED, NOT_FOR_FILES, NOT_LANDED,
+    NOT_STARTED, NOT_WRITTEN, STILL_MARKED, UNFENCED, recommended,
 };
 use crate::restart::{INTERRUPTED, KEEP_FAILED_DAYS};
 use crate::tasks::{LiveTask, NO_DIFF, NOT_RUNNING, STOP_FAILED};
@@ -177,6 +177,8 @@ fn answer(files: &[(&str, Resolution, &str)]) -> TaskResult {
                 path: path.to_string(),
                 outcome: *outcome,
                 why: why.to_string(),
+                loses: String::new(),
+                value: None,
             })
             .collect(),
     };
@@ -373,8 +375,8 @@ fn a_stopped_task_is_thrown_away_and_a_failed_one_keeps_its_workspace() {
 #[test]
 fn a_landed_panel_shows_at_once() {
     for path in [
-        ".polywright/panels/tests.json",
-        ".polywright/local/panels/mine.json",
+        ".polywright/panels/tests.yaml",
+        ".polywright/local/panels/mine.yaml",
     ] {
         let unit = Rig::new(Vec::new()).unit();
         unit.rig.lander.open(&id("t1")).unwrap();
@@ -524,7 +526,9 @@ fn a_resolver_that_cannot_start_leaves_the_files_to_the_user() {
 #[test]
 fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
     let unit = Rig::new(Vec::new()).unit();
-    let paths = ["a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md"];
+    let paths = [
+        "a.js", "b.js", "c.js", "e.md", "f.md", "g.md", "h.md", "i.md",
+    ];
     let mut conflicts: Vec<Conflict> = paths.iter().map(|path| conflict(path)).collect();
     conflicts.push(binary("d.png"));
     conflicted(&unit, "t1", conflicts);
@@ -544,10 +548,11 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
         ("a.js", Resolution::Merged, "kept both"),
         ("b.js", Resolution::Merged, "tried"),
         ("c.js", Resolution::Merged, "lost it"),
-        ("d.png", Resolution::Theirs, "the task's logo is newer"),
+        ("d.png", Resolution::Theirs, "the task's logo is newer."),
         ("e.md", Resolution::Ours, "the user's edit wins"),
         ("f.md", Resolution::Unresolved, "both rewrote the intro"),
         ("g.md", Resolution::Unresolved, " "),
+        ("i.md", Resolution::Rebase, "not a file's"),
     ]);
     finish_resolver(&unit, resolver.clone(), TaskStatus::Succeeded, &result);
 
@@ -557,7 +562,6 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
         [
             (id("t1"), "a.js".to_string(), Some(b"merged\n".to_vec())),
             (id("t1"), "e.md".to_string(), Some(b"ours\n".to_vec())),
-            (id("t1"), "d.png".to_string(), Some(b"\0theirs".to_vec())),
         ]
     );
     let task = saved(&unit, "t1");
@@ -572,18 +576,22 @@ fn the_resolver_s_answer_settles_what_it_can_and_leaves_the_rest_to_the_user() {
         BTreeMap::from([
             ("b.js".to_string(), STILL_MARKED.to_string()),
             ("c.js".to_string(), NOT_WRITTEN.to_string()),
+            (
+                "d.png".to_string(),
+                "The conflict resolver suggests \"Use the task's\": the task's logo is newer. \
+                 It replaces the project's version of this file."
+                    .to_string()
+            ),
             ("f.md".to_string(), "both rewrote the intro".to_string()),
             ("g.md".to_string(), NOT_ANSWERED.to_string()),
             ("h.md".to_string(), NOT_ANSWERED.to_string()),
+            ("i.md".to_string(), NOT_FOR_FILES.to_string()),
         ])
     );
-    assert_eq!(
-        task.landing.unwrap().files,
-        ["a.css", "a.js", "e.md", "d.png"]
-    );
+    assert_eq!(task.landing.unwrap().files, ["a.css", "a.js", "e.md"]);
     let resolver = saved(&unit, &resolver.id.0);
     assert_eq!(resolver.disposition, TaskDisposition::Landed);
-    assert_eq!(resolver.landing.unwrap().files, ["a.js", "e.md", "d.png"]);
+    assert_eq!(resolver.landing.unwrap().files, ["a.js", "e.md"]);
     assert!(
         unit.rig
             .lander
@@ -638,13 +646,13 @@ fn a_resolver_whose_fence_fails_has_none_of_its_merges_used() {
         unit.rig.lander.fail(op);
         let result = answer(&[
             ("b.js", Resolution::Merged, "kept both"),
-            ("c.js", Resolution::Theirs, "newer"),
+            ("c.js", Resolution::Ours, "newer"),
         ]);
         finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
         // Its merge waits for the user; a version that is not its own lands.
         assert_eq!(
             unit.rig.lander.resolved(),
-            [(id("t1"), "c.js".to_string(), Some(b"theirs\n".to_vec()))],
+            [(id("t1"), "c.js".to_string(), Some(b"ours\n".to_vec()))],
             "{op}"
         );
         let task = saved(&unit, "t1");
@@ -684,7 +692,7 @@ fn a_resolution_that_cannot_land_waits_for_the_user() {
     let resolver = resolver_of(&unit, "t1");
     unit.rig.lander.fail("resolve");
     unit.rig.lander.fail("close");
-    let result = answer(&[("b.js", Resolution::Theirs, "newer")]);
+    let result = answer(&[("b.js", Resolution::Ours, "newer")]);
     finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
     let why = saved(&unit, "t1").open_conflicts()[0]
         .unresolved
@@ -738,7 +746,7 @@ fn a_file_that_changed_again_while_it_was_resolved_lands_again() {
     conflicted(&unit, "t1", vec![conflict("b.js")]);
     let resolver = resolver_of(&unit, "t1");
     project_file(&unit, "b.js", "ours, again\n");
-    let result = answer(&[("b.js", Resolution::Theirs, "newer")]);
+    let result = answer(&[("b.js", Resolution::Ours, "newer")]);
     finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
     assert!(unit.rig.lander.resolved().is_empty());
     assert!(
@@ -762,7 +770,7 @@ fn a_file_that_changed_again_while_it_was_resolved_lands_again() {
             }],
             ..Landing::default()
         });
-        let result = answer(&[("b.js", Resolution::Theirs, "newer")]);
+        let result = answer(&[("b.js", Resolution::Ours, "newer")]);
         finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
     }
     assert_eq!(unit.rig.backend.wait_started(2).len(), 2, "two rounds");
@@ -782,7 +790,7 @@ fn a_file_that_changed_again_while_it_was_resolved_lands_again() {
         &unit,
         resolver,
         TaskStatus::Succeeded,
-        &answer(&[("b.js", Resolution::Theirs, "newer")]),
+        &answer(&[("b.js", Resolution::Ours, "newer")]),
     );
     assert_eq!(
         saved(&unit, "t1").open_conflicts()[0].unresolved.as_deref(),
@@ -895,7 +903,7 @@ fn an_undo_that_conflicts_goes_to_the_resolver() {
         .settle(&mut record("t1", TaskStatus::Succeeded));
     project_file(&unit, "index.html", "ours\n");
     unit.rig.lander.script_undo(Landing {
-        landed: vec![".polywright/panels/x.json".to_string()],
+        landed: vec![".polywright/panels/x.yaml".to_string()],
         conflicts: vec![conflict("index.html")],
         ..Landing::default()
     });
@@ -916,7 +924,7 @@ fn an_undo_that_conflicts_goes_to_the_resolver() {
         &unit,
         resolver,
         TaskStatus::Succeeded,
-        &answer(&[("index.html", Resolution::Theirs, "undo it")]),
+        &answer(&[("index.html", Resolution::Ours, "undo it")]),
     );
     let task = saved(&unit, "t1");
     assert_eq!(task.disposition, TaskDisposition::NeedsYou);
@@ -997,6 +1005,7 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             doing: Default::default(),
             stopping: false,
             accepts: None,
+            refused: crate::refusals::Refused::default(),
             retry: crate::retired::Retry::Never,
         },
     );
@@ -1472,11 +1481,62 @@ fn a_resolver_whose_copy_is_gone_still_lands_the_choices_it_made() {
     let workspace = unit.rig.lander.find(&resolver.id).unwrap();
     unit.rig.lander.close(&workspace).unwrap();
     let result = answer(&[
-        ("b.js", Resolution::Theirs, "newer"),
+        ("b.js", Resolution::Ours, "newer"),
         ("gone.js", Resolution::Ours, "still used"),
     ]);
     finish_resolver(&unit, resolver, TaskStatus::Succeeded, &result);
     let task = saved(&unit, "t1");
     assert_eq!(task.disposition, TaskDisposition::Landed);
     assert_eq!(task.landing.unwrap().files, ["a.css", "b.js", "gone.js"]);
+}
+
+#[test]
+fn a_resolver_s_theirs_is_a_suggestion_on_the_card_until_the_user_presses_it() {
+    let unit = Rig::new(Vec::new()).unit();
+    conflicted(&unit, "t1", vec![conflict("b.js")]);
+    let resolver = resolver_of(&unit, "t1");
+    finish_resolver(
+        &unit,
+        resolver,
+        TaskStatus::Succeeded,
+        &answer(&[("b.js", Resolution::Theirs, "the task's is newer")]),
+    );
+    // Nothing was written: the project's file is the user's, untouched.
+    assert!(unit.rig.lander.resolved().is_empty());
+    assert_eq!(
+        std::fs::read_to_string(unit.rig.project.root.join("b.js")).unwrap(),
+        "ours\n"
+    );
+    let task = saved(&unit, "t1");
+    assert_eq!(task.disposition, TaskDisposition::NeedsYou);
+    assert_eq!(
+        task.open_conflicts()[0].unresolved.as_deref(),
+        Some(
+            "The conflict resolver suggests \"Use the task's\": the task's is newer. \
+             It replaces the project's version of this file."
+        )
+    );
+    // Pressing the card's button lands it through the lander.
+    unit.service
+        .choose_command(id("t1"), "b.js".to_string(), ConflictChoice::UseTheirs);
+    unit.events();
+    assert_eq!(
+        unit.rig.lander.resolved(),
+        [(id("t1"), "b.js".to_string(), Some(b"theirs\n".to_vec()))]
+    );
+    assert_eq!(saved(&unit, "t1").disposition, TaskDisposition::Landed);
+}
+
+#[test]
+fn a_suggestion_is_named_by_the_button_that_would_carry_it_out() {
+    assert_eq!(
+        recommended("", false),
+        "The conflict resolver suggests \"Use the task's\". It replaces the project's \
+         version of this file."
+    );
+    assert_eq!(
+        recommended("it was wrong.", true),
+        "The conflict resolver suggests \"Undo it anyway\": it was wrong. It replaces the \
+         project's version of this file."
+    );
 }

@@ -1,16 +1,15 @@
-//! What a panel's `open` sink asked for, opened in the project window: a
-//! file in the editor (at a line and column), another panel, a task in the
-//! drawer, the History, Decisions, Agents or start page, or Settings.
+//! What the user asked to open, opened in the project window: a file in
+//! the editor (at a line and column), another panel, a task in the drawer,
+//! the History, Decisions, Agents or start page, or Settings.
 //!
-//! The worker's driver reports each request ([`crate::model::pipe::Pipes`]
-//! queues them); the window opens them after the frame is drawn. A graph
-//! in a Markdown file's preview opens the same way. A task, panel or
-//! decision that isn't there gets a quiet toast instead; a file that is gone
-//! is the editor's to say, once the worker refuses to read it.
+//! A graph in a Markdown file's preview opens a node's linked file this
+//! way, after the frame is drawn. A task, panel or decision that isn't
+//! there gets a quiet toast instead; a file that is gone is the editor's
+//! to say, once the worker refuses to read it.
 
 use eframe::egui::Context;
-use pipeui_core::open::{FILE, OpenRequest};
-use polywright_core::pipe_catalog::{AGENTS, DECISION, HISTORY, PANEL, SETTINGS, START, TASK};
+use panel_spec::open::{FILE, OpenRequest};
+use polywright_core::open_targets::{AGENTS, DECISION, HISTORY, PANEL, SETTINGS, START, TASK};
 use polywright_core::{DecisionId, TaskId, project_file};
 
 use super::Ctx;
@@ -23,13 +22,6 @@ pub(crate) fn missing(what: &str, id: &str) -> String {
     format!("There's no {what} \u{201c}{id}\u{201d} to open.")
 }
 
-/// Open everything panels asked to since the last frame.
-pub(crate) fn opens(egui: &Context, ctx: &mut Ctx<'_>) {
-    for (_, asked) in ctx.model.pipes.take_opens() {
-        request(egui, ctx, &asked);
-    }
-}
-
 /// Open what `asked` names, or toast why it can't be, drawn next frame.
 pub(crate) fn request(egui: &Context, ctx: &mut Ctx<'_>, asked: &OpenRequest) {
     egui.request_repaint();
@@ -38,12 +30,41 @@ pub(crate) fn request(egui: &Context, ctx: &mut Ctx<'_>, asked: &OpenRequest) {
     }
 }
 
+/// What clicking the item `key` in a panel opens, where PolyWright keeps
+/// it: a task in the drawer, a decision on the Decisions page, a panel, a
+/// file in the editor, an agent on the Agents page; `None` for an item it
+/// has no place for (live run 11's Build Progress tasks did nothing
+/// clicked).
+pub(crate) fn item_request(key: &str) -> Option<OpenRequest> {
+    let (kind, id) = key.split_once('/')?;
+    let target = match kind {
+        "file" => {
+            return panel_spec::path::ProjectPath::new(id)
+                .ok()
+                .map(OpenRequest::file);
+        }
+        "task" => TASK,
+        "decision" => DECISION,
+        "panel" => PANEL,
+        "agent" => AGENTS,
+        _ => return None,
+    };
+    Some(OpenRequest {
+        target: target.to_owned(),
+        id: (target != AGENTS).then(|| id.to_owned()),
+        path: None,
+        line: None,
+        column: None,
+        extra: Default::default(),
+    })
+}
+
 /// Open what `request` names, or say why it can't be.
 fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
     let id = request.id.as_deref();
     let ui_state = &mut *ctx.ui_state;
     match request.target.as_str() {
-        name if name == FILE.name => {
+        FILE => {
             let path = request
                 .path
                 .as_ref()
@@ -57,15 +78,15 @@ fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
                 None => ui_state.open_file(path),
             }
         }
-        name if name == PANEL.name => {
+        PANEL => {
             let id = id.unwrap_or("");
-            let known = ctx.model.pipes.get(id).is_some() || ctx.model.workspace.get(id).is_some();
+            let known = ctx.model.panels.get(id).is_some() || ctx.model.workspace.get(id).is_some();
             if !known {
                 return Err(missing("panel", id));
             }
             ui_state.page = Page::Panel(id.to_owned());
         }
-        name if name == TASK.name => {
+        TASK => {
             let task = TaskId(id.unwrap_or("").to_owned());
             if ctx.model.tasks.get(&task).is_none() {
                 return Err(missing("task", &task.0));
@@ -74,7 +95,7 @@ fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
             ui_state.drawer_tab = DrawerTab::Tasks;
             ui_state.chat.task = Some(task);
         }
-        name if name == HISTORY.name => match id {
+        HISTORY => match id {
             Some(id) => {
                 let task = TaskId(id.to_owned());
                 if ctx.model.tasks.get(&task).is_none() {
@@ -84,7 +105,7 @@ fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
             }
             None => ui_state.page = Page::History,
         },
-        name if name == DECISION.name => {
+        DECISION => {
             if let Some(id) = id {
                 let known = ctx
                     .model
@@ -99,8 +120,8 @@ fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
             }
             ui_state.page = Page::Decisions;
         }
-        name if name == AGENTS.name => ui_state.page = Page::Agents,
-        name if name == SETTINGS.name => {
+        AGENTS => ui_state.page = Page::Agents,
+        SETTINGS => {
             let section = request
                 .extra
                 .get("section")
@@ -111,7 +132,7 @@ fn open(ctx: &mut Ctx<'_>, request: &OpenRequest) -> Result<(), String> {
                     .unwrap_or_default(),
             );
         }
-        name if name == START.name => ui_state.page = Page::ProjectStart,
+        START => ui_state.page = Page::ProjectStart,
         other => return Err(format!("PolyWright can't open \u{201c}{other}\u{201d}.")),
     }
     Ok(())

@@ -19,14 +19,14 @@
 //!
 //! The map is kept with the project's local state
 //! ([`PROJECT_MAP_FILE`]) and handed to the creator's interview, the panel
-//! planner and the agent creator, so none of them has to read the project
+//! designer and the agent creator, so none of them has to read the project
 //! from scratch.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use leviath_core::mime::MimeRegistry;
-use pipeui_core::path::glob_matches;
+use panel_spec::path::glob_matches;
 use serde::{Deserialize, Serialize};
 
 use crate::MARKER_DIR;

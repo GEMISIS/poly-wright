@@ -332,3 +332,19 @@ fn probe_answer_and_result_shapes_read() {
     assert_eq!(result.final_output.expect("output").content, "done");
     assert_eq!(result.cost.cost_usd, None);
 }
+
+#[test]
+fn the_events_subscription_asks_for_a_tool_call_s_arguments() {
+    assert!(EVENTS.contains("... on ToolCallStartedEvent { runId tool arguments }"));
+    let frame: Frame = serde_json::from_value(json!({
+        "__typename": "ToolCallStartedEvent",
+        "runId": "r1",
+        "tool": "submit_output",
+        "arguments": { "content": "prose", "files": [] },
+    }))
+    .expect("a frame");
+    assert!(matches!(
+        frame,
+        Frame::ToolCallStartedEvent { arguments, .. } if arguments["content"] == "prose"
+    ));
+}

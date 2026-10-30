@@ -42,9 +42,14 @@ fn create(args: serde_json::Value) -> Rig {
 /// Start `rig`, ask for a specialist, and finish the agent creator's task
 /// with `answer_text`.
 fn designed(rig: Rig, answer_text: &str) -> Harness {
+    designed_saying(rig, "Check my meshes", answer_text)
+}
+
+/// [`designed`], the user asking in the words `said`.
+fn designed_saying(rig: Rig, said: &str, answer_text: &str) -> Harness {
     let mut h = rig.start();
     let conversation = h.open();
-    h.say(&conversation, "Check my meshes");
+    h.say(&conversation, said);
     let task = h.task_started();
     answer(&h, &task, TaskStatus::Succeeded, answer_text);
     h
@@ -196,13 +201,19 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     // No region of its graph takes the meshes it declared it reads, so no
     // stage needs a model for them: the need is not kept.
     assert_eq!(specialist.needs, Vec::new());
-    // The graph's own declared choices are saved verbatim; a project-wide
-    // route is not used to rewrite the individual stages.
+    // The graph's own declared choices are saved by bare name, the
+    // provider Leviath's to pick; a project-wide route is not used to
+    // rewrite the individual stages.
     assert_eq!(specialist.route, None);
-    assert_eq!(specialist.model_reason, "");
+    assert_eq!(
+        specialist.model_reason,
+        "PolyWright named acme/mesh-1 as mesh-1 by bare name: Leviath picks the provider, in \
+         your order. PolyWright kept mesh-1 on the inspect stage: no Muse model handles its \
+         text. PolyWright kept mesh-1 on the report stage: no Muse model handles its text."
+    );
     assert_eq!(
         specialist.graph["stages"][0]["model"]["models"][0],
-        json!({"provider": "acme", "model": "mesh-1"})
+        json!({"model": "mesh-1"})
     );
     // Nothing is saved before the user answers.
     h.sync();
@@ -316,6 +327,59 @@ fn a_design_with_problems_goes_back_twice_then_fails_plainly() {
     h.stop();
 }
 
+#[test]
+fn a_run_whose_designs_are_refused_the_most_times_is_stopped_and_fails_with_the_problems() {
+    let rig = create(creating(true, vec![]));
+    rig.backend
+        .inner
+        .on_validate_graph(Ok(vec!["stages.0: no usable provider".to_string()]));
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Check my meshes");
+    let task = h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let servers = request.graph["mcp_servers"].as_array().unwrap();
+    let args = servers[0]["args"].as_array().unwrap();
+    let desk = std::path::PathBuf::from(args[2].as_str().unwrap());
+    let folder = desk.join(crate::model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    // Each submission is checked whole and refused for the same problem.
+    let design = draft("mesh-checker", true, &["read_file"]);
+    for at in 1..=crate::design_check::MOST_REFUSALS {
+        let submission = json!({"submission": design}).to_string();
+        std::fs::write(folder.join(format!("{at}.request.json")), submission).unwrap();
+        wait_until("the check's answer", &mut || {
+            folder.join(format!("{at}.answer.json")).exists()
+        });
+        let text = std::fs::read_to_string(folder.join(format!("{at}.answer.json"))).unwrap();
+        let verdict: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(verdict["ok"], false, "{at}: {verdict}");
+    }
+    // The last refusal stops the run, and its task fails with what was
+    // still wrong, with no new run sent back to fix it.
+    wait_until("the run is stopped", &mut || {
+        h.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::Cancel(task.clone()))
+    });
+    answer(&h, &task, TaskStatus::Cancelled, "");
+    let (text, is_error) = result(&mut h);
+    assert!(is_error);
+    assert!(
+        text.starts_with(&format!(
+            "The new agent couldn't be set up: {} {} times, so PolyWright stopped it. What was \
+             still wrong:\n- stages.0: no usable provider",
+            crate::design_check::GAVE_UP,
+            crate::design_check::MOST_REFUSALS
+        )),
+        "{text}"
+    );
+    assert_eq!(h.rig.backend.wait_started(1).len(), 1, "never sent back");
+    assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
+    h.stop();
+}
+
 /// A design whose working stage runs on `models`, with `reason` for it.
 fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
     let mut design: serde_json::Value =
@@ -327,16 +391,21 @@ fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
 
 #[test]
 fn a_created_specialist_keeps_the_ordered_model_choices_from_its_blueprint() {
-    // A text stage keeps both candidates, in the order the blueprint wrote.
+    // A text stage keeps both candidates, in the order the blueprint
+    // wrote, the user having asked for the second in their own words.
     for reason in ["", "The user asked for GPT-5.5 for its long context."] {
         let models = json!([{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]);
-        let rig = create(creating(true, vec![]));
+        let mut asked = creating(true, vec![]);
+        asked["purpose"] = json!("Check the game's meshes for holes, on GPT-5.5");
+        let rig = create(asked);
         rig.backend.inner.on_models(Ok(vec![muse()]));
-        let mut h = designed(rig, &on_models("mesh-checker", models, reason));
+        let said = "Check my meshes on GPT-5.5";
+        let mut h = designed_saying(rig, said, &on_models("mesh-checker", models, reason));
         let (text, is_error) = result(&mut h);
         assert!(!is_error, "{text}");
         let saved = h.rig.store.inner.load_specialists().unwrap();
-        assert_eq!(saved[0].model_reason, reason);
+        let kept = "PolyWright kept gpt-5.5 on the inspect stage: you asked for it.";
+        assert_eq!(saved[0].model_reason, format!("{reason} {kept}").trim());
         let stages = saved[0].graph["stages"].as_array().unwrap();
         assert_eq!(
             stages[0]["model"]["models"],
@@ -392,10 +461,8 @@ fn routing_says_when_no_model_can_handle_the_content_or_the_catalog_is_unreadabl
     mesh_need["mime"] = json!("model/x-mesh");
     let mut blueprint: serde_json::Value =
         serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).expect("draft is JSON");
-    blueprint["graph"]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/x-mesh"]}]);
-    blueprint["graph"]["stages"][0]["layout"]["regions"] =
-        blueprint["graph"]["layout"]["regions"].clone();
+    blueprint["graph"]["layout"]["regions"] = json!([taking("meshes", "model/x-mesh")]);
+    blueprint["graph"]["stages"][0]["layout"] = blueprint["graph"]["layout"].clone();
     let mut h = designed(
         create(creating(true, vec![mesh_need.clone()])),
         &blueprint.to_string(),
@@ -561,10 +628,8 @@ fn the_agents_list_has_routes_and_statuses() {
     let mut mesh_checker = mine("mesh-checker", vec![mesh_need], true);
     mesh_checker.graph["stages"][0]["model"]["models"] =
         json!([{"provider": "acme", "model": "mesh-1"}]);
-    mesh_checker.graph["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/x-mesh"]}]);
-    mesh_checker.graph["stages"][0]["layout"]["regions"] =
-        mesh_checker.graph["layout"]["regions"].clone();
+    mesh_checker.graph["layout"]["regions"] = json!([taking("meshes", "model/x-mesh")]);
+    mesh_checker.graph["stages"][0]["layout"] = mesh_checker.graph["layout"].clone();
     let mut tidy = mine("tidy", Vec::new(), false);
     tidy.route = Some(mesh_route());
     rig.store.inner.save_specialist(&mesh_checker).unwrap();
@@ -705,10 +770,39 @@ fn a_project_specialist_is_dispatched_with_its_own_graph() {
     h.say(&conversation, "Tidy up");
     let started = h.rig.backend.wait_started(1);
     assert_eq!(started[0].specialist, "tidy");
-    // Its report is asked for its verdict, and nothing else changes.
+    // Its report is held to the verdict's fields, what the launch sends is
+    // declared on it (an input and a region each), and nothing else
+    // changes.
+    let mut sent = started[0].graph.clone();
+    let declared: Vec<String> = sent["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["name"].as_str().unwrap().to_string())
+        .collect();
+    let regions: Vec<String> = sent["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|region| region["name"].as_str().unwrap().to_string())
+        .collect();
+    let context = started[0].context.iter().map(|(name, _)| name.clone());
+    for name in ["task", "constraints", "acceptance"]
+        .map(str::to_string)
+        .into_iter()
+        .chain(context)
+    {
+        assert!(declared.contains(&name), "{name} declared: {declared:?}");
+        assert!(regions.contains(&name), "{name} has a region: {regions:?}");
+    }
     let mut asked = graph(&["read_file"]);
-    crate::self_check::ask(&mut asked);
-    assert_eq!(started[0].graph, asked);
+    crate::self_check::hold(&mut asked);
+    for graph in [&mut sent, &mut asked] {
+        let graph = graph.as_object_mut().unwrap();
+        graph.remove("inputs");
+        graph.remove("layout");
+    }
+    assert_eq!(sent, asked);
     assert!(started[0].unattended, "it may change files");
     // The Project Agent was offered it, and told what it is.
     let request = &h.requests(1)[0];

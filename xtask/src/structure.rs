@@ -5,15 +5,19 @@
 //!    code. Clippy has no file-length lint and the answer is a count, not a
 //!    syntax match, so it lives here rather than in clippy or ast-grep.
 //! 2. Every member inherits the workspace lints (`[lints] workspace = true`),
-//!    except [`UNSAFE_EXCEPTION`], which restates them minus `unsafe_code`.
+//!    except [`UNSAFE_EXCEPTIONS`], which restate them minus `unsafe_code`.
+//!    Inside those, unsafe code stays in [`fence::UNSAFE_FILES`]: every
+//!    other file forbids it, and a parent module of a listed file, which
+//!    can't, says no `unsafe` itself ([`fence`]).
 //! 3. `polywright-ui` depends on none of [`UI_DENYLIST`]: the UI thread never
 //!    blocks, so async runtimes, HTTP clients and audio devices stay out of it.
 //! 4. A member with more than one binary names its `default-run`, so
 //!    `cargo run -p <member>` still knows which one to start.
-//! 5. No `pipeui-*` crate depends on a `polywright-*` crate, in any
-//!    dependency table: pipeui is reusable outside PolyWright. And
-//!    `pipeui-core` depends on none of [`PIPEUI_CORE_DENYLIST`]: it is
-//!    UI-agnostic and sans-IO.
+//! 5. No [`GENERIC_CRATES`] member depends on a `polywright-*` crate, in
+//!    any dependency table: the panel crates, pipeui's graph and live view
+//!    crates and media-frames are reusable outside PolyWright. Every
+//!    `panel-*` or `pipeui-*` member is listed there. And `panel-spec`
+//!    depends on none of [`SPEC_DENYLIST`]: it is UI-agnostic and sans-IO.
 //!
 //! Outside CI, a passing check also warns, without failing, when the
 //! pre-commit hook git runs is missing or differs from
@@ -43,6 +47,8 @@ use crate::hooks;
 use crate::runner::{RealRunner, Runner};
 use crate::workspace::{self, Member};
 
+pub mod fence;
+
 /// The most production lines a file may hold. Lower it as files get split;
 /// raising it to admit one long file is how a limit stops being one.
 pub const MAX_PRODUCTION_LINES: usize = 1_200;
@@ -58,24 +64,41 @@ pub const UI_MANIFEST: &str = "crates/polywright-ui/Cargo.toml";
 /// worker, rodio and cpal to the audio crate.
 pub const UI_DENYLIST: &[&str] = &["tokio", "reqwest", "rodio", "cpal", "ureq"];
 
-/// The prefix of the reusable pipeui crates.
-pub const PIPEUI_PREFIX: &str = "pipeui-";
+/// The reusable crates, which never name a PolyWright crate: the panel
+/// spec, its egui renderer and its web surfaces, pipeui's graphs, live
+/// views and their GPU profiles, and video frames.
+pub const GENERIC_CRATES: &[&str] = &[
+    "panel-spec",
+    "panel-egui",
+    "panel-web",
+    "pipeui-graph",
+    "pipeui-surface",
+    "pipeui-sys",
+    "media-frames",
+];
 
-/// The prefix of PolyWright's own crates, which pipeui must never name.
+/// The prefixes of reusable crates' names: a member named so belongs in
+/// [`GENERIC_CRATES`].
+pub const GENERIC_PREFIXES: &[&str] = &["panel-", "pipeui-"];
+
+/// The UI-agnostic panel spec crate, held to [`SPEC_DENYLIST`].
+pub const PANEL_SPEC: &str = "panel-spec";
+
+/// The prefix of PolyWright's own crates, which a generic crate must never
+/// name.
 pub const POLYWRIGHT_PREFIX: &str = "polywright-";
 
-/// The one audited crate allowed `unsafe` (root `Cargo.toml`: "if a platform
-/// call ever needs unsafe, it goes in one audited crate that restates these
-/// tables minus that lint"). It cannot say `[lints] workspace = true`, so its
-/// restated tables are checked against the workspace's instead.
-pub const UNSAFE_EXCEPTION: &str = "pipeui-sys";
+/// The audited crates allowed `unsafe` (root `Cargo.toml`: "if a platform
+/// call ever needs unsafe, it goes in an audited crate that restates these
+/// tables minus that lint"): `pipeui-sys` for the app view's GPU profiles,
+/// `media-frames` for AVFoundation's video frames. They cannot say `[lints]
+/// workspace = true`, so their restated tables are checked against the
+/// workspace's instead.
+pub const UNSAFE_EXCEPTIONS: &[&str] = &["pipeui-sys", "media-frames"];
 
-/// The UI-agnostic pipeui core.
-pub const PIPEUI_CORE: &str = "pipeui-core";
-
-/// Crates `pipeui-core` must not depend on: a UI toolkit, an async runtime
-/// or a webview belongs in a renderer or the host, never the core.
-pub const PIPEUI_CORE_DENYLIST: &[&str] = &["egui", "eframe", "tokio", "wry"];
+/// Crates `panel-spec` must not depend on: a UI toolkit, an async runtime
+/// or a webview belongs in a renderer or the host, never the spec.
+pub const SPEC_DENYLIST: &[&str] = &["egui", "eframe", "tokio", "wry"];
 
 /// What `cargo xtask structure` was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -345,10 +368,13 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
 // ── Lints and the UI dependency ban ──────────────────────────────────────────
 
 /// Members whose manifest does not say `[lints] workspace = true`, except
-/// [`UNSAFE_EXCEPTION`], which [`unsafe_exception_gaps`] checks instead.
+/// [`UNSAFE_EXCEPTIONS`], which [`unsafe_exception_gaps`] checks instead.
 pub fn lint_gaps(members: &[Member]) -> Result<Vec<String>> {
     let mut gaps = Vec::new();
-    for member in members.iter().filter(|m| m.name != UNSAFE_EXCEPTION) {
+    for member in members
+        .iter()
+        .filter(|m| !UNSAFE_EXCEPTIONS.contains(&m.name.as_str()))
+    {
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         let inherits = table
@@ -366,7 +392,7 @@ pub fn lint_gaps(members: &[Member]) -> Result<Vec<String>> {
     Ok(gaps)
 }
 
-/// How [`UNSAFE_EXCEPTION`]'s `[lints]` differ from the workspace's minus
+/// How each of [`UNSAFE_EXCEPTIONS`]' `[lints]` differ from the workspace's minus
 /// `rust.unsafe_code`: each workspace lint must be restated at its level,
 /// and `unsafe_code` must not be. Extra lints are fine: they only add.
 pub fn unsafe_exception_gaps(root_manifest: &str, members: &[Member]) -> Result<Vec<String>> {
@@ -378,7 +404,10 @@ pub fn unsafe_exception_gaps(root_manifest: &str, members: &[Member]) -> Result<
         .and_then(toml::Value::as_table)
         .unwrap_or(&empty);
     let mut gaps = Vec::new();
-    for member in members.iter().filter(|m| m.name == UNSAFE_EXCEPTION) {
+    for member in members
+        .iter()
+        .filter(|m| UNSAFE_EXCEPTIONS.contains(&m.name.as_str()))
+    {
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         let lints = table
@@ -391,13 +420,13 @@ pub fn unsafe_exception_gaps(root_manifest: &str, members: &[Member]) -> Result<
                 let allowed = (group.as_str(), lint.as_str()) == ("rust", "unsafe_code");
                 if allowed && restated.is_some() {
                     gaps.push(format!(
-                        "{path} sets rust.unsafe_code: it is the one crate allowed unsafe, so \
+                        "{path} sets rust.unsafe_code: it is a crate allowed unsafe, so \
                          it leaves that lint out"
                     ));
                 } else if !allowed && restated != Some(level) {
                     gaps.push(format!(
                         "{path} must restate the workspace lint {group}.{lint} = {level}: it \
-                         holds the workspace's only unsafe code, so it restates every other lint"
+                         is allowed unsafe code, so it restates every other lint"
                     ));
                 }
             }
@@ -468,7 +497,7 @@ pub fn ui_dependency_violations(ui_manifest: &str) -> Result<Vec<String>> {
     Ok(found)
 }
 
-// ── pipeui's independence ────────────────────────────────────────────────────
+// ── The generic crates' independence ─────────────────────────────────────────
 
 /// Every dependency `table` declares, as `(section, crate name)`: the
 /// `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`
@@ -503,28 +532,43 @@ fn all_dependencies(table: &toml::Table) -> Vec<(String, String)> {
     found
 }
 
-/// Every `pipeui-*` member that names a `polywright-*` crate, and every
-/// [`PIPEUI_CORE_DENYLIST`] crate `pipeui-core` names, in any dependency
+/// Every `panel-*` or `pipeui-*` member missing from [`GENERIC_CRATES`],
+/// every [`GENERIC_CRATES`] member that names a `polywright-*` crate, and
+/// every [`SPEC_DENYLIST`] crate `panel-spec` names, in any dependency
 /// table.
-pub fn pipeui_violations(members: &[Member]) -> Result<Vec<String>> {
+pub fn generic_violations(members: &[Member]) -> Result<Vec<String>> {
     let mut found = Vec::new();
-    for member in members.iter().filter(|m| m.name.starts_with(PIPEUI_PREFIX)) {
+    for member in members {
+        let prefixed = GENERIC_PREFIXES
+            .iter()
+            .any(|prefix| member.name.starts_with(prefix));
+        let generic = GENERIC_CRATES.contains(&member.name.as_str());
+        if prefixed && !generic {
+            found.push(format!(
+                "{} is named like a reusable crate but is not in GENERIC_CRATES \
+                 (xtask/src/structure.rs); list it there so it is held to their rules",
+                member.manifest_path()
+            ));
+        }
+        if !generic {
+            continue;
+        }
         let path = member.manifest_path();
         let table = workspace::parse_manifest(&member.manifest, &path)?;
         for (section, name) in all_dependencies(&table) {
             if name.starts_with(POLYWRIGHT_PREFIX) {
                 found.push(format!(
-                    "{path} has `{name}` in {section}: pipeui crates never depend on a \
+                    "{path} has `{name}` in {section}: the generic crates never depend on a \
                      polywright-* crate, so they stay reusable. Put the PolyWright side behind \
-                     a pipeui-core host trait and implement it in PolyWright."
+                     a host trait (in panel-spec or panel-egui) and implement it in PolyWright."
                 ));
             }
-            if member.name == PIPEUI_CORE && PIPEUI_CORE_DENYLIST.contains(&name.as_str()) {
+            if member.name == PANEL_SPEC && SPEC_DENYLIST.contains(&name.as_str()) {
                 found.push(format!(
-                    "{path} has `{name}` in {section}: pipeui-core is UI-agnostic and \
-                     sans-IO, so {} stay out of it. Rendering goes in pipeui-egui or \
-                     pipeui-web, async I/O in the host's ports.",
-                    PIPEUI_CORE_DENYLIST.join(", ")
+                    "{path} has `{name}` in {section}: {PANEL_SPEC} is UI-agnostic and \
+                     sans-IO, so {} stay out of it. Rendering goes in the egui or \
+                     web crate, async I/O in the host.",
+                    SPEC_DENYLIST.join(", ")
                 ));
             }
         }
@@ -536,8 +580,8 @@ pub fn pipeui_violations(members: &[Member]) -> Result<Vec<String>> {
 
 /// Every structural problem, in a stable order: files over the cap, then
 /// members without the workspace lints, then members with several binaries
-/// and no `default-run`, then UI dependency violations, then pipeui
-/// dependency violations.
+/// and no `default-run`, then UI dependency violations, then generic
+/// crates' dependency violations.
 pub fn problems(
     measured: &[Measured],
     root_manifest: &str,
@@ -559,7 +603,7 @@ pub fn problems(
     out.extend(unsafe_exception_gaps(root_manifest, members)?);
     out.extend(default_run_gaps(members)?);
     out.extend(ui_dependency_violations(ui_manifest)?);
-    out.extend(pipeui_violations(members)?);
+    out.extend(generic_violations(members)?);
     Ok(out)
 }
 
@@ -580,8 +624,9 @@ pub fn report(problems: &[String], files: usize) -> Result<()> {
     }
     println!(
         "structure: {files} files within the {MAX_PRODUCTION_LINES}-line limit, every member \
-         inherits the workspace lints, polywright-ui depends on none of {}, and no \
-         pipeui crate depends on a polywright crate",
+         inherits the workspace lints, unsafe code stays in its listed files, \
+         polywright-ui depends on none of {}, and no generic crate depends on a \
+         polywright crate",
         UI_DENYLIST.join(", ")
     );
     Ok(())
@@ -622,10 +667,11 @@ pub fn run_in(root: &Path, mode: StructureMode) -> Result<()> {
     }
     let (root_manifest, members) = workspace::read_members(root)?;
     let ui_manifest = workspace::read(root, UI_MANIFEST)?;
-    report(
-        &problems(&measured, &root_manifest, &members, &ui_manifest)?,
-        measured.len(),
-    )
+    let mut found = problems(&measured, &root_manifest, &members, &ui_manifest)?;
+    found.extend(fence::unsafe_fence_gaps(&members, &paths, &|p| {
+        workspace::read(root, p)
+    })?);
+    report(&found, measured.len())
 }
 
 #[cfg(test)]

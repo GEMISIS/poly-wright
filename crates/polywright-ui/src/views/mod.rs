@@ -17,6 +17,7 @@ pub(crate) mod diff_view;
 pub(crate) mod editor;
 pub(crate) mod graph;
 pub(crate) mod history;
+pub(crate) mod inbox;
 pub(crate) mod landing;
 pub(crate) mod messages;
 pub(crate) mod notices;
@@ -47,8 +48,11 @@ pub(crate) enum Page {
     /// opens.
     #[default]
     ProjectStart,
-    /// What tasks changed in the project, newest first, to see and undo.
+    /// What changed in the project, newest first, to see and undo: every
+    /// change to the model, and every task's landing.
     History,
+    /// Agents' outputs waiting for the user to place them.
+    Inbox,
     /// The decision ledger.
     Decisions,
     /// The specialists the Project Agent hands work to.
@@ -68,6 +72,7 @@ impl Page {
         match self {
             Self::ProjectStart => "Project start",
             Self::History => "History",
+            Self::Inbox => "Inbox",
             Self::Decisions => "Decisions",
             Self::Agents => "Agents",
             Self::Agent(_) => "Agent",
@@ -82,6 +87,7 @@ impl Page {
         match self {
             Self::ProjectStart => "start".to_string(),
             Self::History => "history".to_string(),
+            Self::Inbox => "inbox".to_string(),
             Self::Decisions => "decisions".to_string(),
             Self::Agents => "agents".to_string(),
             Self::Agent(id) => format!("agent:{id}"),
@@ -95,6 +101,7 @@ impl Page {
     pub(crate) fn from_key(key: &str) -> Self {
         match key {
             "history" | "changes" => Self::History,
+            "inbox" => Self::Inbox,
             "decisions" => Self::Decisions,
             "agents" => Self::Agents,
             other => {
@@ -192,6 +199,10 @@ pub(crate) struct UiState {
     pub(crate) answers: answers::AnswersUi,
     /// The task the History page shows.
     pub(crate) selected_task: Option<TaskId>,
+    /// The change History shows, by its place in the log.
+    pub(crate) selected_change: Option<u64>,
+    /// What each Inbox entry's target field holds, by entry.
+    pub(crate) inbox_targets: BTreeMap<String, String>,
     /// The conflict sheet, while it is open.
     pub(crate) conflict: Option<conflict::Sheet>,
     /// The step waiting for its confirmation.
@@ -207,12 +218,6 @@ pub(crate) struct UiState {
     pub(crate) history: usize,
     /// What each panel's ask bar holds, by view id.
     pub(crate) asks: BTreeMap<String, String>,
-    /// The views whose pill of tasks changing them was dismissed this
-    /// frame, applied after it.
-    pub(crate) dismissed_pills: Vec<String>,
-    /// A panel's move waiting for the user to say whether its files go
-    /// with it.
-    pub(crate) panel_move: Option<panel_frame::PanelMove>,
     /// The versions dialog of a panel, while it is open.
     pub(crate) versions: Option<versions::VersionsDialog>,
     /// Whether the user hid the nav, from View > Hide Panels.

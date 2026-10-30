@@ -97,8 +97,7 @@ fn dispatching() -> Rig {
     for stage in specialist.graph["stages"].as_array_mut().unwrap() {
         stage["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
     }
-    specialist.graph["stages"][0]["layout"]["regions"] =
-        json!([{"name": "meshes", "accepts": ["model/stl"]}]);
+    specialist.graph["stages"][0]["layout"] = layout(vec![taking("meshes", "model/stl")]);
     rig.store.inner.save_specialist(&specialist).unwrap();
     rig
 }
@@ -120,7 +119,7 @@ fn a_model_that_is_set_up_needs_nothing_more() {
     assert!(
         text.ends_with(
             ". A model the user has set up can read model/stl (it reads the meshes): \
-             acme/mesh-1. Nothing needs connecting."
+             mesh-1. Nothing needs connecting."
         ),
         "{text}"
     );
@@ -149,7 +148,7 @@ fn the_users_provider_order_decides_between_providers_for_a_model() {
     let mut h = started(rig);
     let (text, _) = result(&mut h, "Checked.", "k");
     assert!(
-        text.ends_with("(it reads the meshes): acme/mesh-1. Nothing needs connecting."),
+        text.ends_with("(it reads the meshes): mesh-1. Nothing needs connecting."),
         "{text}"
     );
     h.stop();
@@ -217,7 +216,7 @@ fn a_dispatch_routes_to_a_model_that_handles_its_content() {
     let started = h.rig.backend.wait_started(1);
     assert_eq!(
         started[0].graph["stages"][0]["model"]["models"][0],
-        json!({"provider": "acme", "model": "mesh-1"})
+        json!({"model": "mesh-1"})
     );
     assert!(!started[0].unattended, "it only reads");
     h.stop();
@@ -268,9 +267,10 @@ fn a_held_dispatch_runs_once_a_provider_is_connected() {
     });
     let task = h.task_started();
     let started = h.rig.backend.wait_started(1);
+    // Named bare: Leviath picks the provider, in the user's order.
     assert_eq!(
-        started[0].graph["stages"][0]["model"]["models"][0]["provider"],
-        "acme"
+        started[0].graph["stages"][0]["model"]["models"][0],
+        json!({"model": "mesh-1"})
     );
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::Connect {
         how: api_key(),
@@ -1170,7 +1170,7 @@ fn a_sign_in_the_scout_found_is_watched_until_it_lands_and_learned() {
         provider: "chimecloud".to_string(),
     };
     let dir = tempfile::tempdir().unwrap();
-    let mut record = crate::pipeline::tests::record(dir.path(), None);
+    let mut record = crate::designer::tests::record(dir.path(), None);
     record.status = TaskStatus::Succeeded;
     let result = polywright_core::task::TaskResult {
         summary: json!({
@@ -1335,4 +1335,18 @@ fn what_cannot_be_learned_is_said_and_nothing_is_learned_without_purposes() {
         e,
         Event::Notice { text, .. } if text.starts_with("Could not save your settings")
     )));
+}
+
+#[test]
+fn what_the_scout_finds_twice_is_kept_once() {
+    use polywright_core::settings::SettingsStore;
+    let _t = polywright_testkit::tracing_guard();
+    let unit = Rig::new(Vec::new()).unit();
+    let found = crate::capabilities::Learned {
+        models: vec!["acme/rumble-4".to_string()],
+        serves: vec!["sound effect".to_string()],
+    };
+    unit.service.learn_purposes(&found);
+    unit.service.learn_purposes(&found);
+    assert_eq!(unit.rig.settings.inner.load().unwrap().purposes.len(), 1);
 }

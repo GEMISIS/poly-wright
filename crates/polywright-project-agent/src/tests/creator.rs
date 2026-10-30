@@ -1039,7 +1039,7 @@ fn text_levels() -> Value {
     let mut text = proposal();
     text["kinds"] = json!([
         {"id": "level", "name": "Level", "description": "One level's layout.",
-         "parts": [{"name": "layout", "accepts": "text/markdown"}], "folder": "levels"}
+         "parts": [{"name": "layout", "accepts": "text/markdown", "contract": "text@1", "spec": {}}], "folder": "levels"}
     ]);
     text
 }
@@ -1048,6 +1048,8 @@ fn text_levels() -> Value {
 fn a_new_project_s_layout_kept_as_text_is_sent_back_once_then_accepted_as_it_is() {
     let mut structured = text_levels();
     structured["kinds"][0]["parts"][0]["accepts"] = json!("application/json");
+    structured["kinds"][0]["parts"][0]["contract"] = json!("data@1");
+    structured["kinds"][0]["parts"][0]["spec"] = json!({"schema": {"type": "object"}});
     let mut h = creator_rig(vec![
         calls(vec![call("p1", PROPOSE_PROJECT, text_levels())]),
         calls(vec![call("p2", PROPOSE_PROJECT, structured)]),
@@ -1093,4 +1095,25 @@ fn an_existing_project_s_kinds_are_never_sent_back_about_formats() {
     let question = h.question();
     assert!(question.prompt.contains("Level: layout (text/markdown)"));
     h.stop();
+}
+
+#[test]
+fn an_interview_that_left_no_request_for_the_panels_says_none_were_made() {
+    use crate::generate::{Designer, NO_PANELS_MADE};
+    let unit = Rig::new(Vec::new()).unit();
+    *unit.service.record.lock().unwrap() =
+        Some(polywright_core::creation::CreationRecord::default());
+    let creator = ConversationId("creator".to_string());
+    let mut state = unit.service.state();
+    state.conversations.insert(
+        creator.clone(),
+        crate::conversation::Conversation::default(),
+    );
+    let done = ("Set up.".to_string(), NoticeTone::Success);
+    let id = unit.service.end_creator(&mut state, &creator, done);
+    let generation = state.conversations[&id].generation.clone().unwrap();
+    assert_eq!(
+        generation.designer,
+        Designer::Ended(NO_PANELS_MADE.to_string())
+    );
 }

@@ -56,7 +56,8 @@ description = "An icon"
 [[parts]]
 name = "art"
 accepts = ["image/png"]
-image = { size = "64x64" }
+contract = "image@1"
+spec = { width = 64, height = 64 }
 "#,
         )
         .unwrap(),

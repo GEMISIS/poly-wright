@@ -42,81 +42,91 @@ mod actions;
 mod agent_page;
 mod agents;
 mod animate;
+mod apply_buttons;
 mod approvals;
 mod attachments;
+mod backend_problem;
+mod bare_names;
 mod brief;
 mod browse;
 mod budget;
 mod bugs;
-mod builder_briefs;
 mod calls;
 mod capabilities;
+mod code_reads;
 mod context;
+pub mod context_mcp;
 mod context_regions;
 mod conversation;
+mod copies;
 mod creator;
+mod data_parts;
 mod declared;
 mod declined;
 mod deeper;
 mod design_check;
+mod designer;
 mod designing;
+mod edit_panel;
 mod editor;
 mod evidence;
 mod explore;
 mod fallbacks;
+mod feed;
 mod fence;
 mod focus;
 mod gaps;
 mod generate;
+mod inputs;
+mod installed;
 mod item_tools;
 mod items;
+mod job_graph;
 mod json_error;
-mod kept;
+mod known_agents;
 mod laid_out;
 mod land;
+mod limits;
+mod live_gpu;
 mod live_view;
 mod look_desk;
 mod made;
+mod made_desk;
 mod media;
 mod media_refusal;
 mod migrate;
+mod model_design;
 mod model_hint;
 mod model_registry;
 mod model_routing;
 pub mod model_tools;
+mod muse_first;
 mod outputs;
-mod panel_assets;
-mod panel_bindings;
-mod panel_blocks;
-pub mod panel_check;
-mod panel_doc;
-mod panel_edit;
-mod panel_item_editor;
+mod panel_host;
 mod panel_look;
-mod panel_mend;
-mod panel_parts;
-mod panel_recipe;
-mod panel_sections;
-mod panel_smoke;
-pub mod panel_tools;
-mod panel_watch;
+mod panel_moves;
 mod panels;
 mod pictures;
-mod pipeline;
-mod pipeui;
+mod pieces;
+mod place;
 pub mod policy;
+mod probe;
 mod record;
-mod recover;
 mod redraw;
+mod references;
 mod refusals;
 mod regions;
 mod repair;
+mod reports;
 mod resolve;
 mod restart;
 mod resume;
 mod retired;
+mod roots;
 mod routing;
 mod scaffold_items;
+mod scene_media;
+mod seed_commands;
 mod selector;
 mod self_check;
 mod service;
@@ -125,7 +135,10 @@ mod setup_summary;
 mod shell_command;
 mod slice;
 mod slice_build;
+mod slice_dispatch;
+mod slice_landed;
 mod slice_wait;
+mod spec_fixes;
 mod specialists;
 mod starting;
 mod task_bug;
@@ -133,17 +146,19 @@ mod task_messages;
 mod task_report;
 mod task_tools;
 mod tasks;
+mod timeline;
 mod tools;
+mod tuning;
 mod turn;
-mod verdict;
 mod version_tools;
 mod versions;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
+pub use live_gpu::{LiveGpu, Textures};
 pub use look_desk::LOOK_WAIT;
-pub use panel_look::{MAX_SHOT_HEIGHT, PanelCamera, ProjectFiles, SHOT_SIZE};
-pub use panel_smoke::{PanelStates, panel_states, project_panel_states};
-pub use pipeui::{LiveGpu, Textures};
+pub use panel_host::snapshot as model_snapshot;
+pub use panel_look::{PanelCamera, SHOT_SIZE, Scene, Slices};
+pub use scene_media::{NoMedia, SceneMedia, StoreMedia};
 pub use turn::MAX_TOOL_ROUNDS;
 
 /// Everything the service runs on.
@@ -166,40 +181,19 @@ pub struct ServiceParts {
     pub reasoner: Arc<dyn Reasoner>,
     /// The built-in agents.
     pub catalog: AgentCatalog,
-    /// Checks a pipeui panel document with its assets, returning everything
-    /// wrong with it. The composition root passes `pipeui_core::check` over
-    /// PolyWright's catalog with the wasm transform runner, so a check also
-    /// runs the panel's inline transform tests in the sandbox.
-    pub validate_panel: PanelValidator,
     /// Where the Project Creator looks for evidence of how the user works:
     /// their home, their projects folder and their `PATH`.
     pub surroundings: Surroundings,
-    /// Runs pipeui panels' JS and wasm transforms. The composition root
-    /// passes pipeui-wasm's runner; tests pass pipeui-core's fakes.
-    pub transforms: Arc<dyn pipeui_core::host::TransformRunner>,
-    /// The window's GPU, for live app views' GPU profiles; `None` (a
-    /// window that renders without wgpu, or none) leaves them the `file`
-    /// profile.
-    pub live_gpu: Option<LiveGpu>,
-    /// Draws built panels off screen for their visual check and preview;
+    /// Draws written panels off screen for their visual check and preview;
     /// `None` skips both.
     pub panel_camera: Option<Arc<dyn PanelCamera>>,
-    /// How often pipeui's watch looks at the panels' files itself, instead
+    /// How often the panels' watch looks at the panels' files itself, instead
     /// of hearing from the OS; `None` (the app) hears from the OS, polling
     /// only where it can't. Tests poll: the OS's notifications are best
     /// effort, and a busy machine's (macOS's `fseventsd` behind a full test
     /// suite) can arrive tens of seconds late.
     pub watch_poll: Option<std::time::Duration>,
 }
-
-/// Checks a pipeui panel document, reading its assets (transform sources,
-/// web pages, schema files) through the reader: a report with no errors
-/// when it can run, otherwise diagnostics the Project Agent can act on.
-pub type PanelValidator = Arc<
-    dyn Fn(&serde_json::Value, &dyn pipeui_core::host::AssetReader) -> pipeui_core::Report
-        + Send
-        + Sync,
->;
 
 /// What the Project Agent's async runtime calls its threads, the workers and
 /// the blocking pool's alike. Tokio runs each task and blocking job behind a
@@ -244,8 +238,8 @@ pub fn run_service(parts: ServiceParts, endpoint: WorkerEndpoint) {
 }
 
 /// Whether `command` must not wait behind the commands before it: a stop or
-/// a cancel, which only flags running work, or a pipeui panel's command,
-/// which only hands the driver a message (a click must answer at once).
+/// a cancel, which only flags running work, or a panel's request,
+/// which only hands work to the panel host (a click must answer at once).
 fn urgent(command: &Command) -> bool {
     matches!(
         command,
@@ -253,7 +247,7 @@ fn urgent(command: &Command) -> bool {
             | Command::Cancel(_)
             | Command::CancelTask(_)
             | Command::StopTask(_)
-            | Command::Pipe(_)
+            | Command::Panel(_)
     )
 }
 

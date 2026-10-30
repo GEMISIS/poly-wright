@@ -27,12 +27,12 @@ use std::sync::Arc;
 use leviath_core::mime::{Part, sha256_hex};
 use leviath_core::region::Volatility::Rewritten;
 use leviath_core::region::{EntryContent, Region};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
+use panel_spec::{PanelSpec, Source};
 use polywright_backend::{BlobSource, keyed_region};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindCatalog, KindId};
-use polywright_core::pipe_items;
 use polywright_core::store::TranscriptRecord;
 use serde_json::Value;
 
@@ -196,27 +196,43 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The kinds a panel document `edits`, and the kinds its `items` sources
-/// read, each with the source's query when it has one.
+/// The kinds the panel spec `document` shows, each with the field values
+/// its items must have (none for all of them): every items binding's, then
+/// every selection's kind.
 pub(crate) fn panel_kinds(
     document: &Value,
 ) -> Vec<(String, Option<serde_json::Map<String, Value>>)> {
-    let edits = document["edits"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|kind| (kind.to_string(), None));
-    let sources = document["sources"]
-        .as_object()
-        .into_iter()
-        .flat_map(|nodes| nodes.values())
-        .filter(|node| node["kind"] == "items")
-        .filter_map(|node| {
-            let kind = node["of"].as_str()?;
-            Some((kind.to_string(), node["query"].as_object().cloned()))
-        });
-    edits.chain(sources).collect()
+    let Ok(spec) = serde_json::from_value::<PanelSpec>(document.clone()) else {
+        return Vec::new();
+    };
+    let bindings = spec
+        .header
+        .iter()
+        .chain(&spec.components)
+        .filter_map(|instance| instance.bind.as_ref())
+        .chain(spec.bindings.values());
+    let items = bindings.filter_map(|binding| match &binding.source {
+        Source::Items { kind, filter } => {
+            Some((kind.clone(), (!filter.is_empty()).then(|| filter.clone())))
+        }
+        _ => None,
+    });
+    let selected = spec
+        .selections
+        .values()
+        .filter_map(|selection| Some((selection.kind.clone()?, None)));
+    items.chain(selected).collect()
+}
+
+/// Whether `record` passes `query`: every field it names equals the value
+/// it gives (`id` is the item's id). No query keeps every item.
+pub(crate) fn matches(record: &ItemRecord, query: Option<&serde_json::Map<String, Value>>) -> bool {
+    query.is_none_or(|query| {
+        query.iter().all(|(field, want)| match field.as_str() {
+            "id" => want.as_str() == Some(record.id.0.as_str()),
+            _ => record.fields.get(field) == Some(want),
+        })
+    })
 }
 
 /// The `focus` region and where its files' bytes are.
@@ -358,7 +374,7 @@ impl Service {
         query: Option<&serde_json::Map<String, Value>>,
     ) -> Vec<ItemRecord> {
         let mut items = self.store.load_items(kind).unwrap_or_default();
-        items.retain(|item| pipe_items::matches(item, query));
+        items.retain(|item| matches(item, query));
         items.truncate(PER_SOURCE);
         items
     }
@@ -373,21 +389,11 @@ impl Service {
         let Some(view) = workspace.views.iter().find(|view| view.id == panel) else {
             return Vec::new();
         };
-        let mut items: Vec<ItemRecord> = panel_kinds(&view.doc)
+        let items: Vec<ItemRecord> = panel_kinds(&view.doc)
             .into_iter()
             .filter_map(|(kind, query)| Some((KindId::new(&kind).ok()?, query)))
             .flat_map(|(kind, query)| self.of_kind(&kind, query.as_ref()))
             .collect();
-        let files = crate::panels::bound_files(&view.doc);
-        if !files.is_empty() {
-            let bound = self.store.load_all_items().unwrap_or_default();
-            let shown = bound.into_iter().filter(|item| {
-                item.parts
-                    .iter()
-                    .any(|part| files.contains(part.path.as_str()))
-            });
-            items.extend(shown.take(PER_SOURCE));
-        }
         items
     }
 

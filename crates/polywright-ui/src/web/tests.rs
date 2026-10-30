@@ -54,38 +54,38 @@ fn a_new_project_forgets_the_last_ones_views() {
     let ctx = Context::default();
     let page = Page {
         panel: "p".to_owned(),
-        page: pipe_page("p:m"),
+        page: web_page_keyed("p:m"),
     };
-    project(&ctx, Path::new("/a"), BTreeMap::new());
+    project(&ctx, Path::new("/a"));
     state(&ctx, |web| {
         web.known.push(page.clone());
         web.failed.insert(page.key().to_owned(), "no".to_owned());
     });
-    project(&ctx, Path::new("/a"), BTreeMap::new());
+    project(&ctx, Path::new("/a"));
     assert_eq!(
         state(&ctx, |web| web.known.len()),
         1,
         "the same project keeps them"
     );
-    project(&ctx, Path::new("/b"), BTreeMap::new());
+    project(&ctx, Path::new("/b"));
     assert!(state(&ctx, |web| web.known.is_empty() && web.failed.is_empty()));
     state(&ctx, |web| web.known.push(page.clone()));
     no_project(&ctx);
     assert!(state(&ctx, |web| web.known.is_empty() && web.root.is_none()));
 }
 
-/// A pipeui page keyed `key`.
-fn pipe_page(key: &str) -> pipeui_web::WebPage {
-    pipeui_web::WebPage {
+/// A web page keyed `key`.
+fn web_page_keyed(key: &str) -> panel_web::WebPage {
+    panel_web::WebPage {
         key: key.to_owned(),
         root: PathBuf::from("/a"),
-        source: pipeui_web::Source::Builtin {
+        source: panel_web::Source::Builtin {
             name: "video".to_owned(),
             query: String::new(),
         },
         files: Vec::new(),
         network: Vec::new(),
-        ports: pipeui_web::Ports::default(),
+        ports: panel_web::Ports::default(),
         seeds: Vec::new(),
     }
 }
@@ -135,42 +135,6 @@ fn a_tooltip_or_toast_moves_to_the_nearest_clear_place() {
     );
 }
 
-#[test]
-fn values_go_to_the_host_once_and_emits_come_back() {
-    let ctx = Context::default();
-    let mut values = BTreeMap::new();
-    values.insert("src".to_owned(), Signal::Value(Payload::text("a.mp4")));
-    let inbox = vec![("play".to_owned(), Signal::Event(Payload::text("go")))];
-    assert!(offer(&ctx, "p:v", &values, inbox).is_empty());
-    assert_eq!(state(&ctx, |web| web.deliveries.len()), 2);
-    assert!(offer(&ctx, "p:v", &values, Vec::new()).is_empty());
-    assert_eq!(
-        state(&ctx, |web| web.deliveries.len()),
-        2,
-        "the same value is not sent again"
-    );
-    emitted(
-        &ctx,
-        vec![
-            Emitted {
-                key: "p:v".to_owned(),
-                port: "time".to_owned(),
-                signal: Signal::Value(Payload::json(&serde_json::json!(4))),
-            },
-            Emitted {
-                key: "p:v".to_owned(),
-                port: "done".to_owned(),
-                signal: Signal::End(pipeui_core::payload::StreamEnd::default()),
-            },
-        ],
-    );
-    let back = offer(&ctx, "p:v", &values, Vec::new());
-    assert_eq!(back.len(), 1, "an end carries nothing");
-    assert_eq!(back[0].0, "time");
-    begin(&ctx, true);
-    assert!(state(&ctx, |web| web.deliveries.is_empty()));
-}
-
 /// Draw a frame of `ctx` with the view `p:m`, the view `q:v` when
 /// `with_q`, a menu over `p:m` when `covered`, and a tooltip over `q:v`;
 /// what the host is told.
@@ -180,9 +144,9 @@ fn draw(ctx: &Context, covered: bool, with_q: bool) -> Frame {
         begin(ui.ctx(), true);
         let a = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(200.0, 100.0));
         let b = Rect::from_min_size(pos2(300.0, 10.0), egui::vec2(200.0, 100.0));
-        show_pipe(ui, "p", pipe_page("p:m"), a);
+        show_page(ui, "p", web_page_keyed("p:m"), a);
         if with_q {
-            show_pipe(ui, "q", pipe_page("q:v"), b);
+            show_page(ui, "q", web_page_keyed("q:v"), b);
         }
         if covered {
             egui::Area::new(Id::unique("menu"))
@@ -237,27 +201,6 @@ fn the_frame_shows_parks_and_hides_each_view() {
 }
 
 #[test]
-fn a_view_evicted_from_keep_alive_is_forgotten_by_the_mailbox() {
-    let ctx = Context::default();
-    state(&ctx, |web| {
-        web.delivered.insert("gone".to_owned(), BTreeMap::new());
-        web.emitted.insert("gone".to_owned(), Vec::new());
-    });
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        begin(ui.ctx(), true);
-        let rect = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(20.0, 20.0));
-        show_pipe(ui, "q", pipe_page("q:kept"), rect);
-        offer(ui.ctx(), "q:kept", &BTreeMap::new(), Vec::new());
-        frame(ui.ctx(), 1.0);
-    });
-    output.textures_delta.clear();
-    state(&ctx, |web| {
-        assert_eq!(web.delivered.keys().collect::<Vec<_>>(), ["q:kept"]);
-        assert!(web.emitted.is_empty());
-    });
-}
-
-#[test]
 fn a_press_on_a_view_is_not_a_press_outside_it() {
     let ctx = Context::default();
     let press = |at: egui::Pos2| egui::RawInput {
@@ -277,7 +220,7 @@ fn a_press_on_a_view_is_not_a_press_outside_it() {
         let mut output = ctx.run_ui(press(at), |ui| {
             begin(ui.ctx(), true);
             let rect = Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(100.0, 100.0));
-            show_pipe(ui, "p", pipe_page("p:v"), rect);
+            show_page(ui, "p", web_page_keyed("p:v"), rect);
             out = frame(ui.ctx(), 1.0);
         });
         output.textures_delta.clear();

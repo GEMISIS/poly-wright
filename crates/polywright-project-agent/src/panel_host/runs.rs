@@ -1,0 +1,584 @@
+//! A panel's run button (`ctl.run`): a `command` item run behind the
+//! project's approvals ([`crate::policy::panel_command`]), each run kept as
+//! a `run` item through the store, shown as a cancellable activity.
+//!
+//! - **Approvals.** One-way categories (`external`, `spending`,
+//!   `destructive`) always ask and can never be always allowed. Otherwise
+//!   Autonomous runs at once; Balanced and Guide me ask before every run
+//!   unless the user chose "Always allow" for this command in this panel,
+//!   which is pinned to the command's template hash ([`super::approvals`]),
+//!   so any change to what it runs asks again.
+//! - **Records.** A run is a `run` item naming its command: `running`
+//!   while it goes, then how it ended, its exit code, when, and the end of
+//!   what it said. The panel shows it like any other item.
+//! - **States.** Each run's button hears where it stands
+//!   ([`super::actions`]): waiting while its approval is asked, running
+//!   once its process starts, then done, failed (why: its time ran out,
+//!   the last line it said on its error stream, its exit code) or stopped
+//!   (the user stopped it, or denied it).
+//! - **Gestures only.** Nothing here runs on its own: a run starts from a
+//!   press, or from the user's answer to its approval.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use chrono::Utc;
+use panel_spec::slice::{Actor, Mutation, Origin};
+use panel_spec::{ActionState, ErrorCode, PanelError, Where};
+use polywright_context::Envelope;
+use polywright_context::item::ItemKey;
+use polywright_core::command::{CommandSpec, RunStatus, error_lines, log_tail, tail};
+use polywright_core::kind::RUN;
+use polywright_core::worker::{Event, NoticeLevel, PanelEvent, RunAsk, RunVerdict};
+use polywright_core::{ActivityKind, ActivityOutcome};
+use serde_json::{Map, json};
+
+use super::approvals::Approvals;
+use super::lock;
+use super::runner::{self, Exit, Output, Stop};
+use crate::policy::{self, Verdict};
+use crate::service::{Service, Target};
+
+/// A run waiting for the user's approval.
+#[derive(Debug, Clone)]
+pub(crate) struct Waiting {
+    /// The panel.
+    panel: String,
+    /// The command item's key.
+    command: String,
+    /// What it runs.
+    spec: CommandSpec,
+    /// What its live preview shows, when it runs into one.
+    preview: Option<String>,
+}
+
+/// The project's command runs.
+#[derive(Debug)]
+pub(crate) struct Runs {
+    /// The project root.
+    root: PathBuf,
+    /// What the user always allowed.
+    approvals: Approvals,
+    /// The next run's number.
+    next: AtomicU64,
+    /// Runs waiting for approval, by number.
+    waiting: Mutex<BTreeMap<u64, Waiting>>,
+    /// Runs going, by number, with their panel.
+    going: Mutex<BTreeMap<u64, (String, Arc<Stop>)>>,
+    /// Runs the user stopped before their process started, by number.
+    stopped: Mutex<BTreeSet<u64>>,
+    /// The commands waiting or going, by panel and command item: a press
+    /// while one is starts nothing.
+    busy: Mutex<BTreeSet<(String, String)>>,
+    /// How long a run's start waits once its process started, before it
+    /// is noted going (tests: a process that ends first).
+    #[cfg(test)]
+    pub(crate) pause: Mutex<std::time::Duration>,
+}
+
+impl Runs {
+    /// No runs yet, in the project at `root`.
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_path_buf(),
+            approvals: Approvals::new(root),
+            next: AtomicU64::new(1),
+            waiting: Mutex::default(),
+            going: Mutex::default(),
+            stopped: Mutex::default(),
+            busy: Mutex::default(),
+            #[cfg(test)]
+            pause: Mutex::default(),
+        }
+    }
+
+    /// Stop every run going.
+    pub(crate) fn stop_all(&self) {
+        for (_, stop) in std::mem::take(&mut *lock(&self.going)).into_values() {
+            stop.cancel();
+        }
+    }
+
+    /// Note the `command` item `command` of the panel `panel` waiting or
+    /// going: false when it already is.
+    fn claim(&self, panel: &str, command: &str) -> bool {
+        lock(&self.busy).insert((panel.to_owned(), command.to_owned()))
+    }
+
+    /// The `command` item `command` of the panel `panel` is no longer
+    /// waiting or going.
+    fn free(&self, panel: &str, command: &str) {
+        lock(&self.busy).remove(&(panel.to_owned(), command.to_owned()));
+    }
+}
+
+/// How a run that ended as `exit` saying `errors` ([`error_lines`]) went:
+/// as it exited, but failed when it exited 0 having said errors (live run
+/// 13's Godot check said a dozen and exited 0).
+pub(crate) fn judged(exit: &Exit, errors: &[String]) -> RunStatus {
+    match (exit.status(), errors.is_empty()) {
+        (RunStatus::Succeeded, false) => RunStatus::Failed,
+        (status, _) => status,
+    }
+}
+
+/// "Failed: 3 error lines".
+pub(crate) fn said_errors(count: usize) -> String {
+    match count {
+        1 => "Failed: 1 error line".to_owned(),
+        n => format!("Failed: {n} error lines"),
+    }
+}
+
+/// Where a run that ended as `exit`, saying `stderr` and `errors`, leaves
+/// its button: done, stopped, or failed with why (how many error lines it
+/// said though it exited 0, its time ran out, the last line it said on its
+/// error stream, or how it exited).
+pub(crate) fn ended_state(exit: &Exit, stderr: &str, errors: &[String]) -> ActionState {
+    let reason = match exit.status() {
+        RunStatus::Succeeded if errors.is_empty() => return ActionState::Done,
+        RunStatus::Succeeded => said_errors(errors.len()),
+        RunStatus::Cancelled => return ActionState::Stopped,
+        RunStatus::TimedOut => "It ran out of time.".to_owned(),
+        _ => match stderr
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+        {
+            Some(line) => line.to_owned(),
+            None => match exit.code {
+                Some(code) => format!("It exited with code {code}."),
+                None => "It was ended by a signal.".to_owned(),
+            },
+        },
+    };
+    ActionState::Failed { reason }
+}
+
+/// A failure of the panel `panel`'s run, as it shows there.
+fn run_error(panel: &str, message: impl Into<String>) -> PanelError {
+    PanelError::new(ErrorCode::MutationNotPermitted, message)
+        .at(Where::new().panel(panel).pack("ctl.run"))
+}
+
+impl Service {
+    /// The user pressed the run button for the `command` item `command` on
+    /// the panel `panel`: run it, or ask first.
+    pub(crate) fn run_command(self: &Arc<Self>, panel: &str, command: &str) {
+        self.run_command_into(panel, command, None);
+    }
+
+    /// The user pressed the run button of a live preview of `source` for
+    /// the `command` item `command` on the panel `panel`: run it into a
+    /// live view, or ask first.
+    pub(crate) fn preview_command(self: &Arc<Self>, panel: &str, command: &str, source: &str) {
+        self.run_command_into(panel, command, Some(source.to_owned()));
+    }
+
+    /// Run the `command` item `command` for the panel `panel`, into a live
+    /// preview of `preview` when there is one, or ask first; nothing when
+    /// it is waiting or going already (a double press).
+    fn run_command_into(self: &Arc<Self>, panel: &str, command: &str, preview: Option<String>) {
+        let spec = match self.command_spec(command) {
+            Ok(spec) => spec,
+            Err(why) => return self.refused(panel, vec![run_error(panel, why)]),
+        };
+        // A press is a moment to look again whether its program is there;
+        // one that isn't is never asked about or started.
+        self.check_agents(Some(&[command.to_owned()]));
+        if let Some(why) = self.panels.availability.blocked().get(command) {
+            let why = format!("“{}” can't run: {why}", spec.label());
+            return self.refused(panel, vec![run_error(panel, why)]);
+        }
+        let runs = &self.panels.runs;
+        if !runs.claim(panel, command) {
+            return self.emit(Event::Notice {
+                level: NoticeLevel::Info,
+                text: format!("“{}” is already running.", spec.label()),
+            });
+        }
+        let run = runs.next.fetch_add(1, Ordering::SeqCst);
+        let can_remember = !spec.category.is_one_way();
+        let hash = spec.template_hash(&runs.root);
+        let remembered = can_remember && runs.approvals.remembered(panel, hash);
+        match policy::panel_command(&self.preferences(), spec.category, remembered) {
+            Verdict::Proceed => self.begin_run(panel, run, command, &spec, preview.as_deref()),
+            Verdict::Ask(_) => {
+                let ask = RunAsk {
+                    run,
+                    command: command.to_owned(),
+                    title: spec.label(),
+                    argv: spec.argv.clone(),
+                    before: spec.before.clone(),
+                    cwd: spec.cwd.clone(),
+                    env: spec.env.clone(),
+                    timeout_s: spec.timeout_s,
+                    scripts: spec.scripts(&runs.root),
+                    category: spec.category.as_str().to_owned(),
+                    can_remember,
+                };
+                let waiting = Waiting {
+                    panel: panel.to_owned(),
+                    command: command.to_owned(),
+                    spec,
+                    preview,
+                };
+                let title = waiting.spec.label();
+                lock(&runs.waiting).insert(run, waiting);
+                self.emit(Event::Panel(PanelEvent::Approval {
+                    panel: panel.to_owned(),
+                    ask,
+                }));
+                self.run_changed(panel, command, run, &title, ActionState::Waiting);
+            }
+        }
+    }
+
+    /// The user answered the approval of `run` on the panel `panel`.
+    pub(crate) fn approve_run(self: &Arc<Self>, panel: &str, run: u64, verdict: RunVerdict) {
+        let runs = &self.panels.runs;
+        let waiting = {
+            let mut waiting = lock(&runs.waiting);
+            match waiting.get(&run) {
+                Some(found) if found.panel == panel => waiting.remove(&run),
+                _ => None,
+            }
+        };
+        self.emit(Event::Panel(PanelEvent::ApprovalClosed {
+            panel: panel.to_owned(),
+            run,
+        }));
+        let Some(waiting) = waiting else {
+            return;
+        };
+        if verdict == RunVerdict::Always {
+            let remembered = match waiting.spec.category.is_one_way() {
+                true => Err(format!(
+                    "{} commands are one-way doors and can't be always allowed",
+                    waiting.spec.category.as_str()
+                )),
+                false => runs
+                    .approvals
+                    .remember(panel, waiting.spec.template_hash(&runs.root))
+                    .map_err(|error| format!("PolyWright couldn't remember that: {error}")),
+            };
+            if let Err(why) = remembered {
+                self.refused(panel, vec![run_error(panel, why)]);
+            }
+        }
+        match verdict {
+            RunVerdict::Deny => {
+                runs.free(panel, &waiting.command);
+                let title = waiting.spec.label();
+                self.run_changed(panel, &waiting.command, run, &title, ActionState::Stopped);
+            }
+            _ => {
+                let preview = waiting.preview.as_deref();
+                self.begin_run(panel, run, &waiting.command, &waiting.spec, preview);
+            }
+        }
+    }
+
+    /// The user stopped `run` on the panel `panel`, or a waiting one's
+    /// approval goes away.
+    pub(crate) fn cancel_run(&self, panel: &str, run: u64) {
+        let runs = &self.panels.runs;
+        let waited = lock(&runs.waiting).remove(&run);
+        if let Some(waiting) = waited {
+            runs.free(&waiting.panel, &waiting.command);
+            let title = waiting.spec.label();
+            let stopped = ActionState::Stopped;
+            self.run_changed(&waiting.panel, &waiting.command, run, &title, stopped);
+            self.emit(Event::Panel(PanelEvent::ApprovalClosed {
+                panel: panel.to_owned(),
+                run,
+            }));
+        }
+        let going = lock(&runs.going);
+        match going.get(&run) {
+            Some((owner, stop)) if owner == panel => stop.cancel(),
+            Some(_) => {}
+            // Not started yet: it stops as it starts.
+            None => {
+                lock(&runs.stopped).insert(run);
+            }
+        }
+    }
+
+    /// The `command` item `key`'s declaration.
+    fn command_spec(&self, key: &str) -> Result<CommandSpec, String> {
+        let parsed = ItemKey::parse(key).map_err(|error| error.to_string())?;
+        let record = self
+            .model()
+            .backend()
+            .load_item(&parsed)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| format!("There is no command {key}."))?;
+        if record.kind.as_str() != polywright_core::kind::COMMAND {
+            return Err(format!("{key} isn't a command."));
+        }
+        CommandSpec::from_fields(&record.fields)
+    }
+
+    /// Run `spec` (the command `command`) as `run` of the panel `panel`:
+    /// a `run` item, an activity, and the process, launched into a live
+    /// preview of `preview` when there is one.
+    fn begin_run(
+        self: &Arc<Self>,
+        panel: &str,
+        run: u64,
+        command: &str,
+        spec: &CommandSpec,
+        preview: Option<&str>,
+    ) {
+        let origin = Origin::Panel {
+            id: panel.to_owned(),
+        };
+        let title = spec.label();
+        let mut fields = Map::new();
+        fields.insert("title".to_owned(), json!(title));
+        fields.insert("status".to_owned(), json!(RunStatus::Running.as_str()));
+        fields.insert("started".to_owned(), json!(Utc::now().to_rfc3339()));
+        fields.insert("command".to_owned(), json!(command));
+        let name = command.rsplit('/').next().unwrap_or("run");
+        let create = Mutation::CreateItem {
+            kind: RUN.to_owned(),
+            id: Some(format!("{name}-{}-{run}", Utc::now().timestamp_millis())),
+            fields,
+        };
+        // Every run is a run of its own, however alike.
+        let envelope = Envelope::new(create, Actor::User, origin.clone())
+            .on_duplicate(polywright_context::store::OnDuplicate::CreateAnyway);
+        let item = match self.model().apply(envelope) {
+            Ok(applied) => applied.created.unwrap_or_default(),
+            Err(refusal) => {
+                self.panels.runs.free(panel, command);
+                let error = refusal.panel_error();
+                let failed = ActionState::Failed {
+                    reason: error.message.clone(),
+                };
+                self.run_changed(panel, command, run, &title, failed);
+                return self.refused(panel, vec![error]);
+            }
+        };
+        let activity = self.announce(title.clone(), ActivityKind::Background, true);
+        self.state()
+            .targets
+            .insert(activity, Target::PanelRun(panel.to_owned(), run));
+        self.emit(Event::Panel(PanelEvent::Running {
+            panel: panel.to_owned(),
+            run,
+            title: title.clone(),
+            going: true,
+        }));
+        let weak = Arc::downgrade(self);
+        let ended = Ended {
+            panel: panel.to_owned(),
+            run,
+            command: command.to_owned(),
+            item: item.clone(),
+            title,
+            activity,
+            fails_on: spec.fails_on.clone(),
+        };
+        let done: runner::Done = Box::new(move |exit, output| {
+            // A service gone has no one to tell.
+            let _service = weak
+                .upgrade()
+                .inspect(|service| service.end_run(&ended, &exit, &output));
+        });
+        let root = self.panels.runs.root.clone();
+        let apps = self.surroundings.apps.clone();
+        let launched = match preview {
+            Some(source) => self.open_preview(panel, source, run).map(|env| {
+                let mut spec = spec.clone();
+                spec.env.extend(env);
+                spec
+            }),
+            None => Ok(spec.clone()),
+        };
+        let runs = &self.panels.runs;
+        // Held from before the process starts until it is noted going, so
+        // a process that ends at once is never noted after its end.
+        let mut going = lock(&runs.going);
+        let started =
+            launched.and_then(|spec| runner::start(&root, &apps, &spec, &self.panels.jobs, done));
+        #[cfg(test)]
+        std::thread::sleep(*lock(&runs.pause));
+        match started {
+            Ok(stop) => {
+                // Stopped before it started: by the user, or with the host,
+                // whose stop may have looked at the runs going before this
+                // one was among them.
+                if lock(&runs.stopped).remove(&run) || self.panels.stopped() {
+                    stop.cancel();
+                }
+                going.insert(run, (panel.to_owned(), stop));
+                drop(going);
+                self.run_changed(panel, command, run, &spec.label(), ActionState::Running);
+            }
+            Err(why) => {
+                drop(going);
+                runs.free(panel, command);
+                self.close_preview(run);
+                let ran = Ran {
+                    command,
+                    item: &item,
+                    status: RunStatus::Failed,
+                    exit: None,
+                    errors: vec![why.clone()],
+                };
+                self.record_run(&origin, &ran, "", &why);
+                self.finish_activity(
+                    activity,
+                    ActivityOutcome::Failed {
+                        message: why.clone(),
+                    },
+                );
+                self.emit(Event::Panel(PanelEvent::Running {
+                    panel: panel.to_owned(),
+                    run,
+                    title: spec.label(),
+                    going: false,
+                }));
+                let failed = ActionState::Failed {
+                    reason: why.clone(),
+                };
+                self.run_changed(panel, command, run, &spec.label(), failed);
+                self.refused(panel, vec![run_error(panel, why)]);
+            }
+        }
+    }
+
+    /// A run ended as `exit`, saying `output`: record it in its item, end
+    /// its activity.
+    fn end_run(&self, ended: &Ended, exit: &Exit, output: &Output) {
+        lock(&self.panels.runs.going).remove(&ended.run);
+        self.panels.runs.free(&ended.panel, &ended.command);
+        self.close_preview(ended.run);
+        let origin = Origin::Panel {
+            id: ended.panel.clone(),
+        };
+        let (stdout, stderr) = (&output.stdout, &output.stderr);
+        let errors = error_lines(stdout, stderr, &ended.fails_on, !exit.success);
+        let run = Ran {
+            command: &ended.command,
+            item: &ended.item,
+            status: judged(exit, &errors),
+            exit: exit.code,
+            errors: errors.clone(),
+        };
+        self.record_run(&origin, &run, stdout, stderr);
+        let outcome = match (exit.success, errors.len()) {
+            (true, 1..) => ActivityOutcome::Failed {
+                message: said_errors(errors.len()),
+            },
+            _ => runner::outcome(exit),
+        };
+        self.finish_activity(ended.activity, outcome);
+        self.emit(Event::Panel(PanelEvent::Running {
+            panel: ended.panel.clone(),
+            run: ended.run,
+            title: ended.title.clone(),
+            going: false,
+        }));
+        let state = ended_state(exit, stderr, &errors);
+        self.run_changed(&ended.panel, &ended.command, ended.run, &ended.title, state);
+    }
+
+    /// Record how `run` ended, saying `stdout` and `stderr`: in its item,
+    /// and as its command's `last_run` (how it ended, its exit code, when,
+    /// and its error lines), which the command's card shows, after a
+    /// restart too (live run 13's card said "Never run" over a run whose
+    /// errors were kept only in its item).
+    fn record_run(&self, origin: &Origin, run: &Ran<'_>, stdout: &str, stderr: &str) {
+        let ended = Utc::now().to_rfc3339();
+        let mut set = vec![
+            ("/status", json!(run.status.as_str())),
+            ("/stdout", json!(tail(stdout))),
+            ("/stderr", json!(tail(stderr))),
+        ];
+        if let Some(code) = run.exit {
+            set.push(("/exit", json!(code)));
+        }
+        // When it ended goes last: a record with an end is a whole one.
+        set.push(("/ended", json!(ended)));
+        let mut changes: Vec<(&str, String, serde_json::Value)> = set
+            .into_iter()
+            .map(|(path, value)| (run.item, path.to_owned(), value))
+            .collect();
+        let mut last = json!({
+            "run": run.item,
+            "status": run.status.as_str(),
+            "ended": ended,
+            "errors": run.errors,
+            "log": log_tail(stdout, stderr),
+        });
+        if let Some(code) = run.exit {
+            last["exit"] = json!(code);
+        }
+        changes.push((run.command, "/last_run".to_owned(), last));
+        let changes = changes.into_iter().map(|(item, path, value)| {
+            let change = Mutation::SetField {
+                item: item.to_owned(),
+                path,
+                value,
+            };
+            Envelope::new(change, Actor::User, origin.clone())
+        });
+        let refused: Vec<polywright_context::Refusal> = self
+            .model()
+            .apply_all(changes.collect())
+            .into_iter()
+            .filter_map(Result::err)
+            .collect();
+        tracing::debug!(?refused, item = %run.item, "a run's record");
+    }
+
+    /// End the activity `activity` as `outcome`.
+    fn finish_activity(&self, activity: polywright_core::ActivityId, outcome: ActivityOutcome) {
+        self.state().targets.remove(&activity);
+        self.emit(Event::ActivityFinished {
+            id: activity,
+            outcome,
+        });
+    }
+}
+
+/// How a run ended, as its record needs it.
+struct Ran<'a> {
+    /// The `command` item it ran.
+    command: &'a str,
+    /// Its `run` item's key.
+    item: &'a str,
+    /// How it ended.
+    status: RunStatus,
+    /// Its exit code, when it exited.
+    exit: Option<i32>,
+    /// The error lines it said ([`error_lines`]).
+    errors: Vec<String>,
+}
+
+/// A run that started, as its end needs it.
+struct Ended {
+    /// The panel.
+    panel: String,
+    /// The run.
+    run: u64,
+    /// The `command` item it runs.
+    command: String,
+    /// Its `run` item's key.
+    item: String,
+    /// What it is called.
+    title: String,
+    /// Its activity.
+    activity: polywright_core::ActivityId,
+    /// What in its output means it failed ([`CommandSpec::fails_on`]).
+    fails_on: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests;

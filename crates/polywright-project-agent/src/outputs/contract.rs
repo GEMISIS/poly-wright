@@ -1,0 +1,70 @@
+//! What landing holds a file to by its part's contract, before anything
+//! is made of it: the one check every path shares
+//! ([`files::check_file`]), so a file landing refuses is the one a
+//! proposal and the gap review refuse, with the same words.
+
+use panel_spec::contract::{Contract, FileFacts};
+use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::contracts::files;
+use polywright_core::kind::{KindCatalog, PartSlot, PartSpec};
+
+/// `Err` when `slot` is a tile sheet: it is packed by PolyWright from its
+/// tiles, each drawn alone ([`crate::pieces`]), so a whole sheet a model
+/// drew is refused, whatever its item's spec says (live run 14's 4646x468
+/// strip, sliced by every reader into 1536 "tiles").
+pub(super) fn sheet_refused(slot: &PartSlot) -> Result<(), String> {
+    match slot.holds(Contract::TileSheet) {
+        true => Err(format!(
+            "its {} part is a tile sheet, which PolyWright packs from its tiles, each drawn \
+             alone: a whole sheet handed back is never kept",
+            slot.name
+        )),
+        false => Ok(()),
+    }
+}
+
+/// What `bytes`, of the type `mime`, is once it holds to the contract of
+/// `record`'s part `slot` ([`files::check_file`]); `None` for a part with
+/// no contract; `Err` with every problem, a line each, when it breaks it:
+/// the file is not kept, and the task's notes say why.
+pub(super) fn holds(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    (bytes, mime): (&[u8], &str),
+    load: &dyn Fn(&ItemKey) -> Option<ItemRecord>,
+) -> Result<Option<FileFacts>, String> {
+    match files::check_file(catalog, record, slot, (bytes, mime), None, load) {
+        None => Ok(None),
+        Some(Ok(facts)) => Ok(Some(facts)),
+        Some(Err(errors)) => {
+            let contract = catalog
+                .slot(record.kind.as_str(), slot)
+                .and_then(|slot| slot.contract)
+                .map(|contract| contract.to_string())
+                .unwrap_or_default();
+            Err(format!(
+                "it breaks its contract {contract}:\n{}",
+                panel_spec::contract::lines(&errors)
+            ))
+        }
+    }
+}
+
+/// What a sound just landed can't be held to by measure: its spec says
+/// it loops, and whether its end meets its start is heard, not measured
+/// ([`panel_spec::contract::media::not_a_loop`] is the shape that finding
+/// takes when the agent that made it hears it doesn't). `None` for any
+/// other part.
+pub(super) fn unmeasured(part: &PartSpec, slot: &str) -> Option<String> {
+    let loops = part.contract.contract == Contract::Audio && part.spec["loop"] == true;
+    loops.then(|| {
+        format!(
+            "{slot}'s spec says it loops; PolyWright can't hear whether its end meets its \
+             start, so the agent that made it checks that."
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests;

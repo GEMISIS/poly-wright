@@ -32,6 +32,7 @@ fn write(mime: &str, purpose: Option<&str>) -> Query {
         direction: Direction::Write,
         purpose: purpose.map(str::to_string),
         needs_tools: false,
+        family: None,
     }
 }
 
@@ -83,6 +84,117 @@ fn lyria_is_unfit_for_sound_effects_and_listed_last() {
     assert!(words.contains("lyria-3-pro (google): known not to do sound_effect: never declare it"));
     assert!(words.contains("foley-gen-1 (acme): not known to be made for sound_effect"));
     assert!(words.starts_with("Models that make audio/* for sound_effect, best first:"));
+}
+
+/// The families of a crowded catalog's models, by name.
+const FAMILIES: [&str; 12] = [
+    "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet",
+    "kilo", "lima",
+];
+
+/// A crowded catalog, as live run 10's: Muse on two providers, twelve
+/// families of five models each on two, and ten models whose provider
+/// isn't connected.
+fn crowded() -> ModelSnapshot {
+    let mut models = Vec::new();
+    for provider in ["meta", "openrouter"] {
+        for muse in ["muse-spark-1.3", "muse-wonder-1.0"] {
+            models.push(model(provider, muse, &["image/*"], true));
+        }
+    }
+    for family in FAMILIES {
+        for n in 0..5 {
+            for provider in ["openrouter", "acme"] {
+                models.push(model(
+                    provider,
+                    &format!("{family}-{n}"),
+                    &["image/*"],
+                    true,
+                ));
+            }
+        }
+    }
+    for n in 0..10 {
+        models.push(model(
+            "bedrock",
+            &format!("painter-{n}"),
+            &["image/*"],
+            false,
+        ));
+    }
+    let providers = ["meta", "openrouter", "acme"].map(|id| provider(id, true));
+    let mut providers = providers.to_vec();
+    providers.push(provider("bedrock", false));
+    snapshot(models, providers)
+}
+
+#[test]
+fn a_crowded_answer_names_each_model_once_and_the_best_few_of_each_family() {
+    // Live run 10's answer for "read image/*" ran to 22,634 characters:
+    // every one of 413 connected models, many of them twice, once per
+    // provider that serves them.
+    let snap = crowded();
+    let words = snap.find(&write("image/*", None)).words();
+    assert!(words.len() < 2_500, "{} characters: {words}", words.len());
+    let lines_with = |name: &str| words.lines().filter(|line| line.contains(name)).count();
+    assert_eq!(lines_with("- muse-spark-1.3 ("), 1, "{words}");
+    let first = words.lines().nth(1).unwrap_or_default();
+    assert!(first.starts_with("- muse-"), "Muse first: {words}");
+    for family in FAMILIES {
+        assert!(lines_with(&format!("- {family}-")) <= PER_FAMILY, "{words}");
+    }
+    let listed = FAMILIES
+        .iter()
+        .filter(|family| lines_with(&format!("- {family}-")) > 0)
+        .count();
+    assert_eq!(
+        listed + 1,
+        MAX_FAMILIES,
+        "Muse is one of the families: {words}"
+    );
+    assert!(words.contains("2 more alpha"), "{words}");
+    assert!(words.contains("more families:"), "{words}");
+    assert!(words.contains("painter (10)"), "{words}");
+    assert!(words.contains(r#"Ask again with "family""#), "{words}");
+    // One family asked for is listed whole, and nothing else.
+    let mut alpha = write("image/*", None);
+    alpha.family = Some("Alpha".to_string());
+    let words = snap.find(&alpha).words();
+    let alphas = words
+        .lines()
+        .filter(|line| line.starts_with("- alpha-"))
+        .count();
+    assert_eq!(alphas, 5, "{words}");
+    assert!(!words.contains("muse-"), "{words}");
+    assert!(
+        words.starts_with("Models of the alpha family that make image/*"),
+        "{words}"
+    );
+    // A family none of the models is in says so, and which there are.
+    let mut none = write("image/*", None);
+    none.family = Some("zulu".to_string());
+    let words = snap.find(&none).words();
+    assert!(words.contains("- none in the zulu family"), "{words}");
+}
+
+#[test]
+fn a_family_is_the_letters_a_name_starts_with_and_a_big_one_is_listed_to_its_cap() {
+    assert_eq!(family_of("Qwen2.5-VL"), "qwen");
+    assert_eq!(family_of("3d-mesher"), "3d");
+    assert_eq!(family_of("42"), "42");
+    let models = (0..MAX_IN_FAMILY + 2)
+        .map(|n| model("acme", &format!("big-{n}"), &["image/*"], true))
+        .collect();
+    let snap = snapshot(models, vec![provider("acme", true)]);
+    let mut big = write("image/*", None);
+    big.family = Some("big".to_string());
+    let words = snap.find(&big).words();
+    let listed = words
+        .lines()
+        .filter(|line| line.starts_with("- big-"))
+        .count();
+    assert_eq!(listed, MAX_IN_FAMILY, "{words}");
+    assert!(words.ends_with("- and 2 more, not listed"), "{words}");
 }
 
 #[test]
@@ -226,6 +338,7 @@ fn an_unconnected_model_says_connect_to_use_and_comes_after_connected_ones() {
         mime: "image/*".to_string(),
         direction: Direction::Write,
         purpose: None,
+        family: None,
         candidates: Vec::new(),
         makers: vec![maker],
     };
@@ -281,6 +394,7 @@ fn reads_and_blank_purposes_rank_by_type_alone_and_tools_filter_browsers() {
         direction: Direction::Read,
         purpose: Some("music".to_string()),
         needs_tools: true,
+        family: None,
     };
     let answer = snap.find(&read);
     assert_eq!(
@@ -299,6 +413,7 @@ fn reads_and_blank_purposes_rank_by_type_alone_and_tools_filter_browsers() {
             mime: "image/png".to_string(),
             direction: Direction::Write,
             purpose: None,
+            family: None,
             candidates: Vec::new(),
             makers: Vec::new(),
         }

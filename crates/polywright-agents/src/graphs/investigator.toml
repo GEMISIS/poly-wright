@@ -77,6 +77,18 @@ description = "The title of the panel the user started this task from, when they
 binds = [{ region = "panel" }]
 
 [[graph.inputs]]
+name = "selection"
+type = { kind = "text", multiline = true }
+description = "The region of the one item a panel's button was pressed on, with its halo, as JSON: the part to change; what is around it is there to read. Empty when the task is on whole items."
+binds = [{ region = "selection" }]
+
+[[graph.inputs]]
+name = "scope"
+type = { kind = "text", multiline = true }
+description = "The one part of the one item a panel's button fixes this task to, in words: change only that. Empty otherwise."
+binds = [{ region = "scope" }]
+
+[[graph.inputs]]
 name = "live_view_protocol"
 type = { kind = "text", multiline = true }
 description = "How to check and build a live app view's client, when the task concerns one: the protocol text."
@@ -109,6 +121,8 @@ regions = [
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
     { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
+    { name = "selection", kind = "pinned", budget = "1%", volatility = "stable", description = "The region of the item a panel's button was pressed on, when one was.", describe_in_prompt = true },
+    { name = "scope", kind = "pinned", budget = "1%", volatility = "stable", description = "The one part of the one item this task is fixed to, when it is.", describe_in_prompt = true },
     { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "focus", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },

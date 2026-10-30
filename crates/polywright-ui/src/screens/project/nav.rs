@@ -1,9 +1,8 @@
 //! The nav: the project's own panels, then its tools.
 //!
 //! "NORTHSTAR PANELS" (the project's name), Project start, the panels in
-//! workspace order (then any pipeui panel the workspace has not listed
-//! yet), and "New panel"; then a quieter group with
-//! History, Decisions and Agents, each with its count. Settings is not here: it is
+//! workspace order, and "New panel"; then a quieter group with History,
+//! Inbox, Decisions and Agents, each with its count. Settings is not here: it is
 //! a dialog the menu bar opens. The nav is resizable, and its width is
 //! remembered.
 //!
@@ -208,11 +207,21 @@ fn contents(ui: &mut Ui, ctx: &mut Ctx<'_>) {
         return;
     }
     let full = ui.available_rect_before_wrap();
-    let files = files_height(full.height(), ctx.prefs.files);
+    let pages_id = Id::unique("polywright-nav-pages-height");
+    let needed = ui
+        .data(|data| data.get_temp::<f32>(pages_id))
+        .unwrap_or(PAGES_MIN);
+    let files = files_height(full.height(), ctx.prefs.files, needed);
     let split = full.bottom() - files - SPLIT_GAP;
     let top = Rect::from_min_max(full.min, pos2(full.right(), split - SPLIT_GAP));
     let bottom = Rect::from_min_max(pos2(full.left(), split + SPLIT_GAP), full.max);
-    ui.scope_builder(UiBuilder::new().max_rect(top), |ui| pages(ui, ctx));
+    let measured = ui
+        .scope_builder(UiBuilder::new().max_rect(top), |ui| pages(ui, ctx))
+        .inner;
+    if (measured - needed).abs() > 0.5 {
+        ui.data_mut(|data| data.insert_temp(pages_id, measured));
+        ui.ctx().request_repaint();
+    }
     ui.scope_builder(UiBuilder::new().max_rect(bottom), |ui| {
         super::files::show(ui, ctx);
     });
@@ -246,6 +255,7 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     let entries = [
         (Page::ProjectStart, Icon::Home),
         (Page::History, Icon::Diff),
+        (Page::Inbox, Icon::Bell),
         (Page::Decisions, Icon::Book),
         (Page::Agents, Icon::Sparkle),
     ];
@@ -272,21 +282,6 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ctx.ui_state.page = page;
         }
     }
-    for panel in &ctx.model.pipes.panels {
-        if ctx.model.workspace.get(&panel.id).is_some() {
-            continue;
-        }
-        let page = Page::Panel(panel.id.clone());
-        let item = NavItem {
-            label: "",
-            selected: ctx.ui_state.page == page,
-            icon: Some(Icon::Panel),
-            ..NavItem::default()
-        };
-        if nav_row(ui, item).on_hover_text(&panel.title).clicked() {
-            ctx.ui_state.page = page;
-        }
-    }
     let add = NavItem {
         label: "",
         icon: Some(Icon::Plus),
@@ -300,18 +295,25 @@ fn compact_pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
 
 /// How tall the files are in a nav `height` tall: their share of it,
 /// keeping room for a few rows and for the pages above; just their header
-/// while folded.
-pub(crate) fn files_height(height: f32, files: crate::prefs::FilesPrefs) -> f32 {
+/// while folded. At the share they start with, they also leave the pages
+/// all of the `pages` height they need, so none of them hides under the
+/// files; a share the user dragged to is theirs.
+pub(crate) fn files_height(height: f32, files: crate::prefs::FilesPrefs, pages: f32) -> f32 {
     if files.folded {
         return SECTION_HEADER;
     }
     let least = SECTION_HEADER + 3.0 * FILE_ROW;
-    let most = (height - PAGES_MIN - 2.0 * SPLIT_GAP).max(least);
+    let pages = match files.share == shell::FILES_SHARE {
+        true => pages.max(PAGES_MIN),
+        false => PAGES_MIN,
+    };
+    let most = (height - pages - 2.0 * SPLIT_GAP).max(least);
     (height * files.share).clamp(least, most)
 }
 
-/// The project's pages and panels, scrolling in their room.
-fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+/// The project's pages and panels, scrolling in their room; the height
+/// they need to show whole.
+fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) -> f32 {
     ui.spacing_mut().item_spacing.y = 2.0;
     let label = format!("{} panels", ctx.project.name);
     egui::ScrollArea::vertical()
@@ -325,12 +327,6 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             let count = ctx.model.workspace.views.len();
             for index in 0..count {
                 panel_row(ui, ctx, index, count);
-            }
-            for index in 0..ctx.model.pipes.panels.len() {
-                let id = &ctx.model.pipes.panels[index].id;
-                if ctx.model.workspace.get(id).is_none() {
-                    pipe_row(ui, ctx, index);
-                }
             }
             let new_panel = NavItem {
                 label: "New panel",
@@ -347,6 +343,9 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             let waiting = needing_you(ctx);
             let waiting = (waiting > 0).then(|| waiting.to_string());
             page_row(ui, ctx, Page::History, Icon::Diff, waiting.as_deref());
+            let inbox = ctx.model.panels.inbox.as_ref().map_or(0, Vec::len);
+            let inbox = (inbox > 0).then(|| inbox.to_string());
+            page_row(ui, ctx, Page::Inbox, Icon::Bell, inbox.as_deref());
             let decisions = ctx.model.ledger.records.len();
             let counted = decisions > 0 && ctx.prefs.detail().every_badge();
             let decisions = counted.then(|| decisions.to_string());
@@ -359,7 +358,9 @@ fn pages(ui: &mut Ui, ctx: &mut Ctx<'_>) {
                 .map(|list| list.len().to_string());
             page_row(ui, ctx, Page::Agents, Icon::Sparkle, agents.as_deref());
             crate::views::editor::nav_group(ui, ctx);
-        });
+        })
+        .content_size
+        .y
 }
 
 /// A row for a built-in page.
@@ -373,47 +374,19 @@ fn page_row(ui: &mut Ui, ctx: &mut Ctx<'_>, page: Page, icon: Icon, badge: Optio
     };
     if nav_row(ui, item).clicked() {
         match page {
-            // The Agents page reads the list fresh each time it opens, and
-            // History what has landed.
+            // The Agents page reads the list fresh each time it opens,
+            // History what has landed and changed, and the Inbox what
+            // waits.
             Page::Agents => ctx.outbox.push(Command::LoadAgents),
-            Page::History => ctx.outbox.push(Command::LoadHistory),
+            Page::History => {
+                ctx.outbox.push(Command::LoadHistory);
+                ctx.outbox.push(Command::LoadTimeline);
+            }
+            Page::Inbox => ctx.outbox.push(Command::LoadInbox),
             _ => {}
         }
         ctx.ui_state.page = page;
     }
-}
-
-/// The row of the pipeui panel at `index` the workspace has not listed
-/// yet, with its context menu: it shows the panel, and removes it after a
-/// confirmation.
-fn pipe_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize) {
-    let panel = &ctx.model.pipes.panels[index];
-    let (id, title) = (panel.id.clone(), panel.title.clone());
-    let state = match (panel.accepted, panel.compiled.is_some()) {
-        (_, false) => NavState::Failed,
-        (false, true) => NavState::Proposed,
-        (true, true) => NavState::Idle,
-    };
-    let page = Page::Panel(id.clone());
-    let item = NavItem {
-        label: &title,
-        selected: ctx.ui_state.page == page,
-        state,
-        icon: Some(panel_icon(ctx, &id)),
-        ..NavItem::default()
-    };
-    let response = nav_row(ui, item);
-    if response.clicked() {
-        ctx.ui_state.page = page;
-    }
-    let confirm = Id::unique(("polywright-remove-pipe-from-nav", &id));
-    context_menu(&response, |ui| {
-        ui.set_max_width(MENU_WIDTH);
-        if menu_item(ui, None, "Remove panel", true).clicked() {
-            ask_removal(ui, confirm);
-        }
-    });
-    confirm_removal(ui, &response, confirm, &id, &title, ctx.outbox);
 }
 
 /// The row of the panel at `index` of `count`: a field while it is being
@@ -432,11 +405,19 @@ fn panel_row(ui: &mut Ui, ctx: &mut Ctx<'_>, index: usize, count: usize) {
     }
     let page = Page::Panel(id.clone());
     let selected = ctx.ui_state.page == page;
-    let failed = ctx.model.pipes.failed(&id);
+    // A panel that shows despite its check's problems is flagged, not
+    // failed: only one that can't be drawn at all failed.
+    let hosted = ctx.model.panels.get(&id);
+    let failed = hosted.is_some_and(|panel| panel.spec.is_none() && panel.failed());
+    let problems = hosted.is_some_and(|panel| panel.spec.is_some() && panel.failed());
+    let state = match panel_state(view, &ctx.model.workspace, failed, selected) {
+        NavState::Idle | NavState::New | NavState::Updated if problems => NavState::Problems,
+        state => state,
+    };
     let item = NavItem {
         label: &title,
         selected,
-        state: panel_state(view, &ctx.model.workspace, failed, selected),
+        state,
         icon: Some(panel_icon(ctx, &id)),
         ..NavItem::default()
     };

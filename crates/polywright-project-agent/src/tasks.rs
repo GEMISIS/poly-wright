@@ -14,14 +14,12 @@
 //! ([`crate::restart`]) has no call either.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::{Arc, mpsc::Receiver};
 
 use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
 use polywright_backend::{
-    BackendStatus, Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest,
-    TaskSink,
+    Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink,
 };
 use polywright_core::contain;
 use polywright_core::conversation::{
@@ -40,15 +38,12 @@ use polywright_core::{
     TaskId,
 };
 
+pub(crate) use crate::backend_problem::backend_problem;
 use crate::calls::NO_STATE;
-use crate::context;
 use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
 use crate::land::landing_outcome;
-use crate::live_view;
 use crate::model_hint::with_model_hint;
-use crate::panel_watch::MAINTAINED;
-use crate::policy;
 use crate::record::part_of;
 use crate::redraw::Undrawn;
 use crate::resolve::Resolving;
@@ -57,6 +52,7 @@ use crate::service::{Service, Target};
 pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
+use crate::{context, live_view, policy};
 
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
@@ -98,6 +94,7 @@ pub(crate) struct LiveTask {
     pub(crate) accepts: Option<bool>,
     /// Whether it starts again when its models are gone ([`crate::retired`]).
     pub(crate) retry: Retry,
+    pub(crate) refused: crate::refusals::Refused,
 }
 
 impl LiveTask {
@@ -335,9 +332,6 @@ impl Service {
             ("project".to_string(), project),
             ("request".to_string(), requests),
         ];
-        // The files panels show, for the specialists that keep them current.
-        let maintained = self.maintained(&definition);
-        context.extend(maintained.map(|files| (MAINTAINED.to_string(), files)));
         // The app view protocol, for a task that writes a live view's client.
         let program = std::env::current_exe().ok();
         context.extend(live_view::give(&args, program.as_deref()));
@@ -387,15 +381,7 @@ impl Service {
         note: Option<String>,
     ) -> Result<TaskId, String> {
         let retry = self.retry_for(&launch, note);
-        self.designer_inputs(&mut launch);
-        self.creator_inputs(&mut launch);
-        self.media_input(&mut launch);
-        self.focus_input(&mut launch);
-        self.project_map_input(&mut launch);
-        // Every specialist hears how much the user wants to be consulted, so
-        // it asks about what they would want a say in, and decides the rest.
-        let autonomy = policy::for_specialists(&self.preferences());
-        launch.context.push((AUTONOMY.to_string(), autonomy));
+        self.give_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
         let started = self.start_task(launch, activity, retry);
@@ -446,6 +432,7 @@ impl Service {
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
         context.extend(handed.animation.clone());
+        context.extend(handed.pieces.clone());
         if let Some(resolving) = &resolving {
             resolving.seed(&workspace);
         }
@@ -520,31 +507,58 @@ impl Service {
                 stopping: false,
                 doing: Doing::default(),
                 accepts: None,
+                refused: crate::refusals::Refused::default(),
                 retry,
             },
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
         let mut graph = definition.graph;
-        // An agent that draws an animated part runs the frames' graph,
-        // built from its design; its poses may be the plan's to work out.
-        let job = handed
-            .plan
-            .as_ref()
-            .and_then(|plan| plan.animation.as_ref());
-        if let Some(built) = job.and_then(|job| crate::animate::graph(&graph, job)) {
+        // A panel designer writes its panels through the context tools,
+        // held to its scope by its desk.
+        self.designer_desk(&task, &workdir, &mut graph);
+        // The model designer checks its model through the context tools.
+        if args.specialist == self.catalog.model_designer.id {
+            self.model_desk(&task, &workdir, &mut graph);
+        }
+        // An agent drawing a job's frames or pieces runs the job's graph.
+        let built = crate::job_graph::for_plan(&graph, handed.plan.as_ref());
+        let replaced = built.is_some();
+        if let Some(built) = built {
             graph = built;
         }
         // A project agent's graph is a design, so what this task sends is
         // declared on it; a built-in graph declares its own inputs.
-        if self.project_specialist(&args.specialist).is_some() {
+        if let Some(specialist) = self.project_specialist(&args.specialist) {
             // A saved agent may predate the rules: its conversation is
             // kept a dialogue, and a gated brief is seeded before the
             // context is declared, so the brief's input binds its region.
             crate::regions::keep_dialogue(&mut graph);
+            // And its media stages for different kinds may run one after
+            // another: they branch by the task, as a new design's do.
+            if let (false, Ok((catalog, _))) = (replaced, self.kinds()) {
+                let made = (specialist.produces.as_slice(), &catalog);
+                crate::repair::route_by_kind(&mut graph, &specialist.stages, made);
+            }
+            // Its report, a job's included, hands back its verdict in
+            // fields.
+            crate::self_check::hold(&mut graph);
             self.seed_briefs(&args, &mut graph, &mut context);
+            // It works on the model through its context tools, fed and
+            // fenced by its desk.
+            let what = (&specialist, &args);
+            self.give_context(&task, what, &workdir, &mut context, &mut graph);
             crate::declared::declare_context(&mut graph, &context);
+            crate::declared::declare_brief(&mut graph, &args.constraints, &args.acceptance);
         }
+        // However its context tools went, Leviath is sent no mark of
+        // PolyWright's own.
+        crate::context_mcp::unmark(&mut graph);
+        // And every model by its bare name, so Leviath picks the provider,
+        // in the user's order: an agent saved before designs were held to
+        // that may still name one.
+        crate::bare_names::bare_models(&mut graph);
+        self.note_output(&task, &graph);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,
@@ -578,8 +592,10 @@ impl Service {
     }
 
     /// Follow the live task `task` on its own blocking task, beginning with
-    /// `begin`. A bug in following it fails just the task.
+    /// `begin`, its made desk read meanwhile ([`Service::poll_made`]). A bug
+    /// in following it fails just the task.
     pub(crate) fn spawn_watcher(self: &Arc<Self>, task: TaskId, begin: Begin) {
+        self.poll_made(&task);
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {
             let _ = sender.send(event);
@@ -638,14 +654,12 @@ impl Service {
         self.designer_progress(task, &event);
         match event {
             TaskEvent::Accepted { run_id, .. } => {
-                self.plan_run(task, &run_id);
                 self.update_task(task, &mut |live| {
                     live.record.run_id = Some(run_id.clone());
                     None
                 });
             }
             TaskEvent::Status { status, .. } => {
-                self.scaffold_moved_on(task, &status);
                 let detail = status_detail(&status);
                 self.update_task(task, &mut |live| {
                     live.record.status = status.clone();
@@ -673,16 +687,13 @@ impl Service {
                 });
             }
             TaskEvent::Agents { tree, .. } => self.agents_moved(task, tree),
+            TaskEvent::SubmissionRefused { keys, .. } => self.note_refusal(task, keys),
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
             TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
             TaskEvent::Finished { status, result, .. } => {
                 self.log_stage_times(task);
-                // A panel designer's planner hands its task to the builder.
-                if !self.planner_finished(task, &status, result.as_ref()) {
-                    self.builder_finished(task, &status);
-                    self.task_finished(task, status, result);
-                }
+                self.task_finished(task, status, result);
                 return true;
             }
         }
@@ -802,7 +813,7 @@ impl Service {
             true => TaskStatus::Cancelled,
             false => {
                 // A task whose models are gone starts again, or says why not.
-                let plain = crate::refusals::plain(status);
+                let plain = crate::refusals::plain(status, &live.refused);
                 match self.gone_models(&mut live, plain.clone()) {
                     same if same == plain => self.media_refusal(
                         (&live.record, live.doing.stage.as_deref()),
@@ -862,6 +873,11 @@ impl Service {
                 self.filed(&record, &result);
             }
             self.designer_finished(&record);
+            // A panel's heavy step waits for its media reader's answer.
+            self.heavy_ended(&TaskRecord {
+                result: Some(result.clone()),
+                ..record.clone()
+            });
             self.setup_task_ended(&record);
             self.offer_panel_update();
             return;
@@ -936,16 +952,18 @@ impl Service {
         let panels = self.gather_panels(&record, result.as_ref());
         let mut result = result.unwrap_or_default();
         // The floor comes first: PolyWright's own item records, written
-        // next, are not the agent's. What the agent reported beyond its
-        // focus is read before PolyWright adds to its summary.
+        // next, are not the agent's. What the agent reported in its
+        // answer's fields are read before PolyWright adds to its summary.
         self.hold_floor(&mut record, &mut result);
-        crate::focus::read_beyond(&record, &mut result);
+        self.read_report(&record, &mut result);
+        // What its agents made only to check their work never lands.
+        self.clear_scratch(&record);
         // What its run handed back joins the workspace's changes as items,
         // and so do the files the starting setup made in a kind's folder.
         let kept = self.keep_outputs(&record, &status, &mut result);
         self.keep_scaffold_items(&record, &status, &mut result);
         // And a file any task wrote where an item keeps a slot's.
-        self.keep_laid_out_files(&record, &status, &mut result);
+        self.keep_code_files(&record, &status, &mut result);
         // A run that ended is not a task that did its job: a project agent
         // whose own check failed, or that landed none of the media its
         // graph makes, failed.
@@ -994,9 +1012,6 @@ impl Service {
         if running.is_none() {
             let task = task.clone();
             return self.spawn(Box::new(move |service| service.discard(&task, subject)));
-        }
-        if self.cancel_planned(task) {
-            return;
         }
         let task = task.clone();
         self.spawn(Box::new(move |service| {
@@ -1092,25 +1107,6 @@ pub(crate) fn changed_file(change: &LandedChange) -> ChangedFile {
     ChangedFile {
         path: path.clone(),
         change,
-    }
-}
-
-/// Why the backend cannot run specialists, or `None` when it is ready.
-pub(crate) fn backend_problem(status: &BackendStatus) -> Option<String> {
-    match status {
-        BackendStatus::Ready { .. } => None,
-        BackendStatus::NotInstalled { hint } => Some(format!(
-            "Leviath, which runs specialists, is not installed: {hint}. Ask the user to install \
-             it, then try again."
-        )),
-        BackendStatus::NeedsAttention { problem, remedy } => Some(format!(
-            "Leviath needs attention before it can run specialists: {problem}. {remedy}"
-        )),
-        BackendStatus::Unknown => Some(
-            "Leviath has not been checked yet. Ask the user to open Settings so PolyWright can \
-             check it, then try again."
-                .to_string(),
-        ),
     }
 }
 

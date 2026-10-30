@@ -1,0 +1,30 @@
+id: meadow-tiles
+kind: tileset
+created: "2026-10-29T21:01:37.021340Z"
+updated: "2026-10-29T21:05:08.036389Z"
+fields:
+  description: "Bright meadow 16x16 pixel-art tiles: grass-topped ground over dark dirt, grey stone, leafy wooden platforms, a leaf sprig decoration and a lily-pad goal marker."
+  theme: meadow
+  title: Meadow Tiles
+parts:
+  - slot: sheet
+    path: art/tilesets/meadow-tiles-sheet.png
+    sha256: "6d05afef9cec960634f985fe203230a19c6d3394e65f3b265d92da8b2d98b43e"
+    mime_type: image/png
+    size: 2499
+    width: 64
+    height: 32
+    tokens: 3
+    stand_in: "[image/png 64x32, 2 KB] meadow-tiles-sheet.png"
+provenance:
+  agent: sprite-artist
+  task: task_01a18977e09b75d88402e16f025cdc32
+  prompt: "Make the 16x16 meadow tile sheet: grass ground, dirt, stone, platform, leaf sprig and lily-pad goal marker.\n\nThe item's sheet part: It holds to its contract, exactly: {\"contract\":\"tile_sheet@1\",\"file_schema\":null,\"slot\":\"sheet\",\"spec\":{\"alpha\":true,\"columns\":4,\"pixel_art\":true,\"tile_size\":16,\"tiles\":[{\"look\":\"Grass-topped solid ground block that tiles seamlessly.\",\"name\":\"ground\",\"shape\":\"fill\"},{\"look\":\"Dark earthy dirt block that tiles seamlessly below ground.\",\"name\":\"dirt\",\"shape\":\"fill\"},{\"look\":\"Grey stone block that tiles seamlessly.\",\"name\":\"stone\",\"shape\":\"fill\"},{\"look\":\"Wooden or leafy platform surface that tiles seamlessly.\",\"name\":\"platform\",\"shape\":\"fill\"},{\"look\":\"A small leafy decoration sprig on a transparent background.\",\"name\":\"leaf\",\"shape\":\"subject\"},{\"look\":\"A bright goal marker or lily-pad flag on a transparent background.\",\"name\":\"goal\",\"shape\":\"subject\"}]},\"summary\":\"one picture that is exactly a grid of tile_size tiles, the spec's `tiles` in order, row by row, `columns` to a row; each tile drawn alone and packed by PolyWright\"}\n\nIt fills the item's sheet part."
+  created_by:
+    type: agent
+    id: project-agent
+  modified_by:
+    type: agent
+    id: sprite-artist
+    run: task_01a18977e09b75d88402e16f025cdc32
+version: 2

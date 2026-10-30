@@ -1,0 +1,47 @@
+id: hop-the-frog
+kind: hero
+created: "2026-10-29T21:01:37.034679Z"
+updated: "2026-10-29T21:04:38.086884Z"
+fields:
+  description: Small green frog hero, facing right, with a looping idle blink/bob and a stretched hop arc pose sequence.
+  hop_height: 120
+  hop_speed: 180
+  title: Hop the Frog
+parts:
+  - slot: sprite
+    path: art/hero/hop-the-frog-sprite.json
+    sha256: f8a78fdae063d0441b6418cb2d0b9aafa7ca23d94c728b098e33c565bae56030
+    mime_type: application/json
+    size: 893
+    tokens: 224
+    stand_in: "[application/json, 893 B] hop-the-frog-sprite.json"
+  - slot: sprite
+    path: art/hero/hop-the-frog-sprite-key.png
+    sha256: "8fb26ac0238c7903e6d8ec0b4923b9236201144a00de42cb79ab04e694136c0c"
+    mime_type: image/png
+    size: 1011
+    width: 32
+    height: 32
+    tokens: 2
+    stand_in: "[image/png 32x32, 1011 B] hop-the-frog-sprite-key.png"
+  - slot: sprite
+    path: art/hero/hop-the-frog-sprite.png
+    sha256: a3a0c61e06e5903923bcdae11190cdaddec4b4a69f35a32af08e3539cc37410b
+    mime_type: image/png
+    size: 9125
+    width: 192
+    height: 64
+    tokens: 17
+    stand_in: "[image/png 192x64, 9 KB] hop-the-frog-sprite.png"
+provenance:
+  agent: sprite-artist
+  task: task_01a18977e13671a9ba50adbbf0d82f89
+  prompt: "Make the frog hero animation: 4-frame looping idle and 6-frame hop, 32x32 pixel art facing right.\n\nThe item's sprite part: It holds to its contract, exactly: {\"contract\":\"sprite_animation@1\",\"file_schema\":{\"properties\":{\"fps\":{\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"frame_size\":{\"pattern\":\"^[1-9][0-9]{0,3}x[1-9][0-9]{0,3}$\",\"type\":\"string\"},\"key\":{\"type\":\"string\"},\"sheet\":{\"type\":\"string\"},\"states\":{\"items\":{\"properties\":{\"fps\":{\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"frames\":{\"items\":{\"anyOf\":[{\"required\":[\"x\",\"y\"]},{\"required\":[\"file\"]}],\"properties\":{\"file\":{\"type\":\"string\"},\"x\":{\"minimum\":0,\"type\":\"integer\"},\"y\":{\"minimum\":0,\"type\":\"integer\"}},\"type\":\"object\"},\"type\":\"array\"},\"loop\":{\"type\":\"boolean\"},\"name\":{\"type\":\"string\"}},\"required\":[\"name\",\"frames\"],\"type\":\"object\"},\"type\":\"array\"},\"storage\":{\"enum\":[\"sheet\",\"frames\"]}},\"required\":[\"frame_size\",\"fps\",\"states\"],\"type\":\"object\"},\"slot\":\"sprite\",\"spec\":{\"alpha\":true,\"facing\":\"right\",\"fps\":8,\"frame_size\":\"32x32\",\"pixel_art\":true,\"states\":[{\"frames\":4,\"loop\":true,\"name\":\"idle\"},{\"frames\":6,\"loop\":false,\"name\":\"hop\"}],\"storage\":\"sheet\"},\"summary\":\"an animated picture: a JSON index and one sheet, one row per state, its frames left to right, every frame frame_size\"}\n\nIt fills the item's sprite part."
+  created_by:
+    type: agent
+    id: project-agent
+  modified_by:
+    type: agent
+    id: sprite-artist
+    run: task_01a18977e13671a9ba50adbbf0d82f89
+version: 2

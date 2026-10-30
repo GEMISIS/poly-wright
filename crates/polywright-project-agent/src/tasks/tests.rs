@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use polywright_backend::BackendStatus;
 use polywright_core::task::{ChangedFile, FileChange};
 
 use super::*;
@@ -325,6 +326,8 @@ fn guide_me_asks_before_running_a_specialist() {
         ambiguous: false,
         animation: None,
         slot: None,
+        count: None,
+        missing: false,
     };
     let question = dispatch_question(&args);
     assert_eq!(

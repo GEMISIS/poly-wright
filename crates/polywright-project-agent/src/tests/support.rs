@@ -9,18 +9,17 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use pipeui_core::host::AssetReader;
-use pipeui_core::path::ProjectPath;
-use pipeui_core::{Code, Diagnostic, Report};
+use panel_spec::path::ProjectPath;
 use polywright_backend::fake::{
     FakeBackend, FakeBackendCall, FakeCredentials, FakeLander, FakeTaskScript, OUT_OF_TURNS,
 };
 use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
-    CredentialProvider, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
-    SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec, TurnEvent,
-    TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
+    CredentialProvider, InteractionAnswer, McpServer, MimeRows, Parameters, Providers, Reasoner,
+    ReasonerError, SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec,
+    TurnEvent, TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
+use polywright_context::bound::reads::CodeReads;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
 use polywright_core::conversation::{Message, MessageContent, Question};
 use polywright_core::creation::CreationRecord;
@@ -30,7 +29,6 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::landing::FileChange as Landed;
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
@@ -50,7 +48,7 @@ use serde_json::{Value, json};
 
 use super::lander::FsLander;
 use crate::service::Service;
-use crate::{PanelValidator, ServiceParts, run_service};
+use crate::{ServiceParts, run_service};
 
 // ── Fakes ───────────────────────────────────────────────────────────────
 
@@ -107,12 +105,20 @@ impl ItemStore for TestStore {
         self.check("load_kinds")?;
         self.inner.load_kinds()
     }
-    fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError> {
+    fn write_kind(
+        &self,
+        kind: &KindDef,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("save_kind")?;
-        self.inner.save_kind(kind)
+        self.inner.write_kind(kind, token)
     }
-    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError> {
-        self.inner.remove_kind(id)
+    fn delete_kind(
+        &self,
+        id: &KindId,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.delete_kind(id, token)
     }
     fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
         self.check("load_item")?;
@@ -122,14 +128,23 @@ impl ItemStore for TestStore {
         self.inner.load_items(kind)
     }
     fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+        self.check("load_all_items")?;
         self.inner.load_all_items()
     }
-    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError> {
+    fn write_item(
+        &self,
+        item: &ItemRecord,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
         self.check("save_item")?;
-        self.inner.save_item(item)
+        self.inner.write_item(item, token)
     }
-    fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError> {
-        self.inner.remove_item(key)
+    fn delete_item(
+        &self,
+        key: &ItemKey,
+        token: polywright_context::WriteToken,
+    ) -> Result<(), StoreError> {
+        self.inner.delete_item(key, token)
     }
     fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
         self.check("put_blob")?;
@@ -240,24 +255,20 @@ impl StateStore for TestStore {
         self.check("save_jobs")?;
         self.inner.save_jobs(jobs)
     }
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        self.check("load_panel_plans")?;
-        self.inner.load_panel_plans()
+    fn load_reads(&self) -> Result<CodeReads, StoreError> {
+        self.check("load_reads")?;
+        self.inner.load_reads()
     }
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
-        self.check("save_panel_plan")?;
-        self.inner.save_panel_plan(plan)
-    }
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        self.check("remove_panel_plan")?;
-        self.inner.remove_panel_plan(task)
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError> {
+        self.check("save_reads")?;
+        self.inner.save_reads(reads)
     }
 }
 
 /// The commit every fake round 4 task branch starts from.
 pub(crate) const BASE: &str = "abc123";
 
-/// How often a rig's pipeui watch looks at the panels' files: rigs poll
+/// How often a rig's panel watch looks at the panels' files: rigs poll
 /// rather than wait on the OS, whose notifications can lag tens of seconds
 /// behind a busy machine's writes.
 pub(crate) const WATCH_POLL: Duration = Duration::from_millis(20);
@@ -456,16 +467,141 @@ impl CredentialProvider for TestCredentials {
 /// [`FakeBackend`] whose cancel, answer and follow can fail, and which can
 /// lose a task (accept it and drop its sink). It holds the only strong
 /// reference to each task's sink and lets go of them all at shutdown, as a
-/// real backend does when its sidecar stops.
+/// real backend does when its sidecar stops. It refuses what Leviath would
+/// refuse at spawn ([`checked_launch`]), unless a test turns that off.
 pub(crate) struct TestBackend {
     pub(crate) inner: FakeBackend,
     pub(crate) fail: Failures,
     /// With "gate_probe" in `fail`, each probe waits for a permit.
     pub(crate) probes: tokio::sync::Semaphore,
+    /// Whether each launch is resolved the way Leviath resolves a spawn
+    /// before the fake takes it. On for every test: a test that meant to
+    /// launch a broken graph would store `false` here first, and none does.
+    pub(crate) check_launches: AtomicBool,
+    /// The project's root: where a file attached by its path is read from
+    /// when the task's workspace lacks it, since the fake lander's
+    /// workspaces are empty folders where the real one's are copies.
+    project: PathBuf,
     held: Mutex<BTreeMap<TaskId, TaskSink>>,
+    /// What `model_parameters` answers, the way a catalog that listed each
+    /// model's parameters would.
+    pub(crate) parameters: Mutex<Parameters>,
+}
+
+/// The graph `id` ships with, when it is a built-in agent's.
+fn shipped_graph(id: &str) -> Option<Value> {
+    let catalog = polywright_agents::catalog();
+    let own = [
+        catalog.agent_creator,
+        catalog.provider_scout,
+        catalog.bug_filer,
+        catalog.conflict_resolver,
+        catalog.project_explorer,
+        catalog.slice_planner,
+        catalog.job_deriver,
+        catalog.model_designer,
+    ];
+    catalog
+        .specialists
+        .into_iter()
+        .chain(own)
+        .find(|specialist| specialist.id == id)
+        .map(|specialist| specialist.graph)
+}
+
+/// `shipped`, a built-in agent's graph, with what the dispatch added to
+/// the stub the rig gave the agent instead (`sent`): the context tools
+/// under the access the stub's grants spell, and the model tools, each
+/// declared the way the dispatch declares them.
+fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
+    use crate::context_mcp::{Access, ContextSite, tool_name, tool_names, with_context_tools};
+    let granted: BTreeSet<String> = sent["tool_permissions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(name, _)| name.clone())
+        .collect();
+    let program = Path::new("polywright");
+    let items: BTreeSet<String> = granted
+        .iter()
+        .filter(|name| name.starts_with(&tool_name("")))
+        .cloned()
+        .collect();
+    if !items.is_empty() {
+        let spells = |access: Access| -> BTreeSet<String> {
+            tool_names(access).into_iter().map(tool_name).collect()
+        };
+        let access = [Access::Read, Access::Propose, Access::Slice, Access::Design]
+            .into_iter()
+            .find(|access| spells(*access) == items)
+            .expect("a dispatch grants the context tools of one access");
+        let site = ContextSite {
+            project: PathBuf::new(),
+            run: String::new(),
+        };
+        with_context_tools(&mut shipped, program, &site, access);
+    }
+    let model_tools = polywright_agents::model_tools::model_tool_name("");
+    if granted.iter().any(|name| name.starts_with(&model_tools)) {
+        polywright_agents::model_tools::with_model_tools(&mut shipped, program, &[]);
+    }
+    crate::context_mcp::unmark(&mut shipped);
+    shipped
+}
+
+/// What Leviath would refuse `request` for at spawn, resolved offline on
+/// a machine with PolyWright's own servers and the web tools: a built-in
+/// agent's launch with its shipped graph in place of the rig's stub (the
+/// dispatch's additions kept), and a designed agent's launch with its own
+/// graph. A stub graph without an `entry` is a test's stand-in, and is
+/// not checked. A file attached by its path is read from `project` when
+/// the workspace, an empty folder here, lacks it.
+pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Result<(), String> {
+    use polywright_leviath::offline::{OfflineEnv, check_launch};
+    let graph = match shipped_graph(&request.specialist) {
+        _ if request.graph.get("entry").is_some() => request.graph.clone(),
+        Some(shipped) => with_dispatch_additions(shipped, &request.graph),
+        None => return Ok(()),
+    };
+    let mut request = request.clone();
+    for attachment in &mut request.attachments {
+        if let polywright_backend::AttachmentContent::Path(path) = &attachment.content
+            && !request.workdir.join(path).is_file()
+            && let Ok(bytes) = std::fs::read(project.join(path))
+        {
+            attachment.content = polywright_backend::AttachmentContent::Bytes(bytes);
+        }
+    }
+    let env = OfflineEnv::new(&request.workdir)
+        .with_installed_tools(&polywright_leviath::WEB_TOOL_NAMES)
+        .and_then(|env| {
+            env.with_mcp_server(
+                crate::context_mcp::SERVER,
+                &crate::context_mcp::every_tool_spec(),
+            )
+        })
+        .and_then(|env| {
+            env.with_mcp_server(
+                polywright_agents::model_tools::MODEL_SERVER,
+                &polywright_agents::model_tools::tool_specs(),
+            )
+        })
+        .expect("PolyWright's own servers and the web tools have names Leviath takes");
+    check_launch(&request, &graph, &env).await
 }
 
 impl TestBackend {
+    /// The models take these request parameters from now on, by bare name.
+    pub(crate) fn take_parameters(&self, listed: &[(&str, &[&str])]) {
+        let listed = listed.iter().map(|(model, names)| {
+            (
+                model.to_string(),
+                names.iter().map(|name| name.to_string()).collect(),
+            )
+        });
+        *self.parameters.lock().unwrap() = listed.collect();
+    }
+
     pub(crate) fn calls(&self) -> Vec<FakeBackendCall> {
         self.inner.calls()
     }
@@ -557,8 +693,21 @@ impl Backend for TestBackend {
             drop(sink);
             return Box::pin(async { Ok(()) });
         }
+        let checked = self.check_launches.load(Ordering::SeqCst);
         let sink = self.hold(&request.task, sink);
-        self.inner.start(request, sink)
+        Box::pin(async move {
+            if checked && let Err(problem) = checked_launch(&request, &self.project).await {
+                // The task fails with the refusal, as it would on Leviath;
+                // the test's output says so too, since most tests wait for
+                // a start.
+                eprintln!(
+                    "the fake backend refused the launch of \"{}\" as Leviath would: {problem}",
+                    request.specialist
+                );
+                return Err(BackendError::Rejected(problem));
+            }
+            self.inner.start(request, sink).await
+        })
     }
     fn follow(
         &self,
@@ -624,6 +773,16 @@ impl Backend for TestBackend {
     }
     fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>> {
         self.inner.models()
+    }
+    fn model_parameters(&self) -> BoxFuture<'_, Result<Parameters, BackendError>> {
+        let listed = self.parameters.lock().unwrap().clone();
+        let down = self.fail.has("model_parameters");
+        Box::pin(async move {
+            match down {
+                true => Err(BackendError::Transport("a test failure".to_string())),
+                false => Ok(listed),
+            }
+        })
     }
     fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>> {
         self.inner.providers()
@@ -920,6 +1079,50 @@ pub(crate) fn dispatch_args(specialist: &str) -> Value {
     })
 }
 
+// ── Designed graphs ─────────────────────────────────────────────────────
+
+/// A pinned region named `name` with a budget, as a design writes one:
+/// what Leviath's reader needs of every region.
+pub(crate) fn pinned(name: &str) -> Value {
+    json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"})
+}
+
+/// [`pinned`], taking files of `accepts`.
+pub(crate) fn taking(name: &str, accepts: &str) -> Value {
+    let mut region = pinned(name);
+    region["accepts"] = json!([accepts]);
+    region
+}
+
+/// A layout of `regions`, as a design writes one.
+pub(crate) fn layout(regions: Vec<Value>) -> Value {
+    json!({"total_budget_tokens": 0, "regions": regions})
+}
+
+/// A one-pixel PNG: a picture with the bytes a picture has, for a fixture
+/// file a launch attaches, which Leviath sniffs.
+pub(crate) fn png() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let pixel = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+    pixel
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    bytes
+}
+
+/// The `task` input every design declares, bound to its `task` region.
+pub(crate) fn task_input() -> Value {
+    json!({
+        "name": "task",
+        "type": {"kind": "text", "multiline": true},
+        "required": true,
+        "binds": [{"region": "task"}],
+    })
+}
+
 // ── Catalog ─────────────────────────────────────────────────────────────
 
 fn tool(name: &str) -> ToolSpec {
@@ -963,7 +1166,11 @@ pub(crate) fn catalog() -> AgentCatalog {
                 CHECK_CAPABILITY,
                 KEEP_ATTACHMENT,
                 SAVE_ITEM,
+                FIND_ITEMS,
+                MERGE_ITEMS,
+                PLACE_OUTPUT,
                 READ_PANEL,
+                EDIT_PANEL,
                 PANEL_VERSIONS,
                 RESTORE_PANEL,
                 REPORT_BUG,
@@ -1028,7 +1235,6 @@ pub(crate) fn catalog() -> AgentCatalog {
             ]}),
             ..specialist("conflict_resolver", false)
         },
-        panel_builder: specialist("panel_builder", false),
         // No graph: setting up maps a project from PolyWright's scan alone,
         // unless a test gives the explorer one.
         project_explorer: SpecialistDefinition {
@@ -1046,6 +1252,10 @@ pub(crate) fn catalog() -> AgentCatalog {
             graph: Value::Null,
             ..specialist("job-deriver", true)
         },
+        model_designer: SpecialistDefinition {
+            graph: Value::Null,
+            ..specialist("model-designer", true)
+        },
     }
 }
 
@@ -1056,34 +1266,6 @@ pub(crate) fn slice_catalog() -> AgentCatalog {
     catalog.slice_planner.graph = json!({"stages": ["survey", "slice"]});
     catalog.job_deriver.graph = json!({"stages": ["study", "jobs"]});
     catalog
-}
-
-/// A validator that accepts pipeui documents with a `ui` element whose
-/// assets it can read: every `transforms` entry's `src` must be there.
-pub(crate) fn validator() -> PanelValidator {
-    Arc::new(|document: &Value, assets: &dyn AssetReader| {
-        let mut report = Report::new();
-        if !document.get("ui").is_some_and(Value::is_object) {
-            report.error(Diagnostic::new(
-                Code::Json,
-                "/ui",
-                "a panel needs a ui element",
-            ));
-        }
-        let id = document["id"].as_str().unwrap_or_default();
-        let transforms = document.get("transforms").and_then(Value::as_object);
-        for (name, transform) in transforms.into_iter().flatten() {
-            let src = transform["src"].as_str().unwrap_or_default();
-            if !matches!(assets.read(id, src), Ok(Some(_))) {
-                let at = format!("/transforms/{name}/src");
-                report.error(Diagnostic::new(Code::BadAsset, &at, format!("no {src}")));
-            }
-        }
-        if document.get("description") == Some(&json!("warn")) {
-            report.warning(Diagnostic::new(Code::Unused, "", "a warning"));
-        }
-        report
-    })
 }
 
 // ── Rigs ────────────────────────────────────────────────────────────────
@@ -1108,14 +1290,8 @@ pub(crate) struct Rig {
     /// A made-up home, with a projects folder and a `bin` folder on `PATH`,
     /// for the Project Creator's evidence.
     pub(crate) world: tempfile::TempDir,
-    /// What runs pipeui panels' JS and wasm transforms.
-    pub(crate) transforms: Arc<dyn pipeui_core::host::TransformRunner>,
-    /// The window's GPU, for live views' GPU profiles.
-    pub(crate) live_gpu: Option<crate::LiveGpu>,
-    /// Draws built panels for their visual check.
+    /// Draws written panels for their visual check.
     pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
-    /// How panels are checked: [`validator`] unless a test says otherwise.
-    pub(crate) validate: PanelValidator,
 }
 
 impl Rig {
@@ -1125,6 +1301,7 @@ impl Rig {
         Surroundings {
             projects: home.join("Projects"),
             path: vec![home.join("bin")],
+            apps: vec![home.join("Applications")],
             home: Some(home),
         }
     }
@@ -1151,6 +1328,7 @@ impl Rig {
             .with_file("index.html", "<h1>Todo</h1>\n<p>accent: red</p>\n")
             .with_file("src/app.js", "const accent = 'red';\n");
         let project = Project::open(temp.path()).unwrap();
+        let root = project.root.clone();
         let store = Arc::new(TestStore {
             inner: MemoryStateStore::default(),
             fail: Failures::default(),
@@ -1183,23 +1361,17 @@ impl Rig {
                 inner: FakeBackend::new(status, scripts),
                 fail: Failures::default(),
                 probes: tokio::sync::Semaphore::new(0),
+                check_launches: AtomicBool::new(true),
+                project: root,
                 held: Mutex::new(BTreeMap::new()),
+                parameters: Mutex::new(Parameters::new()),
             }),
             reasoner: Arc::new(TestReasoner::new(steps)),
             catalog: catalog(),
             fs_lander: None,
             world: tempfile::tempdir().unwrap(),
-            transforms: Arc::new(pipeui_core::test_support::FakeTransforms::new()),
-            live_gpu: None,
             camera: None,
-            validate: validator(),
         }
-    }
-
-    /// Checking panels with `validate`.
-    pub(crate) fn with_validator(mut self, validate: PanelValidator) -> Self {
-        self.validate = validate;
-        self
     }
 
     /// With a landing engine that copies files between real folders.
@@ -1246,10 +1418,7 @@ impl Rig {
             backend: self.backend.clone(),
             reasoner: self.reasoner.clone(),
             catalog: self.catalog.clone(),
-            validate_panel: Arc::clone(&self.validate),
             surroundings: self.surroundings(),
-            transforms: Arc::clone(&self.transforms),
-            live_gpu: self.live_gpu.clone(),
             panel_camera: self.camera.clone(),
             watch_poll: Some(WATCH_POLL),
         }
@@ -1608,7 +1777,7 @@ pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
 pub(crate) fn version_line_of(view: &polywright_core::workspace::ViewSpec) -> String {
     let state = polywright_core::panel_versions::PanelState {
         storage: view.storage,
-        panel: polywright_core::panel::to_json(&view.panel_file()),
+        panel: polywright_core::panel::to_text(&view.panel_file()),
         assets: BTreeMap::new(),
     };
     crate::context::version_line(Some(state.hash()))
@@ -1622,4 +1791,39 @@ pub(crate) fn block(request: &TurnRequest, label: &str) -> String {
         .find(|region| region.name == label)
         .map(polywright_backend::region_text)
         .unwrap()
+}
+
+/// What the task whose workspace is `dir` made so far: its workspace's
+/// records, with the records it staged over them, in the rig's project
+/// beside the workspaces.
+pub(crate) fn made(dir: &Path) -> polywright_context::backend::MemoryItems {
+    use polywright_context::testing::Seed;
+    let root = dir.parent().unwrap().parent().unwrap().join("demo");
+    let task = dir.file_name().unwrap().to_string_lossy().into_owned();
+    let staged = polywright_context::stage::StagedRun::new(&root, &task);
+    let workspace = polywright_core::store::FsStateStore::new(dir);
+    let items = crate::place::overlaid(&workspace, &workspace, &staged).unwrap();
+    let made = polywright_context::backend::MemoryItems::default();
+    for item in items {
+        made.save_item(&item).unwrap();
+    }
+    made
+}
+
+/// Make the staged outputs of `task` impossible to write: its folder,
+/// empty, read-only.
+pub(crate) fn block_staged(unit: &Unit, task: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let staged = polywright_context::stage::staged_dir(&unit.service.project.root).join(task);
+    let _ = std::fs::remove_dir_all(&staged);
+    std::fs::create_dir_all(&staged).unwrap();
+    // Read, it holds nothing; written, it refuses.
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o555)).unwrap();
+}
+
+/// A project agent's report whose own check passed, `report` its words, as
+/// its report stage's schema has it answer.
+pub(crate) fn passed_report(report: &str) -> String {
+    serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
+        .to_string()
 }

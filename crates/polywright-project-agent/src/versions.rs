@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 use std::sync::{MutexGuard, PoisonError};
 
+use panel_spec::Catalog;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_core::panel_versions::{self, ChangedBy, PanelState, PanelVersion};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
@@ -30,6 +31,54 @@ pub(crate) fn restored(version: &PanelVersion) -> String {
     )
 }
 
+/// A panel put back: its new version's hash, and the controller packs the
+/// catalog no longer has that were left out of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Restored {
+    /// The version the panel is at now.
+    pub hash: String,
+    /// The retired packs its saved version named, each once.
+    pub dropped: Vec<String>,
+}
+
+impl Restored {
+    /// What was left out, in a line; `None` when nothing was.
+    pub(crate) fn note(&self) -> Option<String> {
+        let packs = self.dropped.join(", ");
+        (!packs.is_empty())
+            .then(|| format!("left out the controller packs the catalog no longer has: {packs}"))
+    }
+}
+
+/// Take the packs `catalog` does not have out of every component of the
+/// panel `doc`, answering them (each once, in order). A pack is attached
+/// as its id or as an object naming it under `pack`; anything else is left
+/// for the panel's own check to report.
+fn drop_retired_packs(doc: &mut serde_json::Value, catalog: &Catalog) -> Vec<String> {
+    let mut dropped = BTreeSet::new();
+    let components = doc
+        .get_mut("components")
+        .and_then(|list| list.as_array_mut());
+    for component in components.into_iter().flatten() {
+        let attached = component
+            .get_mut("controllers")
+            .and_then(|list| list.as_array_mut());
+        if let Some(attached) = attached {
+            attached.retain(|attached| {
+                let id = attached
+                    .as_str()
+                    .or_else(|| attached.get("pack").and_then(|id| id.as_str()));
+                let retired = id.filter(|id| catalog.pack(id).is_none());
+                if let Some(id) = retired {
+                    dropped.insert(id.to_owned());
+                }
+                retired.is_none()
+            });
+        }
+    }
+    dropped.into_iter().collect()
+}
+
 impl Service {
     /// Held from a panel's state before a change to its state after.
     pub(crate) fn panel_change(&self) -> MutexGuard<'_, ()> {
@@ -46,7 +95,7 @@ impl Service {
         let on_disk = [PanelStorage::Committed, PanelStorage::Local]
             .into_iter()
             .find_map(|storage| panel_versions::read_state(root, storage, id))
-            .filter(|state| panel::from_json(&state.panel).is_ok());
+            .filter(|state| panel::from_text(&state.panel).is_ok());
         on_disk.or_else(|| {
             let workspace = self.store.load_workspace().ok()?;
             let view = workspace
@@ -55,7 +104,7 @@ impl Service {
                 .find(|view| view.id == id && view.error.is_none())?;
             Some(PanelState {
                 storage: view.storage,
-                panel: panel::to_json(&view.panel_file()),
+                panel: panel::to_text(&view.panel_file()),
                 assets: panel_versions::read_assets(root, view.storage, id),
             })
         })
@@ -129,8 +178,8 @@ impl Service {
     pub(crate) fn version_diff(&self, id: &str, seq: u64) -> Option<String> {
         let kept = panel_versions::load(&self.project.root, id, seq)?;
         let now = self.panel_state(id);
-        let file = crate::pipeline::panel_file(kept.storage, id);
-        let folder = file.trim_end_matches(".json").to_string();
+        let file = crate::designer::panel_file(kept.storage, id);
+        let folder = file.trim_end_matches(".yaml").to_string();
         let mut diff = String::new();
         let before = now.as_ref().map(|now| now.panel.as_bytes());
         if before != Some(kept.panel.as_bytes()) {
@@ -162,16 +211,29 @@ impl Service {
         }
     }
 
+    /// Say on the panel `id` what a restore left out of it, if it did.
+    fn note_dropped(&self, id: &str, restored: &Restored) {
+        if let Some(note) = restored.note() {
+            self.emit(Event::Notice {
+                level: NoticeLevel::Warning,
+                text: format!("The panel \"{id}\" was restored, {note}."),
+            });
+        }
+    }
+
     /// Put the panel `id`'s version `seq` back, by `by`: its file, as the
     /// workspace holds it, and its assets. The panel as it was is kept as
     /// a version first, and the restored one after, so this can be undone.
-    /// Answers the new version's hash, or why it could not be done.
+    /// A pack its version names that the catalog no longer has (a retired
+    /// one) is left out, never a reason to refuse: [`Restored`] says which,
+    /// and so does a notice and the version kept. Answers the new version,
+    /// or why it could not be done.
     pub(crate) fn restore_panel(
         &self,
         id: &str,
         seq: u64,
         by: ChangedBy,
-    ) -> Result<String, String> {
+    ) -> Result<Restored, String> {
         let root = &self.project.root;
         let known = panel_versions::list(root, id);
         let version = known
@@ -179,7 +241,7 @@ impl Service {
             .find(|version| version.seq == seq)
             .ok_or_else(|| no_version(id, seq))?;
         let state = panel_versions::load(root, id, seq).ok_or_else(|| no_version(id, seq))?;
-        let file = panel::from_json(&state.panel)
+        let mut file = panel::from_text(&state.panel)
             .ok()
             .filter(|file| file.id == id)
             .ok_or_else(|| format!("Version {seq} of the panel \"{id}\" is not a panel file."))?;
@@ -187,6 +249,7 @@ impl Service {
             .store
             .load_workspace()
             .map_err(|error| format!("Could not read the workspace: {error}"))?;
+        let dropped = drop_retired_packs(&mut file.doc, &Catalog::builtin());
         let ids = [id.to_string()];
         let changed = self.panel_change();
         self.before_panel_change(&ids);
@@ -205,11 +268,21 @@ impl Service {
         self.store
             .save_workspace(&workspace)
             .map_err(|error| format!("Could not save the panel: {error}"))?;
-        self.after_panel_change(&ids, by, &restored(version));
+        let mut result = Restored {
+            hash: String::new(),
+            dropped,
+        };
+        let summary = match result.note() {
+            Some(note) => format!("{}, {note}", restored(version)),
+            None => restored(version),
+        };
+        self.after_panel_change(&ids, by, &summary);
         drop(changed);
         self.emit(Event::Workspace(workspace));
         self.emit_versions(id);
-        Ok(self.panel_hash(id).unwrap_or_default())
+        result.hash = self.panel_hash(id).unwrap_or_default();
+        self.note_dropped(id, &result);
+        Ok(result)
     }
 }
 
@@ -221,7 +294,7 @@ pub(crate) fn touched_panels<'a>(paths: impl IntoIterator<Item = &'a str>) -> Ve
         .filter_map(|path| PANEL_DIRS.iter().find_map(|dir| path.strip_prefix(dir)))
         .map(|rest| match rest.split_once('/') {
             Some((id, _)) => id.to_string(),
-            None => rest.trim_end_matches(".json").to_string(),
+            None => rest.trim_end_matches(".yaml").to_string(),
         })
         .filter(|id| panel::valid_panel_id(id))
         .collect();

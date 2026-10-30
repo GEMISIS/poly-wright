@@ -3,11 +3,14 @@
 //! drawer's Tasks tab (its label, the grouped list, one task in detail), and
 //! stopping a task from its card or its details.
 
-use eframe::egui;
 use eframe::egui::accesskit::Role;
 use polywright_audio::Cue;
 use polywright_core::conversation::{Message, MessageContent, Role as Who};
 use polywright_core::decision::Door;
+use polywright_core::report::{
+    Beyond, Blocked, Check, CheckedReport, CodeReport, Finding, Outcome, TaskReport, Verdict,
+    Verified,
+};
 use polywright_core::task::{
     ChangedFile, FileChange, TaskDisposition, TaskLanding, TaskRecord, TaskResult,
 };
@@ -701,18 +704,96 @@ fn a_task_s_details_show_its_request_progress_and_result() {
     assert_eq!(rig.project_screen().ui_state.page, Page::History);
 }
 
+/// A coder's report: the footer, its checks, what blocked it and its
+/// caveats, and the core changed beyond its focus.
+fn code_report() -> TaskReport {
+    let check = |outcome, detail: &str| Check {
+        outcome,
+        command: "make test".to_string(),
+        detail: detail.to_string(),
+    };
+    TaskReport::Code(Box::new(CodeReport {
+        outcome: "The footer shows the year.".to_string(),
+        files: Vec::new(),
+        verified: Verified {
+            build: check(Outcome::Passed, ""),
+            tests: check(Outcome::Failed, "1 failed"),
+            run: check(Outcome::NotRun, "no display"),
+            exercise: check(Outcome::Passed, "the year shows"),
+        },
+        beyond_focus: vec![Beyond {
+            path: "src/core.rs".to_string(),
+            why: "The core's save path was wrong.".to_string(),
+        }],
+        blocked: vec![Blocked {
+            decision: "Which licence goes in the footer?".to_string(),
+            options: vec!["MIT".to_string(), "GPL".to_string()],
+            recommendation: "MIT, like the rest.".to_string(),
+        }],
+        caveats: vec!["The year is the machine's.".to_string()],
+        bindings: Vec::new(),
+    }))
+}
+
 #[test]
-fn a_task_s_details_say_the_areas_it_touched_and_what_went_beyond_its_focus() {
+fn a_task_s_details_say_the_areas_it_touched_and_what_its_report_says_in_fields() {
     let _trace = tracing_guard();
     let mut record = landed_task("t1", "Add a footer", &["src/footer.html"]);
     if let Some(result) = record.result.as_mut() {
         result.areas = vec!["crates/ui".to_string(), "crates/core".to_string()];
-        result.beyond_focus = Some("The core's save path was wrong.".to_string());
+        result.report = Some(code_report());
     }
     let rig = detail(record);
     assert!(rig.has_label("Touches 2 areas: crates/ui, crates/core."));
     assert!(rig.has_label("BEYOND THE FOCUS"));
-    assert!(rig.has_label("The core's save path was wrong."));
+    assert!(rig.has_label("src/core.rs: The core's save path was wrong."));
+    assert!(rig.has_label("BLOCKED"));
+    assert!(rig.has_label("Which licence goes in the footer?"));
+    assert!(rig.has_label("Options: MIT; GPL"));
+    assert!(rig.has_label("Recommended: MIT, like the rest."));
+    assert!(rig.has_label("CHECKS"));
+    assert!(rig.has_label("build: passed (make test)"));
+    assert!(rig.has_label("tests: failed (make test): 1 failed"));
+    assert!(rig.has_label("run: not run (make test): no display"));
+    assert!(rig.has_label("CAVEATS"));
+    assert!(rig.has_label("The year is the machine's."));
+    // A project agent's report shows what its check found.
+    let mut checked = landed_task("t1", "Add a footer", &["src/footer.html"]);
+    checked.result.as_mut().unwrap().report = Some(TaskReport::Checked(CheckedReport {
+        verdict: Verdict::Fail,
+        findings: vec![Finding {
+            part: "frog's sheet".to_string(),
+            problem: "The hop has two frames.".to_string(),
+            fix: "Draw four.".to_string(),
+        }],
+        report: "## Made".to_string(),
+        beyond_focus: Vec::new(),
+    }));
+    let rig = detail(checked);
+    assert!(rig.has_label("FINDINGS"));
+    assert!(rig.has_label("frog's sheet: The hop has two frames."));
+    assert!(rig.has_label("Fix: Draw four."));
+    assert!(!rig.has_label("BEYOND THE FOCUS"));
+    let mut clean = landed_task("t1", "Add a footer", &["src/footer.html"]);
+    clean.result.as_mut().unwrap().report = Some(TaskReport::Checked(CheckedReport {
+        verdict: Verdict::Pass,
+        findings: Vec::new(),
+        report: "## Made".to_string(),
+        beyond_focus: Vec::new(),
+    }));
+    let rig = detail(clean);
+    assert!(!rig.has_label("FINDINGS"));
+    let mut quiet = landed_task("t1", "Add a footer", &["src/footer.html"]);
+    let TaskReport::Code(mut report) = code_report() else {
+        unreachable!("a code report")
+    };
+    report.blocked.clear();
+    report.caveats.clear();
+    quiet.result.as_mut().unwrap().report = Some(TaskReport::Code(report));
+    let rig = detail(quiet);
+    assert!(rig.has_label("CHECKS"));
+    assert!(!rig.has_label("BLOCKED"));
+    assert!(!rig.has_label("CAVEATS"));
     let mut one = landed_task("t1", "Add a footer", &["src/footer.html"]);
     one.result.as_mut().unwrap().areas = vec!["src".to_string()];
     let rig = detail(one);
@@ -913,81 +994,4 @@ fn a_task_that_disappears_returns_to_the_list() {
     assert!(!rig.has_label(BACK));
     assert!(rig.has_label(NO_TASKS));
     assert_eq!(rig.project_screen().ui_state.chat.task, None);
-}
-
-/// `t1`'s panels, `landed` in the project so far, two planned, asked for in
-/// this session.
-fn panels_landed(landed: &[(&str, &str)]) -> Event {
-    Event::PanelsBuilding {
-        task: id(),
-        planned: 2,
-        built: landed.len(),
-        landed: landed
-            .iter()
-            .map(|(id, title)| (id.to_string(), title.to_string()))
-            .collect(),
-        failed: 0,
-        asked: true,
-    }
-}
-
-#[test]
-fn a_panel_the_user_asked_for_opens_as_it_lands_and_its_card_leads_to_it() {
-    use crate::tests::fixtures::{TODO_VIEW, view};
-    use crate::views::task_card::OPEN_PANEL;
-    use polywright_core::workspace::WorkspaceManifest;
-    let _trace = tracing_guard();
-    let mut rig = rig_with(vec![started()]);
-    update(
-        &mut rig,
-        task(
-            "t1",
-            "Make a panel",
-            TaskStatus::Running {
-                stage: Some("build".to_string()),
-            },
-        ),
-    );
-    rig.emit(Event::Workspace(WorkspaceManifest {
-        views: vec![
-            view("tests", "Tests", TODO_VIEW, true),
-            view("notes", "Notes", TODO_VIEW, true),
-        ],
-    }));
-    settle(&mut rig);
-    assert!(!rig.has_label(OPEN_PANEL), "nothing landed yet");
-
-    // While the user types, a panel that lands does not take the page; the
-    // nav marks it, and the card leads to it.
-    rig.type_into(
-        egui::accesskit::Role::MultilineTextInput,
-        "Question about todo-web",
-        "Hi",
-    );
-    rig.emit(panels_landed(&[("tests", "Tests")]));
-    settle(&mut rig);
-    assert_eq!(rig.project_screen().ui_state.page, Page::ProjectStart);
-    assert_eq!(rig.nav_value("Tests"), "new");
-    rig.click(OPEN_PANEL);
-    assert_eq!(
-        rig.project_screen().ui_state.page,
-        Page::Panel("tests".to_string())
-    );
-    assert_eq!(rig.nav_value("Tests"), "", "seen");
-
-    // Otherwise the next one opens as it lands, and each has its own way
-    // there.
-    rig.emit(panels_landed(&[("tests", "Tests"), ("notes", "Notes")]));
-    settle(&mut rig);
-    assert_eq!(
-        rig.project_screen().ui_state.page,
-        Page::Panel("notes".to_string())
-    );
-    assert!(!rig.has_label(OPEN_PANEL));
-    rig.click("Open Tests");
-    assert_eq!(
-        rig.project_screen().ui_state.page,
-        Page::Panel("tests".to_string())
-    );
-    assert!(rig.has_label("Open Notes"));
 }

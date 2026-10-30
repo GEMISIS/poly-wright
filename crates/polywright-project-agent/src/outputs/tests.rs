@@ -1,5 +1,6 @@
 //! Landing a run's files as items, in the task's workspace.
 
+use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
 use polywright_core::landing::Lander;
@@ -34,6 +35,7 @@ fn rig() -> (Unit, PathBuf) {
         .parts
         .push(part("frame", "art/shots/old.png", "image/png", b"old"));
     store.save_item(&opening).unwrap();
+    rig.store.inner.save_item(&opening).unwrap();
     rig.lander.set_changes(&task(), Vec::new());
     (rig.unit(), workspace.dir)
 }
@@ -51,8 +53,10 @@ fn plan(produces: &[(&str, Option<&str>)], target: Option<&str>) -> ItemPlan {
         from: vec![key("character/mira")],
         target: target.map(key),
         slot: None,
+        count: None,
         prompt: "Draw it".to_string(),
         animation: None,
+        pieces: None,
         makes: Vec::new(),
     }
 }
@@ -110,7 +114,7 @@ fn keep(unit: &Unit, record: &TaskRecord, outputs: Vec<RunOutput>) -> Vec<String
 }
 
 fn saved(dir: &Path, text: &str) -> Option<ItemRecord> {
-    FsStateStore::new(dir).load_item(&key(text)).unwrap()
+    made(dir).load_item(&key(text)).unwrap()
 }
 
 #[test]
@@ -153,6 +157,7 @@ fn a_frame_fills_its_target_where_the_kind_keeps_its_files() {
             task: Some(task()),
             from: vec![key("character/mira")],
             prompt: Some("Draw it".to_string()),
+            ..Provenance::default()
         })
     );
     assert!(item.created.is_some() && item.updated.is_some());
@@ -162,6 +167,47 @@ fn a_frame_fills_its_target_where_the_kind_keeps_its_files() {
             file: RunFile::Artifact("frame".to_string()),
         }
     ));
+}
+
+#[test]
+fn fewer_files_than_were_asked_for_are_reported_short() {
+    // Six tiles asked for, one made: it lands, and is said to be short.
+    let (unit, _) = rig();
+    let mut tiles = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    tiles.slot = Some("boards".to_string());
+    tiles.count = Some(6);
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let made = vec![output("tiles", "tiles.png", "image/png")];
+    let mut result = result(made.clone());
+    unit.service
+        .keep_outputs(&record(tiles.clone()), &TaskStatus::Succeeded, &mut result)
+        .say(&TaskStatus::Succeeded, &mut result);
+    let short = "Short: 1 of the 6 files asked for shot/opening's boards were made. Ask for the \
+                 rest again, one piece a file.";
+    assert_eq!(result.notes, [short]);
+    assert!(result.summary.ends_with(short), "{}", result.summary);
+    // All of them, or none counted, is nothing to say.
+    let (unit, _) = rig();
+    tiles.count = Some(1);
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    assert_eq!(
+        keep(&unit, &record(tiles.clone()), made.clone()),
+        Vec::<String>::new()
+    );
+    assert_eq!(short_of(&tiles, 0), None);
+    tiles.count = None;
+    assert_eq!(short_of(&tiles, 1), None);
+    tiles.count = Some(6);
+    tiles.slot = None;
+    assert_eq!(short_of(&tiles, 1), None);
+    tiles.slot = Some("boards".to_string());
+    tiles.target = None;
+    assert_eq!(short_of(&tiles, 1), None);
+}
+
+/// What [`short`] says of `plan` with `aimed` files landed.
+fn short_of(plan: &ItemPlan, aimed: u32) -> Option<String> {
+    super::short(plan, aimed)
 }
 
 #[test]
@@ -181,7 +227,8 @@ fn files_for_a_slot_that_holds_many_each_land_under_a_name_of_their_own() {
         let boards = item.parts.iter().filter(|part| part.slot == "boards");
         boards.map(|part| part.path.as_str().to_owned()).collect()
     };
-    assert_eq!(paths(&dir), ["art/shots/opening-boards.png"]);
+    // Numbered from the first, so the slot's files read in order.
+    assert_eq!(paths(&dir), ["art/shots/opening-boards-1.png"]);
     // The second task's workspace was opened before the first landed.
     let second = TaskId("task_2".to_string());
     let workspace = unit.rig.lander.open(&second).unwrap();
@@ -200,7 +247,7 @@ fn files_for_a_slot_that_holds_many_each_land_under_a_name_of_their_own() {
     let (unit, dir) = rig();
     let root = &unit.rig.project.root;
     std::fs::create_dir_all(root.join("art/shots")).unwrap();
-    std::fs::write(root.join("art/shots/opening-boards.png"), PNG).unwrap();
+    std::fs::write(root.join("art/shots/opening-boards-1.png"), PNG).unwrap();
     for _ in 0..2 {
         unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
     }
@@ -461,16 +508,32 @@ fn what_goes_wrong_is_a_note_on_the_result() {
         "{notes:?}"
     );
     std::fs::remove_file(dir.join("art")).unwrap();
-    // Its item's record can't be read.
-    let opening = dir.join(".polywright/items/shot/opening.toml");
-    std::fs::write(&opening, b"not = [toml").unwrap();
+    // Its item's record can't be read (and the run has staged none).
+    let staged = polywright_context::stage::staged_dir(&unit.service.project.root);
+    std::fs::remove_dir_all(staged.join("task_1")).unwrap();
+    unit.rig.store.fail.set("load_item");
     let notes = keep(&unit, &record, frame());
+    unit.rig.store.fail.clear("load_item");
     assert!(
-        notes[0].starts_with("PolyWright couldn't read shot/opening"),
+        notes
+            .first()
+            .is_some_and(|note| note.starts_with("PolyWright couldn't read shot/opening")),
         "{notes:?}"
     );
-    // Its item's record can't be written.
+    // Nor can what the run staged.
+    let run_dir = staged.join("task_1");
+    std::fs::create_dir_all(run_dir.join("proposals.jsonl")).unwrap();
+    let notes = keep(&unit, &record, frame());
+    assert!(
+        notes
+            .first()
+            .is_some_and(|note| note.starts_with("PolyWright couldn't read shot/opening")),
+        "{notes:?}"
+    );
+    std::fs::remove_dir_all(&run_dir).unwrap();
+    // Its item's record can't be staged.
     std::fs::remove_dir_all(dir.join(".polywright")).unwrap();
+    block_staged(&unit, "task_1");
     let notes = keep(&unit, &record, frame());
     assert!(
         notes[0].starts_with("PolyWright couldn't record shot/opening"),
@@ -510,7 +573,7 @@ fn a_new_item_whose_names_are_all_unreadable_gets_a_generated_id() {
 #[test]
 fn a_type_with_no_extension_or_a_bad_one_is_handled() {
     let (unit, dir) = rig();
-    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    unit.rig.backend.inner.on_run_file(Ok(png()));
     let record = record(plan(&[("location", None)], Some("location/dock")));
     let odd = vec![output("plate", "p", "image/x-polywright-odd")];
     assert_eq!(keep(&unit, &record, odd), Vec::<String>::new());
@@ -580,7 +643,7 @@ fn a_picture_in_a_format_its_slot_does_not_keep_is_redrawn_in_one_it_does() {
 }
 
 #[test]
-fn a_picture_that_cannot_be_read_is_kept_as_it_is_and_other_types_are_not_redrawn() {
+fn bytes_that_are_not_the_picture_the_run_said_are_refused_and_other_types_are_not_redrawn() {
     let (unit, dir) = still_rig("image/png");
     unit.rig
         .backend
@@ -592,17 +655,21 @@ fn a_picture_that_cannot_be_read_is_kept_as_it_is_and_other_types_are_not_redraw
         &record,
         vec![output("frame", "f.webp", "image/webp")],
     );
-    // Bytes that aren't a picture stay as they are: no note, and the part
-    // says what they are.
-    assert_eq!(notes, Vec::<String>::new());
-    let kept = saved(&dir, "still/frame").unwrap();
-    assert_eq!(kept.parts[0].blob.mime_type.as_str(), "text/plain");
-    assert_eq!(kept.parts[0].blob.size, 13);
+    // A redraw that fails is never swallowed: the file is not kept, and
+    // the note says why.
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("\"frame\" wasn't kept: PolyWright couldn't make it image/png"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "still/frame").is_none_or(|item| item.parts.is_empty()));
     // A clip has no other format to be redrawn in.
     let clip = vec![output("frame", "c.webm", "video/webm")];
     assert_eq!(keep(&unit, &record, clip), Vec::<String>::new());
-    let item = saved(&dir, "still/frame").unwrap();
-    assert_eq!(item.parts.len(), 1, "the clip took no part: {item:?}");
+    assert!(
+        saved(&dir, "still/frame").is_none_or(|item| item.parts.is_empty()),
+        "the clip took no part"
+    );
 }
 
 /// A task titled `title` asked for `prompt`, whose `outputs` land as new
@@ -625,18 +692,17 @@ fn named_in(
     plan.prompt = prompt.to_string();
     let mut record = record(plan);
     record.title = title.to_string();
-    let made = outputs
+    let outputs: Vec<RunOutput> = outputs
         .iter()
         .map(|name| output(name, &format!("out/{name}"), "image/png"))
         .collect();
-    assert_eq!(keep(&unit, &record, made), Vec::<String>::new());
-    let ids: Vec<String> = std::fs::read_dir(dir.join(format!(".polywright/items/{kind}")))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    let mut ids: Vec<String> = ids
+    assert_eq!(keep(&unit, &record, outputs), Vec::<String>::new());
+    let items = made(&dir)
+        .load_items(&crate::tests::kinds::kind(kind))
+        .unwrap();
+    let mut ids: Vec<String> = items
         .into_iter()
-        .map(|file| file.trim_end_matches(".toml").to_string())
+        .map(|item| item.id.0)
         .filter(|id| id != "opening")
         .collect();
     ids.sort();
@@ -655,7 +721,8 @@ fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
         ),
         ["bat-enemy-sprite"]
     );
-    // A file named for the button, or for nothing, gives way to the request.
+    // A file named for the button, or for nothing, gives way to the kind:
+    // never to words read out of the request.
     for file in [
         "generate-sprites-image.png",
         "generate-sprites.png",
@@ -669,7 +736,7 @@ fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
                 "location",
                 &[file]
             ),
-            ["green-slime-enemy"],
+            ["location"],
             "{file}"
         );
     }
@@ -687,34 +754,6 @@ fn a_new_item_is_named_after_what_it_is_never_the_button_that_made_it() {
         named("Generate sprites", "...", "location", &["output-2.png"]),
         ["location"]
     );
-}
-
-#[test]
-fn a_request_s_subject_leaves_out_counts_sizes_form_and_purpose() {
-    // A panel's "make one new" asks for a sprite, not a "one-new-32x32".
-    assert_eq!(
-        subject_of(
-            "Make one new 32x32 transparent pixel-art sprite for Mage Tale (mage, enemy, spell \
-             or tile)."
-        ),
-        "sprite"
-    );
-    assert_eq!(
-        subject_of("Draw a sprite of a fire imp, glowing"),
-        "fire-imp"
-    );
-    assert_eq!(
-        subject_of("Draw top-down pixel-art sprite(s) for this level brief"),
-        "top-down-sprite"
-    );
-    assert_eq!(
-        subject_of("Make me a player sprite: a wizard"),
-        "player-sprite"
-    );
-    assert_eq!(subject_of("A tiny 16px bat with big wings"), "tiny-bat");
-    // A purpose word before any subject is only skipped.
-    assert_eq!(subject_of("For the cave: a bat"), "cave");
-    assert_eq!(subject_of(""), "");
 }
 
 #[test]
@@ -762,12 +801,12 @@ fn an_agent_that_makes_two_kinds_fills_its_target_s_kind_not_whichever_takes_the
     assert!(saved(&dir, "location/dawn-ruins").is_some());
 }
 
-/// A slot of `sprite` items that keeps pictures as `image`.
-fn sprite_rig(accepts: &str, image: &str) -> (Unit, PathBuf) {
+/// A slot of `sprite` items whose pictures are `image@1`s of `spec`.
+fn sprite_rig(accepts: &str, spec: &str) -> (Unit, PathBuf) {
     let (unit, dir) = rig();
     let text = format!(
         "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
-         accepts = [\"{accepts}\"]\nimage = {image}\n"
+         accepts = [\"{accepts}\"]\ncontract = \"image@1\"\nspec = {spec}\n"
     );
     unit.rig
         .store
@@ -781,7 +820,7 @@ const SLIME: &[u8] = include_bytes!("cutout/fixtures/slime-checkerboard.webp");
 
 #[test]
 fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
-    let spec = "{ size = \"16x16\", alpha = true, pixel_art = true }";
+    let spec = "{ width = 16, height = 16, alpha = true, pixel_art = true }";
     for accepts in ["image/*", "image/png"] {
         let (unit, dir) = sprite_rig(accepts, spec);
         unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
@@ -800,8 +839,9 @@ fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
 }
 
 #[test]
-fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_left_alone() {
-    let spec = "{ alpha = true }";
+fn a_picture_that_cannot_be_made_to_fit_its_rules_is_refused_whatever_its_format() {
+    let spec = "{ width = 4, height = 4, alpha = true }";
+    // Bytes that aren't a picture.
     let (unit, dir) = sprite_rig("image/png", spec);
     let junk = record(plan(&[("sprite", None)], None));
     unit.rig
@@ -809,9 +849,13 @@ fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_l
         .inner
         .on_run_file(Ok(b"not a picture".to_vec()));
     let notes = keep(&unit, &junk, vec![output("junk", "j.png", "image/png")]);
-    assert_eq!(notes, Vec::<String>::new());
-    let item = saved(&dir, "sprite/junk").unwrap();
-    assert_eq!(item.parts[0].blob.mime_type.as_str(), "text/plain");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("\"junk\" wasn't kept: PolyWright couldn't make it image/png"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "sprite/junk").is_none_or(|item| item.parts.is_empty()));
+    // A picture that is all background has nothing to cut out.
     let (unit, dir) = sprite_rig("image/png", spec);
     let blank = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
         4,
@@ -824,29 +868,58 @@ fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_l
     let first = record(plan(&[("sprite", None)], None));
     let made = vec![output("blank", "b.png", "image/png")];
     let notes = keep(&unit, &first, made);
-    assert_eq!(notes, Vec::<String>::new());
-    let item = saved(&dir, "sprite/blank").unwrap();
-    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("PolyWright couldn't make it fit its slot"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "sprite/blank").is_none_or(|item| item.parts.is_empty()));
+    // A slot that keeps only JPEG is fitted as JPEG, which has no alpha,
+    // so a see-through spec refuses what it keeps: the contract's verdict
+    // on a kind that asks for both.
     let (unit, dir) = sprite_rig("image/jpeg", spec);
-    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
     let again = record(plan(&[("sprite", None)], None));
-    let made = vec![output("jpg", "j.jpg", "image/jpeg")];
-    assert_eq!(keep(&unit, &again, made), Vec::<String>::new());
-    let item = saved(&dir, "sprite/jpg").unwrap();
-    // Its bytes are a PNG's, and that is what the part says.
+    let made = vec![output("jpg", "j.webp", "image/webp")];
+    let notes = keep(&unit, &again, made);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("expected a picture with a transparent background"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "sprite/jpg").is_none_or(|item| item.parts.is_empty()));
+    // A slot that keeps neither PNG nor JPEG keeps its fitted picture as
+    // PNG, which has alpha.
+    let (unit, dir) = sprite_rig("image/webp", spec);
+    unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
+    let webp = record(plan(&[("sprite", None)], None));
+    let made = vec![output("slime", "s.webp", "image/webp")];
+    assert_eq!(keep(&unit, &webp, made), Vec::<String>::new());
+    let item = saved(&dir, "sprite/slime").unwrap();
     assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
+    // Without the see-through rule, the fitted JPEG is kept.
+    let (unit, dir) = sprite_rig("image/jpeg", "{ width = 4, height = 4 }");
+    unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
+    let flat = record(plan(&[("sprite", None)], None));
+    let made = vec![output("jpg", "j.webp", "image/webp")];
+    assert_eq!(keep(&unit, &flat, made), Vec::<String>::new());
+    let item = saved(&dir, "sprite/jpg").unwrap();
+    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/jpeg");
+    let bytes = std::fs::read(dir.join(item.parts[0].path.as_str())).unwrap();
+    let kept = image::load_from_memory(&bytes).unwrap();
+    assert_eq!((kept.width(), kept.height()), (4, 4));
 }
 
 #[test]
-fn a_panel_s_request_is_named_for_the_users_words_not_the_panel_s_own() {
+fn a_request_s_words_never_name_its_item() {
     let panel = "Make one new 32x32 transparent pixel-art sprite.";
     let none = "The panel names no items: make new ones.";
     let typed = format!("{panel}\n\na blue slime with a crown\n\n{none}");
     assert_eq!(
         named("Make a new entry", &typed, "location", &["image"]),
-        ["blue-slime"]
+        ["location"]
     );
-    // Nothing typed: the panel's own prompt says only what kind of thing.
+    // Nothing typed, the same.
     let bare = format!("{panel}\n\n{none}");
     assert_eq!(
         named("Make a new entry", &bare, "location", &["image"]),
@@ -874,7 +947,7 @@ fn a_new_item_s_title_or_name_field_is_filled_from_its_id() {
     let notes = keep(
         &unit,
         &record(drawn),
-        vec![output("image", "out/image.png", "image/png")],
+        vec![output("blue-slime", "out/blue-slime.png", "image/png")],
     );
     assert_eq!(notes, Vec::<String>::new());
     let item = saved(&dir, "shot/blue-slime").unwrap();
@@ -892,7 +965,7 @@ fn a_new_item_s_title_or_name_field_is_filled_from_its_id() {
     keep(
         &unit,
         &record(asked),
-        vec![output("image", "out/image.png", "image/png")],
+        vec![output("blue-slime", "out/blue-slime.png", "image/png")],
     );
     let mob = saved(&dir, "mob/blue-slime").unwrap();
     assert_eq!(mob.fields["name"], "Blue slime");
@@ -967,6 +1040,234 @@ fn the_one_file_a_named_slot_takes_lands_there_whatever_the_run_called_it() {
     );
 }
 
+#[test]
+fn a_slot_that_holds_many_with_a_type_whose_extension_makes_no_path_says_so() {
+    let (unit, _dir) = rig();
+    let rows: toml::Table =
+        toml::from_str("[\"image/x-polywright-odd\"]\nextensions = [\"a/../b\"]\n").unwrap();
+    unit.rig.store.inner.save_mime_rows(&rows).unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(png()));
+    let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    boards.slot = Some("boards".to_string());
+    let notes = keep(
+        &unit,
+        &record(boards),
+        vec![output("far", "far", "image/x-polywright-odd")],
+    );
+    assert!(notes[0].starts_with("\"far\" wasn't kept: "), "{notes:?}");
+}
+
 fn result_of(outputs: Vec<RunOutput>) -> TaskResult {
     result(outputs)
+}
+
+#[test]
+fn an_item_that_holds_its_first_file_under_the_bare_name_keeps_that_scheme() {
+    // Landed before pieces were numbered from 1: its next file is `-2`.
+    let (unit, dir) = rig();
+    let mut opening = item("shot/opening");
+    opening.parts.push(part(
+        "boards",
+        "art/shots/opening-boards.png",
+        "image/png",
+        PNG,
+    ));
+    unit.rig.store.inner.save_item(&opening).unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    boards.slot = Some("boards".to_string());
+    let notes = keep(
+        &unit,
+        &record(boards),
+        vec![output("far", "far.png", "image/png")],
+    );
+    assert_eq!(notes, Vec::<String>::new());
+    let item = saved(&dir, "shot/opening").unwrap();
+    let paths: Vec<&str> = item.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "art/shots/opening-boards.png",
+            "art/shots/opening-boards-2.png"
+        ]
+    );
+}
+
+#[test]
+fn a_slot_whose_every_name_is_taken_says_so() {
+    let (unit, _dir) = rig();
+    let shots = unit.rig.project.root.join("art/shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    for n in 1..=MAX_TRIES {
+        std::fs::write(shots.join(format!("opening-boards-{n}.png")), PNG).unwrap();
+    }
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut boards = plan(&[("shot", Some("boards"))], Some("shot/opening"));
+    boards.slot = Some("boards".to_string());
+    let notes = keep(
+        &unit,
+        &record(boards),
+        vec![output("far", "far.png", "image/png")],
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("has no name left")),
+        "{notes:?}"
+    );
+}
+
+#[test]
+fn a_type_that_doesnt_parse_fits_no_slot() {
+    let slot: PartSlot =
+        serde_json::from_value(serde_json::json!({"name": "art", "accepts": ["image/*"]})).unwrap();
+    assert!(!takes(&slot, "not a type"));
+    assert!(takes(&slot, "image/png"));
+    // A picture is also taken where it can be redrawn to fit; nothing else is.
+    let jpeg: PartSlot =
+        serde_json::from_value(serde_json::json!({"name": "art", "accepts": ["image/jpeg"]}))
+            .unwrap();
+    let sound: PartSlot =
+        serde_json::from_value(serde_json::json!({"name": "art", "accepts": ["audio/*"]})).unwrap();
+    assert!(takes(&jpeg, "image/webp"));
+    assert!(!takes(&sound, "image/webp"));
+    assert!(!takes(&sound, "video/webm"));
+}
+
+#[test]
+fn a_slot_the_target_s_kind_lacks_is_never_filled() {
+    let (unit, dir) = rig();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut plan = plan(&[("shot", None)], Some("shot/opening"));
+    plan.slot = Some("poster".to_string());
+    keep(
+        &unit,
+        &record(plan),
+        vec![output("far", "far.png", "image/png")],
+    );
+    let opening = saved(&dir, "shot/opening").unwrap();
+    assert!(opening.parts.iter().all(|part| part.slot != "poster"));
+}
+
+#[test]
+fn what_a_task_made_only_to_check_its_work_never_lands() {
+    // Live run 7's coder left structural_checks.py in the project's root.
+    let (unit, dir) = rig();
+    let scratch = dir.join(polywright_core::landing::SCRATCH);
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("structural_checks.py"), "print('ok')").unwrap();
+    std::fs::write(dir.join("kept.gd"), "extends Node").unwrap();
+    let mut task = record(plan(&[("shot", None)], None));
+    unit.service.clear_scratch(&task);
+    assert!(!scratch.exists());
+    assert!(dir.join("kept.gd").exists());
+    // Gone already, or no workspace at all, is as good as removed.
+    unit.service.clear_scratch(&task);
+    task.id = polywright_core::TaskId("task_none".to_string());
+    unit.service.clear_scratch(&task);
+}
+
+#[test]
+fn a_whole_tile_sheet_a_model_hands_back_is_never_kept() {
+    // Live run 14: the model drew the tile set as one 4646x468 strip, and it
+    // landed as the sheet every reader then sliced into 1536 "tiles".
+    let (unit, dir) = rig();
+    let text = "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+                accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = { tile_size = 16 }\n";
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(text).unwrap())
+        .unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    let mut drawn = plan(&[("sprite", None)], None);
+    drawn.makes = vec!["image/*".to_owned()];
+    let strip = record(drawn);
+    let notes = keep(&unit, &strip, vec![output("strip", "s.png", "image/png")]);
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("PolyWright packs from its tiles")),
+        "{notes:?}"
+    );
+    let kept = saved(&dir, "sprite/strip").map(|item| item.parts.len());
+    assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
+}
+
+#[test]
+fn a_json_part_that_breaks_its_contract_is_never_kept() {
+    let (unit, dir) = rig();
+    let text = "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
+                accepts = [\"application/json\"]\ncontract = \"data@1\"\n\
+                spec = { schema = { type = \"object\", required = [\"beats\"] } }\n";
+    unit.rig
+        .store
+        .inner
+        .save_kind(&toml::from_str(text).unwrap())
+        .unwrap();
+    unit.rig.backend.inner.on_run_file(Ok(b"{}".to_vec()));
+    let mut wrote = plan(&[("sprite", None)], None);
+    wrote.makes = vec!["application/json".to_owned()];
+    let notes = keep(
+        &unit,
+        &record(wrote),
+        vec![output("beats", "b.json", "application/json")],
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("breaks its contract data@1")),
+        "{notes:?}"
+    );
+    let kept = saved(&dir, "sprite/beats").map(|item| item.parts.len());
+    assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
+}
+
+/// The story rig with the hop game's kinds and items, in the project and
+/// in the task's copy of it.
+fn hop_rig() -> (Unit, PathBuf) {
+    use crate::tests::wrong_files::{hop_items, hop_kinds};
+    let (unit, dir) = rig();
+    let copy = FsStateStore::new(&dir);
+    for kind in hop_kinds() {
+        unit.rig.store.inner.save_kind(&kind).unwrap();
+    }
+    for item in hop_items() {
+        unit.rig.store.inner.save_item(&item).unwrap();
+        copy.save_item(&item).unwrap();
+    }
+    (unit, dir)
+}
+
+#[test]
+fn the_same_wrong_file_is_refused_by_landing_with_the_one_check_s_error() {
+    // Live run 15's hop sprite landed with 4 of its 6 frames: landing held
+    // the index to its file schema alone. Every part is held to the one
+    // check now, and a file that breaks it is never kept. The one file
+    // landing can mend is a picture: a 48x48 for a 32x32 slot is cut out
+    // and scaled to its rules first, and what is kept holds to them.
+    for wrong in crate::tests::wrong_files::wrong_files() {
+        let (unit, dir) = hop_rig();
+        unit.rig.backend.inner.on_run_file(Ok(wrong.bytes.clone()));
+        let target = key(wrong.item);
+        let mut plan = plan(&[(target.kind.as_str(), None)], Some(wrong.item));
+        plan.slot = Some(wrong.slot.to_owned());
+        plan.makes = vec![wrong.mime.to_owned()];
+        let made = vec![output(wrong.name, wrong.name, wrong.mime)];
+        let notes = keep(&unit, &record(plan), made);
+        let item = saved(&dir, wrong.item).unwrap();
+        let kept = item.parts.iter().find(|part| part.slot == wrong.slot);
+        if wrong.mime.starts_with("image/") {
+            assert_eq!(notes, Vec::<String>::new(), "{}", wrong.name);
+            let bytes = std::fs::read(dir.join(kept.unwrap().path.as_str())).unwrap();
+            let picture = image::load_from_memory(&bytes).unwrap();
+            assert_eq!((picture.width(), picture.height()), (32, 32));
+            continue;
+        }
+        let said = wrong.error.to_string();
+        assert!(
+            notes.iter().any(|note| note.contains(&said)),
+            "{}: {notes:?}",
+            wrong.name
+        );
+        assert!(kept.is_none(), "{} was kept: {:?}", wrong.name, item.parts);
+    }
 }

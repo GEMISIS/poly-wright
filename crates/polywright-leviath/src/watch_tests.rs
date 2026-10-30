@@ -33,7 +33,7 @@ fn finished_ok() -> TaskEvent {
                 part: false,
             }],
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }),
     }
 }
@@ -156,7 +156,7 @@ async fn a_run_is_followed_over_its_subscription_to_the_end() {
         for frame in [
             json!({ "__typename": "RunStatusChangedEvent", "runId": "r2", "status": "RUNNING", "stage": "x", "waitReason": null }),
             json!({ "__typename": "RunStatusChangedEvent", "runId": "r1", "status": "RUNNING", "stage": "plan", "waitReason": null }),
-            json!({ "__typename": "ToolCallStartedEvent", "runId": "r1", "tool": "read_file" }),
+            json!({ "__typename": "ToolCallStartedEvent", "runId": "r1", "tool": "read_file", "arguments": {} }),
             json!({ "__typename": "InteractionOpenedEvent", "runId": "r1", "interaction": {
                 "id": "i1", "kind": "CONFIRM", "prompt": "Go on?", "options": [], "toolName": null, "toolCall": null,
                 "answerOptions": [{ "id": "yes", "label": "Yes" }, { "id": "no", "label": "No" }],

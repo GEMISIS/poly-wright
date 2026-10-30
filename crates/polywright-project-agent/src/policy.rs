@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use pipeui_core::host::CommandCategory;
+use polywright_core::command::CommandCategory;
 use polywright_core::decision::{
     AutonomyLevel, CategoryRule, DecisionCategory, Door, Impact, Preferences,
 };

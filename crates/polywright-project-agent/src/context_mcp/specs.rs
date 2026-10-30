@@ -1,0 +1,182 @@
+//! The tools' specs as `tools/list` describes them, each input schema
+//! closed: every object the tools take, and every object inside one,
+//! names the keys it takes (`additionalProperties: false`), so a key a
+//! writer guesses is refused with the nearest one it takes
+//! ([`super::args::check`]), never read as nothing.
+//!
+//! The schemas are in the subset `panel_spec::schema` checks, which is
+//! also what checks a call against them.
+
+use serde_json::{Value, json};
+
+use super::{ITEM_FORMS, LOOK_TOOL, REPLACE_TOOL};
+
+/// What `find_items`'s `kind` names.
+const KIND_OR_ITEM: &str = "A kind (\"level\"), or with id one item";
+
+/// A closed object schema with `properties`, of which `required` are.
+pub(super) fn object(properties: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": false,
+    })
+}
+
+/// The placement and note every proposal may carry.
+fn proposal(mut properties: Value) -> Value {
+    properties["placement"] = json!({
+        "type": "string", "enum": ["direct", "review"],
+        "description": "direct: apply it where it says when the run is placed. review: its place is a judgment, so it waits in the user's outputs inbox. The run's default when left out."
+    });
+    properties["note"] =
+        json!({"type": "string", "description": "What it is, in a sentence, for the user."});
+    properties
+}
+
+/// A kind or an item, as a string or `{kind, id}`, described as
+/// `description` says.
+fn named(description: &str) -> Value {
+    json!({
+        "anyOf": [
+            {"type": "string"},
+            object(json!({"kind": {"type": "string"}, "id": {"type": "string"}}), &[]),
+        ],
+        "description": format!("{description}: {ITEM_FORMS}")
+    })
+}
+
+/// A key, `kind/id`, for the tools that take only that form.
+fn key() -> Value {
+    json!({"type": "string", "description": "The item, kind/id."})
+}
+
+/// A region of an item: one of the region shapes, closed.
+fn region() -> Value {
+    let shape = |name: &str, fields: Value, required: &[&str]| {
+        let mut properties = fields;
+        properties["shape"] = json!({"const": name});
+        let mut all = vec!["shape"];
+        all.extend(required);
+        object(properties, &all)
+    };
+    let number = || json!({"type": "number"});
+    let whole = || json!({"type": "integer", "minimum": 0});
+    let strings = || json!({"type": "array", "items": {"type": "string"}});
+    json!({"oneOf": [
+        shape("rect", json!({"x": number(), "y": number(), "w": number(), "h": number()}), &["x", "y", "w", "h"]),
+        shape("mask", json!({"width": whole(), "height": whole(), "runs": {"type": "array", "items": whole()}}), &["width", "height", "runs"]),
+        shape("cell_range", json!({"row0": whole(), "col0": whole(), "row1": whole(), "col1": whole()}), &["row0", "col0", "row1", "col1"]),
+        shape("text_range", json!({"start": whole(), "end": whole()}), &["start", "end"]),
+        shape("time_range", json!({"start_ms": whole(), "end_ms": whole()}), &["start_ms", "end_ms"]),
+        shape("subset", json!({"items": strings()}), &["items"]),
+        shape("node_set", json!({"nodes": strings()}), &["nodes"]),
+    ]})
+}
+
+/// An edit layer, closed: its payload is the layer kind's own.
+fn layer() -> Value {
+    object(
+        json!({
+            "id": {"type": "string"},
+            "kind": {"enum": ["strokes", "image", "mask", "transform_op"]},
+            "payload": {"type": "object", "description": "An image layer's is {base64, x, y, region}."},
+            "visible": {"type": "boolean"}
+        }),
+        &["id", "kind"],
+    )
+}
+
+/// A kind's definition as `register_type` takes it, closed at every level
+/// a kind's file is: its parts' and links' keys too.
+pub(super) fn definition() -> Value {
+    let strings = json!({"type": "array", "items": {"type": "string"}});
+    let part = object(
+        json!({
+            "name": {"type": "string"},
+            "accepts": strings,
+            "many": {"type": "boolean"},
+            "description": {"type": "string"},
+            "purpose": {"type": "string"},
+            "contract": {"type": "string", "description": "<id>@<version>, such as tile_sheet@1."},
+            "spec": {"type": "object", "description": "The contract's spec values every item shares."}
+        }),
+        &["name", "accepts"],
+    );
+    let link = object(
+        json!({
+            "name": {"type": "string"},
+            "kind": {"type": "string"},
+            "many": {"type": "boolean"},
+            "description": {"type": "string"}
+        }),
+        &["name"],
+    );
+    object(
+        json!({
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            "description": {"type": "string"},
+            "extends": {"type": "string"},
+            "fields": {"type": "object", "description": "Its fields, as a JSON Schema."},
+            "parts": {"type": "array", "items": part},
+            "refs": {"type": "array", "items": link},
+            "layout": {"type": "object"},
+            "identity": strings,
+            "policy": {"enum": ["authored", "derived", "referenced", "locked"]},
+            "internal": {"type": "boolean"}
+        }),
+        &[],
+    )
+}
+
+/// Every tool's spec.
+pub(super) fn all_specs() -> Vec<Value> {
+    let slot = || json!({"type": "string"});
+    let link = || proposal(json!({"from": key(), "link": {"type": "string"}, "to": key()}));
+    vec![
+        json!({"name": "describe_registry", "description": "The project's kinds (fields, files, links, identity, policy, how many items) and the shape of the link graph.", "inputSchema": object(json!({}), &[])}),
+        json!({"name": "describe_catalog", "description": "The panel components, controller packs and transforms there are, each with what it accepts and its props.", "inputSchema": object(json!({}), &[])}),
+        json!({"name": "find_items", "description": "Search the items: by kind, field values, a name like this, or a file's SHA-256. Best first, each with its key and version.", "inputSchema": object(json!({
+            "kind": named(KIND_OR_ITEM), "id": {"type": "string"}, "item": named("The item"), "identity": {"type": "object"},
+            "name_like": {"type": "string"}, "sha256": {"type": "string"}, "limit": {"type": "integer", "minimum": 1}
+        }), &[])}),
+        json!({"name": "read_item", "description": "One item whole: its version, fields, files and links. Your proposals about it are held if it changes after you read it.", "inputSchema": object(json!({"item": named("The item"), "kind": {"type": "string"}, "id": {"type": "string"}}), &[])}),
+        json!({"name": "read_asset", "description": "An item's file in a slot as it shows now, its working copy's visible layers on top, as a picture; with layers true, the layer stack instead.", "inputSchema": object(json!({"item": key(), "slot": slot(), "layers": {"type": "boolean"}}), &["item", "slot"])}),
+        json!({"name": "describe_part", "description": "The contract an item's part holds to, as one JSON object: its spec (what to make, exactly), its file's JSON Schema and, for a tile map, its tile set's tiles by name. Read it before you make or write the part; a file you point the part at is checked against it.", "inputSchema": object(json!({"item": named("The item"), "kind": {"type": "string"}, "id": {"type": "string"}, "slot": slot()}), &["slot"])}),
+        json!({"name": "check_made", "description": "Measure a file this run's own media stage made (a made entry, by its name or its sha256) and hold it to the contract of an item's part: what the file is (its size, its length) and every problem landing will refuse it for, with how to fix it. What it can't measure (whether a sound loops) it says so of; you judge that by ear.", "inputSchema": object(json!({"made": {"type": "string", "description": "The made entry: its name, or its sha256."}, "item": key(), "slot": slot()}), &["made", "item", "slot"])}),
+        json!({"name": "check_model", "description": "Run PolyWright's kind design check on a model, {\"kinds\": [...]} with each kind as a proposal writes it: every problem, a line each. As a validator, `submission` is the model designer's whole answer.", "inputSchema": object(json!({
+            "model": object(json!({"kinds": {"type": "array", "items": {"type": "object"}}}), &["kinds"]),
+            "submission": {"type": "string"}
+        }), &[])}),
+        json!({"name": "propose_create", "description": "Propose a new item. Possible duplicates are checked when it is placed: say what to do about one with on_duplicate.", "inputSchema": object(proposal(json!({
+            "kind": {"type": "string"}, "id": {"type": "string"}, "fields": {"type": "object"},
+            "on_duplicate": {"type": "string", "enum": ["ask", "reuse", "variant_of", "derived_from", "related_to", "create_anyway"]}
+        })), &["kind"])}),
+        json!({"name": "propose_set_field", "description": "Propose a new value for one field, by JSON Pointer (/title).", "inputSchema": object(proposal(json!({"item": key(), "path": {"type": "string"}, "value": {"description": "Any JSON value; the kind's schema for the field checks it."}})), &["item", "path", "value"])}),
+        json!({"name": "propose_set_asset", "description": "Propose pointing an item's slot at a file you wrote, by its project path.", "inputSchema": object(proposal(json!({"item": key(), "slot": slot(), "path": {"type": "string"}})), &["item", "slot", "path"])}),
+        json!({"name": "propose_link", "description": "Propose a link from one item to another.", "inputSchema": object(link(), &["from", "link", "to"])}),
+        json!({"name": "propose_unlink", "description": "Propose removing a link.", "inputSchema": object(link(), &["from", "link", "to"])}),
+        json!({"name": "propose_annotate", "description": "Propose a note on an item, optionally about one region of it.", "inputSchema": object(proposal(json!({"item": key(), "note": {"type": "string"}, "region": region()})), &["item", "note"])}),
+        json!({"name": "propose_layer", "description": "Propose an edit layer on an item's picture: {id, kind: strokes|image|mask|transform_op, payload}. An image layer's payload is {base64, x, y, region}. The file is untouched until the user saves it.", "inputSchema": object(proposal(json!({"item": key(), "slot": slot(), "layer": layer()})), &["item", "slot", "layer"])}),
+        json!({"name": "register_type", "description": "Propose a new kind, or a change to one you may change: its definition as describe_registry shows kinds.", "inputSchema": object(proposal(json!({"kind": {"type": "string"}, "definition": definition()})), &["kind", "definition"])}),
+        json!({"name": REPLACE_TOOL, "description": "Hand back the replacement for the selection, the same shape as it: a picture of exactly the selected rectangle ({base64}), the text for the selected characters ({text}), or the rows of the selected cells ({rows}).", "inputSchema": object(json!({
+            "base64": {"type": "string"}, "text": {"type": "string"}, "rows": {"type": "array"}, "note": {"type": "string"}
+        }), &[])}),
+        json!({"name": "check_panel_spec", "description": "Check a panel spec (YAML) against the catalog and the model: every problem, structured.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
+        json!({"name": "write_panel_spec", "description": "Check a panel spec (YAML) and, when it is clean, write it as its panel. Only the panels this run was given.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
+        json!({"name": LOOK_TOOL, "description": "Have PolyWright draw a panel you wrote, with the project's items and with none, and judge its screenshots: the verdict, with what blocks it and what would only polish it. Once per panel.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}, "brief": {"type": "string", "description": "What the panel is for, from your brief."}}), &["panel", "brief"])}),
+    ]
+}
+
+/// The input schema of the tool `name`, when there is one.
+pub(super) fn input_schema(name: &str) -> Option<Value> {
+    all_specs()
+        .into_iter()
+        .find(|spec| spec["name"] == name)
+        .map(|spec| spec["inputSchema"].clone())
+}
+
+#[cfg(test)]
+mod tests;

@@ -23,13 +23,10 @@
 //! models alone: what they can't do goes to a Leviath agent
 //! ([`StagePick::Offload`]).
 //!
-//! A pick is named bare (`muse-image-1.0`) only when Leviath's bare-name
-//! routing would land on the chosen provider: it is the first provider in
-//! the user's order that serves the model. Otherwise it is pinned as
-//! `provider/model`.
-//!
-//! A Muse model is always named bare, from whichever provider serves it:
-//! the provider route is the user's to set in Leviath, never PolyWright's.
+//! A pick is always named bare (`muse-image-1.0`, `gpt-audio`): PolyWright
+//! picks models, and Leviath picks the provider that serves one, in the
+//! user's order. A pick's route says which provider's catalog entry the
+//! choice was made on (its types and price), never where it runs.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -169,10 +166,9 @@ pub struct Catalog<'a> {
 pub enum StagePick {
     /// A model the user has set up.
     Model {
-        /// The provider and model chosen.
+        /// The catalog entry chosen: what it takes, makes and costs. Only
+        /// its model is named; Leviath picks the provider.
         route: ModelRoute,
-        /// Whether naming the model alone routes there.
-        bare: bool,
     },
     /// No configured model fits, but connecting this provider brings one.
     Connect {
@@ -193,67 +189,41 @@ pub enum StagePick {
 }
 
 impl StagePick {
-    /// The name a stage's model list gives it: the bare model, or
-    /// `provider/model`. For a provider to connect, its best model, pinned.
+    /// The name a stage's model list gives it: the model's bare name
+    /// ([`bare_id`]), never a provider's. For a provider to connect, its
+    /// best model's.
     pub fn name(&self) -> Option<String> {
-        match self {
-            Self::Model { route, bare: true } => Some(bare_id(&route.model).to_string()),
-            Self::Model { route, bare: false } => {
-                Some(format!("{}/{}", route.provider, route.model))
-            }
-            Self::Connect { offer } => offer
-                .models
-                .first()
-                .map(|model| format!("{}/{}", model.provider, model.model)),
-            Self::Offload { .. } | Self::Unknown { .. } => None,
-        }
+        let model = match self {
+            Self::Model { route } => &route.model,
+            Self::Connect { offer } => &offer.models.first()?.model,
+            Self::Offload { .. } | Self::Unknown { .. } => return None,
+        };
+        Some(bare_id(model).to_string())
     }
 
-    /// Every name a rule or a model list gives it, best first: a Muse model
-    /// is its bare name; any other pick is [`StagePick::name`] alone.
+    /// Every name a rule or a model list gives it, best first:
+    /// [`StagePick::name`] alone.
     pub fn names(&self) -> Vec<String> {
-        match self {
-            Self::Model { route, .. } if is_muse_route(route) => {
-                vec![bare_id(&route.model).to_string()]
-            }
-            other => other.name().into_iter().collect(),
-        }
+        self.name().into_iter().collect()
     }
 
     /// The entries of a stage's `model.models` list for it, as Leviath reads
-    /// them, best first: `{"model"}` when bare, else `{"provider", "model"}`.
-    /// A Muse model is always bare.
+    /// them, best first: `{"model"}`, by its bare name, never with a
+    /// `provider`.
     pub fn entries(&self) -> Vec<Value> {
-        match self {
-            Self::Model { route, .. } if is_muse_route(route) => {
-                vec![json!({"model": bare_id(&route.model)})]
-            }
-            Self::Model { route, bare: true } => vec![json!({"model": bare_id(&route.model)})],
-            Self::Model { route, .. } => {
-                vec![json!({"provider": route.provider, "model": route.model})]
-            }
-            Self::Connect { offer } => offer
-                .models
-                .first()
-                .map(|model| json!({"provider": model.provider, "model": model.model}))
-                .into_iter()
-                .collect(),
-            Self::Offload { .. } | Self::Unknown { .. } => Vec::new(),
-        }
+        self.names()
+            .into_iter()
+            .map(|model| json!({ "model": model }))
+            .collect()
     }
 
     /// The route, when a configured model was chosen.
     pub fn route(&self) -> Option<&ModelRoute> {
         match self {
-            Self::Model { route, .. } => Some(route),
+            Self::Model { route } => Some(route),
             _ => None,
         }
     }
-}
-
-/// Whether `route` is one of Meta's Muse models, on any provider.
-fn is_muse_route(route: &ModelRoute) -> bool {
-    bare_id(&route.model).starts_with("muse-")
 }
 
 /// The model id a bare name gives: a gateway's `vendor/model` id answers to
@@ -307,7 +277,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             .collect();
         muse.sort_by_key(|model| place(catalog.order, &model.provider));
         if let Some(best) = muse.first() {
-            return chosen(best, catalog);
+            return chosen(best);
         }
     }
     let mut fitting: Vec<&ModelInfo> = configured
@@ -320,7 +290,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
         .collect();
     fitting.sort_by_key(|model| key(model, &needs, catalog.order, need));
     if let Some(best) = fitting.first() {
-        return chosen(best, catalog);
+        return chosen(best);
     }
     // An agent's stage that makes media runs on a model that makes it: what
     // it reads that no such model takes (a clip beside the pictures it draws
@@ -342,7 +312,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             (missed, key(model, &makes, catalog.order, need))
         });
         if let Some(best) = makers.first() {
-            return chosen(best, catalog);
+            return chosen(best);
         }
     }
     // Likewise an agent's stage that only reads runs on a text model: what
@@ -358,7 +328,7 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             (missed, key(model, &needs, catalog.order, need))
         });
         if let Some(best) = readers.first() {
-            return chosen(best, catalog);
+            return chosen(best);
         }
     }
     if let Some(offer) = offer(need, &needs, catalog, scope) {
@@ -430,22 +400,14 @@ pub(crate) fn key<'a>(
     )
 }
 
-/// `model` as a pick, named bare when Leviath's bare-name routing lands on
-/// its provider: the first provider in the user's order that has a
-/// configured model of that id.
-fn chosen(model: &ModelInfo, catalog: &Catalog<'_>) -> StagePick {
-    let id = bare_id(&model.model);
-    let first = catalog.order.iter().find(|provider| {
-        catalog.models.iter().any(|known| {
-            known.configured && known.provider == **provider && bare_id(&known.model) == id
-        })
-    });
+/// `model` as a pick: the catalog entry it was chosen on, named by its
+/// bare name ([`StagePick::name`]).
+fn chosen(model: &ModelInfo) -> StagePick {
     StagePick::Model {
         route: ModelRoute {
             provider: model.provider.clone(),
             model: model.model.clone(),
         },
-        bare: first.is_some_and(|provider| *provider == model.provider),
     }
 }
 

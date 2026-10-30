@@ -1,21 +1,29 @@
-//! Building a project's slice: small, well-defined pieces, fanned out, in
-//! waves ([`pieces`], [`step`]).
+//! Building a project's slice: small, well-defined pieces, in waves
+//! ([`pieces`], [`step`]).
 //!
 //! 1. Its items, saved by PolyWright itself as `save_item` saves one: no
 //!    model, no cost.
-//! 2. At once: all of its code and files, with the wiring that joins them
-//!    up, as one coder task ([`code_brief`]): each piece of code is a goal
-//!    of its own with its own acceptance, and the smoke commands are in its
-//!    acceptance, so the coder's own verify stage runs them. The first slice
-//!    is one small codebase, so one task reads and reviews it once. The
-//!    parts of its items no media piece makes (a level's tile map) are
-//!    listed with the exact paths their kinds keep them at
-//!    ([`Service::laid_out_parts`]), so a file the code writes for one lands
-//!    on its item ([`crate::laid_out`]). And
-//!    each piece of media, made by the project's own agent for that kind,
-//!    with its target item, at cheap quality ([`CHEAP`]): media is never
-//!    made as code.
-//! 3. With no code to make, the wiring (a coder task), once the media is in,
+//! 2. Each piece of media, made by the project's own agent for that kind,
+//!    with its target item, in one take at what its part's spec says
+//!    ([`ONE_TAKE`]): its sizes, frames and lengths are the spec's, never
+//!    the plan's, and media is never made as code. They start at once, but
+//!    for a piece whose item links to
+//!    another item the slice makes media for: it waits for that piece
+//!    ([`media_depths`]), and is told what it landed, as the code is (a
+//!    level's map drawn by its own agent names its tile set's tiles).
+//! 3. Once the media is in: all of its code and files, with the wiring that
+//!    joins them up, as one coder task ([`code_brief`]): each piece of code
+//!    is a goal of its own with its own acceptance, and the smoke commands
+//!    are in its acceptance, so the coder's own verify stage runs them. The
+//!    first slice is one small codebase, so one task reads and reviews it
+//!    once. It is told what landed ([`crate::slice_landed`]): the files the
+//!    media agents made, by their items, with a sheet's index, what they
+//!    didn't make, and the items' values, so the code loads what is there
+//!    and reads what a panel tunes, never a guess. The parts of its items
+//!    no media piece makes (a level's tile map) are listed with the exact
+//!    paths their kinds keep them at ([`Service::laid_out_parts`]), so a
+//!    file the code writes for one lands on its item ([`crate::laid_out`]).
+//!    With no code to make, the wiring (a coder task) runs here instead,
 //!    and then a smoke run of the project's build, run and test commands,
 //!    from its map, and the slice's own checks (a coder task that runs each
 //!    once and fixes only what stops it running).
@@ -27,31 +35,36 @@
 //!
 //! What it would cost is worked out before the user is asked
 //! ([`cost`]): each piece of media at its agent's model's price per unit,
-//! and each coder task at an estimate of the tokens one takes, at Muse
-//! Spark's price, both from the backend's catalog.
+//! for what its part's spec takes ([`Takes`]), and each coder task at an
+//! estimate of the tokens one takes, at Muse Spark's price, both from the
+//! backend's catalog.
 
 use std::sync::Arc;
 
 use leviath_core::mime::MimeType;
+use panel_spec::contract::media::{AudioSpec, VideoSpec};
 use polywright_backend::tools::{SliceMedia, SlicePlanned};
 use polywright_core::capability::{ModelInfo, ModelRoute};
 use polywright_core::creation::{CreationRecord, SLICE_PART};
 use polywright_core::item::ItemKey;
-use polywright_core::kind::animation::job::{AnimationAsk, Budget};
-use polywright_core::kind::{DEFAULT_LAYOUT_FILE, Layout};
+use polywright_core::kind::animation::job::AnimationAsk;
+use polywright_core::kind::{Contract, DEFAULT_LAYOUT_FILE, Layout, PartSlot, PartSpec};
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
 
 use crate::designing::Ready;
 use crate::live_view::CODER;
+use crate::media::is_media;
 use crate::service::Service;
 use crate::slice::setup_args;
+use crate::slice_landed::Landed;
 
-/// The hint every piece of the slice's media carries: low effort, for the
-/// first slice. The media agents read it in their constraints.
-pub(crate) const CHEAP: &str = "quality: cheap. This is the project's first working slice: \
-    make a low-effort version, the smallest that shows the idea (2-4 frames per animation \
-    state, short loops, small sizes, one take). Never make media as code or text.";
+/// What every piece of the slice's media is held to: one take, at exactly
+/// what the part's contract specifies. The media agents read it in their
+/// constraints.
+pub(crate) const ONE_TAKE: &str = "This is the project's first working slice: make it in one \
+    take, at exactly what the part's contract specifies (its sizes, frames and lengths), nothing \
+    more and nothing less. Never make media as code or text.";
 
 /// What every coder task of the slice is held to.
 pub(crate) const SLICE_SCOPE: &str = "This is the project's first working slice: keep it \
@@ -106,7 +119,7 @@ pub(crate) struct Piece {
     pub(crate) part: String,
     /// The wave it runs in: every piece of a wave waits for the waves
     /// before it.
-    pub(crate) wave: u8,
+    pub(crate) wave: usize,
     /// What it does.
     pub(crate) work: Work,
 }
@@ -122,28 +135,138 @@ pub(crate) enum Step {
     Done,
 }
 
-/// The pieces of building `plan`, with a smoke run when `smoke`.
+/// What a media piece that waited for others is told before what they
+/// landed.
+pub(crate) const GOES_WITH: &str = "It goes with media this slice made before it, for the \
+    items its item links to. Use what they landed exactly as listed (their files, and a tile \
+    set's tiles by its names), never a guess of your own.";
+
+/// What a media piece that waited for others is held to when something
+/// landed for it.
+pub(crate) const USES_LANDED: &str = "What it makes uses the media of the items its item links \
+    to as listed as landed: their files at their paths, a tile set's tiles by its names";
+
+/// The media pieces each media piece of `plan` links to, by their places:
+/// those whose item the plan saves its item linked to (by any of its
+/// links), other than its own item.
+pub(crate) fn links_of(plan: &SlicePlanned) -> Vec<Vec<usize>> {
+    plan.media
+        .iter()
+        .map(|media| {
+            let linked: Vec<&String> = plan
+                .items
+                .iter()
+                .filter(|item| format!("{}/{}", item.kind, item.item) == media.item)
+                .flat_map(|item| &item.links)
+                .flat_map(|links| &links.items)
+                .collect();
+            let made = |other: &SliceMedia| {
+                other.item != media.item && linked.iter().any(|key| key.trim() == other.item)
+            };
+            plan.media
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| made(other))
+                .map(|(at, _)| at)
+                .collect()
+        })
+        .collect()
+}
+
+/// How many media pieces each media piece of `plan` waits for, one after
+/// another ([`links_of`]): 0 for one that links to none. A cycle of links
+/// is broken where it closes, so the piece met first waits for the rest
+/// and none waits forever.
+pub(crate) fn media_depths(plan: &SlicePlanned) -> Vec<usize> {
+    /// The depth of the piece `at`, by `links`, with the pieces `open`
+    /// being worked out now passed over.
+    fn depth(
+        at: usize,
+        links: &[Vec<usize>],
+        depths: &mut [Option<usize>],
+        open: &mut [bool],
+    ) -> usize {
+        if let Some(known) = depths[at] {
+            return known;
+        }
+        open[at] = true;
+        let mut deepest = 0;
+        for &other in &links[at] {
+            if !open[other] {
+                deepest = deepest.max(depth(other, links, depths, open) + 1);
+            }
+        }
+        open[at] = false;
+        depths[at] = Some(deepest);
+        deepest
+    }
+    let links = links_of(plan);
+    let mut depths = vec![None; links.len()];
+    let mut open = vec![false; links.len()];
+    (0..links.len())
+        .map(|at| depth(at, &links, &mut depths, &mut open))
+        .collect()
+}
+
+/// The media pieces each media piece of `plan` waits for, by their places:
+/// those it links to ([`links_of`]) in a wave before its own.
+pub(crate) fn waited_for(plan: &SlicePlanned) -> Vec<Vec<usize>> {
+    let depths = media_depths(plan);
+    links_of(plan)
+        .into_iter()
+        .enumerate()
+        .map(|(at, links)| {
+            let before = |other: &usize| depths[*other] < depths[at];
+            links.into_iter().filter(before).collect()
+        })
+        .collect()
+}
+
+/// The pieces of building `plan`, with a smoke run when `smoke`. A media
+/// piece waits for the media of the slice's items its item links to
+/// ([`media_depths`]): a level's map drawn by its own agent, after the
+/// tile set it is drawn from.
 pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
-    let piece = |part: String, wave: u8, work: Work| Piece { part, wave, work };
+    let piece = |part: String, wave: usize, work: Work| Piece { part, wave, work };
     let mut pieces = Vec::new();
     if !plan.items.is_empty() {
         pieces.push(piece(ITEMS_PIECE.to_string(), 0, Work::Items));
     }
+    let depths = media_depths(plan);
+    for (at, depth) in depths.iter().enumerate() {
+        let part = format!("{SLICE_PART}media_{at}");
+        pieces.push(piece(part, 1 + depth, Work::Media(at)));
+    }
+    // The code loads what the media agents landed, so it waits for them.
+    let after = 2 + depths.into_iter().max().unwrap_or_default();
     let code = !plan.code.is_empty();
     if code {
-        pieces.push(piece(format!("{SLICE_PART}code"), 1, Work::Code));
-    }
-    for at in 0..plan.media.len() {
-        pieces.push(piece(format!("{SLICE_PART}media_{at}"), 1, Work::Media(at)));
+        pieces.push(piece(format!("{SLICE_PART}code"), after, Work::Code));
     }
     if !code && !plan.wire.trim().is_empty() {
-        pieces.push(piece(format!("{SLICE_PART}wire"), 2, Work::Wire));
+        pieces.push(piece(format!("{SLICE_PART}wire"), after, Work::Wire));
     }
     if !code && smoke {
-        pieces.push(piece(format!("{SLICE_PART}smoke"), 3, Work::Smoke));
+        pieces.push(piece(format!("{SLICE_PART}smoke"), after + 1, Work::Smoke));
     }
     pieces
 }
+
+/// What the slice's code task is held to when media landed before it.
+pub(crate) const LOADS_LANDED: &str = "Every file the code loads that an agent made is one \
+    listed as landed, at its listed path, read as its listed type, a sheet cut as its index says";
+
+/// What the slice's code task is held to when its items have values.
+pub(crate) const READS_VALUES: &str = "Each item value the code uses is bound to it, through \
+    the item's values file or a marked constant, and used in its listed unit (a height in px is \
+    how high, never a speed), and no code reads `.polywright/`";
+
+/// What the slice's code task is held to of the project's own docs: live
+/// run 8's README still called the scripts placeholders once their code
+/// had landed.
+pub(crate) const KEEPS_DOCS: &str = "The project's README, and any doc of its own that says \
+    what its files are, describes them as this task leaves them: nothing it made is still \
+    called a placeholder or missing";
 
 /// What the slice's code task is told of its items' parts no other agent
 /// makes, before the list of them and their paths.
@@ -151,15 +274,26 @@ pub(crate) const LAID_OUT: &str = "These parts of the slice's items are made by 
     agent. When the code makes or needs one, write it exactly at its path, so it lands on \
     its item, and load it from there:";
 
+/// What a line of [`LAID_OUT`] says of a part beyond its path, when its
+/// kind names its contract ([`Service::layout_words`]).
+pub(crate) const LAYOUT_SAID: &str = " It holds to its contract, exactly: ";
+
+/// What the slice's code task (or an agent's) is held to when a data part
+/// it writes names its contract.
+pub(crate) const LAYOUT_HELD: &str = "Each part listed holds to its contract exactly, as \
+    its contract context says: its size, and each cell a tile its tile set names or null";
+
 /// The slice's one code task for `plan`: its task, with each piece of code
-/// a goal (and the files it makes), the wiring, the media made beside it,
-/// and the parts of its items no one else makes, each at the path its kind
-/// keeps it (`laid_out`, a line each); and its acceptance, a line for each
-/// goal, the wiring, those parts, and each of the smoke `commands`.
+/// a goal (and the files it makes), the wiring, what its media agents
+/// `landed` before it, and the parts of its items no one else makes, each
+/// at the path its kind keeps it (`laid_out`, a line each); and its
+/// acceptance, a line for each goal, the wiring, the landed files and
+/// values, those parts, and each of the smoke `commands`.
 pub(crate) fn code_brief(
     plan: &SlicePlanned,
     commands: &[String],
     laid_out: &[String],
+    landed: &Landed,
 ) -> (String, Vec<String>) {
     let mut task = CODE_TASK.to_string();
     let mut acceptance = Vec::new();
@@ -180,29 +314,28 @@ pub(crate) fn code_brief(
         task.push_str(&format!("\n\nThen wire them together: {wire}"));
         acceptance.push(format!("The goals are wired together: {wire}"));
     }
-    if !plan.media.is_empty() {
-        let media: Vec<String> = plan
-            .media
-            .iter()
-            .map(|media| match media.slot.trim() {
-                "" => format!("- {}: {}", media.item, media.what.trim()),
-                slot => format!("- {} ({slot}): {}", media.item, media.what.trim()),
-            })
-            .collect();
-        task.push_str(&format!(
-            "\n\nMade beside this task by other agents, so it may not be there yet: load \
-             each from its item, and keep running without it:\n{}",
-            media.join("\n")
-        ));
+    let words = landed.words();
+    if !words.is_empty() {
+        task.push_str(&format!("\n\n{words}"));
+    }
+    if !landed.parts.is_empty() {
+        acceptance.push(LOADS_LANDED.to_string());
+    }
+    if !landed.values.is_empty() {
+        acceptance.push(READS_VALUES.to_string());
     }
     if !laid_out.is_empty() {
         task.push_str(&format!("\n\n{LAID_OUT}\n{}", laid_out.join("\n")));
         acceptance.push(
-            "Each item's part listed that the code makes or needs is written at its listed \
-             path"
+            "Each item's part listed that the code makes or needs is written whole at its \
+             listed path, as its contract says, never only its size"
                 .to_string(),
         );
+        if laid_out.iter().any(|line| line.contains(LAYOUT_SAID)) {
+            acceptance.push(LAYOUT_HELD.to_string());
+        }
     }
+    acceptance.push(KEEPS_DOCS.to_string());
     if !commands.is_empty() {
         task.push_str(&format!(
             "\n\nIn verifying it, run each of these once; when one fails, make the smallest \
@@ -292,11 +425,47 @@ fn dollars(text: &str) -> Option<f64> {
         .filter(|value| *value >= 0.0)
 }
 
-/// What `coders` coder tasks and `media` (each with its agent's model)
-/// would cost at `models`' prices.
+/// What a media piece's model bills for, as its part's spec says: never a
+/// count of the plan's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Takes {
+    /// How many pictures: one for a still, a sheet's tiles, a sprite's
+    /// frames (of the states asked for).
+    pub(crate) pictures: u32,
+    /// How long a sound or clip runs, from its spec's `seconds`; `None`
+    /// when the spec gives none.
+    pub(crate) seconds: Option<f64>,
+}
+
+impl Default for Takes {
+    /// One picture, and no length.
+    fn default() -> Self {
+        Self {
+            pictures: 1,
+            seconds: None,
+        }
+    }
+}
+
+impl Takes {
+    /// How many of `unit` (a price's, in Leviath's words: `IMAGE`,
+    /// `VIDEO_SECOND`, `AUDIO_HOUR`, else one of the thing) it comes to;
+    /// `None` for a time the spec doesn't give.
+    fn of(self, unit: &str) -> Option<f64> {
+        match unit {
+            "IMAGE" => Some(f64::from(self.pictures)),
+            "VIDEO_SECOND" => self.seconds,
+            "AUDIO_HOUR" => self.seconds.map(|seconds| seconds / 3600.0),
+            _ => Some(1.0),
+        }
+    }
+}
+
+/// What `coders` coder tasks and `media` (each with what its spec takes
+/// and its agent's model) would cost at `models`' prices.
 pub(crate) fn cost(
     coders: usize,
-    media: &[(&SliceMedia, Option<ModelRoute>)],
+    media: &[(&SliceMedia, Takes, Option<ModelRoute>)],
     models: &[ModelInfo],
 ) -> Cost {
     let mut cost = Cost::default();
@@ -326,7 +495,7 @@ pub(crate) fn cost(
             None => cost.unknown.push(format!("{coders} coder tasks")),
         }
     }
-    for (piece, route) in media {
+    for (piece, takes, route) in media {
         let model = route.as_ref().and_then(|route| {
             models
                 .iter()
@@ -335,9 +504,9 @@ pub(crate) fn cost(
         let unit = model
             .and_then(|model| model.pricing.as_ref())
             .and_then(|price| price.unit.as_ref())
-            .and_then(|unit| dollars(&unit.usd));
+            .and_then(|unit| Some((dollars(&unit.usd)?, takes.of(&unit.unit)?)));
         match unit {
-            Some(usd) => cost.dollars += usd * f64::from(piece.units.max(1)),
+            Some((usd, count)) => cost.dollars += usd * count,
             None => cost
                 .unknown
                 .push(format!("{} by {}", piece.item, piece.agent)),
@@ -346,19 +515,42 @@ pub(crate) fn cost(
     cost
 }
 
+/// Where the model `named` (by its bare name, or a saved design's
+/// `provider/model`) is priced: the configured model of its bare name on
+/// the first provider of the user's `order` that serves it, as Leviath
+/// routes a bare name, else on any provider serving it. PolyWright names
+/// models bare, so the provider a saved design names is not where it runs.
+pub(crate) fn routed(named: &str, models: &[ModelInfo], order: &[String]) -> Option<ModelRoute> {
+    let id = polywright_core::capability::resolve::bare_id(named);
+    let place = |model: &&ModelInfo| {
+        let at = order
+            .iter()
+            .position(|provider| *provider == model.provider);
+        at.unwrap_or(order.len())
+    };
+    let serving = models
+        .iter()
+        .filter(|model| model.configured)
+        .filter(|model| polywright_core::capability::resolve::bare_id(&model.model) == id);
+    serving.min_by_key(place).map(|model| ModelRoute {
+        provider: model.provider.clone(),
+        model: model.model.clone(),
+    })
+}
+
 impl Service {
     /// What building `plan` would cost, in words.
     pub(crate) fn slice_cost(&self, plan: &SlicePlanned) -> String {
-        let models = self
+        let (models, order) = self
             .snapshot()
-            .map(|(models, _, _)| models)
+            .map(|(models, _, order)| (models, order))
             .unwrap_or_default();
         let smoke = !self.smoke_commands(plan).is_empty();
         let coders = match plan.code.is_empty() {
             false => 1,
             true => usize::from(!plan.wire.trim().is_empty()) + usize::from(smoke),
         };
-        let media: Vec<(&SliceMedia, Option<ModelRoute>)> = plan
+        let media: Vec<(&SliceMedia, Takes, Option<ModelRoute>)> = plan
             .media
             .iter()
             .map(|piece| {
@@ -372,20 +564,72 @@ impl Service {
                     )
                     .into_iter()
                     .find(|need| !need.writes.is_empty())?;
-                    let stage = polywright_core::specialist::stage_models(&agent.graph)
+                    let model = polywright_core::specialist::stage_models(&agent.graph)
                         .into_iter()
-                        .find(|stage| stage.stage == writer.stage)?;
-                    let model = stage.models.first()?;
-                    let (provider, model) = model.split_once('/')?;
-                    Some(ModelRoute {
-                        provider: provider.to_string(),
-                        model: model.to_string(),
-                    })
+                        .find(|stage| stage.stage == writer.stage)
+                        .and_then(|stage| stage.models.first().cloned())?;
+                    routed(&model, &models, &order)
                 });
-                (piece, route)
+                (piece, self.takes(piece), route)
             })
             .collect();
         cost(coders, &media, &models).words()
+    }
+
+    /// What the part `media` fills takes to make, by its item's resolved
+    /// spec ([`Self::media_spec`]): a sheet's tiles and a sprite's asked
+    /// frames as pictures, a sound's or clip's `seconds`; one picture when
+    /// the spec says nothing of it.
+    pub(crate) fn takes(&self, media: &SliceMedia) -> Takes {
+        let Some(spec) = self.media_spec(media) else {
+            return Takes::default();
+        };
+        let mut takes = Takes::default();
+        if let Some(sheet) = spec.sheet() {
+            takes.pictures = u32::try_from(sheet.tiles.len()).unwrap_or(u32::MAX);
+        }
+        if let Some(animation) = spec.animation() {
+            let asked = self.asked_states(media);
+            let frames = animation
+                .states
+                .iter()
+                .filter(|state| asked.is_empty() || asked.contains(&state.name))
+                .map(|state| state.frames)
+                .sum();
+            takes.pictures = frames;
+        }
+        takes.seconds = match spec.contract.contract {
+            Contract::Audio => AudioSpec::of(&spec.spec).and_then(|audio| audio.seconds),
+            Contract::Video => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
+            _ => None,
+        };
+        takes
+    }
+
+    /// The resolved spec of the part `media` fills: its slot of its item's
+    /// kind, or the kind's first part that holds media when it names none,
+    /// at its item's fields as saved. `None` when the item isn't one, the
+    /// kind has no such part, or the spec isn't complete.
+    pub(crate) fn media_spec(&self, media: &SliceMedia) -> Option<PartSpec> {
+        let (catalog, registry) = self.kinds().ok()?;
+        let key = ItemKey::parse(&media.item).ok()?;
+        let def = catalog.get(key.kind.as_str())?;
+        let named = media.slot.trim();
+        let holds_media = |slot: &&PartSlot| slot.accepts.iter().any(|m| is_media(m, &registry));
+        let slot = match named.is_empty() {
+            true => def.parts.iter().find(holds_media)?,
+            false => def.parts.iter().find(|slot| slot.name == named)?,
+        };
+        let fields = self
+            .store
+            .load_item(&key)
+            .ok()
+            .flatten()
+            .map(|item| item.fields)
+            .unwrap_or_default();
+        catalog
+            .part_spec(key.kind.as_str(), &slot.name, &fields)?
+            .ok()
     }
 
     /// The parts of `plan`'s items no media piece makes and that hold no
@@ -419,7 +663,7 @@ impl Service {
                 let filled = held
                     .as_ref()
                     .is_some_and(|item| item.parts.iter().any(|part| part.slot == slot.name));
-                if made || filled || slot.animation.is_some() || slot.accepts.iter().any(media) {
+                if made || filled || slot.animation().is_some() || slot.accepts.iter().any(media) {
                     continue;
                 }
                 let ext = slot
@@ -430,8 +674,12 @@ impl Service {
                     .find_map(|mime| registry.info(&mime).extensions.first().cloned());
                 let path =
                     ext.and_then(|ext| layout.path_for(&planned.item, &slot.name, 1, &ext).ok());
+                let words = held
+                    .as_ref()
+                    .map(|item| self.layout_words(item, &slot.name))
+                    .unwrap_or_default();
                 if let Some(path) = path {
-                    lines.push(format!("- {key}'s {}: {path}", slot.name));
+                    lines.push(format!("- {key}'s {}: {path}{words}", slot.name));
                 }
             }
         }
@@ -446,7 +694,13 @@ impl Service {
             .into_iter()
             .map(|workflow| (workflow.stage, workflow.command))
             .collect();
-        smoke_commands(&map, &plan.checks)
+        let commands = smoke_commands(&map, &plan.checks);
+        // Each called the way a shell here runs it: by its full path when
+        // its program is installed off PATH.
+        commands
+            .iter()
+            .map(|command| self.callable(command))
+            .collect()
     }
 
     /// Start what building the slice needs next, or say it is over.
@@ -498,10 +752,12 @@ impl Service {
         let started = match piece.work {
             Work::Items => Err(self.save_slice_items(plan)),
             Work::Code => {
-                let brief = code_brief(plan, commands, &self.laid_out_parts(plan));
-                self.start_coder((&piece.part, true), "Slice: code", brief, plan)
+                let landed = self.slice_landed(plan, record);
+                let brief = code_brief(plan, commands, &self.laid_out_parts(plan), &landed);
+                let part = (piece.part.as_str(), true);
+                self.start_coder(part, "Slice: code", brief, &landed.attached, plan)
             }
-            Work::Media(at) => self.start_media(&piece.part, &plan.media[at]),
+            Work::Media(at) => self.start_media(&piece.part, (plan, at), record),
             Work::Wire => {
                 let task = format!(
                     "Wire the project's slice together: {}\n\nWhat the slice made:\n{}",
@@ -509,12 +765,12 @@ impl Service {
                     done_lines(record)
                 );
                 let part = (piece.part.as_str(), false);
-                self.start_coder(part, "Slice: wire it up", (task, Vec::new()), plan)
+                self.start_coder(part, "Slice: wire it up", (task, Vec::new()), &[], plan)
             }
             Work::Smoke => {
                 let task = format!("{SMOKE_TASK}\n\n{}", commands.join("\n"));
                 let part = (piece.part.as_str(), false);
-                self.start_coder(part, "Slice: smoke run", (task, Vec::new()), plan)
+                self.start_coder(part, "Slice: smoke run", (task, Vec::new()), &[], plan)
             }
         };
         let Err(outcome) = started else {
@@ -530,7 +786,7 @@ impl Service {
     /// Save `plan`'s items, in order; says how it went.
     fn save_slice_items(&self, plan: &SlicePlanned) -> String {
         let mut failed = Vec::new();
-        for item in &plan.items {
+        for item in &self.without_stubs(&plan.items) {
             if let Err(why) = self.save_item(item) {
                 failed.push(why);
             }
@@ -543,14 +799,16 @@ impl Service {
         words
     }
 
-    /// Start a coder task of the slice, as `part`, held to `acceptance`;
-    /// the slice's code task (`code`) also adds the live view client that
-    /// waits for it. Err says why it could not start.
+    /// Start a coder task of the slice, as `part`, held to `acceptance`,
+    /// handed the `items` whose files it must read whole (an index too
+    /// long to show it); the slice's code task (`code`) also adds the live
+    /// view client that waits for it. Err says why it could not start.
     fn start_coder(
         self: &Arc<Self>,
         (part, code): (&str, bool),
         title: &str,
         (task, acceptance): (String, Vec<String>),
+        items: &[String],
         plan: &SlicePlanned,
     ) -> Result<(), String> {
         let definition = self.catalog.specialist(CODER).cloned();
@@ -559,6 +817,7 @@ impl Service {
         let mut args = setup_args(CODER, title, task);
         args.constraints.push(SLICE_SCOPE.to_string());
         args.acceptance = acceptance;
+        args.items = items.to_vec();
         if code {
             self.fold_live_view(&mut args);
         }
@@ -579,14 +838,27 @@ impl Service {
         }
     }
 
-    /// Start the agent that makes `media`, cheaply, on its item, as
-    /// `part`. Err says why it could not start.
-    fn start_media(self: &Arc<Self>, part: &str, media: &SliceMedia) -> Result<(), String> {
+    /// Start the agent that makes the media piece at `at` of `plan`, on its
+    /// item, as `part`, at what its part's spec says ([`ONE_TAKE`]). It is
+    /// told what landed for the pieces it waited for, by `record`
+    /// ([`Self::tell_linked`]). Err says why it could not start.
+    fn start_media(
+        self: &Arc<Self>,
+        part: &str,
+        (plan, at): (&SlicePlanned, usize),
+        record: &CreationRecord,
+    ) -> Result<(), String> {
+        let media = &plan.media[at];
         let agent = self
             .project_specialist(&media.agent)
             .ok_or_else(|| self.no_agent(&media.agent))?;
-        // No model makes what it needs: its agent would only say so.
+        // No model makes what it needs: its agent would only say so. Nor
+        // one as long as its spec asks ([`crate::limits`]).
         if let Some(why) = self.media_unmade(media) {
+            return Err(why);
+        }
+        let slot = Some(media.slot.trim()).filter(|slot| !slot.is_empty());
+        if let Some(why) = self.length_refusal(&media.item, slot) {
             return Err(why);
         }
         let definition = match self
@@ -596,9 +868,7 @@ impl Service {
             Ready::Run(definition) => *definition,
             Ready::Hold(waiting) => {
                 let home = self.creation_record().and_then(|record| record.agent);
-                if let Some(home) = home {
-                    self.ask_for_stage(&home, &agent, *waiting);
-                }
+                let _asked = home.map(|home| self.ask_for_stage(&home, &agent, *waiting));
                 return Err(
                     "waits for a model that can make it: connect one, then ask for it \
                             again"
@@ -611,24 +881,122 @@ impl Service {
             &format!("Slice: {}", media.item),
             media.what.clone(),
         );
-        args.constraints.push(CHEAP.to_string());
-        // An animated part is planned at the same cheap budget the hint
-        // asks for, so the frames planned are the frames drawn.
+        let slot = media.slot.trim();
+        let data = media
+            .item
+            .split_once('/')
+            .is_some_and(|(kind, _)| self.data_slot(kind, slot));
+        match data {
+            true => {
+                args.constraints
+                    .push(crate::data_parts::WHOLE_DATA.to_string());
+                let every = crate::data_parts::EVERY_CELL;
+                args.acceptance
+                    .push(format!("The item's {slot} part is written whole: {every}"));
+            }
+            false => args.constraints.push(ONE_TAKE.to_string()),
+        }
+        // An animated part is drawn for the states the plan lists for its
+        // item, when it lists some, each with the frames its spec declares.
         args.animation = Some(AnimationAsk {
-            budget: Budget::Cheap,
+            states: self.asked_states(media),
             ..AnimationAsk::default()
         });
         args.target = Some(media.item.clone());
         args.slot = Some(media.slot.trim().to_string()).filter(|slot| !slot.is_empty());
-        if !media.slot.trim().is_empty() {
-            args.task.push_str(&format!(
-                "\n\nIt fills the item's {} part.",
-                media.slot.trim()
-            ));
+        self.tell_linked(&mut args, (plan, at), record);
+        if let Some(slot) = args.slot.clone() {
+            args.task.push_str(&fills(&slot));
         }
         self.launch_part(part, args, definition, Vec::new())
             .map(drop)
             .map_err(|why| format!("couldn't start: {why}"))
+    }
+
+    /// Tell `args`, the media piece at `at` of `plan`, what the slice's
+    /// media pieces it waited for ([`waited_for`]) landed by `record`, as
+    /// the code task is told ([`Self::media_landed`]); and, when it fills a
+    /// grid such as a level's map, what that is drawn from and the size it
+    /// is planned at, as the code task is told of one it writes
+    /// ([`Self::layout_words`]).
+    fn tell_linked(
+        &self,
+        args: &mut polywright_backend::tools::DispatchArgs,
+        (plan, at): (&SlicePlanned, usize),
+        record: &CreationRecord,
+    ) {
+        let waited = waited_for(plan).swap_remove(at);
+        if !waited.is_empty() {
+            let landed = self.media_landed(plan, record, &waited);
+            args.task
+                .push_str(&format!("\n\n{GOES_WITH}\n\n{}", landed.words()));
+            if !landed.parts.is_empty() {
+                args.acceptance.push(USES_LANDED.to_string());
+            }
+        }
+        let media = &plan.media[at];
+        let slot = media.slot.trim();
+        let item = ItemKey::parse(&media.item)
+            .ok()
+            .and_then(|key| self.store.load_item(&key).ok().flatten());
+        let words = item
+            .map(|item| self.layout_words(&item, slot))
+            .unwrap_or_default();
+        if !words.is_empty() {
+            args.task
+                .push_str(&format!("\n\nThe item's {slot} part:{words}"));
+            // A data part is held to it already ([`crate::data_parts::EVERY_CELL`]).
+        }
+    }
+
+    /// The states of the animated part `media` fills (its slot, or its
+    /// kind's first animated part when it names none) that the plan lists
+    /// for it ([`SliceMedia::states`]): a frog's idle and hop of a character
+    /// kind whose beetles walk. The part's spec is its item's, resolved as
+    /// saved ([`KindCatalog::part_spec`]): only states it declares are
+    /// kept, and a name it doesn't is left out, never drawn. Empty, for
+    /// every state, when it lists none, the part isn't animated, or its spec
+    /// isn't complete.
+    ///
+    /// The plan says them outright, never read from its words: live run 7's
+    /// "hit feedback done in code" asked for the hit it was ruling out.
+    ///
+    /// [`KindCatalog::part_spec`]: polywright_core::kind::KindCatalog::part_spec
+    pub(crate) fn asked_states(&self, media: &SliceMedia) -> Vec<String> {
+        let (Ok((catalog, _)), Ok(key)) = (self.kinds(), ItemKey::parse(&media.item)) else {
+            return Vec::new();
+        };
+        let slot = media.slot.trim();
+        let fields = self
+            .store
+            .load_item(&key)
+            .ok()
+            .flatten()
+            .map(|item| item.fields)
+            .unwrap_or_default();
+        let parts = catalog
+            .get(key.kind.as_str())
+            .map(|def| def.parts.clone())
+            .unwrap_or_default();
+        let Some(spec) = parts
+            .iter()
+            .filter(|part| slot.is_empty() || part.name == slot)
+            .find_map(|part| {
+                catalog
+                    .part_spec(key.kind.as_str(), &part.name, &fields)?
+                    .ok()?
+                    .animation()
+            })
+        else {
+            return Vec::new();
+        };
+        media
+            .states
+            .iter()
+            .map(|name| name.trim())
+            .filter(|name| spec.state(name).is_some())
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The slice's piece `part` ended as `task`: mark it over, with how it
@@ -736,5 +1104,10 @@ pub(crate) fn built_words(pieces: &[Piece], record: &CreationRecord) -> String {
     }
 }
 
+/// What a media task is told of the part `slot` it fills.
+pub(crate) fn fills(slot: &str) -> String {
+    format!("\n\nIt fills the item's {slot} part.")
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

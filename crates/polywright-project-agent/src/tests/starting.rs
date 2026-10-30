@@ -7,10 +7,10 @@ use polywright_backend::tools::{CHECK_CAPABILITY, PROPOSE_PROJECT, ProposedAgent
 use polywright_backend::{BackendError, TaskRequest, TurnItem};
 use polywright_core::capability::{CapabilityStatus, ModelInfo, ProviderInfo};
 use polywright_core::conversation::{Answer, CreatorMode};
-use polywright_core::pipe_items::Dispatch;
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::{TaskRecord, TaskStatus};
+use polywright_core::worker::InvokeAsk;
 use polywright_core::{Command, Event, TaskId};
 use serde_json::{Value, json};
 
@@ -20,7 +20,6 @@ use super::kinds::{artist_graph, brush, muse};
 use super::routing::{acme, answer, needed};
 use super::support::*;
 use crate::panels::PANEL_DESIGNER;
-use crate::pipeui::PanelDispatch;
 use crate::starting::{AGENTS_HEADING, FIX_PROPOSAL, NOTHING_CAN};
 
 /// A model on `acme`, not set up, that speaks.
@@ -62,22 +61,22 @@ fn story() -> Value {
         "starting_setup": "",
         "kinds": [
             {"id": "character", "name": "Character",
-             "parts": [{"name": "sheet", "accepts": "image/*"}], "folder": "art/characters"},
+             "parts": [{"name": "sheet", "accepts": "image/*", "contract": "image@1", "spec": {"width": 64, "height": 64}}], "folder": "art/characters"},
             {"id": "shot", "name": "Shot", "description": "One framed moment.",
              "fields": [{"name": "title", "type": "string", "description": "Its title."},
                         {"name": "seconds", "type": "number", "default": "4", "minimum": 0.0, "unit": "seconds"}],
-             "parts": [{"name": "frame", "accepts": "image/*"}],
+             "parts": [{"name": "frame", "accepts": "image/*", "contract": "image@1", "spec": {"width": 64, "height": 64}}],
              "refs": [{"name": "characters", "kind": "character", "many": true}],
              "folder": "/art/shots/"},
             {"id": "clip", "name": "Clip",
-             "parts": [{"name": "video", "accepts": "video/*", "description": "The clip."}],
+             "parts": [{"name": "video", "accepts": "video/*", "description": "The clip.", "contract": "video@1", "spec": {"width": 1920, "height": 1080}}],
              "refs": [{"name": "shot", "kind": "shot"}], "folder": "clips"},
-            {"id": "line", "name": "Line", "parts": [{"name": "audio", "accepts": "audio/wav"}]},
+            {"id": "line", "name": "Line", "parts": [{"name": "audio", "accepts": "audio/wav", "contract": "audio@1", "spec": {}}]},
             {"id": "timeline", "name": "Timeline",
              "fields": [{"name": "order", "type": "list"},
                         {"name": "notes", "type": "string", "multiline": true},
                         {"name": "beats", "type": "list", "multiline": true}],
-             "parts": [{"name": "cut", "accepts": "video/mp4, video/quicktime"}],
+             "parts": [{"name": "cut", "accepts": "video/mp4, video/quicktime", "contract": "video@1", "spec": {"width": 1920, "height": 1080}}],
              "refs": [{"name": "clips", "kind": "clip", "many": true}], "folder": "cuts"}
         ],
         "workflow": [
@@ -178,7 +177,7 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
     let checked = &h.requests(2)[1];
     let (words, failed) = result_of(checked, "cap");
     assert!(!failed);
-    assert!(words.contains("- write image/png: acme/brush-1, which the user has set up, can"));
+    assert!(words.contains("- write image/png: brush-1, which the user has set up, can"));
     assert!(words.contains("- write video/* (it drafts clips): nothing PolyWright knows of can."));
     assert!(words.contains("but Acme AI has one. PolyWright is offering to connect it"));
     assert!(words.ends_with(NOTHING_CAN), "{words}");
@@ -337,7 +336,7 @@ fn proposed(h: &mut Harness) -> (polywright_core::SpecialistProposalId, String, 
 
 /// The storyboard artist's design: it draws on the model that draws.
 fn artist_draft(id: &str) -> String {
-    json!({
+    super::routing::declared(json!({
         "id": id,
         "name": "Storyboard artist",
         "description": "Draws frames.",
@@ -346,7 +345,7 @@ fn artist_draft(id: &str) -> String {
         "consumes": [{"kind": "character"}],
         "produces": [{"kind": "shot", "slot": "frame"}],
         "graph": artist_graph()
-    })
+    }))
     .to_string()
 }
 
@@ -431,8 +430,8 @@ fn game() -> Value {
         "starting_setup": "",
         "kinds": [
             {"id": "sprite", "name": "Sprite", "extends": "file",
-             "parts": [{"name": "content", "accepts": "image/png"}], "folder": "art/sprites"},
-            {"id": "level", "name": "Level", "parts": [{"name": "map", "accepts": "application/json"}],
+             "parts": [{"name": "content", "accepts": "image/png", "contract": "image@1", "spec": {"width": 64, "height": 64}}], "folder": "art/sprites"},
+            {"id": "level", "name": "Level", "parts": [{"name": "map", "accepts": "application/json", "contract": "data@1", "spec": {"schema": {"type": "object"}}}],
              "refs": [{"name": "sprites", "kind": "sprite", "many": true}], "folder": "levels"},
             {"id": "room", "name": "Room", "fields": [{"name": "name", "type": "string"}]}
         ],
@@ -514,7 +513,7 @@ fn a_proposal_whose_kinds_agents_or_workflow_don_t_fit_is_sent_back() {
             {"id": "level", "name": "Level", "extends": "Not One"},
             {"id": "clip", "name": "Clip", "parts": [{"name": "video", "accepts": "nonsense"}]},
             {"id": "page", "name": "Page", "extends": " ", "folder": " / ",
-             "parts": [{"name": "text", "accepts": "text/markdown"}]}
+             "parts": [{"name": "text", "accepts": "text/markdown", "contract": "text@1", "spec": {}}]}
         ],
         "workflow": [
             {"step": "haunt", "from": ["ghost"], "to": ["page"], "by": "agent", "who": "nobody"},
@@ -609,26 +608,23 @@ fn a_panel_that_starts_an_agent_still_being_set_up_says_so() {
         .state()
         .starting_agents
         .insert(agent.id.clone(), agent);
-    let dispatch = |agent: &str| PanelDispatch {
+    let ask = |agent: &str| InvokeAsk {
         agent: agent.to_owned(),
-        title: None,
-        prompt: None,
-        request: Dispatch {
-            items: Vec::new(),
-            prompt: None,
-            target: None,
-            animation: None,
-        },
+        prompt: String::new(),
+        items: Vec::new(),
+        region: None,
+        halo: None,
+        ..InvokeAsk::default()
     };
     let waiting = unit
         .service
-        .dispatch_items("board", dispatch("sprite-artist"));
+        .invoke_once("board", "Board", &ask("sprite-artist"));
     assert_eq!(
         waiting.unwrap_err(),
         "The Sprite artist agent is still being set up: it is being designed, or waits for you \
          to accept it. Try again once it's added."
     );
-    let unknown = unit.service.dispatch_items("board", dispatch("nobody"));
+    let unknown = unit.service.invoke_once("board", "Board", &ask("nobody"));
     assert!(
         unknown
             .unwrap_err()

@@ -12,11 +12,16 @@ use polywright_backend::tools::{
     PROPOSE_VERSION_CONTROL, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
     SAVE_ITEM, SEARCH_FILES, STOP_TASK, TASK_STATUS,
 };
+use polywright_core::specialist::EDGE_CONDITIONS;
 use serde_json::{Value, json};
 
 mod kinds;
+pub(crate) use kinds::proposed_kind;
+mod model;
+mod stages;
 
-use kinds::proposed_kind;
+use model::{edit_panel, find_items, merge_items, place_output};
+use stages::stage_decls;
 
 /// `Door`, as serde writes it.
 pub(crate) const DOORS: [&str; 2] = ["one_way", "two_way"];
@@ -46,7 +51,15 @@ pub(crate) const DIRECTIONS: [&str; 2] = ["read", "write"];
 /// `ConnectHow`'s kinds, as serde tags them.
 pub(crate) const CONNECT_KINDS: [&str; 4] = ["api_key", "sign_in", "endpoint", "script"];
 /// `Resolution`, as serde writes it.
-pub(crate) const RESOLUTIONS: [&str; 4] = ["merged", "ours", "theirs", "unresolved"];
+pub(crate) const RESOLUTIONS: [&str; 7] = [
+    "merged",
+    "ours",
+    "theirs",
+    "rebase",
+    "fork",
+    "discard",
+    "unresolved",
+];
 /// `FieldType`, as serde writes it.
 pub(crate) const FIELD_TYPES: [&str; 5] = ["string", "number", "integer", "boolean", "list"];
 /// `StepBy`, as serde writes it.
@@ -101,7 +114,11 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         check_capability(),
         keep_attachment(),
         save_item(),
+        find_items(),
+        merge_items(),
+        place_output(),
         read_panel(),
+        edit_panel(),
         panel_versions(),
         restore_panel(),
         report_bug(),
@@ -380,11 +397,20 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 },
                 "target": {
                     "type": "string",
-                    "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. An id not taken yet makes that item. Leave it out to make one new item of each kind, named after the task's title."
+                    "description": "For a specialist that produces items: the item its output fills, as kind/id. What it hands back replaces that item's files of the same slot. An id not taken yet makes that item: name a new item here. Left out, each new item is named after the file the run hands back, else after its kind."
                 },
                 "slot": {
                     "type": "string",
                     "description": "With target: the one part of it the task fills, by its slot name, such as \"icon\". Its output lands there alone, and only that part is drawn or animated. Leave it out to fill whichever of the target's parts its output's type fits."
+                },
+                "count": {
+                    "type": "integer",
+                    "minimum": 2,
+                    "description": "With slot, for a part that keeps many files: how many files to make, one per piece (six tiles are six files). Say the pieces in task too. A run that makes fewer is reported short."
+                },
+                "missing": {
+                    "type": "boolean",
+                    "description": "With slot, for a part that keeps many files: make only the files it lacks (of count, or of the pieces its item names), keeping those it has. For a task reported short."
                 },
                 "new_panels": {
                     "type": "array",
@@ -402,11 +428,12 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                 },
                 "animation": {
                     "type": "object",
-                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; and the budget, cheap (2-4 frames a state, a first working version) or full (the frames each state declares, the default). Leave it out to draw the whole animation in full.",
+                    "description": "Only for a specialist that makes an animated part (a kind's slot with animation states): which state, or which frame of a state (from 1), to draw again, keeping the key pose; `states`, only the states this item has when its kind declares more (a frog's idle and hop of a kind whose beetles walk); and `missing`, only the frames each state lacks, keeping those it has. Each state is drawn with the frames its part's spec declares. Leave it out to draw the whole animation in full: the states the part has, or every state its kind declares when it has none yet; name `states` to add one it lacks.",
                     "properties": {
                         "state": { "type": "string" },
-                        "frame": { "type": "integer", "minimum": 1 },
-                        "budget": { "type": "string", "enum": ["cheap", "full"] }
+                        "states": { "type": "array", "items": { "type": "string" } },
+                        "missing": { "type": "boolean" },
+                        "frame": { "type": "integer", "minimum": 1 }
                     },
                     "additionalProperties": false
                 }
@@ -643,7 +670,7 @@ fn propose_project() -> ToolSpec {
                 "kinds": {
                     "type": "array",
                     "items": proposed_kind(),
-                    "description": "The kinds of things the project keeps and makes, one each, such as a character with its picture, a level with its tile map, a recipe with its photo, or a chapter with its text. Each becomes .polywright/kinds/<id>.toml: what the panels edit and the agents take in and hand back. Leave it out for work that is only files the user keeps as they are."
+                    "description": "The kinds of things the project keeps and makes, one each, such as a character with its picture, a level with its tile map, a recipe with its photo, or a chapter with its text. Each becomes .polywright/kinds/<id>.yaml: what the panels edit and the agents take in and hand back. Leave it out for work that is only files the user keeps as they are."
                 },
                 "workflow": {
                     "type": "array",
@@ -888,7 +915,7 @@ pub(crate) fn save_item() -> ToolSpec {
     let text = |description: &str| json!({"type": "string", "description": description});
     spec(
         SAVE_ITEM,
-        "Make or change an item of one of the project's kinds yourself: set its fields, its \
+        "Make or change an item of one of the project's kinds yourself, or a command item a Run button runs: set its fields, its \
          links to other items, and a text part you write, such as an episode's script, whose \
          file goes where the kind keeps its items' files. An existing item is changed and a new \
          id makes one; nothing is saved when the item wouldn't fit its kind. Pictures, clips \
@@ -897,7 +924,7 @@ pub(crate) fn save_item() -> ToolSpec {
         json!({
             "type": "object",
             "properties": {
-                "kind": text("The project kind, such as \"episode\"."),
+                "kind": text("The project kind, such as \"episode\", or \"command\" for something a panel's Run button runs (fields: title, argv, category, cwd, timeout_s)."),
                 "item": text("The item's id, such as \"biscuit-and-the-box\": an existing item of the kind is changed, and a new id makes one."),
                 "fields": {
                     "type": "object",
@@ -999,16 +1026,23 @@ pub(crate) fn file_resolved() -> Value {
         "properties": {
             "path": {
                 "type": "string",
-                "description": "The file, relative to the project root, exactly as the task names it."
+                "description": "The file, relative to the project root, exactly as the task names it; for a model conflict, its id as conflicts gives it."
             },
             "outcome": {
                 "type": "string",
                 "enum": RESOLUTIONS,
-                "description": "merged: the file in the workspace holds the merge, with no conflict marker left. ours: the project's version wins. theirs: the task's version wins. unresolved: it could not be settled safely, so the user decides."
+                "description": "merged: the file in the workspace holds the merge, with no conflict marker left (for a held change, value holds it). ours: the project's version wins. theirs: the task's (or agent's) version wins. rebase: a stale working copy moves onto the new version. fork: a stale working copy becomes a variant item. discard: a stale working copy or a held change is dropped. unresolved: it could not be settled safely, so the user decides."
             },
             "why": {
                 "type": "string",
                 "description": "Why, in one plain line a person can read."
+            },
+            "loses": {
+                "type": "string",
+                "description": "What the choice loses, in one plain line, when it loses something."
+            },
+            "value": {
+                "description": "For a held field change settled as merged, the merged value."
             }
         },
         "required": ["path", "outcome", "why"],
@@ -1082,12 +1116,26 @@ pub(crate) fn specialist_draft() -> Value {
                     "additionalProperties": false
                 }
             },
+            "stages": stage_decls(),
             "graph": {
                 "type": "object",
-                "description": "Its run graph: the JSON form of a Leviath [graph] table."
+                "description": "Its run graph: the JSON form of a Leviath [graph] table.",
+                "properties": {
+                    "inputs": {
+                        "type": "array",
+                        "items": {"type": "object", "required": ["name", "type"]}
+                    },
+                    "edges": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"when": {"type": "string", "enum": EDGE_CONDITIONS}}
+                        }
+                    }
+                }
             }
         },
-        "required": ["id", "name", "description", "read_only", "graph"],
+        "required": ["id", "name", "description", "read_only", "stages", "graph"],
         "additionalProperties": false
     })
 }

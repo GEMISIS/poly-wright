@@ -1,0 +1,371 @@
+# PolyWright's panel designer: decides which panels serve the project's
+# jobs, then writes each one's spec at once, one writer per panel. Sent to
+# Leviath as an inline run graph.
+#
+# plan (open) -> write (fan-out: one write_panel per brief) -> summary
+#
+# Each writer:
+#
+# describe_catalog + a preset -> write_panel_spec -> check_panel_spec
+#   (errors: make each one's suggested edit; its answer counts the
+#   rounds left, three in all) -> look_panel
+#   (blocking: fix, write and look again, up to three looks) -> submit
+#
+# A panel is a small YAML spec: components from PolyWright's catalog, each
+# bound to a query over the project's items, with controller packs that
+# turn the user's input into typed changes. There are no ports or pipes to
+# wire. `guide` holds the format, made by PolyWright from the catalog and
+# its presets; a writer reads more with items__describe_catalog.
+#
+# The context tools (`items__*`) are PolyWright's own MCP server, which
+# PolyWright adds to the graph when it starts the run, with the run's desk:
+# the panels it may write (the scope lock). Writers write a panel only
+# through items__write_panel_spec, which checks the spec first and writes
+# it into the run's copy of the project; nothing else is written. A clean
+# spec is drawn by PolyWright and its screenshot judged (items__look_panel)
+# before the writer submits.
+#
+# The writers are stages of this graph (`allow_as_worker`), so the fan-out
+# works in an inline graph. A writer sees only its own item's inputs and the
+# seeded regions, never this run's conversation. `write_panel` has no edges:
+# a worker ends when it submits.
+#
+# Its writers' output schema is `{id, title}` and the summary's is
+# `PanelsDesigned`; PolyWright adds both when it builds the catalog.
+#
+# Stages name models and no provider (Muse models too: the provider route is
+# Leviath's), so Leviath starts each one on the user's own provider
+# preference. Planning is open work (Wonder, with Spark behind it); writing,
+# checking and reporting are defined (Spark).
+
+[graph]
+title = "PolyWright panel designer"
+description = "Plans which panels serve the project's jobs, then writes each one's spec in parallel"
+entry = "plan"
+
+# It writes no file of its own: panels are written by the context tools.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to design: the starting panels, one panel the user asked for, or the gaps to close. For a writer, its panel's brief."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "constraints"
+type = { kind = "text", multiline = true }
+description = "What the panels must not do, one per line; the new panels the task names."
+binds = [{ region = "constraints" }]
+
+[[graph.inputs]]
+name = "acceptance"
+type = { kind = "text", multiline = true }
+description = "How to tell the panels are done, one criterion per line."
+binds = [{ region = "acceptance" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML)."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "What the user or PolyWright asked for, in their words: a proposal, or the gaps a review found."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "storage"
+type = { kind = "text" }
+default = { text = "committed" }
+description = "Where the panels are kept: committed (with the project) or local (on this machine only)."
+binds = [{ region = "storage" }]
+
+[[graph.inputs]]
+name = "scope"
+type = { kind = "text", multiline = true }
+description = "The existing panels this run may change, and how many new panels it may create."
+binds = [{ region = "scope" }]
+
+[[graph.inputs]]
+name = "kinds"
+type = { kind = "text", multiline = true }
+description = "The project's kinds of items and its agents, with what each consumes and produces."
+binds = [{ region = "kinds" }]
+
+[[graph.inputs]]
+name = "workflow"
+type = { kind = "text", multiline = true }
+description = "How the project's work flows, one step a line, and who does each step."
+binds = [{ region = "workflow" }]
+
+[[graph.inputs]]
+name = "media"
+type = { kind = "text", multiline = true }
+description = "Which agents make each kind's media."
+binds = [{ region = "media" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted: their autonomy level and per-category rules, in words."
+binds = [{ region = "autonomy" }]
+
+[[graph.inputs]]
+name = "items"
+type = { kind = "text", multiline = true }
+description = "The project's items this task works on, one per line. Their files are attached, in `attachments`."
+binds = [{ region = "items" }]
+
+[[graph.inputs]]
+name = "panel"
+type = { kind = "text", multiline = true }
+description = "The title of the panel the user started this task from, when they did."
+binds = [{ region = "panel" }]
+
+[[graph.inputs]]
+name = "live_view_protocol"
+type = { kind = "text", multiline = true }
+description = "How a live app view's client works, when the task concerns one."
+binds = [{ region = "live_view_protocol" }]
+
+[[graph.inputs]]
+name = "jobs"
+type = { kind = "text", multiline = true }
+description = "The jobs that recur in the project, each with whether it needs a panel, then its real items. Empty before they were worked out."
+binds = [{ region = "jobs" }]
+
+[[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "What PolyWright's explorer found reading the project."
+binds = [{ region = "project_map" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "The panel designer needs a task: what to design.", volatility = "stable" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "storage", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "scope", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "kinds", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "jobs", kind = "pinned", budget = "4%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "3%", volatility = "stable" },
+    { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "items", kind = "pinned", budget = "2%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
+    { name = "panel", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "live_view_protocol", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "attachments", kind = "pinned", budget = "4%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on, each captioned with its item.", describe_in_prompt = true },
+    # The spec format, the catalog in brief and the presets: PolyWright
+    # fills it in from the catalog itself.
+    { name = "guide", kind = "pinned", budget = "8%", volatility = "stable", seed = { literal = "" } },
+    # The briefs, one per panel, as the plan wrote them.
+    { name = "plan", kind = "pinned", budget = "5%" },
+    # The writers' answers, and why one failed.
+    { name = "panel_reports", kind = "clearable", budget = { percent = "6%", max = 16000 } },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    # What the context tools answered: the catalog, the registry, items,
+    # checks and looks.
+    { name = "reading", kind = "clearable", budget = { percent = "18%", max = 24000 } },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 16 } }, budget = { percent = "24%", max = 24000 } },
+]
+
+# ─── Stage 1: Plan ───────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "plan"
+description = "Decide which panels serve which jobs, and brief each one's writer"
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+# Planning only reads the items: it names the context tools it uses, so it
+# is given no others (never the writers' write_panel_spec or look_panel).
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item"]
+allow_blocking_tools = true
+max_iterations = 10
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
+system_prompt = """
+You plan PolyWright's workspace panels. A panel is a small spec of
+components bound to the project's items, described in `guide`. `task` says
+what was asked; `request` says it in the user's or PolyWright's words.
+
+Look first, in a few calls: items__describe_registry (the kinds, their
+fields and parts, how many items each has), items__find_items for the real
+items, and `jobs`, `kinds`, `workflow` and `project_map`. Read at most two
+files under `.polywright/` in all: the inputs carry the rest. Never assume
+the project is code.
+
+Then decide:
+- Every job in `jobs` that needs a panel is covered by one panel; a panel may
+  cover several jobs of one stage. A job that is only a request to an agent
+  needs none.
+- Every kind of the project's own is editable in some panel (a component
+  bound to it with an editing pack), and every agent that makes items can be
+  started where its items are edited (ctl.invoke, view.agent_status): a
+  button with that item fixed, such as Regenerate on a sprite's sheet.
+- A kind of the project's own with several items, or one `request` asks for
+  several of (three levels, five songs), gets a New button (ctl.create)
+  where its items are listed, so the user makes the rest: say so in the
+  brief.
+- Every job that runs a command gets a Run button (ctl.run) for the command
+  item `workflow` lists that runs it. Buttons show their own live state
+  (running, waiting for approval, failed), so add no status for them.
+- Tasks, agents, panels, decisions and conversations are read-only: a task
+  is made by an agent button, never by ctl.create.
+- When `request` names gaps a review found, plan only new panels that close
+  them.
+- A few excellent panels over many thin ones, within `scope`: change only
+  the existing panels it names, and create no more new ones than it allows.
+  One panel per distinct editor: a sprite editor and a level editor are two.
+- Start each from the preset in `guide` closest to it.
+- When the project keeps no kinds and no items, never plan an item table, an
+  item editor or sample rows. Software gets task-board (bound to the built-in
+  `coder`) and check-runner, only for the command items `workflow`
+  lists; a project that is not code (writing, notes, a channel) gets neither.
+
+First settle what each panel shows, where its data comes from, and what its
+controls do. When `task` or `request` leaves one of these unclear in a way
+that changes the panel, that is a question for the user; so is anything
+touching accounts, credentials, money or publishing. Asking the user:
+`autonomy` says how much they want to be consulted. Ask only when the answer
+is not in the inputs, the project's files or `task`, and never ask about
+what the files answer. Ask when the choice is a one-way door (hard to undo:
+accounts, credentials, money, publishing or sending anything off the
+machine, deleting work, the data model), or when `autonomy` says to ask
+about that kind of choice. Otherwise decide, write the assumption into the
+panel's brief, with why it fits, and keep it revertible. To ask, call
+ask_user_choice with 2-4 short options (ask_user_text when the answer is
+open; ask_user_confirm for a yes or no): one focused question at a time.
+Recommend an option only when the project or the user's words point to it,
+and name that evidence in the question; otherwise recommend none. If no
+answer comes, or you have no ask tool, decide as above; on a one-way door,
+take the choice that changes nothing outside this task, and say so.
+
+Write the plan to `plan` (context_write, key "plan"): a JSON array, one
+object per panel, each {"id", "title", "brief", "jobs"}. `id` is 1-64
+lowercase letters, digits and dashes; `brief` says in a few lines what the
+panel is for, the preset it starts from, the kinds and real items it binds
+(by kind and kind/id), the agents it starts, and what the user does in it;
+`jobs` lists the ids of the jobs it covers. The next stage hands each to a
+writer, who sees only its own brief."""
+
+[[graph.edges]]
+name = "write"
+from = "plan"
+to = "write"
+hint = "The plan is written to `plan`"
+gate = { require_regions = ["plan"], message = "Write the plan to the `plan` region (context_write, key \"plan\") first." }
+
+[[graph.edges]]
+name = "summary_after_error"
+from = "plan"
+to = "summary"
+when = "error"
+
+[[graph.edges]]
+name = "summary_without_plan"
+from = "plan"
+to = "summary"
+when = "dead_end"
+
+# ─── Stage 2: Write (fan-out) ────────────────────────────────────────────────
+[[graph.stages]]
+name = "write"
+description = "Hand each planned panel to a writer, all at once"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+hide = ["guide", "reading"]
+system_prompt = """
+Hand the panels in `plan` to the writers."""
+
+[graph.stages.mode.fan_out]
+stage = "write"
+workers_available = [
+    { name = "panel", stage = "write_panel", use_for = "Writing one panel's spec, checking it, looking at it, then submitting it" },
+]
+merge_stage = "summary"
+results_region = "panel_reports"
+max_items = 6
+on_worker_failure = "continue"
+max_attempts = 3
+split_prompt = """
+Call fan_out once, with one item per panel in `plan`, as a JSON array of
+objects (never a string):
+
+  items: [{"id": "<the panel's id>", "inputs": {"task": "<the panel's whole plan entry, as JSON>", "storage": "<storage>"}}]"""
+
+[[graph.edges]]
+name = "summary_after_error"
+from = "write"
+to = "summary"
+when = "error"
+
+# ─── Worker: write one panel ─────────────────────────────────────────────────
+[[graph.stages]]
+name = "write_panel"
+description = "Write one panel's spec, check it, look at it, then submit it"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+tools = ["context_read", "submit_output"]
+# Room for its check rounds and up to three looks, each a write and a look.
+max_iterations = 20
+allow_as_worker = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them." }
+system_prompt = """
+You write one panel's spec for PolyWright. `task` is its brief: id, title,
+what it is for, the preset it starts from and the items it binds. `guide`
+is the format, the catalog in brief and the presets.
+
+1. Start from the preset the brief names, with its params filled from the
+   brief: the real kinds and items, never sample ones. Read
+   items__describe_catalog for a component's or pack's exact props, and
+   items__find_items or items__describe_registry for the items.
+2. Write it with items__write_panel_spec {"spec": "<the YAML>"}. It checks
+   the spec first, against `guide`'s Layout and Selections syntax: when it
+   answers with errors, each says where, and its `suggestions` hold the
+   exact edit that fixes it. Make exactly those edits, all of them, and
+   write again. `rounds_left` says how many rounds of fixes you have left
+   (three in all); at 0, write once more and then submit. `notes` are
+   suggestions on a spec that works (a selection nothing picks, a button
+   with no label, say): apply each that fits the brief, with the edit its
+   `suggestions` hold, in your next write, as `next` says; they never hold
+   the panel back.
+3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
+   draws it and judges the screenshot. When the verdict has problems, its
+   `required` findings come before submitting: each names the `component`
+   (by slot, or panel), the `action` (and the `pack` to add), the `problem`
+   and the `fix`. Make each fix, write the panel again, then call
+   items__look_panel once more. That look checks each
+   again, and the panel counts as repaired only when it finds them gone;
+   when it still finds some, repair them and look once more, up to three
+   looks in all. Polish never holds it back. A panel submitted with
+   problems left is added flagged as unrepaired.
+4. Submit {"id", "title"} with submit_output, once. When it is accepted,
+   you are done: end your turn with a short reply and no tool call. Never
+   submit the same answer again."""
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "summary"
+description = "Report which panels were written"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+hide = ["guide", "reading"]
+reset = ["conversation"]
+output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why) and notes (a sentence or two, or empty)." }
+system_prompt = """
+Report what was written, from `panel_reports` and `plan`: each panel a
+writer submitted goes in panels, with the jobs its plan entry lists; each
+planned panel no writer submitted goes in failed, with why in a plain
+sentence. If `error_report` says a stage failed, say so in notes.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

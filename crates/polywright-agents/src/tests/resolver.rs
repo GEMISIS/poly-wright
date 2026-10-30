@@ -49,6 +49,8 @@ fn the_conflict_resolver_is_a_well_formed_inline_graph() {
             "split",
             RESOLVE_FILE_STAGE,
             "review",
+            "resolve_stale",
+            "resolve_held",
             "error_recovery",
             "report"
         ]
@@ -242,12 +244,11 @@ fn the_conflict_resolver_writes_only_the_conflicted_files_and_runs_nothing() {
             assert!(!tool.starts_with('@'), "{tool}");
         }
     }
-    // Only the stages that settle a file may write one, and the review only
-    // as the user chooses for a file a worker left unresolved.
+    // Only the stages that settle a file may write one; the review writes
+    // none.
     let review = resolver_stage(graph, "review");
-    assert!(tools_of(review).contains(&"write_file"));
+    assert!(!tools_of(review).contains(&"write_file"));
     assert!(!tools_of(review).contains(&"edit_file"));
-    assert!(prompt(review).contains("Write only the files `task` lists"));
     for name in ["triage", "error_recovery", "report"] {
         for tool in tools_of(resolver_stage(graph, name)) {
             assert!(
@@ -272,13 +273,11 @@ fn the_conflict_resolver_writes_only_the_conflicted_files_and_runs_nothing() {
             assert!(prompt.contains(phrase), "{name} says {phrase:?}");
         }
     }
-    // The resolve stage asks the user rather than leaving a file; a worker
-    // never asks, and leaves it for the review to ask.
-    assert!(prompt(resolver_stage(graph, "resolve")).contains("only when the user left it open"));
-    assert!(
-        prompt(resolver_stage(graph, RESOLVE_FILE_STAGE))
-            .contains("The review stage will ask the user")
-    );
+    // No stage writes the task's version over the project's file: theirs is
+    // a recommendation the user presses on the task's card.
+    for name in ["resolve", RESOLVE_FILE_STAGE] {
+        assert!(prompt(resolver_stage(graph, name)).contains("only a recommendation"));
+    }
     let review = prompt(resolver_stage(graph, "review"));
     assert!(review.contains("still holds a conflict marker"));
     assert!(review.contains("is unresolved"));
@@ -289,7 +288,8 @@ fn the_conflict_resolver_s_answers_match_their_types() {
     holds::<FileResolved>(
         &output_spec("file", tools::file_resolved()),
         "file",
-        json!({"path": "src/App.tsx", "outcome": "merged", "why": "kept both routes"}),
+        json!({"path": "src/App.tsx", "outcome": "merged", "why": "kept both routes",
+               "loses": "nothing", "value": {"title": "Both"}}),
     );
     holds::<ConflictsResolved>(
         &output_spec("resolved", tools::conflicts_resolved()),
@@ -302,6 +302,9 @@ fn the_conflict_resolver_s_answers_match_their_types() {
             Resolution::Merged,
             Resolution::Ours,
             Resolution::Theirs,
+            Resolution::Rebase,
+            Resolution::Fork,
+            Resolution::Discard,
             Resolution::Unresolved,
         ]
         .into_iter()
@@ -309,6 +312,8 @@ fn the_conflict_resolver_s_answers_match_their_types() {
             path: ".polywright/panels/app-preview/preview.html".to_string(),
             outcome,
             why: "both tasks added the page".to_string(),
+            loses: outcome.loss().unwrap_or_default().to_string(),
+            value: (outcome == Resolution::Merged).then(|| json!({"name": "Mira"})),
         })
         .collect(),
     };
@@ -321,4 +326,24 @@ fn the_conflict_resolver_s_answers_match_their_types() {
     assert_eq!(json!(tools::RESOLUTIONS), json!(outcomes));
     let bad = json!({"path": "a", "outcome": "both", "why": "b"});
     assert!(check(item, &bad, "file").is_err(), "an unknown outcome");
+}
+
+#[test]
+fn the_model_conflict_stages_only_recommend_what_loses_the_users_work() {
+    let catalog = catalog();
+    let graph = &catalog.conflict_resolver.graph;
+    for name in ["resolve_stale", "resolve_held"] {
+        let stage = resolver_stage(graph, name);
+        assert!(
+            !tools_of(stage)
+                .iter()
+                .any(|tool| tool.starts_with("ask_user")),
+            "{name}: the card asks the user, not the stage"
+        );
+        let words = prompt(stage);
+        assert!(words.contains("the user decides"), "{name}");
+        assert!(words.contains("Don't ask the user yourself"), "{name}");
+    }
+    let held = prompt(resolver_stage(graph, "resolve_held"));
+    assert!(held.contains("Only a merged value is carried out by PolyWright"));
 }

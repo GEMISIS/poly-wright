@@ -38,7 +38,7 @@ use polywright_core::files::write_atomic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::panel_check::PROTOCOL;
+use crate::context_mcp::PROTOCOL;
 
 /// PolyWright's subcommand that serves the model tools.
 pub const COMMAND: &str = "models-mcp";

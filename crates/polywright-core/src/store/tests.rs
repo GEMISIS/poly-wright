@@ -12,7 +12,8 @@ use crate::decision::{
 };
 use crate::task::{TaskDisposition, TaskStatus};
 use crate::workspace::ViewSpec;
-use crate::{DecisionId, MessageId};
+use crate::{DecisionId, MessageId, TaskId};
+use polywright_context::bound::reads::ReadSite;
 use polywright_testkit::{TempProject, tracing_guard, with_silenced_panics};
 
 fn at(seconds: i64) -> DateTime<Utc> {
@@ -107,7 +108,7 @@ fn workspace() -> WorkspaceManifest {
             title: "Open todos".to_string(),
             description: "What is left".to_string(),
             doc: serde_json::json!({
-                "pipeui": 1, "id": "open-todos", "title": "Open todos",
+                "panel_id": "open-todos", "title": "Open todos",
                 "description": "What is left",
                 "ui": {"kind": "text", "text": "Hi", "size": 1.5},
                 "sources": {"count": {"kind": "state", "initial": {"done": false, "tags": []}}},
@@ -624,6 +625,7 @@ fn a_task_id_that_could_escape_is_refused() {
 
 #[cfg(unix)]
 fn not_unicode() -> PathBuf {
+    use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     PathBuf::from(OsStr::from_bytes(b"/work/\xff"))
 }
@@ -645,7 +647,7 @@ fn a_task_whose_workdir_is_not_unicode_is_invalid() {
 }
 
 #[test]
-fn the_workspace_round_trips_through_toml() {
+fn the_workspace_round_trips_through_yaml() {
     let (_temp, store) = initialized();
     store.save_workspace(&workspace()).unwrap();
     assert_eq!(store.load_workspace().unwrap(), workspace());
@@ -661,7 +663,7 @@ fn any_json_in_a_view_survives_a_save() {
     let (_temp, store) = initialized();
     let mut workspace = workspace();
     workspace.views[0].doc = serde_json::json!({
-        "pipeui": 1, "id": "open-todos", "title": "Open todos", "description": "What is left",
+        "panel_id": "open-todos", "title": "Open todos", "description": "What is left",
         "data": {"selected": null, "big": u64::MAX},
     });
     store.save_workspace(&workspace).unwrap();
@@ -671,14 +673,14 @@ fn any_json_in_a_view_survives_a_save() {
 #[test]
 fn a_workspace_that_does_not_parse_is_invalid() {
     let (_temp, store) = initialized();
-    std::fs::write(store.dir().join("workspace.toml"), "panels = 1").unwrap();
+    std::fs::write(store.dir().join("workspace.yaml"), "panels: 1").unwrap();
     assert_eq!(variant(&store.load_workspace().unwrap_err()), "Invalid");
 }
 
 #[test]
 fn an_unusable_workspace_file_is_an_io_error() {
     let (_temp, store) = initialized();
-    replace_with_dir(&store.dir().join("workspace.toml"));
+    replace_with_dir(&store.dir().join("workspace.yaml"));
     assert_eq!(variant(&store.load_workspace().unwrap_err()), "Io");
     assert_eq!(
         variant(&store.save_workspace(&workspace()).unwrap_err()),
@@ -897,6 +899,7 @@ fn specialist(id: &str) -> ProjectSpecialist {
             model: "mesh-1".to_string(),
         }),
         graph: serde_json::json!({"entry": "check", "stages": [{"name": "check"}], "n": null}),
+        stages: Vec::new(),
         created_at: at(5),
         consumes: Vec::new(),
         produces: Vec::new(),
@@ -1128,88 +1131,86 @@ fn memory_keeps_the_jobs_too() {
     assert_eq!(memory.load_jobs().unwrap(), Some(jobs()));
 }
 
-fn plan(task: &str) -> PanelPlan {
-    PanelPlan {
-        task: TaskId(task.to_string()),
-        briefs: vec![serde_json::json!({"id": "pipeline"})],
-        ..PanelPlan::default()
-    }
+/// A binding manifest of one read site.
+fn reads() -> CodeReads {
+    let mut reads = CodeReads::default();
+    reads.keep(&[ReadSite {
+        item: "character/frog".to_owned(),
+        field: "speed".to_owned(),
+        path: panel_spec::path::ProjectPath::new("src/frog.src").unwrap(),
+        line: 3,
+    }]);
+    reads
 }
 
 #[test]
-fn panel_plans_are_kept_on_this_machine_until_their_task_ends() {
+fn the_binding_manifest_is_kept_with_the_project() {
     let temp = TempProject::new();
     let store = FsStateStore::new(temp.path());
-    assert!(store.load_panel_plans().unwrap().is_empty(), "nothing yet");
     assert_eq!(
-        variant(&store.save_panel_plan(&plan("task_a")).unwrap_err()),
+        store.load_reads().unwrap(),
+        CodeReads::default(),
+        "none yet"
+    );
+    assert_eq!(
+        variant(&store.save_reads(&reads()).unwrap_err()),
         "NotInitialized"
     );
     store.init(&manifest()).unwrap();
-    store.save_panel_plan(&plan("task_b")).unwrap();
-    store.save_panel_plan(&plan("task_a")).unwrap();
-    let mut moved = plan("task_a");
-    moved.phase = crate::pipeline::PlanPhase::Building;
-    store.save_panel_plan(&moved).unwrap();
-    assert_eq!(store.load_panel_plans().unwrap(), [moved, plan("task_b")]);
-    let file = store.dir().join(PIPELINES_DIR).join("task_b.json");
-    assert!(file.is_file());
-    // One that does not parse is skipped.
-    std::fs::write(store.dir().join(PIPELINES_DIR).join("odd.json"), "{").unwrap();
-    store
-        .remove_panel_plan(&TaskId("task_a".to_string()))
-        .unwrap();
-    store
-        .remove_panel_plan(&TaskId("task_a".to_string()))
-        .unwrap();
-    assert_eq!(store.load_panel_plans().unwrap(), [plan("task_b")]);
-    assert_eq!(
-        variant(&store.save_panel_plan(&plan("../x")).unwrap_err()),
-        "Invalid"
-    );
-    assert_eq!(
-        variant(
-            &store
-                .remove_panel_plan(&TaskId("../x".to_string()))
-                .unwrap_err()
-        ),
-        "Invalid"
-    );
-}
-
-#[test]
-fn a_panel_plan_that_cannot_be_read_or_removed_says_why() {
-    let (_temp, store) = initialized();
-    let file = store.dir().join(PIPELINES_DIR).join("task_a.json");
-    replace_with_dir(&file);
-    std::fs::write(file.join("inside"), "x").unwrap();
-    assert_eq!(variant(&store.load_panel_plans().unwrap_err()), "Io");
-    assert_eq!(
-        variant(
-            &store
-                .remove_panel_plan(&TaskId("task_a".to_string()))
-                .unwrap_err()
-        ),
-        "Io"
-    );
-    assert_eq!(
-        variant(&store.save_panel_plan(&plan("task_a")).unwrap_err()),
-        "Io"
-    );
-    // The plans' folder is a file: they can't be listed.
-    let folder = store.dir().join(PIPELINES_DIR);
-    std::fs::remove_dir_all(&folder).unwrap();
-    std::fs::write(&folder, "x").unwrap();
-    assert_eq!(variant(&store.load_panel_plans().unwrap_err()), "Io");
-}
-
-#[test]
-fn memory_keeps_panel_plans_too() {
+    store.save_reads(&reads()).unwrap();
+    assert_eq!(store.load_reads().unwrap(), reads());
+    let path = store.dir().join(READS_FILE);
+    assert!(path.is_file());
+    std::fs::write(&path, "{ not json").unwrap();
+    assert_eq!(variant(&store.load_reads().unwrap_err()), "Invalid");
+    replace_with_dir(&path);
+    assert_eq!(variant(&store.load_reads().unwrap_err()), "Io");
+    assert_eq!(variant(&store.save_reads(&reads()).unwrap_err()), "Io");
     let memory = MemoryStateStore::default();
-    memory.save_panel_plan(&plan("task_a")).unwrap();
-    assert_eq!(memory.load_panel_plans().unwrap(), [plan("task_a")]);
-    memory
-        .remove_panel_plan(&TaskId("task_a".to_string()))
-        .unwrap();
-    assert!(memory.load_panel_plans().unwrap().is_empty());
+    assert_eq!(memory.load_reads().unwrap(), CodeReads::default());
+    memory.save_reads(&reads()).unwrap();
+    assert_eq!(memory.load_reads().unwrap(), reads());
+}
+
+/// Each store's kinds, items, blobs and mime rows, through its
+/// [`ItemStore`]: what one keeps the other reads back.
+fn forwards(store: &dyn ItemStore) {
+    use polywright_context::testing::Seed;
+    let card: KindDef = toml::from_str("id = \"card\"\nname = \"Card\"\n").unwrap();
+    store.save_kind(&card).unwrap();
+    assert!(
+        store
+            .load_kinds()
+            .unwrap()
+            .iter()
+            .any(|kind| kind.id == card.id)
+    );
+    let item = crate::item::ItemRecord::new(card.id.clone(), crate::ItemId("a".to_string()));
+    store.save_item(&item).unwrap();
+    assert!(store.load_item(&item.key()).unwrap().is_some());
+    assert_eq!(store.load_items(&card.id).unwrap().len(), 1);
+    assert_eq!(store.load_all_items().unwrap().len(), 1);
+    store.remove_item(&item.key()).unwrap();
+    assert!(store.load_item(&item.key()).unwrap().is_none());
+    store.remove_kind(&card.id).unwrap();
+    let sha = "277089d91c0bdf4f2e6862ba7e4a07605119431f5d13f726dd352b06f1b206a9";
+    store.put_blob(sha, b"bytes").unwrap();
+    assert_eq!(
+        store.load_blob(sha).unwrap().as_deref(),
+        Some(&b"bytes"[..])
+    );
+    let rows: toml::Table = toml::from_str("[\"text/x-test\"]\nis_text = true\n").unwrap();
+    store.save_mime_rows(&rows).unwrap();
+    assert_eq!(store.load_mime_rows().unwrap(), rows);
+}
+
+#[test]
+fn both_stores_keep_kinds_items_blobs_and_mime_rows() {
+    let (temp, fs) = initialized();
+    forwards(&fs);
+    assert_eq!(fs.project_root().as_deref(), Some(temp.path()));
+    let memory = MemoryStateStore::default();
+    memory.init(&manifest()).unwrap();
+    forwards(&memory);
+    assert_eq!(memory.project_root(), None);
 }

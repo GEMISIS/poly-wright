@@ -189,7 +189,7 @@ pub(crate) fn finished_task(id: &str, title: &str) -> TaskRecord {
             notes: Vec::new(),
             outputs: Vec::new(),
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }),
         ..task(id, title, TaskStatus::Succeeded)
     }
@@ -356,6 +356,7 @@ pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialis
             model: "gpt-4o".to_string(),
         }),
         graph: MESH_GRAPH.parse().expect("a JSON graph"),
+        stages: Vec::new(),
         created_at: time(1_700_000_000).into(),
         consumes: Vec::new(),
         produces: Vec::new(),
@@ -445,7 +446,7 @@ pub(crate) struct Parts {
     pub(crate) model: crate::model::Model,
     pub(crate) ui_state: crate::views::UiState,
     pub(crate) outbox: Vec<polywright_core::Command>,
-    pub(crate) pipes: crate::screens::project::pipe::PipeViews,
+    pub(crate) panels: crate::screens::project::panels::PanelViews,
     pub(crate) prefs: crate::prefs::Prefs,
     pub(crate) requests: Vec<crate::screens::ShellRequest>,
 }
@@ -461,7 +462,7 @@ impl Parts {
             model: &mut self.model,
             ui_state: &mut self.ui_state,
             outbox: &mut self.outbox,
-            pipes: &mut self.pipes,
+            panels: &mut self.panels,
             prefs: &mut self.prefs,
             requests: &mut self.requests,
             now: 0.0,

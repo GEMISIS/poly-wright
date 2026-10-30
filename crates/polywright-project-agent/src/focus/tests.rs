@@ -45,7 +45,7 @@ fn the_focus_says_the_agent_s_words_and_the_task_s_then_the_contract() {
     for line in [
         "make them properly",
         "Balanced: before a large change outside the focus",
-        "End your report with a \"Beyond the focus\" section",
+        "List in your answer's `beyond_focus`",
         "Never write in .polywright/ or .git/, or outside the project folder",
         "The project map says where things live",
     ] {
@@ -80,7 +80,7 @@ fn a_reader_s_focus_asks_for_no_report_of_changes() {
 fn the_floor_is_polywright_s_state_and_git_in_any_case() {
     for path in [
         ".polywright/agents/coder.toml",
-        ".PolyWright/kinds/shot.toml",
+        ".PolyWright/kinds/shot.yaml",
         ".git/config",
         "vendor/lib/.GIT/hooks/pre-commit",
         // Windows reads a name without its trailing dots and spaces.
@@ -96,30 +96,6 @@ fn the_floor_is_polywright_s_state_and_git_in_any_case() {
         ".gitignore",
     ] {
         assert!(!below_floor(path), "{path}");
-    }
-}
-
-#[test]
-fn only_a_panel_s_own_folder_is_a_panel_asset() {
-    for path in [
-        ".polywright/panels/roadmap/data.json",
-        ".polywright/local/panels/board/web/index.html",
-        ".PolyWright/Panels/roadmap/data.json",
-    ] {
-        assert!(panel_asset(path), "{path}");
-    }
-    for path in [
-        ".polywright/panels/roadmap.json",
-        ".polywright/agents/coder.toml",
-        ".polywright/project.toml",
-        ".polywright/kinds/shot.toml",
-        ".polywright/items/shot/a.toml",
-        ".polywright/models.toml",
-        ".polywright/local/pipeui/state.json",
-        ".polywright/panels/roadmap/.git/config",
-        "src/panels/roadmap/data.json",
-    ] {
-        assert!(!panel_asset(path), "{path}");
     }
 }
 
@@ -181,6 +157,7 @@ fn areas_follow_the_map_one_folder_deep() {
         "crates/polywright-core/src/task.rs",
         "crates/README.md",
         "docs/guide.md",
+        "docsy/notes.md",
         "web/app/src/main.ts",
         "scripts/build.sh",
         "Cargo.toml",
@@ -193,77 +170,13 @@ fn areas_follow_the_map_one_folder_deep() {
             "crates/polywright-core",
             "crates",
             "docs",
+            "docsy",
             "web/app/src",
             "scripts",
             TOP_LEVEL
         ]
     );
     assert!(areas(&[], &map).is_empty());
-}
-
-#[test]
-fn the_beyond_the_focus_section_is_read_from_the_report() {
-    let report = "Fixed the dialog.\n\n## Files\n- src/ui/dialog.rs\n\n## Beyond the focus\n\
-                  - crates/core/src/save.rs: the save path was wrong there.\n\n## Caveats\nNone.";
-    assert_eq!(
-        beyond_focus(report).as_deref(),
-        Some("- crates/core/src/save.rs: the save path was wrong there.")
-    );
-    let inline = "Done.\n**Beyond the focus:** the docs, which named the old flag.\n\
-                  **Caveats:** none.";
-    assert_eq!(
-        beyond_focus(inline).as_deref(),
-        Some("the docs, which named the old flag.")
-    );
-    let bold =
-        "Done.\n**Beyond the focus**\nThe build script.\nTests:\nall pass\n**Caveats**\nNone.";
-    assert_eq!(
-        beyond_focus(bold).as_deref(),
-        Some("The build script.\nTests:\nall pass"),
-        "a short label is not a heading"
-    );
-    let plain = "Done.\nbeyond the focus: the build script, which pinned the old path.\n\
-                 It now reads the new one.\n### Caveats:\nNone.";
-    assert_eq!(
-        beyond_focus(plain).as_deref(),
-        Some("the build script, which pinned the old path.\nIt now reads the new one.")
-    );
-    let headed = "# Beyond the focus:\n- one thing:\n  the reason\n";
-    assert_eq!(
-        beyond_focus(headed).as_deref(),
-        Some("- one thing:\n  the reason")
-    );
-    // Nothing beyond the focus is no finding.
-    for nothing in [
-        "Done.\n## Beyond the focus\n\n## Caveats",
-        "**Beyond the focus:** Nothing.",
-        "Beyond the focus: None",
-        "## Beyond the focus\nN/A\n",
-    ] {
-        assert_eq!(beyond_focus(nothing), None, "{nothing}");
-    }
-    // Prose that starts with the words, or a bold phrase, is not the
-    // heading.
-    for prose in [
-        "Beyond the focusing lens, all is well.",
-        "Beyond the focus of this task: I renamed a crate.",
-        "## Beyond the focus of this task\nA crate.",
-        "**Beyond the focus of this task** I renamed a crate.",
-        "**unclosed bold",
-        "Nothing to see.",
-    ] {
-        assert_eq!(beyond_focus(prose), None, "{prose}");
-    }
-    assert_eq!(
-        beyond_focus(r#"{"summary": "x", "beyond_focus": " the docs "}"#).as_deref(),
-        Some("the docs")
-    );
-    assert_eq!(
-        beyond_focus(r#"{"beyond_the_focus": "the tests"}"#).as_deref(),
-        Some("the tests")
-    );
-    assert_eq!(beyond_focus(r#"{"beyond_focus": "nothing"}"#), None);
-    assert_eq!(beyond_focus(r#"{"summary": "x"}"#), None);
 }
 
 #[test]
@@ -375,6 +288,8 @@ fn launch(specialist: &str, graph: Value, focus: Option<&str>) -> Launch {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
+            missing: false,
         },
         definition: SpecialistDefinition {
             id: specialist.to_string(),
@@ -536,8 +451,8 @@ fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
     unit.service.hold_floor(&mut task, &mut result);
     assert_eq!(result, TaskResult::default(), "nothing under the floor");
 
-    // A panel shows a file in its own folder, which agents keep current,
-    // and PolyWright's agent file, which a panel showing it never opens up.
+    // A panel's spec binds the model, not files: a file in a panel's own
+    // folder is under the floor like the rest of PolyWright's state.
     showing(
         &unit,
         &[
@@ -564,10 +479,14 @@ fn the_floor_puts_back_what_an_agent_wrote_in_polywright_s_state() {
         reverts,
         [
             "revert task_f .polywright/agents/helper.toml",
-            "revert task_f .polywright/kinds/shot.toml"
+            "revert task_f .polywright/kinds/shot.toml",
+            "revert task_f .polywright/panels/roadmap/data.json"
         ]
     );
-    let note = format!("{FLOOR_NOTE} .polywright/agents/helper.toml, .polywright/kinds/shot.toml.");
+    let note = format!(
+        "{FLOOR_NOTE} .polywright/agents/helper.toml, .polywright/kinds/shot.toml, \
+         .polywright/panels/roadmap/data.json."
+    );
     assert_eq!(result.notes, std::slice::from_ref(&note));
     assert_eq!(task.landing, None, "the rest lands");
     // Checking again notes nothing twice.
@@ -659,7 +578,7 @@ fn the_designer_and_the_resolver_keep_their_own_fences() {
         lander.open(&task.id).unwrap();
         lander.set_changes(
             &task.id,
-            vec![Landed::Added(".polywright/panels/a.json".to_string())],
+            vec![Landed::Added(".polywright/panels/a.yaml".to_string())],
         );
         let mut result = TaskResult::default();
         unit.service.hold_floor(&mut task, &mut result);
@@ -679,11 +598,11 @@ fn changed(path: &str) -> ChangedFile {
 }
 
 #[test]
-fn a_finished_task_lists_its_areas_and_what_it_did_beyond_its_focus() {
+fn a_finished_task_lists_its_areas() {
     let unit = Rig::new(Vec::new()).unit();
     unit.service.state().project_map = Some(map(&["crates", "docs"]));
     let mut result = TaskResult {
-        summary: "Fixed it.\n## Beyond the focus\nThe core's save path.".to_string(),
+        summary: "Fixed it.".to_string(),
         changed_files: vec![
             changed("crates/ui/src/dialog.rs"),
             changed("crates/core/src/save.rs"),
@@ -691,47 +610,42 @@ fn a_finished_task_lists_its_areas_and_what_it_did_beyond_its_focus() {
         ],
         ..TaskResult::default()
     };
-    read_beyond(&record("coder"), &mut result);
     unit.service.mark_areas(&record("coder"), &mut result);
     assert_eq!(result.areas, ["crates/ui", "crates/core"]);
-    assert_eq!(
-        result.beyond_focus.as_deref(),
-        Some("The core's save path.")
-    );
-
     // No files, no areas; the designer's result is its own.
-    let mut quiet = TaskResult {
-        summary: "Beyond the focus: the docs.".to_string(),
-        ..TaskResult::default()
-    };
-    read_beyond(&record("coder"), &mut quiet);
+    let mut quiet = TaskResult::default();
     unit.service.mark_areas(&record("coder"), &mut quiet);
-    assert_eq!(
-        (quiet.areas.len(), quiet.beyond_focus.as_deref()),
-        (0, Some("the docs."))
-    );
+    assert!(quiet.areas.is_empty());
     let mut designed = result.clone();
     designed.areas.clear();
-    designed.beyond_focus = None;
     unit.service
         .mark_areas(&record(PANEL_DESIGNER), &mut designed);
-    read_beyond(&record(PANEL_DESIGNER), &mut designed);
-    assert_eq!((designed.areas.len(), designed.beyond_focus), (0, None));
+    assert!(designed.areas.is_empty());
 }
 
 #[test]
 fn the_report_to_the_project_agent_names_the_areas_and_what_went_beyond() {
+    use polywright_core::report::{Beyond, CheckedReport, TaskReport, Verdict};
     let task = record("coder");
     let result = TaskResult {
         summary: "Fixed it.".to_string(),
         areas: vec!["crates/ui".to_string(), "crates/core".to_string()],
-        beyond_focus: Some("The core's save path.".to_string()),
+        report: Some(TaskReport::Checked(CheckedReport {
+            verdict: Verdict::Pass,
+            findings: Vec::new(),
+            report: "Fixed it.".to_string(),
+            beyond_focus: vec![Beyond {
+                path: "crates/core/src/save.rs".to_string(),
+                why: "The save path was wrong.".to_string(),
+            }],
+        })),
         ..TaskResult::default()
     };
     let report = crate::task_report::task_report(&task, &result);
     assert!(
         report.contains(
-            "Areas touched: crates/ui, crates/core\nBeyond the focus: The core's save path.\n"
+            "Areas touched: crates/ui, crates/core\nBeyond the focus: crates/core/src/save.rs: \
+             The save path was wrong.\n"
         ),
         "{report}"
     );
@@ -749,31 +663,6 @@ fn a_design_keeps_the_creator_s_focus_or_the_one_it_was_asked_with() {
         Some("the app")
     );
     assert_eq!(chosen_focus(None, None), None);
-}
-
-#[test]
-fn a_panel_never_binds_polywright_s_configuration() {
-    use polywright_core::panel::PanelFile;
-    let panel = |path: &str| PanelFile {
-        id: "roadmap".to_string(),
-        title: "Roadmap".to_string(),
-        description: String::new(),
-        doc: json!({"sources": {"rows": {"kind": "file", "path": path}}}),
-    };
-    assert!(crate::panels::bindings_fit(panel(".polywright/panels/roadmap/data.json")).is_ok());
-    assert!(crate::panels::bindings_fit(panel("docs/roadmap.md")).is_ok());
-    for config in [
-        ".polywright/agents/coder.toml",
-        ".polywright/project.toml",
-        ".git/HEAD",
-    ] {
-        let (id, why) = crate::panels::bindings_fit(panel(config)).unwrap_err();
-        assert_eq!(id, "roadmap");
-        assert!(
-            why.contains(&format!("{config} is PolyWright's or git's own state")),
-            "{why}"
-        );
-    }
 }
 
 #[test]

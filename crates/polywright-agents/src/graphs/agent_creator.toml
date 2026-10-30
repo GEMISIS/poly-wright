@@ -345,9 +345,13 @@ Challenge `workflow_plan` against the task, acceptance, findings, kinds,
 models and resolved_models. Check input delivery, output compatibility,
 semantic model fit, a callable submit_output handoff, safe failure paths,
 generic MIME handling and persistent project context. Check every media
-stage with polywright__find_models: no model it marks unfit, exactly one
-purpose per stage that makes media (split sound effects and music into
-separate stages), and no model or need for a text format. Remove agent
+stage against what find_models already answered in `findings` (ask polywright__find_models again
+only for a type and purpose it never answered): no model it marks unfit,
+exactly one purpose per stage that makes media (split sound effects and
+music into separate stages), and no model or need for a text format. Check
+every stage runs on Meta's Muse models: muse-spark-1.3 for defined work,
+muse-wonder-1.0 for open work, a Muse media model where one makes the type,
+another model only where no Muse model handles the stage's types. Remove agent
 stages where deterministic panel actions suffice. Correct the plan in place
 with context_write and state any model gaps plainly, then take the design
 edge.
@@ -371,11 +375,10 @@ reset = ["conversation"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-# Not the label "json": Leviath parses that strictly and refuses a definition
-# followed by anything (a stray `}`, a closing fence, a note) before
-# PolyWright's check_design sees it. That check reads the first whole JSON
-# value, and refuses one that is broken.
-output = { format = "JSON object", instructions = "One JSON object: id, name, description, read_only, focus, needs, model_reason, consumes, produces, regions and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
+# PolyWright sets the SpecialistDraft schema here, which Leviath checks on
+# each submission: one whole JSON object of that shape, nothing before or
+# after it. PolyWright's check_design then runs its whole check on it.
+output = { format = "json", instructions = "One JSON object, and nothing else: id, name, description, read_only, focus, needs, model_reason, consumes, produces, regions, stages and graph, as the system prompt describes. The graph is the JSON form of a Leviath [graph] table, in the format `examples` shows." }
 system_prompt = """
 Design one specialist for this project and submit its definition as one JSON
 object (submit_output). `task` says what it is for, whether it must only
@@ -420,12 +423,12 @@ format written out in full.
   does not say which model can do it: a model that speaks audio cannot
   compose a song. PolyWright checks that at least one declared model is made
   for the purpose, and asks the user to connect a provider when none is set
-  up. Name the purpose even when the need comes from the kinds (state it in
-  the output stage's description): "Composes theme music" is "music", not
-  "audio". Reads never have one. Text formats (toml, yaml, json, xml, csv,
+  up. Reads never have one. Text formats (toml, yaml, json, xml, csv,
   source code and the like) need no model: never list them as needs.
 - model_reason: briefly explain why the ordered models and effort fit the
-  workflow, including any output purpose or capability constraint.
+  workflow, including any output purpose or capability constraint, and,
+  for each stage on a model that isn't Muse, which of its types no Muse
+  model handles.
 - consumes: the kinds in `kinds` whose items it works from, each
   {"kind": "<id>"}, or {"kind": "<id>", "slot": "<slot>"} when only one
   slot matters. Empty when the work is not about the project's items.
@@ -441,6 +444,19 @@ format written out in full.
   what it holds and why that kind and size>", "on_continue": "keep",
   "clear" or "compact"}. See "Context regions" below. PolyWright reads the
   kind and budget from the graph and records your reason beside them.
+- stages: one entry per stage of the graph, saying what it is for:
+  {"name": "<the stage>", "role": "plan", "work", "make", "check" or
+  "report", "purpose": "music", "speech", "sound_effect", "sprite",
+  "illustration", "video", "3d_model", "code" or "prose", "outputs": [the
+  media types it makes, such as "image/*"; empty for text]}, and for a make
+  stage of a specialist that produces several kinds, "kind": {"kind":
+  "<one of produces>"}. PolyWright routes the task, wires the stages and
+  picks each stage's models from these, never from a stage's name or
+  description, and sends back a design whose entries disagree with its
+  graph: a make stage's outputs are exactly what it makes, its purpose
+  of their family ("Composes theme music" is "music", not "audio"); a
+  stage that makes no media has code or prose. A check stage needs a
+  report stage to end the run.
 - graph: its run graph, as below.
 
 # The graph
@@ -469,7 +485,17 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   {"model": "muse-spark-1.3"}], "allow_user_default": false,
   "effort": "medium"}. Put the preferred model first and a deliberate
   fallback after it; never rely on runtime model inference or an implicit
-  user default. Set provider-neutral effort to "low", "medium" or "high"
+  user default. Every stage runs on Meta's Muse models: muse-spark-1.3 for
+  defined work (building, writing code, implementing a plan, verifying
+  against a spec, reporting, any loop whose work is set) and muse-wonder-1.0
+  for open work (investigating, clarifying, designing or planning an open
+  ask), with muse-spark-1.3 behind it. Code is defined work: never a
+  "strong code model" from another vendor. A stage that makes or reads
+  media names the Muse model that handles its types (muse-image-1.0 for
+  pictures) and no other. Only where no Muse model handles a stage's types
+  (find_models lists none: sound effects, music, video) does it name
+  another model, and model_reason says which type. PolyWright sends back a
+  design that names another model where a Muse one fits. Set provider-neutral effort to "low", "medium" or "high"
   based on the stage's reasoning needs. Name models by their bare name; the
   provider route is Leviath's, never named in a graph. Do not use a
   compaction model.
@@ -491,17 +517,25 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   from nothing spends money on a generic result. When a media stage is the
   only output stage, the working stages before it have just the gated edge
   and a failed plan fails the run.
+- A stage that writes an item's data part (a tile map, a table, a config)
+  writes it in the format `task` states for that part: PolyWright states
+  each part's contract there on every dispatch (a tile map's cells and its
+  empty cell, a sheet's index). Never fix a format of your own for a part
+  in a prompt, where it can contradict what `task` says. A stage that
+  checks the work checks it against that statement in `task` as well as
+  the brief, and has an edge back to the stage that makes it, so a failure
+  is fixed within the run: the report stage that ends the run cannot send
+  work back, so it reports what the checks found and judges nothing anew.
+  Live run 13's level layout was checked against its brief alone, passed,
+  and its report then failed the task over a contract the check never read.
 - Exactly one stage ends the run, and it reports: "mode": "output",
   "tools": ["submit_output"], "allow_complete": true, "require_output": true,
-  and "output": {"format": "markdown", "instructions": "<its sections, in
-  order, and at most about 300 words>"}. It has no other tools. When the
-  specialist changes files, its sections include "Beyond the focus": what
-  it changed outside its focus, and why, or "Nothing." Its answer starts
-  with one verdict line, which PolyWright reads: "Verdict: PASS", or
-  "Verdict: FAIL - <what failed>" when a check failed or something asked
-  for was not made; a FAIL fails the task (PolyWright adds the rule to
-  its instructions if you leave it out). A specialist that makes files
-  ends instead in the output stage that makes them, as below.
+  and "output": {"instructions": "<its sections, in order, and at most
+  about 300 words>"}. It has no other tools. PolyWright holds its answer
+  to fields: the checks' `verdict` (pass or fail; a fail fails the task),
+  their `findings`, the `report` in those sections, and `beyond_focus`
+  (each file changed outside the focus, and why). A specialist that makes
+  files ends instead in the output stage that makes them, as below.
 - Nothing names a file of code or a script: an inline graph has no
   directory. Plain ASCII only.
 
@@ -589,7 +623,15 @@ same. Build it as Leviath runs media:
   hands the files back with no submit_output call. A stage that makes
   media before a stage that checks or reports routes nothing itself:
   PolyWright routes what its model makes to its "made" region, where the
-  run hands it back, so never name a region "made". A stage that makes
+  run hands it back, so never name a region "made". A check stage after it
+  sees stand-ins for that media, never the files: it measures what was made
+  with items__check_made ({"made": <the file's name or sha256>, "item",
+  "slot"}), which answers with the file's measured facts and what the
+  part's contract would refuse, and it judges only what that tool and its
+  own model can perceive. It never searches the disk for the media, never
+  writes or places a media file (PolyWright lands what the run made into
+  the item's part), and never fails the run only because it could not
+  measure: it reports what it could and could not check. A stage that makes
   media names no tools: "tools": [], or ["submit_output"] when it is the
   output stage. Its model takes no tool definitions, and a stage that names
   any (even context_read) is sent as a tool call, not a request for the
@@ -603,19 +645,20 @@ same. Build it as Leviath runs media:
   to make. Give a video or 3D
   stage "request_timeout_secs": 900 in its "model", and the model's own
   settings in "params": {"extra": {...}} when `models` or the task names
-  them, as values the provider takes: a length in seconds ({"duration": 4}
-  or "4s"; Leviath refuses one it cannot read before anything is billed), a
-  resolution such as "720p" or an aspect ratio such
-  as "16:9". Never a word such as "lowest", "shortest" or "draft", which a
-  provider refuses: leave a setting out to get its default.
+  them, as values the provider takes: a resolution such as "720p" or an
+  aspect ratio such as "16:9". Never a length: PolyWright sets a sound's or
+  clip's length from the item's part spec (its `seconds`) on each dispatch,
+  so a "duration" in the design would be the same number for every item.
+  Never a word such as "lowest", "shortest" or "draft", which a provider
+  refuses: leave a setting out to get its default.
 - Its model: declare the ordered candidates and effort explicitly in the
   stage's `model` block. Use `resolved_models` as evidence about which models
   can make or read the type and purpose, then name a deliberate first choice
-  and any fallback. For a stage that makes media, when find_models lists a
-  connected maker from another provider, put one after your first choice:
-  a provider that stops serving its models must not stop the stage.
-  PolyWright appends them itself when every model you name is one
-  provider's. Do not assume a text-only stage has to use Spark. Never
+  and any fallback. A Muse model first, and no other where a Muse model
+  makes the type. Where none does, when find_models lists a connected maker
+  from another vendor, put one after your first choice: a provider that
+  stops serving its models must not stop the stage. PolyWright appends them
+  itself when every model you name is one vendor's. Never
   declare a model find_models marked unfit (`findings` and `workflow_plan`
   say what it answered): no text-to-speech model for sound effects, no music
   model for sound effects. When nothing connected fits, declare the best
@@ -623,14 +666,31 @@ same. Build it as Leviath runs media:
   offers the user to connect it. Design the stage anyway so the user can
   connect one before running it.
 - Exactly one purpose per stage that makes media: sound effects and music
-  are separate stages, each with its own model. PolyWright sends back a
-  stage whose words say both.
+  are separate stages, each with its own model and its own entry in
+  `stages`.
 - A produced kind whose slot is animated (its states in `kinds`): design
   the same planning stage and picture stage. For each task PolyWright runs
   it on a graph it builds from your design: a key pose, then each state's
   frames, a state at a time, each drawn from the key pose and the frame
   before on your picture stage's model; it lays out the sheet or frames and
-  the index itself. So the picture stage still makes one picture.
+  the index itself. So the picture stage still makes one picture. Your
+  planning stage's model plans the key pose and every frame's pose once a
+  part; each frame then runs as a short step on Spark that copies its
+  pose into a small brief, so never design a loop of your own over frames.
+- A produced kind whose part is a tile_sheet@1, or keeps several pictures
+  (many): the same two stages. For a task on one item's part, PolyWright
+  draws each tile or piece on your picture stage's model, one picture
+  each, and packs a sheet's tiles into its grid, so never design a loop of
+  your own over pieces, and never ask a model for a sheet.
+- A produced part's file holds to its contract and the item's spec, which
+  `kinds` names and describe_part gives as JSON: a stage that writes a
+  JSON part (a tile_map@1 map, data@1) writes exactly that shape, and the
+  part is refused, with each problem, when it doesn't.
+- Several produced kinds, each with its own media stage: branch from the
+  planning stage, one edge to each media stage, each hinted with the kind it
+  makes ("The task is for a tile set's tiles") and declared with that kind
+  in `stages`, each going on to the check or report. Never run one kind's media stage into another's: a task for
+  one kind would make both.
 - needs stays empty: consumes and produces say what its models handle, and
   PolyWright checks the models the graph names against them.
 
@@ -653,13 +713,28 @@ each input region holds, when it may ask the user (only a deciding stage,
 only what the files and `task` cannot answer, every one-way door, and the
 two-way doors `autonomy` says to ask about; otherwise it decides and
 records the assumption), what this stage
-does and writes, and when it is done. A stage with a shell also says: shell
+does and writes, and when it is done. A stage that gathers before the work
+(an intake, a study) also says: the task's items and their files are
+already in `items` and `attachments`, so never look them up again; read
+only what they don't hold; it makes none of the work's files, which a later
+stage writes; and once its notes are written it ends its turn. Give such a
+stage at least 12 iterations. A stage with a shell also says: shell
 commands wait for the user to approve them, so learn from files, batch what
 you must run into one command line, say in one sentence what it runs and why
 just before each call, and if the user denies a command, never run it again
 or get its effect another way. A stage that writes also says: create files
 with write_file and change them with edit_file, never through the shell;
-never touch .polywright/; do not commit, push or switch branches.
+never touch .polywright/; do not commit, push or switch branches. A stage
+that writes a data file (a level, a map, a config) also says: refer to
+another item by its id and never copy a field's value in, the item's own
+or another's (an enemy's speed stays in the enemy's values file, and a
+level's fly count in the level's, never `flies_count` in its map: the game
+reads the values file), so a value the user tunes lives in one place. A
+tile map paints only what a level is built of (ground, walls, water,
+scenery): a thing the game places, collects or moves (a pickup, an enemy)
+goes in the map's lists of where things start, never as a tile; and a top
+or edge tile (`water-top`) goes only along its edge, never repeated
+through the body below it.
 
 # An example
 For "check the game's 3D meshes for holes and flipped normals", which reads
@@ -669,6 +744,8 @@ project's 3D meshes (.stl) for holes, flipped normals and stray vertices, by
 reading them, and reports each problem with its file and face. Give it the
 meshes to check. It never changes a file.", "read_only": true, "needs":
 [{"mime": "model/stl", "direction": "read", "why": "it reads the meshes"}],
+"stages": [{"name": "inspect", "role": "work", "purpose": "prose", "outputs":
+[]}, {"name": "report", "role": "report", "purpose": "prose", "outputs": []}],
 "graph": {"title": "Mesh checker", "entry": "inspect", ...}}
 Its graph has the shape of `examples`: an "inspect" stage that reads the
 meshes into a "meshes" region taking ["model/stl"] and appends each problem

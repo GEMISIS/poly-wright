@@ -1,0 +1,138 @@
+panel_id: level-music-and-sound
+title: "Level Music & Sound Effects"
+description: "Listen to each level's 60s music loop and each sound effect's trigger fit, then remake tracks and effects. Note: no reachable SFX model is connected yet and the sound-designer agent runs once the provider scout connects one; it does not block music."
+layout:
+  tabs:
+    - content:
+        split:
+          a: music_list
+          b:
+            split:
+              a: music_player
+              b: music_fields
+              direction: vertical
+              ratio: 0.55
+          direction: horizontal
+          ratio: 0.3
+      title: Music
+    - content:
+        split:
+          a: sfx_list
+          b:
+            split:
+              a: sfx_player
+              b: sfx_fields
+              direction: vertical
+              ratio: 0.55
+          direction: horizontal
+          ratio: 0.3
+      title: Sound Effects
+selections:
+  level:
+    kind: level
+    default: first
+  sfx:
+    kind: sound_effect
+    default: first
+header:
+  - component: view.agent_status
+    bind:
+      item: agent/composer
+  - controllers:
+      - pack: ctl.invoke
+        agent: composer
+        item: $level
+        label: Regenerate track
+        prompt: Regenerate a 60s seamless music loop with lyria-3-clip-preview
+        slot: music
+  - component: view.agent_status
+    bind:
+      item: agent/sound-designer
+  - controllers:
+      - pack: ctl.invoke
+        agent: sound-designer
+        item: $sfx
+        label: Regenerate effect
+        prompt: Regenerate this sound effect to fit its trigger
+        slot: audio
+  - controllers:
+      - pack: ctl.create
+        kind: sound_effect
+        select: sfx
+  - controllers:
+      - pack: ctl.invoke
+        agent: godot-developer
+        item: $sfx
+        label: Wire trigger in code
+        prompt: Wire this sound effect trigger in code
+components:
+  - slot: music_list
+    component: view.table
+    bind:
+      items:
+        - level
+    props:
+      columns:
+        - title
+        - difficulty
+        - "part_status:music"
+    controllers:
+      - pack: ctl.select
+        into: level
+  - slot: music_player
+    component: view.audio
+    bind:
+      item: $level
+      asset: music
+    controllers:
+      - ctl.transport
+  - slot: music_fields
+    component: view.field_grid
+    bind:
+      item: $level
+    props:
+      fields:
+        - title
+        - description
+        - difficulty
+    controllers:
+      - pack: ctl.field_edit
+        fields:
+          - title
+          - description
+          - difficulty
+  - slot: sfx_list
+    component: view.table
+    bind:
+      items:
+        - sound_effect
+    props:
+      columns:
+        - title
+        - trigger
+        - "part_status:audio"
+    controllers:
+      - pack: ctl.select
+        into: sfx
+  - slot: sfx_player
+    component: view.audio
+    bind:
+      item: $sfx
+      asset: audio
+    controllers:
+      - ctl.transport
+  - slot: sfx_fields
+    component: view.field_grid
+    bind:
+      item: $sfx
+    props:
+      fields:
+        - title
+        - trigger
+        - description
+    controllers:
+      - pack: ctl.field_edit
+        fields:
+          - title
+          - trigger
+          - description

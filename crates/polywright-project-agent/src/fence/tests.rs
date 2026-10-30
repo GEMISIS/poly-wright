@@ -1,4 +1,4 @@
-//! The panel designer's scope lock, write fence and recipes.
+//! The panel designer's scope lock and write fence.
 
 use std::collections::BTreeSet;
 
@@ -81,24 +81,21 @@ fn a_scope_lets_in_its_panels_and_as_many_new_ones_as_it_allows() {
 }
 
 #[test]
-fn the_fence_keeps_docs_and_the_panels_the_run_owns() {
+fn the_fence_keeps_docs_and_the_panels_the_run_added() {
     let written: BTreeSet<&str> = ["architecture"].into();
-    let owned = ids(&["architecture", "roadmap"]);
-    let at = |path: &str| fenced(path, &written, &owned);
+    let at = |path: &str| fenced(path, &written);
     assert_eq!(at("docs/architecture.md"), Fenced::Kept);
     assert_eq!(at("docs/deep/notes.md"), Fenced::Kept);
-    assert_eq!(at(".polywright/panels/architecture.json"), Fenced::Kept);
+    assert_eq!(at(".polywright/panels/architecture.yaml"), Fenced::Kept);
     assert_eq!(
-        at(".polywright/local/panels/architecture.json"),
+        at(".polywright/local/panels/architecture.yaml"),
         Fenced::Kept
     );
-    assert_eq!(at(".polywright/panels/roadmap/roadmap.json"), Fenced::Kept);
-    // Its file only PolyWright writes, from a builder's checked panel.
-    assert_eq!(at(".polywright/panels/roadmap.json"), Fenced::Panel);
-    assert_eq!(at(".polywright/panels/tests.json"), Fenced::Panel);
+    // Any other panel's file, and anything in a panel folder, goes back.
+    assert_eq!(at(".polywright/panels/roadmap.yaml"), Fenced::Panel);
     assert_eq!(at(".polywright/panels/README.md"), Fenced::Panel);
     assert_eq!(
-        at(".polywright/local/panels/tests/data.json"),
+        at(".polywright/panels/architecture/data.json"),
         Fenced::Panel
     );
     for out in [
@@ -106,86 +103,11 @@ fn the_fence_keeps_docs_and_the_panels_the_run_owns() {
         "package.json",
         "docs",
         ".polywright/project.toml",
+        ".polywright/local/settings.toml",
         "README.md",
     ] {
         assert_eq!(at(out), Fenced::Out, "{out}");
     }
-}
-
-#[test]
-fn panel_state_and_local_files_are_never_a_builders() {
-    let written: BTreeSet<&str> = ["roadmap"].into();
-    let owned = ids(&["roadmap"]);
-    for out in [
-        ".polywright/pipeui/state/roadmap/history.json",
-        ".polywright/local/pipeui/approvals.json",
-        ".polywright/local/pipeui/ui/roadmap.json",
-        ".polywright/local/settings.toml",
-    ] {
-        assert_eq!(fenced(out, &written, &owned), Fenced::Out, "{out}");
-    }
-}
-
-#[test]
-fn a_panel_folder_keeps_only_allowed_assets_within_their_caps() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let folder = root.join(".polywright/panels/roadmap");
-    std::fs::create_dir_all(folder.join("transforms")).unwrap();
-    let put =
-        |name: &str, bytes: usize| std::fs::write(folder.join(name), vec![b'x'; bytes]).unwrap();
-    put("transforms/a.js", 10);
-    put("page.HTML", 10);
-    put("logo.png", 10);
-    put("tool.exe", 10);
-    put("noext", 10);
-    put("big.json", TEXT_ASSET_CAP as usize + 1);
-    put("engine.wasm", TEXT_ASSET_CAP as usize + 1);
-    std::fs::create_dir_all(folder.join("sub.js")).unwrap();
-    let written: BTreeSet<&str> = ["roadmap"].into();
-    let owned = ids(&["roadmap"]);
-    let at = |path: &str| fenced_in(root, path, &written, &owned);
-    let panel = |name: &str| format!(".polywright/panels/roadmap/{name}");
-    for kept in [
-        "transforms/a.js",
-        "page.HTML",
-        "logo.png",
-        "engine.wasm",
-        "gone.js",
-    ] {
-        assert_eq!(at(&panel(kept)), Fenced::Kept, "{kept}");
-    }
-    for out in ["tool.exe", "noext", "big.json", "sub.js"] {
-        assert_eq!(at(&panel(out)), Fenced::Out, "{out}");
-    }
-    // The panel's file and paths outside a folder are as `fenced` says.
-    assert_eq!(at(".polywright/panels/roadmap.json"), Fenced::Kept);
-    assert_eq!(at(".polywright/panels/tests/a.js"), Fenced::Panel);
-    assert_eq!(at("docs/a.exe"), Fenced::Kept);
-    assert!(!asset_allowed(&folder.join("big.json")));
-    let wasm = folder.join("huge.wasm");
-    std::fs::write(&wasm, vec![0u8; WASM_ASSET_CAP as usize + 1]).unwrap();
-    assert!(!asset_allowed(&wasm));
-}
-
-#[cfg(unix)]
-#[test]
-fn a_link_in_a_panel_folder_is_put_back() {
-    let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join(".polywright/panels/roadmap");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::os::unix::fs::symlink("/etc/hosts", folder.join("hosts.txt")).unwrap();
-    let written: BTreeSet<&str> = BTreeSet::new();
-    let owned = ids(&["roadmap"]);
-    assert_eq!(
-        fenced_in(
-            dir.path(),
-            ".polywright/panels/roadmap/hosts.txt",
-            &written,
-            &owned
-        ),
-        Fenced::Out
-    );
 }
 
 fn designer_task(conversation: Option<&str>, title: &str) -> TaskRecord {
@@ -227,7 +149,7 @@ fn a_run_may_change_the_panels_its_task_names_and_starting_panels_none() {
     let root = unit.rig.project.root.clone();
     write_panel(&root, PanelStorage::Committed, &panel("roadmap")).unwrap();
     write_panel(&root, PanelStorage::Local, &panel("tests")).unwrap();
-    std::fs::write(root.join(".polywright/panels/broken.json"), "{").unwrap();
+    std::fs::write(root.join(".polywright/panels/broken.yaml"), "{").unwrap();
     let mut workspace = unit.rig.store.load_workspace().unwrap();
     workspace.views.push(ViewSpec {
         id: "open-todos".to_string(),
@@ -282,6 +204,8 @@ fn launch(specialist: &str) -> Launch {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
+            missing: false,
         },
         definition: polywright_backend::SpecialistDefinition {
             id: specialist.to_string(),
@@ -301,7 +225,7 @@ fn launch(specialist: &str) -> Launch {
 }
 
 #[test]
-fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
+fn a_designer_is_given_its_scope_and_its_storage() {
     let unit = Rig::new(Vec::new()).unit();
     let mut coder = launch("coder");
     unit.service.designer_inputs(&mut coder);
@@ -313,24 +237,56 @@ fn a_designer_is_given_its_scope_the_recipes_and_its_storage() {
         .iter()
         .map(|(name, _)| name.as_str())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "project", "scope", "recipes", "storage", "kinds", "workflow"
-        ]
-    );
+    assert_eq!(names, ["project", "scope", "storage", "kinds", "workflow"]);
     assert!(designer.context[1].1.contains("at most 1"));
-    assert_eq!(
-        designer.context[2].1.lines().count(),
-        polywright_core::pipe_recipes::recipes().len()
-    );
-    assert_eq!(designer.context[3].1, "committed");
+    assert_eq!(designer.context[2].1, "committed");
     assert!(
-        designer.context[4]
+        designer.context[3]
             .1
             .starts_with("This project has no kinds of its own yet.")
     );
-    assert_eq!(designer.context[5].1, crate::starting::NO_WORKFLOW);
+    assert_eq!(designer.context[4].1, crate::starting::NO_WORKFLOW);
+}
+
+#[test]
+fn setting_up_a_designer_is_told_the_commands_made_items_first() {
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service
+        .begin_record(polywright_core::creation::CreationRecord::default());
+    unit.service.state().project_map = Some(polywright_core::project_map::ProjectMap {
+        workflows: vec![polywright_core::project_map::WorkflowCommand {
+            stage: "test".to_string(),
+            command: "cargo test".to_string(),
+            source: String::new(),
+        }],
+        ..Default::default()
+    });
+    let mut designer = launch(PANEL_DESIGNER);
+    unit.service.designer_inputs(&mut designer);
+    let workflow = &designer.context[4].1;
+    assert!(
+        workflow.starts_with(crate::starting::NO_WORKFLOW),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("- command/test (Run tests): `cargo test` [check]"),
+        "{workflow}"
+    );
+    // Once set up, nothing is made; what there is is still told.
+    unit.service
+        .change_record(&mut |record| record.finished = true);
+    unit.service.state().project_map = Some(polywright_core::project_map::ProjectMap {
+        workflows: vec![polywright_core::project_map::WorkflowCommand {
+            stage: "build".to_string(),
+            command: "cargo build".to_string(),
+            source: String::new(),
+        }],
+        ..Default::default()
+    });
+    let mut designer = launch(PANEL_DESIGNER);
+    unit.service.designer_inputs(&mut designer);
+    assert!(!designer.context[4].1.contains("command/build"));
+    assert_eq!(unit.service.command_items().len(), 1);
 }
 
 #[test]
@@ -383,18 +339,6 @@ fn a_new_panel_named_that_exists_already_is_one_to_change() {
 }
 
 #[test]
-fn the_recipes_name_every_starting_recipe() {
-    let brief = recipe_index("");
-    for recipe in polywright_core::pipe_recipes::recipes() {
-        assert!(
-            brief.contains(&format!("- {} (", recipe.name)),
-            "{}",
-            recipe.name
-        );
-    }
-}
-
-#[test]
 fn the_fence_puts_back_what_a_designer_may_not_keep() {
     use polywright_core::landing::{FileChange as Landed, Lander};
     let unit = Rig::new(Vec::new()).unit();
@@ -402,7 +346,6 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
     let record = designer_task(None, "Roadmap");
     let gathered = || Gathered {
         added: vec![("roadmap".to_string(), "Roadmap".to_string())],
-        owned: ids(&["roadmap"]),
         ..Gathered::default()
     };
     // Without its workspace, the task says it could not be checked.
@@ -419,7 +362,7 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
         &record.id,
         vec![
             Landed::Added("docs/roadmap.md".to_string()),
-            Landed::Added(".polywright/panels/roadmap.json".to_string()),
+            Landed::Added(".polywright/panels/roadmap.yaml".to_string()),
         ],
     );
     let mut clean = gathered();
@@ -432,18 +375,18 @@ fn the_fence_puts_back_what_a_designer_may_not_keep() {
         vec![
             Landed::Added("docs/roadmap.md".to_string()),
             Landed::Modified("src/App.tsx".to_string()),
-            Landed::Added(".polywright/panels/tests.json".to_string()),
+            Landed::Added(".polywright/panels/tests.yaml".to_string()),
             Landed::Modified("package.json".to_string()),
         ],
     );
     let mut fenced = gathered();
     unit.service.fence(&record, &mut fenced);
-    assert_eq!(fenced.reverted, [".polywright/panels/tests.json"]);
+    assert_eq!(fenced.reverted, [".polywright/panels/tests.yaml"]);
     assert_eq!(fenced.kept_out, ["package.json", "src/App.tsx"]);
     assert_eq!(fenced.unfenced, None);
     assert_eq!(
         lander.calls().last().unwrap(),
-        "revert task_d .polywright/panels/tests.json package.json src/App.tsx"
+        "revert task_d .polywright/panels/tests.yaml package.json src/App.tsx"
     );
 
     // When they cannot be put back, or listed, the task says so.
@@ -484,10 +427,7 @@ fn a_fence_that_cannot_put_back_lands_only_what_it_allows() {
         ],
     );
     lander.fail("revert");
-    let mut gathered = Gathered {
-        owned: ids(&["roadmap"]),
-        ..Gathered::default()
-    };
+    let mut gathered = Gathered::default();
     unit.service.fence(&record, &mut gathered);
     assert_eq!(gathered.allowed, Some(vec!["docs/roadmap.md".to_string()]));
     gathered.hold(&mut record);

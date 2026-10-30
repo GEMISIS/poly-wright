@@ -258,7 +258,6 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             wait: &wait,
             wake,
             spawn_app: &crate::surface_test::tests::fake_spawn,
-            panel_validator: &|| (Arc::new(|_, _| pipeui_core::Report::new()), None),
         },
     );
     Outcome {
@@ -1177,7 +1176,7 @@ fn new_cli_scripts_a_whole_setup_and_leaves_once_it_is_over() {
         "model request 1: the web search found: Acme makes music.\n  Provider: acme; models: \
          tune-1; serves: music; Rhai script: needed.\n",
         "/script approve 1 runs it;",
-        "model request 1 met: acme/tune-1.\n",
+        "model request 1 met: tune-1.\n",
         "Setup finished:\n  Save the configuration: done\n  Build the slice: done\n",
         crate::chat::state::SET_UP,
     ] {
@@ -1347,41 +1346,6 @@ fn surface_test_reports_and_succeeds_only_when_the_client_passes() {
 }
 
 #[test]
-fn panel_check_serves_the_builders_check_over_mcp() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = path_arg(temp.path());
-    let seams = Seams {
-        stdin: b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
-        ..Seams::default()
-    };
-    let args = [
-        "panel-check-mcp",
-        "--work",
-        dir,
-        "--project",
-        dir,
-        "--storage",
-        "local",
-    ];
-    let outcome = run_with(&args, &FakeEnv::default(), seams);
-    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
-    assert!(outcome.out.contains("\"check_panel\""), "{}", outcome.out);
-    // Input that can't be read ends it, as a failure.
-    let unreadable = Seams {
-        stdin: b"\xff\n",
-        ..Seams::default()
-    };
-    let failed = run_with(&args, &FakeEnv::default(), unreadable);
-    assert_eq!(failed.code, EXIT_FAILURE, "{}", failed.err);
-    let help = run(&["--help"]);
-    assert!(
-        !help.out.contains("panel-check-mcp"),
-        "hidden: {}",
-        help.out
-    );
-}
-
-#[test]
 fn models_mcp_serves_the_agent_creators_model_tools() {
     let temp = tempfile::tempdir().unwrap();
     let dir = path_arg(temp.path());
@@ -1406,6 +1370,34 @@ fn models_mcp_serves_the_agent_creators_model_tools() {
     assert_eq!(failed.code, EXIT_FAILURE, "{}", failed.err);
     let help = run(&["--help"]);
     assert!(!help.out.contains("models-mcp"), "hidden: {}", help.out);
+}
+
+#[test]
+fn context_mcp_serves_the_store_to_a_run() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = path_arg(temp.path());
+    let seams = Seams {
+        stdin: b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n",
+        ..Seams::default()
+    };
+    let args = ["context-mcp", "--project", dir, "--run", "task_1"];
+    let outcome = run_with(&args, &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    // A run with no desk is served the reads only.
+    assert!(outcome.out.contains("\"read_item\""), "{}", outcome.out);
+    assert!(
+        !outcome.out.contains("\"propose_create\""),
+        "{}",
+        outcome.out
+    );
+    let unreadable = Seams {
+        stdin: b"\xff\n",
+        ..Seams::default()
+    };
+    let failed = run_with(&args, &FakeEnv::default(), unreadable);
+    assert_eq!(failed.code, EXIT_FAILURE, "{}", failed.err);
+    let help = run(&["--help"]);
+    assert!(!help.out.contains("context-mcp"), "hidden: {}", help.out);
 }
 
 #[path = "run_window_tests.rs"]

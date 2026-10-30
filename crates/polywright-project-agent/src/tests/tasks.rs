@@ -487,3 +487,88 @@ fn a_live_view_task_is_given_the_live_view_protocol() {
     assert_eq!(given, Some(protocol(Some(&program))));
     h.stop();
 }
+
+#[test]
+fn a_task_whose_workspace_is_gone_when_it_ends_changed_nothing() {
+    use polywright_core::landing::Lander;
+    let rig = dispatching(Vec::new());
+    let (mut h, task) = started(rig);
+    let workspace = h.rig.lander.find(&task).expect("the task's workspace");
+    h.rig.lander.close(&workspace).unwrap();
+    finish(&h, &task, TaskStatus::Succeeded);
+    let record = match h.next(
+        "the finished record",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status.is_terminal()),
+    ) {
+        Event::TaskUpdated(record) => *record,
+        other => unreachable!("{other:?}"),
+    };
+    let result = record.result.unwrap_or_default();
+    assert!(result.changed_files.is_empty(), "{result:?}");
+    assert!(result.notes.is_empty(), "{:?}", result.notes);
+    h.stop();
+}
+
+/// The failure Leviath gave live run 15's coder after nine refusals.
+const EVERY_REFUSED_AS_NOT_JSON: &str = "the run finished without the final output it requires; \
+    stage 'summary' submitted 9 times, every submission was refused; last refusal: [error] the \
+    final output is not valid json: expected value at line 1 column 1";
+
+/// A coder's task whose every `submit_output` was refused, each call having
+/// sent `keys` as arguments, and what its failure said.
+fn refused_with(keys: &[&str]) -> String {
+    let mut rig = dispatching(Vec::new());
+    let real = polywright_agents::catalog()
+        .specialists
+        .into_iter()
+        .find(|specialist| specialist.id == "coder")
+        .unwrap();
+    let coder = rig
+        .catalog
+        .specialists
+        .iter_mut()
+        .find(|specialist| specialist.id == "coder")
+        .unwrap();
+    coder.graph = real.graph;
+    let (mut h, task) = started(rig);
+    for _ in 0..2 {
+        h.rig.backend.emit(
+            &task,
+            TaskEvent::SubmissionRefused {
+                task: task.clone(),
+                keys: keys.iter().map(|key| key.to_string()).collect(),
+            },
+        );
+    }
+    finish(
+        &h,
+        &task,
+        TaskStatus::Failed {
+            message: EVERY_REFUSED_AS_NOT_JSON.to_string(),
+        },
+    );
+    let (said, failed) = report(&mut h);
+    assert!(failed);
+    h.stop();
+    said
+}
+
+#[test]
+fn refused_submissions_that_sent_the_coder_s_fields_as_arguments_name_the_fix() {
+    let said = refused_with(&["beyond_focus", "blocked", "caveats", "content", "files"]);
+    assert!(
+        said.contains(crate::refusals::FIELDS_AS_ARGUMENTS),
+        "{said}"
+    );
+}
+
+#[test]
+fn refused_submissions_that_sent_only_content_say_so_plainly() {
+    let said = refused_with(&["content"]);
+    assert!(
+        !said.contains(crate::refusals::FIELDS_AS_ARGUMENTS),
+        "{said}"
+    );
+    assert!(said.contains("every submission was refused"), "{said}");
+    assert!(said.contains("not valid json: expected value"), "{said}");
+}

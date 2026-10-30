@@ -27,6 +27,12 @@
 #   riskiest assumption at the baseline step of `implement`.
 # - Each stage declares its ordered model candidates and reasoning effort in
 #   the graph. Muse models name no provider; Leviath resolves their route.
+# - VERIFY is how a developer checks a change: build, the tests, a bounded
+#   headless run of the app, and the change exercised, each recorded in
+#   a region of its own (`verify_build`, `verify_tests`, `verify_run`,
+#   `verify_exercise`). Any error line fails a step whatever its exit
+#   status, and each failure is an item in the `failures` checklist that
+#   holds review and approval back until a later run clears it.
 # - No compaction model. Leviath runs one only on the provider it names, which
 #   would send summaries past the user's preference, so full regions evict
 #   instead and `compact` edges carry their regions as written.
@@ -119,9 +125,21 @@ type = { kind = "text", multiline = true }
 description = "The title of the panel the user started this task from, when they did. Empty otherwise."
 binds = [{ region = "panel" }]
 
+[[graph.inputs]]
+name = "selection"
+type = { kind = "text", multiline = true }
+description = "The region of the one item a panel's button was pressed on, with its halo, as JSON: the part to change; what is around it is there to read. Empty when the task is on whole items."
+binds = [{ region = "selection" }]
+
+[[graph.inputs]]
+name = "scope"
+type = { kind = "text", multiline = true }
+description = "The one part of the one item a panel's button fixes this task to, in words: change only that. Empty otherwise."
+binds = [{ region = "scope" }]
+
 # What the work centres on, in words, with how to treat it: PolyWright's
 # focus contract. Never a fence: the coder changes what the task needs
-# elsewhere, properly, and says why under "Beyond the focus".
+# elsewhere, properly, and lists it, and why, in its answer's `beyond_focus`.
 [[graph.inputs]]
 name = "focus"
 type = { kind = "text", multiline = true }
@@ -149,6 +167,8 @@ regions = [
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
     { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
+    { name = "selection", kind = "pinned", budget = "1%", volatility = "stable", description = "The region of the item a panel's button was pressed on, when one was.", describe_in_prompt = true },
+    { name = "scope", kind = "pinned", budget = "1%", volatility = "stable", description = "The one part of the one item this task is fixed to, when it is.", describe_in_prompt = true },
     { name = "focus", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "project_map", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "attachments", kind = "pinned", budget = "6%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*", "text/*", "application/*", "model/*"], description = "Files of the items this task works on, each captioned with its item.", describe_in_prompt = true },
@@ -171,6 +191,25 @@ regions = [
     # The test state before any change, so a regression can be told apart
     # from a failure that was there already.
     { name = "baseline", kind = "pinned", budget = "3%" },
+    # implement's last VERIFY, a region per step, each leading with its
+    # outcome (passed, failed or not_run), then the command, its exit status
+    # and its error and warning lines, or why it could not run. The edge
+    # into review waits for all four by name, and a pass back from review
+    # clears them, so each fix is verified whole again. The summary hands
+    # them back in its `verified` fields, held to the outcomes' enum.
+    { name = "verify_build", kind = "pinned", budget = { percent = "1%", max = 6000 } },
+    { name = "verify_tests", kind = "pinned", budget = { percent = "1%", max = 6000 } },
+    { name = "verify_run", kind = "pinned", budget = { percent = "1%", max = 6000 } },
+    { name = "verify_exercise", kind = "pinned", budget = { percent = "1%", max = 6000 } },
+    # Every failure a VERIFY or review run showed (an error line, a non-zero
+    # exit, a crash), one checklist item each. implement ticks one off only
+    # once a later run of its step is clean; neither review nor approval
+    # goes ahead while one is open. Live run 13's game printed an engine
+    # ERROR on every solid tile and exited 0.
+    { name = "failures", kind = "checklist", budget = { percent = "2%", max = 24000 } },
+    # review's own VERIFY run. The edge into summary waits until review has
+    # run it in this visit.
+    { name = "review_run", kind = "clearable", budget = { percent = "4%", max = 24000 } },
     # ── Knowledge (compacts into *_history) ──
     { name = "codebase", kind = "compacting", budget = { percent = "25%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
     { name = "codebase_history", kind = { kind = "compact_history", source = "codebase" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
@@ -247,8 +286,14 @@ Fill the gaps with list_dir and read_file: the build and test commands are
 usually in a manifest (package.json scripts, Cargo.toml, pyproject.toml), a
 Makefile, a CI workflow or the README. Use shell here only when the files
 cannot tell you, at most once, read-only (e.g. `cargo test -- --list`,
-`pytest --collect-only -q`). Change nothing. Spend your few iterations on the
-area the task touches, not a full tour.
+`pytest --collect-only -q`, `command -v <tool>`). Change nothing: never
+write or change a file here, through shell or otherwise; the implement
+stage makes the change. A check script you would like is no exception:
+never save one (not in `/tmp`, not in the project, not through a redirect
+or a here-doc); describe it in `workflow`, and
+the implement stage writes it in `.pw-scratch/`, which PolyWright removes
+before the change lands. Spend
+your few iterations on the area the task touches, not a full tour.
 
 Write `discovery` (context_write) covering:
 - language, build system, and how to build
@@ -256,6 +301,20 @@ Write `discovery` (context_write) covering:
   SINGLE test or file
 - the directory layout and where the code for this task lives
 - conventions worth obeying that `conventions` does not already state
+- whether the tools that build and run the project (its engine, compiler,
+  interpreter or runtime) are on this machine. `project` says how a shell
+  here calls each program the project names, found the way PolyWright's
+  own Run buttons find it: on PATH, or by its full path where the
+  platform installs programs. Call each exactly as it says, in every
+  command you write: a program installed off PATH is not found by its bare
+  name or by `command -v`, so a bare-name probe that fails proves nothing;
+  check it by its path (`test -x <path>`). A program `project` doesn't
+  list, check with the one read-only command above
+- whether the project has a test framework, and which
+- where the engine's or library's API can be checked here: its docs, class
+  reference or type stubs on disk, its source (a vendored copy, an installed
+  package), the project's own code that already works with it, or the
+  engine's own way to dump its reference when the engine is here
 
 Then classify the project into one tier and write `workflow` (context_write):
 - TIER 1: no tests, nothing to verify against. The plan must build the
@@ -265,11 +324,48 @@ Then classify the project into one tier and write `workflow` (context_write):
 - TIER 3: a rich suite. Name the subset to run per change and the full-suite
   command for the final pass.
 
+Before them, `workflow` holds one line on what can run here:
+  RUNS HERE: <the tools that build and run it, found or not; when one is
+  missing, what that leaves unchecked: the app itself never runs, so a
+  check of its files proves how they are wired, not that they work>
+  API REFERENCE: <where the calls the task needs can be checked here, from
+  the list above, or "none on this machine": then nothing catches a call
+  to a member its type doesn't have, and the plan keeps to the calls the
+  task needs>
+  DOC DUMP: <when the engine is here and can write out its own class
+  reference (a doc-dump or doc-tool option, its `--help` says which), the
+  command that writes it into `.pw-scratch/`; that dump is then the API
+  REFERENCE. "none" when it has no such option>
+Then how a developer checks a change here, one line per step, each the
+command (called as `project` says) or "NOT RUN - <why it can't run here>"
+when it can't (no engine, no toolchain, no display it can do without):
+  BUILD: <build, compile, type-check or import the whole project with its
+  own toolchain, headless, printing its errors and warnings (an engine's
+  headless import, a compiler's build or check, a type checker)>
+  TESTS: <run the existing tests (the whole suite when it is quick, else
+  the area's); "none - no test framework" when the project has none>
+  RUN: <launch the app or its entry point briefly and headless, bounded so
+  it ends by itself (the engine's quit-after option, a timeout), and print
+  its log: the main scene or binary, after BUILD in the same command line,
+  since an engine that has not imported a fresh checkout's files can't load
+  them yet>
+  EXERCISE: <drive the thing the task changes and check what it does, not
+  only that its files parse: a test, or a small scripted harness in
+  `.pw-scratch/` that loads it and checks the result (for a level, that the
+  player stands on its ground after a second)>
+Name in `workflow` only the engine calls you have checked against a source
+listed there; never write a guessed call into it for later stages to copy.
 `workflow` must end with three literal lines the later stages execute:
   BASELINE: <command to run BEFORE any edit>
-  VERIFY: <command to re-run after a change>
+  VERIFY: <the steps above that can run here, as one command line where
+  you can>. VERIFY runs BUILD, TESTS, RUN and EXERCISE, each that is not NOT
+  RUN: a check that only reads the files never stands in for building and
+  running the project with the tools that are here. implement records each
+  step in its own region: `verify_build`, `verify_tests`, `verify_run`,
+  `verify_exercise`
   DONE WHEN: <the bar: the acceptance criteria met, the new or changed tests
-  passing, and no regressions against the baseline>
+  passing, every VERIFY step clean (no error line, whatever its exit
+  status), and no regressions against the baseline>
 Each run of BASELINE or VERIFY is one prompt for the user, so make them one
 and the same command where you can: the tests for the area, or the whole
 suite when it is quick.
@@ -360,7 +456,14 @@ Otherwise write the plan to `plan` (context_write, key "plan"):
 <numbered steps: the files to create or modify and what each change does>
 
 ## Tests
-<the tests to add or update, and the VERIFY command that runs them>
+<the tests to add or update for the behaviour that changes, the harness
+that exercises it (EXERCISE), and the VERIFY command. VERIFY runs each of
+`workflow`'s BUILD, TESTS, RUN and EXERCISE that can run here: the project
+built and run by the tools that are here, never only a check of the files.
+When the project has no test framework, say so, and name
+a cheap one for this stack (the engine's or language's usual one); add it only when the
+task asks for tests or a dependency, and otherwise exercise the change with
+a harness in `.pw-scratch/`, recording the choice under Decisions>
 
 ## Decisions
 <each detail you chose, and why>
@@ -399,7 +502,7 @@ when = "dead_end"
 name = "implement"
 description = "Make the planned change, with tests"
 model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
-tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read"]
+tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read", "todo_add", "todo_done"]
 max_iterations = 60
 max_revisits = 5
 # write_file and edit_file confirmations persist in `implementation`: a record
@@ -423,20 +526,124 @@ then take the `blocked` edge so the summary asks the user.
   and say so in your summary. PolyWright holds back media you write.
 - Create files with write_file and change them with edit_file. Do NOT edit
   files through shell (no `sed -i`, `tee`, `>` redirection or here-docs): only
-  write_file and edit_file are recorded for the review.
+  write_file and edit_file are recorded for the review. Never add a line or
+  comment only to record a change (`## tracked: ...`): every edit is a real
+  one.
 - Use shell only to build and run tests.
-- Build in a scratch or out-of-tree folder when the tool allows it; when the
-  project uses git, make sure `.gitignore` lists the tool's output folder.
+- Build in a scratch or out-of-tree folder when the tool allows it. A tool
+  you run that leaves its cache or output in the project (an engine's
+  import cache, a build folder) must have it listed in the project's
+  ignore file, whether or not the project uses git:
+  PolyWright's landing leaves out what it lists, and lands everything else. Add the tool's own
+  standard entries (the ones its new-project command or its docs give) to
+  `.gitignore`, creating it when there is none, and say so in `changelog`.
+- A file you write only to check this change (a throwaway check script, a
+  scratch build) goes in `.pw-scratch/`: PolyWright removes that folder
+  before your change lands. A test the project keeps goes where its tests
+  go, in its own language and test runner. Never leave a loose script in
+  the project's root.
 - Stay inside this working copy. Never edit anything under `.polywright/`:
   it is PolyWright's own state. The files `maintained` names are the one
-  exception.
+  exception. The project's code never reads `.polywright/` either, at run
+  time or build time: not its item records, not anything in it.
+- Values a panel tunes (`task` lists the items' values) are bound one way
+  for the whole project, picked by how it is built; say which in your
+  summary. A project that ships data files and loads them at run time (a
+  Godot, web or Python game) reads each item's values file: a JSON object
+  of its fields, at exactly the path `task` lists. A project whose values
+  are compiled in defines each value once as a named constant with a plain
+  literal, its line ending in a comment `polywright: <item>.<field>`
+  (`const MOVE_SPEED := 120.0 # polywright: character/frog-hero.speed`).
+  PolyWright rewrites that file or literal when the user changes the value.
+  Each value the code reads is read where it is used, for its own item:
+  the line quotes its key as it reads that item's values file
+  (`speed = values["move_speed"]`), or is its marked constant. Your
+  summary's `bindings` names that line; a key only another item's code
+  reads is not read for this one (run 14's beetle kept the frog's
+  `jump_velocity` in its values file, and nothing of the beetle's read it).
+- A tuned value drives the behaviour its name says, at run time: a count
+  is how many are placed or spawned (a level's `fly_count` of 8 puts 8
+  flies in it, placing the extra ones where the level has room, not just a
+  total on the HUD), a speed is how fast it moves, a damage how much it
+  takes. Each value lives in one place, its item's values file: never copy
+  it into another data file (a tile map, a scene, a config), where a change
+  the user makes would never reach it. Read it from the values file where
+  it is used; a copy you find in another file, remove and read the values
+  file instead. Live run 9 tuned `fly_count` and only the HUD's total
+  changed, and the beetle's speed and damage were copied into the tile map.
+- A part is read by its contract, as the task gives it (`its contract`):
+  a tile sheet's tile i is its spec's `tiles[i]`, in the grid's cell i,
+  row by row, `columns` to a row, each `tile_size` square; a map's cells
+  name those tiles, null for an empty cell, its `entities` placed at cell
+  x, y; a sprite's frames are where its index puts them. Never guess an
+  order or a shape: when the contract doesn't say it, say so.
+- A value drives only what its name says. A field that describes the
+  item's own media (a track's tempo or duration, a sound's length) is
+  a fact about that file, never a control: a tempo is not a playback speed
+  or pitch, a duration not a loop point, a cut or a cooldown. Leave such a
+  field unread when nothing the task asks for uses it for what it says,
+  and say so in your summary; that is not keeping a value of your own.
+  Live run 11 played its track at `tempo / 128` speed and set its loop end
+  from a 16 s duration, which would cut a 30.8 s track.
 - Do not commit, push, or switch or create branches. PolyWright commits this
   working copy itself when you finish, and the user applies or discards it.
 - Add a dependency only when the plan or the task calls for it; record it in
   `decisions`. No global installs.
 - `maintained` lists the files PolyWright's panels show. If your change
   alters what one of them describes, update it in this task too, with
-  edit_file, and keep any Mermaid diagram in it valid.
+  edit_file, and keep any Mermaid diagram in it valid. The same goes for the
+  project's own docs (its README): when your change makes a line of one
+  wrong (a file it calls a placeholder, a status, how to run it), fix it.
+  Never write in them that it was verified, works or is playable unless a
+  run of the app showed it.
+- The calls you make into an engine or library (a type, its property, its
+  constant, a function's arguments): a run that passes does not confirm
+  them (an engine may still take an old version's name through a
+  compatibility shim, or never reach the line), and when `workflow`'s RUNS
+  HERE says the app can't run here, nothing will catch a wrong one,
+  so confirm each one you use against what this machine holds
+  (`workflow`'s API REFERENCE): the engine's own dump of its class
+  reference when DOC DUMP names one, else the project's own working code,
+  the library's source, docs or type stubs on disk. Before you write code
+  against a type, write in `decisions` the members of that type you use,
+  each as that engine version's class reference names it, and what
+  confirms it: the class file in the dump that lists it (grep it there),
+  another file here, or, only when nothing here can, your own certain
+  knowledge of that exact type. The run cannot leave this stage until `decisions` holds them; a
+  change that calls into no engine or library says so there. Never take a
+  property from a type it doesn't belong to because a sibling has it (a
+  WAV stream's loop points on an MP3 stream). A call you doubt is never shipped:
+  one you know from a sibling type or another version of the engine, or
+  whose units or arguments you are not sure of. Do what it was for a way
+  you are sure of, or leave it out when the task does not need it, and say
+  so in `decisions`. Keep to the calls the task needs: each extra call is
+  one more that nothing here checks. A check script that reads the files
+  proves the wiring, not that the engine accepts it.
+- A value `task` lists with a unit means what its unit says: a height in px
+  is how high, so work a jump's speed out from it; never use the number as
+  a value of another unit.
+- Things that move through a level built of tiles: for each body's
+  collision shape, size it from the tile size (a body that must pass a
+  one-tile gap is smaller than a tile on that side), and check that
+  every spawn cell is free in the layout: the cell an entity starts in,
+  and each cell its body covers, hold no solid tile, and it stands on
+  ground or falls to some.
+  Read the layout's cells to check it; when a spawn cell is not free, start
+  the entity in the nearest free cell and say so in `decisions`.
+- An engine object that takes its settings from what it is attached to (a
+  layer, a channel or a slot its parent declares) has them only once it
+  is attached: create what it depends on, attach it first, then set what
+  depends on them. A tile's collision needs its tile set's physics layer,
+  and a tile source's tiles get the set's layers only once the source is
+  added to the set; a run's error line about an index out of bounds is
+  usually this.
+- Check that a project resource exists the way the engine loads it, with
+  the engine's resource loader, never with a file-system check: once the
+  project is exported or packed its resources are no plain files, and a
+  file-system check fails there.
+- Motion an event sets (a hit's knockback, a bounce, a dash) is never
+  overwritten by the next frame's input step: keep input from setting that
+  motion while the event lasts.
 - When `live_view_protocol` is not empty, write the live view client from
   it, in the app's own language and with no new library unless the task
   names one. Put it behind the `PIPEUI_VIEW` check: when the variable is
@@ -464,12 +671,39 @@ Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
 1. Before your FIRST edit, run BASELINE and context_write the result to
    `baseline`: which tests pass and which already fail. (No runnable suite yet:
    write "no baseline - nothing to run yet" and build the verification first.)
+   When `workflow` names a DOC DUMP, run DOC DUMP with BASELINE, in the same
+   command line, so the class reference is in `.pw-scratch/` before you
+   write a call.
 2. Run VERIFY when a logical change is complete, not after every edit, and
-   not only at the end.
+   not only at the end, calling each program as `project` says. Read its
+   output, not only its exit status: a step fails on a non-zero exit, and
+   on any line the engine, compiler or runtime prints as an error,
+   whatever its exit status: ERROR, SCRIPT ERROR, a panic, an uncaught
+   exception or traceback, a failed assertion, a missing resource or "No
+   loader found", a parse error, a deprecation or compatibility warning.
+   An engine logs a runtime error and goes on, exiting 0: live run 13's
+   game printed `ERROR: Index p_layer_id = 0 is out of bounds` for every
+   solid tile and exited 0, and its ground had no collision. For each
+   failure you see, todo_add it to `failures` (region "failures"; the line
+   itself, or the step and its exit status), then fix it where it starts
+   and run the step again. todo_done an item only once a later run of its
+   step shows it gone. The run cannot leave this stage while `failures`
+   holds an open item.
 3. Compare every VERIFY with `baseline`. If a test that passed there now
    fails, you broke it: say so, and fix it before anything else.
 4. Before finishing, run the full suite once, unless VERIFY already is the
    full suite and passed after your last edit.
+5. Never delete or move what VERIFY runs (a check script in `.pw-scratch/`
+   included): the review runs VERIFY again as written, and PolyWright
+   removes `.pw-scratch/` itself before the change lands.
+6. After your last VERIFY, context_write each step's region:
+   `verify_build`, `verify_tests`, `verify_run`, `verify_exercise`. Each
+   starts with its outcome, `passed`, `failed` or `not_run`, then the
+   command as you ran it, its exit status, and every error and warning line
+   it printed ("none" when there were none), or why it can't run here
+   (`workflow` says which); none is left out. The run cannot leave this
+   stage until `baseline` and `decisions` hold something and all four
+   steps' regions do.
 
 Tests are part of the change: add or update tests that prove each line of
 `acceptance`, unless the task says otherwise. You are done when DONE WHEN is
@@ -496,7 +730,7 @@ from = "implement"
 to = "review"
 hint = "Implementation complete, ready for review"
 carry = { compact = {} }
-gate = { require_modifications = true, region = "implementation" }
+gate = { require_modifications = true, region = "implementation", require_regions = ["baseline", "decisions", "verify_build", "verify_tests", "verify_run", "verify_exercise"], require_no_open_items = "failures", message = "Before review, this stage leaves its records and a recorded change. `baseline`: BASELINE's result before your first edit. `decisions`: each engine or library member you call, with the class file or other source here that confirms it (or that the change calls none), and each choice you made. `verify_build`, `verify_tests`, `verify_run` and `verify_exercise`: your last VERIFY, a region per step, each starting with passed, failed or not_run, then its command, exit status and error and warning lines, or why it can't run here. And no open item in `failures`: fix each failure, run its step again, and todo_done it only once that run is clean. Write whichever is empty with context_write or context_append. No file changes were recorded? If you changed files through the shell, make those changes again with edit_file or write_file. Never add a line or comment only to record a change: when nothing needed changing, context_write to `implementation` what you checked and why nothing changed." }
 
 # Going back to planning with nothing written is sometimes right, so this
 # asks only once before letting a genuinely stuck agent through.
@@ -541,11 +775,12 @@ gate = { require_regions = ["blockers"], message = "Stop before the one-way-door
 name = "review"
 description = "Review the change against the task and re-run the tests"
 model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
-tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
+tools = ["read_file", "read_files", "list_dir", "shell", "context_read", "todo_add"]
 max_iterations = 20
 max_revisits = 3
 tool_permissions = { shell = "ask" }
-tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase", shell = "test_results" }, keep_results = true }
+# Its shell runs go to `review_run`, which the edge into summary waits on.
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase", shell = "review_run" }, keep_results = true }
 transition_prompt = """
 - If anything must be fixed, take 'implement'.
 - If the change meets the task and DONE WHEN, take 'summary'.
@@ -560,19 +795,74 @@ check:
 - Correctness: does it do what `task` asks, meet every line of `acceptance`,
   and respect every line of `constraints`?
 - Scope: nothing beyond what the task needs, nothing under `.polywright/`,
-  no commits. A change outside `focus` is right when the task needs it and
+  no code that reads `.polywright/`, no commits. A change outside `focus` is right when the task needs it and
   it is made properly (the fix where the problem is, not a workaround);
   check that `changelog` or `decisions` says why.
 - Tests: do they prove the acceptance criteria, or only exercise the code?
+- Values with a unit in `task` are used as that unit (a height in px is not
+  a speed), and no line was added only to record a change.
+- Each tuned value drives what its name says (a count sets how many are
+  placed or spawned, not only a total shown), read from its item's values
+  file, and no other data file holds a copy of it: search the data files
+  for each value's field name.
+- Engine and library calls: each type, property, constant and function is
+  one the project's working code, the library's source or docs on disk, or
+  a command that ran it confirms. When nothing here can, for each type the
+  change calls into, recall the members its class reference lists for that
+  engine version, and check each call against them. A call to a member
+  that list does not have, a property or constant of another type (one a
+  sibling type has), or a call you doubt (its type, its units, its
+  arguments) is NEEDS CHANGES, never a note: name the type, the member,
+  and what to use instead or to leave out. Never approve while you name a
+  call as possibly wrong. Calls you are sure of that no run checked, list
+  as not run in your verdict. When `workflow` names a DOC DUMP, check each
+  member the change uses against the dump in `.pw-scratch/` (grep its
+  class file): a member its class file doesn't list is NEEDS CHANGES, even
+  when a run passed, since an engine may still take an old name through a
+  compatibility shim. `decisions` must say what confirms each member; a
+  member it leaves out, check yourself.
+- Things that move through a tiled level: check
+  each entity's spawn cell against the layout (read its cells): the cells
+  its body covers hold no solid tile, and its collision shape fits the
+  gaps it must pass, sized from the tile size. A spawn inside or right
+  under a solid tile is NEEDS CHANGES. So is
+  a file-system check on a packed resource (it fails once the project is
+  exported: the engine's resource loader is the check), and input that
+  overwrites motion an event just set (a hit's knockback).
+- A tool's cache or output that the change's runs left in the project is
+  listed in the project's ignore file.
+- Each tuned value is used for what its name says and nothing else: a
+  field that describes the item's own media (a track's tempo or duration,
+  a sound's length) used as a control (a playback speed or pitch, a loop
+  point, a cooldown) is NEEDS CHANGES. Left unread, it is fine:
+  never ask for a value to drive what it does not say.
+- Docs and the change's own claims: nothing says it was verified, works or
+  is playable that no run showed.
 - Edge cases, error handling, conventions, and obvious security problems.
 
-Re-run the tests with shell, once, as `workflow`'s VERIFY command writes it:
+A VERIFY step that exits non-zero, that can't find what it runs (a check
+script deleted, a program called by a name the shell doesn't find), or
+that prints any error line, whatever its exit status (ERROR, SCRIPT ERROR,
+a panic, an uncaught exception or traceback, a failed assertion, a missing
+resource or "No loader found", a parse error,
+a deprecation or compatibility warning), is NEEDS CHANGES: name the line. An engine logs a
+runtime error and exits 0. When your run shows failures,
+todo_add each one to `failures` (region "failures"; the line itself), then take 'implement':
+the run cannot reach the summary while `failures` holds an open item, nor
+until you have run VERIFY in this stage. Each step's region,
+`verify_build`, `verify_tests`, `verify_run` and `verify_exercise`, must
+hold it run or not_run with a reason that holds: a step not run that
+`project` shows could run here is NEEDS CHANGES.
+
+Re-run VERIFY with shell, once, as `workflow`'s VERIFY command writes it
+(the build, the tests, the bounded run and the exercise):
 each shell command outside Leviath's read-only list waits for the user to
 approve it, so say in one sentence what it runs and why just before the call,
 and run nothing else you do not need. If the user denies it, do not run it
 again or get its effect another way: review the code without it, and say in
 your verdict that the tests were not re-run. Don't approve on an unverified
-claim. Anything that passed in `baseline` and fails now is a regression and
+claim. When `workflow`'s RUNS HERE says the app can't run here, say what was
+not run in your verdict: a check that reads the files is not a run. Anything that passed in `baseline` and fails now is a regression and
 is grounds for NEEDS CHANGES on its own. If `error_report` says implement hit
 its iteration cap, assume the work is incomplete and check every DONE WHEN
 criterion.
@@ -595,6 +885,9 @@ name = "summary"
 from = "review"
 to = "summary"
 hint = "The change is done and reviewed"
+# Approved only after review ran VERIFY itself in this visit: live run 12's
+# review approved on a VERIFY that exited 2.
+gate = { require_region_updated = "review_run", require_no_open_items = "failures", message = "Run VERIFY with shell, as `workflow` writes it, before approving: the change is approved only on a VERIFY run of this stage, with no open item in `failures`. When it fails, todo_add each failure to `failures` and take 'implement' and name what to fix. When the user denied it, never run it again: say in your verdict that the tests were not re-run." }
 
 [[graph.edges]]
 name = "implement"
@@ -605,7 +898,7 @@ hint = "Issues found - needs another implementation pass"
 [graph.edges.carry.custom]
 carry = ["task", "constraints", "acceptance", "project", "request", "architecture", "plan", "codebase", "changelog", "decisions", "discovery", "workflow", "baseline"]
 compact = ["conversation"]
-clear = ["scratch", "test_results"]
+clear = ["scratch", "test_results", "review_run", "verify_build", "verify_tests", "verify_run", "verify_exercise"]
 compact_prompt = "Summarize the review findings as a numbered list of required fixes."
 
 # ─── Stage 4b: Reassess ──────────────────────────────────────────────────────
@@ -723,26 +1016,44 @@ tools = ["submit_output"]
 max_iterations = 8
 allow_complete = true
 require_output = true
-output = { format = "markdown", instructions = "At most about 250 words. Sections, in this order: one sentence on the outcome; Files (one line each); Tests (commands and results); Beyond the focus (what you changed outside `focus` and why, or 'Nothing.'); Caveats. When `blockers` holds anything, lead with 'Blocked:' and the decision the user must make, with the options and your recommendation." }
+# Its instructions, schema and example are set from `CodeReport`.
+output = { format = "json" }
 system_prompt = """
-Report what you did, for the Project Agent and the user who asked for it.
-They will see the diff; what they cannot see is what you ran and decided.
+Report what you did, for the Project Agent and the user who asked for it,
+in the answer's fields. They will see the diff; what they cannot see is
+what you ran and decided.
 
-1. One sentence: what the change does now, or that it is incomplete or
-   blocked, and why.
-2. Files: each file you created, modified or deleted, one line each on what it
-   does now. `changelog` and `implementation` are the record.
-3. Tests: the commands you ran and their results, the tests you added or
-   changed, and whether anything regressed against `baseline`. Say plainly if
-   tests were not run, or failed, and name any command the user denied.
-4. Beyond the focus: what you changed outside `focus`, and why the task
-   needed it, one line each; "Nothing." when you stayed within it.
-5. Caveats: details you decided (`decisions`), anything you could not verify,
-   and loose ends.
+- outcome: one sentence: what the change does now, or that it is
+  incomplete or blocked, and why.
+- files: each file you created, modified or deleted, with what it does
+  now. `changelog` and `implementation` are the record.
+- verified: what was built, tested, run and exercised, from the step
+  regions (`verify_build`, `verify_tests`, `verify_run`,
+  `verify_exercise`): each step's outcome (passed, failed or not_run), its
+  command, and in detail its result, the tests you added or changed,
+  whether anything regressed against `baseline`, each item still open in
+  `failures`, any command the user denied, or why it could not run here.
+- beyond_focus: each file you changed outside `focus`, and why the task
+  needed it; empty when you stayed within it.
+- blocked: when `blockers` holds anything, each decision the user must
+  make, with the options and your recommendation, and say in outcome that
+  you changed nothing, or what you did change; empty otherwise.
+- caveats: details you decided (`decisions`), anything you could not
+  verify, what was not run (`workflow`'s RUNS HERE: the app, its engine),
+  each call nothing here confirmed, and loose ends.
+- bindings: each item value the code reads (`task` lists the items'
+  values), as {item, field, path, line}: the code file and the line that
+  reads it, quoting its key where the item's values file is read, or the
+  marked constant's own line. PolyWright checks each line against the code
+  and keeps only those that read; a value only loaded with its file, or
+  read for another item, is not read. A value no code reads is in no
+  binding: say why in caveats.
 
-If `blockers` holds anything, lead with "Blocked:" and that decision instead,
-and say that you changed nothing, or what you did change. Never claim a test
-passed that you did not see pass. Do not paste the code.
+Never claim a test passed that you did not see pass. Never say the change
+is verified, working or playable in a tool that did not run it (an engine,
+a browser, a device): name the checks that ran and what they cover; a
+script that reads the files proves how they are wired. Do not paste the
+code.
 
 Call submit_output once. When it is accepted, you are done: end your turn
 with a short reply and no tool call. Never submit the same answer again."""

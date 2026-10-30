@@ -20,10 +20,12 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use leviath_core::mime::{MimeRegistry, MimeType};
+use panel_spec::contract::image;
 use polywright_backend::tools::DispatchArgs;
 use polywright_backend::{AttachmentContent, TaskAttachment};
 use polywright_core::MARKER_DIR;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::pieces::PiecesJob;
 use polywright_core::kind::{KindCatalog, KindDef, KindRef, leviath_registry, project_registry};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{ItemPlan, TaskLanding};
@@ -41,6 +43,17 @@ pub(crate) const ATTACHMENTS: &str = "attachments";
 /// The context block an agent that makes pictures is told how to draw them
 /// in.
 pub(crate) const DRAWING: &str = "drawing";
+
+/// What the drawing guide adds when a slot keeps several still pieces (a
+/// tile set's tiles): a surface its set repeats is drawn edge to edge, not
+/// as a subject on a background. Live run 9's plan read the guide's
+/// "one subject, centered ... on a plain flat background" as the look of
+/// every tile, and its sky, dirt and stone tiles came back as framed
+/// blocks on a margin that showed as a grid in the map.
+const PIECES_GUIDE: &str = " A part of several pieces is the exception: a piece its words call \
+     a fill, a surface the set repeats side by side (ground, dirt, stone, water, sky), covers \
+     its whole picture edge to edge and tiles seamlessly, with no frame, border, outline or \
+     margin; a piece they call a subject is drawn as above.";
 
 /// The most files a dispatch attaches, its items' and the items they link
 /// to, so one dispatch can't flood its model with pictures.
@@ -90,6 +103,9 @@ pub(crate) struct Handed {
     /// What an agent that makes an animated part draws
     /// ([`crate::animate`]).
     pub(crate) animation: Option<(String, String)>,
+    /// What an agent that fills a part of several still pictures draws
+    /// ([`crate::pieces::inputs`]).
+    pub(crate) pieces: Vec<(String, String)>,
 }
 
 impl Handed {
@@ -188,13 +204,18 @@ impl Service {
             .project_specialist(&args.specialist)
             .map(|specialist| specialist.produces)
             .unwrap_or_default();
-        match produces.iter().any(|kind| kind.kind == key.kind) {
-            true => Ok(()),
-            false => Err(format!(
+        if !produces.iter().any(|kind| kind.kind == key.kind) {
+            return Err(format!(
                 "The {} specialist doesn't make {} items, so its output can't fill {key}. \
                  Leave target out, or dispatch a specialist that produces them.",
                 args.specialist, key.kind
-            )),
+            ));
+        }
+        // A sound or clip no model connected makes as long as its spec
+        // asks is refused here, before the run is paid for.
+        match self.length_refusal(target, args.slot.as_deref()) {
+            Some(problem) => Err(problem),
+            None => Ok(()),
         }
     }
 
@@ -224,11 +245,24 @@ impl Service {
             .and_then(|plan| {
                 let target = plan.target.as_ref().map(|key| &key.kind);
                 let aimed = crate::outputs::aimed(&plan.produces, target);
-                self.drawing_guide(aimed, plan.slot.as_deref())
+                let sheet = plan.pieces.as_ref().filter(|job| job.sheet.is_some());
+                // The sizes are the target item's own, as its spec resolves.
+                let fields = plan
+                    .target
+                    .as_ref()
+                    .and_then(|key| self.item(key).ok().flatten())
+                    .map(|item| item.fields)
+                    .unwrap_or_default();
+                self.drawing_guide(aimed, (plan.slot.as_deref(), sheet), &fields)
             })
             .map(|text| (DRAWING.to_string(), text));
         let job = plan.as_ref().and_then(|plan| plan.animation.as_ref());
         let animation = job.map(|job| (crate::animate::ANIMATION.to_string(), job.brief()));
+        let pieces = plan
+            .as_ref()
+            .and_then(|plan| plan.pieces.as_ref())
+            .map(crate::pieces::inputs)
+            .unwrap_or_default();
         // An animation's own frames are drawn again from the key pose and
         // the frame before, which its seeds give; its other files would
         // only crowd the attachments.
@@ -241,6 +275,7 @@ impl Service {
                 plan,
                 guide,
                 animation,
+                pieces,
                 ..Handed::default()
             });
         }
@@ -298,6 +333,7 @@ impl Service {
             plan,
             guide,
             animation,
+            pieces,
         })
     }
 
@@ -324,12 +360,14 @@ impl Service {
             None => None,
         };
         let at = (self.project.root.as_path(), copy);
-        plan.animation = crate::animate::prepare(
-            specialist,
-            args,
-            (&catalog, plan.target.as_ref(), target.as_ref()),
-            at,
-        )?;
+        let aimed = (&catalog, plan.target.as_ref(), target.as_ref());
+        plan.animation = crate::animate::prepare(specialist, args, aimed, at)?;
+        // A part of several still pictures is drawn a piece at a time; an
+        // animated one is drawn as its frames.
+        if plan.animation.is_none() {
+            let agent = (specialist, graph);
+            plan.pieces = crate::pieces::prepare(agent, args, aimed, at.0)?;
+        }
         Ok(plan)
     }
 
@@ -339,32 +377,95 @@ impl Service {
     /// alone; `None` when no slot does. An image model can't make a transparent picture or a size
     /// of its own, so it draws on a plain background and PolyWright cuts the
     /// subject out and scales it when it lands.
-    fn drawing_guide(&self, produces: Vec<&KindRef>, only: Option<&str>) -> Option<String> {
+    fn drawing_guide(
+        &self,
+        produces: Vec<&KindRef>,
+        (only, sheet): (Option<&str>, Option<&PiecesJob>),
+        fields: &serde_json::Map<String, Value>,
+    ) -> Option<String> {
         let (catalog, _) = self.kinds().ok()?;
         let mut text = String::new();
+        let mut pieces = false;
         for named in produces {
             let slots = named.slots(&catalog).into_iter();
             for slot in slots.filter(|slot| only.is_none_or(|only| only == slot.name)) {
-                let Some(image) = &slot.image else { continue };
-                let _ = writeln!(
-                    text,
-                    "- {}'s {} is kept as a picture of {}.",
-                    named.kind,
-                    slot.name,
-                    image.describe()
-                );
+                // The size is the target item's, as its spec resolves over
+                // the kind's (`fields` are the item's); the kind's alone
+                // when the item's isn't complete yet (a sheet whose tiles
+                // aren't named). An animation's frames have a guide of their
+                // own ([`crate::animate`]).
+                let spec = catalog
+                    .part_spec(named.kind.as_str(), &slot.name, fields)
+                    .and_then(Result::ok);
+                if slot.animation().is_some() {
+                    continue;
+                }
+                let still = spec
+                    .as_ref()
+                    .and_then(|spec| spec.picture_rules())
+                    .or_else(|| slot.image());
+                let Some(image) = still else { continue };
+                pieces |= crate::pieces::many_stills(slot);
+                // A sheet packed from its tiles is drawn a tile at a time:
+                // live run 12's brief asked for the 128x128 sheet itself.
+                let packed = sheet.filter(|job| job.kind == named.kind && job.slot == slot.name);
+                let _ = match packed.and_then(|job| job.sheet.map(|grid| (job, grid))) {
+                    Some((job, grid)) => {
+                        pieces = true;
+                        let (width, height) = grid.size;
+                        writeln!(
+                            text,
+                            "- {}'s {} is kept as one sheet of exactly {width}x{height} pixels, \
+                             its spec's grid, which PolyWright packs from its tiles, each drawn \
+                             as a picture of {}.",
+                            named.kind, slot.name, job.rules
+                        )
+                    }
+                    None => writeln!(
+                        text,
+                        "- {}'s {} is kept as a picture of {}.",
+                        named.kind,
+                        slot.name,
+                        image.describe()
+                    ),
+                };
+                // A set of pictures: each is a picture of its own, as the
+                // spec names it.
+                let set = spec.as_ref().filter(|_| slot.many);
+                let set = set.map(|spec| image::pieces_of(&spec.spec));
+                let set: Vec<String> = set
+                    .into_iter()
+                    .flatten()
+                    .map(|piece| match piece.look.is_empty() {
+                        true => piece.name,
+                        false => format!("{} ({})", piece.name, piece.look),
+                    })
+                    .collect();
+                if !set.is_empty() {
+                    let _ = writeln!(
+                        text,
+                        "  It is a set of {} separate pictures, one a file, each drawn alone: {}.",
+                        set.len(),
+                        set.join("; ")
+                    );
+                }
             }
         }
         (!text.is_empty()).then(|| {
             format!(
-                "{text}Draw each picture as one subject, centered and filling most of a square \
-                 frame, on a plain flat single-color background that the subject does not use. \
+                "{text}Draw each picture as one subject, centered and filling most of the frame, \
+                 in the proportions of the size its line gives, on a plain flat single-color \
+                 background that the subject does not use. \
                  Never a sheet, grid or set of several in one picture, even when asked for \
                  several things: draw the one that matters most, and say which others are left \
                  to draw. \
                  No checkerboard or transparency pattern, gradient, shadow, ground, border or \
                  text. PolyWright removes the background and scales the picture to its size, so \
-                 don't draw it small or ask for the size."
+                 don't draw it small or ask for the size.{}",
+                match pieces {
+                    true => PIECES_GUIDE,
+                    false => "",
+                }
             )
         })
     }
@@ -487,14 +588,18 @@ fn plan(specialist: &ProjectSpecialist, args: &DispatchArgs) -> Result<ItemPlan,
     });
     // A slot names a part of the target: with no target, it names nothing.
     let slot = args.slot.clone().filter(|_| target.is_some());
+    // A count is of the files of that slot: with none, it counts nothing.
+    let count = args.count.filter(|_| slot.is_some());
     Ok(ItemPlan {
         agent: specialist.id.clone(),
         produces: specialist.produces.clone(),
         from,
         target,
         slot,
+        count,
         prompt: args.task.clone(),
         animation: None,
+        pieces: None,
         makes: Vec::new(),
     })
 }
@@ -534,11 +639,13 @@ fn kind_line(text: &mut String, kind: &KindDef) {
             slot.name,
             slot.accepts.join(", ")
         );
-        if let Some(image) = &slot.image {
-            let _ = write!(text, " (kept as {})", image.describe());
-        }
-        if let Some(animation) = &slot.animation {
-            let _ = write!(text, " (animated: {})", animation.describe());
+        if let Some(contract) = slot.contract {
+            let _ = write!(text, " ({contract}");
+            if !slot.spec.is_empty() {
+                let spec = serde_json::Value::Object(slot.spec.clone());
+                let _ = write!(text, ": {}", panel_spec::contract::describe(&spec));
+            }
+            text.push(')');
         }
     }
     for link in &kind.refs {

@@ -107,11 +107,38 @@ pub(crate) fn rail(ui: &mut Ui, steps: &[&str], current: usize) {
         });
 }
 
+/// Which part of a step `add` is asked to draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Part {
+    /// The step itself, in the scrolling column.
+    Body,
+    /// The step's actions, pinned under the column so they stay in reach
+    /// however tall the step is.
+    Footer,
+}
+
 /// Draw the content area, with `add` in a centered reading column. A step
 /// that holds its own scrolling list, such as the conversation, asks for
-/// no `scroll`, and gets the full height.
-pub(crate) fn content(ui: &mut Ui, scroll: bool, add: &mut dyn FnMut(&mut Ui)) {
+/// no `scroll`, and gets the full height. A step with actions asks for them
+/// `pinned`: `add` is then asked for the [`Part::Footer`] first, which sits
+/// under the column with a line above it, and for the [`Part::Body`] in
+/// what is left.
+pub(crate) fn content(ui: &mut Ui, scroll: bool, pinned: bool, add: &mut dyn FnMut(&mut Ui, Part)) {
     let p = colors(ui);
+    if pinned {
+        let frame = egui::Frame::NONE.fill(p.base).inner_margin(Margin {
+            left: space::S40 as i8,
+            right: space::S40 as i8,
+            top: space::S16 as i8,
+            bottom: space::S16 as i8,
+        });
+        egui::Panel::bottom("polywright-creator-footer")
+            .frame(frame)
+            .resizable(false)
+            .show(ui, |ui| {
+                column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Footer));
+            });
+    }
     let frame = egui::Frame::NONE.fill(p.base).inner_margin(Margin {
         left: space::S40 as i8,
         right: space::S40 as i8,
@@ -124,11 +151,11 @@ pub(crate) fn content(ui: &mut Ui, scroll: bool, add: &mut dyn FnMut(&mut Ui)) {
                 .id_salt("polywright-creator-content")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    column(ui, shell::READING_WIDTH, add);
+                    column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Body));
                     ui.add_space(space::S24);
                 });
         } else {
-            column(ui, shell::READING_WIDTH, add);
+            column(ui, shell::READING_WIDTH, &mut |ui| add(ui, Part::Body));
         }
     });
 }

@@ -1,0 +1,120 @@
+# PolyWright's media reader: reads one item's picture or recording for a
+# heavy transform (regions of a picture, its text, a recording's words) and
+# hands what it found back as JSON, sent to Leviath as an inline run graph.
+#
+# read (one output stage)
+#
+# It only looks: every tool that writes or runs anything is denied for the
+# whole graph, and its one stage is offered submit_output alone. Its file
+# comes as an attachment. PolyWright sets the stage's model, by bare name,
+# to one Leviath's catalog says reads the file's type, and its output
+# schema and instructions to what the transform asks for.
+
+[graph]
+title = "PolyWright media reader"
+description = "Reads one item's picture or recording and hands back what a transform asks for, as JSON"
+entry = "read"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "deny", read_files = "deny", list_dir = "deny", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to read from the attached file, and the shape of the answer."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "constraints"
+type = { kind = "text", multiline = true }
+description = "Limits on the reading, one per line."
+binds = [{ region = "constraints" }]
+
+[[graph.inputs]]
+name = "acceptance"
+type = { kind = "text", multiline = true }
+description = "What a complete answer covers, one point per line."
+binds = [{ region = "acceptance" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML)."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "The user's latest messages, for intent."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "media"
+type = { kind = "text", multiline = true }
+description = "Which models make and read the project's media."
+binds = [{ region = "media" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted, in words. The media reader never asks."
+binds = [{ region = "autonomy" }]
+
+[[graph.inputs]]
+name = "items"
+type = { kind = "text", multiline = true }
+description = "The item whose file is read (its kind, id and what it holds). Its file is attached, in `attachments`."
+binds = [{ region = "items" }]
+
+[[graph.inputs]]
+name = "focus"
+type = { kind = "text", multiline = true }
+description = "What this work centres on, in words."
+binds = [{ region = "focus" }]
+
+[[graph.inputs]]
+name = "project_map"
+type = { kind = "text", multiline = true }
+description = "Where things live in the project, as orientation."
+binds = [{ region = "project_map" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The media reader needs a task: what to read.", volatility = "stable" },
+    { name = "constraints", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "acceptance", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "items", kind = "pinned", budget = "2%", volatility = "stable", description = "The item whose file is read. Its file is in `attachments`.", describe_in_prompt = true },
+    { name = "focus", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "attachments", kind = "pinned", budget = "40%", volatility = "stable", accepts = ["image/*", "audio/*", "video/*"], description = "The file to read, captioned with its item.", describe_in_prompt = true },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 20, eviction = { bulk = 10 } }, budget = { percent = "20%", max = 24000 } },
+]
+
+[[graph.stages]]
+name = "read"
+description = "Read the attached file and hand back what the task asks for"
+# PolyWright names the model, bare, from Leviath's catalog.
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 4
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object, as the task describes." }
+system_prompt = """
+You are PolyWright's media reader. The file in `attachments` is one item's
+picture or recording; `task` says what to read from it and the shape of
+the answer. Look at the file itself: never guess from its name. Hand the
+answer back as one JSON object (submit_output), nothing around it. When
+the file has nothing of what is asked (no text in a picture, no words in a
+recording), hand back the empty answer of that shape. Never ask anything.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call."""

@@ -249,7 +249,7 @@ fn panels(ui: &mut Ui, project: &Project, model: &Model, ui_state: &mut UiState)
                     match cells.get(index) {
                         Some(Some(view)) => {
                             let changed = workspace.changed.contains(&view.spec.id);
-                            let failed = model.pipes.failed(&view.spec.id);
+                            let failed = model.panels.failed(&view.spec.id);
                             if panel_card(ui, view, changed, failed).clicked() {
                                 chosen = Some(view.spec.id.clone());
                             }

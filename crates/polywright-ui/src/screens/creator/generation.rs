@@ -116,6 +116,9 @@ fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
 pub(crate) fn doing(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Writing the configuration",
+        CreationStep::MeasureMedia => "Asking each media model for a short sample",
+        CreationStep::DesignModel => "Designing each kind and its parts' specs",
+        CreationStep::ReviewModel => "Checking the model against your request",
         CreationStep::Scaffold => "Starting the setup",
         CreationStep::SlicePlan => "Planning the smallest working version",
         CreationStep::ApproveSlice => "Waiting for your OK to spend",

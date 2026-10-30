@@ -244,6 +244,7 @@ fn specialist() -> ProjectSpecialist {
                 {"name": "repair", "tools": ["edit_file", "shell", "submit_output"]}
             ]
         }),
+        stages: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }

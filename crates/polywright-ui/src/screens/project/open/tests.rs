@@ -1,13 +1,12 @@
 //! Opening what panels ask for: each target, and the toast for what isn't
 //! there.
 
-use pipeui_core::driver::DriverEvent;
+use polywright_core::worker::{HostedPanel, PanelEvent};
 use polywright_core::{Project, TaskStatus};
 use polywright_testkit::TempProject;
 use serde_json::json;
 
 use super::*;
-use crate::model::pipe::tests::panel;
 use crate::tests::fixtures::{Parts, decision, task};
 
 /// The request `value` describes.
@@ -18,15 +17,10 @@ fn asked(value: serde_json::Value) -> OpenRequest {
 /// Open each of `requests` as panel `tests` asked, in `project`; what the
 /// toasts say.
 fn open_all(parts: &mut Parts, project: &Project, requests: &[serde_json::Value]) -> Vec<String> {
+    let egui = Context::default();
     for request in requests {
-        let event = DriverEvent::Open {
-            panel: "tests".to_owned(),
-            node: "go".to_owned(),
-            request: asked(request.clone()),
-        };
-        parts.model.pipes.driver(event, &mut Vec::new());
+        super::request(&egui, &mut parts.ctx(project), &asked(request.clone()));
     }
-    opens(&Context::default(), &mut parts.ctx(project));
     let alerts = parts.model.take_alerts().into_iter();
     alerts
         .map(|alert| match alert {
@@ -77,7 +71,14 @@ fn panels_tasks_and_pages_open_and_what_isn_t_there_is_toasted() {
         name: "nowhere".to_owned(),
     };
     let mut parts = Parts::default();
-    parts.model.pipes.listed(vec![panel("todos", None)]);
+    let todos = HostedPanel {
+        id: "todos".to_owned(),
+        title: "Todos".to_owned(),
+        spec: None,
+        errors: Vec::new(),
+        saved: None,
+    };
+    parts.model.panels.apply(PanelEvent::Listed(vec![todos]));
     parts
         .model
         .tasks
@@ -147,8 +148,32 @@ fn settings_open_at_the_section_named() {
     open_all(&mut parts, &project, &[json!({"target": "settings"})]);
     assert_eq!(parts.ui_state.open_settings, Some(SettingsSection::General));
     let slugs: Vec<&str> = SettingsSection::ALL.iter().map(|s| s.slug()).collect();
-    assert_eq!(slugs, polywright_core::pipe_catalog::SETTINGS_SECTIONS);
+    assert_eq!(slugs, polywright_core::open_targets::SETTINGS_SECTIONS);
     for section in SettingsSection::ALL {
         assert_eq!(SettingsSection::from_slug(section.slug()), Some(section));
     }
+}
+
+#[test]
+fn a_clicked_item_opens_where_polywright_keeps_it() {
+    // Live run 11's Build Progress: a task's row clicked did nothing.
+    let at = |key: &str| item_request(key).map(|request| serde_json::to_value(request).unwrap());
+    assert_eq!(at("task/t1"), Some(json!({"target": "task", "id": "t1"})));
+    assert_eq!(
+        at("decision/d1"),
+        Some(json!({"target": "decision", "id": "d1"}))
+    );
+    assert_eq!(
+        at("panel/todos"),
+        Some(json!({"target": "panel", "id": "todos"}))
+    );
+    assert_eq!(at("agent/sprite-artist"), Some(json!({"target": "agents"})));
+    assert_eq!(
+        at("file/src/a.rs"),
+        Some(json!({"target": "file", "path": "src/a.rs"}))
+    );
+    // Nothing PolyWright has a place for, and no key at all.
+    assert_eq!(at("hero/hop"), None);
+    assert_eq!(at("file/../etc/passwd"), None);
+    assert_eq!(at("loose"), None);
 }

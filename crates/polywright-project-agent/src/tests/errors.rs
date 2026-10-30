@@ -274,8 +274,9 @@ fn messages_for_a_conversation_that_is_not_open_are_refused() {
 fn unknown_tools_and_bad_arguments_get_errors_the_agent_can_act_on() {
     let tools = "read_file, list_dir, search_files, check_environment, ask_user, record_assumption, \
                  dispatch_specialist, follow_up_task, task_status, stop_task, message_task, \
-                 create_specialist, check_capability, keep_attachment, save_item, read_panel, \
-                 panel_versions, restore_panel, report_bug, mystery_tool";
+                 create_specialist, check_capability, keep_attachment, save_item, find_items, \
+                 merge_items, place_output, read_panel, edit_panel, panel_versions, restore_panel, \
+                 report_bug, mystery_tool";
     let got = results(
         Rig::new(Vec::new()),
         vec![
@@ -422,4 +423,22 @@ fn the_reasoner_failing_ends_the_turn_with_a_notice() {
     );
     h.turn_finished();
     h.stop();
+}
+
+#[test]
+fn a_task_record_that_cant_be_saved_when_the_project_state_is_made_is_said() {
+    let unit = Rig::new(Vec::new()).without_state().unit();
+    let record = super::records::task(1, polywright_core::task::TaskStatus::Succeeded, &[]);
+    unit.service
+        .unsaved_tasks
+        .lock()
+        .unwrap()
+        .insert(record.id.clone(), record);
+    unit.rig.store.fail.set("save_task");
+    let manifest = polywright_core::manifest::ProjectManifest::named("demo");
+    unit.service.init_state(&manifest).unwrap();
+    let warned = unit.events().into_iter().any(|event| {
+        matches!(event, Event::Notice { text, .. } if text.starts_with("Could not save to .polywright/"))
+    });
+    assert!(warned, "the failed save is said");
 }

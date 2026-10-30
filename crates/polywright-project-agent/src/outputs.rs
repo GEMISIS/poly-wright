@@ -13,17 +13,26 @@
 //! one; in a slot that holds many, each takes the first name free of the
 //! item's files, the project's and those given to other tasks' files not
 //! landed yet, so two tasks filling one slot side by side both land. A
-//! file the run added somewhere else in the workspace moves there. The item's
-//! record is written beside it, `.polywright/items/<kind>/<id>.toml`, saying
-//! which agent made it, in which task, from which items and on what
-//! request. All of it lands with the task's other changes, through the same
-//! workspace, so History can undo it.
+//! file the run added somewhere else in the workspace moves there. The files
+//! land with the task's other changes, through the same workspace, so
+//! History can undo them. The item's record, saying which agent made it, in
+//! which task, from which items and on what request, is staged with the
+//! run's other outputs ([`polywright_context::stage`]) over the item as the
+//! task's copy had it, and placed through the store once the files landed
+//! ([`crate::place`]): held, for the conflict resolver, when the item
+//! changed meanwhile in a way it can't merge.
 //!
-//! A slot may say what its pictures must look like
-//! ([`ImageSpec`](polywright_core::kind::ImageSpec)): a sprite's slot says a
-//! size and a transparent background. A model draws large, on a background
+//! A slot's contract says what its pictures must look like
+//! ([`ImageSpec`](polywright_core::kind::ImageSpec), the contract's own): a
+//! sprite's slot says a size and a transparent background. A model draws
+//! large, on a background
 //! of its own, so such a picture is kept as PNG, cut out of its background,
 //! trimmed and scaled to the size ([`cutout`]).
+//!
+//! An animated part's frames ([`crate::animate`]) and a part's still
+//! pieces ([`crate::pieces`]) are handed back in staging folders of their
+//! own, and land as their jobs planned them: the frames as the part's
+//! sheet and index, each piece at its file, in the pieces' order.
 //!
 //! A new item is named after what its output is of: the name the run gave
 //! the file, else the subject of the request, else the kind, and never the
@@ -48,10 +57,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::Utc;
 use leviath_core::mime::{MimeRegistry, MimeType};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_backend::RunFile;
+use polywright_context::stage::StagedRun;
+use polywright_context::{Actor, Origin};
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance};
+use polywright_core::kind::PartSpec;
 use polywright_core::kind::animation::job::STAGING;
+use polywright_core::kind::pieces::{PieceShape, STAGING as PIECES_STAGING};
 use polywright_core::kind::{
     DEFAULT_LAYOUT_FILE, ImageSpec, KindCatalog, KindId, KindRef, Layout, PartSlot,
 };
@@ -65,7 +78,9 @@ use crate::redraw::Undrawn;
 use crate::service::Service;
 
 mod animation;
+mod contract;
 mod cutout;
+mod pieces;
 
 /// The extension of a file whose type names none.
 pub(crate) const NO_EXTENSION: &str = "bin";
@@ -83,8 +98,12 @@ struct Landing<'a> {
     plan: &'a ItemPlan,
     /// Its workspace.
     workspace: &'a Workspace,
-    /// The records in its workspace.
+    /// The records in its workspace: the items as the task was fed them.
     store: FsStateStore,
+    /// Where its records are staged, for placement once it lands.
+    staged: StagedRun,
+    /// The project's model, which its records are made over.
+    project: &'a dyn ItemStore,
     /// The files it added.
     added: Vec<String>,
     /// The project's kinds.
@@ -93,7 +112,42 @@ struct Landing<'a> {
     registry: MimeRegistry,
 }
 
+impl Landing<'_> {
+    /// The item `key` as the run has made it so far: staged, else what it
+    /// is made over ([`Landing::base`]).
+    fn load(&self, key: &ItemKey) -> Result<Option<ItemRecord>, String> {
+        let staged = self.staged.records().map_err(|error| error.to_string())?;
+        if let Some(record) = staged.into_iter().rev().find(|record| record.key() == *key) {
+            return Ok(Some(record));
+        }
+        self.base(key)
+    }
+
+    /// The item `key` a record of the run's is made over: as the project's
+    /// model has it now, else as the task's copy had it.
+    fn base(&self, key: &ItemKey) -> Result<Option<ItemRecord>, String> {
+        match self
+            .project
+            .load_item(key)
+            .map_err(|error| error.to_string())?
+        {
+            Some(record) => Ok(Some(record)),
+            None => self.store.load_item(key).map_err(|error| error.to_string()),
+        }
+    }
+}
+
 impl Service {
+    /// Remove the scratch folder of `record`'s workspace
+    /// ([`polywright_core::landing::SCRATCH`]): what its agents made only
+    /// to check their work, which never lands (gone already is as good as
+    /// removed).
+    pub(crate) fn clear_scratch(&self, record: &TaskRecord) {
+        if let Some(workspace) = self.lander.find(&record.id) {
+            let _ = std::fs::remove_dir_all(workspace.dir.join(polywright_core::landing::SCRATCH));
+        }
+    }
+
     /// Land the files `record`'s run handed back as the items its plan
     /// says, in its workspace, before the workspace's changes are read.
     /// Nothing happens unless the task succeeded with a plan, a run and a
@@ -125,6 +179,11 @@ impl Service {
             if let Some(workspace) = workspace.as_ref().filter(|_| animated) {
                 animation::clear(&workspace.dir);
             }
+            // Nor do a part's staged pieces.
+            let pieced = plan.is_some_and(|plan| plan.pieces.is_some());
+            if let Some(workspace) = workspace.as_ref().filter(|_| pieced) {
+                pieces::clear(&workspace.dir);
+            }
             return Kept::default();
         };
         let (catalog, registry) = match self.kinds() {
@@ -148,12 +207,23 @@ impl Service {
             plan,
             workspace,
             store: FsStateStore::new(&workspace.dir),
+            project: self.store.as_ref(),
+            staged: StagedRun::new(&self.project.root, &record.id.0),
             added,
             catalog,
             registry,
         };
         let outputs = result.outputs.clone();
-        let (mut kept, mut landed) = self.land_outputs(&landing, &outputs, &mut result.notes);
+        let mut misnamed = Vec::new();
+        let (mut kept, mut landed, aimed) =
+            self.land_outputs(&landing, &outputs, (&mut result.notes, &mut misnamed));
+        result.summary = restated(&result.summary, &misnamed);
+        retyped(&mut result.outputs, &misnamed);
+        // Fewer files than were asked for is said, never taken as done.
+        if let Some(short) = short(plan, aimed) {
+            result.notes.push(short.clone());
+            kept.push(short);
+        }
         let mut undrawn = None;
         if let Some(job) = &plan.animation {
             let drawn = self.land_animation(&landing, job, &mut result.notes);
@@ -164,13 +234,22 @@ impl Service {
                 Some(drawn) => Undrawn {
                     item: Some(drawn.key.clone()),
                     states: drawn.undrawn.clone(),
+                    short: drawn.short.clone(),
                 },
                 None => Undrawn {
                     item: plan.target.clone(),
                     states: job.states.iter().map(|plan| plan.name.clone()).collect(),
+                    short: Vec::new(),
                 },
             });
             kept.extend(drawn.map(|drawn| drawn.line));
+        }
+        let pieces = plan.pieces.as_ref().zip(plan.target.as_ref());
+        if let Some(drawn) =
+            pieces.and_then(|job| self.land_pieces(&landing, job, &mut result.notes))
+        {
+            landed += drawn.placed;
+            kept.push(drawn.line);
         }
         let redraw = plan.animation.as_ref().filter(|job| job.redraw.is_some());
         let missing = (landed == 0 && !plan.makes.is_empty()).then(|| match redraw {
@@ -185,22 +264,29 @@ impl Service {
     }
 
     /// Land each of `outputs` a produced kind takes, then record the items
-    /// they made; a line for each item recorded, saying its files, and how
-    /// many files landed.
+    /// they made; a line for each item recorded, saying its files, how
+    /// many files landed, and how many of them landed in the slot of the
+    /// target the plan aims at. A file kept as another type than the run
+    /// said it was (not a picture, which is redrawn to it) is listed in
+    /// `misnamed`, as the type said and the type it is.
     fn land_outputs(
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
-        notes: &mut Vec<String>,
-    ) -> (Vec<String>, usize) {
+        (notes, misnamed): (&mut Vec<String>, &mut Vec<Misnamed>),
+    ) -> (Vec<String>, usize, u32) {
         let mut landed = 0;
+        let mut aimed = 0;
         let mut keys: BTreeMap<KindId, Vec<ItemKey>> = BTreeMap::new();
         let mut made: BTreeMap<ItemKey, ItemRecord> = BTreeMap::new();
         let mut filled: BTreeSet<(ItemKey, String)> = BTreeSet::new();
         // An animation's staged frames and key pose are its own to assemble
         // ([`Service::land_animation`]), never parts of their own.
+        // So are a part's staged pieces ([`Service::land_pieces`]).
         let staged = |output: &RunOutput| {
-            output.path.starts_with(&format!("{STAGING}/")) && landing.plan.animation.is_some()
+            let plan = landing.plan;
+            (output.path.starts_with(&format!("{STAGING}/")) && plan.animation.is_some())
+                || (output.path.starts_with(&format!("{PIECES_STAGING}/")) && plan.pieces.is_some())
         };
         let outputs: Vec<&RunOutput> = outputs.iter().filter(|output| !staged(output)).collect();
         let lone = lone(landing, &outputs);
@@ -240,7 +326,7 @@ impl Service {
                 continue;
             }
             if !made.contains_key(&key) {
-                match landing.store.load_item(&key) {
+                match landing.load(&key) {
                     Ok(found) => {
                         let item = found
                             .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
@@ -262,10 +348,26 @@ impl Service {
             };
             match self.land_output(landing, output, (&key, &slot, held), mime) {
                 Ok(part) => {
+                    let real = part.blob.mime_type.to_string();
+                    if real != output.mime && !real.starts_with("image/") {
+                        misnamed.push(Misnamed {
+                            path: output.path.clone(),
+                            said: output.mime.clone(),
+                            real,
+                        });
+                    }
                     if one {
                         item.parts.retain(|kept| kept.slot != slot);
                     }
                     filled.insert((key.clone(), slot.clone()));
+                    let plan = landing.plan;
+                    let at = plan.target.as_ref() == Some(&key);
+                    aimed += u32::from(at && plan.slot.as_deref() == Some(slot.as_str()));
+                    let spec = landing
+                        .catalog
+                        .part_spec(key.kind.as_str(), &slot, &item.fields);
+                    let spec = spec.and_then(Result::ok);
+                    notes.extend(spec.and_then(|spec| contract::unmeasured(&spec, &slot)));
                     item.parts.push(part);
                     landed += 1;
                 }
@@ -284,7 +386,7 @@ impl Service {
                 kept.push(format!("Kept as {key}: {files}."));
             }
         }
-        (kept, landed)
+        (kept, landed, aimed)
     }
 
     /// Fetch `output`'s bytes and write them where `key`'s kind keeps
@@ -311,40 +413,74 @@ impl Service {
             .map_err(|error| format!("PolyWright couldn't fetch it: {error}"))?;
         // What the bytes are, whatever the run called them.
         let sniffed = landing.registry.sniff(&bytes);
-        let mime = match sniffed.as_ref() {
+        let mut mime = match sniffed.as_ref() {
             Some(real) => kept_as(landing, key, slot, mime, real)?,
             None => mime,
         };
-        let info = landing.registry.info(&mime);
-        let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
-        let layout = landing
-            .catalog
-            .get(key.kind.as_str())
-            .and_then(|kind| kind.layout.clone())
-            .unwrap_or_else(|| Layout::new(key.kind.as_str(), DEFAULT_LAYOUT_FILE));
-        let path = match held {
-            None => layout.path_for(&key.id.0, slot, 1, ext)?,
-            Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
-        };
         let made = sniffed.or_else(|| MimeType::parse(&output.mime).ok());
-        let spec = landing
-            .catalog
-            .slot(key.kind.as_str(), slot)
-            .and_then(|slot| slot.image.as_ref());
-        // A picture is redrawn or cut to fit when it can be; bytes that
-        // aren't a picture stay as they are, and the part says what they are.
-        let converted = match spec {
-            Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
-                Some(made_to_fit(&bytes, spec, &mime))
+        let kind = key.kind.as_str();
+        let found = landing.catalog.slot(kind, slot);
+        found.map(contract::sheet_refused).unwrap_or(Ok(()))?;
+        // The part is made to its spec: the item's own values over its
+        // kind's.
+        let record = landing
+            .load(key)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
+        let part = landing.catalog.part_spec(kind, slot, &record.fields);
+        let rules = part
+            .and_then(Result::ok)
+            .as_ref()
+            .and_then(PartSpec::picture_rules);
+        let rules = rules.or_else(|| found.and_then(PartSlot::image));
+        // A picture its slot makes demands of is cut out and scaled to
+        // them, whatever format it came in, and kept as PNG unless its
+        // slot keeps JPEG; one whose slot keeps none of its format is
+        // redrawn in one it does. A picture that can't be made to fit, or
+        // bytes that aren't the picture the run said, are not kept. Any
+        // other bytes stay as they are, and the part says what they are.
+        let picture = made.as_ref().is_some_and(|real| real.kind() == "image");
+        let converted = match &rules {
+            Some(rules) if picture => {
+                mime = still(&mime);
+                Some(made_to_fit(&bytes, rules, &mime))
             }
             _ if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) => {
                 Some(redraw(&bytes, &mime))
             }
             _ => None,
         };
-        if let Some(Ok(drawn)) = converted {
-            bytes = drawn;
+        if let Some(drawn) = converted {
+            bytes = drawn?;
         }
+        // Then held to its contract: what a part is, measured, against
+        // its spec, the one check every path shares. A sound or clip
+        // refused short teaches what its model makes ([`crate::limits`]).
+        let load = |key: &ItemKey| landing.load(key).ok().flatten();
+        let checked = contract::holds(
+            &landing.catalog,
+            &record,
+            slot,
+            (&bytes, mime.as_str()),
+            &load,
+        );
+        if let Err(problem) = checked {
+            let part = (&landing.catalog, &record, slot);
+            self.note_shortfall(landing.record, part, (&bytes, mime.as_str()));
+            return Err(problem);
+        }
+        let info = landing.registry.info(&mime);
+        let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
+        let layout = landing
+            .catalog
+            .get(kind)
+            .and_then(|kind| kind.layout.clone())
+            .unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
+        let path = match held {
+            None => layout.path_for(&key.id.0, slot, 1, ext)?,
+            Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
+        };
         let dir = &landing.workspace.dir;
         files::write_atomic(&dir.join(path.as_str()), &bytes)
             .map_err(|error| format!("PolyWright couldn't write {path}: {error}"))?;
@@ -375,9 +511,19 @@ impl Service {
             .iter()
             .chain(project.iter().flat_map(|item| &item.parts));
         let parts: BTreeSet<&str> = parts.map(|part| part.path.as_str()).collect();
-        let mut given = self.given_paths.lock().unwrap_or_else(|e| e.into_inner());
+        let mut given = self
+            .given_paths
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // A part's pieces are numbered from 1, unless the item holds its
+        // first under the bare name, from before ([`Layout::piece_path_for`]).
+        let bare = layout.path_for(&key.id.0, slot, 1, ext).ok();
+        let numbered = !bare.is_some_and(|bare| parts.contains(bare.as_str()));
         for n in 1..=MAX_TRIES {
-            let path = layout.path_for(&key.id.0, slot, n, ext)?;
+            let path = match numbered {
+                true => layout.piece_path_for(&key.id.0, slot, n, ext),
+                false => layout.path_for(&key.id.0, slot, n, ext),
+            }?;
             let at = path.as_str();
             let taken = parts.contains(at)
                 || given.contains(at)
@@ -425,6 +571,43 @@ impl Kept {
     }
 }
 
+/// A file the run handed back that was kept as another type than the run
+/// said it was.
+#[derive(Debug)]
+struct Misnamed {
+    /// The file, as the run handed it back.
+    path: String,
+    /// The type the run said it was.
+    said: String,
+    /// The type its bytes are.
+    real: String,
+}
+
+/// `summary`, what the run said, with each type in `misnamed` that a file
+/// was said to be, where it names a file (`(audio/wav, 724 KB)`), said as
+/// the type the file really is: live run 7's composer said "audio/wav"
+/// of the MP3 it made.
+fn restated(summary: &str, misnamed: &[Misnamed]) -> String {
+    let mut summary = summary.to_owned();
+    for Misnamed { said, real, .. } in misnamed {
+        for close in [",", ")"] {
+            summary = summary.replace(&format!("({said}{close}"), &format!("({real}{close}"));
+        }
+    }
+    summary
+}
+
+/// `outputs`, the files the run handed back as the task records them,
+/// each one in `misnamed` typed as what its bytes are: live run 11's music
+/// task kept `audio/wav` there for the MP3 it landed as `audio/mpeg`.
+fn retyped(outputs: &mut [RunOutput], misnamed: &[Misnamed]) {
+    for output in outputs {
+        if let Some(found) = misnamed.iter().find(|m| m.path == output.path) {
+            output.mime.clone_from(&found.real);
+        }
+    }
+}
+
 /// The type a file whose bytes are `real` is kept as in `key`'s `slot`,
 /// which [`place`] chose `mime` for from what the run said the file was. A
 /// picture stays `mime`: it is redrawn to it. Anything else is kept as what
@@ -449,6 +632,19 @@ fn kept_as(
              no {real}"
         )),
     }
+}
+
+/// What a task whose `plan` asked for a count of files in its target's
+/// slot says when only `aimed` of them landed there; `None` when all did,
+/// or none were counted (none landing is [`nothing_landed`]'s).
+fn short(plan: &ItemPlan, aimed: u32) -> Option<String> {
+    let (count, target, slot) = (plan.count?, plan.target.as_ref()?, plan.slot.as_ref()?);
+    (aimed > 0 && aimed < count).then(|| {
+        format!(
+            "Short: {aimed} of the {count} files asked for {target}'s {slot} were made. Ask for \
+             the rest again, one piece a file."
+        )
+    })
 }
 
 /// Why a task whose `plan` makes media failed when none of it landed, from
@@ -502,7 +698,7 @@ fn place<'a>(
     let found = fits(&mime).or_else(|| (mime.kind() == "image").then(redrawn).flatten());
     // A picture its slot makes demands of is kept as PNG, which has alpha.
     match found {
-        Some((_, slot, ref made)) if slot.image.is_some() && made.kind() == "image" => {
+        Some((_, slot, ref made)) if slot.image().is_some() && made.kind() == "image" => {
             redrawn().or(found)
         }
         other => other,
@@ -693,11 +889,44 @@ fn draw(picture: image::DynamicImage, to: &MimeType) -> Result<Vec<u8>, String> 
         .map_err(failed(to))
 }
 
-/// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG).
+/// The format a picture made to fit its rules is kept in: `mime` when it
+/// is one of [`STILL_FORMATS`], else PNG, which keeps a cut-out's
+/// transparency.
+fn still(mime: &MimeType) -> MimeType {
+    match STILL_FORMATS.contains(&mime.as_str()) {
+        true => mime.clone(),
+        false => MimeType::parse(STILL_FORMATS[0]).expect("PNG is a mime type"),
+    }
+}
+
+/// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG or JPEG).
 fn made_to_fit(bytes: &[u8], spec: &ImageSpec, to: &MimeType) -> Result<Vec<u8>, String> {
     let fitted = cutout::fit(&load(bytes, to)?, spec)
         .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;
     draw(fitted, to)
+}
+
+/// `bytes`, a piece of a part that keeps several still pictures, made to
+/// fit `spec` as what it is (`shape`, the word its plan wrote for it) and
+/// kept as `to`: see-through only as a PNG ([`cutout::fit_piece`]).
+fn piece_to_fit(
+    bytes: &[u8],
+    spec: &ImageSpec,
+    (shape, to): (Option<PieceShape>, &MimeType),
+) -> Result<Vec<u8>, String> {
+    draw(piece_fitted(bytes, spec, (shape, to))?, to)
+}
+
+/// `bytes`, a piece, made to fit `spec` as what it is (`shape`) for a file
+/// of the type `to`: see-through only as a PNG ([`cutout::fit_piece`]).
+fn piece_fitted(
+    bytes: &[u8],
+    spec: &ImageSpec,
+    (shape, to): (Option<PieceShape>, &MimeType),
+) -> Result<image::DynamicImage, String> {
+    let clear = to.as_str() == STILL_FORMATS[0];
+    cutout::fit_piece(&load(bytes, to)?, spec, (shape, clear))
+        .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))
 }
 
 /// The item `landing`'s `output` of `kind` fills: the plan's target when it
@@ -725,8 +954,7 @@ fn item_key(
             n => format!("{base}-{n}"),
         }),
     };
-    let free =
-        |key: &ItemKey| !taken.contains(key) && matches!(landing.store.load_item(key), Ok(None));
+    let free = |key: &ItemKey| !taken.contains(key) && matches!(landing.load(key), Ok(None));
     (1..=MAX_TRIES)
         .map(named)
         .find(free)
@@ -748,120 +976,32 @@ const GENERIC: [&str; 7] = [
     "picture",
 ];
 
-/// Words an instruction begins with, which say what to do rather than what
-/// of.
-const LEADING: [&str; 21] = [
-    "draw", "generate", "create", "make", "paint", "render", "produce", "design", "please", "a",
-    "an", "the", "new", "me", "some", "of", "for", "it", "this", "that", "them",
-];
-
-/// Words that say how many, or what form a picture takes, rather than what
-/// it is of: never part of a subject, wherever they are.
-const FORM: [&str; 17] = [
-    "one",
-    "two",
-    "three",
-    "single",
-    "another",
-    "few",
-    "several",
-    "transparent",
-    "pixel",
-    "art",
-    "pixelart",
-    "png",
-    "jpg",
-    "webp",
-    "background",
-    "style",
-    "styled",
-];
-
-/// Words after which a request says what a thing is for or how to make it,
-/// not what it is: a subject ends there.
-const AFTER_SUBJECT: [&str; 9] = [
-    "for", "in", "with", "to", "from", "on", "at", "using", "that",
-];
-
-/// The most words of a request's subject an id is made of.
-const SUBJECT_WORDS: usize = 4;
-
-/// The subject of `prompt`'s first clause, as an id: its words after the
-/// instruction ("make", "a"), without counts, sizes ("32x32") or form
-/// ("transparent pixel-art"), up to where it says what the thing is for;
-/// after "of", what it is of ("a sprite of a fire imp" is "fire-imp").
-fn subject_of(prompt: &str) -> String {
-    let clause = prompt
-        .split(['.', ',', ';', ':', '(', '\n'])
-        .next()
-        .unwrap_or_default();
-    let mut subject: Vec<&str> = Vec::new();
-    for word in clause
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-    {
-        let lower = word.to_ascii_lowercase();
-        // A size ("32x32") or a stray letter (the s of "sprite(s)") names
-        // nothing.
-        let sized = lower.chars().any(|c| c.is_ascii_digit()) || lower.len() < 2;
-        if lower == "of" {
-            subject.clear();
-        } else if AFTER_SUBJECT.contains(&lower.as_str()) && !subject.is_empty() {
-            break;
-        } else if !sized && !LEADING.contains(&lower.as_str()) && !FORM.contains(&lower.as_str()) {
-            subject.push(word);
-        }
-    }
-    subject.truncate(SUBJECT_WORDS);
-    words(&subject.join(" "))
-}
-
-/// What a new item of `kind` made from `output` is called: the name the run
-/// gave the file, else the subject of the request, else the kind's own id.
-/// Never the task's title, which names the dispatch (a button's "generate
-/// sprites"), not the thing.
+/// What a new item of `kind` made from `output` is called, when the
+/// dispatch declared none (its `target` names the item, new or not, and
+/// [`item_key`] takes that first): the name the run gave the file, else
+/// the kind's own id. Never words read out of the request or the task's
+/// title: a request's words name an item `could-you` from "Please could you
+/// draw…",
+/// and the title names the dispatch (a button's "generate sprites"), not
+/// the thing.
 fn item_name(landing: &Landing<'_>, kind: &KindId, output: &RunOutput) -> String {
     let title = words(&landing.record.title);
     let usable = |id: &String| {
-        let bare = id.strip_suffix("-image").unwrap_or(id);
-        !bare.is_empty()
-            && bare != title
-            && !bare
+        !id.is_empty()
+            && *id != title
+            && !id
                 .split('-')
                 .all(|word| GENERIC.contains(&word) || word.chars().all(|c| c.is_ascii_digit()))
     };
-    let file = output
+    output
         .name
         .rsplit('/')
         .next()
         .and_then(|name| name.split('.').next())
         .map(words)
         .map(|id| id.strip_suffix("-image").unwrap_or(&id).to_string())
-        .filter(|id| usable(id));
-    file.or_else(|| requested(&landing.plan.prompt, kind).filter(|id| usable(id)))
+        .filter(|id| usable(id))
         .unwrap_or_else(|| slug(kind.as_str()))
-}
-
-/// Subjects that only say which kind of thing was asked for.
-const BARE_SUBJECTS: [&str; 6] = ["sprite", "sprites", "entry", "entries", "item", "items"];
-
-/// What the panel dispatch's own sentences about its items begin with.
-const NOTES: [&str; 2] = ["The panel names no items", "Work on these items"];
-
-/// What a request is of: its first paragraph whose subject says more than
-/// the kind of thing asked for ("a sprite"), as a panel's own prompt does
-/// and the user's words after it do not; none when no paragraph does. A
-/// panel's note on which items it named is not a request.
-fn requested(prompt: &str, kind: &KindId) -> Option<String> {
-    prompt
-        .split("\n\n")
-        .filter(|paragraph| !NOTES.iter().any(|note| paragraph.starts_with(note)))
-        .map(subject_of)
-        .find(|subject| {
-            !subject.is_empty()
-                && subject != kind.as_str()
-                && !BARE_SUBJECTS.contains(&subject.as_str())
-        })
 }
 
 /// `id` as a title to read: "blue-slime" is "Blue slime".
@@ -910,8 +1050,9 @@ fn kept_files(item: &ItemRecord) -> String {
     files.join(", ")
 }
 
-/// Record `item` in `landing`'s workspace, with its provenance, unless it
-/// breaks its kind; what went wrong is a note. Whether it was recorded.
+/// Stage `item` for placement, with its provenance, over the item as
+/// `landing`'s workspace has it, unless it breaks its kind; what went wrong
+/// is a note. Whether it was staged.
 fn record(
     landing: &Landing<'_>,
     key: ItemKey,
@@ -924,6 +1065,7 @@ fn record(
         task: Some(landing.record.id.clone()),
         from: plan.from.clone(),
         prompt: Some(plan.prompt.clone()),
+        ..Provenance::default()
     });
     if item.created.is_none() {
         fill_title(&mut item, &landing.catalog);
@@ -939,7 +1081,16 @@ fn record(
         ));
         return false;
     }
-    match landing.store.save_item(&item) {
+    // Placed through the store once the task's files landed.
+    let fed = landing.base(&key).ok().flatten();
+    let actor = Actor::Agent {
+        id: plan.agent.clone(),
+        run: Some(landing.record.id.0.clone()),
+    };
+    let origin = Origin::Placement {
+        run: landing.record.id.0.clone(),
+    };
+    match landing.staged.stage_record(item, fed, actor, origin) {
         Ok(()) => true,
         Err(error) => {
             notes.push(format!("PolyWright couldn't record {key}: {error}"));

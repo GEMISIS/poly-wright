@@ -350,7 +350,7 @@ fn config_row(present: bool, initializing: bool) -> Row {
         item: Item::ProjectConfig,
         state,
         value,
-        details: "Kept in the project’s .polywright folder: project.toml and workspace.toml."
+        details: "Kept in the project’s .polywright folder: project.toml and workspace.yaml."
             .to_string(),
     }
 }

@@ -13,9 +13,9 @@
 //! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--profile NAME] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
 //!
 //! Two commands are hidden, for the task runner to start:
-//! `polywright panel-check-mcp --work DIR --project DIR [--storage WHERE]`
-//! serves the panel builders' check over MCP on stdin and stdout
-//! ([`polywright_project_agent::panel_check`]), and `polywright models-mcp
+//! `polywright context-mcp --project DIR --run RUN` serves the model store
+//! to an agent's run over MCP on stdin and stdout
+//! ([`polywright_project_agent::context_mcp`]), and `polywright models-mcp
 //! --desk DIR` serves the agent creator's model tools
 //! ([`polywright_project_agent::model_tools`]).
 //!
@@ -216,14 +216,26 @@ pub enum CliCommand {
     /// report what to fix
     #[command(name = "surface-test", after_help = SURFACE_TEST_HELP)]
     SurfaceTest(SurfaceTestArgs),
-    /// Serve the panel builders' check over MCP on stdin and stdout, for
-    /// the task runner to start
-    #[command(name = "panel-check-mcp", hide = true)]
-    PanelCheck(PanelCheckArgs),
     /// Serve the agent creator's model tools over MCP on stdin and stdout,
     /// for the task runner to start
     #[command(name = "models-mcp", hide = true)]
     ModelsMcp(ModelsMcpArgs),
+    /// Serve the model store to an agent's run over MCP on stdin and
+    /// stdout, for the task runner to start
+    #[command(name = "context-mcp", hide = true)]
+    ContextMcp(ContextMcpArgs),
+}
+
+/// Arguments to the hidden `polywright context-mcp`.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct ContextMcpArgs {
+    /// The project
+    #[arg(long, value_name = "DIR")]
+    pub project: PathBuf,
+
+    /// The run, whose desk says what it may do
+    #[arg(long, value_name = "RUN")]
+    pub run: String,
 }
 
 /// Arguments to the hidden `polywright models-mcp`.
@@ -232,22 +244,6 @@ pub struct ModelsMcpArgs {
     /// The run's desk: the snapshot it reads, and where registrations go
     #[arg(long, value_name = "DIR")]
     pub desk: PathBuf,
-}
-
-/// Arguments to the hidden `polywright panel-check-mcp`.
-#[derive(Debug, Clone, PartialEq, Eq, Args)]
-pub struct PanelCheckArgs {
-    /// The task's workspace, where its builders write
-    #[arg(long, value_name = "DIR")]
-    pub work: PathBuf,
-
-    /// The project
-    #[arg(long, value_name = "DIR")]
-    pub project: PathBuf,
-
-    /// Where the panels are kept: committed or local
-    #[arg(long, value_name = "WHERE", default_value = "committed", value_parser = ["committed", "local"])]
-    pub storage: String,
 }
 
 /// Options for the window, shared by `open`, `new` and the bare command

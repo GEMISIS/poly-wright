@@ -1,0 +1,234 @@
+//! What the media models were seen to make at most, learned as a piece
+//! lands and held to before the next is paid for
+//! ([`polywright_core::capability::limits`]).
+//!
+//! Live run 16's model designer asked for 60 s of level music; the music
+//! model made 30.8 s, twice, and landing refused both. Nothing in Leviath's
+//! catalog says how long a model's clip can be, so PolyWright learns it
+//! from what lands:
+//!
+//! - **Learning** ([`Service::note_shortfall`]): a sound or clip landing
+//!   refuses for its length, shorter than its spec asked, is kept in the
+//!   user's settings by the bare name of the model that made it: the one
+//!   the stage making that family runs on now, as the agent's graph names
+//!   it once routed ([`Service::made_on`]), the way a provider's refusal
+//!   is laid to one ([`crate::media_refusal`]). A success never writes.
+//! - **Holding to** ([`Service::ceilings`]): the models set up that could
+//!   make each media type for each purpose have a ceiling once every one
+//!   was seen to fall short. The design check refuses a kind's spec over
+//!   it (the proposal's, the model designer's through its desk), the gap
+//!   review says which unmade part is over it
+//!   ([`Service::over_limit_parts_of`]), and a dispatch of such a part is
+//!   refused before it starts ([`Service::length_refusal`]): the Project
+//!   Agent's, a panel button's, and a slice piece's. Each says the one
+//!   finding ([`over_limit`]).
+
+use chrono::Utc;
+use panel_spec::contract::ContractError;
+use panel_spec::contract::media::{AudioSpec, VideoSpec};
+use polywright_context::measure;
+use polywright_core::capability::limits::{self, Ceiling, ceiling_of, exceeds, over_limit};
+use polywright_core::capability::overlaps;
+use polywright_core::capability::resolve::{Catalog, bare_id};
+use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::{Contract, KindCatalog, KindDef, PartSlot};
+use polywright_core::specialist::stage_models;
+use polywright_core::task::TaskRecord;
+use serde_json::{Value, json};
+
+use crate::data_parts::said;
+use crate::designing::Ready;
+use crate::repair;
+use crate::service::Service;
+
+/// The part of `def` a task filling its sound or clip makes: the one
+/// named `slot`, else the first that holds a sound or clip.
+pub(crate) fn timed_slot<'a>(def: &'a KindDef, slot: Option<&str>) -> Option<&'a PartSlot> {
+    let timed = |contract: Contract| matches!(contract, Contract::Audio | Contract::Video);
+    def.parts
+        .iter()
+        .filter(|part| slot.is_none_or(|named| named == part.name))
+        .find(|part| part.contract.is_some_and(|c| timed(c.contract)))
+}
+
+/// The length the part `slot` of `record` is made at, as `catalog`
+/// resolves its spec for the item, with its contract; `None` for a part
+/// that is no sound or clip, or whose spec says no length.
+fn asked_length(catalog: &KindCatalog, record: &ItemRecord, slot: &str) -> Option<(Contract, f64)> {
+    let kind = record.kind.as_str();
+    let spec = catalog
+        .part_spec(kind, slot, &record.fields)
+        .and_then(Result::ok)?;
+    let seconds = match spec.contract.contract {
+        Contract::Audio => AudioSpec::of(&spec.spec).and_then(|audio| audio.seconds),
+        Contract::Video => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
+        _ => None,
+    }?;
+    Some((spec.contract.contract, seconds))
+}
+
+/// The length `bytes` (a file of the type `mime`) runs, in seconds, when
+/// it is a sound or clip.
+fn made_length(bytes: &[u8], mime: &str) -> Option<f64> {
+    measure::facts(bytes, mime).ok()?.seconds()
+}
+
+/// The problem with the part `part` of `record`, of the kind `def`, when
+/// its spec asks for a longer sound or clip than `ceilings` say any model
+/// that could make it was seen to make ([`over_limit`]); `None` when it
+/// asks within, asks no length, or nothing is known to be short.
+pub(crate) fn over_limit_part(
+    ceilings: &[Ceiling],
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    (def, part): (&KindDef, &PartSlot),
+) -> Option<ContractError> {
+    let (contract, seconds) = asked_length(catalog, record, &part.name)?;
+    let limit = ceiling_of(ceilings, def, part)?;
+    exceeds(seconds, limit).then(|| over_limit(contract, seconds, limit))
+}
+
+impl Service {
+    /// The most the models set up were seen to make of each media type
+    /// for each purpose ([`limits::ceilings`]); none, and no model read,
+    /// when nothing was ever seen to be short.
+    pub(crate) fn ceilings(&self) -> Vec<Ceiling> {
+        let limits = self.user_settings().limits;
+        if limits.is_empty() {
+            return Vec::new();
+        }
+        let Ok(snapshot) = self.snapshot() else {
+            return Vec::new();
+        };
+        let catalog = Catalog {
+            models: &snapshot.0,
+            providers: &snapshot.1,
+            order: &snapshot.2,
+        };
+        limits::ceilings(&catalog, &self.unfit_marks(), &limits)
+    }
+
+    /// The known limits as the model designer is told them:
+    /// `{"<model>": {"seconds": <the most it made>}}`.
+    pub(crate) fn known_limits(&self) -> Value {
+        let limits = self.user_settings().limits;
+        let known = limits.iter().filter_map(|(model, seen)| {
+            let seconds = seen.made()?;
+            Some((model.clone(), json!({"seconds": seconds})))
+        });
+        Value::Object(known.collect())
+    }
+
+    /// Why a task filling `target`'s part `slot` (else its first sound or
+    /// clip) can't start, in a sentence: the part's spec asks for more
+    /// than every model that could make it was seen to make, so the run
+    /// would be refused at landing. `None` with no such part, or when a
+    /// model may well make it.
+    pub(crate) fn length_refusal(&self, target: &str, slot: Option<&str>) -> Option<String> {
+        let key = ItemKey::parse(target).ok()?;
+        let (catalog, _) = self.kinds().ok()?;
+        let def = catalog.get(key.kind.as_str())?;
+        let part = timed_slot(def, slot)?;
+        let record = self
+            .item(&key)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
+        let ceilings = self.ceilings();
+        let error = over_limit_part(&ceilings, &catalog, &record, (def, part))?;
+        let named = format!("{key}'s {}", part.name);
+        Some(format!(
+            "Not started, so nothing was spent: {}.",
+            said(&named, &[error])
+        ))
+    }
+
+    /// Each sound or clip of the items of `kind` not made yet whose spec
+    /// asks for more than `ceilings` say can be made, a line each
+    /// ([`over_limit_part`]), as the gap review says a part that breaks
+    /// its contract.
+    pub(crate) fn over_limit_parts_of(
+        &self,
+        ceilings: &[Ceiling],
+        catalog: &KindCatalog,
+        kind: &KindDef,
+    ) -> Vec<String> {
+        if ceilings.is_empty() {
+            return Vec::new();
+        }
+        let items = self.model().backend().load_items(&kind.id);
+        let items = items.unwrap_or_default().into_iter();
+        let live = items.filter(|item| item.tombstone.is_none());
+        let mut lines = Vec::new();
+        for item in live {
+            let unmade = kind
+                .parts
+                .iter()
+                .filter(|part| !item.parts.iter().any(|held| held.slot == part.name));
+            for part in unmade {
+                if let Some(error) = over_limit_part(ceilings, catalog, &item, (kind, part)) {
+                    let named = format!("{}'s {}", item.key(), part.name);
+                    lines.push(said(&named, &[error]));
+                }
+            }
+        }
+        lines
+    }
+
+    /// Keep what landing learned of `task`'s model from `bytes` (a file of
+    /// the type `mime`) refused for the part `slot` of `record`: when it
+    /// is a sound or clip shorter than the spec asked, and the model that
+    /// made it is known ([`Self::made_on`]), the shortfall goes in the
+    /// user's settings ([`limits::note_shortfall`]). Anything else is no
+    /// news.
+    pub(crate) fn note_shortfall(
+        &self,
+        task: &TaskRecord,
+        (catalog, record, slot): (&KindCatalog, &ItemRecord, &str),
+        (bytes, mime): (&[u8], &str),
+    ) {
+        let Some((_, asked)) = asked_length(catalog, record, slot) else {
+            return;
+        };
+        let Some(made) = made_length(bytes, mime) else {
+            return;
+        };
+        if !exceeds(asked, made) {
+            return;
+        }
+        let Some(model) = self.made_on(task, mime) else {
+            return;
+        };
+        let mut settings = self.user_settings();
+        let noted = limits::note_shortfall(&mut settings.limits, &model, (asked, made), Utc::now());
+        if noted && let Err(error) = self.settings.save(&settings) {
+            self.warn(format!("Could not save your settings: {error}"));
+        }
+    }
+
+    /// The bare name of the model `task`'s project agent makes files of
+    /// the type `mime` on: the one its stage that writes that family runs
+    /// on now, as its graph names it once routed (the graph a dispatch
+    /// runs, where a saved agent's media stage is routed and so says what
+    /// it writes). `None` for a task that is no project agent's, whose
+    /// agent has no such stage, or whose agent waits for a model.
+    pub(crate) fn made_on(&self, task: &TaskRecord, mime: &str) -> Option<String> {
+        let specialist = self.project_specialist(&task.specialist)?;
+        let (kinds, registry) = self.kinds().ok()?;
+        let Ok(Ready::Run(definition)) = self.ready(&specialist) else {
+            return None;
+        };
+        let stage = repair::stage_needs_for(&specialist, &definition.graph, &kinds, &registry)
+            .into_iter()
+            .find(|stage| stage.writes.iter().any(|family| overlaps(family, mime)))?;
+        stage_models(&definition.graph)
+            .into_iter()
+            .filter(|named| named.stage == stage.stage)
+            .flat_map(|named| named.models)
+            .next()
+            .map(|model| bare_id(&model).to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests;

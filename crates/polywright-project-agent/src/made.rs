@@ -25,16 +25,116 @@
 //! ([`crate::repair::media_stages`]), and given a purpose.
 
 use leviath_core::mime::MimeRegistry;
+use panel_spec::contract::media::{AudioSpec, VideoSpec};
+use polywright_backend::Parameters;
+use polywright_backend::tools::DispatchArgs;
+use polywright_core::capability::resolve::bare_id;
 use polywright_core::capability::{ModelInfo, overlaps};
-use polywright_core::kind::{KindCatalog, KindRef};
+use polywright_core::item::ItemKey;
+use polywright_core::kind::{Contract, KindCatalog, KindRef};
+use polywright_core::specialist::stage_models;
 use polywright_core::task::MADE_REGION;
 use serde_json::{Map, Value, json};
 
 use crate::designing::is_named;
 use crate::repair::{media_types, push_new, stage_needs};
+use crate::service::Service;
 
 /// The share of the window [`MADE_REGION`] gets when PolyWright adds it.
 const MADE_BUDGET: &str = "2%";
+
+/// The model parameter Leviath's providers read a sound's or clip's length
+/// from, in whole seconds.
+pub(crate) const DURATION: &str = "duration";
+
+/// Send each stage of `graph` that makes a sound or clip (its writes are
+/// audio or video) the length `seconds`, as [`DURATION`] in its model's
+/// `params.extra`, rounded up to a whole second (Leviath refuses a
+/// fraction, and a provider asked for nothing runs at its own default,
+/// which can be longer and cost more); the stages set. Only a stage whose
+/// first model `takes` the parameter is sent it: a provider drops one its
+/// model doesn't list (a music model on a gateway makes what it makes
+/// whatever it is sent), so a stage whose model isn't known to take it is
+/// sent nothing, and its brief states the length alone. A design never
+/// bakes one in: it would be the same for every item.
+pub(crate) fn set_length(
+    graph: &mut Value,
+    registry: &MimeRegistry,
+    seconds: f64,
+    takes: &dyn Fn(&str) -> bool,
+) -> Vec<String> {
+    let whole = seconds.ceil().max(1.0);
+    let timed = |pattern: &String| pattern.starts_with("audio/") || pattern.starts_with("video/");
+    let named = stage_models(graph);
+    let makers: Vec<usize> = stage_needs(graph, registry)
+        .iter()
+        .enumerate()
+        .filter(|(_, need)| need.writes.iter().any(timed))
+        .map(|(at, _)| at)
+        .filter(|at| {
+            let first = named.get(*at).and_then(|stage| stage.models.first());
+            first.is_some_and(|model| takes(model))
+        })
+        .collect();
+    let mut set = Vec::new();
+    for at in makers {
+        let stage = &mut graph["stages"][at];
+        stage["model"]["params"]["extra"][DURATION] = json!(whole);
+        set.push(stage["name"].as_str().unwrap_or_default().to_string());
+    }
+    set
+}
+
+impl Service {
+    /// Send the length the dispatch `args` makes its media at, when its
+    /// target's part says one ([`Self::spec_length`]), to the stages of
+    /// `graph` that make it on a model that takes it ([`set_length`]).
+    pub(crate) fn send_length(&self, args: &DispatchArgs, graph: &mut Value) {
+        let seconds = self.spec_length(args.target.as_deref(), args.slot.as_deref());
+        if let (Some(seconds), Ok((_, registry))) = (seconds, self.kinds()) {
+            let known = self.model_parameters();
+            let takes = |model: &str| {
+                let listed = known.get(bare_id(model));
+                listed.is_some_and(|listed| listed.iter().any(|name| name == DURATION))
+            };
+            set_length(graph, &registry, seconds, &takes);
+        }
+    }
+
+    /// The request parameters each model takes, by its bare name, where the
+    /// backend lists them; none when it lists none or can't be read.
+    fn model_parameters(&self) -> Parameters {
+        let listed = self.runtime.block_on(self.backend.model_parameters());
+        listed.unwrap_or_else(|error| {
+            tracing::warn!(%error, "the models' parameters could not be read");
+            Parameters::new()
+        })
+    }
+
+    /// The length the part a task fills on `target` (`kind/id`) is made
+    /// at: the item's `audio@1` or `video@1` spec's `seconds`, resolved as
+    /// the item is saved (the part `slot`, else the first such part of its
+    /// kind). `None` with no target, no such part, or no `seconds`.
+    pub(crate) fn spec_length(&self, target: Option<&str>, slot: Option<&str>) -> Option<f64> {
+        let target = ItemKey::parse(target?).ok()?;
+        let (catalog, _) = self.kinds().ok()?;
+        let fields = self
+            .item(&target)
+            .ok()
+            .flatten()
+            .map(|item| item.fields)
+            .unwrap_or_default();
+        let def = catalog.get(target.kind.as_str())?;
+        let slot = crate::limits::timed_slot(def, slot)?;
+        let spec = catalog
+            .part_spec(target.kind.as_str(), &slot.name, &fields)
+            .and_then(Result::ok)?;
+        match spec.contract.contract {
+            Contract::Audio => AudioSpec::of(&spec.spec).and_then(|audio| audio.seconds),
+            _ => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
+        }
+    }
+}
 
 /// The one tool a stage that makes media may name: an output stage's.
 const SUBMIT: &str = "submit_output";
@@ -119,10 +219,10 @@ fn drop_tools(stage: &mut Value) {
     if tools.len() == before {
         return;
     }
-    if let Some(stage) = stage.as_object_mut() {
+    stage.as_object_mut().into_iter().for_each(|stage| {
         stage.remove("tool_routing");
         stage.remove("allow_blocking_tools");
-    }
+    });
 }
 
 /// Which of `wanted` the first model `stage` declares that `models` knows
@@ -130,11 +230,9 @@ fn drop_tools(stage: &mut Value) {
 fn made_by(stage: &Value, models: &[ModelInfo], wanted: &[String]) -> Vec<String> {
     let declared = stage["model"]["models"].as_array().into_iter().flatten();
     let named = declared.filter_map(|entry| {
-        let model = entry["model"].as_str()?;
-        Some(match entry["provider"].as_str() {
-            Some(provider) => format!("{provider}/{model}"),
-            None => model.to_string(),
-        })
+        entry["model"]
+            .as_str()
+            .map(|model| polywright_core::capability::resolve::bare_id(model).to_string())
     });
     let known = named
         .filter_map(|name| models.iter().find(|model| is_named(model, &name)))

@@ -101,10 +101,3 @@ fn an_excerpt_finds_its_line_and_keeps_to_it() {
     assert_eq!(excerpt("a", 2, 1), None);
     assert_eq!(rest_from("é}", 1, 2), "é}");
 }
-
-#[test]
-fn a_parse_says_what_it_parsed_or_why_not() {
-    assert_eq!(parse::<Value>("[1]"), Ok(serde_json::json!([1])));
-    let error = parse::<Value>("[1]]").unwrap_err();
-    assert!(error.contains("extra closing `]`"), "{error}");
-}

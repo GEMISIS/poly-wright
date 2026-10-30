@@ -4,6 +4,7 @@
 //! is sent, and kept as part of the project when the Project Agent's
 //! keep_attachment asks.
 
+use polywright_context::{Actor, Origin};
 use std::io::Cursor;
 use std::sync::Arc;
 
@@ -123,9 +124,14 @@ impl Service {
                 kind: KindId::new(kind::CONVERSATION).expect("a core kind's id is valid"),
                 id: ItemId(conversation.0.clone()),
             });
-            self.store
-                .save_item(&record)
-                .map_err(|error| format!("PolyWright couldn't keep {}: {error}", staged.name))?;
+            polywright_context::store::apply_record(
+                self.store.as_ref(),
+                record,
+                Actor::User,
+                Origin::System,
+                None,
+            )
+            .map_err(|error| format!("PolyWright couldn't keep {}: {error}", staged.name))?;
             attached.push(Attachment {
                 item,
                 name: staged.name,
@@ -172,7 +178,7 @@ impl Service {
         let slot = slot(&catalog, &key.kind, args.slot.as_deref(), &part)?;
         // An animated part is its index, frames and key pose together: one
         // file kept as it would replace them all.
-        if slot.animation.is_some() {
+        if slot.animation().is_some() {
             return Err(format!(
                 "{key}'s {} is an animation: its frames are drawn by the agent that makes {} \
                  items, or edited in an animation editor, never kept from one file. Dispatch \
@@ -218,9 +224,14 @@ impl Service {
             ));
         }
         self.write_kept(&path, &part, &replaced)?;
-        self.store
-            .save_item(&record)
-            .map_err(|error| format!("PolyWright couldn't save {key}: {error}"))?;
+        polywright_context::store::apply_record(
+            self.store.as_ref(),
+            record,
+            Actor::User,
+            Origin::System,
+            None,
+        )
+        .map_err(|error| format!("PolyWright couldn't save {key}: {error}"))?;
         Ok(format!(
             "Kept {from} as {key}'s {}: {path}. Its record says it came from {from}.",
             slot.name
@@ -231,7 +242,7 @@ impl Service {
     /// there already with other bytes that isn't one of `replaced`.
     fn write_kept(
         &self,
-        path: &pipeui_core::path::ProjectPath,
+        path: &panel_spec::path::ProjectPath,
         part: &PartRef,
         replaced: &[PartRef],
     ) -> Result<(), String> {

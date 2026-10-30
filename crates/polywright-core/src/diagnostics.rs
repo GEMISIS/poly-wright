@@ -55,7 +55,7 @@ pub enum BundleItemKind {
     /// the system's credential store, which no bundle reads.
     Settings,
     /// The project's PolyWright configuration: `.polywright/project.toml`
-    /// and `workspace.toml`.
+    /// and `workspace.yaml`.
     ProjectConfig,
     /// The task runner's own diagnostics (`lev rage --about setup`).
     LeviathDiagnostics,

@@ -10,7 +10,19 @@ use crate::tests::support::*;
 
 fn asked() -> DesignAsk {
     let args = serde_json::from_value(creating(true, Vec::new())).unwrap();
-    (args, None)
+    DesignAsk {
+        args,
+        id: None,
+        said: "Check my meshes".to_owned(),
+        call: "call_1".to_owned(),
+    }
+}
+
+impl Service {
+    /// The verdict on `submission`, as Leviath reads it.
+    fn check_design(&self, asked: &DesignAsk, submission: &str) -> Value {
+        verdict(&self.checked_design(asked, submission))
+    }
 }
 
 fn validated(rig: &Rig) -> usize {
@@ -72,29 +84,84 @@ fn an_answer_that_is_not_a_definition_or_has_a_bad_id_is_refused_without_the_ret
 }
 
 #[test]
-fn a_definition_followed_by_stray_text_passes_and_a_broken_one_is_still_refused() {
+fn only_one_whole_definition_passes_and_anything_around_it_is_refused() {
     let unit = Rig::new(Vec::new()).unit();
     let design = draft("mesh-checker", true, &["read_file"]);
-    // The live Audio Composer's refused submissions closed one brace too
-    // many; others end with a code fence or a note.
+    // The live Audio Composer's submissions closed one brace too many;
+    // others end with a code fence or a note. Leviath's schema refuses
+    // them first; PolyWright never reads past them either.
     for after in ["}", "\n```", "\n\nNote: the brief stage reads the items."] {
         let verdict = unit
             .service
             .check_design(&asked(), &format!("{design}{after}"));
-        assert_eq!(verdict, json!({"ok": true}), "{after:?}");
+        assert_eq!(verdict["ok"], false, "{after:?}");
     }
-    let (args, id) = asked();
-    let drafted = unit
-        .service
-        .drafted(&args, id.as_deref(), &format!("{design}}}"));
-    assert!(drafted.is_ok());
+    assert_eq!(
+        unit.service
+            .check_design(&asked(), &format!("  {design}\n")),
+        json!({"ok": true})
+    );
+    let asked = asked();
+    let drafted = unit.service.drafted(
+        &asked.args,
+        None,
+        &format!("{design}}}"),
+        crate::designing::By::Creator(&asked.said),
+    );
+    assert!(drafted.is_err());
+    // A field the schema doesn't have is refused, never dropped.
+    let mut extra: Value = serde_json::from_str(&design).unwrap();
+    extra["notes"] = json!("more");
+    let verdict = unit.service.check_design(&asked, &extra.to_string());
+    assert_eq!(verdict["ok"], false);
     // A value cut short is broken, whatever follows.
     let cut: String = design.chars().take(design.len() / 2).collect();
-    let verdict = unit.service.check_design(&asked(), &format!("{cut}\n```"));
+    let verdict = unit.service.check_design(&asked, &format!("{cut}\n```"));
     let reason = verdict["reason"].as_str().unwrap();
     assert!(
         reason.contains("is not a specialist definition"),
         "{reason}"
+    );
+}
+
+#[test]
+fn only_the_user_s_own_words_ask_for_a_model_never_the_request_s_purpose() {
+    // Live run 10: the Project Creator's reason for the Composer named
+    // lyria-3-clip-preview, and the design kept it "because you asked for
+    // it". The user never named a model.
+    let unit = Rig::new(Vec::new()).unit();
+    unit.rig
+        .backend
+        .inner
+        .on_models(Ok(vec![crate::tests::kinds::muse()]));
+    let mut design: serde_json::Value =
+        serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).unwrap();
+    design["graph"]["stages"][0]["model"] =
+        json!({"models": [{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]});
+    let design = design.to_string();
+    let mut asked = asked();
+    asked.args.purpose = "Check the game's meshes for holes, on gpt-5.5".to_owned();
+    let verdict = unit.service.check_design(&asked, &design);
+    assert_eq!(verdict["ok"], false, "{verdict}");
+    let reason = verdict["reason"].as_str().unwrap();
+    assert!(reason.contains("Stage 'inspect' names gpt-5.5"), "{reason}");
+    // The user's own words do.
+    asked.said = "Check my meshes, on GPT-5.5 please".to_owned();
+    let verdict = unit.service.check_design(&asked, &design);
+    assert_eq!(verdict, json!({"ok": true}));
+    let drafted = unit
+        .service
+        .drafted(
+            &asked.args,
+            None,
+            &design,
+            crate::designing::By::Creator(&asked.said),
+        )
+        .map(Design::by_creator)
+        .unwrap_or_else(|_| panic!("the design is read"));
+    assert_eq!(
+        drafted.specialist.model_reason,
+        "PolyWright kept gpt-5.5 on the inspect stage: you asked for it."
     );
 }
 
@@ -112,7 +179,7 @@ fn a_design_that_cannot_be_checked_now_passes_for_the_check_after_the_run() {
 }
 
 #[test]
-fn each_check_on_the_desk_is_answered_and_refusals_are_counted_up_to_the_most() {
+fn each_check_on_the_desk_is_answered_and_the_most_refusals_stop_the_run() {
     let unit = Rig::new(Vec::new()).unit();
     let dir = tempfile::tempdir().unwrap();
     let desk = ModelDesk {
@@ -135,12 +202,18 @@ fn each_check_on_the_desk_is_answered_and_refusals_are_counted_up_to_the_most() 
     assert_eq!(refusals, 3);
     assert_eq!(answer("1")["ok"], false);
     assert_eq!(answer("2")["ok"], false);
-    // Answered checks are not asked again; past the most refusals, the
-    // next passes for the check after the run.
+    // The most refusals are kept for the task's end, which fails with
+    // them; no design passes unchecked.
+    let said = unit.service.refused_design(&asked.key()).unwrap();
+    assert!(said.starts_with(GAVE_UP), "{said}");
+    assert!(said.contains("is not a specialist definition"), "{said}");
+    assert_eq!(unit.service.refused_design(&asked.key()), None, "said once");
+    // Answered checks are not asked again; past the most refusals, a
+    // submission is still refused.
     ask("3", "still not json");
     let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
-    assert_eq!(refusals, MOST_REFUSALS);
-    assert_eq!(answer("3"), json!({"ok": true}));
+    assert_eq!(refusals, MOST_REFUSALS + 1);
+    assert_eq!(answer("3")["ok"], false);
     // A run that wasn't asked for a design has each submission pass.
     ask("4", "not json");
     assert_eq!(unit.service.answer_designs(&desk, None, 0), 0);
@@ -170,4 +243,48 @@ fn the_desk_watcher_answers_design_checks_for_the_run_it_was_given() {
     let text = std::fs::read_to_string(folder.join("1.answer.json")).unwrap();
     let verdict: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(verdict["ok"], false);
+}
+
+#[test]
+fn a_design_making_two_kinds_one_after_another_branches_by_the_task() {
+    // Live run 6: the Sprite Artist's brief led to the character sheets,
+    // which led to the tiles, so a tile set's task drew a character sheet.
+    let rig = Rig::new(Vec::new());
+    for kind in crate::pieces::tests::hop_kinds() {
+        use polywright_context::testing::Seed as _;
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    let agent = crate::pieces::tests::sprite_artist();
+    let design = json!({
+        "id": agent.id,
+        "name": agent.name,
+        "description": agent.description,
+        "read_only": false,
+        "produces": agent.produces,
+        "stages": agent.stages,
+        "graph": agent.graph,
+    });
+    let asked = asked();
+    let drafted = unit
+        .service
+        .drafted(
+            &asked.args,
+            None,
+            &design.to_string(),
+            crate::designing::By::Creator(&asked.said),
+        )
+        .unwrap_or_else(|_| panic!("the design is read"));
+    let edges = drafted.specialist.graph["edges"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let leads = |from: &str, to: &str| {
+        edges
+            .iter()
+            .any(|edge| edge["from"] == from && edge["to"] == to && edge.get("when").is_none())
+    };
+    assert!(!leads("make_character_sheets", "make_tiles"));
+    assert!(leads("brief_and_style", "make_tiles"));
+    assert!(leads("make_character_sheets", "deliver"));
 }

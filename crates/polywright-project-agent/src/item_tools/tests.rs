@@ -1,7 +1,9 @@
 //! save_item: the Project Agent's own items, with their fields, links and
 //! text.
 
-use polywright_backend::tools::ItemLinks;
+use polywright_backend::tools::{FindItemsArgs, ItemLinks, MergeItemsArgs, PlaceOutputArgs};
+use polywright_context::testing::Seed;
+use polywright_core::conversation::Answer;
 use polywright_core::kind::KindDef;
 use polywright_core::store::ItemStore;
 use serde_json::{Map, Value, json};
@@ -40,6 +42,23 @@ name = "Note"
 [[parts]]
 name = "body"
 accepts = ["text/*"]
+"#,
+        r#"
+id = "memo"
+name = "Memo"
+internal = true
+fields = { type = "object", properties = { title = { type = "string" } } }
+"#,
+        r#"
+id = "level"
+name = "Level"
+fields = { type = "object", properties = { title = { type = "string" } } }
+[[parts]]
+name = "tilemap"
+accepts = ["application/json"]
+[layout]
+folder = "levels"
+file = "{id}-{slot}.{ext}"
 "#,
         r#"
 id = "odd"
@@ -91,6 +110,27 @@ fn text(slot: &str, content: &str) -> Option<ItemText> {
 
 fn load(unit: &Unit, text: &str) -> ItemRecord {
     unit.service.store.load_item(&key(text)).unwrap().unwrap()
+}
+
+#[test]
+fn a_data_part_is_saved_as_the_type_its_slot_takes() {
+    // A level's tile map is JSON: written as markdown, the slot refused it
+    // and the whole level went unsaved.
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Pondside"})),
+            text: text("tilemap", "{\"rows\": [\"..P..\"]}"),
+            ..saving("level", "pondside")
+        })
+        .unwrap();
+    assert_eq!(
+        said,
+        "Made level/pondside. Its tilemap is levels/pondside-tilemap.json."
+    );
+    let level = load(&unit, "level/pondside");
+    assert_eq!(level.parts[0].blob.mime_type.as_str(), "application/json");
 }
 
 #[test]
@@ -163,6 +203,53 @@ fn an_item_is_made_with_its_fields_links_and_script() {
 }
 
 #[test]
+fn a_save_refused_after_its_text_was_written_puts_the_file_back() {
+    let unit = story();
+    let root = unit.rig.project.root.clone();
+    let script = root.join("scenes/pilot-script.md");
+    // A new item whose record can't be saved leaves no file behind.
+    unit.rig.store.fail.set("save_item");
+    let said = unit.service.save_item(&SaveItemArgs {
+        text: text("script", "# Pilot\n"),
+        ..saving("scene", "pilot")
+    });
+    assert!(said.is_err());
+    assert!(!script.exists(), "nothing written");
+    unit.rig.store.fail.clear("save_item");
+    unit.service
+        .save_item(&SaveItemArgs {
+            text: text("script", "# Pilot\n"),
+            ..saving("scene", "pilot")
+        })
+        .unwrap();
+    // A change refused before its part takes the file keeps the old text.
+    unit.rig.store.fail.set("save_item");
+    let said = unit.service.save_item(&SaveItemArgs {
+        fields: fields(json!({"title": "New"})),
+        text: text("script", "# Rewritten\n"),
+        ..saving("scene", "pilot")
+    });
+    assert!(said.is_err());
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), "# Pilot\n");
+    unit.rig.store.fail.clear("save_item");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cant_be_put_back_is_logged() {
+    use std::os::unix::fs::PermissionsExt;
+    let _t = polywright_testkit::tracing_guard();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.md");
+    std::fs::write(&file, "x").unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+    put_back(&file, None);
+    put_back(&file, Some(b"y"));
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
+}
+
+#[test]
 fn save_item_is_a_tool_the_project_agent_calls() {
     let rig = Rig::new(vec![
         calls(vec![call(
@@ -179,6 +266,27 @@ fn save_item_is_a_tool_the_project_agent_calls() {
     h.turn_finished();
     let (said, failed) = result_of(&h.requests(2)[1], "s");
     assert!(!failed && said == "Made shot/storm.", "{said}");
+}
+
+#[test]
+fn a_command_item_is_the_project_agents_to_make_but_no_other_core_kind() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&SaveItemArgs {
+            fields: fields(
+                json!({"title": "Run tests", "argv": ["cargo", "test"], "category": "check"}),
+            ),
+            ..saving("command", "test")
+        })
+        .unwrap();
+    assert!(said.contains("command/test"), "{said}");
+    let made = load(&unit, "command/test");
+    assert_eq!(made.fields["argv"], json!(["cargo", "test"]));
+    for core in ["task", "agent", "panel", "decision", "conversation"] {
+        let refused = unit.service.save_item(&saving(core, "x")).unwrap_err();
+        assert!(refused.starts_with("There is no project kind"), "{refused}");
+    }
 }
 
 #[test]
@@ -204,19 +312,20 @@ fn what_cannot_be_saved_says_why_and_writes_nothing() {
         ..saving("scene", "pilot")
     };
     assert_eq!(refused(write("nope")), "A scene has no part \"nope\".");
-    // A slot is never refused a file for its type: text saved to a picture
-    // slot is kept as text, and the record says so.
-    assert_eq!(
-        unit.service.save_item(&write("still")).unwrap(),
-        "Made scene/pilot. Its still is scenes/pilot-still.md."
+    // A slot takes only the types it says: text for a picture slot is
+    // refused, and nothing is written.
+    assert!(
+        refused(write("still")).contains("which still does not take"),
+        "refused"
     );
-    let saved = unit
-        .service
-        .store
-        .load_item(&key("scene/pilot"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved.parts[0].blob.mime_type.as_str(), "text/markdown");
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot"))
+            .unwrap()
+            .is_none()
+    );
+    assert!(!unit.rig.project.root.join("scenes/pilot-still.md").exists());
     assert!(
         !refused(SaveItemArgs {
             text: text("body", "words"),
@@ -274,4 +383,290 @@ fn what_cannot_be_saved_says_why_and_writes_nothing() {
     unit.rig.store.fail.clear("save_item");
     unit.rig.store.fail.set("load_kinds");
     assert!(!refused(saving("scene", "pilot")).is_empty());
+}
+
+#[test]
+fn an_item_that_may_exist_already_is_not_made_twice() {
+    let unit = story();
+    let said = unit
+        .service
+        .save_item(&saving("character", "mira"))
+        .unwrap();
+    assert_eq!(said, "Saved character/mira.");
+    let mut twin = load(&unit, "character/mira");
+    twin.id = polywright_core::ItemId("twin".to_owned());
+    let candidates = vec![polywright_context::registry::Candidate::same_key(&twin)];
+    let said = refused("character/twin", &Refusal::PossibleDuplicate { candidates });
+    assert!(said.starts_with("character/twin may already be in the project as character/twin"));
+    let failed = Refusal::Failed {
+        message: "disk full".to_owned(),
+    };
+    assert_eq!(
+        refused("a/b", &failed),
+        "PolyWright couldn't save a/b: disk full"
+    );
+}
+
+#[test]
+fn items_are_found_merged_and_outputs_placed() {
+    let unit = story();
+    let found = |args: FindItemsArgs| unit.service.find_items_call(&args).unwrap();
+    let all = found(FindItemsArgs {
+        kind: Some("shot".to_owned()),
+        ..FindItemsArgs::default()
+    });
+    assert_eq!(all, "- shot/opening \"The opening\" (version 1)");
+    let unnamed = found(FindItemsArgs {
+        kind: Some("character".to_owned()),
+        ..FindItemsArgs::default()
+    });
+    assert_eq!(unnamed, "- character/mira (version 1)");
+    assert_eq!(
+        found(FindItemsArgs {
+            name_like: Some("zebra".to_owned()),
+            ..FindItemsArgs::default()
+        }),
+        "No item matches."
+    );
+    // An agent's own items are merged at once: the duplicate is left a
+    // tombstone.
+    for (kind, id, title) in [
+        ("memo", "a", "Another"),
+        ("memo", "b", "Other"),
+        ("scene", "a", "Another"),
+        ("scene", "b", "Other"),
+    ] {
+        unit.service
+            .save_item(&SaveItemArgs {
+                fields: fields(json!({"title": title})),
+                ..saving(kind, id)
+            })
+            .unwrap();
+    }
+    let conversation = unit.service.open_conversation();
+    let _ = unit.events();
+    let merging = |survivor: &str, duplicate: &str| {
+        let merge = MergeItemsArgs {
+            survivor: survivor.to_owned(),
+            duplicate: duplicate.to_owned(),
+        };
+        unit.service.merge_items_call(&conversation, &merge)
+    };
+    let said = merging("memo/a", "memo/b").unwrap();
+    assert!(said.starts_with("Merged memo/b into memo/a"), "{said}");
+    assert!(said.contains("Both had title"), "{said}");
+    assert!(load(&unit, "memo/b").tombstone.is_some());
+    assert!(merging("memo/a", "memo/b").is_err(), "merged once");
+    assert!(
+        merging("memo/a", "memo/ghost")
+            .unwrap_err()
+            .starts_with("There is no item memo/ghost")
+    );
+    assert!(merging("nope", "memo/b").is_err());
+    // Items the user sees are theirs to merge: a card asks, and "Keep
+    // both" merges nothing.
+    let said = merging("scene/a", "scene/b").unwrap();
+    assert!(said.starts_with("Asked the user"), "{said}");
+    assert!(load(&unit, "scene/b").tombstone.is_none(), "not yet");
+    let asked: Vec<Question> = unit.events().iter().filter_map(question_of).collect();
+    assert_eq!(asked.len(), 1);
+    assert!(asked[0].prompt.contains("Merge scene/b into scene/a?"));
+    unit.service
+        .answer_question(&conversation, &asked[0].id, &Answer::Option(1));
+    assert!(load(&unit, "scene/b").tombstone.is_none(), "kept both");
+    // "Merge them" merges.
+    merging("scene/a", "scene/b").unwrap();
+    let asked: Vec<Question> = unit.events().iter().filter_map(question_of).collect();
+    unit.service
+        .answer_question(&conversation, &asked[0].id, &Answer::Option(0));
+    assert!(load(&unit, "scene/b").tombstone.is_some(), "merged");
+    // A card the survivor changed under merges nothing.
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "C"})),
+            ..saving("scene", "c")
+        })
+        .unwrap();
+    merging("scene/a", "scene/c").unwrap();
+    let asked: Vec<Question> = unit.events().iter().filter_map(question_of).collect();
+    unit.service
+        .save_item(&SaveItemArgs {
+            fields: fields(json!({"title": "Changed"})),
+            ..saving("scene", "a")
+        })
+        .unwrap();
+    unit.service
+        .answer_question(&conversation, &asked[0].id, &Answer::Option(0));
+    let _ = unit.events();
+    assert!(
+        load(&unit, "scene/c").tombstone.is_none(),
+        "held, not merged"
+    );
+    // Placed: the entry waits for the user, pointed at its item.
+    let root = unit.rig.project.root.clone();
+    inbox::append(&root, &entry("scene/a", "delete it")).unwrap();
+    let place = |entry: &str, target: &str, why: &str| {
+        unit.service.place_output_call(&PlaceOutputArgs {
+            entry: entry.to_owned(),
+            target: target.to_owned(),
+            why: why.to_owned(),
+        })
+    };
+    let said = place("e1", "scene/a", "It is the pilot's.").unwrap();
+    assert!(said.contains("for scene/a"), "{said}");
+    let waiting = inbox::read(&root).unwrap();
+    assert_eq!(waiting[0].target.as_deref(), Some("scene/a"));
+    assert_eq!(waiting[0].diff, "It is the pilot's.\ndelete it");
+    place("e1", "scene/a", " ").unwrap();
+    assert_eq!(
+        inbox::read(&root).unwrap()[0].diff,
+        "It is the pilot's.\ndelete it"
+    );
+    assert!(
+        place("e9", "scene/a", "")
+            .unwrap_err()
+            .starts_with("There is no inbox entry")
+    );
+    assert!(
+        place("e1", "scene/ghost", "")
+            .unwrap_err()
+            .starts_with("There is no item")
+    );
+    assert!(place("e1", "nope", "").is_err());
+    // An inbox or kinds that can't be read.
+    let path = inbox::inbox_path(&root);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(
+        place("e1", "scene/a", "")
+            .unwrap_err()
+            .starts_with("PolyWright couldn't update")
+    );
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        unit.service
+            .find_items_call(&FindItemsArgs::default())
+            .is_err()
+    );
+}
+
+/// An inbox entry `e1` deleting `item`, saying `diff`.
+fn entry(item: &str, diff: &str) -> inbox::InboxEntry {
+    inbox::InboxEntry {
+        id: "e1".to_owned(),
+        run: "r".to_owned(),
+        proposal: Envelope::new(
+            Mutation::DeleteItem {
+                item: item.to_owned(),
+            },
+            project_agent(),
+            Origin::System,
+        ),
+        target: None,
+        diff: diff.to_owned(),
+        created: Utc::now(),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_why_that_cant_be_written_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let unit = story();
+    let root = unit.rig.project.root.clone();
+    inbox::append(&root, &entry("character/mira", "")).unwrap();
+    let local = root.join(".polywright/local");
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let said = unit.service.place_output_call(&PlaceOutputArgs {
+        entry: "e1".to_owned(),
+        target: "character/mira".to_owned(),
+        why: "because".to_owned(),
+    });
+    std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        said.unwrap_err()
+            .starts_with("PolyWright couldn't update the inbox")
+    );
+}
+
+#[test]
+fn the_project_agent_calls_its_model_tools() {
+    use polywright_backend::tools::{EDIT_PANEL, FIND_ITEMS, MERGE_ITEMS, PLACE_OUTPUT};
+    let rig = Rig::new(vec![
+        calls(vec![
+            call("f", FIND_ITEMS, json!({"kind": "shot"})),
+            call(
+                "m",
+                MERGE_ITEMS,
+                json!({"survivor": "shot/opening", "duplicate": "shot/ghost"}),
+            ),
+            call(
+                "p",
+                PLACE_OUTPUT,
+                json!({"entry": "e", "target": "shot/opening"}),
+            ),
+            call("e", EDIT_PANEL, json!({"id": "ghost", "patch": {}})),
+        ]),
+        reply("Done."),
+    ]);
+    with_story(&rig);
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Tidy up");
+    h.turn_finished();
+    let request = &h.requests(2)[1];
+    let (found, failed) = result_of(request, "f");
+    assert!(!failed && found.contains("shot/opening"), "{found}");
+    assert!(result_of(request, "m").1);
+    assert!(result_of(request, "p").1);
+    assert!(result_of(request, "e").1);
+    h.stop();
+}
+
+#[test]
+fn a_text_that_cant_be_copied_to_check_says_why() {
+    use leviath_core::mime::{Blob, MimeRegistry, MimeType};
+    let temp = tempfile::tempdir().unwrap();
+    // Where the copy would go is a file.
+    let blocked = temp.path().join("blocked");
+    std::fs::write(&blocked, "a file").unwrap();
+    let path = panel_spec::path::ProjectPath::new("story/script.md").unwrap();
+    let blob = Blob::new(MimeType::parse("text/markdown").unwrap(), b"Once".to_vec());
+    let part = PartRef::describe("script", path, &blob, &MimeRegistry::builtin());
+    let written = (part, b"Once".to_vec());
+    let said = rehearsal_copy(Some(&written), &blocked)
+        .err()
+        .unwrap_or_default();
+    assert!(
+        said.starts_with("PolyWright couldn't check story/script.md: "),
+        "{said}"
+    );
+    // With nothing written there is nothing to copy.
+    assert!(rehearsal_copy(None, &blocked).is_ok());
+}
+
+#[test]
+fn a_save_whose_check_copy_cannot_be_made_writes_nothing() {
+    let unit = story();
+    let temp = tempfile::tempdir().unwrap();
+    let blocked = temp.path().join("blocked");
+    std::fs::write(&blocked, "a file").unwrap();
+    let said = unit
+        .service
+        .save_item_in(
+            &SaveItemArgs {
+                text: text("script", "Once"),
+                ..saving("scene", "pilot")
+            },
+            &blocked,
+        )
+        .unwrap_err();
+    assert!(said.starts_with("PolyWright couldn't check "), "{said}");
+    assert!(
+        unit.service
+            .store
+            .load_item(&key("scene/pilot"))
+            .unwrap()
+            .is_none()
+    );
 }

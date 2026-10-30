@@ -30,7 +30,7 @@ impl Service {
         let need = self.media_need(media)?;
         let snapshot = self.snapshot().ok()?;
         let routed = self.route_stages(std::slice::from_ref(&need), Scope::Agent, &snapshot);
-        let status = waits(&routed.first()?.pick)?;
+        let status = routed.first().and_then(|routed| waits(&routed.pick))?;
         let content = need.content();
         let purpose = need.purpose.clone().unwrap_or_default().replace('_', " ");
         let kind = need.writes[0]
@@ -78,9 +78,14 @@ impl Service {
                 }
             }
         }
+        // What the kind and its slot say it is comes before the piece's
+        // words: live run 8's sound effects ("Springy boing on jump") said
+        // nothing, so they ran on no model made for them.
+        let kind_words = format!("{} {} {}", kind.name, kind.description, slot.description);
         let purpose = slot
             .purpose
             .clone()
+            .or_else(|| one_purpose(mime, &kind_words))
             .or_else(|| purposes::infer(mime, &words))?;
         Some(StageNeed {
             stage: media.slot.trim().to_string(),
@@ -90,3 +95,16 @@ impl Service {
         })
     }
 }
+
+/// The one purpose `words` say the media `mime` is for; `None` when they
+/// say none, or several.
+fn one_purpose(mime: &str, words: &str) -> Option<String> {
+    let mut said = purposes::infer_all(mime, words);
+    match said.len() {
+        1 => said.pop(),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests;

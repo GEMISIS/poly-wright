@@ -12,7 +12,7 @@ fn put(root: &Path, path: &str, text: &str) {
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    put(root, ".polywright/panels/a.json", "{\"id\": \"a\"}\n");
+    put(root, ".polywright/panels/a.yaml", "{\"id\": \"a\"}\n");
     put(root, ".polywright/panels/a/transforms/t.js", "one");
     put(root, ".polywright/panels/a/web/deep/page.html", "<p>");
     put(root, ".polywright/panels/a/data.json", "{}");
@@ -84,7 +84,7 @@ fn record_keeps_a_new_state_once_and_counts_up() {
     assert_eq!((second.seq, second.summary.as_str()), (2, "1 file changed"));
     put(
         root,
-        ".polywright/panels/a.json",
+        ".polywright/panels/a.yaml",
         "{\"id\": \"a\", \"x\": 1}\n",
     );
     std::fs::remove_file(root.join(".polywright/panels/a/web/deep/page.html")).unwrap();
@@ -114,7 +114,7 @@ fn a_panel_with_no_file_has_nothing_to_record() {
 #[test]
 fn a_local_panel_is_recorded_where_it_is_kept() {
     let dir = tempfile::tempdir().unwrap();
-    put(dir.path(), ".polywright/local/panels/b.json", "{}\n");
+    put(dir.path(), ".polywright/local/panels/b.yaml", "{}\n");
     let version = record(dir.path(), "b", ChangedBy::You, "")
         .unwrap()
         .unwrap();
@@ -186,7 +186,7 @@ fn a_kept_state_is_put_back_whole() {
     let kept = load(root, "a", 1).unwrap();
     put(
         root,
-        ".polywright/panels/a.json",
+        ".polywright/panels/a.yaml",
         "{\"id\": \"a\", \"v\": 2}\n",
     );
     put(root, ".polywright/panels/a/transforms/new.js", "new");
@@ -215,7 +215,7 @@ fn putting_back_reports_what_it_could_not_write() {
     };
     put(
         root,
-        ".polywright/panels/c.json/x",
+        ".polywright/panels/c.yaml/x",
         "a folder where the file goes",
     );
     assert!(write_state(root, "c", &blocked).is_err());

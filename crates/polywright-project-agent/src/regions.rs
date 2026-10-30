@@ -96,7 +96,7 @@ pub(crate) fn drawing(produces: &[KindRef], catalog: &KindCatalog) -> bool {
     produces
         .iter()
         .flat_map(|kind| kind.slots(catalog))
-        .any(|slot| slot.image.is_some())
+        .any(|slot| slot.image().is_some())
 }
 
 /// Every rule, in order. What changed, by region.

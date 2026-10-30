@@ -28,6 +28,17 @@ const PANEL_FOLDERS: [&str; 2] = [".polywright/panels", LOCAL_PANELS];
 /// or changes. `local` is here too, apart from [`LOCAL_PANELS`].
 const OWN_STATE: [&str; 4] = ["conversations", "tasks", "worktrees", "local"];
 
+/// The first line of a `CACHEDIR.TAG` file, by the Cache Directory
+/// Tagging Specification: a folder holding one is a tool's cache (Cargo's
+/// `target/`, say), never the project's own files.
+pub(crate) const CACHE_TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+
+/// Whether `dir` is a folder a tool tagged as its cache: it holds a
+/// `CACHEDIR.TAG` that begins with [`CACHE_TAG`].
+fn tagged_cache(dir: &Path) -> bool {
+    fs::read(dir.join("CACHEDIR.TAG")).is_ok_and(|tag| tag.starts_with(CACHE_TAG.as_bytes()))
+}
+
 /// [`LandError::Io`] for `action` on `path`.
 pub(crate) fn io(action: &str, path: &str, error: impl Display) -> LandError {
     LandError::Io {
@@ -111,7 +122,8 @@ fn parts(root: &Path, path: &Path) -> Vec<String> {
 
 /// Every file under `root` landing copies, by relative path: what the
 /// ignore files under it leave in (read the way git reads them, whether or
-/// not `root` is a repository), less what is [`excluded`], plus every file
+/// not `root` is a repository), less what is [`excluded`] and the folders a
+/// tool tagged as its cache ([`CACHE_TAG`]), plus every file
 /// in the [`PANEL_FOLDERS`] whatever the ignore files say (still less what
 /// is [`excluded`]). Symbolic links are left out.
 pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> {
@@ -125,7 +137,11 @@ pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> 
         .git_exclude(false)
         .require_git(false)
         .follow_links(false)
-        .filter_entry(move |entry| !excluded(&parts(&base, entry.path())))
+        .filter_entry(move |entry| {
+            let cache =
+                entry.file_type().is_some_and(|kind| kind.is_dir()) && tagged_cache(entry.path());
+            !cache && !excluded(&parts(&base, entry.path()))
+        })
         .build();
     let mut files = BTreeSet::new();
     walk.into_iter()
@@ -151,6 +167,53 @@ pub(crate) fn project_files(root: &Path) -> Result<BTreeSet<String>, LandError> 
             })
         })
         .map(|()| files)
+}
+
+/// Whether landing leaves a file at `path` under `root` out, whether or
+/// not one is there: the rule the walk of a project's files goes by, read
+/// for one path. It is in `.git` or PolyWright's own state; or, outside
+/// PolyWright's panel folders, a folder on its way is a tool's cache (it
+/// holds a `CACHEDIR.TAG`), or the ignore files of the folders on its way
+/// (`.ignore` over `.gitignore`, a deeper folder's over its parent's) leave
+/// it or a folder on its way out. So a reference
+/// into an engine's cache (`res://.godot/imported/a.ctex`, under a
+/// `.gitignore`d `/.godot/`) names a file that is never the project's own.
+#[must_use]
+pub fn skips(root: &Path, path: &str) -> bool {
+    let names: Vec<&str> = path.split('/').filter(|name| !name.is_empty()).collect();
+    if excluded(&names) {
+        return true;
+    }
+    let panels = PANEL_FOLDERS
+        .iter()
+        .any(|folder| path.starts_with(&format!("{folder}/")));
+    if panels {
+        return false;
+    }
+    let mut rules: Vec<ignore::gitignore::Gitignore> = Vec::new();
+    let mut dir = root.to_path_buf();
+    for (at, name) in names.iter().enumerate() {
+        for file in [".gitignore", ".ignore"] {
+            let mut rule = ignore::gitignore::GitignoreBuilder::new(&dir);
+            if dir.join(file).is_file() {
+                // A line that isn't a pattern is passed over, as the walk does.
+                let _ = rule.add(dir.join(file));
+                rules.extend(rule.build().ok());
+            }
+        }
+        let here = dir.join(name);
+        let folder = at + 1 < names.len();
+        let said = rules
+            .iter()
+            .rev()
+            .map(|rule| rule.matched(&here, folder))
+            .find(|said| !said.is_none());
+        if said.is_some_and(|said| said.is_ignore()) || (folder && tagged_cache(&here)) {
+            return true;
+        }
+        dir = here;
+    }
+    false
 }
 
 /// Every file under `dir`, by relative path, with no rule left out but

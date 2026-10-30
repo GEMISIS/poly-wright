@@ -75,7 +75,6 @@ fn route(provider: &str, model: &str) -> StagePick {
             provider: provider.to_string(),
             model: model.to_string(),
         },
-        bare: true,
     }
 }
 

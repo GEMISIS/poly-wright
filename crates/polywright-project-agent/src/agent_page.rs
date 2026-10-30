@@ -30,7 +30,7 @@ use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
 use polywright_core::worker::Event;
 
-use crate::designing::Unusable;
+use crate::designing::{By, Unusable};
 use crate::repair;
 use crate::service::Service;
 use crate::specialists::{RETRY, user_decision};
@@ -71,10 +71,10 @@ impl Service {
     /// Show the agent `id`'s page, or say why it can't be shown.
     pub(crate) fn emit_page(&self, id: &str) {
         let event = match self.page(id) {
-            Some(page) => AgentPageEvent::Loaded(Box::new(page)),
-            None => AgentPageEvent::Refused {
+            Ok(page) => AgentPageEvent::Loaded(Box::new(page)),
+            Err(problems) => AgentPageEvent::Refused {
                 agent: id.to_string(),
-                problems: vec![gone(id)],
+                problems,
             },
         };
         self.emit(Event::AgentPage(event));
@@ -97,29 +97,32 @@ impl Service {
     }
 
     /// The agent `id`'s page: a built-in agent's, else the project's own;
-    /// `None` when there is no such agent.
-    fn page(&self, id: &str) -> Option<AgentPage> {
+    /// that there is no such agent otherwise.
+    fn page(&self, id: &str) -> Result<AgentPage, Vec<String>> {
+        let missing = || vec![gone(id)];
         let summary = self
             .agent_summaries()
             .into_iter()
-            .find(|summary| summary.id == id)?;
-        if let Some(definition) = self.catalog.specialist(id) {
-            return Some(AgentPage {
+            .find(|summary| summary.id == id);
+        let page = match self.catalog.specialist(id) {
+            Some(definition) => summary.map(|summary| AgentPage {
                 specialist: built_in(definition),
                 built_in: true,
                 summary,
                 stages: Vec::new(),
                 versions: Vec::new(),
-            });
-        }
-        let specialist = self.project_specialist(id)?;
-        Some(AgentPage {
-            stages: self.stage_choices(&specialist),
-            versions: agent_versions::list(&self.project.root, id),
-            specialist,
-            built_in: false,
-            summary,
-        })
+            }),
+            None => summary
+                .zip(self.project_specialist(id))
+                .map(|(summary, specialist)| AgentPage {
+                    stages: self.stage_choices(&specialist),
+                    versions: agent_versions::list(&self.project.root, id),
+                    specialist,
+                    built_in: false,
+                    summary,
+                }),
+        };
+        page.ok_or_else(missing)
     }
 
     /// The models each of `specialist`'s stages can run on; none when the
@@ -181,6 +184,7 @@ impl Service {
             return Err(vec![gone(&id)]);
         };
         let checked = ProjectSpecialist {
+            stages: Vec::new(),
             created_at: current.created_at,
             ..self.check_agent(agent)?
         };
@@ -209,7 +213,7 @@ impl Service {
             Some(UNDO_IT.to_string()),
         );
         self.record_decision(&mut self.state(), record);
-        self.page(&id).ok_or_else(|| vec![gone(&id)])
+        self.page(&id)
     }
 
     /// `agent` as the design check leaves it, or what it found wrong, in
@@ -237,10 +241,13 @@ impl Service {
             consumes: agent.consumes,
             produces: agent.produces,
             regions: agent.regions,
+            stages: agent.stages,
             graph: agent.graph,
         };
         let answer = serde_json::to_string(&draft).expect("a draft is JSON");
-        match self.drafted(&args, Some(&draft.id), &answer) {
+        // The user wrote this design: the models it names are theirs, and
+        // the Muse check is not held against it ([`Design::by_creator`]).
+        match self.drafted(&args, Some(&draft.id), &answer, By::User) {
             Ok(design) if design.issues.is_empty() => Ok(design.specialist),
             Ok(design) => Err(design.issues.iter().map(|issue| plain(issue)).collect()),
             Err(Unusable::Design(problem) | Unusable::Elsewhere(problem)) => {
@@ -311,6 +318,7 @@ fn built_in(definition: &SpecialistDefinition) -> ProjectSpecialist {
         route: None,
         model_reason: String::new(),
         graph: definition.graph.clone(),
+        stages: Vec::new(),
         created_at: DateTime::<Utc>::UNIX_EPOCH,
     }
 }

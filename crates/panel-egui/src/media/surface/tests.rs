@@ -1,0 +1,165 @@
+use egui::{Role, vec2};
+use egui_kittest::kittest::Queryable;
+use panel_spec::slice::{PartStatus, SlicePart};
+use serde_json::json;
+
+use super::*;
+use crate::tests::{FakeHost, ViewBench, item, view_harness};
+
+fn file(kind: &str, path: &str, mime: &str, status: PartStatus) -> ModelSlice {
+    let mut one = item(kind, "a", json!({"title": "A"}));
+    let mut part = SlicePart::made("content", path, mime);
+    part.status = status;
+    one.parts.push(part);
+    ModelSlice::Asset {
+        item: one,
+        slot: "content".into(),
+    }
+}
+
+fn with_frames(slice: ModelSlice, frames: &[&str]) -> ViewBench {
+    let mut bench = ViewBench::new(slice);
+    let mut host = FakeHost::default();
+    for source in frames {
+        host.frames
+            .insert((*source).into(), egui::TextureId::Managed(0));
+    }
+    bench.host = host;
+    bench
+}
+
+fn surface_of(harness: &egui_kittest::Harness<'static, ViewBench>) -> Option<SurfacePlacement> {
+    harness
+        .state()
+        .responses
+        .iter()
+        .find_map(|r| r.surface.clone())
+}
+
+fn draw(
+    view: impl ViewComponent + 'static,
+    bench: ViewBench,
+) -> egui_kittest::Harness<'static, ViewBench> {
+    view_harness(view, bench, vec2(480.0, 700.0))
+}
+
+#[test]
+fn a_video_shows_its_frame_leaves_room_for_a_player_and_has_a_timeline() {
+    let video = || file("clip", "film/a.mp4", "video/mp4", PartStatus::Made);
+    let mut bench = with_frames(video(), &["clip/a"]);
+    bench.host.durations.insert("clip/a".into(), 4000);
+    let harness = draw(Video, bench);
+    let placed = surface_of(&harness).expect("a surface");
+    assert_eq!(placed.kind, SurfaceKind::Video);
+    assert_eq!(placed.slot.as_deref(), Some("content"));
+    assert!(harness.query_by_label("Timeline, 0:04.0").is_some());
+    // No frame yet: its name.
+    let harness = draw(Video, with_frames(video(), &[]));
+    assert!(harness.query_by_label("a.mp4").is_some());
+    let harness = draw(
+        Video,
+        ViewBench::new(file("clip", "film/a.mp4", "video/mp4", PartStatus::Missing)),
+    );
+    assert!(harness.query_by_label("Not made yet").is_some());
+    assert!(surface_of(&harness).is_none());
+    let harness = draw(Video, ViewBench::new(ModelSlice::Pending));
+    assert!(harness.query_by_label("Working on it...").is_some());
+    let harness = draw(
+        Video,
+        ViewBench::new(ModelSlice::Collection { items: vec![] }),
+    );
+    assert!(
+        harness
+            .query_by_label("view.video cannot show a list of items")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_model_shows_a_thumbnail_and_leaves_room_for_a_viewer() {
+    let model = || file("mesh", "m/a.glb", "model/gltf-binary", PartStatus::Made);
+    let harness = draw(Model3d, with_frames(model(), &["mesh/a"]));
+    assert_eq!(surface_of(&harness).unwrap().kind, SurfaceKind::Model);
+    let mut poster = ViewBench::new(model());
+    poster
+        .host
+        .images
+        .insert("mesh/a".into(), egui::TextureId::Managed(0));
+    let harness = draw(Model3d, poster);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Image, "3D model a.glb")
+            .is_some()
+    );
+    let harness = draw(Model3d, ViewBench::new(model()));
+    assert!(
+        harness
+            .query_all_by_label("3D model a.glb")
+            .next()
+            .is_some()
+    );
+    let harness = draw(
+        Model3d,
+        ViewBench::new(file(
+            "mesh",
+            "m/a.glb",
+            "model/gltf-binary",
+            PartStatus::Missing,
+        )),
+    );
+    assert!(harness.query_by_label("Not made yet").is_some());
+    let harness = draw(Model3d, ViewBench::new(ModelSlice::Pending));
+    assert!(harness.query_by_label("Working on it...").is_some());
+    let harness = draw(
+        Model3d,
+        ViewBench::new(ModelSlice::Collection { items: vec![] }),
+    );
+    assert!(
+        harness
+            .query_by_label("view.model3d cannot show a list of items")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_preview_shows_the_latest_frame_of_its_command_or_item() {
+    let mut bench = with_frames(ModelSlice::Pending, &["command/run-game"])
+        .props(json!({"command": "command/run-game"}));
+    bench.needs.navigate = true;
+    let mut harness = draw(PreviewFrame, bench);
+    let placed = surface_of(&harness).unwrap();
+    assert_eq!(placed.kind, SurfaceKind::Preview);
+    assert_eq!(placed.source, "command/run-game");
+    let rect = harness
+        .get_by_role_and_label(Role::Image, "Live preview")
+        .rect();
+    crate::tests::media_panels::drag(&mut harness, rect.center(), rect.center() + vec2(20.0, 0.0));
+    assert!(harness.state().responses.iter().any(|r| r.pan.is_some()));
+    // Not running: a note, and the room is still left.
+    let bound = ViewBench::new(ModelSlice::Item {
+        item: item("game", "g", json!({})),
+    });
+    let harness = draw(PreviewFrame, bound);
+    assert!(
+        harness
+            .query_all_by_label("Not running: start it to see it here")
+            .next()
+            .is_some()
+    );
+    assert_eq!(surface_of(&harness).unwrap().source, "game/g");
+}
+
+#[test]
+fn a_web_view_leaves_its_room_for_the_host() {
+    let harness = draw(
+        Web,
+        ViewBench::new(ModelSlice::Pending).props(json!({"entry": "web/index.html"})),
+    );
+    let placed = surface_of(&harness).unwrap();
+    assert_eq!(placed.kind, SurfaceKind::Web);
+    assert_eq!(placed.source, "web/index.html");
+    assert!(harness.query_by_label("Web view: web/index.html").is_some());
+    // In a short room it keeps its own height.
+    let harness = view_harness(Web, ViewBench::new(ModelSlice::Pending), vec2(300.0, 120.0));
+    assert_eq!(surface_of(&harness).unwrap().rect.height(), SURFACE_HEIGHT);
+}

@@ -160,7 +160,7 @@ impl Service {
             (Some(_), None) => failed(format!("{lead} {}", next.reason)),
             (None, _) => failed(format!(
                 "{lead} Run the task again: it will use {}.",
-                next.pick.name().unwrap_or_default()
+                next.pick.name().as_deref().map(bare_id).unwrap_or_default()
             )),
         }
     }

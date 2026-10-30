@@ -1,8 +1,9 @@
 //! What a dispatch's items hand its task: attachments, the `items` context
 //! and the plan its run's files land by.
 
+use polywright_context::testing::Seed;
 use polywright_core::store::{ItemStore, StateStore};
-use serde_json::json;
+use serde_json::{Map, json};
 
 use super::*;
 use crate::tests::kinds::*;
@@ -494,9 +495,9 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
             &toml::from_str(
                 "id = \"sprite\"\nname = \"Sprite\"\n[[parts]]\nname = \"frame\"\n\
                  accepts = [\"image/*\"]\n\
-                 image = { size = \"64x64\", alpha = true, pixel_art = true }\n\
+                 contract = \"image@1\"\nspec = { width = 64, height = 64, alpha = true, pixel_art = true }\n\
                  [[parts]]\nname = \"sheet\"\naccepts = [\"image/*\"]\n\
-                 [parts.animation]\nframe_size = \"8x8\"\n\
+                 contract = \"sprite_animation@1\"\n[parts.spec]\nframe_size = \"8x8\"\n\
                  states = [{ name = \"idle\", frames = 2 }]\n",
             )
             .unwrap(),
@@ -535,12 +536,31 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     let kinds = unit.service.kinds_text();
     assert!(
         kinds.contains(
-            "slot frame takes image/* (kept as 64x64 pixels, pixel art, transparent \
-             background); slot sheet takes image/* (animated: idle 2 frames, 8x8, 8 fps, \
-             one sprite sheet with a JSON index)\n"
+            "slot frame takes image/* (image@1: alpha true, height 64, pixel_art true, width \
+             64); slot sheet takes image/* (sprite_animation@1: frame_size 8x8, states \
+             [{\"frames\":2,\"name\":\"idle\"}])\n"
         ),
         "{kinds}"
     );
+    // Aimed at an item whose own fields size its frame, the guide gives
+    // the item's size, resolved over the kind's, and no frame of its own.
+    let mut giant = item("sprite/giant");
+    giant.fields.insert("width".to_string(), json!(128));
+    giant.fields.insert("height".to_string(), json!(96));
+    unit.rig.store.inner.save_item(&giant).unwrap();
+    let args = handing("spriter", &[], Some("sprite/giant"));
+    let root = &unit.rig.project.root;
+    let (_, text) = unit
+        .service
+        .hand_items(&args, &json!({}), root)
+        .unwrap()
+        .guide
+        .unwrap();
+    assert!(
+        text.starts_with("- sprite's frame is kept as a picture of 128x96 pixels, pixel art"),
+        "{text}"
+    );
+    assert!(!text.contains("square"), "{text}");
     // A task for a kind without rules is told none of another's, though
     // its agent makes both.
     let mut both = spriter.clone();
@@ -556,8 +576,101 @@ fn an_agent_that_makes_pictures_with_rules_is_told_how_to_draw_them() {
     unit.rig.store.fail.set("load_kinds");
     assert_eq!(
         unit.service
-            .drawing_guide(spriter.produces.iter().collect(), None),
+            .drawing_guide(spriter.produces.iter().collect(), (None, None), &Map::new()),
         None
+    );
+}
+
+#[test]
+fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
+    // Live run 9's plan took "one subject, centered ... on a plain flat
+    // background" as every tile's look, and its sky, dirt and stone came
+    // back as framed blocks on a margin.
+    let rig = rig();
+    let tileset = "id = \"tileset\"\nname = \"Tileset\"\n[[parts]]\nname = \"tiles\"\n\
+                   accepts = [\"image/*\"]\nmany = true\n\
+                   contract = \"image@1\"\n\
+                   spec = { width = 16, height = 16, pixel_art = true, \
+                   pieces = [{ name = \"sky\", look = \"open blue\" }, { name = \"dirt\" }] }\n";
+    rig.store
+        .inner
+        .save_kind(&toml::from_str(tileset).unwrap())
+        .unwrap();
+    let mut tiler = artist();
+    tiler.id = "tiler".to_string();
+    tiler.produces = vec![KindRef {
+        kind: kind("tileset"),
+        slot: None,
+    }];
+    rig.store.inner.save_specialist(&tiler).unwrap();
+    let unit = rig.unit();
+    let root = &unit.rig.project.root;
+    let handed = unit
+        .service
+        .hand_items(&handing("tiler", &[], None), &json!({}), root)
+        .unwrap();
+    let (_, text) = handed.guide.unwrap();
+    assert!(text.ends_with(PIECES_GUIDE), "{text}");
+    assert!(
+        text.contains("covers its whole picture edge to edge"),
+        "{text}"
+    );
+    // The set's pieces are named with their looks.
+    assert!(
+        text.contains(
+            "It is a set of 2 separate pictures, one a file, each drawn alone: sky (open blue); dirt."
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_sheet_packed_from_its_tiles_is_drawn_a_tile_at_a_time() {
+    // Live run 12's task asked for "a 128x128 tile sheet with 12 ordered
+    // 16x16 tiles", while the guide said never to draw a sheet.
+    let rig = rig();
+    let kind_def = crate::pieces::tests::sheet_kind(crate::pieces::tests::SHEET);
+    rig.store.inner.save_kind(&kind_def).unwrap();
+    let unit = rig.unit();
+    let tile = polywright_core::kind::tile_sheet::TileSpec {
+        name: "grass".to_owned(),
+        shape: polywright_core::kind::pieces::PieceShape::Fill,
+        look: String::new(),
+    };
+    let spec = polywright_core::kind::tile_sheet::SheetSpec {
+        tile_size: 16,
+        columns: 8,
+        tiles: vec![tile; 8],
+        alpha: true,
+        pixel_art: true,
+    };
+    let mut job = PiecesJob::packed((&kind("tileset"), "tiles"), "t.png", &spec);
+    job.rules = "16x16 pixels".to_owned();
+    let tiles = KindRef {
+        kind: kind("tileset"),
+        slot: None,
+    };
+    let text = unit
+        .service
+        .drawing_guide(vec![&tiles], (None, Some(&job)), &Map::new())
+        .unwrap();
+    assert!(
+        text.contains(
+            "- tileset's tiles is kept as one sheet of exactly 128x16 pixels, its spec's grid, \
+             which PolyWright packs from its tiles, each drawn as a picture of 16x16 pixels."
+        ),
+        "{text}"
+    );
+    assert!(text.ends_with(PIECES_GUIDE), "{text}");
+    // A job for another part is no sheet of this one.
+    job.slot = "other".to_owned();
+    let text = unit
+        .service
+        .drawing_guide(vec![&tiles], (None, Some(&job)), &Map::new())
+        .unwrap();
+    assert!(
+        text.contains("is kept as a picture of 16x16 pixels"),
+        "{text}"
     );
 }
 

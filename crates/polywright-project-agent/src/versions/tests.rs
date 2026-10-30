@@ -77,16 +77,16 @@ fn every_change_keeps_the_state_before_and_after_it() {
 #[test]
 fn a_panel_on_disk_is_read_from_its_file_and_assets() {
     let unit = unit(vec![view("todos", "one")]);
-    let file = "{\"pipeui\": 1, \"id\": \"todos\"}\n";
-    put(&unit, ".polywright/panels/todos.json", file);
+    let file = "panel_id: todos\ntitle: Todos\n";
+    put(&unit, ".polywright/panels/todos.yaml", file);
     put(&unit, ".polywright/panels/todos/transforms/a.js", "a");
     let state = unit.service.panel_state("todos").unwrap();
     assert_eq!(state.panel, file);
     assert_eq!(state.assets["transforms/a.js"], b"a".to_vec());
     // A broken file is the workspace's to tell.
-    put(&unit, ".polywright/panels/todos.json", "nope");
+    put(&unit, ".polywright/panels/todos.yaml", "nope");
     let state = unit.service.panel_state("todos").unwrap();
-    assert!(state.panel.contains("\"one\""));
+    assert!(state.panel.contains("text: one"));
     // So is a broken panel there.
     let mut broken = view("todos", "one");
     broken.error = Some("not a panel file".to_string());
@@ -155,9 +155,9 @@ fn the_versions_and_a_preview_come_back_as_events() {
     });
     let diff = diff.unwrap();
     for part in [
-        "diff --git a/.polywright/panels/todos.json",
-        "-    \"text\": \"two\"",
-        "+    \"text\": \"one\"",
+        "diff --git a/.polywright/panels/todos.yaml",
+        "-  text: two",
+        "+  text: one",
         "diff --git a/.polywright/panels/todos/web/a.html",
         "+a",
         "diff --git a/.polywright/panels/todos/web/b.html",
@@ -219,11 +219,12 @@ fn restoring_puts_a_version_back_and_keeps_the_one_before() {
             .any(|e| matches!(e, Event::PanelVersions { versions, .. } if versions.len() == 4))
     );
     // And it can be undone the same way.
-    let hash = unit
+    let restored = unit
         .service
         .restore_panel("todos", 2, ChangedBy::Agent)
         .unwrap();
-    assert_eq!(Some(hash), unit.service.panel_hash("todos"));
+    assert_eq!(Some(restored.hash), unit.service.panel_hash("todos"));
+    assert!(restored.dropped.is_empty());
     assert_eq!(
         std::fs::read_to_string(folder.join("b.js")).unwrap(),
         "extra"
@@ -254,12 +255,12 @@ fn a_restore_that_cannot_be_done_says_why() {
     let restore = |seq| unit.service.restore_panel("todos", seq, ChangedBy::You);
     assert_eq!(restore(7), Err(no_version("todos", 7)));
     let dir = panel_versions::versions_dir(root(&unit), "todos");
-    std::fs::remove_file(dir.join("000001/panel.json")).unwrap();
+    std::fs::remove_file(dir.join("000001/panel.yaml")).unwrap();
     assert_eq!(restore(1), Err(no_version("todos", 1)));
-    std::fs::write(dir.join("000001/panel.json"), "nope").unwrap();
+    std::fs::write(dir.join("000001/panel.yaml"), "nope").unwrap();
     assert!(restore(1).unwrap_err().contains("is not a panel file"));
     std::fs::write(
-        dir.join("000001/panel.json"),
+        dir.join("000001/panel.yaml"),
         "{\"pipeui\": 1, \"id\": \"other\"}",
     )
     .unwrap();
@@ -306,9 +307,9 @@ fn a_restore_that_cannot_be_done_says_why() {
 #[test]
 fn a_task_s_changes_name_the_panels_they_touch() {
     let paths = [
-        ".polywright/panels/todos.json",
+        ".polywright/panels/todos.yaml",
         ".polywright/panels/todos/web/a.html",
-        ".polywright/local/panels/notes.json",
+        ".polywright/local/panels/notes.yaml",
         ".polywright/panels/Bad Id.json",
         "src/app.js",
     ];
@@ -322,4 +323,65 @@ fn a_panel_whose_workspace_cannot_be_read_has_no_state() {
     unit.rig.store.fail.set("load_workspace");
     assert_eq!(unit.service.panel_state("todos"), None);
     assert_eq!(unit.service.panel_hash("todos"), None);
+}
+
+/// Frog Hero as the run-15 fixture's first version kept it: its sheet
+/// beside the retired `ctl.sprite_frames`.
+const RETIRED_PACK: &str = include_str!(
+    "../../../polywright-testkit/fixtures/hop-run15/.polywright/local/panel-versions/frog-hero/000001/panel.yaml"
+);
+
+#[test]
+fn a_version_naming_a_retired_pack_is_restored_without_it() {
+    let doc: serde_json::Value = panel_spec::from_yaml(RETIRED_PACK).unwrap();
+    let packs = |doc: &serde_json::Value| doc.to_string().matches("ctl.sprite_frames").count();
+    assert_eq!(packs(&doc), 1);
+    let mut old = view("frog-hero", "");
+    old.doc = doc;
+    let unit = unit(vec![old]);
+    unit.service
+        .keep_versions(&["frog-hero".to_string()], &ChangedBy::Agent, "");
+    change(&unit, "frog-hero", "a later one", ChangedBy::Agent);
+
+    let restored = unit
+        .service
+        .restore_panel("frog-hero", 1, ChangedBy::You)
+        .unwrap();
+    assert_eq!(restored.dropped, ["ctl.sprite_frames"]);
+    let workspace = unit.rig.store.inner.load_workspace().unwrap();
+    let doc = &workspace.views[0].doc;
+    assert_eq!(packs(doc), 0);
+    // Everything else it had stays: the other packs, the components.
+    let text = doc.to_string();
+    assert!(text.contains("ctl.transport") && text.contains("view.sprite_sheet"));
+    let note = restored.note().unwrap();
+    assert!(note.ends_with("ctl.sprite_frames"));
+    let versions = panel_versions::list(root(&unit), "frog-hero");
+    assert!(versions[0].summary.ends_with(&note));
+    assert!(unit.events().iter().any(|event| matches!(
+        event,
+        Event::Notice { level: NoticeLevel::Warning, text } if text.contains(&note)
+    )));
+    // The agent is told too, and a panel with no retired pack says nothing.
+    let said = unit
+        .service
+        .restore_panel_call(&polywright_backend::tools::RestorePanelArgs {
+            id: "frog-hero".to_string(),
+            version: 1,
+        })
+        .unwrap();
+    assert!(said.contains("ctl.sprite_frames"));
+    let objects = json!({"components": [
+        {"controllers": [{"pack": "ctl.gone", "into": "x"}, {"pack": "ctl.navigate"}, 7]},
+        {"slot": "no controllers"}
+    ]});
+    let mut doc = objects.clone();
+    let dropped = drop_retired_packs(&mut doc, &Catalog::builtin());
+    assert_eq!(dropped, ["ctl.gone"]);
+    assert_eq!(
+        doc["components"][0]["controllers"][0]["pack"],
+        "ctl.navigate"
+    );
+    assert_eq!(doc["components"][0]["controllers"][1], 7);
+    assert!(drop_retired_packs(&mut json!({}), &Catalog::builtin()).is_empty());
 }

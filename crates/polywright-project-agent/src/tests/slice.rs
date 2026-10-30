@@ -2,13 +2,14 @@
 //! new game plans a slice, asks to spend on it, builds it in pieces, works
 //! out its jobs, plans its panels from them and reviews what they cover;
 //! a project that already exists starts at its jobs, and what its panels
-//! leave uncovered goes back to the planner once, then is reported.
+//! leave uncovered goes back to the designer once, then is reported.
 
 use polywright_backend::TaskRequest;
 use polywright_backend::tools::PROPOSE_PROJECT;
 use polywright_core::conversation::{Answer, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::item::ItemKey;
 use polywright_core::jobs::Need;
+use polywright_core::settings::UserSettings;
 use polywright_core::store::{ItemStore, StateStore};
 use polywright_core::task::TaskStatus;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
@@ -16,14 +17,34 @@ use polywright_core::{Command, ConversationId, Event, TaskId};
 use serde_json::{Value, json};
 
 use super::creator::{accept_proposal, creator_rig, finished, project_agent_opened, start_creator};
-use super::designer::{answer, finish, running_in, with_designer};
+use super::designer::{finish, running_in, with_designer};
+use super::kinds::with_story;
 use super::support::*;
 use crate::gaps::{GAP_TASK, GAPS_BACK, NO_GAPS, NO_NEW_PANELS};
 use crate::panels::PANEL_DESIGNER;
 use crate::slice::{APPROVE_PROMPT, FROM_JOBS, JOBS_TASK_TEXT, SLICE_TASK, WAITING_APPROVAL};
 use crate::slice_build::CODE_TASK;
+use polywright_context::testing::Seed;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_testkit::wait_until;
+
+/// [`game`], with a track kind whose music holds to `audio@1` at 60 s,
+/// as live run 16's level music did.
+fn game_with_music(autonomy: &str) -> Value {
+    game_with_music_of(autonomy, 60)
+}
+
+/// [`game_with_music`], its music holding to `seconds`.
+fn game_with_music_of(autonomy: &str, seconds: u32) -> Value {
+    let mut game = game(autonomy);
+    game["kinds"].as_array_mut().unwrap().push(json!({
+        "id": "track", "name": "Track", "description": "A level's theme music.",
+        "parts": [{"name": "music", "accepts": "audio/*", "contract": "audio@1",
+                   "spec": {"seconds": seconds, "loop": true}}],
+        "folder": "music"
+    }));
+    game
+}
 
 /// A small game: one kind of its own, no agents, nothing to scaffold.
 pub(crate) fn game(autonomy: &str) -> Value {
@@ -38,7 +59,7 @@ pub(crate) fn game(autonomy: &str) -> Value {
         "kinds": [{"id": "enemy", "name": "Enemy",
                    "fields": [{"name": "hp", "type": "integer", "default": "3",
                                "minimum": 1.0, "maximum": 10.0}],
-                   "parts": [{"name": "sprite", "accepts": "image/png"}],
+                   "parts": [{"name": "sprite", "accepts": "image/png", "contract": "image@1", "spec": {"width": 64, "height": 64}}],
                    "folder": "enemies"}]
     })
 }
@@ -50,7 +71,7 @@ pub(crate) fn slice() -> String {
         "summary": "One level with a slime.",
         "items": [{"kind": "enemy", "item": "slime", "fields": {"hp": 3}}],
         "media": [{"item": "enemy/slime", "slot": "sprite", "agent": "ghost-artist",
-                   "what": "A green slime.", "units": 3}],
+                   "what": "A green slime."}],
         "code": [{"what": "The level and its spawn point.", "files": ["src/level.js"]}],
         "wire": "Load the slime's sprite in the level.",
         "checks": ["node src/level.js"],
@@ -73,15 +94,30 @@ pub(crate) fn jobs() -> String {
     .to_string()
 }
 
-/// A plan of one panel, `id`, covering `jobs`.
-fn plan_of(id: &str, jobs: &[&str]) -> String {
-    json!({"panels": [{"id": id, "title": id, "brief": "b", "jobs": jobs}], "notes": ""})
-        .to_string()
+/// The designer's answer: each of `panels` written, with the jobs it
+/// covers.
+fn designed(panels: &[(&str, &[&str])]) -> String {
+    let panels: Vec<Value> = panels
+        .iter()
+        .map(|(id, jobs)| json!({"id": id, "title": id, "jobs": jobs}))
+        .collect();
+    json!({"panels": panels, "failed": [], "notes": ""}).to_string()
 }
 
-/// A panel document `id` that edits `edits`.
-fn editing(edits: &[&str]) -> Value {
-    json!({"pipeui": 1, "ui": {"kind": "text", "text": "x"}, "edits": edits})
+/// The spec of a panel `id` that edits the kind `edits`, and shows its
+/// sprite, or none (a table
+/// of the tasks).
+fn editing(id: &str, edits: Option<&str>) -> String {
+    match edits {
+        Some(kind) => format!(
+            "panel_id: {id}\ntitle: {id}\nlayout: {{ template: editor, main: main, side: picture \
+             }}\nselections:\n  picked: {{ kind: {kind}, default: first }}\ncomponents:\n  - \
+             slot: main\n    component: view.field_grid\n    bind: {{ item: $picked }}\n    \
+             controllers: [ctl.field_edit]\n  - slot: picture\n    component: \
+             view.image_canvas\n    bind: {{ item: $picked, asset: sprite }}\n"
+        ),
+        None => super::designer::spec(id, id),
+    }
 }
 
 /// The context `name` a task was started with.
@@ -116,51 +152,42 @@ fn reached(h: &mut Harness, step: CreationStep, state: StepState) -> CreationPro
     latest(&h.all(), step).unwrap()
 }
 
-/// Plan and build the panels of a designer task with `plan`, its builder
-/// answering with the panel `id` editing `edits`.
-fn design(h: &mut Harness, plan: &str, id: &str, edits: &[&str]) {
-    let task = h.task_started();
-    assert_eq!(started(h, &task).specialist, PANEL_DESIGNER);
-    finish(h, &task, TaskStatus::Succeeded, plan);
-    build(h, &task, id, edits);
-}
-
-/// Build the planned panels of designer task `task`: its builder answers
-/// with the panel `id` editing `edits`, which lands.
-fn build(h: &mut Harness, task: &TaskId, id: &str, edits: &[&str]) {
-    let task = task.clone();
-    wait_until("the designer's builder run to start", &mut || {
-        h.rig
-            .backend
-            .started()
-            .iter()
-            .filter(|request| request.task == task)
-            .count()
-            >= 2
-    });
-    h.rig
-        .backend
-        .inner
-        .set_worker_outputs(Ok(vec![answer(id, id, editing(edits), false)]));
-    running_in(h, &task, &format!("run_{id}"), "build");
-    let path = panel::panel_path(&h.rig.project.root, PanelStorage::Committed, id);
-    wait_until("the panel to land", &mut || path.exists());
-    finish(
-        h,
-        &task,
-        TaskStatus::Succeeded,
-        r#"{"panels": [], "failed": []}"#,
-    );
+/// Have the designer task `task` write each of `written` (its id and the
+/// kind it edits) in its copy, then end saying `answer`; wait for each to
+/// land.
+fn design(h: &mut Harness, task: &TaskId, written: &[(&str, Option<&str>)], answer: &str) {
+    let request = started(h, task);
+    assert_eq!(request.specialist, PANEL_DESIGNER);
+    running_in(h, task, "run_design", "plan");
+    for (id, edits) in written {
+        super::designer::write_spec(&request, id, &editing(id, *edits));
+    }
+    finish(h, task, TaskStatus::Succeeded, answer);
+    for (id, _) in written {
+        let path = panel::panel_path(&h.rig.project.root, PanelStorage::Committed, id);
+        wait_until("the panel to land", &mut || path.exists());
+    }
 }
 
 /// A new game, accepted under `autonomy`, until the slice planner starts:
 /// the harness, the Project Agent's conversation and the planner's task.
 fn planning(autonomy: &str) -> (Harness, ConversationId, TaskId) {
+    planning_game(game(autonomy))
+}
+
+/// [`planning`] for the proposal `game`.
+fn planning_game(game: Value) -> (Harness, ConversationId, TaskId) {
+    planning_game_with(game, UserSettings::default())
+}
+
+/// [`planning_game`] on a machine whose settings are `settings`.
+fn planning_game_with(game: Value, settings: UserSettings) -> (Harness, ConversationId, TaskId) {
     let mut rig = with_designer(creator_rig(vec![calls(vec![call(
         "p",
         PROPOSE_PROJECT,
-        game(autonomy),
+        game,
     )])]))
+    .settings(settings)
     .with_lander();
     let designer = rig.catalog.specialists.pop().unwrap();
     rig.catalog = slice_catalog();
@@ -227,9 +254,10 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         answer: Answer::Option(0),
     });
 
-    // The items are saved at once; all of the code starts as one task, with
-    // its wiring and the smoke commands; the media's agent isn't there,
-    // which is said, and the rest go on.
+    // The items are saved at once; the media's agent isn't there, which is
+    // said, and the rest go on: all of the code starts as one task, once
+    // the media is over, with its wiring, the smoke commands, what the
+    // media didn't make and the items' values.
     let code = h.task_started();
     let coder = started(&h, &code);
     assert_eq!(coder.specialist, "coder");
@@ -237,7 +265,14 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
     for part in [
         "Goal 1: The level and its spawn point.\nThe files it makes: src/level.js.",
         "Then wire them together: Load the slime's sprite in the level.",
-        "- enemy/slime (sprite): A green slime.",
+        &format!(
+            "{}\n- enemy/slime's sprite: couldn't start: there is no agent \"ghost-artist\"",
+            crate::slice_landed::MISSING
+        ),
+        &format!(
+            "{}\n- enemy/slime (values file: data/enemy/slime.json): hp = 3",
+            crate::slice_landed::VALUES
+        ),
     ] {
         assert!(coder.instructions.contains(part), "{}", coder.instructions);
     }
@@ -247,6 +282,8 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         [
             "Goal 1 is done: The level and its spawn point. (in src/level.js)",
             "The goals are wired together: Load the slime's sprite in the level.",
+            crate::slice_build::READS_VALUES,
+            crate::slice_build::KEEPS_DOCS,
             "This runs and passes: node src/level.js",
         ]
     );
@@ -291,13 +328,20 @@ fn a_new_game_builds_a_cheap_slice_then_plans_its_panels_from_the_jobs_it_shows(
         "{given}"
     );
     assert!(given.contains("Real items:\n- enemy/slime"), "{given}");
-    finish(
-        &h,
+    // The slime's sprite, which its missing agent never made, is drawn
+    // since: a part with no file would be a gap.
+    let mut drawn = h.rig.store.inner.load_item(&slime).unwrap().unwrap();
+    let sprite = "art/slime.png";
+    drawn
+        .parts
+        .push(super::kinds::part("sprite", sprite, "image/png", &png()));
+    h.rig.store.inner.save_item(&drawn).unwrap();
+    design(
+        &mut h,
         &designer,
-        TaskStatus::Succeeded,
-        &plan_of("enemies", &["tune-enemy"]),
+        &[("enemies", Some("enemy"))],
+        &designed(&[("enemies", &["tune-enemy"])]),
     );
-    build(&mut h, &designer, "enemies", &["enemy"]);
 
     // Everything has a place: setting up is over.
     let review = reached(&mut h, CreationStep::GapReview, StepState::Done);
@@ -439,12 +483,18 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
     );
     assert_eq!(started(&h, &deriver).specialist, "job-deriver");
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    // The planner's panel edits nothing and covers no job.
-    design(&mut h, &plan_of("notes", &[]), "notes", &[]);
+    // The designer's panel edits nothing and covers no job.
+    let designer = h.task_started();
+    design(
+        &mut h,
+        &designer,
+        &[("notes", None)],
+        &designed(&[("notes", &[])]),
+    );
     let review = reached(&mut h, CreationStep::GapReview, StepState::Running);
     assert_eq!(
         review.detail.as_deref(),
-        Some("Sending 1 gap back to the panel planner")
+        Some("Sending 1 gap back to the panel designer")
     );
     let again = h.task_started();
     let request = started(&h, &again);
@@ -467,27 +517,22 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         "{}",
         context(&request, "scope")
     );
-    // The planner plans the panel there is again, and a new one: only the
-    // new one is built. Still nothing covers the gaps: they are reported,
-    // once.
-    let both = json!({"panels": [
-        {"id": "notes", "title": "notes", "brief": "b", "jobs": []},
-        {"id": "more-notes", "title": "more-notes", "brief": "b", "jobs": []}
-    ], "notes": ""});
-    finish(&h, &again, TaskStatus::Succeeded, &both.to_string());
-    build(&mut h, &again, "more-notes", &[]);
-    let builder = h
-        .rig
-        .backend
-        .started()
-        .into_iter()
-        .rfind(|request| request.task == again)
+    // Its desk lets it write new panels only, never the one there is.
+    let desk = polywright_context::stage::StagedRun::new(&h.rig.project.root, &again.0)
+        .desk()
+        .unwrap()
         .unwrap();
-    let briefs = context(&builder, "briefs");
-    assert!(briefs.contains("more-notes"), "{briefs}");
-    assert!(!briefs.contains("\"notes\""), "{briefs}");
+    assert!(desk.panels.is_empty());
+    // It writes a new one. Still nothing covers the gaps: they are
+    // reported, once.
+    design(
+        &mut h,
+        &again,
+        &[("more-notes", None)],
+        &designed(&[("more-notes", &[])]),
+    );
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });
@@ -498,6 +543,14 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
         text.contains("- The kind enemy is edited in no panel."),
         "{text}"
     );
+    // Nor is its sprite shown anywhere.
+    assert!(
+        text.contains(
+            "- The enemy's sprite part (image/png) is shown in no panel: no component that \
+             shows it is bound to it."
+        ),
+        "{text}"
+    );
     assert_eq!(finished(&mut h), home);
     h.stop();
 }
@@ -506,18 +559,17 @@ fn an_existing_project_is_its_own_slice_and_its_gaps_go_back_to_the_planner_once
 fn a_planned_panel_that_was_not_added_is_reported_never_planned_again() {
     let (mut h, home, deriver) = existing();
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    // Two panels are planned, one for the job; only the other is built.
-    let plan = json!({"panels": [
-        {"id": "notes", "title": "notes", "brief": "b", "jobs": []},
-        {"id": "enemies", "title": "enemies", "brief": "b", "jobs": ["tune-enemy"]}
-    ], "notes": ""});
+    // Two panels are planned, one for the job; only the other is written.
     let designer = h.task_started();
-    assert_eq!(started(&h, &designer).specialist, PANEL_DESIGNER);
-    finish(&h, &designer, TaskStatus::Succeeded, &plan.to_string());
-    build(&mut h, &designer, "notes", &[]);
+    design(
+        &mut h,
+        &designer,
+        &[("notes", None)],
+        &designed(&[("notes", &[]), ("enemies", &["tune-enemy"])]),
+    );
     // No job is left that no panel was planned for: no gap round.
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });
@@ -544,16 +596,22 @@ fn a_planned_panel_that_was_not_added_is_reported_never_planned_again() {
 }
 
 #[test]
-fn a_gap_round_that_plans_no_new_panel_builds_nothing_and_the_review_finishes() {
+fn a_gap_round_that_plans_no_new_panel_writes_nothing_and_the_review_finishes() {
     let (mut h, home, deriver) = existing();
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
-    design(&mut h, &plan_of("notes", &[]), "notes", &[]);
+    let designer = h.task_started();
+    design(
+        &mut h,
+        &designer,
+        &[("notes", None)],
+        &designed(&[("notes", &[])]),
+    );
     reached(&mut h, CreationStep::GapReview, StepState::Running);
     let again = h.task_started();
-    // It plans only the panel there is again: no builder starts.
-    finish(&h, &again, TaskStatus::Succeeded, &plan_of("notes", &[]));
+    // It writes no new panel.
+    finish(&h, &again, TaskStatus::Succeeded, &designed(&[]));
     let left = reached(&mut h, CreationStep::GapReview, StepState::Done);
-    assert_eq!(left.detail.as_deref(), Some("2 gaps left"));
+    assert_eq!(left.detail.as_deref(), Some("3 gaps left"));
     let panels = latest(&h.all(), CreationStep::Panels).unwrap();
     assert_eq!(panels.state, StepState::Done);
     assert_eq!(panels.detail.as_deref(), Some(NO_NEW_PANELS));
@@ -564,13 +622,13 @@ fn a_gap_round_that_plans_no_new_panel_builds_nothing_and_the_review_finishes() 
         .iter()
         .filter(|request| request.task == again)
         .count();
-    assert_eq!(runs, 1, "only its planner ran");
+    assert_eq!(runs, 1, "it ran once");
     assert_eq!(finished(&mut h), home);
     h.stop();
 }
 
 #[test]
-fn the_slice_s_media_is_made_cheaply_by_the_project_s_own_agent() {
+fn the_slice_s_media_is_made_in_one_take_at_its_spec_by_the_project_s_own_agent() {
     let (mut h, home, planner) = planning("autonomous");
     let artist = super::routing::mine("artist", Vec::new(), false);
     h.rig.store.inner.save_specialist(&artist).unwrap();
@@ -583,18 +641,386 @@ fn the_slice_s_media_is_made_cheaply_by_the_project_s_own_agent() {
     let media = h.task_started();
     let request = started(&h, &media);
     assert_eq!(request.specialist, "artist");
-    assert_eq!(request.constraints, [crate::slice_build::CHEAP]);
+    assert_eq!(request.constraints, [crate::slice_build::ONE_TAKE]);
     assert!(request.instructions.starts_with("A green slime."));
     assert!(
         request
             .instructions
             .ends_with("It fills the item's sprite part.")
     );
+    // A sprite is one file: no count to make.
+    assert!(request.acceptance.is_empty(), "{:?}", request.acceptance);
+    // What it is told holds the spec's numbers (the enemy's 64x64 sprite)
+    // and no budget words of the plan's.
+    let told = format!(
+        "{}\n{}\n{}",
+        request.instructions,
+        request.constraints.join("\n"),
+        request
+            .context
+            .iter()
+            .map(|(name, text)| format!("{name}: {text}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(
+        told.contains("\"height\":64") && told.contains("\"width\":64"),
+        "{told}"
+    );
+    for gone in ["cheap", "low-effort", "few frames", "units"] {
+        assert!(!told.contains(gone), "still says {gone:?}: {told}");
+    }
     finish(&h, &media, TaskStatus::Succeeded, "Drew it.");
     let deriver = h.task_started();
     assert_eq!(started(&h, &deriver).specialist, "job-deriver");
     let _ = home;
     h.stop();
+}
+
+#[test]
+fn a_slice_s_music_that_lands_short_is_held_with_the_finding_and_the_limit_is_learned() {
+    // Live run 16, end to end: the slice asks the composer for the track at
+    // its 60 s; Lyria hands back 30.8 s; landing holds the piece with the
+    // contract's finding, the slice says so of the piece and goes on, and
+    // the user's settings now say what Lyria makes, so the next design on
+    // this machine asking for more is caught before it runs.
+    use super::media_lands::{
+        composer, ended, finish as hand_back, lyria, passed, seen_limit, the_wav,
+    };
+    use super::wrong_files::wav;
+    let (mut h, _, planner) = planning_game(game_with_music("autonomous"));
+    let mut composer = composer();
+    composer.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("track").unwrap(),
+        slot: Some("music".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&composer).unwrap();
+    let models = vec![super::kinds::muse(), lyria()];
+    h.rig.backend.inner.on_models(Ok(models));
+    let plan = json!({
+        "summary": "One level and its theme.",
+        "items": [{"kind": "track", "item": "theme", "fields": {}}],
+        "media": [{"item": "track/theme", "slot": "music", "agent": "composer",
+                   "what": "A looping chiptune theme."}],
+        "code": [], "wire": "", "checks": [], "notes": ""
+    });
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let media = h.task_started();
+    let request = started(&h, &media);
+    assert_eq!(request.specialist, "composer");
+    // Lyria's listing names no duration, so the stage is sent none: the
+    // spec's length is the contract's, and the brief states it.
+    let compose = request.graph["stages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|stage| stage["name"] == "compose")
+        .unwrap();
+    assert_eq!(compose["model"]["params"], Value::Null);
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), None);
+    h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    hand_back(&h, &media, &passed("A 60 s loop."), vec![the_wav(30.8)]);
+    let record = ended(&mut h, &media);
+    let held = matches!(&record.status,
+        TaskStatus::Failed { message } if message.starts_with("Nothing landed"));
+    assert!(held, "{:?}", record.status);
+    let notes = record.result.unwrap().notes.join("\n");
+    assert!(
+        notes.contains(
+            "expected a sound of about 60 s (within 3%, 58.2-61.8 s), found one of 30.8 s"
+        ),
+        "{notes}"
+    );
+    assert!(!h.rig.project.root.join("music/theme-music.wav").exists());
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), Some((60.0, 30.8)));
+    // The slice goes on to its jobs, saying how the piece went.
+    let deriver = h.task_started();
+    assert_eq!(started(&h, &deriver).specialist, "job-deriver");
+    let creation = h.rig.store.inner.load_creation().unwrap().unwrap();
+    let piece = &creation.slice_done[&format!("{}media_0", polywright_core::creation::SLICE_PART)];
+    assert!(piece.starts_with("failed: Nothing landed"), "{piece}");
+    h.stop();
+}
+
+#[test]
+fn a_slice_s_music_set_within_what_its_model_was_measured_to_make_lands() {
+    // The second project on a machine whose setup measured Lyria at 30.8 s:
+    // the model designer held the track to 30 s, so the slice's music
+    // is asked at 30 s and lands as made.
+    use super::media_lands::{composer, ended, finish as hand_back, lyria, passed, the_wav};
+    use super::wrong_files::wav;
+    let mut limits = polywright_core::capability::limits::Limits::new();
+    let at = chrono::Utc::now();
+    polywright_core::capability::limits::note_probe(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (2.0, 30.8),
+        at,
+    );
+    let settings = UserSettings {
+        limits,
+        ..UserSettings::default()
+    };
+    let (mut h, _, planner) = planning_game_with(game_with_music_of("autonomous", 30), settings);
+    let mut composer = composer();
+    composer.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("track").unwrap(),
+        slot: Some("music".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&composer).unwrap();
+    h.rig
+        .backend
+        .inner
+        .on_models(Ok(vec![super::kinds::muse(), lyria()]));
+    let plan = json!({
+        "summary": "One level and its theme.",
+        "items": [{"kind": "track", "item": "theme", "fields": {}}],
+        "media": [{"item": "track/theme", "slot": "music", "agent": "composer",
+                   "what": "A looping chiptune theme."}],
+        "code": [], "wire": "", "checks": [], "notes": ""
+    });
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let media = h.task_started();
+    assert_eq!(started(&h, &media).specialist, "composer");
+    h.rig.backend.inner.on_run_file(Ok(wav(30.0)));
+    hand_back(&h, &media, &passed("A 30 s loop."), vec![the_wav(30.0)]);
+    let record = ended(&mut h, &media);
+    assert_eq!(record.status, TaskStatus::Succeeded, "{:?}", record.status);
+    let landed = h.rig.project.root.join("music/theme-music.wav");
+    h.until("the music lands", &|_: &[Event]| landed.exists());
+    h.stop();
+}
+
+#[test]
+fn a_slot_of_many_pictures_is_drawn_as_its_part_says_never_as_a_count_of_the_plan_s() {
+    // Its design plans on a text model and draws on a picture model, so
+    // one task draws the part's pieces a file a piece: which and how many
+    // is the part's spec's to say (its `pieces`), never the plan's.
+    let (mut h, _, planner) = planning("autonomous");
+    let mut artist = super::routing::mine("artist", Vec::new(), false);
+    artist.graph = crate::slice_build::tests::one_picture(|graph| {
+        graph["stages"][0]["model"] = json!({"models": [{"model": "muse-spark-1.3"}]});
+    });
+    artist.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new("enemy").unwrap(),
+        slot: Some("sprite".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&artist).unwrap();
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    h.rig.backend.inner.on_models(Ok(models));
+    let mut kinds = h.rig.store.inner.load_kinds().unwrap();
+    let enemy = kinds.iter_mut().find(|kind| kind.id.as_str() == "enemy");
+    let part = &mut enemy.unwrap().parts[0];
+    part.many = true;
+    part.spec.insert(
+        "pieces".to_owned(),
+        json!([
+            {"name": "idle", "look": "standing still"},
+            {"name": "angry", "look": "teeth bared"},
+            {"name": "asleep"},
+        ]),
+    );
+    for kind in &kinds {
+        h.rig.store.inner.save_kind(kind).unwrap();
+    }
+    let mut plan: Value = serde_json::from_str(&slice()).unwrap();
+    plan["media"][0]["agent"] = json!("artist");
+    plan["code"] = json!([]);
+    plan["wire"] = json!("");
+    plan["checks"] = json!([]);
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let run = h.task_started();
+    let request = started(&h, &run);
+    assert!(
+        request
+            .instructions
+            .ends_with("It fills the item's sprite part."),
+        "{}",
+        request.instructions
+    );
+    assert!(request.acceptance.is_empty(), "{:?}", request.acceptance);
+    let tasks = h.rig.store.inner.load_tasks().unwrap();
+    let record = tasks.into_iter().find(|task| task.id == run).unwrap();
+    let landing = record.landing.unwrap().items.unwrap();
+    assert_eq!(
+        (landing.slot.as_deref(), landing.count),
+        (Some("sprite"), None)
+    );
+    assert_eq!(landing.pieces.unwrap().pieces.len(), 3);
+    let draws = request.graph["stages"].as_array().unwrap().iter();
+    let draws = draws.filter(|stage| stage["name"].as_str().unwrap().starts_with("draw_"));
+    assert_eq!(draws.count(), 3);
+    // The brief the run is sent names every piece, with its look.
+    let brief = request.context.iter().find(|(input, _)| input == "pieces");
+    let brief = &brief.unwrap().1;
+    for said in [
+        "3 separate pictures",
+        "piece 1 (idle): standing still: save it as .pw-pieces/1.png",
+        "piece 2 (angry): teeth bared",
+        "piece 3 (asleep): save it as .pw-pieces/3.png",
+    ] {
+        assert!(brief.contains(said), "{said}: {brief}");
+    }
+    h.stop();
+}
+
+#[test]
+fn what_a_media_piece_takes_is_its_part_s_spec_s() {
+    use polywright_core::kind::{Contract, ContractRef};
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    for kind in super::animation::animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    let media = |item: &str, slot: &str, states: &[&str]| polywright_backend::tools::SliceMedia {
+        item: item.to_owned(),
+        slot: slot.to_owned(),
+        agent: "artist".to_owned(),
+        what: "Seven of them, cheap.".to_owned(),
+        states: states.iter().map(|state| (*state).to_owned()).collect(),
+    };
+    let takes =
+        |item: &str, slot: &str, states: &[&str]| unit.service.takes(&media(item, slot, states));
+    let pictures = |n: u32| crate::slice_build::Takes {
+        pictures: n,
+        seconds: None,
+    };
+    // A still is one picture, whatever its words say; so is a part whose
+    // spec can't be read (a kind, slot or key there isn't).
+    let mut catalog = unit.rig.store.inner.load_kinds().unwrap();
+    let shot = catalog.iter_mut().find(|kind| kind.id.as_str() == "shot");
+    let boards = shot.unwrap();
+    let many = boards.parts.iter().position(|part| part.many).unwrap();
+    let slot = boards.parts[many].name.clone();
+    assert_eq!(takes("shot/opening", &slot, &[]), pictures(1));
+    assert_eq!(takes("shot/opening", "nope", &[]), pictures(1));
+    assert_eq!(takes("ghost/x", &slot, &[]), pictures(1));
+    assert_eq!(takes("opening", &slot, &[]), pictures(1));
+    // A sprite's frames: those of the states asked for, else every state's.
+    let knight = unit
+        .service
+        .media_spec(&media("hero/knight", "sprite", &[]));
+    let knight = knight.unwrap().animation().unwrap();
+    let every = knight.total_frames();
+    assert_eq!(takes("hero/knight", "sprite", &[]), pictures(every));
+    assert_eq!(takes("hero/knight", "", &[]), pictures(every));
+    let walk = knight.state("walk").unwrap().frames;
+    assert!(walk < every);
+    assert_eq!(takes("hero/knight", "sprite", &["walk"]), pictures(walk));
+    // A sound's or clip's seconds are its spec's; none when it gives none.
+    boards.parts[many].contract = Some(ContractRef::current(Contract::Audio));
+    boards.parts[many].accepts = vec!["audio/*".to_owned()];
+    boards.parts[many].spec = serde_json::json!({"seconds": 60, "loop": true})
+        .as_object()
+        .cloned()
+        .unwrap();
+    for kind in &catalog {
+        unit.rig.store.inner.save_kind(kind).unwrap();
+    }
+    let sound = takes("shot/opening", &slot, &[]);
+    assert_eq!((sound.pictures, sound.seconds), (1, Some(60.0)));
+    let shot = catalog.iter_mut().find(|kind| kind.id.as_str() == "shot");
+    let boards = shot.unwrap();
+    boards.parts[many].contract = Some(ContractRef::current(Contract::Video));
+    boards.parts[many].accepts = vec!["video/*".to_owned()];
+    boards.parts[many].spec = serde_json::json!({"width": 640, "height": 360})
+        .as_object()
+        .cloned()
+        .unwrap();
+    for kind in &catalog {
+        unit.rig.store.inner.save_kind(kind).unwrap();
+    }
+    assert_eq!(takes("shot/opening", &slot, &[]), pictures(1));
+    // A tile sheet's tiles are its pictures, as the item names them; with
+    // none named, its spec isn't complete, so it takes one.
+    let shot = catalog.iter_mut().find(|kind| kind.id.as_str() == "shot");
+    let boards = shot.unwrap();
+    boards.parts[many].contract = Some(ContractRef::current(Contract::TileSheet));
+    boards.parts[many].accepts = vec!["image/*".to_owned()];
+    boards.parts[many].spec = serde_json::json!({"tile_size": 16})
+        .as_object()
+        .cloned()
+        .unwrap();
+    for kind in &catalog {
+        unit.rig.store.inner.save_kind(kind).unwrap();
+    }
+    assert_eq!(takes("shot/opening", &slot, &[]), pictures(1));
+    let key = ItemKey::parse("shot/opening").unwrap();
+    let mut opening = unit.rig.store.inner.load_item(&key).unwrap().unwrap();
+    let tiles = ["grass", "dirt", "water"].map(|name| json!({"name": name, "shape": "fill"}));
+    opening.fields.insert("tiles".to_string(), json!(tiles));
+    unit.rig.store.inner.save_item(&opening).unwrap();
+    assert_eq!(takes("shot/opening", &slot, &[]), pictures(3));
+    // A kind with no media part, and no slot named: one picture.
+    let note: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"note\"\nname = \"Note\"\n[[parts]]\nname = \"text\"\naccepts = \
+         [\"text/markdown\"]\ncontract = \"text@1\"\n",
+    )
+    .unwrap();
+    unit.rig.store.inner.save_kind(&note).unwrap();
+    assert_eq!(takes("note/a", "", &[]), pictures(1));
+    // A project whose kinds can't be read takes one picture.
+    unit.rig.store.fail.set("load_kinds");
+    assert_eq!(takes("shot/opening", &slot, &[]), pictures(1));
+}
+
+#[test]
+fn the_states_a_media_piece_asks_for_are_those_its_plan_lists() {
+    let rig = Rig::new(Vec::new());
+    for kind in super::animation::animated_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let unit = rig.unit();
+    let listing = |item: &str, slot: &str, states: &[&str]| polywright_backend::tools::SliceMedia {
+        item: item.to_owned(),
+        slot: slot.to_owned(),
+        agent: "hero-animator".to_owned(),
+        // Live run 7's words: the idle it names is not asked for, nor the
+        // walk it rules out; only the states listed are.
+        what: "The knight's hop, 3 frames; idle and walk done in code.".to_owned(),
+        states: states.iter().map(|state| (*state).to_owned()).collect(),
+    };
+    let media = |item: &str, slot: &str| listing(item, slot, &["walk", " idle ", "fly"]);
+    // The kind's own names, in the plan's order; one it doesn't declare is
+    // left out.
+    let asked = vec!["walk".to_owned(), "idle".to_owned()];
+    assert_eq!(unit.service.asked_states(&media("hero/knight", "")), asked);
+    assert_eq!(
+        unit.service.asked_states(&media("hero/knight", "sprite")),
+        asked
+    );
+    // None listed asks for every state, whatever the words name.
+    assert!(
+        unit.service
+            .asked_states(&listing("hero/knight", "", &[]))
+            .is_empty()
+    );
+    // A slot that isn't animated, a key that isn't one, a kind there
+    // isn't, and kinds that can't be read ask for every state.
+    for (item, slot) in [("hero/knight", "nope"), ("knight", ""), ("ghost/x", "")] {
+        assert!(
+            unit.service.asked_states(&media(item, slot)).is_empty(),
+            "{item}"
+        );
+    }
+    // So does an item whose own field breaks its spec: nothing is drawn by
+    // a spec that doesn't resolve.
+    let key = ItemKey::parse("hero/knight").unwrap();
+    let mut knight = polywright_core::item::ItemRecord::new(key.kind.clone(), key.id.clone());
+    knight.fields.insert("frame_size".to_string(), json!(7));
+    unit.rig.store.inner.save_item(&knight).unwrap();
+    assert!(
+        unit.service
+            .asked_states(&media("hero/knight", ""))
+            .is_empty()
+    );
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        unit.service
+            .asked_states(&media("hero/knight", ""))
+            .is_empty()
+    );
 }
 
 /// A project already set up, whose jobs were worked out when it had no
@@ -655,13 +1081,12 @@ fn an_agent_added_later_is_offered_a_panel_update_through_the_jobs() {
     let kept = h.rig.store.inner.load_jobs().unwrap().unwrap();
     assert_eq!(kept.offered.agents, ["sfx"], "never offered again");
     // What its panels leave uncovered is said.
-    finish(
-        &h,
+    design(
+        &mut h,
         &designer,
-        TaskStatus::Succeeded,
-        &plan_of("sounds", &[]),
+        &[("sounds", None)],
+        &designed(&[("sounds", &[])]),
     );
-    build(&mut h, &designer, "sounds", &[]);
     let notice = h.message("the gaps", &|content| {
         matches!(content, MessageContent::Notice { text, .. } if text.contains("uncovered"))
     });
@@ -689,5 +1114,85 @@ fn a_panel_update_declined_is_not_offered_again() {
     });
     let _ = conversation;
     assert_eq!(h.rig.backend.started().len(), 1, "only the coder ran");
+    h.stop();
+}
+
+#[test]
+fn a_tile_map_planned_as_a_stub_is_laid_out_by_the_agent_that_makes_it() {
+    // Live run 5: the planner wrote the level's tile map as its size alone,
+    // and it was saved as the level's map, with no cells.
+    let (mut h, _, planner) = planning("autonomous");
+    let level: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "level"
+name = "Level"
+[[parts]]
+name = "tilemap"
+accepts = ["application/json"]
+description = "Tile map layout for this level, laid out on a tile grid."
+contract = "tile_map@1"
+spec = { width = 3, height = 2, tileset = "tileset" }
+[[refs]]
+name = "tileset"
+kind = "tileset"
+[layout]
+folder = "levels"
+file = "{id}-{slot}.{ext}"
+"#,
+    )
+    .unwrap();
+    let tileset: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"tileset\"\nname = \"Tile set\"\n[[parts]]\nname = \"tiles\"\n\
+         accepts = [\"image/*\"]\ncontract = \"tile_sheet@1\"\nspec = { tile_size = 16 }\n",
+    )
+    .unwrap();
+    h.rig.store.inner.save_kind(&tileset).unwrap();
+    h.rig.store.inner.save_kind(&level).unwrap();
+    let mut designer = super::routing::mine("level-designer", Vec::new(), false);
+    designer.produces = vec![polywright_core::kind::KindRef {
+        kind: level.id.clone(),
+        slot: Some("tilemap".to_owned()),
+    }];
+    h.rig.store.inner.save_specialist(&designer).unwrap();
+    let plan = json!({
+        "summary": "One pond level.",
+        "items": [{"kind": "level", "item": "pond-hop",
+                   "text": {"slot": "tilemap",
+                            "content": "{\"tile_size\":16,\"width\":3,\"height\":2}"}}]
+    });
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    let media = h.task_started();
+    let request = started(&h, &media);
+    assert_eq!(request.specialist, "level-designer");
+    assert_eq!(request.constraints, [crate::data_parts::WHOLE_DATA]);
+    assert_eq!(
+        request.acceptance,
+        [format!(
+            "The item's tilemap part is written whole: {}",
+            crate::data_parts::EVERY_CELL
+        )]
+    );
+    assert!(
+        request
+            .instructions
+            .starts_with("Write level/pond-hop's tilemap whole, as its contract and spec say"),
+        "{}",
+        request.instructions
+    );
+    assert!(request.instructions.contains("needs the property \"grid\""));
+    assert!(
+        request
+            .instructions
+            .contains("It holds to its contract, exactly: {")
+    );
+    // The stub was never saved as the level's map.
+    let saved = h
+        .rig
+        .store
+        .inner
+        .load_item(&ItemKey::parse("level/pond-hop").unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(saved.parts.is_empty(), "{:?}", saved.parts);
     h.stop();
 }

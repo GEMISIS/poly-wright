@@ -24,8 +24,8 @@ pub const PROBE: &str = "query PolywrightProbe {
 
 /// The fields PolyWright reads that the oldest Leviath it works with
 /// introduced, by type: media unit prices, catalog prices, a run tree's
-/// spend, the names of the stored tool secrets, and a stage's validator
-/// tool (the panel builder judges each panel with one).
+/// spend, the names of the stored tool secrets, and a stage's
+/// validator tool.
 pub const REQUIRED_FIELDS: [(&str, &str); 5] = [
     ("ModelPricingOutput", "unit"),
     ("CatalogModelOutput", "pricing"),
@@ -71,6 +71,7 @@ pub const RESULT: &str = "query PolywrightResult($id: ID!) {
       results { name sha256 mimeType size }
     }
     cost { costUsd }
+    tree: treeStatus { cost { costUsd } }
   }
 }";
 
@@ -114,7 +115,7 @@ pub const EVENTS: &str = "subscription PolywrightEvents(
       waitReason { reason remedy needsAPerson }
     }
     ... on StageTransitionedEvent { runId from to }
-    ... on ToolCallStartedEvent { runId tool }
+    ... on ToolCallStartedEvent { runId tool arguments }
     ... on ToolCallFinishedEvent { runId tool ok summary }
     ... on InteractionOpenedEvent {
       runId
@@ -438,6 +439,17 @@ pub struct RunResult {
     pub made: StoredParts,
     /// What it cost.
     pub cost: Cost,
+    /// What it and every run below it cost: a fan-out's workers are runs
+    /// of their own. `None` from an answer without it.
+    #[serde(default)]
+    pub tree: Option<TreeCost>,
+}
+
+/// What a run's whole tree cost.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct TreeCost {
+    /// The run and every run below it.
+    pub cost: Cost,
 }
 
 /// `{ run }` from [`RESULT`].
@@ -653,6 +665,8 @@ pub enum Frame {
         run_id: String,
         /// The tool.
         tool: String,
+        /// What the model sent it, as an object cut to fit 4 KiB.
+        arguments: Value,
     },
     /// A tool call finished.
     ToolCallFinishedEvent {

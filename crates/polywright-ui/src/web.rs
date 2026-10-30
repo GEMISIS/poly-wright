@@ -1,11 +1,11 @@
 //! Web views in the shell (contract §16.8): the seam the binary's web host
 //! plugs into ([`WebPanels`]), and what the shell tells it each frame.
 //!
-//! A pipeui web surface draws a native frame where its webview goes and
-//! records it as shown ([`show_pipe`]). After the frame is drawn, the app
+//! A panel's web surface draws a native frame where its webview goes and
+//! records it as shown ([`show_page`]). After the frame is drawn, the app
 //! turns what was shown into a [`Frame`] ([`frame`]) for the host: each
 //! view's rectangle in physical pixels and where it goes, decided by
-//! [`pipeui_web::occlusion::place`]. Only interactive layers (popups,
+//! [`panel_web::occlusion::place`]. Only interactive layers (popups,
 //! menus, windows, dialogs, sheets) move a view away, and then it is
 //! parked off-window at its size, never hidden, so its page keeps running
 //! and comes back without a flash. A view partly clipped or scrolled away
@@ -14,16 +14,18 @@
 //! stay alive, hidden, so a panel comes back as it was left.
 //!
 //! What the shell keeps between frames lives in egui's memory
-//! ([`WebState`]): whether there is a host, the project and the user's
-//! network decisions, what was shown, and what goes to and comes from each
-//! view's ports.
+//! ([`WebState`]): whether there is a host, the project, what was shown,
+//! what goes to and comes from each view's ports ([`offer`], [`emitted`],
+//! [`take_emitted`]), and the project files that changed, for live reload
+//! ([`files_changed`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, Context, Id, LayerId, Order, Rect, Vec2, emath::TSTransform};
-use pipeui_core::payload::{ContentHash, Payload, Signal};
-use pipeui_web::{
+use panel_spec::hash::ContentHash;
+use panel_web::Signal;
+use panel_web::{
     Emitted, Frame, Layer, LayerKind, PageProblems, PixelRect, Placement, Theme, WebStats,
 };
 
@@ -43,7 +45,7 @@ pub trait WebPanels {
     /// The view whose page has the keyboard, by instance key, if one does.
     fn focused(&self) -> Option<String>;
 
-    /// Deliver `signal` to the pipeui view `key`'s input `port`.
+    /// Deliver `signal` to the web view `key`'s input `port`.
     ///
     /// # Errors
     ///
@@ -51,11 +53,11 @@ pub trait WebPanels {
     /// payload that can't be handed over.
     fn deliver(&mut self, key: &str, port: &str, signal: &Signal) -> Result<(), String>;
 
-    /// What the pipeui pages emitted since the last call, each checked
+    /// What the web pages emitted since the last call, each checked
     /// against its view's declared ports.
     fn drain(&mut self) -> Vec<Emitted>;
 
-    /// Each pipeui view whose page's problems changed since the last call,
+    /// Each web view whose page's problems changed since the last call,
     /// with all of them since it last loaded (none when it reloaded).
     fn take_page_problems(&mut self) -> Vec<PageProblems>;
 
@@ -70,13 +72,13 @@ pub trait WebPanels {
     fn next_wake(&self) -> Option<f64>;
 }
 
-/// What a view shows: a pipeui web surface's page, in its panel.
+/// What a view shows: a panel's web surface's page, in its panel.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Page {
     /// Its panel.
     pub(crate) panel: String,
     /// The page.
-    pub(crate) page: pipeui_web::WebPage,
+    pub(crate) page: panel_web::WebPage,
 }
 
 impl Page {
@@ -104,11 +106,6 @@ pub(crate) struct WebState {
     pub(crate) live: bool,
     /// The open project's root.
     pub(crate) root: Option<PathBuf>,
-    /// The user's network decisions in this project: by panel, each
-    /// origin, allowed or not.
-    pub(crate) origins: BTreeMap<String, BTreeMap<String, bool>>,
-    /// Decisions made this frame: panel, origin, allowed.
-    pub(crate) decided: Vec<(String, String, bool)>,
     /// The views drawn this frame.
     pub(crate) shown: Vec<Shown>,
     /// The views shown before in this project, most recent last.
@@ -118,21 +115,18 @@ pub(crate) struct WebState {
     pub(crate) placed: Vec<Rect>,
     /// Why a view's webview could not be made, by instance key.
     pub(crate) failed: BTreeMap<String, String>,
-    /// Signals for pipeui views' input ports, to deliver after this frame:
-    /// key, port, signal.
+    /// Signals for views' input ports, to deliver after this frame: key,
+    /// port, signal.
     pub(crate) deliveries: Vec<(String, String, Signal)>,
-    /// The value last delivered on each pipeui view's port, by key, then
-    /// port, so a value goes to the host only when it changes.
+    /// The value last delivered on each view's port, by key, then port, so
+    /// a value goes to the host only when it changes.
     pub(crate) delivered: BTreeMap<String, BTreeMap<String, ContentHash>>,
-    /// What each pipeui view's page emitted, by key, until its element
-    /// takes it.
-    pub(crate) emitted: BTreeMap<String, Vec<(String, Payload)>>,
+    /// What each view's page emitted, by key, as port and JSON, until its
+    /// panel takes it.
+    pub(crate) emitted: BTreeMap<String, Vec<(String, serde_json::Value)>>,
     /// Project files that changed, for the host's live reload after this
     /// frame.
     pub(crate) files_changed: Vec<String>,
-    /// The pages' problems the host reported, for their elements' issue
-    /// strips next frame.
-    pub(crate) page_problems: Vec<PageProblems>,
 }
 
 /// Where [`WebState`] is kept.
@@ -151,67 +145,75 @@ pub(crate) fn begin(ctx: &Context, live: bool) {
         web.live = live;
         web.shown.clear();
         web.deliveries.clear();
-        web.files_changed.clear();
     });
 }
 
-/// The pipeui view `key` was drawn with `values` on its value ports and
-/// `inbox` (events and chunks) since the last frame: queue each value that
-/// changed and everything in the inbox for the host, and return what its
-/// page emitted since the last frame, as `(port, payload)`.
-pub(crate) fn offer(
-    ctx: &Context,
-    key: &str,
-    values: &BTreeMap<String, Signal>,
-    inbox: Vec<(String, Signal)>,
-) -> Vec<(String, Payload)> {
+/// Queue the event `signal` for the view `key`'s input `port`, after this
+/// frame (a value goes through [`offer_value`], which delivers it only
+/// when it changed).
+pub(crate) fn offer(ctx: &Context, key: &str, port: &str, signal: Signal) {
     state(ctx, |web| {
-        let delivered = web.delivered.entry(key.to_owned()).or_default();
-        for (port, signal) in values {
-            let fresh = signal
-                .payload()
-                .map(Payload::hash)
-                .filter(|hash| delivered.get(port) != Some(hash));
-            if let Some(hash) = fresh {
-                delivered.insert(port.clone(), hash);
-                let signal = signal.clone();
-                web.deliveries.push((key.to_owned(), port.clone(), signal));
-            }
-        }
-        for (port, signal) in inbox {
-            web.deliveries.push((key.to_owned(), port, signal));
-        }
-        web.emitted.remove(key).unwrap_or_default()
-    })
+        web.deliveries
+            .push((key.to_owned(), port.to_owned(), signal));
+    });
 }
 
-/// What the host's pipeui pages emitted, kept for their elements to take
-/// next frame.
+/// Queue the value `payload`, fingerprinted `hash`, for the view `key`'s
+/// input `port`, after this frame, when it differs from the last one
+/// delivered there: a caller that keeps the fingerprint offers a large
+/// value every frame without hashing it again.
+pub(crate) fn offer_value(
+    ctx: &Context,
+    key: &str,
+    port: &str,
+    payload: panel_web::Payload,
+    hash: ContentHash,
+) {
+    state(ctx, |web| {
+        let delivered = web.delivered.entry(key.to_owned()).or_default();
+        if delivered.get(port) == Some(&hash) {
+            return;
+        }
+        delivered.insert(port.to_owned(), hash);
+        let signal = Signal::Value(payload);
+        web.deliveries
+            .push((key.to_owned(), port.to_owned(), signal));
+    });
+}
+
+/// What the host's pages emitted, kept for their panels to take.
 pub(crate) fn emitted(ctx: &Context, emitted: Vec<Emitted>) {
     state(ctx, |web| {
         for Emitted { key, port, signal } in emitted {
-            if let Some(payload) = signal.payload() {
-                let payload = payload.clone();
-                web.emitted.entry(key).or_default().push((port, payload));
+            let value = signal.payload().and_then(|payload| payload.as_json().ok());
+            if let Some(value) = value {
+                web.emitted.entry(key).or_default().push((port, value));
             }
         }
     });
 }
 
-/// The project window is drawing `root`, whose network decisions are
-/// `origins`. A different project forgets the last one's views.
-pub(crate) fn project(
-    ctx: &Context,
-    root: &Path,
-    origins: BTreeMap<String, BTreeMap<String, bool>>,
-) {
+/// What the view `key`'s page emitted since the last call, as port and
+/// JSON.
+pub(crate) fn take_emitted(ctx: &Context, key: &str) -> Vec<(String, serde_json::Value)> {
+    state(ctx, |web| web.emitted.remove(key).unwrap_or_default())
+}
+
+/// The project files `files` changed: live views showing them reload after
+/// this frame.
+pub(crate) fn files_changed(ctx: &Context, files: Vec<String>) {
+    state(ctx, |web| web.files_changed.extend(files));
+}
+
+/// The project window is drawing `root`. A different project forgets the
+/// last one's views.
+pub(crate) fn project(ctx: &Context, root: &Path) {
     state(ctx, |web| {
         if web.root.as_deref() != Some(root) {
             web.known.clear();
             web.failed.clear();
             web.root = Some(root.to_path_buf());
         }
-        web.origins = origins;
     });
 }
 
@@ -224,9 +226,9 @@ pub(crate) fn no_project(ctx: &Context) {
     });
 }
 
-/// Record the pipeui `page` of `panel` as drawn at `rect`, inside what
+/// Record the web `page` of `panel` as drawn at `rect`, inside what
 /// `ui`'s scroll area shows.
-pub(crate) fn show_pipe(ui: &egui::Ui, panel: &str, page: pipeui_web::WebPage, rect: Rect) {
+pub(crate) fn show_page(ui: &egui::Ui, panel: &str, page: panel_web::WebPage, rect: Rect) {
     let page = Page {
         panel: panel.to_owned(),
         page,
@@ -305,7 +307,7 @@ pub(crate) fn pixels(rect: Rect, pixels_per_point: f32) -> PixelRect {
     }
 }
 
-/// What the layer `layer` is, for [`pipeui_web::occlusion::place`]: the
+/// What the layer `layer` is, for [`panel_web::occlusion::place`]: the
 /// toast is a toast, any other tooltip-order area a tooltip, a
 /// foreground-order area (menu, popover, combo box, modal) a popup, and a
 /// middle-order area (window, dialog, sheet) a window.
@@ -403,7 +405,7 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
             }
             let rect = pixels(shown.rect, pixels_per_point);
             let clip = pixels(shown.clip, pixels_per_point);
-            let placement = pipeui_web::place(rect, clip, &layers);
+            let placement = panel_web::place(rect, clip, &layers);
             if placement != Placement::Park {
                 placed.push(shown.rect);
             }
@@ -443,7 +445,7 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
     }
     let surfaces = surfaces
         .into_iter()
-        .map(|(page, placement)| pipeui_web::Surface {
+        .map(|(page, placement)| panel_web::Surface {
             page: page.page,
             placement,
         })
@@ -454,31 +456,6 @@ pub(crate) fn frame(ctx: &Context, now: f64) -> Frame {
         pressed_outside,
         now,
     }
-}
-
-/// What went wrong in the host's pipeui pages, for their elements to
-/// show next frame.
-pub(crate) fn page_problems(ctx: &Context, problems: Vec<PageProblems>) {
-    state(ctx, |web| web.page_problems.extend(problems));
-}
-
-/// The pages' problems reported since the last call, each with the panel
-/// and the element (its id, or its pointer) whose view it is; a view no
-/// longer known is left out.
-pub(crate) fn take_page_problems(ctx: &Context) -> Vec<(String, String, PageProblems)> {
-    state(ctx, |web| {
-        let problems = std::mem::take(&mut web.page_problems);
-        let known = &web.known;
-        problems
-            .into_iter()
-            .filter_map(|problems| {
-                let page = known.iter().find(|page| page.key() == problems.key)?;
-                let prefix = format!("{}:", page.panel);
-                let element = problems.key.strip_prefix(&prefix).unwrap_or(&problems.key);
-                Some((page.panel.clone(), element.to_owned(), problems))
-            })
-            .collect()
-    })
 }
 
 /// The views whose webview could not be made, with why.

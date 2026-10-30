@@ -13,10 +13,14 @@
 
 use chrono::{DateTime, Utc};
 use leviath_core::mime::{MimeRegistry, MimeType};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
 use crate::kind::{KindCatalog, KindRef};
+
+pub mod stages;
+
+pub use stages::{EDGE_CONDITIONS, Purpose, StageDecl, StageRole};
 
 /// The project specialist file's current format version.
 pub const SPECIALIST_SCHEMA: u32 = 1;
@@ -108,11 +112,13 @@ pub struct ProjectSpecialist {
     /// Its Leviath run graph, sent inline with the spawn request. Stored as
     /// JSON text, like [`crate::workspace::ViewSpec::doc`], so any JSON value
     /// survives a save.
-    #[serde(
-        serialize_with = "crate::workspace::json_text",
-        deserialize_with = "crate::workspace::from_json_text"
-    )]
+    #[serde(serialize_with = "json_text", deserialize_with = "from_json_text")]
     pub graph: serde_json::Value,
+    /// What each stage of its graph is for, as its design declared it:
+    /// what PolyWright routes it and picks its models by. Empty for an
+    /// agent saved before stages were declared.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<StageDecl>,
     /// When it was accepted.
     pub created_at: DateTime<Utc>,
 }
@@ -187,8 +193,10 @@ pub fn needs_a_model(pattern: &str, registry: &MimeRegistry) -> bool {
     MimeType::parse(&typed).is_ok_and(|mime| !registry.info(&mime).text)
 }
 
-/// One stage of a run graph and the models it names, each as
-/// `provider/model` or the bare model.
+/// One stage of a run graph and the models it names, each by its bare
+/// name ([`crate::capability::resolve::bare_id`]): a task runs it so,
+/// whatever provider a saved design still names, and Leviath picks the
+/// provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageModels {
     /// The stage's name.
@@ -209,10 +217,7 @@ pub fn stage_models(graph: &serde_json::Value) -> Vec<StageModels> {
                 .flatten()
                 .filter_map(|entry| {
                     let model = entry["model"].as_str()?;
-                    Some(match entry["provider"].as_str() {
-                        Some(provider) => format!("{provider}/{model}"),
-                        None => model.to_string(),
-                    })
+                    Some(crate::capability::resolve::bare_id(model).to_string())
                 })
                 .collect(),
         })
@@ -279,6 +284,22 @@ pub struct StageStatus {
     pub stand_in_reads: Vec<String>,
 }
 
+/// Serialize a JSON value as JSON text, for a TOML file.
+pub(crate) fn json_text<S: Serializer>(
+    value: &serde_json::Value,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(&value.to_string())
+}
+
+/// Read a JSON value stored as JSON text by [`json_text`].
+pub(crate) fn from_json_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<serde_json::Value, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    serde_json::from_str(&text).map_err(serde::de::Error::custom)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +332,7 @@ mod tests {
                 "stages": [{"name": "check", "tools": ["read_file"]}],
                 "ratio": 0.5,
             }),
+            stages: Vec::new(),
             created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
         }
     }
@@ -349,7 +371,7 @@ mod tests {
             names,
             vec![
                 ("plan", vec!["muse-spark-1.3"]),
-                ("render", vec!["meta/muse-image-1.0"]),
+                ("render", vec!["muse-image-1.0"]),
                 ("", vec![]),
             ]
         );

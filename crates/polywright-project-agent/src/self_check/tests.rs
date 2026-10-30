@@ -1,38 +1,88 @@
-//! A project agent's verdict on its own work.
+//! A project agent's verdict on its own work, in fields.
+
+use polywright_core::report::{Finding, Verdict};
 
 use super::*;
 
-/// The Sprite Artist's report from a real slice, trimmed: its check found
-/// no sheet it could verify.
-const SPRITE_REPORT: &str = "## Sprites\nFAIL — no verified sheet. Candidates are 4960x496 webp \
-    strips on solid magenta #FF00FF, not keyed to transparent.\n\n## Style\nPartial pass.";
-
-#[test]
-fn a_failed_verdict_says_what_failed_and_a_pass_says_nothing() {
-    let report =
-        format!("Verdict: FAIL - no verified sheet (magenta background)\n\n{SPRITE_REPORT}");
-    assert_eq!(
-        failed(&report).as_deref(),
-        Some("The agent's own check of its work failed: no verified sheet (magenta background)")
-    );
-    assert_eq!(
-        failed("## Report\n**Verdict:** failed: wrong frame size").as_deref(),
-        Some("The agent's own check of its work failed: wrong frame size")
-    );
-    assert_eq!(
-        failed("> verdict: FAIL").as_deref(),
-        Some("The agent's own check of its work failed.")
-    );
-    assert_eq!(failed("Verdict: PASS\n\n## Composed\nA loop."), None);
-    assert_eq!(failed("Verdict: `FAILSAFE` engaged"), None);
-    // Words in a report's own sections are not its verdict.
-    assert_eq!(failed(SPRITE_REPORT), None);
-    assert_eq!(failed("Ver"), None);
-    assert_eq!(failed("Verdict:"), None);
+/// A report answering in fields: `verdict`, with `findings`.
+pub(crate) fn answer(verdict: &str, findings: &[(&str, &str, &str)]) -> String {
+    let findings: Vec<Value> = findings
+        .iter()
+        .map(|(part, problem, fix)| json!({"part": part, "problem": problem, "fix": fix}))
+        .collect();
+    json!({
+        "verdict": verdict,
+        "findings": findings,
+        "report": "## Made\nThe sheet.",
+        "beyond_focus": [],
+    })
+    .to_string()
 }
 
 #[test]
-fn each_reporting_output_stage_is_asked_for_its_verdict_once() {
+fn only_the_verdict_field_says_a_check_failed_and_no_verdict_is_a_failure() {
+    // Prose is never read for a verdict: a "Verdict:" line, in any form, is
+    // no verdict at all, and fails the task.
+    for prose in [
+        "Verdict: PASS\n\n## Composed\nA loop.",
+        "**Verdict**: FAIL",
+        "Verdict: \u{274c} FAIL",
+        "Verdict: partial pass",
+        "## Report\nAll good.",
+        "",
+    ] {
+        let mut result = TaskResult {
+            summary: prose.to_string(),
+            ..TaskResult::default()
+        };
+        read(&mut result);
+        assert_eq!(result.report, None, "{prose}");
+        assert_eq!(failure(&result).as_deref(), Some(NO_VERDICT), "{prose}");
+    }
+    // A pass in its field passes, and its report is the summary.
+    let mut passed = TaskResult {
+        summary: answer("pass", &[]),
+        ..TaskResult::default()
+    };
+    read(&mut passed);
+    assert_eq!(passed.summary, "## Made\nThe sheet.");
+    assert_eq!(failure(&passed), None);
+    // A fail says what its check found.
+    let mut failed = TaskResult {
+        summary: answer("fail", &[("frog's sheet", "Two hop frames.", "Draw four.")]),
+        ..TaskResult::default()
+    };
+    read(&mut failed);
+    let Some(TaskReport::Checked(report)) = &failed.report else {
+        panic!("a checked report: {:?}", failed.report)
+    };
+    assert_eq!(report.verdict, Verdict::Fail);
+    assert_eq!(
+        report.findings,
+        [Finding {
+            part: "frog's sheet".to_string(),
+            problem: "Two hop frames.".to_string(),
+            fix: "Draw four.".to_string(),
+        }]
+    );
+    assert_eq!(
+        failure(&failed).as_deref(),
+        Some(
+            "The agent's own check of its work failed: frog's sheet: Two hop frames (fix: Draw \
+             four)."
+        )
+    );
+    // A run that hands back the files its media stage made is judged by what
+    // lands, not by a verdict.
+    let handed = TaskResult {
+        artifacts: vec!["art/frog.png".to_string()],
+        ..TaskResult::default()
+    };
+    assert_eq!(failure(&handed), None);
+}
+
+#[test]
+fn each_reporting_output_stage_is_held_to_the_verdict_schema_once() {
     let mut graph = json!({"stages": [
         {"name": "brief"},
         {"name": "report", "mode": "output", "output": {"format": "markdown",
@@ -41,16 +91,31 @@ fn each_reporting_output_stage_is_asked_for_its_verdict_once() {
         {"name": "draw", "mode": "output",
             "output": {"artifacts": [{"name": "image", "mime_type": "image/*"}]}},
     ]});
-    assert!(ask(&mut graph));
+    assert!(hold(&mut graph));
+    let report = &graph["stages"][1]["output"];
+    assert_eq!(report["format"], VERDICT_FORMAT);
+    assert_eq!(report["schema"], CheckedReport::schema());
     assert_eq!(
-        graph["stages"][1]["output"]["instructions"],
+        report["instructions"],
         format!("{VERDICT_RULE} Sections: Made; Checks.")
     );
-    assert_eq!(graph["stages"][2]["output"]["instructions"], VERDICT_RULE);
+    // It is told to hand its answer in whole, and shown one.
+    assert!(VERDICT_RULE.starts_with(polywright_core::report::WHOLE_IN_CONTENT));
+    assert_eq!(report["example"], CheckedReport::example());
+    let bare = &graph["stages"][2]["output"];
+    assert_eq!(bare["instructions"], VERDICT_RULE);
+    assert_eq!(bare["schema"], CheckedReport::schema());
     assert_eq!(graph["stages"][0].get("output"), None);
-    assert_eq!(graph["stages"][3]["output"].get("instructions"), None);
-    let asked = graph.clone();
-    assert!(!ask(&mut graph), "already asked");
-    assert_eq!(graph, asked);
-    assert!(!ask(&mut json!({})));
+    assert_eq!(graph["stages"][3]["output"].get("schema"), None);
+    let held = graph.clone();
+    assert!(!hold(&mut graph), "already held");
+    assert_eq!(graph, held);
+    // A stage whose output was written as something else is held too.
+    let mut odd = json!({"stages": [{"name": "report", "mode": "output", "output": "markdown"}]});
+    assert!(hold(&mut odd));
+    assert_eq!(
+        odd["stages"][0]["output"]["schema"],
+        CheckedReport::schema()
+    );
+    assert!(!hold(&mut json!({})));
 }

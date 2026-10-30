@@ -2,7 +2,7 @@ use image::RgbaImage;
 use leviath_core::mime::MimeRegistry;
 use polywright_core::kind::Layout;
 use polywright_core::kind::animation::files::{Animation, Strip};
-use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+use polywright_core::kind::animation::job::AnimationAsk;
 
 use super::*;
 use crate::tests::animation::{animated_kinds, animator};
@@ -23,8 +23,8 @@ fn walk() -> AnimationAsk {
     AnimationAsk {
         state: Some("walk".to_owned()),
         frame: None,
-        budget: Budget::Cheap,
         redraw: None,
+        ..AnimationAsk::default()
     }
 }
 
@@ -32,12 +32,7 @@ fn walk() -> AnimationAsk {
 fn knight(root: &Path) -> ItemRecord {
     let mut knight = item("hero/knight");
     let catalog = catalog();
-    let spec = catalog
-        .slot("hero", "sprite")
-        .unwrap()
-        .animation
-        .clone()
-        .unwrap();
+    let spec = catalog.slot("hero", "sprite").unwrap().animation().unwrap();
     let frame = || RgbaImage::new(4, 4);
     let animation = Animation {
         key: Some(frame()),
@@ -78,7 +73,19 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     .unwrap()
     .unwrap();
     assert_eq!(job.key, KeyPose::Keep);
-    assert_eq!(job.rules, "pixel art, transparent background");
+    assert_eq!(job.rules, "4x4 pixels, pixel art, transparent background");
+    // An item whose own states break its spec can't be animated.
+    let mut odd = knight.clone();
+    odd.fields
+        .insert("states".to_owned(), serde_json::json!("walk"));
+    let refused = prepare(
+        &animator("hero"),
+        &asking(None),
+        (&catalog(), Some(&odd.key()), Some(&odd)),
+        at,
+    )
+    .unwrap_err();
+    assert!(refused.contains("/states"), "{refused}");
     assert_eq!(job.states[0].count, 3);
     assert!(copy.path().join(".pw-animation/key.png").exists());
     assert!(copy.path().join(".pw-animation/previous.png").exists());
@@ -92,8 +99,9 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!((whole.key, whole.budget), (KeyPose::Draw, Budget::Full));
-    // A kind with no picture rules says none.
+    assert_eq!(whole.key, KeyPose::Draw);
+    // A kind that names no rules of its own keeps the contract's: frames of
+    // their size on a transparent background.
     let slime = prepare(
         &animator("slime"),
         &asking(None),
@@ -102,7 +110,7 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(slime.rules, "");
+    assert_eq!(slime.rules, "4x4 pixels, transparent background");
     // An agent that makes nothing animated has no job, and a wrong ask is
     // refused.
     assert_eq!(
@@ -120,6 +128,25 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn a_panel_s_remake_of_a_part_redraws_the_states_it_has() {
+    // A panel's Regenerate names no states (live run 7): the knight's walk
+    // is remade, never the idle its kind declares and it never had.
+    let (root, copy) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let knight = knight(root.path());
+    let job = prepare(
+        &animator("hero"),
+        &asking(None),
+        (&catalog(), Some(&knight.key()), Some(&knight)),
+        (root.path(), copy.path()),
+    )
+    .unwrap()
+    .unwrap();
+    let states: Vec<&str> = job.states.iter().map(|state| state.name.as_str()).collect();
+    assert_eq!(states, ["walk"]);
+    assert_eq!(job.key, KeyPose::Draw);
 }
 
 /// An agent that makes both `kinds`, in that order, as one illustrator
@@ -161,7 +188,7 @@ fn a_task_that_fills_a_still_slot_of_its_target_animates_nothing() {
     let at = (root.path(), copy.path());
     let spell: polywright_core::kind::KindDef = toml::from_str(
         "id = \"spell\"\nname = \"Spell\"\n[[parts]]\nname = \"icon\"\naccepts = [\"image/*\"]\n\
-         [[parts]]\nname = \"effect\"\naccepts = [\"image/*\"]\n[parts.animation]\n\
+         [[parts]]\nname = \"effect\"\naccepts = [\"image/*\"]\ncontract = \"sprite_animation@1\"\n[parts.spec]\n\
          frame_size = \"4x4\"\nstates = [{ name = \"cast\", frames = 2 }]\n",
     )
     .unwrap();
@@ -182,13 +209,8 @@ fn a_task_that_fills_a_still_slot_of_its_target_animates_nothing() {
 
 fn job(key: KeyPose) -> AnimationJob {
     let catalog = catalog();
-    let spec = catalog
-        .slot("hero", "sprite")
-        .unwrap()
-        .animation
-        .as_ref()
-        .unwrap();
-    let mut job = AnimationJob::plan((&kind("hero"), "sprite"), spec, &walk(), None).unwrap();
+    let spec = catalog.slot("hero", "sprite").unwrap().animation().unwrap();
+    let mut job = AnimationJob::plan((&kind("hero"), "sprite"), &spec, &walk(), None).unwrap();
     job.key = key;
     job.states[0].name = "walk-left".to_owned();
     job
@@ -231,9 +253,15 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
             "key_pose",
             "keep_key",
             "states",
-            "load_walk_left",
-            "draw_walk_left",
-            "keep_walk_left",
+            "load_walk_left_1",
+            "draw_walk_left_1",
+            "keep_walk_left_1",
+            "load_walk_left_2",
+            "draw_walk_left_2",
+            "keep_walk_left_2",
+            "load_walk_left_3",
+            "draw_walk_left_3",
+            "keep_walk_left_3",
             "done_walk_left",
             "report"
         ]
@@ -244,7 +272,7 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
         "brush-1"
     );
     assert_eq!(
-        stage(&graph, "draw_walk_left")["model"]["models"][0]["model"],
+        stage(&graph, "draw_walk_left_1")["model"]["models"][0]["model"],
         "brush-1"
     );
     assert_eq!(
@@ -261,6 +289,7 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
     assert_eq!(
         regions,
         [
+            "task",
             "character",
             "shot",
             "animation",
@@ -273,7 +302,13 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
             "conversation"
         ]
     );
-    assert_eq!(graph["inputs"][0]["name"], "animation");
+    let inputs: Vec<&str> = graph["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(inputs, ["task", "animation"]);
     // The key pose sees the brief and the references alone.
     let hidden = stage(&graph, "key_pose")["hide"]
         .as_array()
@@ -283,27 +318,91 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
     assert!(!hidden.contains(&json!("character")) && !hidden.contains(&json!("brief")));
     // Each worker loads the key pose and the frame before into reference
     // (never a seed, which holds text alone), draws from them, and saves.
-    let load = stage(&graph, "load_walk_left");
+    let load = stage(&graph, "load_walk_left_1");
     assert_eq!(load["allow_as_worker"], true);
+    assert_eq!(stage(&graph, "load_walk_left_2")["allow_as_worker"], false);
     assert_eq!(
         load["tools"],
         json!(["list_dir", "context_attach", "context_write"])
     );
+    // Each frame's load step names its frame and the frames before it.
     let prompt = load["system_prompt"].as_str().unwrap();
-    assert!(prompt.contains("under the key \"previous\""), "{prompt}");
-    assert!(prompt.contains(".pw-animation/walk-left-1.png, .pw-animation/walk-left-2.png"));
+    assert!(
+        prompt.contains(
+            "drawing frame 1 of the walk-left state, saved as .pw-animation/walk-left-1.png"
+        ),
+        "{prompt}"
+    );
+    assert!(prompt.contains("attach the key pose alone"), "{prompt}");
+    // Live run 8's idle frames faced the viewer beside a side-view key
+    // pose: the key pose names its view and facing, the plan passes them
+    // to each state's worker, and each frame's brief keeps them.
+    let plan = stage(&graph, "plan")["system_prompt"].as_str().unwrap();
+    assert!(
+        plan.contains("facing one way, both named in words (a side view, facing right)"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("each from that same view and facing"),
+        "{plan}"
+    );
+    let states = stage(&graph, "states");
+    let split = states["mode"]["fan_out"]["split_prompt"].as_str().unwrap();
+    assert!(
+        split.contains("the key pose's view, facing and colors, from brief"),
+        "{split}"
+    );
+    assert!(!states["hide"].as_array().unwrap().contains(&json!("brief")));
+    assert!(
+        prompt.contains("seen from the key pose's view and facing its way"),
+        "{prompt}"
+    );
+    let third = stage(&graph, "load_walk_left_3")["system_prompt"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        third.contains(
+            "Under the key \"previous\", attach the frame before it: the first of \
+             .pw-animation/walk-left-2.png, .pw-animation/walk-left-1.png that is in"
+        ),
+        "{third}"
+    );
     assert_eq!(region(&graph, "reference").get("seed"), None);
-    let draw = stage(&graph, "draw_walk_left");
+    let draw = stage(&graph, "draw_walk_left_1");
     assert_eq!(draw["prompt_regions"], json!(["brief"]));
     let hidden = draw["hide"].as_array().unwrap();
     assert!(!hidden.contains(&json!("reference")) && hidden.contains(&json!("frames")));
-    assert_eq!(draw["max_revisits"], 4);
+    // Its picture region starts empty, so what is there after is new.
+    assert_eq!(draw["reset"], json!(["conversation", "frames"]));
     let fan = &stage(&graph, "states")["mode"]["fan_out"];
-    assert_eq!(fan["workers_available"][0]["stage"], "load_walk_left");
+    assert_eq!(fan["workers_available"][0]["stage"], "load_walk_left_1");
     assert_eq!(fan["max_items"], 1);
-    assert_eq!(
-        stage(&graph, "keep_walk_left")["tools"],
-        json!(["list_dir", "context_list", "context_export"])
+    let keep = stage(&graph, "keep_walk_left_2");
+    assert_eq!(keep["tools"], json!(["context_list", "context_export"]));
+    let saves = keep["system_prompt"].as_str().unwrap();
+    assert!(
+        saves.contains("as .pw-animation/walk-left-2.png, as it is"),
+        "{saves}"
+    );
+    // No step of the frames' loop, nor the key pose's keep, gets the
+    // store's tools; the plan, the one open step, does.
+    for name in [
+        "keep_key",
+        "load_walk_left_1",
+        "keep_walk_left_3",
+        "done_walk_left",
+    ] {
+        assert_eq!(
+            stage(&graph, name)[crate::context_mcp::OWN_TOOLS],
+            true,
+            "{name}"
+        );
+    }
+    assert!(
+        stage(&graph, "plan")
+            .get(crate::context_mcp::OWN_TOOLS)
+            .is_none()
     );
     let key_handoff = graph["edges"]
         .as_array()
@@ -321,31 +420,96 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
             .unwrap()["gate"]
             .clone()
     };
-    let loaded = gate("load_walk_left", "draw_walk_left");
+    let loaded = gate("load_walk_left_1", "draw_walk_left_1");
     assert_eq!(
         loaded["require_region_entries"],
         json!({"region": "reference", "at_least": 1})
     );
     // A retry for each frame before the gate gives up.
-    assert_eq!(gate("draw_walk_left", "keep_walk_left")["max_attempts"], 3);
+    assert_eq!(
+        gate("draw_walk_left_1", "keep_walk_left_1")["max_attempts"],
+        3
+    );
     let all = edges(&graph);
     for (from, to) in [
         ("plan", "key_pose"),
-        ("keep_walk_left", "load_walk_left"),
-        ("draw_walk_left", "keep_walk_left"),
+        ("draw_walk_left_1", "keep_walk_left_1"),
+        ("keep_walk_left_1", "load_walk_left_2"),
+        ("keep_walk_left_3", "done_walk_left"),
     ] {
         assert!(
             all.contains(&(from.to_owned(), to.to_owned())),
             "{from} -> {to}"
         );
     }
-    // A draw cut off at its limit still saves what there is.
-    let short = graph["edges"]
-        .as_array()
+    // Nothing loops back, so no step needs a revisit.
+    let stages = graph["stages"].as_array().unwrap();
+    for stage in stages.iter().filter(|stage| stage["name"] != "plan") {
+        assert!(stage.get("max_revisits").is_none(), "{}", stage["name"]);
+    }
+    // Live run 6: the keep step was left to choose between going round
+    // again and finishing, and finished with half its frames. Every
+    // frame step now has one way on when it ends, which no model picks.
+    let normal = |from: &str| -> Vec<Value> {
+        let edges = graph["edges"].as_array().unwrap().iter();
+        edges
+            .filter(|edge| edge["from"] == from && edge.get("when").is_none())
+            .cloned()
+            .collect()
+    };
+    for n in 1..=3 {
+        for lead in ["load", "draw", "keep"] {
+            let from = format!("{lead}_walk_left_{n}");
+            let ways = normal(&from);
+            assert_eq!(ways.len(), 1, "{from}: {ways:?}");
+            assert!(ways[0].get("hint").is_none(), "{from}");
+        }
+    }
+    // A frame not drawn, or a step that fails, moves on to the next frame
+    // without saving: never the last picture again as a new frame.
+    let when = |from: &str, when: &str| {
+        graph["edges"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|edge| edge["from"] == from && edge["when"] == when)
+            .map(|edge| edge["to"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(
+        when("draw_walk_left_1", "max_iterations").as_deref(),
+        Some("load_walk_left_2")
+    );
+    assert_eq!(
+        when("draw_walk_left_3", "max_iterations").as_deref(),
+        Some("done_walk_left")
+    );
+    assert_eq!(
+        when("draw_walk_left_2", "error").as_deref(),
+        Some("load_walk_left_3")
+    );
+    assert_eq!(
+        when("keep_walk_left_2", "dead_end").as_deref(),
+        Some("done_walk_left")
+    );
+}
+
+#[test]
+fn a_state_redrawn_in_part_draws_its_first_frame_from_the_one_before_it() {
+    let mut planned = job(KeyPose::Keep);
+    planned.states[0].frames = vec![2, 3];
+    let graph = graph(&artist_graph(), &planned).unwrap();
+    let first = stage(&graph, "load_walk_left_2")["system_prompt"]
+        .as_str()
         .unwrap()
-        .iter()
-        .any(|edge| edge["from"] == "draw_walk_left" && edge["when"] == "max_iterations");
-    assert!(short);
+        .to_owned();
+    assert!(
+        first.contains("the first of .pw-animation/previous.png that is in"),
+        "{first}"
+    );
+    assert_eq!(
+        stage(&graph, "states")["mode"]["fan_out"]["workers_available"][0]["stage"],
+        "load_walk_left_2"
+    );
 }
 
 fn region<'a>(graph: &'a Value, name: &str) -> &'a Value {
@@ -403,4 +567,131 @@ fn a_key_pose_whose_file_is_gone_is_drawn_anew() {
             .contains("Key pose: the part has none, so draw it first")
     );
     assert!(!copy.path().join(".pw-animation/key.png").exists());
+}
+
+#[test]
+fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_model() {
+    // The design plans on Wonder: the open concept step keeps it.
+    let mut design = artist_graph();
+    design["stages"][0]["model"] = json!({"models": [{"model": "muse-wonder-1.0"}]});
+    design["inputs"] = json!([{"name": "items"}, {"name": "task"}]);
+    design["layout"]["regions"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "items", "kind": "pinned"}));
+    let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(
+        stage(&graph, "plan")["model"]["models"][0]["model"],
+        "muse-wonder-1.0"
+    );
+    // Every defined step runs on Spark, at low effort.
+    for name in [
+        "keep_key",
+        "states",
+        "load_walk_left_1",
+        "keep_walk_left_1",
+        "done_walk_left",
+        "report",
+    ] {
+        let model = &stage(&graph, name)["model"];
+        assert_eq!(
+            model["models"],
+            json!([{"model": "muse-spark-1.3"}]),
+            "{name}"
+        );
+        assert_eq!(model["effort"], "low", "{name}");
+    }
+    // A frame's text steps see no picture and none of the task's big context:
+    // the load stage its state's lines, the keep stage nothing but its turn.
+    let hides = |name: &str, region: &str| {
+        stage(&graph, name)["hide"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(region))
+    };
+    for name in [
+        "load_walk_left_1",
+        "keep_walk_left_1",
+        "done_walk_left",
+        "keep_key",
+    ] {
+        for region in [
+            "reference",
+            "frames",
+            "key_pose",
+            "character",
+            "items",
+            "animation",
+            "poses",
+        ] {
+            assert!(hides(name, region), "{name} shows {region}");
+        }
+        assert!(!hides(name, "conversation"), "{name}");
+        // Each frame's turn starts afresh, never re-reading the last.
+        assert_eq!(
+            stage(&graph, name)["reset"],
+            json!(["conversation"]),
+            "{name}"
+        );
+    }
+    assert!(!hides("load_walk_left_1", "task"));
+    assert!(hides("keep_walk_left_1", "task") && hides("keep_walk_left_1", "brief"));
+    // The hand-out reads the plan, the report the workers' results.
+    assert!(!hides("states", "animation") && !hides("states", "poses"));
+    assert!(hides("states", "reference") && hides("states", "items"));
+    assert!(!hides("report", "worker_results") && hides("report", "frames"));
+}
+
+/// The regions stage `name` of `graph` shows its model.
+fn shown(graph: &Value, name: &str) -> Vec<String> {
+    let hidden = stage(graph, name)["hide"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    graph["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|region| region["name"].as_str())
+        .filter(|name| !hidden.contains(&json!(name)))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone() {
+    // Live run 5: the Pixel Artist's brief stage plans on Wonder, so every
+    // load and keep stage of the frame loop ran on Wonder too, seeing the
+    // key pose, the frame before and the frames region: about 37K prompt
+    // tokens a load visit, $0.28 a frame for a $0.01 picture.
+    let design: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/pixel_artist_graph.json")).unwrap();
+    let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(
+        stage(&graph, "plan")["model"]["models"][0]["model"],
+        "muse-wonder-1.0",
+        "the one open step keeps the design's model"
+    );
+    for name in [
+        "load_walk_left_1",
+        "keep_walk_left_1",
+        "done_walk_left",
+        "keep_key",
+        "states",
+        "report",
+    ] {
+        assert_eq!(
+            stage(&graph, name)["model"]["models"],
+            json!([{"model": "muse-spark-1.3"}]),
+            "{name}"
+        );
+    }
+    assert_eq!(shown(&graph, "load_walk_left_1"), ["task", "conversation"]);
+    for name in ["keep_walk_left_1", "done_walk_left", "keep_key"] {
+        assert_eq!(shown(&graph, name), ["conversation"], "{name}");
+    }
+    // The picture stage still sees the brief, the references and its
+    // reference frames, and nothing of the task's context.
+    let draw = shown(&graph, "draw_walk_left_1");
+    assert_eq!(draw, ["artwork", "brief", "reference"]);
 }

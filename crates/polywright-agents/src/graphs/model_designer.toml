@@ -1,0 +1,212 @@
+# PolyWright's model designer: designs a new project's model (its kinds,
+# each part's contract and spec, and their links) and reviews it against
+# the request, before any agent, media or panel is made from it. Sent to
+# Leviath as an inline run graph; hands back JSON.
+#
+# design -> review -> done, and review -> design (revise) while the review
+# has findings, at most twice more (design's max_revisits).
+#
+# The structure is held by code, not prose: `check_model` (PolyWright's
+# context server) runs the kind design check on a model, and the output
+# stage's validator runs it again on what is handed back, so an invalid
+# model is refused back to the model with every problem. The edge into
+# the review waits until `model` holds the checked model, and the edge
+# back to design until `findings` says what to fix. The output stage's
+# `schema` is set by PolyWright from the `ModelDesigned` type it parses
+# the answer into.
+#
+# Read-only: every tool that writes or runs anything is denied. Stages
+# name models and no provider (Muse first; the provider route is
+# Leviath's).
+
+[graph]
+title = "PolyWright model designer"
+description = "Designs a new project's kinds, each part's contract and spec, and reviews them against the request"
+entry = "design"
+
+# A `deny` cannot be lifted by `--allow` or `--yolo`.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "What to design: the project's model."
+binds = [{ region = "task" }]
+
+[[graph.inputs]]
+name = "project"
+type = { kind = "text", multiline = true }
+description = "The PolyWright project manifest (TOML), and how a shell here calls the programs it names."
+binds = [{ region = "project" }]
+
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted, in words. The model designer never asks: the review's findings go back to design, and PolyWright tells the user what an unapproved model lacks."
+binds = [{ region = "autonomy" }]
+
+[[graph.inputs]]
+name = "request"
+type = { kind = "text", multiline = true }
+description = "The design the user accepted: what the project is, its workflow and its agents, in the user's words."
+binds = [{ region = "request" }]
+
+[[graph.inputs]]
+name = "sketch"
+type = { kind = "text", multiline = true }
+description = "The kinds the Project Creator proposed, as JSON: the sketch the model starts from."
+binds = [{ region = "sketch" }]
+
+[[graph.inputs]]
+name = "contracts"
+type = { kind = "text", multiline = true }
+description = "Every part contract, as JSON: what it holds, the types it takes, its spec's schema, what a kind and an item must give, and its file's schema."
+binds = [{ region = "contracts" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "3%", required = true, required_message = "The model designer needs a task: what to design.", volatility = "stable" },
+    { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    { name = "request", kind = "pinned", budget = "8%", volatility = "stable" },
+    { name = "sketch", kind = "pinned", budget = "8%", volatility = "stable" },
+    { name = "contracts", kind = "pinned", budget = "8%", volatility = "stable" },
+    # The checked model, written whole by the design stage. The edge into
+    # the review waits until it holds something.
+    { name = "model", kind = "pinned", budget = "12%", volatility = "rewritten" },
+    # The review's findings, as JSON. The edge back to design waits until
+    # it says what to fix.
+    { name = "findings", kind = "pinned", budget = "4%", volatility = "rewritten" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "25%", max = 24000 } },
+]
+
+# ─── Stage 1: Design the model ───────────────────────────────────────────────
+[[graph.stages]]
+name = "design"
+description = "Design the project's kinds, each part's contract and spec, and their links"
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+tools = ["items__check_model", "context_write", "context_read"]
+max_iterations = 16
+max_revisits = 2
+system_prompt = """
+You design a project's model: its kinds of items, as structured data.
+`request` is what the user accepted; `sketch` the kinds the Project Creator
+proposed, which you start from; `contracts` what each part can hold.
+When `findings` lists what a review found, fix every one of them.
+
+Write the model as {"kinds": [...]}, each kind as `sketch` writes them:
+{"id", "name", "description", "fields", "parts", "refs", "folder"}. For
+every part:
+- `contract`: the one that says what its file holds (image@1, tile_sheet@1,
+  sprite_animation@1, tile_map@1, data@1, audio@1, video@1, model3d@1,
+  text@1 or code@1), its `accepts` within the contract's types.
+- `spec`: every parameter the contract says a kind must give, and any the
+  kind's items share, with values from the request: a sprite's
+  frame_size and the states the request names, a tile set's tile_size, a
+  picture's width and height, a map's width, height, its `tileset` (one of
+  the kind's one-item refs, to the tile set's kind) and the entities the
+  request places on it (start, goal, enemies, pickups).
+Keep sizes consistent across linked kinds: a map's tiles are its tile
+set's tile_size, a sprite that walks a map is sized to its tiles. Every
+asset the request names is a part with a complete spec. A sound's or
+clip's `seconds` above a limit in `contracts.limits` (the most that model
+was seen to make) is refused: ask for less, or the user connects a model
+that makes it.
+
+Call check_model with {"model": ...} and fix what it says until it answers
+ok. Then write exactly that JSON into `model` (context_write) and take the
+`review` edge."""
+
+[[graph.edges]]
+name = "review"
+from = "design"
+to = "review"
+hint = "The checked model is in `model`"
+gate = { require_regions = ["model"], max_attempts = 2, message = "Write the model check_model accepted into `model` (context_write) before it is reviewed." }
+
+[[graph.edges]]
+name = "design_error"
+from = "design"
+to = "done"
+when = "error"
+
+[[graph.edges]]
+name = "design_dead_end"
+from = "design"
+to = "done"
+when = "dead_end"
+
+# ─── Stage 2: Review the model ───────────────────────────────────────────────
+[[graph.stages]]
+name = "review"
+description = "Check the model against the request and the contracts"
+model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+tools = ["items__check_model", "context_write", "context_read"]
+max_iterations = 8
+reset = ["findings"]
+system_prompt = """
+Review `model` against `request` and `contracts`. Check, kind by kind:
+- every asset the request names (each sprite, tile set, level, sound,
+  track) is a part whose contract fits it and whose spec is complete;
+- sizes and counts agree across linked kinds (a map's tile set, a
+  sprite's frame size beside the tiles it walks on, the states and
+  entities the request names);
+- nothing is invented that the request doesn't ask for.
+check_model runs the code's checks; you judge the rest.
+
+Write your findings into `findings` as JSON (context_write):
+[{"kind", "part", "problem", "fix"}], or [] when there are none. Then take
+`approve` when there are none, else `revise`."""
+
+[[graph.edges]]
+name = "revise"
+from = "review"
+to = "design"
+when = "llm_choice"
+hint = "The model has findings to fix (in `findings`)"
+gate = { require_regions = ["findings"], max_attempts = 2, message = "Write the findings into `findings` (context_write) before the model goes back." }
+
+[[graph.edges]]
+name = "approve"
+from = "review"
+to = "done"
+when = "llm_choice"
+hint = "The model fits the request and the contracts"
+
+[[graph.edges]]
+name = "review_error"
+from = "review"
+to = "done"
+when = "error"
+
+[[graph.edges]]
+name = "review_dead_end"
+from = "review"
+to = "done"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "done"
+description = "Hand back the model and the review's verdict"
+model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+mode = "output"
+# Leviath calls only a validator the stage is given.
+tools = ["submit_output", "items__check_model"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: the verdict, the model's kinds and the findings.", validator_tool = { tool = "items__check_model", content_arg = "submission" } }
+system_prompt = """
+Hand back, as one JSON object (submit_output):
+- verdict: "approve" when the last review found nothing, else "revise";
+- kinds: the kinds from `model`, exactly;
+- findings: the last review's findings from `findings` ([] when approved).
+If `error_report` says a stage was cut off, hand back what is there with
+verdict "revise" and say what is missing in a finding.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

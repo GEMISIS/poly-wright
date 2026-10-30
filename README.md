@@ -43,7 +43,7 @@ The aim is for these pieces to fit together without making users learn the machi
   - Apply refuses to run mid-merge, mid-rebase or on a detached HEAD.
 - **You can always see what's running.** The toolbar counts the agents at work, specialists' sub-agents included. The status bar shows every Project Agent turn, task and background operation, and how many actions per minute they're taking, with Cancel where possible.
 - **Generated panels.**
-  - The Project Agent can propose project-specific panels: pipeui documents whose native elements are wired by pipes to project files, commands, transforms and, where nothing native fits, web surfaces.
+  - The Project Agent can propose project-specific panels: small YAML specs whose native views are bound to the project's items, with controller packs that turn input into typed changes and, where nothing native fits, web surfaces.
   - You accept or remove them. Under Autonomous they are accepted, and the assumption is recorded.
 - **Project Creator.** `polywright new <dir>` asks about the product, the outcome and the work to be done, then proposes a starting setup for you to review. For an existing project it reads first and uses what is already there. It avoids asking for technical choices that are not relevant to your work, then has the scaffolder create the accepted starting structure.
 - **A responsive, pleasant native shell.** It is egui on wgpu. The UI thread never blocks: all I/O runs on a background worker. Every control responds in the same frame. Clicks make no sound; an optional chime, off by default, plays when long work finishes while the window is in the background. The theme follows the system, or you can choose one in Settings.
@@ -254,7 +254,10 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 | `polywright-agents` | The built-in agents' instructions, tools and Leviath graphs |
 | `polywright-llm` | Meta's Responses API with streaming, and the credential store |
 | `polywright-leviath` | The `lev serve` sidecar and its GraphQL client |
-| `pipeui-core`, `pipeui-egui`, `pipeui-graph`, `pipeui-wasm`, `pipeui-web` | pipeui, the panels' engine: the document and its compiler, the egui renderer, the graph model with its Mermaid reader and layered layout, the sandbox for JS and wasm transforms, and web surfaces (the `polywright://` protocol, the content policy, the `window.pipeui` bridge and the bundled libraries) |
+| `polywright-context` | The model store: kinds, items, typed mutations, the mutation log, change notifications, binding queries, working copies and transforms |
+| `polywright-landing` | Landing a task's changes into the project, and their history |
+| `panel-spec`, `panel-egui`, `panel-web` | Panels: the declarative spec (views, bindings, controller packs, the catalog, validation, presets, YAML), its egui renderer, and its web surfaces (the `polywright://` protocol, the content policy, the `window.pw` bridge and the bundled libraries) |
+| `pipeui-graph`, `pipeui-surface`, `pipeui-sys`, `media-frames` | The graph model with its Mermaid reader and layered layout, live app views' protocol and GPU profiles, and video frames |
 | `polywright-ui` | The egui shell |
 | `polywright-audio` | Sound cues synthesized in code |
 | `polywright` | The CLI and the binary; `main.rs` wires in the real implementations |

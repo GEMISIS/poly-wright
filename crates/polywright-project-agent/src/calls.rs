@@ -13,11 +13,12 @@ use std::sync::Arc;
 use chrono::Utc;
 use polywright_backend::tools::{
     ASK_USER, AskUserArgs, CHECK_CAPABILITY, CHECK_ENVIRONMENT, CREATE_SPECIALIST,
-    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK, KEEP_ATTACHMENT,
-    KeepAttachmentArgs, LIST_DIR, MESSAGE_TASK, PANEL_VERSIONS, PROPOSE_PROJECT,
-    PROPOSE_VERSION_CONTROL, PanelIdArgs, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG,
-    RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES, STOP_TASK,
-    SaveItemArgs, TASK_STATUS,
+    CheckEnvironmentArgs, DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, EditPanelArgs, FIND_ITEMS,
+    FOLLOW_UP_TASK, FindItemsArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, MERGE_ITEMS,
+    MESSAGE_TASK, MergeItemsArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
+    PROPOSE_VERSION_CONTROL, PanelIdArgs, PlaceOutputArgs, READ_FILE, READ_PANEL,
+    RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, RecordAssumptionArgs, RestorePanelArgs,
+    SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, TASK_STATUS,
 };
 use polywright_backend::{AgentDefinition, TurnItem};
 use polywright_core::conversation::{
@@ -138,8 +139,20 @@ impl Service {
             SAVE_ITEM => tools::parse(name, args, schema)
                 .and_then(|args: SaveItemArgs| self.save_item(&args))
                 .map(Some),
+            FIND_ITEMS => tools::parse(name, args, schema)
+                .and_then(|args: FindItemsArgs| self.find_items_call(&args))
+                .map(Some),
+            MERGE_ITEMS => tools::parse(name, args, schema)
+                .and_then(|args: MergeItemsArgs| self.merge_items_call(id, &args))
+                .map(Some),
+            PLACE_OUTPUT => tools::parse(name, args, schema)
+                .and_then(|args: PlaceOutputArgs| self.place_output_call(&args))
+                .map(Some),
             READ_PANEL => tools::parse(name, args, schema)
                 .and_then(|args: PanelIdArgs| self.read_panel(&args))
+                .map(Some),
+            EDIT_PANEL => tools::parse(name, args, schema)
+                .and_then(|args: EditPanelArgs| self.edit_panel(&args))
                 .map(Some),
             PANEL_VERSIONS => tools::parse(name, args, schema)
                 .map(|args: PanelIdArgs| Some(self.panel_versions_call(&args))),

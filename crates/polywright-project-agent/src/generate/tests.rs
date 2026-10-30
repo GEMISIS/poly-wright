@@ -28,9 +28,7 @@ fn the_added_card_names_the_panels() {
 #[test]
 fn the_designer_s_progress_reads_as_its_steps() {
     assert_eq!(PLANNING, "Planning panels");
-    assert_eq!(planned_label(1), "1 panel planned");
-    assert_eq!(planned_label(4), "4 panels planned");
-    assert_eq!(countdown(2, 4), "Building panels · 2 of 4 left");
+    assert_eq!(WRITING, "Writing panels");
     assert_eq!(CHECKING, "Checking");
 }
 
@@ -117,4 +115,19 @@ fn the_designer_is_told_the_proposal_and_where_panels_are_kept() {
     );
     args.starting_setup = "  ".to_string();
     assert!(starting_request(&args).ends_with("Why: Plain files."));
+}
+
+#[test]
+fn another_task_s_stage_changes_nothing_on_the_panels_step() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let task = TaskId("task_d".to_string());
+    let writing = TaskEvent::Status {
+        task: task.clone(),
+        status: TaskStatus::Running {
+            stage: Some("write".to_string()),
+        },
+    };
+    // The setup is not waiting on this task.
+    unit.service.designer_progress(&task, &writing);
+    assert!(unit.events().is_empty());
 }

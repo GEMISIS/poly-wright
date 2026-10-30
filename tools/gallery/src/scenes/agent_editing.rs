@@ -24,7 +24,11 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("agent-editing-refused", Launch::Project, refused),
         Scene::app("agent-versions", Launch::Project, versions),
         Scene::app("agent-definition", Launch::Project, definition),
-        Scene::app("agent-definition-broken", Launch::Project, definition_broken),
+        Scene::app(
+            "agent-definition-broken",
+            Launch::Project,
+            definition_broken,
+        ),
         Scene::app("agent-reset", Launch::Project, reset),
     ]
 }
@@ -63,12 +67,19 @@ fn page() -> AgentPage {
                 stage: "brief".to_string(),
                 needs: Vec::new(),
                 models: vec![
-                    candidate("meta", "muse-spark-1.3", true, &["connected", "takes tools"]),
+                    candidate(
+                        "meta",
+                        "muse-spark-1.3",
+                        true,
+                        &["connected", "takes tools"],
+                    ),
                     candidate("openai", "gpt-5", true, &["connected", "takes tools"]),
-                    candidate("anthropic", "claude-sonnet-4.5", false, &[
-                        "connect anthropic to use",
-                        "takes tools",
-                    ]),
+                    candidate(
+                        "anthropic",
+                        "claude-sonnet-4.5",
+                        false,
+                        &["connect anthropic to use", "takes tools"],
+                    ),
                 ],
             },
             StageChoices {
@@ -81,16 +92,28 @@ fn page() -> AgentPage {
                 }],
                 models: vec![
                     candidate("openai", "sora-2", true, &["made for video", "connected"]),
-                    candidate("openai", "sora-2-pro", true, &["made for video", "connected"]),
-                    candidate("google", "veo-3", false, &[
-                        "made for video",
-                        "connect google to use",
-                    ]),
+                    candidate(
+                        "openai",
+                        "sora-2-pro",
+                        true,
+                        &["made for video", "connected"],
+                    ),
+                    candidate(
+                        "google",
+                        "veo-3",
+                        false,
+                        &["made for video", "connect google to use"],
+                    ),
                 ],
             },
         ],
         versions: vec![
-            version(3, AgentChange::You, "Changed the brief stage's instructions", 12),
+            version(
+                3,
+                AgentChange::You,
+                "Changed the brief stage's instructions",
+                12,
+            ),
             version(2, AgentChange::You, "Renamed it", 40),
             version(1, AgentChange::Designed, "", 60 * 24),
         ],
@@ -121,9 +144,11 @@ fn editing(stage: &mut Stage) {
 fn models(stage: &mut Stage) {
     opened(stage);
     stage.click("Edit Campaign video maker");
-    stage.harness.get_by_label("Node Generate").scroll_to_me();
+    if let Some(node) = stage.harness.query_all_by_label("Generate").next() {
+        node.scroll_to_me();
+    }
     stage.settle();
-    stage.harness.get_by_label("Node Generate").click();
+    stage.click("Generate");
     stage.settle();
     let add = "Add a model to the Generate stage";
     stage.harness.get_by_label(add).scroll_to_me();

@@ -10,9 +10,9 @@ fn workspace() -> WorkspaceManifest {
                 title: "Open todos".to_string(),
                 description: "What is left to do".to_string(),
                 doc: json!({
-                    "pipeui": 1,
-                    "ui": {"kind": "text", "id": "title"},
-                    "sources": {"count": {"kind": "state", "initial": 2.5}},
+                    "panel_id": "open-todos",
+                    "layout": "main",
+                    "props": {"count": 2.5},
                 }),
                 accepted: true,
                 storage: PanelStorage::Committed,
@@ -36,7 +36,7 @@ fn panel(id: &str) -> PanelFile {
         id: id.to_string(),
         title: format!("Panel {id}"),
         description: format!("About {id}"),
-        doc: json!({"pipeui": 1, "ui": {"kind": "text", "text": id}}),
+        doc: json!({"panel_id": id, "layout": "main"}),
     }
 }
 
@@ -63,16 +63,16 @@ fn summary(workspace: &WorkspaceManifest) -> Vec<(&str, bool, PanelStorage)> {
 #[test]
 fn a_workspace_starts_empty() {
     assert_eq!(WorkspaceManifest::default().views, vec![]);
-    let empty: WorkspaceManifest = toml::from_str("").unwrap();
+    let empty: WorkspaceManifest = serde_json::from_str("{}").unwrap();
     assert_eq!(empty, WorkspaceManifest::default());
 }
 
 #[test]
-fn a_workspace_round_trips_through_toml_and_json() {
+fn a_workspace_round_trips_through_yaml_and_json() {
     let workspace = workspace();
-    let toml_back: WorkspaceManifest =
-        toml::from_str(&toml::to_string_pretty(&workspace).unwrap()).unwrap();
-    assert_eq!(toml_back, workspace);
+    let yaml_back: WorkspaceManifest =
+        panel_spec::from_yaml(&panel_spec::yaml::to_yaml(&workspace)).unwrap();
+    assert_eq!(yaml_back, workspace);
     let json_back: WorkspaceManifest =
         serde_json::from_str(&serde_json::to_string(&workspace).unwrap()).unwrap();
     assert_eq!(json_back, workspace);
@@ -81,7 +81,7 @@ fn a_workspace_round_trips_through_toml_and_json() {
 #[test]
 fn a_view_without_a_description_takes_an_empty_one() {
     let view: ViewSpec =
-        serde_json::from_str(r#"{"id":"v","title":"V","doc":"{}","accepted":false}"#).unwrap();
+        serde_json::from_str(r#"{"id":"v","title":"V","doc":{},"accepted":false}"#).unwrap();
     assert_eq!(view.description, "");
     assert_eq!(view.doc, json!({}));
     assert_eq!(
@@ -90,17 +90,6 @@ fn a_view_without_a_description_takes_an_empty_one() {
         "kept with the project"
     );
     assert_eq!(view.error, None);
-}
-
-#[test]
-fn a_document_must_be_json_text() {
-    let not_text =
-        serde_json::from_str::<ViewSpec>(r#"{"id":"v","title":"V","doc":{},"accepted":false}"#);
-    assert!(not_text.is_err());
-    let not_json = serde_json::from_str::<ViewSpec>(
-        r#"{"id":"v","title":"V","doc":"{nope","accepted":false}"#,
-    );
-    assert!(not_json.is_err());
 }
 
 #[test]
@@ -132,12 +121,12 @@ fn the_workspace_file_keeps_only_order_and_acceptance() {
         file.panels,
         [entry("open-todos", true), entry("proposed", false)]
     );
-    let text = toml::to_string_pretty(&file).unwrap();
+    let text = panel_spec::yaml::to_yaml(&file);
     assert_eq!(
         text,
-        "[[panels]]\nid = \"open-todos\"\naccepted = true\n\n[[panels]]\nid = \"proposed\"\naccepted = false\n"
+        "panels:\n  - id: open-todos\n    accepted: true\n  - id: proposed\n    accepted: false\n"
     );
-    let back: WorkspaceFile = toml::from_str(&text).unwrap();
+    let back: WorkspaceFile = panel_spec::from_yaml(&text).unwrap();
     assert_eq!(back, file);
 }
 
@@ -211,16 +200,16 @@ fn a_panel_file_that_cannot_be_read_stays_in_the_list() {
 }
 
 #[test]
-fn an_old_workspace_files_inline_views_are_passed_over() {
-    let text = "[[views]]\nid = \"v\"\ntitle = \"V\"\na2ui = \"{}\"\naccepted = true\n";
-    let file: WorkspaceFile = toml::from_str(text).unwrap();
+fn a_workspace_files_unknown_entries_are_passed_over() {
+    let text = "views:\n  - id: v\n    title: V\n";
+    let file: WorkspaceFile = panel_spec::from_yaml(text).unwrap();
     assert_eq!(file.panels, []);
     assert_eq!(file.assemble(vec![]), WorkspaceManifest::default());
 }
 
 #[test]
 fn a_committed_panels_file_is_under_polywright_panels() {
-    assert_eq!(panel_file("arch"), ".polywright/panels/arch.json");
+    assert_eq!(panel_file("arch"), ".polywright/panels/arch.yaml");
     assert_eq!(
         std::path::PathBuf::from(panel_file("arch")),
         crate::panel::panel_path(std::path::Path::new(""), PanelStorage::Committed, "arch")

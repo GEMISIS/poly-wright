@@ -1,0 +1,113 @@
+//! Videos' still frames for panels' views (a poster, a scrub position, a
+//! gallery's thumbnail), decoded here through [`media_frames`] so the UI
+//! never waits on a decoder.
+//!
+//! The UI asks at whole steps of its playhead, so the same few times come
+//! back; the last [`MAX_KEPT`] frames are kept by the file's fingerprint
+//! (its path, length and modification time) and the time, so an edited
+//! file is decoded again and a thumbnail and a poster at the same time
+//! share one decode. The lock is only held to look up and to keep, never
+//! while decoding.
+
+use std::collections::VecDeque;
+use std::fs::Metadata;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::SystemTime;
+
+use media_frames::{Frame, FrameError};
+use polywright_context::Store;
+use polywright_core::project_file;
+use polywright_core::worker::DecodedImage;
+
+use super::lock;
+use super::track::part_path;
+
+/// The longest side of a decoded frame, in pixels: enough for a poster on
+/// a Retina screen, small enough to keep a few.
+pub(crate) const MAX_SIDE: u32 = 1280;
+
+/// The most frames kept.
+pub(crate) const MAX_KEPT: usize = 32;
+
+/// How a frame is decoded: [`media_frames::frame_at`], or a test's fake.
+pub(crate) type Decode =
+    dyn Fn(&Path, u64, Option<(u32, u32)>) -> Result<Frame, FrameError> + Send + Sync;
+
+/// A file as it was when a frame of it was decoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Print {
+    /// Where it is.
+    path: PathBuf,
+    /// How long it was.
+    len: u64,
+    /// When it was last changed, where the OS says.
+    modified: Option<SystemTime>,
+}
+
+/// The frames kept, newest last, by fingerprint and time.
+pub(crate) struct Frames {
+    /// Each frame with the file and time it was decoded at.
+    kept: Mutex<VecDeque<((Print, u64), DecodedImage)>>,
+    /// The decoder.
+    decode: Box<Decode>,
+}
+
+impl Default for Frames {
+    fn default() -> Self {
+        Self::with(Box::new(media_frames::frame_at))
+    }
+}
+
+impl Frames {
+    /// Frames decoded by `decode`.
+    pub(crate) fn with(decode: Box<Decode>) -> Self {
+        Self {
+            kept: Mutex::default(),
+            decode,
+        }
+    }
+
+    /// The frame `at_ms` into the video in `slot` of the item `item` in
+    /// `store`, in the project at `root`; or why there is none.
+    pub(crate) fn load(
+        &self,
+        root: &Path,
+        store: &Store,
+        item: &str,
+        slot: &str,
+        at_ms: u64,
+    ) -> Result<DecodedImage, String> {
+        let path = part_path(store, item, slot)?;
+        let full = project_file::contained(root, &path)
+            .map_err(|_| format!("{item}'s {slot} isn't made yet."))?;
+        let meta = std::fs::metadata(&full).ok();
+        let key = (
+            Print {
+                len: meta.as_ref().map_or(0, Metadata::len),
+                modified: meta.and_then(|meta| meta.modified().ok()),
+                path: full,
+            },
+            at_ms,
+        );
+        if let Some((_, kept)) = lock(&self.kept).iter().find(|(at, _)| *at == key) {
+            return Ok(kept.clone());
+        }
+        let frame = (self.decode)(&key.0.path, at_ms, Some((MAX_SIDE, MAX_SIDE)))
+            .map_err(|error| format!("{path}: {error}"))?;
+        let image = DecodedImage {
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba.into(),
+        };
+        let mut kept = lock(&self.kept);
+        kept.push_back((key, image.clone()));
+        if kept.len() > MAX_KEPT {
+            kept.pop_front();
+        }
+        Ok(image)
+    }
+}
+
+#[cfg(test)]
+mod tests;

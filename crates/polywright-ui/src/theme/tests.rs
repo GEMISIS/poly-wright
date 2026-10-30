@@ -278,3 +278,28 @@ fn the_metrics_sit_on_the_grid() {
     assert_eq!(radius::PILL, u8::MAX);
     assert_eq!([motion::HOVER, motion::DRAWER], [0.12, 0.18]);
 }
+
+#[test]
+fn code_shows_the_characters_it_holds_not_ligatures() {
+    // The mono cut has no ligatures: each character of `!=`, `->` and `<=`
+    // draws as it does alone, not as part of an arrow or a sign.
+    let ctx = egui::Context::default();
+    fonts::install(&ctx);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let font = fonts::font(14.0, fonts::Weight::Mono);
+        let drawn = |text: &str| {
+            let galley = ui
+                .painter()
+                .layout_no_wrap(text.to_owned(), font.clone(), Color32::WHITE);
+            let glyphs = &galley.rows[0].glyphs;
+            let shape =
+                |glyph: &egui::epaint::text::Glyph| (glyph.uv_rect.offset, glyph.uv_rect.size);
+            glyphs.iter().map(shape).collect::<Vec<_>>()
+        };
+        for pair in ["!=", "->", "<=", "=="] {
+            let alone: Vec<_> = pair.chars().flat_map(|c| drawn(&c.to_string())).collect();
+            assert_eq!(drawn(pair), alone, "{pair}");
+        }
+    });
+    out.textures_delta.clear();
+}

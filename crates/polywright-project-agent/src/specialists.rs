@@ -121,6 +121,8 @@ impl Service {
             ambiguous: false,
             animation: None,
             slot: None,
+            count: None,
+            missing: false,
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)
@@ -263,6 +265,7 @@ impl Service {
             return self.refuse_with(NoticeLevel::Warning, subject, NO_PROPOSAL.to_string());
         };
         let specialist = ProjectSpecialist {
+            stages: Vec::new(),
             created_at: Utc::now(),
             ..proposed.specialist
         };

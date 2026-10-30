@@ -203,7 +203,7 @@ fn a_lost_tool_is_taken_from_the_journal_and_the_task_s_own_reported() {
     for run in ["w1", "w2", "w3"] {
         tracker.frame(&spawn(run, Value::Null), &mut out);
     }
-    let tool = json!({ "__typename": "ToolCallStartedEvent", "runId": "w2", "tool": "shell" });
+    let tool = json!({ "__typename": "ToolCallStartedEvent", "runId": "w2", "tool": "shell", "arguments": {} });
     tracker.frame(&frame(tool), &mut out);
     let done = json!({
         "__typename": "RunCompletedEvent", "runId": "w3", "status": "COMPLETE", "error": null,

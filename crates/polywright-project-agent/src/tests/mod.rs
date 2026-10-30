@@ -1,6 +1,7 @@
 //! Shared test support and the end-to-end tests, which drive the service
 //! through the UI's channel with fakes for every seam.
 
+pub(crate) mod agent_fixtures;
 mod agent_page;
 mod agents;
 pub(crate) mod animation;
@@ -13,7 +14,7 @@ mod capabilities;
 mod contain;
 mod control;
 mod conversations;
-mod creator;
+pub(crate) mod creator;
 mod decisions;
 pub(crate) mod designer;
 mod editor;
@@ -24,16 +25,18 @@ mod explore;
 mod flow;
 mod kind_agents;
 pub(crate) mod kinds;
+mod landed_project;
 pub(crate) mod lander;
 mod landing;
 mod media_fallback;
-mod media_lands;
+pub(crate) mod media_lands;
 mod media_purpose;
 mod media_routing;
 mod media_tools;
 mod mime_rows;
 mod panel_files;
 mod panels;
+mod pieces;
 pub(crate) mod records;
 mod restart;
 pub(crate) mod resume;
@@ -49,3 +52,4 @@ mod task_messages;
 pub(crate) mod task_tools;
 mod tasks;
 mod unattended;
+pub(crate) mod wrong_files;

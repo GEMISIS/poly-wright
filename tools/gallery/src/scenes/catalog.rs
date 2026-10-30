@@ -1,0 +1,218 @@
+//! One scene per catalog view, each a small panel over Northstar's model
+//! with the packs that view usually wears, so every view and pack is
+//! drawn as a person would meet it.
+//!
+//! | Scene | View | Packs |
+//! |---|---|---|
+//! | `view-field-grid` | `view.field_grid` | `ctl.field_edit`, `ctl.annotate` |
+//! | `view-item-card` | `view.item_card` | `ctl.invoke` |
+//! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
+//! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
+//! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
+//! | `view-image-canvas` | `view.image_canvas` | `ctl.navigate`, `ctl.pixel_edit` |
+//! | `view-sprite-sheet` | `view.sprite_sheet` | `ctl.transport` |
+//! | `view-animation` | `view.animation` | `ctl.transport` |
+//! | `view-tile-grid` | `view.tile_grid` | `ctl.tile_paint`, `ctl.navigate` |
+//! | `view-lanes` | `view.lanes` | `ctl.arrange`, `ctl.select_region`, `ctl.transport` |
+//! | `view-graph` | `view.graph` | `ctl.navigate`, `ctl.select` |
+//! | `view-diagram` | `view.diagram` | `ctl.navigate` |
+//! | `view-chart` | `view.chart` (line and bar) | — |
+//! | `view-audio` | `view.audio` | `ctl.transport`, `ctl.select_region` |
+//! | `view-video` | `view.video` | `ctl.transport` |
+//! | `view-model3d` | `view.model3d` | — |
+//! | `view-tree` | `view.tree` | `ctl.navigate` |
+//! | `view-log` | `view.log` | — |
+//! | `view-preview-frame` | `view.preview_frame` | `ctl.run` |
+//! | `view-web` | `view.web` | `ctl.web_bridge` |
+//! | `view-command` | `view.command` | `ctl.run` |
+//! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
+
+use super::Scene;
+use super::kit::{self, single};
+use crate::studio;
+
+/// A scene of the one-panel spec `yaml` over Northstar's model.
+fn scene(name: &'static str, yaml: String) -> Scene {
+    Scene::script(name, move |stage| {
+        let model = studio::model();
+        kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// Every view's scene.
+pub fn scenes() -> Vec<Scene> {
+    vec![
+        scene(
+            "view-field-grid",
+            single(
+                "asset-fields",
+                "Asset details",
+                "view.field_grid",
+                "{ item: brand_asset/honolulu-shoreline }",
+                "    controllers: [ctl.field_edit, ctl.annotate]\n",
+            ),
+        ),
+        scene(
+            "view-item-card",
+            single(
+                "asset-card",
+                "Asset card",
+                "view.item_card",
+                "{ item: brand_asset/honolulu-shoreline }",
+                "    controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, prompt: \"What to change\", label: \"Ask the maker\" }]\n",
+            ),
+        ),
+        scene(
+            "view-table-long",
+            "panel_id: issues\ntitle: \"Issues\"\nlayout: { single: list }\nselections:\n  issue: { kind: issue, cardinality: one, default: first }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [issue] }\n    props: { columns: [title, status, owner, points] }\n    controllers: [{ pack: ctl.select, into: issue }, ctl.arrange]\n".to_owned(),
+        ),
+        scene(
+            "view-gallery",
+            single(
+                "asset-gallery",
+                "Brand gallery",
+                "view.gallery",
+                "{ items: [brand_asset] }",
+                "    props: { asset: content, caption: title }\n    controllers: [ctl.arrange]\n",
+            ),
+        ),
+        scene(
+            "view-text-doc",
+            "panel_id: notes\ntitle: \"Notes\"\nlayout: { split: { direction: horizontal, a: prose, b: code } }\ncomponents:\n  - slot: prose\n    component: view.text_doc\n    bind: { item: note/launch-plan }\n    props: { field: body }\n    controllers: [ctl.text_edit]\n  - slot: code\n    component: view.text_doc\n    bind: { item: note/sync-flow }\n    props: { field: body, language: mermaid }\n".to_owned(),
+        ),
+        scene(
+            "view-image-canvas",
+            single(
+                "canvas",
+                "Shoreline",
+                "view.image_canvas",
+                "{ item: brand_asset/honolulu-shoreline, asset: content }",
+                "    controllers: [ctl.navigate, ctl.pixel_edit]\n",
+            ),
+        ),
+        scene(
+            "view-sprite-sheet",
+            single(
+                "frames",
+                "Slime frames",
+                "view.sprite_sheet",
+                "{ linked: [sprite/slime, frames] }",
+                "    controllers: [ctl.transport]\n",
+            ),
+        ),
+        scene(
+            "view-animation",
+            single(
+                "slime-play",
+                "Slime bounce",
+                "view.animation",
+                "{ linked: [sprite/slime, frames] }",
+                "    props: { fps: 8 }\n    controllers: [ctl.transport]\n",
+            ),
+        ),
+        scene(
+            "view-tile-grid",
+            single(
+                "beach",
+                "Beach map",
+                "view.tile_grid",
+                "{ item: level/beach }",
+                "    props: { cells_from: grid, tiles_via_link: tiles }\n    controllers: [ctl.tile_paint, ctl.navigate]\n",
+            ),
+        ),
+        scene(
+            "view-lanes",
+            "panel_id: cues\ntitle: \"Cue sheet\"\nlayout: { single: lanes }\nselections:\n  span: { of: lanes, shape: time_range }\ncomponents:\n  - slot: lanes\n    component: view.lanes\n    bind: { items: [cue] }\n    controllers: [ctl.arrange, ctl.transport, { pack: ctl.select_region, into: span }]\n".to_owned(),
+        ),
+        scene(
+            "view-graph",
+            "panel_id: cast\ntitle: \"Cast\"\nlayout: { single: graph }\nselections:\n  who: { kind: character, cardinality: one, default: none }\ncomponents:\n  - slot: graph\n    component: view.graph\n    bind: { items: [character] }\n    controllers: [ctl.navigate, { pack: ctl.select, into: who }]\n".to_owned(),
+        ),
+        scene(
+            "view-diagram",
+            single(
+                "sync",
+                "How sync works",
+                "view.diagram",
+                "{ field: [note/sync-flow, /body] }",
+                "    controllers: [ctl.navigate]\n",
+            ),
+        ),
+        scene(
+            "view-chart",
+            "panel_id: growth\ntitle: \"Growth\"\nlayout: { split: { direction: vertical, a: line, b: bars } }\ncomponents:\n  - slot: line\n    component: view.chart\n    bind: { items: [metric] }\n    props: { kind: line, x: day, y: [visits] }\n  - slot: bars\n    component: view.chart\n    bind: { items: [metric] }\n    props: { kind: bar, x: day, y: [signups] }\n".to_owned(),
+        ),
+        scene(
+            "view-audio",
+            "panel_id: theme\ntitle: \"Main theme\"\nlayout: { single: wave }\nselections:\n  span: { of: wave, shape: time_range }\ncomponents:\n  - slot: wave\n    component: view.audio\n    bind: { item: sound/theme, asset: content }\n    controllers: [ctl.transport, { pack: ctl.select_region, into: span }]\n".to_owned(),
+        ),
+        scene(
+            "view-video",
+            single(
+                "trailer",
+                "Launch trailer",
+                "view.video",
+                "{ item: video/trailer, asset: content }",
+                "    controllers: [ctl.transport]\n",
+            ),
+        ),
+        scene(
+            "view-model3d",
+            single(
+                "boat",
+                "Outrigger canoe",
+                "view.model3d",
+                "{ item: mesh/boat, asset: content }",
+                "",
+            ),
+        ),
+        scene(
+            "view-tree",
+            single(
+                "docs",
+                "Docs",
+                "view.tree",
+                "{ items: [page] }",
+                "    props: { path: path }\n    controllers: [ctl.navigate]\n",
+            ),
+        ),
+        scene(
+            "view-log",
+            single("changes", "Changes", "view.log", "{ log: { limit: 30 } }", ""),
+        ),
+        scene(
+            "view-preview-frame",
+            single(
+                "preview",
+                "Live preview",
+                "view.preview_frame",
+                "{ item: command/tests }",
+                "    props: { command: command/tests }\n    controllers: [ctl.run]\n",
+            ),
+        ),
+        scene(
+            "view-web",
+            single(
+                "site",
+                "Press kit page",
+                "view.web",
+                "{ item: brand_asset/primary-logo }",
+                "    props: { entry: site/press.html }\n    controllers: [{ pack: ctl.web_bridge, emits: [SetField] }]\n",
+            ),
+        ),
+        scene(
+            "view-command",
+            single(
+                "checks",
+                "Checks",
+                "view.command",
+                "{ item: command/tests }",
+                "    controllers: [ctl.run]\n",
+            ),
+        ),
+        scene(
+            "view-agent-status",
+            "panel_id: maker\ntitle: \"Brand Asset Maker\"\nlayout: { single: status }\nheader:\n  - controllers: [{ pack: ctl.create, kind: brand_asset }]\ncomponents:\n  - slot: status\n    component: view.agent_status\n    bind: { item: agent/brand-asset-maker }\n".to_owned(),
+        ),
+    ]
+}

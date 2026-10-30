@@ -22,7 +22,6 @@ pub const ASK_USER: &str = "ask_user";
 pub const RECORD_ASSUMPTION: &str = "record_assumption";
 /// Hand a bounded task to a specialist.
 pub const DISPATCH_SPECIALIST: &str = "dispatch_specialist";
-/// Propose a pipeui panel for the workspace.
 /// Read a panel whole: its version, its file and its assets.
 pub const READ_PANEL: &str = "read_panel";
 /// List a panel's kept versions.
@@ -183,8 +182,10 @@ pub struct DispatchArgs {
     pub items: Vec<String>,
     /// The item its output fills, as `kind/id`, for an agent that produces
     /// items: what it hands back replaces that item's files of the same
-    /// slot; an id not taken yet makes that item. Left out, it makes a new item of
-    /// each kind, named after the task.
+    /// slot; an id not taken yet makes that item, so a new item is named here
+    /// (`sprite/fire-imp`). Left out, it makes a new item of each kind, named
+    /// after the file the run hands back, else after its kind: never after
+    /// the words of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
     /// For the panel designer: the ids of the new panels the task asks
@@ -203,8 +204,8 @@ pub struct DispatchArgs {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ambiguous: bool,
     /// For a specialist that makes an animated part: which state, or
-    /// which frame of one, to draw again, and how much to spend (`cheap`
-    /// draws a few frames a state); all of it, in full, when left out.
+    /// which frame of one, to draw again, each at the frames its spec
+    /// declares; all of it, in full, when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<polywright_core::kind::animation::job::AnimationAsk>,
     /// With a `target`: the one part of it the task fills, by its slot
@@ -213,6 +214,15 @@ pub struct DispatchArgs {
     /// parts its type fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot: Option<String>,
+    /// With a `slot` that keeps many files: how many files to make, one per
+    /// piece (six tiles are six files). A run that lands fewer is reported
+    /// short, never taken as done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// With a `slot` that keeps many files: make only the files it lacks,
+    /// keeping those it has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -434,38 +444,18 @@ pub struct ProposedSlot {
     /// What goes in it.
     #[serde(default)]
     pub description: String,
-    /// For a slot of sprites, icons or tiles: the size its pictures are
-    /// kept at, `<width>x<height>` in pixels.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_size: Option<String>,
-    /// Whether its pictures have a transparent background.
+    /// The contract its file holds to, such as `tile_sheet@1`
+    /// ([`polywright_core::kind::Contract`]).
     #[serde(default)]
-    pub image_alpha: bool,
-    /// Whether its pictures are pixel art.
+    pub contract: String,
+    /// The contract's spec values every item of the kind shares.
     #[serde(default)]
-    pub image_pixel_art: bool,
+    pub spec: serde_json::Map<String, serde_json::Value>,
     /// For a kind adopted where it is (its `discover`), the item's files
     /// this slot takes, as a glob relative to the item's folder, such as
     /// `src/**/*.rs` or `Cargo.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glob: Option<String>,
-    /// For a picture that moves, such as a character's sprite: the size of
-    /// every frame, `<width>x<height>` in pixels. Setting it or the states
-    /// makes the slot animated.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_size: Option<String>,
-    /// Its frames per second; 8 when left out.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_fps: Option<u32>,
-    /// `sheet` (one picture and a JSON index, the default) or `frames` (a
-    /// folder of one picture per frame).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_storage: Option<String>,
-    /// Its states, comma separated, each as `name:frames` (`idle:4`), with
-    /// `:once` after the count for one that plays once rather than
-    /// repeating (`idle:4, walk:6, attack:3:once`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub animation_states: Option<String>,
 }
 
 /// One link of a [`ProposedKind`] to items of another kind.
@@ -630,6 +620,78 @@ pub struct SaveItemArgs {
     pub text: Option<ItemText>,
 }
 
+/// Change a panel's spec in place, by a diff: attach a pack, rebind a
+/// component, retitle it. Checked against the catalog and the model before
+/// it is saved, and kept as a version, so it can be undone.
+pub const EDIT_PANEL: &str = "edit_panel";
+
+/// Arguments of [`EDIT_PANEL`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EditPanelArgs {
+    /// The panel's id.
+    pub id: String,
+    /// A JSON Merge Patch of its spec: each key replaces the spec's, a
+    /// null removes one, an object merges into the one there.
+    #[serde(default)]
+    pub patch: Option<serde_json::Value>,
+    /// What the change is, in a few words, for its version.
+    #[serde(default)]
+    pub summary: String,
+}
+
+/// Propose where an output waiting in the inbox goes: the item it belongs
+/// to. The user still accepts it.
+pub const PLACE_OUTPUT: &str = "place_output";
+
+/// Arguments of [`PLACE_OUTPUT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaceOutputArgs {
+    /// The inbox entry's id.
+    pub entry: String,
+    /// The item it goes to, as `kind/id`.
+    pub target: String,
+    /// Why there, in a sentence, for the user.
+    #[serde(default)]
+    pub why: String,
+}
+
+/// Merge one item into another that duplicates it: links to it move to
+/// the survivor, fields it alone has join it, and it is left a tombstone.
+pub const MERGE_ITEMS: &str = "merge_items";
+
+/// Arguments of [`MERGE_ITEMS`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeItemsArgs {
+    /// The item that stays, as `kind/id`.
+    pub survivor: String,
+    /// The item merged into it, as `kind/id`.
+    pub duplicate: String,
+}
+
+/// Search the project's items: by kind, field values, a name, or a file's
+/// SHA-256.
+pub const FIND_ITEMS: &str = "find_items";
+
+/// Arguments of [`FIND_ITEMS`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct FindItemsArgs {
+    /// Only items of this kind.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Only items whose name is like this.
+    #[serde(default)]
+    pub name_like: Option<String>,
+    /// Only items with these field values.
+    #[serde(default)]
+    pub identity: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Only items with a file of this SHA-256.
+    #[serde(default)]
+    pub sha256: Option<String>,
+    /// At most this many.
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
 /// One ref's links, in [`SaveItemArgs`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemLinks {
@@ -658,6 +720,7 @@ pub struct CheckCapabilityArgs {
 /// What the agent creator hands back: a project specialist's definition,
 /// before PolyWright validates it, routes it, and the user accepts it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SpecialistDraft {
     /// A kebab-case id, such as `mesh-checker`.
     pub id: String,
@@ -690,6 +753,10 @@ pub struct SpecialistDraft {
     /// continued run should do with it.
     #[serde(default)]
     pub regions: Vec<RegionChoice>,
+    /// What each stage of its graph is for: its role, purpose and the media
+    /// it makes, one per stage. PolyWright routes, wires and picks models
+    /// from these, and refuses a design that leaves one out.
+    pub stages: Vec<polywright_core::specialist::StageDecl>,
     /// Its Leviath inline run graph, in the built-in graphs' format.
     pub graph: serde_json::Value,
 }
@@ -754,49 +821,45 @@ pub struct BugFiled {
     pub gist_url: Option<String>,
 }
 
-/// The stage of the panel builder's graph that builds one panel, run once
-/// per panel by its fan-out. Each run's final output, submitted from this
-/// stage, is the panel as its file holds it
-/// ([`polywright_core::panel::PanelFile`]).
-pub const PANEL_BUILDER_STAGE: &str = "build_panel";
-
-/// What the panel planner hands back: the panels to build, each as a brief
-/// its builder works from alone. Nothing else in a planner's answer is
-/// allowed, which tells it apart from a [`PanelsDesigned`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The model designer's answer: the project's kinds, designed and
+/// reviewed, and whether the review approved them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PanelsPlanned {
-    /// The panels, in the order they should appear.
-    pub panels: Vec<PanelBrief>,
-    /// Anything the user should know about the plan, such as a panel left
-    /// out and why.
+pub struct ModelDesigned {
+    /// What the review decided.
+    pub verdict: ModelVerdict,
+    /// The kinds, as a proposal writes them, each part with its contract
+    /// and spec.
+    pub kinds: Vec<ProposedKind>,
+    /// What the review found, when it sent the model back; empty when it
+    /// approved it.
     #[serde(default)]
-    pub notes: String,
+    pub findings: Vec<ModelFinding>,
 }
 
-/// One planned panel: what its builder is handed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What a model review decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelVerdict {
+    /// The model fits the request and the contracts.
+    Approve,
+    /// The model has findings to fix.
+    Revise,
+}
+
+/// One thing a model review found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PanelBrief {
-    /// Its id, which names its file.
-    pub id: String,
-    /// Its title.
-    pub title: String,
-    /// Everything its builder needs to know about it: its purpose, its
-    /// visualization, the files it writes and may read, its actions, and
-    /// where it is kept.
-    pub brief: String,
-    /// The facts about the project its builder needs: the product, the
-    /// parts and their files, the commands.
-    #[serde(default)]
-    pub facts: String,
-    /// The recipe it starts from, by id; empty when none fits.
-    #[serde(default)]
-    pub recipe: String,
-    /// The project's jobs it covers, by id, when its plan was made from
-    /// them: the gap review checks every job that needs a panel has one.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub jobs: Vec<String>,
+pub struct ModelFinding {
+    /// The kind it is about, by id.
+    pub kind: String,
+    /// Its part, when it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// What is wrong.
+    pub problem: String,
+    /// What to change.
+    pub fix: String,
 }
 
 /// What the slice planner hands back: the smallest working version of a
@@ -811,7 +874,8 @@ pub struct SlicePlanned {
     /// it): each saved as `save_item` saves one.
     #[serde(default)]
     pub items: Vec<SaveItemArgs>,
-    /// The media it makes, cheaply, each by the agent that makes that kind.
+    /// The media it makes, each at its part's spec, by the agent that makes
+    /// that kind.
     #[serde(default)]
     pub media: Vec<SliceMedia>,
     /// The code and files that make it run, each a small task of its own.
@@ -828,6 +892,21 @@ pub struct SlicePlanned {
     /// What the user should know about it, in a sentence or two.
     #[serde(default)]
     pub notes: String,
+    /// What the user's request names that the slice leaves for later, each
+    /// with why: live run 9's request named hop, collect and hit sound
+    /// effects, and its slice planned two and said nothing of the third.
+    #[serde(default)]
+    pub deferred: Vec<SliceDeferred>,
+}
+
+/// Something the user's request names that a slice leaves for later.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SliceDeferred {
+    /// What it is, as the request names it.
+    pub what: String,
+    /// Why the slice leaves it.
+    pub why: String,
 }
 
 /// One piece of media a slice makes.
@@ -843,15 +922,11 @@ pub struct SliceMedia {
     pub agent: String,
     /// What to make, in a sentence.
     pub what: String,
-    /// How many units it takes at the agent's model: pictures, frames,
-    /// seconds of audio or video.
-    #[serde(default = "one")]
-    pub units: u32,
-}
-
-/// One unit, a [`SliceMedia`]'s default.
-fn one() -> u32 {
-    1
+    /// The states it draws, by the names its kind declares, when it fills
+    /// an animated part: the item's own (a frog's idle and hop of a kind
+    /// whose beetles walk); every state declared when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub states: Vec<String>,
 }
 
 /// One piece of code or files a slice makes.
@@ -865,9 +940,9 @@ pub struct SliceCode {
     pub files: Vec<String>,
 }
 
-/// What the panel builder hands back once its builders are done: what it
-/// says was built and what was not. PolyWright reads the panels themselves
-/// from the builders' outputs.
+/// What the panel designer hands back once its writers are done: what it
+/// says was written and what was not. PolyWright reads the panels
+/// themselves from the run's copy of the project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelsDesigned {
     /// The panels built, by id and title.
@@ -879,13 +954,17 @@ pub struct PanelsDesigned {
     pub notes: String,
 }
 
-/// A panel the designer built.
+/// A panel the designer wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PanelNamed {
     /// Its id.
     pub id: String,
     /// Its title.
     pub title: String,
+    /// The project's jobs it covers, by id, as its plan said: the gap
+    /// review checks every job that needs a panel has one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<String>,
 }
 
 /// A panel the designer could not build.
@@ -909,30 +988,78 @@ pub struct ConflictsResolved {
     pub files: Vec<FileResolved>,
 }
 
-/// How the conflict resolver settled one file.
+/// How the conflict resolver settled one conflict: a file, or a model
+/// conflict (a stale working copy, a held placement) by its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileResolved {
-    /// The file, relative to the project root.
+    /// The file, relative to the project root; for a model conflict, its
+    /// id as the `conflicts` input gives it.
     pub path: String,
     /// What it did.
     pub outcome: Resolution,
     /// Why, in one line.
     pub why: String,
+    /// What the choice loses, in one line, when it loses something; its
+    /// [`Resolution::loss`] when it says nothing.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub loses: String,
+    /// For a held placement it merged, the merged value of the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
 }
 
-/// How a conflicted file was settled.
+/// How a conflict was settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {
     /// Merged by hand: the file in its workspace holds the result, with no
-    /// conflict markers left.
+    /// conflict markers left (for a held placement, `value` does).
     Merged,
     /// The project's version wins.
     Ours,
-    /// The task's version wins.
+    /// The task's version wins (for a held placement, the agent's change).
     Theirs,
+    /// A stale working copy moves onto the new version of its file.
+    Rebase,
+    /// A stale working copy's edits become a new item, a `variant_of` the
+    /// one they were for. Only a stale working copy forks: a held change
+    /// is taken (`Theirs`) or dropped (`Discard`).
+    Fork,
+    /// A stale working copy, or a held change, is dropped.
+    Discard,
     /// It could not decide: the user does.
     Unresolved,
+}
+
+impl Resolution {
+    /// What choosing it loses, in a sentence, when it can lose anything.
+    pub fn loss(self) -> Option<&'static str> {
+        match self {
+            Resolution::Merged | Resolution::Unresolved => None,
+            Resolution::Ours => Some("The other side's change is dropped."),
+            Resolution::Theirs => Some("The project's own change is replaced."),
+            Resolution::Rebase => Some(
+                "The edits stay where they were drawn, so they may no longer line up with the \
+                 new picture.",
+            ),
+            Resolution::Fork => Some(
+                "The edits are kept apart, on a new variant item; this item keeps only the new \
+                 version.",
+            ),
+            Resolution::Discard => Some("The edits are dropped; only the new version stays."),
+        }
+    }
+}
+
+impl FileResolved {
+    /// What its choice loses: what the resolver said, else its outcome's
+    /// [`Resolution::loss`].
+    pub fn loss(&self) -> Option<&str> {
+        match self.loses.trim() {
+            "" => self.outcome.loss(),
+            said => Some(said),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -988,6 +1115,34 @@ mod tests {
                 "message_task",
             ]
         );
+    }
+
+    #[test]
+    fn the_model_tools_take_their_arguments() {
+        let edit: EditPanelArgs =
+            serde_json::from_value(json!({"id": "p", "patch": {"title": "T"}})).unwrap();
+        assert_eq!(edit.patch, Some(json!({"title": "T"})));
+        assert_eq!(edit.summary, "");
+        let place: PlaceOutputArgs =
+            serde_json::from_value(json!({"entry": "e", "target": "a/b"})).unwrap();
+        assert_eq!(place.why, "");
+        let merge: MergeItemsArgs =
+            serde_json::from_value(json!({"survivor": "a/b", "duplicate": "a/c"})).unwrap();
+        assert_eq!(merge.duplicate, "a/c");
+        let find: FindItemsArgs = serde_json::from_value(json!({"kind": "a"})).unwrap();
+        assert_eq!(
+            find,
+            FindItemsArgs {
+                kind: Some("a".to_owned()),
+                ..FindItemsArgs::default()
+            }
+        );
+        for args in [json!(edit), json!(place), json!(merge), json!(find)] {
+            assert!(args.is_object());
+        }
+        for name in [EDIT_PANEL, PLACE_OUTPUT, MERGE_ITEMS, FIND_ITEMS] {
+            assert!(name.chars().all(|c| c.is_ascii_lowercase() || c == '_'));
+        }
     }
 
     #[test]
@@ -1072,10 +1227,20 @@ mod tests {
             "name": "Mesh checker",
             "description": "Checks meshes",
             "read_only": true,
+            "stages": [{"name": "check", "role": "work", "purpose": "prose", "outputs": []}],
             "graph": {"entry": "check"},
         }))
         .unwrap();
         assert_eq!(draft.needs, vec![]);
+        assert_eq!(draft.stages[0].name, "check");
+        // A draft that declares no stages, or a field of its own, is none.
+        for odd in [
+            json!({"id": "a", "name": "A", "description": "", "read_only": true, "graph": {}}),
+            json!({"id": "a", "name": "A", "description": "", "read_only": true, "stages": [],
+                   "graph": {}, "notes": "x"}),
+        ] {
+            assert!(serde_json::from_value::<SpecialistDraft>(odd).is_err());
+        }
         assert_eq!(draft.model_reason, "");
         assert_eq!(draft.graph, json!({"entry": "check"}));
         let report: ScoutReport =
@@ -1227,6 +1392,8 @@ mod tests {
                 ambiguous: false,
                 animation: None,
                 slot: None,
+                count: None,
+                missing: false,
             }
         );
     }
@@ -1376,50 +1543,30 @@ mod tests {
     }
 
     #[test]
-    fn a_plan_reads_only_as_a_plan() {
-        let planned: PanelsPlanned = serde_json::from_value(json!({
-            "panels": [{"id": "roadmap", "title": "Roadmap", "brief": "Goals and progress."}],
-        }))
-        .unwrap();
-        assert_eq!(
-            planned.panels,
-            [PanelBrief {
-                id: "roadmap".to_string(),
-                title: "Roadmap".to_string(),
-                brief: "Goals and progress.".to_string(),
-                ..PanelBrief::default()
-            }]
-        );
-        assert_eq!(planned.notes, "");
-        // What a builder reports is no plan, even with no panels in it.
-        let report = json!({"panels": [], "failed": [], "notes": ""});
-        assert!(serde_json::from_value::<PanelsPlanned>(report).is_err());
-        let named = json!({"panels": [{"id": "roadmap", "title": "Roadmap"}]});
-        assert!(serde_json::from_value::<PanelsPlanned>(named).is_err());
-    }
-
-    #[test]
-    fn a_slice_plan_reads_with_one_unit_of_media_unless_it_says() {
+    fn a_slice_plan_reads_its_media_with_no_count_of_its_own() {
         let planned: SlicePlanned = serde_json::from_value(json!({
             "summary": "One level.",
             "items": [{"kind": "enemy", "item": "slime", "fields": {"hp": 3}}],
             "media": [
                 {"item": "enemy/slime", "slot": "sprite", "agent": "artist", "what": "A slime."},
-                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.", "units": 4}
+                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.",
+                 "states": ["walk"]}
             ],
-            "code": [{"what": "The level scene.", "files": ["level.tscn"]}],
+            "code": [{"what": "The level scene.", "files": ["level.json"]}],
         }))
         .unwrap();
         assert_eq!(planned.items[0].kind, "enemy");
-        let units: Vec<u32> = planned.media.iter().map(|media| media.units).collect();
-        assert_eq!(units, [1, 4]);
-        assert_eq!(planned.code[0].files, ["level.tscn"]);
+        // Its states are said outright, none when it says none.
+        assert!(planned.media[0].states.is_empty());
+        assert_eq!(planned.media[1].states, ["walk"]);
+        assert_eq!(planned.code[0].files, ["level.json"]);
         assert_eq!(planned.wire, "");
         assert!(serde_json::from_value::<SlicePlanned>(json!({"summary": "x", "y": 1})).is_err());
-        let brief: PanelBrief =
-            serde_json::from_value(json!({"id": "a", "title": "A", "brief": "b", "jobs": ["j"]}))
-                .unwrap();
-        assert_eq!(brief.jobs, ["j"]);
+        // How many pictures, frames or seconds a piece takes is its part's
+        // spec's to say, never the plan's.
+        let counted = json!({"summary": "x", "media": [
+            {"item": "enemy/slime", "agent": "artist", "what": "A slime.", "units": 4}]});
+        assert!(serde_json::from_value::<SlicePlanned>(counted).is_err());
     }
 
     #[test]
@@ -1428,7 +1575,7 @@ mod tests {
             serde_json::from_value(json!({"panels": [], "failed": []})).unwrap();
         assert_eq!(designed, PanelsDesigned::default());
         let designed: PanelsDesigned = serde_json::from_value(json!({
-            "panels": [{"id": "architecture", "title": "Architecture"}],
+            "panels": [{"id": "architecture", "title": "Architecture", "jobs": ["map"]}],
             "failed": [{"id": "tests", "why": "There are no tests yet."}],
             "notes": "The roadmap waits for docs/roadmap.json.",
         }))
@@ -1437,7 +1584,8 @@ mod tests {
             designed.panels,
             [PanelNamed {
                 id: "architecture".to_string(),
-                title: "Architecture".to_string()
+                title: "Architecture".to_string(),
+                jobs: vec!["map".to_string()],
             }]
         );
         assert_eq!(designed.failed[0].why, "There are no tests yet.");
@@ -1469,6 +1617,36 @@ mod tests {
     }
 
     #[test]
+    fn model_conflicts_settle_with_a_stated_loss() {
+        let resolved: ConflictsResolved = serde_json::from_value(json!({"files": [
+            {"path": "stale:sprite/hero#image", "outcome": "rebase", "why": "a small shift"},
+            {"path": "stale:sprite/hero#icon", "outcome": "fork", "why": "both matter",
+             "loses": "the icon splits in two"},
+            {"path": "held:1", "outcome": "discard", "why": "the user's is newer"},
+            {"path": "held:2", "outcome": "merged", "why": "kept both", "value": "Mira B"},
+        ]}))
+        .unwrap();
+        let losses: Vec<Option<&str>> = resolved.files.iter().map(FileResolved::loss).collect();
+        assert_eq!(losses[0], Resolution::Rebase.loss());
+        assert_eq!(losses[1], Some("the icon splits in two"));
+        assert_eq!(losses[2], Resolution::Discard.loss());
+        assert_eq!(losses[3], None);
+        assert_eq!(resolved.files[3].value, Some(json!("Mira B")));
+        for outcome in [
+            Resolution::Ours,
+            Resolution::Theirs,
+            Resolution::Rebase,
+            Resolution::Fork,
+            Resolution::Discard,
+        ] {
+            assert!(outcome.loss().is_some(), "{outcome:?}");
+        }
+        assert_eq!(Resolution::Unresolved.loss(), None);
+        let back = serde_json::to_value(&resolved.files[0]).unwrap();
+        assert!(back.get("loses").is_none() && back.get("value").is_none());
+    }
+
+    #[test]
     fn arguments_serialize_back_to_what_the_model_sent() {
         let args = DispatchArgs {
             specialist: "coder".to_string(),
@@ -1485,10 +1663,12 @@ mod tests {
             animation: Some(polywright_core::kind::animation::job::AnimationAsk {
                 state: Some("walk".to_string()),
                 frame: Some(2),
-                budget: polywright_core::kind::animation::job::Budget::Cheap,
                 redraw: None,
+                ..polywright_core::kind::animation::job::AnimationAsk::default()
             }),
             slot: Some("frame".to_string()),
+            count: None,
+            missing: true,
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

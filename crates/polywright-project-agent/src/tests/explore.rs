@@ -2,6 +2,7 @@
 //! interview, the map reaches the creator, and its domains decide whether
 //! version control comes up at all.
 
+use polywright_context::testing::Seed;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -333,14 +334,9 @@ fn an_adopted_kind_from_the_proposal_reads_its_crates_in_place() {
         accepts: accepts.to_string(),
         many: true,
         description: String::new(),
-        image_size: None,
-        image_alpha: false,
-        image_pixel_art: false,
+        contract: "code@1".to_string(),
+        spec: serde_json::Map::new(),
         glob: glob.map(str::to_string),
-        animation_size: None,
-        animation_fps: None,
-        animation_storage: None,
-        animation_states: None,
     };
     let proposed = ProposedKind {
         id: "crate".to_string(),

@@ -319,15 +319,6 @@ fn every_event_reaches_its_part_of_the_model() {
 }
 
 #[test]
-fn the_live_views_registry_is_kept_for_the_panels() {
-    let mut model = Model::default();
-    let registry = pipeui_surface::SurfaceRegistry::new(std::sync::Arc::new(|| {}));
-    let surfaces = polywright_core::worker::PipeSurfaces(std::sync::Arc::new(registry));
-    model.apply(Event::PipeSurfaces(surfaces.clone()), 1.0);
-    assert_eq!(model.pipes.surfaces, Some(surfaces));
-}
-
-#[test]
 fn a_notice_ends_a_pending_undo() {
     let mut model = Model::default();
     let id = TaskId("t1".to_string());
@@ -542,6 +533,7 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
                 model_reason: String::new(),
                 route: None,
                 graph: "null".parse().expect("json"),
+                stages: Vec::new(),
                 created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
                 consumes: Vec::new(),
                 produces: Vec::new(),
@@ -920,39 +912,4 @@ fn task_cues_follow_the_record() {
     );
     let cues = apply_all(&mut model, vec![Event::TaskUpdated(Box::new(broke))]);
     assert_eq!(cues, [Cue::Error]);
-}
-
-#[test]
-fn panels_a_task_lands_are_new_and_the_ones_the_user_asked_for_open() {
-    let mut model = Model::default();
-    let panels = |asked: bool, landed: &[&str]| Event::PanelsBuilding {
-        task: polywright_core::TaskId("t1".to_string()),
-        planned: 3,
-        built: landed.len(),
-        landed: landed
-            .iter()
-            .map(|id| (id.to_string(), id.to_uppercase()))
-            .collect(),
-        failed: 0,
-        asked,
-    };
-    // A new project's starting panels: new, and nothing opens.
-    model.apply(panels(false, &["roadmap"]), 1.0);
-    assert!(model.workspace.fresh.contains("roadmap"));
-    assert_eq!(model.take_open_panel(), None);
-    let progress = &model.tasks.panels[&polywright_core::TaskId("t1".to_string())];
-    assert_eq!(
-        (progress.left(), progress.countdown()),
-        (2, Some("2 of 3 panels left".to_string()))
-    );
-    // Asked for: the newest one that landed opens, once.
-    model.apply(panels(true, &["roadmap", "tests", "notes"]), 2.0);
-    assert_eq!(model.take_open_panel().as_deref(), Some("notes"));
-    assert_eq!(model.take_open_panel(), None);
-    assert!(model.workspace.fresh.contains("tests"));
-    // Told again with nothing new: nothing opens.
-    model.apply(panels(true, &["roadmap", "tests", "notes"]), 3.0);
-    assert_eq!(model.take_open_panel(), None);
-    let progress = &model.tasks.panels[&polywright_core::TaskId("t1".to_string())];
-    assert_eq!((progress.left(), progress.countdown()), (0, None));
 }

@@ -53,7 +53,7 @@ fn finished_ok() -> TaskEvent {
                 part: false,
             }],
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }),
     }
 }
@@ -92,7 +92,7 @@ async fn children_and_grandchildren_are_counted_until_they_end() {
             spawned("r3", "r2"),
             // Somebody else's run, which the subscription may also carry.
             spawned("x1", "elsewhere"),
-            json!({ "__typename": "ToolCallStartedEvent", "runId": "r3", "tool": "read_file" }),
+            json!({ "__typename": "ToolCallStartedEvent", "runId": "r3", "tool": "read_file", "arguments": {} }),
             json!({ "__typename": "StageTransitionedEvent", "runId": "r2", "from": "plan", "to": "work" }),
             json!({ "__typename": "RunStatusChangedEvent", "runId": "r3", "status": "COMPLETE", "stage": "work", "waitReason": null }),
             completed("r2"),

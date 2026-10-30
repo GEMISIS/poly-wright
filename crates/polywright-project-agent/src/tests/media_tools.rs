@@ -7,12 +7,13 @@
 use leviath_runtime::spec::graph::RunGraph;
 use leviath_runtime::spec::issues::SpecPath;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
+use polywright_context::testing::Seed;
 use polywright_core::capability::{Direction, ModelInfo};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::settings::UserSettings;
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use polywright_core::task::MADE_REGION;
 use serde_json::{Value, json};
 
@@ -102,6 +103,7 @@ fn sound_designer() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: "Lyria makes music.".to_string(),
         graph: graph(),
+        stages: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }
@@ -131,9 +133,16 @@ fn assert_music_is_held_to_its_brief(graph: &Value) {
     assert_eq!(music.get("tool_routing"), None, "{music}");
     assert_eq!(music["output_routing"], json!({"audio/*": MADE_REGION}));
     assert_eq!(music["prompt_regions"], json!(["briefs"]));
-    // The stages that work by tools keep them.
+    // The stages that work by tools keep them (beside the store's, when it
+    // is dispatched).
+    let own: Vec<&Value> = stage(graph, "brief")["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|tool| !tool.as_str().unwrap().starts_with("items__"))
+        .collect();
     assert_eq!(
-        stage(graph, "brief")["tools"],
+        json!(own),
         json!([
             "read_file",
             "read_files",
@@ -201,6 +210,13 @@ fn a_designed_sound_designer_is_saved_with_its_music_stage_repaired_and_its_need
         "consumes": [],
         "produces": produces(),
         "model_reason": "Lyria makes music.",
+        "stages": [
+            {"name": "brief", "role": "plan", "purpose": "prose", "outputs": []},
+            {"name": "music", "role": "make", "purpose": "music", "outputs": ["audio/*"],
+             "kind": {"kind": "level", "slot": "music"}},
+            {"name": "spell_sound", "role": "work", "purpose": "prose", "outputs": []},
+            {"name": "verify", "role": "report", "purpose": "prose", "outputs": []}
+        ],
         "graph": graph(),
     });
     let mut h = designing(rig, &draft);

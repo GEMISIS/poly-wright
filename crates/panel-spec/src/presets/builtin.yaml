@@ -1,0 +1,237 @@
+# The built-in presets: layout templates and component bundles.
+#
+# A team, user or project layer is a file of the same form; an entry there
+# replaces the one here with the same id.
+
+templates:
+  editor:
+    summary: "A main area, with an optional side bar and bottom strip"
+    slots:
+      main: { required: true }
+      side: { stack: vertical }
+      bottom: { stack: horizontal }
+    tree:
+      split:
+        direction: horizontal
+        ratio: 0.72
+        a: { split: { direction: vertical, ratio: 0.7, a: main, b: bottom } }
+        b: side
+  browser:
+    summary: "A list on the left; what is selected in it on the right"
+    slots:
+      list: { required: true }
+      detail: { stack: vertical }
+    tree: { split: { direction: horizontal, ratio: 0.3, a: list, b: detail } }
+  dashboard:
+    summary: "Cards in a near-square grid"
+    slots:
+      cards: { required: true, stack: grid }
+    tree: cards
+
+bundles:
+  item-editor:
+    summary: "One item's fields, editable, with notes"
+    params:
+      type: object
+      required: [item]
+      properties:
+        item: { type: string, description: "the item: a kind/id key" }
+      additionalProperties: false
+    spec:
+      layout: { template: editor, main: fields }
+      components:
+        - slot: fields
+          component: view.field_grid
+          bind: { item: "${item}" }
+          controllers: [ctl.field_edit, ctl.annotate]
+
+  item-board:
+    summary: "Every item of a kind as a table; the selected one's fields beside it"
+    params:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string }
+        columns: { type: array, items: { type: string }, default: [] }
+      additionalProperties: false
+    spec:
+      layout: { template: browser, list: items, detail: details }
+      selections:
+        picked: { kind: "${kind}", default: first }
+      header:
+        - controllers: [{ pack: ctl.create, kind: "${kind}", select: picked }]
+      components:
+        - slot: items
+          component: view.table
+          bind: { items: ["${kind}"] }
+          props: { columns: "${columns}" }
+          controllers: [{ pack: ctl.select, into: picked }]
+        - slot: details
+          component: view.field_grid
+          bind: { item: $picked }
+          controllers: [ctl.field_edit]
+
+  item-sprite-editor:
+    summary: "A sprite: paint its sheet, manage its frames, edit its fields"
+    params:
+      type: object
+      required: [item]
+      properties:
+        item: { type: string }
+        sheet: { type: string, default: frames }
+        frames: { type: string, default: frames }
+      additionalProperties: false
+    spec:
+      layout: { template: editor, main: canvas, side: frames, bottom: fields }
+      components:
+        - slot: canvas
+          component: view.image_canvas
+          bind: { item: "${item}", asset: "${sheet}" }
+          controllers: [ctl.pixel_edit, ctl.navigate]
+        - slot: frames
+          component: view.sprite_sheet
+          bind: { linked: ["${item}", "${frames}"] }
+          controllers: [ctl.transport]
+        - slot: fields
+          component: view.field_grid
+          bind: { item: "${item}" }
+          controllers: [ctl.field_edit]
+
+  sprite-viewer:
+    summary: "An animated part: its raw sheet, cells outlined, beside it played with state tabs; a pick in one shows in the other"
+    params:
+      type: object
+      required: [item]
+      properties:
+        item: { type: string }
+        part: { type: string, default: sprite }
+      additionalProperties: false
+    spec:
+      layout: { split: { direction: horizontal, ratio: 0.55, a: sheet, b: playback } }
+      components:
+        - slot: sheet
+          component: view.image_canvas
+          bind: { item: "${item}", asset: "${part}" }
+          controllers: [ctl.navigate]
+        - slot: playback
+          component: view.animation
+          bind: { item: "${item}", asset: "${part}" }
+          controllers: [ctl.transport]
+
+  item-map-editor:
+    summary: "A tile map: paint cells from its linked tiles"
+    params:
+      type: object
+      required: [item]
+      properties:
+        item: { type: string }
+        tiles: { type: string, default: tiles }
+      additionalProperties: false
+    spec:
+      layout: { template: editor, main: map, side: tiles }
+      components:
+        - slot: map
+          component: view.tile_grid
+          bind: { item: "${item}" }
+          controllers: [ctl.tile_paint, ctl.arrange, ctl.navigate]
+        - slot: tiles
+          component: view.gallery
+          bind: { linked: ["${item}", "${tiles}"] }
+          controllers: [ctl.navigate]
+
+  tileset-editor:
+    summary: "A tile set (any part of many pictures): pick a tile in its gallery, paint that tile on the canvas, edit the set's fields"
+    params:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string }
+        tiles: { type: string, default: tiles }
+      additionalProperties: false
+    spec:
+      layout:
+        split:
+          direction: horizontal
+          ratio: 0.32
+          a: tiles
+          b: { split: { direction: vertical, ratio: 0.72, a: canvas, b: fields } }
+      selections:
+        tileset: { kind: "${kind}", default: first }
+      components:
+        - slot: tiles
+          component: view.gallery
+          bind: { items: ["${kind}"] }
+          props: { asset: "${tiles}" }
+          controllers: [{ pack: ctl.select, into: tileset }]
+        - slot: canvas
+          component: view.image_canvas
+          bind: { item: $tileset, asset: "${tiles}" }
+          controllers: [ctl.pixel_edit, ctl.navigate]
+        - slot: fields
+          component: view.field_grid
+          bind: { item: $tileset }
+          controllers: [ctl.field_edit]
+
+  item-clip-timeline:
+    summary: "Clips on lanes over time, with the item's fields"
+    params:
+      type: object
+      required: [item]
+      properties:
+        item: { type: string }
+        clips: { type: string, default: clips }
+      additionalProperties: false
+    spec:
+      layout: { template: editor, main: timeline, bottom: fields }
+      components:
+        - slot: timeline
+          component: view.lanes
+          bind: { linked: ["${item}", "${clips}"] }
+          controllers: [ctl.arrange, ctl.transport]
+        - slot: fields
+          component: view.field_grid
+          bind: { item: "${item}" }
+          controllers: [ctl.field_edit]
+
+  task-board:
+    summary: "Tasks as a board: pick one to see and edit it"
+    params:
+      type: object
+      properties:
+        kind: { type: string, default: task }
+      additionalProperties: false
+    spec:
+      layout: { template: browser, list: tasks, detail: task }
+      selections:
+        task: { kind: "${kind}", default: first }
+      header:
+        - controllers: [{ pack: ctl.create, kind: "${kind}", select: task, label: "New task" }]
+      components:
+        - slot: tasks
+          component: view.table
+          bind: { items: ["${kind}"] }
+          props: { columns: [title, status] }
+          controllers: [{ pack: ctl.select, into: task }, ctl.arrange]
+        - slot: task
+          component: view.field_grid
+          bind: { item: $task }
+          controllers: [ctl.field_edit, ctl.annotate]
+
+  check-runner:
+    summary: "A command with its Run button and the log of its runs"
+    params:
+      type: object
+      required: [command]
+      properties:
+        command: { type: string, description: "the command item's key" }
+      additionalProperties: false
+    spec:
+      layout: { template: editor, main: command, bottom: runs }
+      components:
+        - slot: command
+          component: view.command
+          bind: { item: "${command}" }
+          controllers: [ctl.run]
+        - slot: runs
+          component: view.log
+          bind: { log: { item: "${command}", limit: 50 } }

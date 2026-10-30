@@ -1,0 +1,24 @@
+; Engine configuration file.
+; Hop — small 2D pixel-art platformer in Godot 4 for desktop.
+
+config_version=5
+
+[application]
+
+config/name="Hop"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.4", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="keep"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=true
+environment/defaults/default_clear_color=Color(0.1, 0.1, 0.15, 1)

@@ -393,7 +393,9 @@ fn font_mono(style: Text) -> egui::FontId {
     crate::theme::font(style.size() - 1.0, Weight::Mono)
 }
 
-/// A fenced code block: mono, on the inset background, selectable.
+/// A fenced code block: mono, on the inset background, selectable. Lines stay
+/// as written: a line wider than the block scrolls sideways inside it, and
+/// never spills out of it.
 fn code_block(ui: &mut Ui, code: &str) {
     let p = colors(ui);
     egui::Frame::NONE
@@ -404,7 +406,12 @@ fn code_block(ui: &mut Ui, code: &str) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let text = Text::Mono.color(code, p.text).line_height(Some(18.0));
-            ui.add(egui::Label::new(text).selectable(true).wrap());
+            egui::ScrollArea::horizontal()
+                .id_salt(code)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(text).selectable(true).extend());
+                });
         });
 }
 

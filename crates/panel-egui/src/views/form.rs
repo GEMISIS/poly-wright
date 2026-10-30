@@ -1,0 +1,649 @@
+//! `view.field_grid` and `view.item_card`: one item's fields, drawn from
+//! its kind's schema (or, for a kind with none, from the item's own
+//! values), so any kind renders, including one registered a minute ago.
+//!
+//! Enums are dropdowns, lists of enums are chips, refs are item pickers,
+//! booleans are toggles, bounded numbers are sliders or number fields,
+//! and multiline text is a text area. They are read-only until a pack that
+//! takes edits (`ctl.field_edit`) is attached and the item's edit policy
+//! permits it; an edit is committed when it settles and reported in the
+//! [`ViewResponse`], never written here.
+
+use egui::{Id, Margin, Ui, vec2};
+use panel_spec::length;
+use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
+use serde_json::{Value, json};
+
+use crate::controls::{self, NumberSpec, settled};
+use crate::fields::{
+    Field, FieldKind, from_schema, from_values, json_text, lookup, number_json, slider_step,
+};
+use crate::media::is_made;
+use crate::states;
+use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::views::{TITLE_FIELDS, item_title, picture_part, thumbnail};
+
+/// What an unset item reference says.
+pub const NONE: &str = "None";
+/// What a reference to an item that is gone says after its key.
+pub const MISSING: &str = "(missing)";
+/// What an item with no fields says.
+pub const NO_FIELDS: &str = "No fields";
+/// The most fields an item card shows when it is not told which.
+pub const CARD_FIELDS: usize = 6;
+
+/// `view.field_grid`: every field of one item as a form.
+pub struct FieldGrid;
+
+/// `view.item_card`: one item as a compact card.
+pub struct ItemCard;
+
+/// The item a slice is about, if it is about one.
+fn item_of(slice: &ModelSlice) -> Option<&SliceItem> {
+    match slice {
+        ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => Some(item),
+        _ => None,
+    }
+}
+
+impl ViewComponent for FieldGrid {
+    fn id(&self) -> &'static str {
+        "view.field_grid"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &Props<'_>,
+        state: &mut ComponentState,
+    ) -> ViewResponse {
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return ViewResponse::default();
+        }
+        let Some(item) = item_of(slice) else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return ViewResponse::default();
+        };
+        let mut fields = fields_of(cx, item);
+        let asked = props.strings("fields");
+        pick(&mut fields, &asked);
+        // Picked fields that leave the item's name out say whose they are
+        // (live run 9's Tuning tab: the hero's and the enemy's speeds in
+        // two cards that looked the same).
+        let named = fields
+            .iter()
+            .any(|field| TITLE_FIELDS.contains(&field.key.as_str()));
+        if !asked.is_empty() && !named {
+            ui.label(
+                egui::RichText::new(item_title(item))
+                    .size(cx.theme.heading_size)
+                    .color(cx.theme.text),
+            );
+        }
+        draw_fields(ui, cx, item, &fields, state)
+    }
+}
+
+impl ViewComponent for ItemCard {
+    fn id(&self) -> &'static str {
+        "view.item_card"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &Props<'_>,
+        state: &mut ComponentState,
+    ) -> ViewResponse {
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return ViewResponse::default();
+        }
+        let Some(item) = item_of(slice) else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return ViewResponse::default();
+        };
+        let theme = cx.theme;
+        let mut fields = fields_of(cx, item);
+        let asked = props.strings("fields");
+        if asked.is_empty() {
+            // The title is the header already; the rest, a few of them.
+            fields.retain(|field| item.fields.get(&field.key) != Some(&json!(item_title(item))));
+            fields.truncate(CARD_FIELDS);
+        } else {
+            pick(&mut fields, &asked);
+        }
+        ui.horizontal_top(|ui| {
+            // An item with no picture has no placeholder for one: its
+            // title says what it is (live run 10's level card drew a "P").
+            if picture_part(item, "").is_some() {
+                thumbnail(ui, cx, item, "", 72.0);
+            }
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(item_title(item))
+                        .size(theme.heading_size)
+                        .color(theme.text),
+                );
+                let mut caption = format!("{} · {}", item.kind, item.key);
+                if item.policy != panel_spec::EditPolicy::Authored {
+                    caption.push_str(&format!(" · {}", item.policy.name()));
+                }
+                ui.label(
+                    egui::RichText::new(caption)
+                        .size(theme.caption_size)
+                        .color(theme.text_tertiary),
+                );
+            });
+        });
+        ui.add_space(theme.field_gap);
+        draw_fields(ui, cx, item, &fields, state)
+    }
+}
+
+/// The fields of `item`: its kind's schema, or its own values' shape.
+fn fields_of(cx: &ViewCx<'_>, item: &SliceItem) -> Vec<Field> {
+    match cx.host.kind_schema(&item.kind) {
+        Some(schema) => from_schema(&schema),
+        None => from_values(&item.fields),
+    }
+}
+
+/// Keep only the fields named, in the order named.
+fn pick(fields: &mut Vec<Field>, names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
+    let mut all = std::mem::take(fields);
+    for name in names {
+        if let Some(at) = all.iter().position(|field| &field.key == name) {
+            fields.push(all.remove(at));
+        }
+    }
+}
+
+/// Where a field that can't be edited now is fixed.
+pub(crate) const LOCKED_FIX: &str = "Fix its binding from the item's card to edit it here";
+
+/// Draw `fields` of `item`, read-only or as inputs, and report the edits.
+fn draw_fields(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    item: &SliceItem,
+    fields: &[Field],
+    state: &mut ComponentState,
+) -> ViewResponse {
+    if fields.is_empty() {
+        states::empty(ui, cx.theme, NO_FIELDS);
+        return ViewResponse::default();
+    }
+    // A link is relinked, not set: a derived item's links may change
+    // where its fields may not.
+    let editable = [MutationKind::SetField, MutationKind::AddLink]
+        .map(|kind| cx.needs.edits && item.policy.permits(kind));
+    sync_drafts(state, item);
+    let mut out = ViewResponse::default();
+    let mut grid = Grid {
+        cx,
+        item,
+        editable,
+        state,
+        out: &mut out,
+    };
+    let gap = cx.theme.group_gap;
+    let width = ui.available_width();
+    let across = field_columns(width, gap, fields.len());
+    let column = (width - gap * (across - 1) as f32) / across as f32;
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = cx.theme.field_gap;
+        for row in fields.chunks(across) {
+            if across == 1 {
+                grid.field(ui, &row[0]);
+                continue;
+            }
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for field in row {
+                    let layout = egui::Layout::top_down(egui::Align::Min);
+                    ui.allocate_ui_with_layout(vec2(column, 0.0), layout, |ui| {
+                        ui.set_width(column);
+                        ui.spacing_mut().item_spacing.y = cx.theme.field_gap;
+                        grid.field(ui, field);
+                    });
+                }
+            });
+        }
+    });
+    out
+}
+
+/// The narrowest a column of fields gets: a label, a slider and its
+/// number side by side still fit (live run 11's Music & SFX fields, 600
+/// points wide, took one column of 320 and left Duration below the fold).
+pub const MIN_FIELD_COLUMN: f32 = 280.0;
+/// The most columns fields are laid out in.
+pub const MAX_FIELD_COLUMNS: usize = 3;
+
+/// How many columns `count` fields take `width` wide with `gap` between:
+/// side by side when each column keeps [`MIN_FIELD_COLUMN`], so a wide,
+/// short pane shows them all (live run 10's Level Editor had its last
+/// fields below the fold); one when narrow.
+pub fn field_columns(width: f32, gap: f32, count: usize) -> usize {
+    let fit = ((width + gap) / (MIN_FIELD_COLUMN + gap)).floor() as usize;
+    fit.clamp(1, MAX_FIELD_COLUMNS).min(count.max(1))
+}
+
+/// Drop the drafts when the item moved on (the host applied an edit, or
+/// someone else changed it): what the item says is what is shown.
+fn sync_drafts(state: &mut ComponentState, item: &SliceItem) {
+    let here = json!({"key": item.key, "version": item.version});
+    if state.get("base") != Some(&here) {
+        *state = json!({"base": here, "draft": {}, "sent": {}});
+    }
+}
+
+/// What `item` holds for `field`: its value, or for a link (see
+/// [`FieldKind::Item`]) the key it points at (the keys, for a link to
+/// many); else its default (a spec value its kind gives every item), else
+/// null.
+fn stored(item: &SliceItem, field: &Field) -> Value {
+    match &field.kind {
+        FieldKind::Item {
+            link: true, many, ..
+        } => {
+            let keys = item.refs.get(&field.key).cloned().unwrap_or_default();
+            match many {
+                true => json!(keys),
+                false => keys.first().map_or(Value::Null, |key| json!(key)),
+            }
+        }
+        _ => lookup(&item.fields, &field.pointer)
+            .or(field.default.as_ref())
+            .cloned()
+            .unwrap_or(Value::Null),
+    }
+}
+
+/// One form's drawing context.
+struct Grid<'a> {
+    cx: &'a ViewCx<'a>,
+    item: &'a SliceItem,
+    /// Whether its fields, then its links, may be edited.
+    editable: [bool; 2],
+    state: &'a mut ComponentState,
+    out: &'a mut ViewResponse,
+}
+
+impl Grid<'_> {
+    /// The value to show for `field`: the draft if the user is editing it.
+    fn current(&self, field: &Field) -> Value {
+        self.state
+            .get("draft")
+            .and_then(|draft| draft.get(&field.pointer))
+            .cloned()
+            .unwrap_or_else(|| stored(self.item, field))
+    }
+
+    /// Whether the user may edit `field`.
+    fn may_edit(&self, field: &Field) -> bool {
+        let named = self
+            .cx
+            .needs
+            .edit_fields
+            .as_ref()
+            .is_none_or(|names| names.contains(&field.key));
+        let link = matches!(field.kind, FieldKind::Item { link: true, .. });
+        self.editable[usize::from(link)]
+            && named
+            && !self.item.locked.contains_key(&field.key)
+            && !matches!(field.kind, FieldKind::Unsupported | FieldKind::Object(_))
+    }
+
+    /// Remember the draft; when `commit`, report it as an edit.
+    fn edited(&mut self, field: &Field, value: Value, commit: bool) {
+        let original = stored(self.item, field);
+        self.state["draft"][&field.pointer] = value.clone();
+        // What was sent for this version of the item is not sent again, so
+        // a settle that lasts two frames makes one edit.
+        let sent = self
+            .state
+            .get("sent")
+            .and_then(|sent| sent.get(&field.pointer))
+            == Some(&value);
+        if commit && value != original && !sent {
+            self.state["sent"][&field.pointer] = value.clone();
+            self.out.edits.push(FieldEdit {
+                item: self.item.key.clone(),
+                path: field.pointer.clone(),
+                value,
+            });
+        }
+    }
+
+    /// One field: an input when editable, else its label and value.
+    fn field(&mut self, ui: &mut Ui, field: &Field) {
+        let theme = self.cx.theme;
+        if let FieldKind::Object(children) = &field.kind {
+            ui.label(egui::RichText::new(&field.label).strong().color(theme.text));
+            egui::Frame::NONE
+                .inner_margin(Margin {
+                    left: 12,
+                    ..Margin::ZERO
+                })
+                .show(ui, |ui| {
+                    for child in children {
+                        self.field(ui, child);
+                    }
+                });
+            return;
+        }
+        let current = self.current(field);
+        if self.may_edit(field) {
+            self.input(ui, field, &current);
+        } else {
+            self.read_only(ui, field, &current);
+        }
+        // A field that can't be edited now says why, and where it is fixed.
+        if let Some(why) = self.item.locked.get(&field.key) {
+            ui.label(
+                egui::RichText::new(format!("{why}. {LOCKED_FIX}"))
+                    .size(theme.caption_size)
+                    .color(theme.error),
+            );
+        }
+        // A length its sound or video doesn't run says so, beside the
+        // value (live run 11's track asked 16 seconds and got 30.7; only
+        // the task's notes said).
+        if let Some(note) = self.length_note(field) {
+            ui.label(
+                egui::RichText::new(note)
+                    .size(theme.caption_size)
+                    .color(theme.warn),
+            );
+        }
+        if let Some(help) = &field.help {
+            ui.label(
+                egui::RichText::new(help)
+                    .size(theme.caption_size)
+                    .color(theme.text_secondary),
+            );
+        }
+    }
+
+    /// What to say of `field`, a length (in seconds or milliseconds), when
+    /// the item's sound or video runs off it ([`length::matches`]); `None`
+    /// when it matches, when the item has none made or the host can't
+    /// measure it yet.
+    fn length_note(&self, field: &Field) -> Option<String> {
+        let unit = field.unit.as_deref().and_then(length::unit_ms)?;
+        let wanted = stored(self.item, field).as_f64()?;
+        let part = self.item.parts.iter().find(|part| {
+            is_made(part)
+                && part
+                    .mime
+                    .as_deref()
+                    .is_some_and(|mime| mime.starts_with("audio/") || mime.starts_with("video/"))
+        })?;
+        let runs = self.cx.host.duration_ms(&self.item.key, &part.slot)? as f64;
+        if length::matches(wanted * unit, runs) {
+            return None;
+        }
+        let what = match part
+            .mime
+            .as_deref()
+            .is_some_and(|mime| mime.starts_with("audio/"))
+        {
+            true => "audio",
+            false => "video",
+        };
+        let word = if unit == 1.0 { "ms" } else { "s" };
+        let runs = length::in_unit(runs, unit);
+        let name = &field.label;
+        Some(format!(
+            "The {what} runs {runs} {word}, not the {wanted} {word} {name} asks for: make it \
+             again, or set {name} to {runs}."
+        ))
+    }
+
+    /// A label over the value as text.
+    fn read_only(&self, ui: &mut Ui, field: &Field, value: &Value) {
+        let theme = self.cx.theme;
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = theme.label_gap;
+            ui.label(
+                egui::RichText::new(&field.label)
+                    .size(theme.caption_size)
+                    .color(theme.text_secondary),
+            );
+            let shown = self.shown(field, value);
+            let text = if shown.is_empty() {
+                "-".to_owned()
+            } else {
+                shown
+            };
+            ui.add(egui::Label::new(egui::RichText::new(text).color(theme.text)).wrap());
+        });
+    }
+
+    /// The value as a person reads it.
+    fn shown(&self, field: &Field, value: &Value) -> String {
+        match (&field.kind, value) {
+            (_, Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
+            (FieldKind::Item { kind, .. }, value) => {
+                let names = self.cx.host.pickable(kind);
+                let label = |key: &Value| {
+                    names
+                        .iter()
+                        .find(|(have, _)| Some(have.as_str()) == key.as_str())
+                        .map_or_else(|| json_text(key), |(_, label)| label.clone())
+                };
+                match value {
+                    Value::Array(keys) => keys.iter().map(label).collect::<Vec<_>>().join(", "),
+                    one => label(one),
+                }
+            }
+            // A number in its unit, as a table shows it (live run 12's
+            // sound effect's Length read a bare 0.4).
+            (_, Value::Number(number)) => match (field.unit.as_deref(), number.as_u64()) {
+                (Some("bytes"), Some(bytes)) => crate::views::table::human_size(bytes),
+                (Some(unit), _) => format!("{} {unit}", json_text(value)),
+                (None, _) => json_text(value),
+            },
+            (_, value) => json_text(value),
+        }
+    }
+
+    /// An input for `field`, reporting an edit when it settles.
+    fn input(&mut self, ui: &mut Ui, field: &Field, current: &Value) {
+        let id = self.cx.id.with(&field.pointer);
+        match &field.kind {
+            FieldKind::Text => self.text(ui, field, id, current),
+            FieldKind::Choice(options) => {
+                let labels: Vec<String> = options.iter().map(json_text).collect();
+                let mut selected = options.iter().position(|option| option == current);
+                if controls::select(ui, id, &field.label, &labels, &mut selected).changed()
+                    && let Some(option) = selected.and_then(|at| options.get(at))
+                {
+                    self.edited(field, option.clone(), true);
+                }
+            }
+            FieldKind::Number | FieldKind::Integer => self.number(ui, field, current),
+            FieldKind::Bool => {
+                let mut on = current.as_bool().unwrap_or(false);
+                if controls::toggle(ui, &field.label, &mut on).changed() {
+                    self.edited(field, Value::Bool(on), true);
+                }
+            }
+            FieldKind::Strings => self.strings(ui, field, id, current),
+            FieldKind::Chips(options) => {
+                let labels: Vec<String> = options.iter().map(json_text).collect();
+                let chosen = current.as_array().map(Vec::as_slice).unwrap_or_default();
+                self.chips(ui, field, id, &labels, options, chosen);
+            }
+            FieldKind::Item { kind, many, .. } => {
+                let items = self.cx.host.pickable(kind);
+                self.item(ui, field, id, items, *many, current);
+            }
+            FieldKind::Object(_) | FieldKind::Unsupported => self.read_only(ui, field, current),
+        }
+    }
+
+    /// A text input, committed when it settles.
+    fn text(&mut self, ui: &mut Ui, field: &Field, id: Id, current: &Value) {
+        let mut text = json_text(current);
+        let response = controls::text_field(ui, id, &field.label, "", field.multiline, &mut text);
+        if response.changed() || settled(&response) {
+            self.edited(field, Value::String(text), settled(&response));
+        }
+    }
+
+    /// A number input, committed when it settles.
+    fn number(&mut self, ui: &mut Ui, field: &Field, current: &Value) {
+        let integer = field.kind == FieldKind::Integer;
+        let low = field.min.unwrap_or(f64::NEG_INFINITY);
+        let high = field.max.unwrap_or(f64::INFINITY);
+        let mut number = current.as_f64().unwrap_or(0.0).clamp(low, high.max(low));
+        let spec = NumberSpec {
+            label: &field.label,
+            min: field.min,
+            max: field.max,
+            step: match (integer, field.slider) {
+                (true, _) => Some(1.0),
+                (false, true) => Some(slider_step(low, high)),
+                (false, false) => None,
+            },
+            slider: field.slider,
+            integer,
+            unit: field.unit.as_deref(),
+        };
+        let response = controls::number(ui, &spec, &mut number);
+        if response.changed() || settled(&response) {
+            let number = if integer { number.round() } else { number };
+            self.edited(field, number_json(number), settled(&response));
+        }
+    }
+
+    /// A multi-select: a chip for each option; chosen values the options
+    /// lack are kept, in front.
+    fn chips(
+        &mut self,
+        ui: &mut Ui,
+        field: &Field,
+        id: Id,
+        labels: &[String],
+        options: &[Value],
+        chosen: &[Value],
+    ) {
+        let mut picked: Vec<bool> = options
+            .iter()
+            .map(|option| chosen.contains(option))
+            .collect();
+        if controls::chips(ui, id, &field.label, labels, &mut picked).changed() {
+            let kept = chosen.iter().filter(|value| !options.contains(value));
+            let lit = options
+                .iter()
+                .zip(&picked)
+                .filter_map(|(option, on)| on.then_some(option));
+            let value = Value::Array(kept.chain(lit).cloned().collect());
+            self.edited(field, value, true);
+        }
+    }
+
+    /// An item picker: a dropdown for one (with None), chips for many. A
+    /// key the field holds that no item has shows as missing, never as
+    /// None. With nothing to pick from, one is typed and many are a list.
+    fn item(
+        &mut self,
+        ui: &mut Ui,
+        field: &Field,
+        id: Id,
+        items: Vec<(String, String)>,
+        many: bool,
+        current: &Value,
+    ) {
+        if items.is_empty() {
+            match many {
+                true => self.strings(ui, field, id, current),
+                false => self.text(ui, field, id, current),
+            }
+            return;
+        }
+        let held: Vec<Value> = match (many, current) {
+            (true, Value::Array(keys)) => keys.clone(),
+            (false, Value::Null) | (true, _) => Vec::new(),
+            (false, one) => vec![one.clone()],
+        };
+        let mut options: Vec<Value> = items.iter().map(|(key, _)| json!(key)).collect();
+        let mut labels: Vec<String> = items.into_iter().map(|(_, label)| label).collect();
+        let gone: Vec<Value> = held
+            .iter()
+            .filter(|value| !options.contains(value))
+            .cloned()
+            .collect();
+        for value in gone {
+            labels.push(format!("{} {MISSING}", json_text(&value)));
+            options.push(value);
+        }
+        if many {
+            self.chips(ui, field, id, &labels, &options, &held);
+            return;
+        }
+        let mut shown = vec![NONE.to_owned()];
+        shown.extend(labels);
+        let mut selected = Some(
+            held.first()
+                .and_then(|now| options.iter().position(|option| option == now))
+                .map_or(0, |at| at + 1),
+        );
+        if controls::select(ui, id, &field.label, &shown, &mut selected).changed()
+            && let Some(at) = selected
+        {
+            let value = at
+                .checked_sub(1)
+                .map_or(Value::Null, |at| options[at].clone());
+            self.edited(field, value, true);
+        }
+    }
+
+    /// A list of strings: a field per item, then Add and Remove.
+    fn strings(&mut self, ui: &mut Ui, field: &Field, id: Id, current: &Value) {
+        let mut items: Vec<String> = current
+            .as_array()
+            .map(|items| items.iter().map(json_text).collect())
+            .unwrap_or_default();
+        let mut changed = false;
+        let mut commit = false;
+        let mut removed = None;
+        ui.label(egui::RichText::new(&field.label).color(self.cx.theme.text));
+        for (at, entry) in items.iter_mut().enumerate() {
+            ui.horizontal_wrapped(|ui| {
+                if controls::button(ui, "Remove", controls::ButtonStyle::Plain, true).clicked() {
+                    removed = Some(at);
+                }
+                let label = format!("{} {}", field.label, at + 1);
+                let response = controls::text_field(ui, id.with(at), &label, "", false, entry);
+                changed |= response.changed();
+                commit |= settled(&response);
+            });
+        }
+        if let Some(at) = removed {
+            items.remove(at);
+            changed = true;
+            commit = true;
+        }
+        if controls::button(ui, "Add", controls::ButtonStyle::Plain, true).clicked() {
+            items.push(String::new());
+            changed = true;
+        }
+        if changed || commit {
+            let value = Value::Array(items.into_iter().map(Value::String).collect());
+            self.edited(field, value, commit);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -37,6 +37,7 @@ fn structure(ui: &mut Ui, shelf: &mut Shelf) {
             ("Architecture", NavState::Generating, false, false),
             ("Release checklist", NavState::Proposed, false, false),
             ("Telemetry", NavState::Failed, false, false),
+            ("Press kit", NavState::Problems, false, false),
             ("New panel", NavState::Idle, false, true),
         ] {
             let item = NavItem {
@@ -323,4 +324,20 @@ fn nav_rows_show_state_and_selection_and_truncate_long_labels() {
         .expect("a nav row")
         .hover();
     harness.run_steps(4);
+}
+
+#[test]
+fn a_toast_keeps_clear_of_web_views() {
+    use eframe::egui::{Rect, pos2};
+    let view = Rect::from_min_max(pos2(0.0, 400.0), pos2(1024.0, 768.0));
+    let mut harness = egui_kittest::Harness::builder()
+        .with_size(vec2(1024.0, 768.0))
+        .build_ui(move |ui| toast(ui.ctx(), "Saved", 1.0, &[view]));
+    harness.run();
+    let shown = harness
+        .ctx
+        .memory(|memory| memory.area_rect(super::super::toast::id()))
+        .expect("a toast");
+    assert!(!shown.intersects(view), "{shown:?}");
+    assert!(harness.query_by_label("Saved").is_some());
 }

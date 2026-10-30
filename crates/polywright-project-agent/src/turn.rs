@@ -174,6 +174,7 @@ impl Service {
         // Setting up waits on these, with no tool call behind them.
         let approval = self.asks_approval(question);
         let offer = self.offers_panels(question);
+        let duplicate = self.duplicates().asks(question);
         let mut state = self.state();
         let Some(conversation) = state.conversations.get_mut(id) else {
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_OPEN.to_string());
@@ -203,6 +204,11 @@ impl Service {
                 true => self.approval_answered(id, &asked, answer, &choice),
                 false => self.panel_offer_answered(id, &asked, answer, &choice),
             };
+        }
+        // A duplicate's card is placement's, with no tool call behind it.
+        if let (true, Answer::Option(index)) = (duplicate, answer) {
+            drop(state);
+            return self.duplicate_answered(id, &asked, *index, &choice);
         }
         match conversation.take_question(question) {
             Some((call, asked)) => {

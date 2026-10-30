@@ -1,0 +1,32 @@
+id: level-1-meadow-hop
+kind: level
+created: "2026-10-29T21:01:37.065885Z"
+updated: "2026-10-29T21:08:09.144034Z"
+fields:
+  description: "Short introductory meadow level: hop across grass and leafy platforms, collect 3 flies, dodge one patrolling beetle, reach the lily-pad goal."
+  difficulty: easy
+  flies: 3
+  order: 1
+  title: "Level 1: Meadow Hop"
+parts:
+  - slot: map
+    path: levels/level-1-meadow-hop-map.json
+    sha256: "226ed75e38bba6441beb8817320e43b5abcbb2eba1418846125b2216d9b60a12"
+    mime_type: application/json
+    size: 3586
+    tokens: 897
+    stand_in: "[application/json, 4 KB] level-1-meadow-hop-map.json"
+refs:
+  - name: tileset
+    kind: tileset
+    id: meadow-tiles
+provenance:
+  agent: project-agent
+  created_by:
+    type: agent
+    id: project-agent
+  modified_by:
+    type: agent
+    id: level-designer
+    run: task_01a1897b1ab8764c8da2296826975317
+version: 3

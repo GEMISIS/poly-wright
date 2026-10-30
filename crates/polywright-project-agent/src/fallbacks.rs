@@ -34,6 +34,7 @@ use polywright_core::capability::{Direction, Fitness, ModelInfo};
 use serde_json::{Value, json};
 
 use crate::designing::is_named;
+use crate::muse_first::{is_muse_name, muse_handles};
 
 /// How many fallbacks a stage gets at most.
 pub(crate) const MAX_FALLBACKS: usize = 3;
@@ -95,8 +96,11 @@ pub(crate) fn media_fallbacks(
         let names = declared(stage);
         let makers = makers_of(&names, catalog.models);
         // A stage that names none is routed; one that spans makers has
-        // somewhere to go.
-        if names.is_empty() || makers.len() > 1 {
+        // somewhere to go; and one on Muse models where one makes what it
+        // makes stays on Muse ([`crate::muse_first`]).
+        let on_muse = names.iter().all(|name| is_muse_name(name))
+            && !muse_handles(need, catalog.models).is_empty();
+        if names.is_empty() || makers.len() > 1 || on_muse {
             continue;
         }
         let query = Query {
@@ -104,6 +108,7 @@ pub(crate) fn media_fallbacks(
             direction: Direction::Write,
             purpose: Some(purpose.to_string()),
             needs_tools: false,
+            family: None,
         };
         let Answer::Candidates { candidates, .. } =
             find_models(&query, catalog, &unfit.unfit, registry)
@@ -126,9 +131,9 @@ pub(crate) fn media_fallbacks(
         if more.is_empty() {
             continue;
         }
-        if let Some(list) = stage["model"]["models"].as_array_mut() {
-            list.extend(more.iter().map(|name| json!({ "model": name })));
-        }
+        // The stage names models, so it has the list they are named in.
+        let lists = stage["model"]["models"].as_array_mut().into_iter();
+        lists.for_each(|list| list.extend(more.iter().map(|name| json!({ "model": name }))));
         added.push((need.stage.clone(), more));
     }
     added

@@ -12,12 +12,13 @@ description = "PolyWright's native egui shell"
 [dependencies]
 polywright-core = { workspace = true }
 polywright-audio = { workspace = true }
-# pipeui panels: drawn natively by pipeui-egui, their web surfaces placed
-# through pipeui-web's host (the binary's), never run here: the engines run
-# on the worker.
-pipeui-core = { workspace = true }
-pipeui-egui = { workspace = true }
-pipeui-web = { workspace = true }
+# Panels: drawn natively by panel-egui, their web surfaces placed through
+# panel-web's host (the binary's); the model behind them is the worker's.
+panel-spec = { workspace = true }
+panel-egui = { workspace = true }
+panel-web = { workspace = true }
+# Mermaid flowcharts outside a panel (a Markdown preview, an agent's flow).
+pipeui-graph = { workspace = true }
 # The live app views' frames and fast path, shared with the worker.
 pipeui-surface = { workspace = true }
 eframe = { workspace = true }

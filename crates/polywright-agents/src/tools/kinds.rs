@@ -1,13 +1,27 @@
 //! The `kinds` of `propose_project`: how a model writes a kind, its fields
-//! (with choices, defaults, bounds and order), parts (with animation) and
-//! refs.
+//! (with choices, defaults, bounds and order), parts (each with its
+//! contract and spec) and refs.
 
 use serde_json::{Value, json};
 
 use super::FIELD_TYPES;
 
+/// Every contract a part may hold to, as a part names it.
+pub(super) const CONTRACTS: [&str; 10] = [
+    "image@1",
+    "tile_sheet@1",
+    "sprite_animation@1",
+    "tile_map@1",
+    "data@1",
+    "audio@1",
+    "video@1",
+    "model3d@1",
+    "text@1",
+    "code@1",
+];
+
 /// A `ProposedKind`, as the model writes it.
-pub(super) fn proposed_kind() -> Value {
+pub(crate) fn proposed_kind() -> Value {
     let text = |description: &str| json!({"type": "string", "description": description});
     let many =
         json!({"type": "boolean", "description": "true when it holds any number rather than one."});
@@ -48,19 +62,14 @@ pub(super) fn proposed_kind() -> Value {
                         "accepts": text("The mime patterns its files may have, comma-separated: type/subtype, type/* or */*, such as \"image/*\", \"video/mp4\", \"audio/*\", \"model/gltf-binary\" or \"text/markdown\"."),
                         "many": many,
                         "description": text("What goes in it."),
-                        "image_size": text("Only for pictures that must be a set size, such as a game's sprites, icons or tiles: <width>x<height> in pixels, such as \"64x64\". Leave the image_ fields out for photos, art and anything else kept as it is."),
-                        "image_alpha": {"type": "boolean", "description": "true for a transparent background: the picture is cut out of the plain background it was drawn on."},
-                        "image_pixel_art": {"type": "boolean", "description": "true for pixel art, scaled with hard edges."},
-                        "animation_size": text("Only for a picture that moves, such as a character's sprite: the size of every frame, <width>x<height> in pixels, such as \"64x64\". The slot must accept image/*. The frames are made and edited later; this says what they are."),
-                        "animation_fps": {"type": "integer", "description": "Its frames per second, 1 to 60. 8 when left out."},
-                        "animation_storage": {"type": "string", "enum": ["sheet", "frames"], "description": "sheet: one picture with a JSON index (the default). frames: a folder with one picture per frame."},
-                        "animation_states": text("Its states, comma-separated, each as name:frames, such as \"idle:4, walk:6\"; add :once for one that plays once instead of repeating, such as \"attack:3:once\"."),
+                        "contract": {"type": "string", "enum": CONTRACTS, "description": "The contract its file holds to: image@1 (a still picture of an exact size), tile_sheet@1 (a grid of named tiles), sprite_animation@1 (a picture that moves), tile_map@1 (a grid of tiles of a linked tile set, with things placed on it), data@1 (any other JSON, of the JSON Schema its spec gives), audio@1, video@1, model3d@1, text@1 or code@1."},
+                        "spec": {"type": "object", "description": "The contract's parameters every item of the kind shares, as the `contracts` context lists them, with the values this project's design calls for: an image@1's width, height and alpha; a tile_sheet@1's tile_size (each item names its own tiles); a sprite_animation@1's frame_size and states, each with its frames; a tile_map@1's width, height, tileset (its one-item ref to the tile set) and entities; {} when it has none."},
                         "glob": text("Only for a kind with discover: the item's files it takes, relative to the item's folder, such as \"src/**/*.rs\", \"Cargo.toml\" or \"{id}.*\".")
                     },
                     "required": ["name", "accepts"],
                     "additionalProperties": false
                 },
-                "description": "The named slots its files go in."
+                "description": "The named slots its files go in, each with its contract and spec."
             },
             "refs": {
                 "type": "array",

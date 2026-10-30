@@ -23,12 +23,11 @@ mod editor;
 mod files;
 mod filing;
 mod history;
-mod live_view_tests;
 mod media;
 mod menus;
 mod panel_files;
+mod panels;
 mod permissions;
-mod pipe;
 mod refusals;
 mod release;
 mod report;
@@ -198,43 +197,33 @@ pub(crate) struct WebLog {
     pub(crate) focused: Arc<Mutex<Option<String>>>,
     /// The views it says it could not make, at the next sync.
     pub(crate) failures: Arc<Mutex<Vec<(String, String)>>>,
-    /// Every pipeui frame it was sent, oldest first.
-    pub(crate) pipe_frames: Arc<Mutex<Vec<pipeui_web::Frame>>>,
-    /// Every signal the shell delivered to a pipeui view, oldest first.
-    pub(crate) delivered: Arc<Mutex<Vec<(String, String, pipeui_core::payload::Signal)>>>,
-    /// What its pipeui pages emit next.
-    pub(crate) emitting: Arc<Mutex<Vec<pipeui_web::Emitted>>>,
-    /// What its pipeui pages report as having gone wrong next.
-    pub(crate) problems: Arc<Mutex<Vec<pipeui_web::PageProblems>>>,
+    /// Every web frame it was sent, oldest first.
+    pub(crate) frames_sent: Arc<Mutex<Vec<panel_web::Frame>>>,
+    /// Every signal the shell delivered to a web view, oldest first.
+    pub(crate) delivered: Arc<Mutex<Vec<(String, String, panel_web::payload::Signal)>>>,
+    /// What its web pages emit next.
+    pub(crate) emitting: Arc<Mutex<Vec<panel_web::Emitted>>>,
+    /// What its web pages report as having gone wrong next.
+    pub(crate) problems: Arc<Mutex<Vec<panel_web::PageProblems>>>,
     /// Every batch of changed files the shell passed on, oldest first.
     pub(crate) files: Arc<Mutex<Vec<Vec<String>>>>,
     /// The counts it reports.
-    pub(crate) stats: Arc<Mutex<pipeui_web::WebStats>>,
+    pub(crate) stats: Arc<Mutex<panel_web::WebStats>>,
     /// When it says it needs another sync.
     pub(crate) wake: Arc<Mutex<Option<f64>>>,
 }
 
 impl WebLog {
-    /// The last pipeui frame it was sent.
-    pub(crate) fn last_pipe(&self) -> pipeui_web::Frame {
-        let frames = self.pipe_frames.lock().expect("pipe frames");
-        frames.last().cloned().expect("a pipeui frame")
+    /// Every frame the host was sent, oldest first.
+    pub(crate) fn frames(&self) -> Vec<panel_web::Frame> {
+        self.frames_sent.lock().expect("frames sent").clone()
     }
 
-    /// Every signal delivered since the last call.
-    pub(crate) fn take_delivered(&self) -> Vec<(String, String, pipeui_core::payload::Signal)> {
-        std::mem::take(&mut *self.delivered.lock().expect("delivered"))
-    }
-
-    /// Say the view `key` has the keyboard, or none does.
-    pub(crate) fn focus(&self, key: Option<&str>) {
-        *self.focused.lock().expect("focused") = key.map(str::to_owned);
-    }
-
-    /// Say the views `keys` could not be made, for `why`, at the next sync.
-    pub(crate) fn fail(&self, keys: &[&str], why: &str) {
-        let failures = keys.iter().map(|key| ((*key).to_owned(), why.to_owned()));
-        self.failures.lock().expect("failures").extend(failures);
+    /// Say the view `key` has the keyboard, and the host wants another
+    /// sync in `wake` seconds.
+    pub(crate) fn focus_and_wake(&self, key: &str, wake: f64) {
+        *self.focused.lock().expect("focused") = Some(key.to_owned());
+        *self.wake.lock().expect("wake") = Some(wake);
     }
 }
 
@@ -242,13 +231,9 @@ impl WebLog {
 pub(crate) struct FakeWeb(pub(crate) WebLog);
 
 impl crate::web::WebPanels for FakeWeb {
-    fn sync(
-        &mut self,
-        _window: &eframe::Frame,
-        frame: &pipeui_web::Frame,
-    ) -> Vec<(String, String)> {
+    fn sync(&mut self, _window: &eframe::Frame, frame: &panel_web::Frame) -> Vec<(String, String)> {
         let pipe = frame.clone();
-        self.0.pipe_frames.lock().expect("pipe frames").push(pipe);
+        self.0.frames_sent.lock().expect("frames sent").push(pipe);
         std::mem::take(&mut *self.0.failures.lock().expect("failures"))
     }
 
@@ -260,21 +245,22 @@ impl crate::web::WebPanels for FakeWeb {
         &mut self,
         key: &str,
         port: &str,
-        signal: &pipeui_core::payload::Signal,
+        signal: &panel_web::payload::Signal,
     ) -> Result<(), String> {
         let told = (key.to_owned(), port.to_owned(), signal.clone());
         self.0.delivered.lock().expect("delivered").push(told);
+        // A page that won't pause, so a refused delivery is seen logged.
         match port {
-            "refused" => Err("refused".to_owned()),
+            "refused" | "pause" => Err("refused".to_owned()),
             _ => Ok(()),
         }
     }
 
-    fn drain(&mut self) -> Vec<pipeui_web::Emitted> {
+    fn drain(&mut self) -> Vec<panel_web::Emitted> {
         std::mem::take(&mut *self.0.emitting.lock().expect("emitting"))
     }
 
-    fn take_page_problems(&mut self) -> Vec<pipeui_web::PageProblems> {
+    fn take_page_problems(&mut self) -> Vec<panel_web::PageProblems> {
         std::mem::take(&mut *self.0.problems.lock().expect("problems"))
     }
 
@@ -282,7 +268,7 @@ impl crate::web::WebPanels for FakeWeb {
         self.0.files.lock().expect("files").push(paths.to_vec());
     }
 
-    fn stats(&self) -> pipeui_web::WebStats {
+    fn stats(&self) -> panel_web::WebStats {
         *self.0.stats.lock().expect("stats")
     }
 
@@ -582,7 +568,10 @@ impl Rig {
     }
 
     pub(crate) fn has_label_containing(&self, label: &str) -> bool {
-        self.harness.query_by_label_contains(label).is_some()
+        self.harness
+            .query_all_by_label_contains(label)
+            .next()
+            .is_some()
     }
 
     pub(crate) fn label_count(&self, label: &str) -> usize {
@@ -1091,7 +1080,7 @@ fn the_debug_window_counts_what_the_web_views_and_menu_bar_were_told() {
     }
     .build()
     .loaded();
-    *rig.web.stats.lock().expect("stats") = pipeui_web::WebStats {
+    *rig.web.stats.lock().expect("stats") = panel_web::WebStats {
         hides_per_s: 0.0,
         parks_per_s: 3.0,
         resizes_per_s: 2.0,

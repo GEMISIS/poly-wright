@@ -281,6 +281,7 @@ fn a_design_check_nobody_answers_or_that_cannot_be_asked_passes() {
     std::fs::write(folder.join("a.request.json"), "nope").unwrap();
     std::fs::write(folder.join("b.request.json"), "{}").unwrap();
     std::fs::write(folder.join("c.txt"), "{}").unwrap();
+    std::fs::create_dir(folder.join("d.request.json")).unwrap();
     assert!(design_requests(&desk).is_empty());
 }
 
@@ -313,4 +314,46 @@ fn a_desk_names_its_server_arguments_and_new_desks_differ() {
     );
     std::thread::sleep(Duration::from_millis(2));
     assert_ne!(new_desk(dir.path()), one);
+}
+
+#[test]
+fn registrations_waiting_on_a_desk_are_read_in_order_and_the_rest_passed_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = desk(dir.path());
+    let requests = desk.dir.join(REQUESTS_DIR);
+    std::fs::create_dir_all(&requests).unwrap();
+    let asked = |mime: &str| json!({"mime": mime, "family": "Text", "is_text": true}).to_string();
+    std::fs::write(requests.join("2.request.json"), asked("chemical/x-b")).unwrap();
+    std::fs::write(requests.join("1.request.json"), asked("chemical/x-a")).unwrap();
+    // Answered, not a registration, not a request, and not a file.
+    std::fs::write(requests.join("3.request.json"), asked("chemical/x-c")).unwrap();
+    std::fs::write(requests.join("3.answer.json"), "{}").unwrap();
+    std::fs::write(requests.join("4.request.json"), "{\"mime\": 4}").unwrap();
+    std::fs::write(requests.join("notes.txt"), "x").unwrap();
+    std::fs::create_dir_all(requests.join("5.request.json")).unwrap();
+    let waiting: Vec<(String, String)> = super::requests(&desk)
+        .into_iter()
+        .map(|(id, registration)| (id, registration.mime))
+        .collect();
+    assert_eq!(
+        waiting,
+        [
+            ("1".to_string(), "chemical/x-a".to_string()),
+            ("2".to_string(), "chemical/x-b".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_connection_that_breaks_ends_the_server_with_the_error() {
+    use crate::context_mcp::tests::Breaks;
+    let dir = tempfile::tempdir().unwrap();
+    let desk = desk(dir.path());
+    let hello = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n";
+    for flush_only in [false, true] {
+        let mut out = Breaks { flush_only };
+        assert!(serve(&desk, Duration::ZERO, hello.as_bytes(), &mut out).is_err());
+    }
+    let mut out = Vec::new();
+    assert!(serve(&desk, Duration::ZERO, &[0xff, b'\n'][..], &mut out).is_err());
 }

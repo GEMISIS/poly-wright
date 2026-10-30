@@ -393,7 +393,7 @@ fn a_specialist_is_told_the_preferences_in_its_own_words() {
 
 #[test]
 fn a_panel_command_follows_its_door_and_the_autonomy_level() {
-    use pipeui_core::host::CommandCategory;
+    use polywright_core::command::CommandCategory;
     for category in CommandCategory::ALL {
         for level in LEVELS {
             for remembered in [false, true] {

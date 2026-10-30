@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use eframe::egui::{self, Color32, ColorImage, Key};
 use leviath_core::mime::{Blob, MimeRegistry};
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
 use polywright_core::attachment::{AttachmentSource, StagedAttachment};
 use polywright_core::conversation::{Attachment, Role as Who};
 use polywright_core::project_file::{Picture, PictureLoad};

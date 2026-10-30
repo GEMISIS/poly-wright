@@ -465,8 +465,9 @@ fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() 
     let media = format!("{media:?}");
     assert!(media.contains("Never make media"), "{media}");
     assert_eq!(turn.blobs.fetch(&pic.blob).as_deref(), Some(&[1u8][..]));
-    let sheet = crate::tests::kinds::part("sheet", "art/mira.png", "image/png", b"mira").blob;
-    assert_eq!(turn.blobs.fetch(&sheet).as_deref(), Some(&b"mira"[..]));
+    let picture = crate::tests::support::png();
+    let sheet = crate::tests::kinds::part("sheet", "art/mira.png", "image/png", &picture).blob;
+    assert_eq!(turn.blobs.fetch(&sheet).as_deref(), Some(&picture[..]));
     let plain = [message(
         Role::User,
         MessageContent::Text { text: "hi".into() },

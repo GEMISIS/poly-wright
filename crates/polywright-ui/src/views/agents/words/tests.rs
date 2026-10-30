@@ -155,7 +155,7 @@ fn services_models_and_links_read_by_name() {
 }
 
 #[test]
-fn a_muse_model_on_meta_with_its_fallback_reads_as_one_model() {
+fn a_model_listed_pinned_and_bare_reads_as_one_model_by_its_bare_name() {
     let graph = json!({"stages": [
         {"name": "plan", "model": {"models": [
             {"provider": "meta", "model": "muse-spark-1.3"},
@@ -174,9 +174,9 @@ fn a_muse_model_on_meta_with_its_fallback_reads_as_one_model() {
     assert_eq!(
         stage_lines(&graph),
         vec![
-            "plan: muse-spark-1.3 (your provider order)".to_string(),
-            "render: openai/gpt-image-2".to_string(),
-            "odd: meta/muse-spark-1.3, claude-opus-5".to_string(),
+            "plan: muse-spark-1.3".to_string(),
+            "render: gpt-image-2".to_string(),
+            "odd: muse-spark-1.3, claude-opus-5".to_string(),
             "bare: no model named".to_string(),
             "dig: muse-spark-1.3 (open work: Muse Wonder first when available)".to_string(),
             "think: muse-spark-1.3 (Muse Wonder first for an ambiguous task, when available)"

@@ -6,7 +6,7 @@ use serde_json::json;
 use super::*;
 use crate::ops::{
     Artifact, Artifacts, Cost, FinalOutput, ResultData, StageName, StoredPart, StoredParts,
-    ToolCallData,
+    ToolCallData, TreeCost,
 };
 
 fn task() -> TaskId {
@@ -207,7 +207,42 @@ fn result(status: RunStatus, output: Option<&str>, error: Option<&str>) -> RunRe
             cost_priced_usd: None,
             unpriced_calls: 0,
         },
+        tree: None,
     }
+}
+
+#[test]
+fn a_fan_outs_cost_is_its_whole_trees() {
+    // The panel designer's own run spent a little; its writers, runs of
+    // their own below it, spent the rest.
+    let mut run = result(RunStatus::Complete, Some("Wrote them"), None);
+    run.tree = Some(TreeCost {
+        cost: Cost {
+            cost_usd: Some("0.85".into()),
+            cost_priced_usd: None,
+            unpriced_calls: 0,
+        },
+    });
+    assert_eq!(task_result(&run).cost_micros, Some(850_000));
+    // A tree with a call unpriced has no cost, as a run would.
+    run.tree = Some(TreeCost {
+        cost: Cost {
+            cost_usd: None,
+            cost_priced_usd: Some("0.5".into()),
+            unpriced_calls: 1,
+        },
+    });
+    assert_eq!(task_result(&run).cost_micros, None);
+    // As Leviath answers it.
+    let data: ResultData = serde_json::from_str(&COMPOSED.replace(
+        r#""cost": { "costUsd": "0.189083" }"#,
+        r#""cost": { "costUsd": "0.1" }, "tree": { "cost": { "costUsd": "0.189083" } }"#,
+    ))
+    .expect("result");
+    assert_eq!(
+        task_result(&data.run.expect("run")).cost_micros,
+        Some(189_083)
+    );
 }
 
 #[test]
@@ -229,7 +264,7 @@ fn results_carry_summary_artifacts_and_cost() {
                 part: false,
             }],
             areas: Vec::new(),
-            beyond_focus: None,
+            report: None,
         }
     );
     assert_eq!(
@@ -431,6 +466,7 @@ fn a_tracker_reports_tools_and_questions() {
     let started = Frame::ToolCallStartedEvent {
         run_id: "r1".into(),
         tool: "shell".into(),
+        arguments: json!({}),
     };
     let failed = Frame::ToolCallFinishedEvent {
         run_id: "r1".into(),
@@ -709,6 +745,7 @@ fn sub_agents_are_counted_at_any_depth_as_they_spawn_and_end() {
             Frame::ToolCallStartedEvent {
                 run_id: "r3".into(),
                 tool: "read_file".into(),
+                arguments: json!({}),
             },
             Frame::StageTransitionedEvent {
                 run_id: "r2".into(),
@@ -753,6 +790,7 @@ fn runs_that_are_not_below_the_task_s_are_left_out() {
             Frame::ToolCallStartedEvent {
                 run_id: "x2".into(),
                 tool: "shell".into(),
+                arguments: json!({}),
             },
         ],
     );
@@ -803,4 +841,64 @@ fn a_re_read_replaces_the_running_sub_agents() {
     out.clear();
     tracker.snapshot(&run, None, &mut out);
     assert_eq!(out, Vec::new());
+}
+
+/// A `submit_output` call's two frames, its arguments then its result.
+fn submission(tool: &str, arguments: serde_json::Value, ok: bool) -> [Frame; 2] {
+    [
+        Frame::ToolCallStartedEvent {
+            run_id: "r1".into(),
+            tool: tool.into(),
+            arguments,
+        },
+        Frame::ToolCallFinishedEvent {
+            run_id: "r1".into(),
+            tool: tool.into(),
+            ok,
+            summary: "[error] the final output is not valid json".into(),
+        },
+    ]
+}
+
+/// The refusals a tracker of task `r1` reports of `frames`, and no other
+/// event.
+fn refusals_of(frames: &[Frame]) -> Vec<TaskEvent> {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    feed(&mut tracker, frames)
+        .into_iter()
+        .filter(|event| matches!(event, TaskEvent::SubmissionRefused { .. }))
+        .collect()
+}
+
+#[test]
+fn a_refused_submission_is_reported_by_its_argument_names_alone() {
+    let prose = "SECRET prose that must not be recorded";
+    let arguments = json!({ "content": prose, "files": [], "caveats": [], "blocked": null });
+    let reported = refusals_of(&submission("submit_output", arguments, false));
+    assert_eq!(
+        reported,
+        vec![TaskEvent::SubmissionRefused {
+            task: task(),
+            keys: ["blocked", "caveats", "content", "files"]
+                .map(String::from)
+                .to_vec(),
+        }]
+    );
+    assert!(!format!("{reported:?}").contains("SECRET"));
+}
+
+#[test]
+fn only_a_refused_submission_is_reported() {
+    let accepted = submission("submit_output", json!({ "content": "{}" }), true);
+    assert_eq!(refusals_of(&accepted), Vec::new());
+    let other = submission("shell", json!({ "command": "ls" }), false);
+    assert_eq!(refusals_of(&other), Vec::new());
+    // Arguments that are not an object name nothing.
+    assert_eq!(
+        refusals_of(&submission("submit_output", json!("text"), false)),
+        vec![TaskEvent::SubmissionRefused {
+            task: task(),
+            keys: Vec::new()
+        }]
+    );
 }

@@ -1,0 +1,610 @@
+//! `view.table`: items as rows.
+//!
+//! Columns come from the `columns` prop (with the title in front when it
+//! names nothing that says which item a row is), else the title and the
+//! first few short fields of the kind's schema, else of the items' own
+//! values. A column named
+//! `part_status:<slot>` shows whether that file is "made" or "not made
+//! yet". The selected rows are highlighted; a click is reported (a
+//! `ctl.select` or `ctl.navigate` turns it into a selection), a header
+//! click sorts, and with `ctl.arrange` a row drags to a new place.
+
+use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
+use panel_spec::slice::{ModelSlice, SliceItem};
+use serde_json::{Value, json};
+
+use crate::fields::{FieldKind, from_schema, from_values, humanize, json_text};
+use crate::fit;
+use crate::states;
+use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
+use crate::views::{
+    RUNNING_BADGE, TITLE_FIELDS, busy_items, drag_item, item_title, part_status_text,
+    running_badge, share_leading,
+};
+
+/// The kind of a project's files.
+pub const FILE_KIND: &str = "file";
+/// The kind of an agent's tasks.
+pub const TASK_KIND: &str = "task";
+/// A row's height.
+pub const ROW: f32 = 30.0;
+/// The header's height.
+pub const HEADER: f32 = 30.0;
+/// The tallest the rows get before they scroll.
+pub const MAX_ROWS_HEIGHT: f32 = 400.0;
+/// A cell's side padding.
+pub const PAD: f32 = 8.0;
+/// The narrowest a column gets.
+pub const MIN_COLUMN: f32 = 56.0;
+/// The narrowest the first column (what each row is) gets before the
+/// last columns are left out: until then every column shrinks, its header
+/// and cells cut short with an ellipsis.
+pub const MIN_LEAD: f32 = 100.0;
+/// What the table's own frame leaves inside its hairline, on each side.
+pub const INSET: f32 = 4.0;
+/// The widest a column counts towards what its table asks of the split
+/// it is in: a longer text is cut, and read whole on hover, as a list
+/// leaves the whole to the detail beside it.
+pub const FULL_COLUMN: f32 = 240.0;
+/// The most columns a table makes by itself.
+pub const AUTO_COLUMNS: usize = 5;
+/// What marks the sorted column, ascending and descending.
+pub const SORT_MARKS: [&str; 2] = [" ^", " v"];
+/// The prefix of a column that shows a file's status.
+pub const PART_STATUS: &str = panel_spec::catalog::PART_STATUS_COLUMN;
+
+/// `view.table`.
+pub struct Table;
+
+/// One column: what it shows, and its header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column {
+    /// A field name, `key`, `kind`, or `part_status:<slot>`.
+    pub spec: String,
+    /// What the header says.
+    pub header: String,
+    /// What its numbers count, from its field's `format` of `unit:<unit>`.
+    pub unit: Option<String>,
+}
+
+/// `columns` with the unit each field's schema says its numbers count in
+/// (`format: unit:bytes`), by the items' kind's `schema`.
+pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
+    let Some(schema) = schema else {
+        return columns;
+    };
+    let fields = from_schema(schema);
+    columns
+        .into_iter()
+        .map(|column| Column {
+            unit: fields
+                .iter()
+                .find(|field| field.key == column.spec)
+                .and_then(|field| field.unit.clone()),
+            ..column
+        })
+        .collect()
+}
+
+/// What `column` shows for `item`, as read: a number in its column's unit
+/// (`4 tiles per second`), a count of bytes as a size (`2.7 KB`; live run
+/// 10's Godot table listed bare byte counts).
+pub fn shown(item: &SliceItem, column: &Column) -> String {
+    let text = cell(item, &column.spec);
+    let number = item.fields.get(&column.spec).and_then(Value::as_f64);
+    match (column.unit.as_deref(), number) {
+        (Some("bytes"), Some(bytes)) => human_size(bytes as u64),
+        (Some(unit), Some(_)) => format!("{text} {unit}"),
+        _ => text,
+    }
+}
+
+/// `bytes` as a size: `417 bytes`, `2.7 KB`, `1.4 MB`.
+pub fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    if bytes < 1024 {
+        return format!("{bytes} {}", if bytes == 1 { "byte" } else { "bytes" });
+    }
+    let mut size = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    format!("{size:.1} {}", UNITS[unit])
+}
+
+/// The columns for `items`: the prop's, else the schema's, else the
+/// values'. What each row is comes first: a `columns` prop that names
+/// no identity column (only statuses, say) gets the title in front.
+pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
+    let mut named = props.strings("columns");
+    let specs: Vec<String> = if named.is_empty() {
+        automatic(cx, items)
+    } else {
+        if !named.iter().any(|spec| is_identity(spec)) {
+            named.insert(0, "title".to_owned());
+        }
+        named
+    };
+    let columns = specs
+        .into_iter()
+        .map(|spec| Column {
+            header: match spec.strip_prefix(PART_STATUS) {
+                Some(slot) => format!("{} status", humanize(slot)),
+                None => humanize(&spec),
+            },
+            spec,
+            unit: None,
+        })
+        .collect();
+    let schema = items
+        .first()
+        .and_then(|first| cx.host.kind_schema(&first.kind));
+    with_units(columns, schema.as_ref())
+}
+
+/// Whether the column `spec` says which item a row is.
+fn is_identity(spec: &str) -> bool {
+    spec == "key" || TITLE_FIELDS.contains(&spec)
+}
+
+/// The title (what each row is), then the first few short fields of the
+/// items' kind, else of their values: no second title-like field, no
+/// prose, no link, nothing a cell can't show.
+fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
+    let Some(first) = items.first() else {
+        return Vec::new();
+    };
+    let fields = match cx.host.kind_schema(&first.kind) {
+        Some(schema) => from_schema(&schema),
+        None => {
+            let mut all = serde_json::Map::new();
+            for item in items.iter().take(20) {
+                for (key, value) in &item.fields {
+                    all.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            from_values(&all)
+        }
+    };
+    let mut keys = vec!["title".to_owned()];
+    keys.extend(
+        fields
+            .into_iter()
+            .filter(|field| {
+                !field.multiline
+                    && !is_identity(&field.key)
+                    && !matches!(
+                        field.kind,
+                        FieldKind::Unsupported
+                            | FieldKind::Object(_)
+                            | FieldKind::Item { link: true, .. }
+                    )
+            })
+            .map(|field| field.key),
+    );
+    keys.truncate(AUTO_COLUMNS);
+    keys
+}
+
+/// What a column shows for `item`.
+pub fn cell(item: &SliceItem, spec: &str) -> String {
+    if let Some(slot) = spec.strip_prefix(PART_STATUS) {
+        return item
+            .part(slot)
+            .map_or("not made yet", |part| part_status_text(part.status))
+            .to_owned();
+    }
+    match spec {
+        "key" => item.key.clone(),
+        "kind" => item.kind.clone(),
+        "title" if !item.fields.contains_key("title") => item_title(item),
+        // A file by its path, so its folder shows (live run 12's code
+        // list read "player.gd").
+        "name" if item.kind == FILE_KIND => {
+            let field = |name: &str| item.fields.get(name).and_then(Value::as_str);
+            match (field("name"), field("path")) {
+                (Some(name), Some(path)) if path.rsplit('/').next() == Some(name) => {
+                    path.to_owned()
+                }
+                (name, _) => name.unwrap_or_default().to_owned(),
+            }
+        }
+        _ => match item.fields.get(spec) {
+            Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
+            Some(value) => json_text(value),
+            None => String::new(),
+        },
+    }
+}
+
+/// The row order: by the sort's column (numbers as numbers), else as given
+/// (tasks newest first: their ids are made in time order). Each row's sort
+/// key is made once, never per comparison.
+pub fn sorted(items: &[SliceItem], columns: &[Column], sort: Option<(usize, bool)>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    let Some((column, descending)) = sort.filter(|(column, _)| *column < columns.len()) else {
+        if items.iter().all(|item| item.kind == TASK_KIND) {
+            order.sort_by(|a, b| items[*b].key.cmp(&items[*a].key));
+        }
+        return order;
+    };
+    let texts: Vec<String> = items
+        .iter()
+        .map(|item| cell(item, &columns[column].spec))
+        .collect();
+    let numbers: Vec<Option<f64>> = texts.iter().map(|text| text.trim().parse().ok()).collect();
+    let numeric = !texts.is_empty() && numbers.iter().all(Option::is_some);
+    let folded: Vec<String> = match numeric {
+        true => Vec::new(),
+        false => texts.iter().map(|text| text.to_lowercase()).collect(),
+    };
+    order.sort_by(|a, b| {
+        let by = if numeric {
+            numbers[*a]
+                .partial_cmp(&numbers[*b])
+                .unwrap_or(std::cmp::Ordering::Equal)
+        } else {
+            folded[*a].cmp(&folded[*b])
+        };
+        if descending { by.reverse() } else { by }
+    });
+    order
+}
+
+impl ViewComponent for Table {
+    fn id(&self) -> &'static str {
+        "view.table"
+    }
+
+    fn render(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &Props<'_>,
+        state: &mut ComponentState,
+    ) -> ViewResponse {
+        if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
+            return ViewResponse::default();
+        }
+        let ModelSlice::Collection { items } = slice else {
+            states::unsupported(ui, cx.theme, self.id(), slice);
+            return ViewResponse::default();
+        };
+        let theme = cx.theme;
+        let kept = super::with_extensions(items, props);
+        let items = kept.as_slice();
+        if items.is_empty() {
+            states::empty(ui, theme, cx.empty_hint);
+            return ViewResponse::default();
+        }
+        let columns = columns_for(props, cx, items);
+        let sort = state
+            .get("sort")
+            .and_then(|sort| Some((sort.get(0)?.as_u64()? as usize, sort.get(1)?.as_bool()?)));
+        let order = sorted(items, &columns, sort);
+        let mut out = ViewResponse::default();
+        let mut header_hit = None;
+        egui::Frame::NONE
+            .fill(theme.raised)
+            .stroke(Stroke::new(1.0, theme.hairline))
+            .corner_radius(theme.radius)
+            .inner_margin(Margin::same(INSET as i8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                // What it needs to show every cell of every column whole,
+                // for the split it is beside to widen its pane to that.
+                let natural = natural_widths(ui, cx, items, &columns);
+                crate::view::keep_least_width(ui, cx, least_width(&natural));
+                // The columns there is room for, each still readable: what
+                // each row is, then where it stands, then the rest.
+                let fit = columns_that_fit(columns.len(), ui.available_width());
+                let kept = kept_columns(&columns, fit);
+                let pick = |keep: bool| -> Vec<Column> {
+                    (0..columns.len())
+                        .filter(|at| kept.contains(at) == keep)
+                        .map(|at| columns[at].clone())
+                        .collect()
+                };
+                let (shown, left_out) = (pick(true), pick(false));
+                let columns = shown.as_slice();
+                let widths = widths(ui, cx, items, columns);
+                let marked =
+                    sort.and_then(|(at, down)| Some((kept.iter().position(|k| *k == at)?, down)));
+                header_hit =
+                    header(ui, cx, columns, &widths, marked).and_then(|at| kept.get(at).copied());
+                let arrange = cx.needs.reorder && sort.is_none();
+                let (most, least) = rows_height(cx.fill, ui.available_height(), order.len());
+                let busy = busy_items(cx);
+                egui::ScrollArea::vertical()
+                    .id_salt(cx.id.with("rows"))
+                    .max_height(most)
+                    .min_scrolled_height(least)
+                    .auto_shrink([false, !cx.fill])
+                    .show_rows(ui, ROW, order.len(), |ui, shown| {
+                        for at in shown {
+                            let item = &items[order[at]];
+                            let running = busy.contains(&item.key);
+                            let response =
+                                row(ui, cx, item, (columns, &widths, &left_out), (at, running));
+                            if response.clicked() {
+                                out.clicked = Some(item.key.clone());
+                            }
+                            if response.hovered() {
+                                out.hovered = Some(item.key.clone());
+                            }
+                            if arrange {
+                                drag_item(ui, cx, state, &item.key, at, &response, &mut out);
+                            }
+                        }
+                    });
+            });
+        if let Some(column) = header_hit {
+            let descending = sort.is_some_and(|(have, down)| have == column && !down);
+            state["sort"] = json!([column, descending]);
+        }
+        out
+    }
+}
+
+/// The most and least height of the rows under the header, `room` being
+/// the height left in the table: a table filling its pane runs to the
+/// bottom; any other stops at its rows, at most [`MAX_ROWS_HEIGHT`].
+pub fn rows_height(fill: bool, room: f32, rows: usize) -> (f32, f32) {
+    let natural = rows as f32 * ROW;
+    if fill && room.is_finite() {
+        let most = room.max(ROW);
+        return (most, most);
+    }
+    (MAX_ROWS_HEIGHT, natural.min(MAX_ROWS_HEIGHT))
+}
+
+/// Raise each width under its `floor` (a header's own width) to it,
+/// taking what that costs from the columns with more than their floor, in
+/// proportion to what they have to spare. When they don't have enough,
+/// the widths stay as they were.
+pub fn keep_floors(widths: &[f32], floors: &[f32]) -> Vec<f32> {
+    let short: f32 = widths
+        .iter()
+        .zip(floors)
+        .map(|(width, floor)| (floor - width).max(0.0))
+        .sum();
+    let spare: f32 = widths
+        .iter()
+        .zip(floors)
+        .map(|(width, floor)| (width - floor).max(0.0))
+        .sum();
+    if short <= 0.0 || spare < short {
+        return widths.to_vec();
+    }
+    let keep = 1.0 - short / spare;
+    widths
+        .iter()
+        .zip(floors)
+        .map(|(width, floor)| match width < floor {
+            true => *floor,
+            false => floor + (width - floor) * keep,
+        })
+        .collect()
+}
+
+/// Each column's width: as wide as its widest text, shared out to fit,
+/// every header shown whole when there is room for that, else cut short.
+fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> Vec<f32> {
+    let caption = cx.theme.font(cx.theme.caption_size);
+    let floors: Vec<f32> = columns
+        .iter()
+        .map(|column| fit::natural(ui, &column.header, caption.clone()) + 2.0 * PAD + 2.0)
+        .collect();
+    let natural = natural_widths(ui, cx, items, columns);
+    let shared = share_leading(&natural, ui.available_width(), MIN_COLUMN);
+    keep_floors(&shared, &floors)
+}
+
+/// Each column's natural width: its widest text (of the first 200 rows,
+/// or its heading) with its padding, at least a column's narrowest.
+fn natural_widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> Vec<f32> {
+    let font = cx.theme.font(cx.theme.body_size);
+    columns
+        .iter()
+        .map(|column| {
+            let heading = fit::natural(ui, &column.header, font.clone()) + 14.0;
+            items
+                .iter()
+                .take(200)
+                .map(|item| fit::natural(ui, &shown(item, column), font.clone()))
+                .fold(heading, f32::max)
+                .max(MIN_COLUMN - 2.0 * PAD)
+                + 2.0 * PAD
+        })
+        .collect()
+}
+
+/// Which `fit` of `columns` a narrow table keeps, in their order: the
+/// first (what each row is), then the ones that say where a row stands (a
+/// file's status, a `status` field), then the rest from the first; the
+/// others are left out, and shown when a row is hovered.
+pub fn kept_columns(columns: &[Column], fit: usize) -> Vec<usize> {
+    let standing =
+        |column: &Column| column.spec.starts_with(PART_STATUS) || column.spec == "status";
+    let (status, rest): (Vec<usize>, Vec<usize>) =
+        (1..columns.len()).partition(|at| standing(&columns[*at]));
+    let mut kept: Vec<usize> = std::iter::once(0)
+        .filter(|_| !columns.is_empty())
+        .chain(status)
+        .chain(rest)
+        .take(fit)
+        .collect();
+    kept.sort_unstable();
+    kept
+}
+
+/// What the `left_out` columns say of `item`, one `Header: value` each,
+/// for the hover over a row of a table too narrow to show them.
+pub fn rest_of(item: &SliceItem, left_out: &[Column]) -> String {
+    left_out
+        .iter()
+        .map(|column| format!("{}: {}", column.header, shown(item, column)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// How many of `count` columns, from the first, fit in `room` still
+/// readable: the first at least [`MIN_LEAD`] wide, each other at least
+/// [`MIN_COLUMN`]. Columns shrink, their headers and cells cut short,
+/// before any is left out; only then do the last go, as a narrow list
+/// leaves them to the details beside it (the last resort, for a window
+/// too narrow for the table and what is beside it: a split first widens
+/// the table's pane to [`least_width`]). Always at least one of some.
+pub fn columns_that_fit(count: usize, room: f32) -> usize {
+    let others = ((room - MIN_LEAD) / MIN_COLUMN).floor().max(0.0) as usize;
+    count.min(1 + others)
+}
+
+/// The width a table whose columns are `natural` wide needs to show every
+/// cell whole, within reason: each column up to [`FULL_COLUMN`], and at
+/// least the room [`columns_that_fit`] keeps them all in (the lead at
+/// [`MIN_LEAD`], every other at [`MIN_COLUMN`]); in its frame, the
+/// hairline and inset on each side, and a point over so a pane sized to
+/// it exactly isn't short by a rounding.
+pub fn least_width(natural: &[f32]) -> f32 {
+    let readable = MIN_LEAD + MIN_COLUMN * natural.len().saturating_sub(1) as f32;
+    let whole: f32 = natural.iter().map(|width| width.min(FULL_COLUMN)).sum();
+    readable.max(whole) + 2.0 * (INSET + 1.0) + 1.0
+}
+
+/// The header row; the column clicked, to sort by.
+fn header(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    columns: &[Column],
+    widths: &[f32],
+    sort: Option<(usize, bool)>,
+) -> Option<usize> {
+    let theme = cx.theme;
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+    let mut left = rect.left();
+    let mut hit = None;
+    for (at, (column, width)) in columns.iter().zip(widths).enumerate() {
+        let cell = egui::Rect::from_min_size(pos2(left, rect.top()), vec2(*width, HEADER));
+        let response = ui.interact(cell, cx.id.with(("header", at)), Sense::click());
+        let mut label = column.header.clone();
+        if let Some((have, descending)) = sort
+            && have == at
+        {
+            label.push_str(SORT_MARKS[usize::from(descending)]);
+        }
+        let (galley, _) = fit::line(
+            ui,
+            &label,
+            theme.font(theme.caption_size),
+            width - 2.0 * PAD,
+        );
+        let top = cell.center().y - galley.size().y / 2.0;
+        ui.painter()
+            .galley(pos2(cell.left() + PAD, top), galley, theme.text_secondary);
+        let name = column.header.clone();
+        response
+            .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
+        if response.clicked() {
+            hit = Some(at);
+        }
+        left += width;
+    }
+    ui.painter().hline(
+        rect.x_range(),
+        rect.bottom(),
+        Stroke::new(1.0, theme.hairline),
+    );
+    hit
+}
+
+/// The field an item keeps the whole of a title it shortened in.
+pub const OPENING: &str = "opening";
+
+/// What hovering a row of `item` says: the whole of each of its `cut`
+/// cells (live run 11's Decisions cut a summary that could be read
+/// nowhere), the whole of a title the item shortened itself
+/// ([`OPENING`]: a conversation's first line), then what the `left_out`
+/// columns say ([`rest_of`]); `None` when every cell shows whole.
+pub fn row_hover(item: &SliceItem, cut: &[&Column], left_out: &[Column]) -> Option<String> {
+    let mut lines: Vec<String> = cut.iter().map(|column| shown(item, column)).collect();
+    let opening = item.fields.get(OPENING).and_then(Value::as_str);
+    lines.extend(
+        opening
+            .filter(|whole| !lines.iter().any(|line| line == whole))
+            .map(str::to_owned),
+    );
+    if !left_out.is_empty() {
+        lines.push(rest_of(item, left_out));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// One row; its response (click, hover, drag). What it can't show whole
+/// (its cut cells, the `left_out` columns) is told on hover, and is its
+/// accessibility value, so a reader or a headless listing of the panel
+/// gets it too.
+fn row(
+    ui: &mut Ui,
+    cx: &ViewCx<'_>,
+    item: &SliceItem,
+    (columns, widths, left_out): (&[Column], &[f32], &[Column]),
+    (at, running): (usize, bool),
+) -> egui::Response {
+    let theme = cx.theme;
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
+    let picked = cx.selected.contains(&item.key);
+    if picked {
+        ui.painter()
+            .rect_filled(rect, 6.0, theme.accent.gamma_multiply(0.22));
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, 6.0, theme.raised_hover);
+    } else if at % 2 == 1 {
+        ui.painter()
+            .rect_filled(rect, 6.0, theme.raised_hover.gamma_multiply(0.4));
+    }
+    let mut left = rect.left();
+    let mut cut = Vec::new();
+    for (place, (column, width)) in columns.iter().zip(widths).enumerate() {
+        let text = shown(item, column);
+        let (galley, short) = fit::line(ui, &text, theme.font(theme.body_size), width - 2.0 * PAD);
+        if short {
+            cut.push(place);
+        }
+        let top = rect.center().y - galley.size().y / 2.0;
+        ui.painter()
+            .galley(pos2(left + PAD, top), galley, theme.text);
+        left += width;
+    }
+    let mut label = columns
+        .first()
+        .map(|column| shown(item, column))
+        .unwrap_or_default();
+    if running {
+        let corner = pos2(
+            rect.right() - PAD,
+            rect.center().y - theme.caption_size / 2.0 - 2.0,
+        );
+        running_badge(ui, theme, corner);
+        label = format!("{label} ({RUNNING_BADGE})");
+    }
+    let cut: Vec<&Column> = cut.iter().map(|at| &columns[*at]).collect();
+    let hidden = row_hover(item, &cut, left_out);
+    let told = hidden.clone();
+    response.widget_info(move || egui::WidgetInfo {
+        current_text_value: told.clone(),
+        ..egui::WidgetInfo::selected(egui::Role::Button, true, picked, label.clone())
+    });
+    match hidden {
+        Some(text) => response.on_hover_text(text),
+        None => response,
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -5,9 +5,9 @@
 //! drew in the maps folder would never show in the maps panel. When the
 //! scaffolder succeeds, each file it added inside a kind's folder whose
 //! type one of the kind's slots takes becomes a part of an item of that
-//! kind, in its workspace, so the items land with the rest of its changes
-//! and History can undo them. Works for any kind: it reads only the
-//! kind's folder and slots.
+//! kind: staged with the run's outputs, and placed through the store once
+//! its files landed ([`crate::place`]), so the mutation log can undo them.
+//! Works for any kind: it reads only the kind's folder and slots.
 //!
 //! One file is one item, named after the file (without a `-<slot>` ending
 //! that the default layout adds), unless that item is taken: a slot that
@@ -20,11 +20,13 @@ use std::path::Path;
 
 use chrono::Utc;
 use leviath_core::mime::MimeRegistry;
-use pipeui_core::path::ProjectPath;
+use panel_spec::path::ProjectPath;
+use polywright_context::stage::StagedRun;
+use polywright_context::{Actor, Origin};
 use polywright_core::ItemId;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef, Provenance, detect_mime};
 use polywright_core::kind::{KindCatalog, KindDef, KindRef, Layout};
-use polywright_core::store::{FsStateStore, ItemStore};
+use polywright_core::store::FsStateStore;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 
 use crate::creator::SCAFFOLDER;
@@ -63,8 +65,9 @@ impl Service {
             Err(problem) => return result.notes.push(problem),
         };
         let store = FsStateStore::new(&workspace.dir);
+        let staged = StagedRun::new(&self.project.root, &record.id.0);
         let mut made = Made::default();
-        match store.load_all_items() {
+        match crate::place::overlaid(self.store.as_ref(), &store, &staged) {
             Ok(items) => {
                 for item in items {
                     made.known
@@ -92,6 +95,7 @@ impl Service {
                 task: Some(record.id.clone()),
                 from: Vec::new(),
                 prompt: Some(STARTING_SETUP.to_string()),
+                ..Provenance::default()
             });
             item.created = Some(now);
             item.updated = Some(now);
@@ -101,7 +105,17 @@ impl Service {
                 result
                     .notes
                     .push(format!("{key} wasn't recorded as an item: {problems}."));
-            } else if let Err(error) = store.save_item(&item) {
+            } else if let Err(error) = staged.stage_record(
+                item,
+                None,
+                Actor::Agent {
+                    id: SCAFFOLDER.to_string(),
+                    run: Some(record.id.0.clone()),
+                },
+                Origin::Placement {
+                    run: record.id.0.clone(),
+                },
+            ) {
                 result
                     .notes
                     .push(format!("PolyWright couldn't record {key}: {error}"));

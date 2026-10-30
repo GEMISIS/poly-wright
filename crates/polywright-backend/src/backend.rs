@@ -126,6 +126,14 @@ pub enum TaskEvent {
         /// The tool's name.
         tool: String,
     },
+    /// A `submit_output` call of its own run was refused. Only the names of
+    /// the arguments it sent: their values can be large.
+    SubmissionRefused {
+        /// The task.
+        task: TaskId,
+        /// The names of the arguments the refused call sent, sorted.
+        keys: Vec<String>,
+    },
     /// How many of its sub-agents are running now: the runs below its own,
     /// at any depth. Sent when that number changes.
     SubAgents {
@@ -330,6 +338,10 @@ pub struct StageTime {
     pub calls: u32,
 }
 
+/// What [`Backend::model_parameters`] answers: the request parameters of
+/// each model, by its bare name.
+pub type Parameters = BTreeMap<String, Vec<String>>;
+
 /// What [`Backend::providers`] answers: every provider the backend knows,
 /// and the user's provider order, best first.
 pub type Providers = (Vec<ProviderInfo>, Vec<String>);
@@ -389,6 +401,14 @@ pub trait Backend: Send + Sync {
     /// Every model the backend can route to, with what each takes and
     /// produces, and whether its provider is set up.
     fn models(&self) -> BoxFuture<'_, Result<Vec<ModelInfo>, BackendError>>;
+    /// The request parameters each model takes, by its bare name
+    /// (`temperature`, `duration`), where the backend's catalog lists
+    /// them. A model absent from the answer is one whose parameters are
+    /// not known, and a backend that lists none answers nothing: Leviath's
+    /// catalog reads a provider's list into flags, so none is listed yet.
+    fn model_parameters(&self) -> BoxFuture<'_, Result<Parameters, BackendError>> {
+        Box::pin(async { Ok(Parameters::new()) })
+    }
     /// Every provider the backend knows, set up or not, and the user's
     /// provider order (best first) for a bare model name.
     fn providers(&self) -> BoxFuture<'_, Result<Providers, BackendError>>;

@@ -24,12 +24,13 @@ fn parts(pieces: &[Piece]) -> Vec<&str> {
 #[test]
 fn a_slice_is_built_in_waves_of_small_pieces() {
     let all = pieces(&plan(), true);
-    // All of its code, with its wiring and smoke run, is one piece.
-    assert_eq!(parts(&all), ["slice_items", "slice_code", "slice_media_0"]);
-    let waves: Vec<u8> = all.iter().map(|piece| piece.wave).collect();
-    assert_eq!(waves, [0, 1, 1]);
-    assert_eq!(all[1].work, Work::Code);
-    assert_eq!(all[2].work, Work::Media(0));
+    // All of its code, with its wiring and smoke run, is one piece, after
+    // the media it loads.
+    assert_eq!(parts(&all), ["slice_items", "slice_media_0", "slice_code"]);
+    let waves: Vec<usize> = all.iter().map(|piece| piece.wave).collect();
+    assert_eq!(waves, [0, 1, 2]);
+    assert_eq!(all[1].work, Work::Media(0));
+    assert_eq!(all[2].work, Work::Code);
     let bare = pieces(&SlicePlanned::default(), false);
     assert!(bare.is_empty());
     // With no code, the wiring and the smoke run are pieces of their own.
@@ -42,7 +43,7 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
         parts(&all),
         ["slice_items", "slice_media_0", "slice_wire", "slice_smoke"]
     );
-    let waves: Vec<u8> = all.iter().map(|piece| piece.wave).collect();
+    let waves: Vec<usize> = all.iter().map(|piece| piece.wave).collect();
     assert_eq!(waves, [0, 1, 2, 3]);
     assert_eq!(all[3].work, Work::Smoke);
 
@@ -111,19 +112,27 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
         parts(&all),
         [
             "slice_items",
-            "slice_code",
             "slice_media_0",
-            "slice_media_1"
+            "slice_media_1",
+            "slice_code"
         ]
     );
     let commands = vec!["npm test".to_string(), "node src/level.js".to_string()];
-    let (task, acceptance) = code_brief(&three, &commands, &[]);
+    let landed = crate::slice_landed::Landed {
+        parts: vec!["- enemy/slime's sprite: art/slime.png (image/png, 64x32)".to_string()],
+        missing: vec!["- track/loop: failed: no model".to_string()],
+        values: vec!["- enemy/slime, in .polywright/items/enemy/slime.yaml: hp = 3".to_string()],
+        attached: Vec::new(),
+    };
+    let (task, acceptance) = code_brief(&three, &commands, &[], &landed);
     assert!(task.starts_with(CODE_TASK), "{task}");
     for part in [
         "Goal 1: The level.\nThe files it makes: src/level.js.",
         "Goal 2: The player.\nThe files it makes: src/player.js, src/input.js.",
         "Goal 3: The score.\n\nThen wire them together: Join them.",
-        "- enemy/slime (sprite): A slime.\n- track/loop: A loop.",
+        "- enemy/slime's sprite: art/slime.png (image/png, 64x32)",
+        "- track/loop: failed: no model",
+        "- enemy/slime, in .polywright/items/enemy/slime.yaml: hp = 3",
         "fix that gets it running:\nnpm test\nnode src/level.js",
     ] {
         assert!(task.contains(part), "{part}\n{task}");
@@ -135,6 +144,9 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
             "Goal 2 is done: The player. (in src/player.js, src/input.js)",
             "Goal 3 is done: The score.",
             "The goals are wired together: Join them.",
+            LOADS_LANDED,
+            READS_VALUES,
+            KEEPS_DOCS,
             "This runs and passes: npm test",
             "This runs and passes: node src/level.js",
         ]
@@ -144,9 +156,10 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
         code: vec![code("The level.", &[])],
         ..SlicePlanned::default()
     };
-    let (task, acceptance) = code_brief(&alone, &[], &[]);
+    let none = crate::slice_landed::Landed::default();
+    let (task, acceptance) = code_brief(&alone, &[], &[], &none);
     assert_eq!(task, format!("{CODE_TASK}\n\nGoal 1: The level."));
-    assert_eq!(acceptance, ["Goal 1 is done: The level."]);
+    assert_eq!(acceptance, ["Goal 1 is done: The level.", KEEPS_DOCS]);
 }
 
 #[test]
@@ -203,7 +216,6 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
     let art = SliceMedia {
         item: "enemy/slime".to_string(),
         agent: "artist".to_string(),
-        units: 4,
         ..SliceMedia::default()
     };
     let song = SliceMedia {
@@ -217,26 +229,35 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
             model: model.to_string(),
         })
     };
+    let priced = |usd: &str, unit: &str| {
+        Some(ModelPricing {
+            input_per_mtok: "0".to_string(),
+            output_per_mtok: "0".to_string(),
+            unit: Some(UnitPrice {
+                usd: usd.to_string(),
+                unit: unit.to_string(),
+                label: String::new(),
+            }),
+        })
+    };
     let models = vec![
         model("openrouter", "meta/muse-spark-1.3", false, tokens("9", "9")),
         model("meta", "muse-spark-1.3", true, tokens("1.25", "4.25")),
-        model(
-            "acme",
-            "brush-1",
-            true,
-            Some(ModelPricing {
-                input_per_mtok: "0".to_string(),
-                output_per_mtok: "0".to_string(),
-                unit: Some(UnitPrice {
-                    usd: "0.04".to_string(),
-                    unit: "IMAGE".to_string(),
-                    label: "img".to_string(),
-                }),
-            }),
-        ),
+        model("acme", "brush-1", true, priced("0.04", "IMAGE")),
         model("acme", "tune-1", true, tokens("1", "1")),
+        model("acme", "reel-1", true, priced("0.5", "VIDEO_SECOND")),
+        model("acme", "band-1", true, priced("36", "AUDIO_HOUR")),
+        model("acme", "clip-1", true, priced("2", "CLIP")),
     ];
-    let media = [(&art, route("brush-1")), (&song, route("tune-1"))];
+    // Four frames, as the sprite's spec says, never a count of the plan's.
+    let frames = Takes {
+        pictures: 4,
+        seconds: None,
+    };
+    let media = [
+        (&art, frames, route("brush-1")),
+        (&song, Takes::default(), route("tune-1")),
+    ];
     let worked = cost(2, &media, &models);
     // Two coder tasks at Muse Spark's price, the configured one, and four
     // pictures; the song's model is priced by tokens, not by the clip.
@@ -250,8 +271,32 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
             2.0 * coder + 0.16
         )
     );
+    // A length is priced by the spec's seconds, by the second or the hour,
+    // and a clip as one; a spec with no length prices no time.
+    let long = Takes {
+        pictures: 1,
+        seconds: Some(60.0),
+    };
+    let timed = [
+        (&song, long, route("reel-1")),
+        (&song, long, route("band-1")),
+        (&song, long, route("clip-1")),
+    ];
+    assert!((cost(0, &timed, &models).dollars - (30.0 + 0.6 + 2.0)).abs() < 1e-9);
+    let unsaid = [(&song, Takes::default(), route("reel-1"))];
+    assert_eq!(
+        cost(0, &unsaid, &models).unknown,
+        ["track/loop by composer"]
+    );
+    // A unit price that doesn't read as one is not a price.
+    let unpriced = vec![model("acme", "brush-1", true, priced("free", "IMAGE"))];
+    let drawn = [(&art, frames, route("brush-1"))];
+    assert_eq!(
+        cost(0, &drawn, &unpriced).unknown,
+        ["enemy/slime by artist"]
+    );
     // Nothing priced: said as such.
-    let unknown = cost(1, &[(&art, None)], &[]);
+    let unknown = cost(1, &[(&art, Takes::default(), None)], &[]);
     assert_eq!(unknown.dollars, 0.0);
     assert_eq!(unknown.unknown, ["1 coder tasks", "enemy/slime by artist"]);
     assert_eq!(cost(0, &[], &[]).words(), "about $0.00");
@@ -260,4 +305,100 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
     assert_eq!(cost(1, &[], &odd).unknown, ["1 coder tasks"]);
     let odd = vec![model("meta", "muse-spark-1.3", true, tokens("1", "free"))];
     assert_eq!(cost(1, &[], &odd).unknown, ["1 coder tasks"]);
+}
+
+/// An artist's graph: a brief, then one picture drawn from it, with the
+/// edges and stages `edit` adds.
+pub(crate) fn one_picture(edit: impl FnOnce(&mut serde_json::Value)) -> serde_json::Value {
+    use crate::tests::support::{layout, pinned, taking, task_input};
+    let mut graph = serde_json::json!({
+        "entry": "brief",
+        "edges": [{"name": "briefed", "from": "brief", "to": "sprite"}],
+        "inputs": [task_input()],
+        "layout": layout(vec![pinned("task"), taking("sprites", "image/*")]),
+        "stages": [
+            // The brief sees the task alone: it reads no pictures.
+            {"name": "brief", "tools": ["context_write"], "layout": layout(vec![pinned("task")])},
+            {"name": "sprite", "mode": "output", "tools": ["submit_output"],
+             "require_output": true, "allow_complete": true,
+             "model": {"models": [{"model": "brush-1"}]},
+             "output": {"artifacts": [{"name": "sprite", "mime_type": "image/*", "required": true}]},
+             "output_routing": {"image/*": "sprites"}}
+        ]
+    });
+    edit(&mut graph);
+    graph
+}
+
+/// A plan making `media` (each its item's key and the keys its item
+/// links to), every item saved by the plan with those links.
+fn linked(media: &[(&str, &[&str])]) -> SlicePlanned {
+    let items = media
+        .iter()
+        .map(|(key, links)| {
+            let (kind, item) = key.split_once('/').unwrap();
+            serde_json::from_value(serde_json::json!({
+                "kind": kind, "item": item,
+                "links": [{"name": "uses", "items": links}]
+            }))
+            .unwrap()
+        })
+        .collect();
+    let media = media
+        .iter()
+        .map(|(key, _)| SliceMedia {
+            item: key.to_string(),
+            ..SliceMedia::default()
+        })
+        .collect();
+    SlicePlanned {
+        items,
+        media,
+        code: vec![SliceCode::default()],
+        ..SlicePlanned::default()
+    }
+}
+
+/// `pieces`' waves.
+fn waves(pieces: &[Piece]) -> Vec<usize> {
+    pieces.iter().map(|piece| piece.wave).collect()
+}
+
+#[test]
+fn a_media_piece_whose_item_links_to_another_slice_media_item_waits_for_it() {
+    // A level map drawn by its own agent links the tile set the slice also
+    // draws: it waits for the tiles, and the code waits for both.
+    let plan = linked(&[("level/one", &["tile-set/pond"]), ("tile-set/pond", &[])]);
+    let all = pieces(&plan, false);
+    assert_eq!(
+        parts(&all),
+        [
+            "slice_items",
+            "slice_media_0",
+            "slice_media_1",
+            "slice_code"
+        ]
+    );
+    assert_eq!(waves(&all), [0, 2, 1, 3]);
+    assert_eq!(waited_for(&plan), [vec![1], vec![]]);
+    // A chain waits link by link; a link to an item no media piece makes,
+    // or to its own item, waits for nothing.
+    let chain = linked(&[
+        ("scene/a", &["level/b", "scene/a", "tile-set/none"]),
+        ("level/b", &["tile-set/c"]),
+        ("tile-set/c", &[]),
+    ]);
+    assert_eq!(waves(&pieces(&chain, false)), [0, 3, 2, 1, 4]);
+    // A cycle is broken where it closes: the first piece met waits for the
+    // other, never the other way round, and neither waits forever.
+    let cycle = linked(&[("level/a", &["level/b"]), ("level/b", &["level/a"])]);
+    assert_eq!(waves(&pieces(&cycle, false)), [0, 2, 1, 3]);
+    assert_eq!(waited_for(&cycle), [vec![1], vec![]]);
+    // With no code, the wiring and smoke run come after the last wave.
+    let wired = SlicePlanned {
+        code: Vec::new(),
+        wire: "Join.".to_string(),
+        ..plan
+    };
+    assert_eq!(waves(&pieces(&wired, true)), [0, 2, 1, 3, 4]);
 }

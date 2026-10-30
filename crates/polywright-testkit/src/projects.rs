@@ -1,8 +1,9 @@
 //! Small projects on disk, of different kinds, for the tests that read a
 //! project the way PolyWright's explorer and item store do: a Rust
-//! workspace, a film edit, and a game.
+//! workspace, a film edit, and a game; and a real project a live run
+//! landed ([`hop_run15`]).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Write each `(path, contents)` under `root`, making the folders.
 pub fn write_files(root: &Path, files: &[(&str, &str)]) {
@@ -91,4 +92,83 @@ pub fn game_folder(root: &Path) {
             ("README.md", "# Hop\n\nA platformer.\n"),
         ],
     );
+}
+
+/// Run 15's landed Hop project (2026-10), as PolyWright's setup left it:
+/// its kinds, items, panels, agents and local creation state, with the
+/// game files the agents wrote (the engine's project, scene and script
+/// files are test data only; nothing reads them as that engine's).
+/// Conversations, tasks, logs and previews are left out, and no key,
+/// token or home path is in it (a test of this module checks). It holds
+/// to what the code now requires of a project: the hero sprite the run
+/// landed with four hop frames was re-landed with the six its kind asks,
+/// through the animation writer, and its record of setting up and its
+/// panels follow the current schemas and catalog. Read-only: a test that
+/// writes copies it first.
+pub fn hop_run15() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/hop-run15")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every file under `root`, walked.
+    fn files(root: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(root).expect("the fixture's folder") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    /// Whether `text` holds `sk-` at the start of a word (a key's prefix),
+    /// not inside one (`task-`).
+    fn has_key_prefix(text: &str) -> bool {
+        text.match_indices("sk-").any(|(at, _)| {
+            let before = at.checked_sub(1).and_then(|at| text.as_bytes().get(at));
+            before.is_none_or(|before| !before.is_ascii_alphanumeric() && *before != b'_')
+        })
+    }
+
+    #[test]
+    fn the_landed_project_is_scrubbed() {
+        let root = hop_run15();
+        let files = files(&root);
+        assert!(files.len() > 50, "{} files", files.len());
+        for path in files {
+            let text = String::from_utf8_lossy(&std::fs::read(&path).expect("read")).to_lowercase();
+            let shown = path.display();
+            assert!(!text.contains("/users/"), "{shown} holds a home path");
+            assert!(!has_key_prefix(&text), "{shown} holds a key");
+            for word in ["api_key", "apikey", "api-key", "bearer ", "secret"] {
+                assert!(!text.contains(word), "{shown} holds {word:?}");
+            }
+        }
+        for part in [
+            ".polywright/panels/level-maps.yaml",
+            "art/hero/hop-the-frog-sprite.png",
+        ] {
+            assert!(root.join(part).is_file(), "{part}");
+        }
+        for left_out in [
+            ".polywright/conversations",
+            ".polywright/tasks",
+            ".polywright/local/log",
+        ] {
+            assert!(!root.join(left_out).exists(), "{left_out}");
+        }
+    }
+
+    #[test]
+    fn a_key_prefix_is_told_from_a_word_that_ends_in_one() {
+        assert!(has_key_prefix("key: sk-abc"));
+        assert!(has_key_prefix("sk-abc"));
+        assert!(!has_key_prefix("task-1 desk-2"));
+    }
 }

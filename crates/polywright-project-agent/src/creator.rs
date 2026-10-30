@@ -41,8 +41,8 @@ use polywright_core::worker::{CreationStep, Event, StepState};
 use polywright_core::{ActivityKind, ActivityOutcome, ConversationId, MARKER_DIR, QuestionId};
 
 use crate::context;
-use crate::conversation::{Conversation, Purpose, new_message};
-use crate::generate::{Designer, Generation, NO_PANELS_MADE, Progress, starting_request};
+use crate::conversation::{Purpose, new_message};
+use crate::generate::{Designer, Generation, NO_PANELS_MADE, starting_request};
 use crate::service::{Service, State};
 use crate::starting::{FIX_PROPOSAL, workflow_words};
 use crate::turn::conversation;
@@ -201,6 +201,7 @@ impl Service {
                 categories: BTreeMap::new(),
             },
             panel_storage: None,
+            root_prefix: None,
         };
         self.progress(CreationStep::SaveConfig, StepState::Running, None);
         // A new project's kinds get their folders; an existing project's
@@ -221,17 +222,43 @@ impl Service {
         if let Some(map) = mapped {
             self.keep_project_map(map);
         }
+        let tools = args.tools.join(", ");
+        let choice = format!("{}: {} ({tools})", args.name, args.kind);
+        self.decided(id, question, &choice, DecisionStatus::Accepted);
+        let proposal = Proposal { args, ..proposal };
+        // The model is designed and reviewed before anything is made from
+        // it ([`crate::model_design`]).
+        if self.designs_models() {
+            self.design_model(crate::model_design::PendingModel {
+                conversation: id.clone(),
+                call: call.to_string(),
+                proposal,
+            });
+            return Ok(());
+        }
+        self.after_model(id, call, proposal);
+        Ok(())
+    }
+
+    /// The project's model is in (the proposal's kinds, or the model
+    /// designer's once approved): design its agents, scaffold it and plan
+    /// its panels, or end the interview.
+    pub(crate) fn after_model(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        call: &str,
+        proposal: Proposal,
+    ) {
+        let scaffolds = proposal.scaffolds();
+        let args = proposal.args;
         // Set up slice first, the panels wait for the jobs; otherwise their
-        // planner may start while the scaffolder builds.
+        // designer starts once the scaffold lands.
         if self.slice_first() {
             self.announce_slice_steps(proposal.mode);
         } else {
             self.state().starting_panels = Some(starting_request(&args));
         }
         self.refresh_setup();
-        let tools = args.tools.join(", ");
-        let choice = format!("{}: {} ({tools})", args.name, args.kind);
-        self.decided(id, question, &choice, DecisionStatus::Accepted);
         // The kinds are in: the agents are designed while the project is
         // scaffolded and its panels are planned.
         self.start_agents(id, call, &args.agents);
@@ -242,8 +269,7 @@ impl Service {
                 args.name
             );
             let notice = (notice, NoticeTone::Success);
-            self.close_interview(id, call, SET_UP.to_string(), false, notice);
-            return Ok(());
+            return self.close_interview(id, call, SET_UP.to_string(), false, notice);
         }
         self.progress(CreationStep::Scaffold, StepState::Running, None);
         let problem = match self.dispatch_problem(SCAFFOLDER) {
@@ -263,9 +289,11 @@ impl Service {
                     ambiguous: false,
                     animation: None,
                     slot: None,
+                    count: None,
+                    missing: false,
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
-                    Ok(_) => return Ok(()),
+                    Ok(_) => return,
                     Err(problem) => problem,
                 }
             }
@@ -282,7 +310,6 @@ impl Service {
         );
         let notice = (notice, NoticeTone::Warning);
         self.close_interview(id, call, result, true, notice);
-        Ok(())
     }
 
     /// End the interview without a scaffolder task: give the proposal call
@@ -397,16 +424,12 @@ impl Service {
         let slice_first = self
             .creation_record()
             .is_some_and(|record| record.slice_first);
-        let designer = match self.rehome_designer(state, &id, &mut fresh) {
-            true => Designer::Working(Progress::default()),
-            // Set up slice first, the designer waits for the jobs.
-            false if slice_first => Designer::Held,
-            // Its request was taken by a planner that started early and has
-            // ended since.
-            false => state.starting_panels.take().map_or_else(
-                || Designer::Ended(NO_PANELS_MADE.to_string()),
-                Designer::Waiting,
-            ),
+        // Set up slice first, the designer waits for the jobs; otherwise it
+        // starts with the request the proposal left, or says there is none.
+        let designer = match (slice_first, state.starting_panels.take()) {
+            (true, _) => Designer::Held,
+            (false, Some(request)) => Designer::Waiting(request),
+            (false, None) => Designer::Ended(NO_PANELS_MADE.to_string()),
         };
         fresh.generation = Some(Generation { designer });
         state.conversations.insert(id.clone(), fresh);
@@ -414,41 +437,6 @@ impl Service {
         self.opened(state, &id);
         self.change_record(&mut |record| record.agent = Some(id.clone()));
         id
-    }
-}
-
-impl Service {
-    /// Move the new project's panel designer task, when its planner started
-    /// while the scaffolder built and it is still going, to the Project
-    /// Agent's conversation `id` (`fresh`), whose generation it now makes;
-    /// its card shows there. Says whether there was one.
-    fn rehome_designer(
-        &self,
-        state: &mut State,
-        id: &ConversationId,
-        fresh: &mut Conversation,
-    ) -> bool {
-        let task = state.starting_task.clone();
-        let Some(live) = task.and_then(|task| state.tasks.get_mut(&task)) else {
-            return false;
-        };
-        live.record.conversation = Some(id.clone());
-        let record = live.record.clone();
-        self.save_task(&record);
-        self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        let started = MessageContent::TaskStarted {
-            task: record.id,
-            specialist: record.specialist,
-            title: record.title,
-        };
-        self.record(
-            id,
-            fresh,
-            TranscriptRecord::Message {
-                message: new_message(Role::System, started),
-            },
-        );
-        true
     }
 }
 

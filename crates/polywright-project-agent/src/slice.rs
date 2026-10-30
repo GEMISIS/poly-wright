@@ -20,7 +20,7 @@
 //!    Autonomous goes ahead and is told what it costs. The user can also
 //!    skip the slice, or say what to change, which plans it again.
 //! 3. **Slice build** ([`CreationStep::SliceBuild`], defined work): small
-//!    pieces, fanned out ([`crate::slice_build`]).
+//!    pieces, in waves ([`crate::slice_build`]).
 //! 4. **Jobs** ([`CreationStep::Jobs`]): the job deriver, on open work,
 //!    lists the jobs that recur, saved as the project's [`Jobs`].
 //! 5. **Panels** ([`CreationStep::Panels`]): the panel designer, planning
@@ -145,8 +145,8 @@ pub(crate) fn slice_task(domain: Option<&domains::DomainProfile>) -> String {
 
 /// How the slice planner's task starts.
 pub(crate) const SLICE_TASK: &str = "Plan this new project's slice: the smallest version of it \
-    that works end to end, with real items, cheap real media made by its own agents, and the \
-    code or files that make it run.";
+    that works end to end, with real items, real media made by its own agents at each part's \
+    spec, and the code or files that make it run.";
 
 /// What the job deriver is asked.
 pub(crate) const JOBS_TASK_TEXT: &str = "List the jobs that recur in this project: what its \
@@ -304,6 +304,12 @@ impl Service {
         if part == crate::gaps::REFRESH_JOBS {
             return self.jobs_refreshed(task);
         }
+        if part.starts_with(crate::probe::PROBE_PART) {
+            return self.probe_ended(part, task);
+        }
+        if part == polywright_core::creation::MODEL_TASK {
+            return self.model_designed(task);
+        }
         let Some(record) = self.creation_record() else {
             return;
         };
@@ -374,6 +380,8 @@ impl Service {
         let Some(plan) = planned else {
             return self.no_slice(&crate::context::status_label(&task.status));
         };
+        // A data part planned as a stub goes to the agent that makes it.
+        let plan = self.real_data(plan);
         let cost = self.slice_cost(&plan);
         let value = serde_json::to_value(&plan).ok();
         self.change_record(&mut |record| {
@@ -590,19 +598,39 @@ impl Service {
     }
 
     /// The project's `jobs` input for the panel designer: its jobs, then
-    /// its real items; `None` before the jobs were worked out.
+    /// its real items but its commands, each with its parts and which of
+    /// its values the code reads ([`crate::tuning`]); `None` before the
+    /// jobs were worked out.
     pub(crate) fn jobs_input(&self) -> Option<String> {
         let jobs = self.store.load_jobs().ok().flatten()?;
         let items = self.store.load_all_items().unwrap_or_default();
         let mut text = format!("Jobs:\n{}", jobs.text());
+        let tunable = self.tunable_fields();
+        let root = &self.project.root;
+        let texts = crate::tuning::code_texts(root);
+        let none = std::collections::BTreeSet::new();
+        let reads = self.store.load_reads().unwrap_or_default();
         let lines: Vec<String> = items
             .iter()
+            // Commands are told in `workflow`, with what they run.
+            .filter(|item| item.kind.as_str() != polywright_core::kind::COMMAND)
             .take(MAX_ITEMS)
             .map(|item| {
                 let parts: Vec<&str> = item.parts.iter().map(|part| part.slot.as_str()).collect();
-                match parts.is_empty() {
+                let fields = tunable.get(item.kind.as_str()).unwrap_or(&none);
+                let mut said = Vec::new();
+                if !parts.is_empty() {
+                    said.push(format!("parts: {}", parts.join(", ")));
+                }
+                let read = (!texts.is_empty())
+                    .then(|| crate::tuning::read_fields(root, item, &texts, &reads));
+                let values = crate::tuning::values_words(fields, read.as_ref());
+                if !values.is_empty() {
+                    said.push(values);
+                }
+                match said.is_empty() {
                     true => format!("- {}", item.key()),
-                    false => format!("- {} (parts: {})", item.key(), parts.join(", ")),
+                    false => format!("- {} ({})", item.key(), said.join("; ")),
                 }
             })
             .collect();
@@ -632,6 +660,8 @@ pub(crate) fn setup_args(specialist: &str, title: &str, task: String) -> Dispatc
         ambiguous: false,
         animation: None,
         slot: None,
+        count: None,
+        missing: false,
     }
 }
 
@@ -673,6 +703,13 @@ pub(crate) fn plan_words(plan: &SlicePlanned, cost: &str) -> String {
     for code in &plan.code {
         lines.push(format!("- Code: {}", code.what.trim()));
     }
+    for later in &plan.deferred {
+        lines.push(format!(
+            "- Later: {} ({})",
+            later.what.trim(),
+            later.why.trim()
+        ));
+    }
     if !cost.is_empty() {
         lines.push(format!("Estimated cost: {cost}"));
     }
@@ -691,7 +728,8 @@ pub(crate) fn approval_question(words: &str) -> Question {
         options: vec![
             QuestionOption {
                 label: "Build it".to_string(),
-                description: "Build the slice with cheap media, then plan the panels from it."
+                description: "Build the slice, its media at each part's spec, then plan the \
+                              panels from it."
                     .to_string(),
             },
             QuestionOption {

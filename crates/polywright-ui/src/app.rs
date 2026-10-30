@@ -150,7 +150,7 @@ pub struct PolyWrightApp {
     /// The toast on screen, if one is.
     toast: Option<Toast>,
     /// The web host's counts at the last frame, when there is a host.
-    web_stats: Option<pipeui_web::WebStats>,
+    web_stats: Option<panel_web::WebStats>,
     /// How often the native menu bar was rebuilt, for the debug window.
     menu_rebuilds: crate::frame_stats::Rate,
 }
@@ -246,8 +246,6 @@ impl PolyWrightApp {
             if project.model.creation.under_way() {
                 self.toast = Some(Toast::new(SETUP_CONTINUES));
             }
-            let mut project = project;
-            project.pipes.hidden(&mut project.outbox);
             self.background.push(*project);
         }
     }
@@ -371,9 +369,8 @@ impl PolyWrightApp {
         }
     }
 
-    /// Tell the web host what the frame showed, hand its pages what their
-    /// elements were given, and take what they emitted. While a page has
-    /// the keyboard, no egui text field keeps it.
+    /// Tell the web host what the frame showed. While a page has the
+    /// keyboard, no egui text field keeps it.
     fn web(&mut self, ctx: &egui::Context, window: &eframe::Frame, now: f64) {
         let Some(host) = self.services.web_panels.as_mut() else {
             return;
@@ -383,9 +380,10 @@ impl PolyWrightApp {
         }
         let frame = web::frame(ctx, now);
         web::failed(ctx, host.sync(window, &frame));
-        // What the elements were given goes to their pages, what the pages
-        // emitted goes to the elements next frame, and changed files reload
-        // the sites serving them.
+        // What the panels gave their views goes to the pages, what the
+        // pages emitted goes to the panels next frame, and changed files
+        // reload the live sites serving them. A page's own failures are
+        // the host's log's.
         let (deliveries, files) = web::state(ctx, |web| {
             let deliveries = std::mem::take(&mut web.deliveries);
             (deliveries, std::mem::take(&mut web.files_changed))
@@ -400,11 +398,7 @@ impl PolyWrightApp {
             web::emitted(ctx, emitted);
             ctx.request_repaint();
         }
-        let problems = host.take_page_problems();
-        if !problems.is_empty() {
-            web::page_problems(ctx, problems);
-            ctx.request_repaint();
-        }
+        drop(host.take_page_problems());
         if !files.is_empty() {
             host.files_changed(&files);
         }
@@ -647,9 +641,6 @@ impl eframe::App for PolyWrightApp {
             Screen::Start(screen) if !covered => start::show(ui, screen, &mut shell),
             Screen::Start(_) => {}
             Screen::Project(project) => {
-                let reserved = crate::menu::shortcuts(&menus).into_iter();
-                let reserved = reserved.map(|(shortcut, _)| shortcut).collect();
-                project.pipes.frames.set_reserved(reserved);
                 project.update(now);
                 notes = project.notifications();
                 if project.wants_attention() {

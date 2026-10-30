@@ -11,7 +11,8 @@ use std::time::{Duration, SystemTime};
 
 use eframe::egui::os::OperatingSystem;
 use eframe::egui::{
-    self, Align, Layout, Popup, PopupCloseBehavior, Rect, Response, Ui, UiBuilder, Vec2, pos2, vec2,
+    self, Align, Layout, Popup, PopupCloseBehavior, Rect, RectAlign, Response, Ui, UiBuilder, Vec2,
+    pos2, vec2,
 };
 use polywright_core::launcher::{CardStatus, LauncherCommand, ProjectCard, WindowRequest};
 
@@ -414,7 +415,12 @@ fn menu(ui: &mut Ui, recent: &ProjectCard, cue: Cue, os: OperatingSystem) -> Opt
 /// The popover a missing project's card opens: where did the folder go?
 fn missing_prompt(card: &Response, recent: &ProjectCard) -> Option<CardAction> {
     let mut action = None;
+    // It opens over the card it is about, never over its neighbours: no
+    // flipping to the other side, only sliding back onto the screen.
     Popup::from_response(card)
+        .at_position(card.rect.min + vec2(space::S12, space::S12))
+        .align(RectAlign::BOTTOM_START)
+        .align_alternatives(&[RectAlign::BOTTOM_START])
         .id(missing_id(card))
         .open_memory(None)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)

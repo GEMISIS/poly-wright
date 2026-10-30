@@ -10,11 +10,9 @@
 //! Each [`AgentDefinition`] carries its instructions and its tools. A tool's
 //! `parameters` is a JSON Schema written to match its argument type in
 //! [`polywright_backend::tools`] exactly: the same field names, the same
-//! required fields, and the same snake_case enum values. The Project Agent's
-//! instructions already end with the panel format (PolyWright's pipeui
-//! catalog guide, then where panels are kept, how their commands are
-//! approved, the web surfaces and the recipes); the service appends the
-//! specialist list and the user's preferences after it.
+//! required fields, and the same snake_case enum values. The service
+//! appends the specialist list and the user's preferences after the Project
+//! Agent's instructions.
 //!
 //! # The specialists
 //!
@@ -25,7 +23,7 @@
 //! the scaffolder also [`MAINTAINED_INPUT`], and the coder
 //! [`LIVE_VIEW_PROTOCOL_INPUT`]), then [`AUTONOMY_INPUT`], and the four that
 //! items can be dispatched to (the coder, investigator, scaffolder and panel
-//! planner) the dispatch's [`ITEMS_INPUT`] and [`PANEL_INPUT`], the
+//! designer) the dispatch's [`ITEMS_INPUT`] and [`PANEL_INPUT`], the
 //! [`LIVE_VIEW_PROTOCOL_INPUT`], and an [`ATTACHMENTS_REGION`] for the items'
 //! files. Every piece of context a specialist is given is a declared input,
 //! never text folded into the task. A graph also routes its tools' results
@@ -38,18 +36,12 @@
 //! schemas and tools required by its own task interface.
 //!
 //! The panel designer is the one specialist with more: it also takes
-//! `storage`, where its panels are kept, its `scope`, the `recipes`, the
-//! project's `kinds` and agents, and its `workflow`, and
-//! ends in JSON. It is two graphs. The one the Project Agent dispatches is
-//! the panel planner, which only reads and answers with a brief per panel
-//! ([`polywright_backend::tools::PanelsPlanned`]). Its task then runs the
-//! panel builder ([`AgentCatalog::panel_builder`]) on those briefs: its
-//! `build` stage fans out to [`polywright_backend::tools::PANEL_BUILDER_STAGE`],
-//! one worker per panel, each worker writes its panel's document to the
-//! panel's file and its assets into the panel's folder, and answers with
-//! `{id, title, description}` alone, which PolyWright reads the file for;
-//! and it ends with a
-//! [`polywright_backend::tools::PanelsDesigned`].
+//! `storage`, where its panels are kept, its `scope`, the project's `kinds`
+//! and agents, its `workflow` and its `jobs`, and ends in JSON. Its plan
+//! stage decides which panels serve which jobs; its `write` stage fans out
+//! to [`PANEL_WRITER_STAGE`], one writer per panel, each writing its spec
+//! through PolyWright's context tools and answering with `{id, title}`; and
+//! it ends with a [`polywright_backend::tools::PanelsDesigned`].
 //!
 //! Four more graphs are not dispatchable, and answer in JSON rather than
 //! Markdown, each against a schema written to match its type in
@@ -73,14 +65,15 @@
 //! which plans the smallest working version of a new project
 //! ([`polywright_backend::tools::SlicePlanned`]), and the job deriver, which
 //! lists the jobs that recur in it ([`polywright_core::jobs::JobsDerived`]),
-//! which the panel planner then plans from (its [`JOBS_INPUT`]).
+//! which the panel designer then plans from (its [`JOBS_INPUT`]).
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
 mod explorer;
 mod guide;
-mod guide_topics;
 mod instructions;
+pub mod media_reader;
+mod model;
 pub mod model_tools;
 mod panels;
 mod setup;
@@ -88,8 +81,6 @@ mod specialists;
 #[cfg(test)]
 mod tests;
 mod tools;
-
-pub use guide::read_guide;
 
 /// The Project Agent's id.
 pub const PROJECT_AGENT_ID: &str = "project-agent";
@@ -102,11 +93,12 @@ pub const INVESTIGATOR_ID: &str = "investigator";
 /// The project setup specialist's id: a new project's starting setup, for
 /// any kind of project.
 pub const SCAFFOLDER_ID: &str = "scaffolder";
-/// The panel designer's id: designs workspace panels and builds them in
-/// parallel. Its graph is the panel planner's.
+/// The panel designer's id: plans workspace panels and writes them in
+/// parallel.
 pub const PANEL_DESIGNER_ID: &str = "panel_designer";
-/// The panel builder's id: builds the panel designer's planned panels.
-pub const PANEL_BUILDER_ID: &str = "panel_builder";
+/// The panel designer's stage that writes one panel, run once per panel by
+/// its fan-out.
+pub const PANEL_WRITER_STAGE: &str = "write_panel";
 /// The agent creator's id: designs a specialist for one project.
 pub const AGENT_CREATOR_ID: &str = "agent-creator";
 /// The provider scout's id: finds a model that handles some content.
@@ -125,11 +117,17 @@ pub const SLICE_PLANNER_ID: &str = "slice-planner";
 /// The job deriver's id: lists the jobs that recur in a project, which its
 /// panels are planned from.
 pub const JOB_DERIVER_ID: &str = "job-deriver";
-/// One more input of the panel planner: the jobs that recur in the project
+
+/// The model designer's id.
+pub const MODEL_DESIGNER_ID: &str = "model-designer";
+/// The media reader's id: reads a picture or recording for a heavy
+/// transform.
+pub const MEDIA_READER_ID: &str = "media-reader";
+/// One more input of the panel designer: the jobs that recur in the project
 /// and its real items ([`polywright_core::jobs`]), in words.
 pub const JOBS_INPUT: &str = "jobs";
 
-/// One more input of the panel planner and the agent creator: the project
+/// One more input of the panel designer and the agent creator: the project
 /// map the explorer made ([`polywright_core::project_map`]), in words.
 pub const PROJECT_MAP_INPUT: &str = "project_map";
 
@@ -179,10 +177,6 @@ pub const ITEMS_INPUT: &str = "items";
 /// One more input of the same specialists: the title of the panel a
 /// dispatch came from, when one did.
 pub const PANEL_INPUT: &str = "panel";
-
-/// One more input of the panel planner: the plan the scaffolder wrote for a
-/// new project.
-pub const SCAFFOLD_PLAN_INPUT: &str = "scaffold_plan";
 
 /// The region, taking files of any media type, where the files of the items
 /// a task works on land, in the graphs items are dispatched to.
@@ -240,9 +234,9 @@ pub fn catalog() -> AgentCatalog {
         provider_scout: specialists::provider_scout(),
         bug_filer: specialists::bug_filer(),
         conflict_resolver: specialists::conflict_resolver(),
-        panel_builder: specialists::panel_builder(),
         project_explorer: explorer::project_explorer(),
         slice_planner: setup::slice_planner(),
         job_deriver: setup::job_deriver(),
+        model_designer: model::model_designer(),
     }
 }

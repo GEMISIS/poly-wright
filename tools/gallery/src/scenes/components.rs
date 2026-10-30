@@ -245,7 +245,7 @@ fn right(ui: &mut Ui) {
     });
     ui.add_space(space::S16);
     section_label(ui, "Structure");
-    if breadcrumb(ui, &["Projects", "New project"]).is_some() {}
+    breadcrumb(ui, &["Projects", "New project"]);
     let mut actions = |ui: &mut Ui| {
         Button::secondary("Edit").size(Size::Small).show(ui);
     };

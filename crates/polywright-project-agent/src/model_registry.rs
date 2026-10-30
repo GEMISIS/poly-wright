@@ -30,9 +30,9 @@ use polywright_core::capability::lookup::ModelSnapshot;
 
 use crate::calls::agent_decision;
 use crate::capabilities::Snapshot;
+use crate::context_mcp::own_program;
 use crate::design_check::DesignAsk;
 use crate::model_tools::{self, ModelDesk, Registered, Registration};
-use crate::panel_check::own_program;
 use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tasks::Launch;
@@ -137,8 +137,13 @@ impl Service {
             &desk.args(),
         );
         let asked = launch.caller.as_ref().and_then(|caller| {
-            let (args, id) = caller.after.design_request()?;
-            Some((args, id.map(str::to_string)))
+            let request = caller.after.design_request();
+            request.map(|(args, id)| DesignAsk {
+                args,
+                id: id.map(str::to_string),
+                said: self.said_by_user(&caller.conversation),
+                call: caller.call.clone(),
+            })
         });
         self.watch_model_desk(desk, launch.conversation.clone(), asked);
     }

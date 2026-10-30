@@ -10,9 +10,13 @@ publish.workspace = true
 description = "The Project Agent: PolyWright's judgment loop, decision policy, and Project Creator"
 
 [dependencies]
+# Panel specs and the YAML kinds and items are written in.
+panel-spec = { workspace = true }
 polywright-core = { workspace = true }
+# The model store: every item and kind write goes through it.
+polywright-context = { workspace = true }
 polywright-backend = { workspace = true }
-# The panel guide, whose topics the read_guide tool serves a builder.
+# The built-in agents' constants and model tools.
 polywright-agents = { workspace = true }
 # Three-way merges, conflicts and diffs, for settling conflicts and
 # bringing in round 4's tasks; the lander itself comes in as a trait.
@@ -27,14 +31,20 @@ dunce = { workspace = true }
 diffy = { workspace = true }
 zip = { workspace = true }
 image = { workspace = true }
-# pipeui panels: the driver and engine, and their host ports implemented here.
-pipeui-core = { workspace = true, features = ["std-ports"] }
+# Sounds' and soundtracks' lengths and waveforms, decoded on the worker.
+symphonia = { workspace = true }
+# Videos' still frames for panels' posters, scrubs and thumbnails.
+media-frames = { workspace = true }
+# Pictures handed to and from a run's context tools.
+base64 = { workspace = true }
 # Live app views: the app view protocol's host, and the protocol text a
 # task writes an app's client from.
 pipeui-surface = { workspace = true }
 # Their GPU profiles: the platform's backend per view, and the textures it
 # hands over, registered with the window's renderer.
 pipeui-sys = { workspace = true }
+# The project's ignore file, for the changes the panels' watch leaves out.
+ignore = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 # Mime types and part references, for the items a task works from and makes.
@@ -43,14 +53,18 @@ leviath-core = { workspace = true }
 leviath-runtime = { workspace = true }
 
 [dev-dependencies]
-pipeui-core = { workspace = true, features = ["std-ports", "test-support"] }
+# Leviath's own spawn-time check, run in process, so the fake backend
+# refuses every launch Leviath would: a shipped graph with what its launch
+# sends, and a designed agent's own graph.
+polywright-leviath = { workspace = true, features = ["offline-check"] }
+polywright-context = { workspace = true, features = ["test-support"] }
 pipeui-surface = { workspace = true, features = ["test-support"] }
 # A real app on the GPU profile, for live views end to end.
 pipeui-sys = { workspace = true, features = ["test-support"] }
 polywright-testkit = { workspace = true }
 tempfile = { workspace = true }
-# The real JS sandbox, so the smoke test runs a panel's JS transforms.
-pipeui-wasm = { workspace = true }
+# An image layer's picture, as a page or a panel hands it over.
+base64 = { workspace = true }
 
 [lints]
 workspace = true

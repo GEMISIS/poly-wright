@@ -92,7 +92,7 @@ fn the_page_says_what_the_agent_is_and_how_it_works() {
 fn clicking_a_stage_in_the_flow_shows_it() {
     let _trace = tracing_guard();
     let mut rig = on_its_page();
-    rig.harness.get_by_label("Node Generate").click();
+    rig.harness.get_by_label("Generate").click();
     rig.harness.run();
     for label in [
         "Make the video from the brief.",

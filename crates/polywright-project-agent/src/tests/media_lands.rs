@@ -8,12 +8,13 @@ use leviath_runtime::spec::issues::SpecPath;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_backend::{RunFile, TaskEvent};
+use polywright_context::testing::Seed;
 use polywright_core::capability::ModelInfo;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::settings::UserSettings;
 use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use polywright_core::task::{MADE_REGION, RunOutput, TaskDisposition, TaskResult, TaskStatus};
 use polywright_core::{Event, TaskId};
 use serde_json::{Value, json};
@@ -21,10 +22,13 @@ use serde_json::{Value, json};
 use super::designer::running_in;
 use super::kinds::*;
 use super::support::*;
+use super::wrong_files::wav;
 use crate::self_check::VERDICT_RULE;
+use polywright_core::report::CheckedReport;
+use polywright_core::settings::SettingsStore;
 
 /// The project's sound kind, as the setup made it.
-const SOUND: &str = r#"
+pub(crate) const SOUND: &str = r#"
 id = "sound"
 name = "Sound"
 description = "A piece of music, a sound effect or ambience."
@@ -46,15 +50,15 @@ const SHA: &str = "c917a8f7a4de";
 /// Muse Spark, music on Lyria in a stage that routes nothing, and a report
 /// that hands back only text.
 fn composer_graph() -> Value {
-    let region = |name: &str| json!({"name": name, "kind": "pinned", "budget": "4%"});
     json!({
         "entry": "brief",
-        "layout": {"regions": [
-            region("task"),
-            region("brief"),
-            region("findings"),
-            {"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 40}, "budget": "30%"},
-        ]},
+        "inputs": [task_input()],
+        "layout": layout(vec![
+            pinned("task"),
+            pinned("brief"),
+            pinned("findings"),
+            json!({"name": "conversation", "kind": {"kind": "sliding_window", "max_items": 40}, "budget": "30%"}),
+        ]),
         "stages": [
             {"name": "brief", "tools": ["read_file", "context_append"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},
@@ -74,7 +78,7 @@ fn composer_graph() -> Value {
     })
 }
 
-fn composer() -> ProjectSpecialist {
+pub(crate) fn composer() -> ProjectSpecialist {
     ProjectSpecialist {
         schema: SPECIALIST_SCHEMA,
         id: "composer".to_string(),
@@ -92,11 +96,12 @@ fn composer() -> ProjectSpecialist {
         regions: Vec::new(),
         model_reason: "Lyria makes music.".to_string(),
         graph: composer_graph(),
+        stages: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }
 
-fn lyria() -> ModelInfo {
+pub(crate) fn lyria() -> ModelInfo {
     ModelInfo {
         provider: "google".to_string(),
         model: "lyria-3-clip-preview".to_string(),
@@ -117,6 +122,25 @@ fn composing() -> (Harness, TaskId) {
 
 /// [`composing`], into the sound kind `sound` defines.
 fn composing_into(sound: &str) -> (Harness, TaskId) {
+    let mut h = composing_with(sound, UserSettings::default());
+    let task = h.task_started();
+    (h, task)
+}
+
+/// The Project Agent asked to compose into the sound kind `sound`
+/// defines, autonomously, with the user's `settings` otherwise; the task
+/// is started, or refused, by the time the harness is back.
+pub(crate) fn composing_with(sound: &str, settings: UserSettings) -> Harness {
+    composing_listing(sound, settings, &[])
+}
+
+/// [`composing_with`], on a backend whose catalog lists these request
+/// parameters for these models.
+pub(crate) fn composing_listing(
+    sound: &str,
+    settings: UserSettings,
+    listed: &[(&str, &[&str])],
+) -> Harness {
     let args = json!({
         "specialist": "composer",
         "title": "Slice: sound/whispering-gate-theme",
@@ -129,24 +153,39 @@ fn composing_into(sound: &str) -> (Harness, TaskId) {
     ])
     .settings(UserSettings {
         autonomy: AutonomyLevel::Autonomous,
-        ..UserSettings::default()
+        ..settings
     })
     .with_lander();
     let sound: KindDef = toml::from_str(sound).unwrap();
     rig.store.inner.save_kind(&sound).unwrap();
     rig.store.inner.save_specialist(&composer()).unwrap();
     rig.backend.inner.on_models(Ok(vec![muse(), lyria()]));
+    rig.backend.take_parameters(listed);
     std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
     std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Compose the gate's theme");
-    let task = h.task_started();
-    (h, task)
+    h
+}
+
+/// [`SOUND`] holding to `audio@1` at 60 s, looping: what live run 16's
+/// level music asked.
+pub(crate) fn timed_sound() -> String {
+    timed_sound_of(60)
+}
+
+/// [`timed_sound`] asking `seconds`.
+fn timed_sound_of(seconds: u32) -> String {
+    format!(
+        "{}\ncontract = \"audio@1\"\nspec = {{ seconds = {seconds}, loop = true }}\n[layout]{}",
+        SOUND.split("[layout]").next().unwrap(),
+        SOUND.split("[layout]").nth(1).unwrap()
+    )
 }
 
 /// The run ends with `summary` as its answer, handing back `outputs`.
-fn finish(h: &Harness, task: &TaskId, summary: &str, outputs: Vec<RunOutput>) {
+pub(crate) fn finish(h: &Harness, task: &TaskId, summary: &str, outputs: Vec<RunOutput>) {
     running_in(h, task, "Music-Composer-1793005905-57702a5df581", "report");
     h.rig.backend.emit(
         task,
@@ -160,6 +199,23 @@ fn finish(h: &Harness, task: &TaskId, summary: &str, outputs: Vec<RunOutput>) {
             }),
         },
     );
+}
+
+/// A report whose check passed, with `report` its words.
+pub(crate) fn passed(report: &str) -> String {
+    serde_json::json!({"verdict": "pass", "findings": [], "report": report, "beyond_focus": []})
+        .to_string()
+}
+
+/// A report whose check failed on `(part, problem, fix)`.
+fn failed((part, problem, fix): (&str, &str, &str), report: &str) -> String {
+    serde_json::json!({
+        "verdict": "fail",
+        "findings": [{"part": part, "problem": problem, "fix": fix}],
+        "report": report,
+        "beyond_focus": [],
+    })
+    .to_string()
 }
 
 /// What Leviath's result reads for the run: the mp3 its compose stage made
@@ -176,7 +232,7 @@ fn the_mp3() -> RunOutput {
 }
 
 /// The task's record once it has ended.
-fn ended(h: &mut Harness, task: &TaskId) -> polywright_core::task::TaskRecord {
+pub(crate) fn ended(h: &mut Harness, task: &TaskId) -> polywright_core::task::TaskRecord {
     let task = task.clone();
     h.until("the task ends", &|seen: &[Event]| {
         seen.iter().any(|e| {
@@ -209,8 +265,11 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
     let regions = request.graph["layout"]["regions"].as_array().unwrap();
     let made = regions.iter().find(|region| region["name"] == MADE_REGION);
     assert_eq!(made.unwrap()["accepts"], json!(["audio/*"]));
-    // Its report is asked for its verdict, before its own sections.
-    let said = stage("report")["output"]["instructions"].clone();
+    // Its report is held to the verdict's fields, told of them before its
+    // own sections.
+    let output = stage("report")["output"].clone();
+    assert_eq!(output["schema"], CheckedReport::schema());
+    let said = &output["instructions"];
     assert!(said.as_str().unwrap().starts_with(VERDICT_RULE), "{said}");
     // And Leviath takes the graph as it is sent.
     let mut sent = request.graph.clone();
@@ -222,7 +281,7 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
     finish(
         &h,
         &task,
-        "Verdict: PASS\n\n## Composed\nWhispering Gate forest music loop.",
+        &passed("## Composed\nWhispering Gate forest music loop."),
         vec![the_mp3()],
     );
     let record = ended(&mut h, &task);
@@ -238,15 +297,84 @@ fn the_compose_stage_hands_its_music_back_and_it_lands_in_the_sound_s_audio_slot
         std::fs::read(root.join("sounds/whispering-gate-theme-audio.mp3")).unwrap(),
         MP3
     );
-    let item =
-        std::fs::read_to_string(root.join(".polywright/items/sound/whispering-gate-theme.toml"))
-            .unwrap();
-    assert!(item.contains("agent = \"composer\""), "{item}");
+    let sound = polywright_core::item::ItemKey::parse("sound/whispering-gate-theme").unwrap();
+    let item = polywright_core::store::ItemStore::load_item(&h.rig.store.inner, &sound)
+        .unwrap()
+        .unwrap();
+    assert_eq!(item.provenance.unwrap().agent.as_deref(), Some("composer"));
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::RunFile {
         run_id: "Music-Composer-1793005905-57702a5df581".to_string(),
         file: RunFile::Blob(SHA.to_string()),
     }));
     h.stop();
+}
+
+#[test]
+fn the_compose_stage_is_sent_the_sound_s_length_from_its_spec_as_its_duration() {
+    // The part holds to audio@1 at 60 s, looping: when its model takes a
+    // duration, the stage that makes it is asked for exactly that, and
+    // nothing in the design says a number.
+    let mut h = composing_listing(
+        &timed_sound(),
+        UserSettings::default(),
+        &[("lyria-3-clip-preview", &["max_tokens", "duration"])],
+    );
+    let _ = h.task_started();
+    let request = h.rig.backend.wait_started(1)[0].clone();
+    let stages = request.graph["stages"].as_array().unwrap();
+    let params = |name: &str| {
+        stages
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .map(|stage| stage["model"]["params"].clone())
+            .unwrap()
+    };
+    assert_eq!(params("compose"), json!({"extra": {"duration": 60.0}}));
+    assert_eq!(params("brief"), Value::Null);
+    assert_eq!(params("report"), Value::Null);
+    // The length is a parameter, not a word in the brief.
+    let told = format!(
+        "{}\n{}",
+        request.instructions,
+        request
+            .context
+            .iter()
+            .map(|(name, text)| format!("{name}: {text}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    assert!(!told.contains("duration"), "{told}");
+    h.stop();
+}
+
+#[test]
+fn a_model_not_known_to_take_a_duration_is_sent_none_and_the_brief_states_the_length() {
+    // Lyria's listing names no duration (max_tokens, temperature, top_p,
+    // seed, response_format): a provider drops one it is sent, so the stage
+    // is sent nothing, and the spec's length is the contract's alone.
+    let listed: &[(&str, &[&str])] = &[(
+        "lyria-3-clip-preview",
+        &[
+            "max_tokens",
+            "temperature",
+            "top_p",
+            "seed",
+            "response_format",
+        ],
+    )];
+    for listing in [listed, &[]] {
+        let mut h = composing_listing(&timed_sound(), UserSettings::default(), listing);
+        let _ = h.task_started();
+        let request = h.rig.backend.wait_started(1)[0].clone();
+        let compose = request.graph["stages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|stage| stage["name"] == "compose")
+            .unwrap();
+        assert_eq!(compose["model"]["params"], Value::Null);
+        h.stop();
+    }
 }
 
 #[test]
@@ -262,10 +390,11 @@ fn a_media_task_whose_run_handed_back_no_file_fails_saying_what_is_missing() {
     assert_eq!(
         record.status,
         TaskStatus::Failed {
-            message: "Nothing landed: the run handed back no file, so \
-                      sound/whispering-gate-theme got no audio/*. Its workflow made \
-                      none, or the run kept what it made."
-                .to_string()
+            message: format!(
+                "Nothing landed: the run handed back no file, so sound/whispering-gate-theme \
+                 got no audio/*. Its workflow made none, or the run kept what it made. {}",
+                crate::self_check::NO_VERDICT
+            )
         }
     );
     assert!(!h.rig.project.root.join("sounds").exists());
@@ -279,7 +408,7 @@ fn a_media_task_that_landed_nothing_says_so_first_whatever_its_verdict() {
                    none, or the run kept what it made.";
     // A PASS with no file for its slot fails.
     let (mut h, task) = composing();
-    finish(&h, &task, "Verdict: PASS\n\nHonestly blocked.", Vec::new());
+    finish(&h, &task, &passed("Honestly blocked."), Vec::new());
     let record = ended(&mut h, &task);
     assert_eq!(
         record.status,
@@ -290,12 +419,19 @@ fn a_media_task_that_landed_nothing_says_so_first_whatever_its_verdict() {
     h.stop();
     // A FAIL says what landed before what its own check said.
     let (mut h, task) = composing();
-    finish(&h, &task, "Verdict: FAIL - blocked\n\nNo file.", Vec::new());
+    let blocked = failed(
+        ("the music", "Blocked.", "Connect a music model."),
+        "No file.",
+    );
+    finish(&h, &task, &blocked, Vec::new());
     let record = ended(&mut h, &task);
     assert_eq!(
         record.status,
         TaskStatus::Failed {
-            message: format!("{missing} The agent's own check of its work failed: blocked")
+            message: format!(
+                "{missing} The agent's own check of its work failed: the music: Blocked (fix: \
+                 Connect a music model)."
+            )
         }
     );
     h.stop();
@@ -308,20 +444,135 @@ fn a_report_whose_own_check_failed_fails_the_task_even_when_its_file_landed() {
     finish(
         &h,
         &task,
-        "Verdict: FAIL - the loop has a gap at 0:30\n\n## Composed\nA loop.",
+        &failed(
+            ("the loop", "It has a gap at 0:30.", "Close the gap."),
+            "## Composed\nA loop.",
+        ),
         vec![the_mp3()],
     );
     let record = ended(&mut h, &task);
     assert_eq!(
         record.status,
         TaskStatus::Failed {
-            message: "The agent's own check of its work failed: the loop has a gap at 0:30"
+            message: "The agent's own check of its work failed: the loop: It has a gap at \
+                      0:30 (fix: Close the gap)."
                 .to_string()
         }
     );
     // Nothing of a failed task lands, so it never says what was kept.
     let summary = record.result.unwrap().summary;
     assert!(!summary.contains("Kept as"), "{summary}");
+    h.stop();
+}
+
+/// A WAV the run made as its part, `seconds` long, held by the run under
+/// a hash of its own.
+pub(crate) fn the_wav(seconds: f64) -> RunOutput {
+    RunOutput {
+        name: "audio-1.wav".to_string(),
+        path: "audio-1.wav".to_string(),
+        mime: "audio/wav".to_string(),
+        sha256: Some(format!("wav{seconds}")),
+        size: Some(wav(seconds).len() as u64),
+        part: true,
+    }
+}
+
+/// What the user's settings say the model `model` was seen to make.
+pub(crate) fn seen_limit(h: &Harness, model: &str) -> Option<(f64, f64)> {
+    let limits = h.rig.settings.inner.load().unwrap().limits;
+    let seen = limits.get(model)?.seconds.as_ref()?;
+    Some((seen.asked, seen.made))
+}
+
+#[test]
+fn music_that_lands_short_is_held_with_the_finding_and_teaches_what_its_model_makes() {
+    // Live run 16: the level's music asked 60 s, Lyria made 30.8 s. The
+    // task is held with the contract's finding, as before; and the user's
+    // settings now say what lyria-3-clip-preview was seen to make, by its
+    // bare name, for every project on this machine.
+    let (mut h, task) = composing_into(&timed_sound());
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), None);
+    h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(30.8)]);
+    let record = ended(&mut h, &task);
+    let held = matches!(&record.status,
+        TaskStatus::Failed { message } if message.starts_with("Nothing landed"));
+    assert!(held, "{:?}", record.status);
+    let notes = record.result.unwrap().notes.join("\n");
+    assert!(
+        notes.contains(
+            "it breaks its contract audio@1:\nat the whole: expected a sound of about 60 s \
+             (within 3%, 58.2-61.8 s), found one of 30.8 s"
+        ),
+        "{notes}"
+    );
+    assert!(!h.rig.project.root.join("sounds").exists());
+    assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), Some((60.0, 30.8)));
+    let written = toml::to_string(&h.rig.settings.inner.load().unwrap()).unwrap();
+    assert!(!written.contains("google"), "{written}");
+    h.stop();
+}
+
+#[test]
+fn music_a_model_makes_a_little_off_its_length_lands_within_the_tolerance() {
+    // Live run 17: the probe measured Lyria at 30.4 s, the spec asked 30,
+    // and the take ran 30.8 s: within 3%, so it lands whole.
+    let (mut h, task) = composing_into(&timed_sound_of(30));
+    h.rig.backend.inner.on_run_file(Ok(wav(30.8)));
+    finish(&h, &task, &passed("A 30 s loop."), vec![the_wav(30.8)]);
+    let record = ended(&mut h, &task);
+    assert_eq!(record.status, TaskStatus::Succeeded);
+    h.until("the task lands", &|seen: &[Event]| {
+        seen.iter().any(|e| {
+            matches!(e, Event::TaskUpdated(record)
+                if record.disposition == TaskDisposition::Landed)
+        })
+    });
+    assert!(h.rig.project.root.join("sounds").exists());
+    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
+    h.stop();
+}
+
+#[test]
+fn music_that_lands_as_asked_teaches_nothing() {
+    let (mut h, task) = composing_into(&timed_sound());
+    h.rig.backend.inner.on_run_file(Ok(wav(60.0)));
+    finish(&h, &task, &passed("A 60 s loop."), vec![the_wav(60.0)]);
+    let record = ended(&mut h, &task);
+    assert_eq!(record.status, TaskStatus::Succeeded);
+    assert!(h.rig.settings.inner.load().unwrap().limits.is_empty());
+    h.stop();
+}
+
+#[test]
+fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_starts() {
+    // A machine that saw Lyria make 30.8 s of 60 asked: the next dispatch
+    // for 60 s of music, the one model that makes music, is refused with
+    // the finding, and no run starts, so nothing is spent.
+    let mut limits = polywright_core::capability::limits::Limits::new();
+    polywright_core::capability::limits::note_shortfall(
+        &mut limits,
+        "lyria-3-clip-preview",
+        (60.0, 30.8),
+        chrono::Utc::now(),
+    );
+    let settings = UserSettings {
+        limits,
+        ..UserSettings::default()
+    };
+    let mut h = composing_with(&timed_sound(), settings);
+    h.turn_finished();
+    let (said, is_error) = result_of(&h.requests(2)[1], "d");
+    assert!(is_error, "{said}");
+    assert_eq!(
+        said,
+        "Not started, so nothing was spent: sound/whispering-gate-theme's audio at /seconds: \
+         expected a sound of at most 30.8 s: the most any model connected that makes it was \
+         seen to make, found 60 s. lower seconds to 30.8 or less, or connect a model that \
+         makes a sound that long."
+    );
+    assert!(h.rig.backend.started().is_empty());
     h.stop();
 }
 
@@ -342,7 +593,7 @@ fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
     finish(
         &h,
         &task,
-        "Verdict: PASS\n\nA loop.",
+        &passed("Produced audio (audio/wav, 724 KB)."),
         vec![said_to_be_wav()],
     );
     let record = ended(&mut h, &task);
@@ -359,7 +610,12 @@ fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
         MP3
     );
     assert!(!root.join("sounds/whispering-gate-theme-audio.wav").exists());
-    let summary = record.result.unwrap().summary;
+    let result = record.result.unwrap();
+    // The task's record of what the run handed back says what the file is
+    // too: live run 11's music task kept `audio/wav` for its MP3 there.
+    let mimes: Vec<&str> = result.outputs.iter().map(|o| o.mime.as_str()).collect();
+    assert_eq!(mimes, ["audio/mpeg"]);
+    let summary = result.summary;
     assert!(
         summary.contains(
             "Kept as sound/whispering-gate-theme: sounds/whispering-gate-theme-audio.mp3 \
@@ -367,6 +623,12 @@ fn music_the_run_called_wav_lands_as_the_mp3_its_bytes_are() {
         ),
         "{summary}"
     );
+    // What the run said it made is said as what it is (live run 7).
+    assert!(
+        summary.contains("Produced audio (audio/mpeg, 724 KB)."),
+        "{summary}"
+    );
+    assert!(!summary.contains("audio/wav"), "{summary}");
     h.stop();
 }
 
@@ -375,12 +637,7 @@ fn music_whose_bytes_its_slot_takes_none_of_is_not_kept_and_says_why() {
     let only_wav = SOUND.replace(r#"accepts = ["audio/*"]"#, r#"accepts = ["audio/wav"]"#);
     let (mut h, task) = composing_into(&only_wav);
     h.rig.backend.inner.on_run_file(Ok(MP3.to_vec()));
-    finish(
-        &h,
-        &task,
-        "Verdict: PASS\n\nA loop.",
-        vec![said_to_be_wav()],
-    );
+    finish(&h, &task, &passed("A loop."), vec![said_to_be_wav()]);
     let record = ended(&mut h, &task);
     let failed = matches!(&record.status,
         TaskStatus::Failed { message } if message.starts_with("Nothing landed"));

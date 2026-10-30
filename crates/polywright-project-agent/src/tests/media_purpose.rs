@@ -45,7 +45,7 @@ fn provider(id: &str, configured: bool) -> ProviderInfo {
 }
 
 fn region(name: &str) -> Value {
-    json!({"name": name, "kind": "pinned", "budget": "2%", "volatility": "stable"})
+    pinned(name)
 }
 
 /// The Music Maker blueprint names a music-capable model explicitly, both of
@@ -71,21 +71,16 @@ fn music_maker() -> ProjectSpecialist {
             edge("compose_error", Some("error")),
             edge("compose_dead_end", Some("dead_end")),
         ],
-        "inputs": [{
-            "name": "task",
-            "type": {"kind": "text", "multiline": true},
-            "binds": [{"region": "task"}],
-            "required": true
-        }],
-        "layout": {"regions": [
+        "inputs": [task_input()],
+        "layout": layout(vec![
             region("task"),
             region("brief"),
             region("items"),
             region("media"),
             region("panel"),
             region("maintained"),
-            {"name": "clip", "kind": "pinned", "budget": "8%", "accepts": ["audio/*"]},
-        ]},
+            json!({"name": "clip", "kind": "pinned", "budget": "8%", "accepts": ["audio/*"]}),
+        ]),
         "stages": [
             {"name": "compose", "tools": ["context_write"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},
@@ -95,6 +90,11 @@ fn music_maker() -> ProjectSpecialist {
              "output": {"artifacts": [{"name": "clip", "mime_type": "audio/*", "required": true}]}}
         ]
     });
+    maker.stages = serde_json::from_value(json!([
+        {"name": "compose", "role": "plan", "purpose": "prose", "outputs": []},
+        {"name": "render", "role": "make", "purpose": "music", "outputs": ["audio/*"]}
+    ]))
+    .unwrap();
     maker
 }
 
@@ -158,16 +158,16 @@ fn a_tool_required_audio_verifier_keeps_its_tool_capable_model() {
         direction: Direction::Write,
         why: "it makes spell sounds".to_string(),
     }];
+    let mut sound = region("sound");
+    sound["accepts"] = json!(["audio/*"]);
     designer.graph = json!({
         "entry": "brief",
         "edges": [
-            {"from": "brief", "to": "generate"},
-            {"from": "generate", "to": "verify"}
+            {"name": "briefed", "from": "brief", "to": "generate"},
+            {"name": "generated", "from": "generate", "to": "verify"}
         ],
-        "layout": {"regions": [
-            {"name": "task"}, {"name": "brief"},
-            {"name": "sound", "accepts": ["audio/*"]}
-        ]},
+        "inputs": [task_input()],
+        "layout": layout(vec![region("task"), region("brief"), sound]),
         "stages": [
             {"name": "brief", "tools": ["context_write"],
              "model": {"models": [{"model": "muse-spark-1.3"}]}},
@@ -440,7 +440,11 @@ fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_aroun
         .find(|need| need.mime == "audio/*" && need.direction == Direction::Write)
         .unwrap();
     assert_eq!(made.purpose.as_deref(), Some("music"));
-    assert_eq!(saved.model_reason, "Lyria is the declared music model.");
+    assert_eq!(
+        saved.model_reason,
+        "Lyria is the declared music model. PolyWright kept lyria-3-pro-preview on the render \
+         stage: no Muse model handles its audio/* out."
+    );
     let render = &saved.graph["stages"][1];
     assert_eq!(render["prompt_regions"], json!(["brief"]));
     assert!(render["hide"].as_array().unwrap().contains(&json!("items")));
@@ -606,11 +610,13 @@ fn a_repaired_media_stage_passes_leviath_s_graph_checks_with_its_prompt_regions(
 }
 
 #[test]
-fn a_design_whose_stage_makes_music_and_sound_effects_goes_back_to_be_split() {
+fn a_design_whose_declared_purpose_is_not_what_its_stage_makes_goes_back() {
+    // A stage's words ("Makes the music and sound effects") once decided
+    // its purpose; now its declaration does, and one that says pictures for
+    // a stage that makes audio goes back to be fixed.
     use super::media_routing::{asked, designing, game};
     let rig = game(asked("audio-maker", &[], &[]), AutonomyLevel::Autonomous);
-    let mut maker = music_maker();
-    maker.graph["stages"][1]["description"] = json!("Makes the music and sound effects");
+    let maker = music_maker();
     let draft = json!({
         "id": "audio-maker",
         "name": "Audio maker",
@@ -620,6 +626,10 @@ fn a_design_whose_stage_makes_music_and_sound_effects_goes_back_to_be_split() {
         "consumes": [],
         "produces": [],
         "model_reason": "Lyria makes music.",
+        "stages": [
+            {"name": "compose", "role": "plan", "purpose": "prose", "outputs": []},
+            {"name": "render", "role": "make", "purpose": "sprite", "outputs": ["audio/*"]}
+        ],
         "graph": maker.graph,
     });
     let h = designing(rig, &draft);
@@ -627,8 +637,8 @@ fn a_design_whose_stage_makes_music_and_sound_effects_goes_back_to_be_split() {
     assert_eq!(fix.title, "Fix the agent design");
     assert!(
         fix.instructions.contains(
-            "- Stage 'render' makes audio for music and sound_effect: split sound effects and \
-             music into separate stages"
+            "- Stage 'render' is for sprite, which is image/*, but it makes audio/*: one \
+             purpose per stage, of the family it makes."
         ),
         "{}",
         fix.instructions

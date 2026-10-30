@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/polywright",
     "crates/polywright-core",
+    "crates/polywright-context",
     "crates/polywright-audio",
     "crates/polywright-ui",
     "crates/polywright-backend",
@@ -12,21 +13,21 @@ members = [
     "crates/polywright-project-agent",
     "crates/polywright-landing",
     "crates/polywright-testkit",
-    "crates/pipeui-core",
-    "crates/pipeui-egui",
+    "crates/polywright-render",
+    "crates/panel-egui",
+    "crates/panel-spec",
+    "crates/panel-web",
     "crates/pipeui-graph",
-    "crates/pipeui-wasm",
-    "crates/pipeui-web",
     "crates/pipeui-surface",
     "crates/pipeui-sys",
+    "crates/media-frames",
     "xtask",
 ]
-# The screenshot gallery renders through egui_kittest's `wgpu` feature, which
-# needs a GPU; it is its own workspace so that feature never unifies into the
-# headless UI tests here. Run it with `cargo xtask gallery`. The JS engine
-# builds for wasm32-wasip2 only, into the component pipeui-wasm embeds; it is
-# rebuilt with `cargo xtask js-engine`.
-exclude = ["tools/gallery", "tools/pipeui-js-engine"]
+# The screenshot gallery and the project render draw through egui_kittest's
+# `wgpu` feature, which needs a GPU; each is its own workspace so that feature
+# never unifies into the headless UI tests here. Run them with `cargo xtask
+# gallery` and `cargo xtask render`.
+exclude = ["tools/gallery", "tools/render"]
 
 [workspace.package]
 version = "0.1.0"
@@ -46,9 +47,10 @@ publish = false
 # `cargo xtask structure`). These mirror Leviath's policy:
 #
 # - `unsafe_code = "forbid"` cannot be re-enabled by a local `#[allow]`. If a
-#   platform call ever needs unsafe, it goes in one audited crate that restates
-#   these tables minus that lint. That crate is `pipeui-sys`, and `cargo
-#   xtask structure` checks its restated tables against these.
+#   platform call ever needs unsafe, it goes in an audited crate that restates
+#   these tables minus that lint. Those crates are `pipeui-sys` (GPU
+#   profiles) and `media-frames` (AVFoundation), and `cargo xtask structure`
+#   checks their restated tables against these.
 # - `missing_docs` is a warning that CI's `RUSTFLAGS=-D warnings` makes
 #   blocking: every public item carries a doc comment.
 [workspace.lints.rust]
@@ -69,6 +71,7 @@ allow_attributes_without_reason = "deny"
 # `{ workspace = true }` and never carry their own version.
 [workspace.dependencies]
 polywright-core = { path = "crates/polywright-core" }
+polywright-context = { path = "crates/polywright-context" }
 polywright-audio = { path = "crates/polywright-audio" }
 polywright-ui = { path = "crates/polywright-ui" }
 polywright-backend = { path = "crates/polywright-backend" }
@@ -78,15 +81,21 @@ polywright-agents = { path = "crates/polywright-agents" }
 polywright-project-agent = { path = "crates/polywright-project-agent" }
 polywright-landing = { path = "crates/polywright-landing" }
 polywright-testkit = { path = "crates/polywright-testkit" }
-# pipeui: dynamic, pipe-based agent UIs. Generic crates that never depend on
-# a polywright-* crate (`cargo xtask structure` enforces it).
-pipeui-core = { path = "crates/pipeui-core" }
-pipeui-egui = { path = "crates/pipeui-egui" }
+# A real project's panels drawn headless through the real panel host, for
+# the audits' render (tools/render) and the tests over a landed project.
+polywright-render = { path = "crates/polywright-render" }
+# Panels: generic crates that never depend on a polywright-* crate (`cargo
+# xtask structure` enforces it). panel-spec is the declarative spec,
+# panel-egui its egui renderer, panel-web its webview surfaces.
+panel-spec = { path = "crates/panel-spec" }
+panel-egui = { path = "crates/panel-egui" }
+panel-web = { path = "crates/panel-web" }
 pipeui-graph = { path = "crates/pipeui-graph" }
-pipeui-wasm = { path = "crates/pipeui-wasm" }
-pipeui-web = { path = "crates/pipeui-web" }
 pipeui-surface = { path = "crates/pipeui-surface" }
 pipeui-sys = { path = "crates/pipeui-sys" }
+# Still frames from video files (AVFoundation on macOS). Generic: no
+# workspace crate in its dependencies, so it can be published on its own.
+media-frames = { path = "crates/media-frames" }
 
 # The native shell. Default features (wgpu renderer, winit with X11 and Wayland
 # loaded at runtime, accesskit, default fonts) plus `persistence` so settings
@@ -96,27 +105,36 @@ eframe = { version = "0.37", features = ["persistence"] }
 # drive the real `eframe::App`. Never `wgpu`/`snapshot`, which need a GPU and
 # produce per-OS image diffs.
 egui_kittest = { version = "0.37", features = ["eframe"] }
-# pipeui-egui draws panels with egui alone, at the version eframe brings, so
+# panel-egui draws panels with egui alone, at the version eframe brings, so
 # a host on eframe shares one egui.
 egui = "0.37"
 # Audio output for UI sound cues. `playback` pulls in cpal (ALSA on Linux);
 # decoders are off because every cue is synthesized in code.
 rodio = { version = "0.23", default-features = false, features = ["playback"] }
 
+# Audio decoding on the worker for panels' waveforms and durations: only the
+# formats a sound or a video's soundtrack comes in (MP3, FLAC, Ogg Vorbis,
+# AAC in MP4/M4A, WAV/PCM). MPL-2.0.
+symphonia = { version = "0.6.1", default-features = false, features = ["mp3", "flac", "vorbis", "ogg", "aac", "isomp4", "wav", "pcm"] }
+
 clap = { version = "4.6", features = ["derive"] }
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# pipeui-core's driver: an unbounded control inbox and a bounded data inbox
-# per project. Already in the tree through eframe.
+# pipeui-surface's live view sessions: their message inboxes. Already in the
+# tree through eframe.
 crossbeam-channel = "0.5"
-# pipeui-core: command params' `pattern` and JSON Schema `pattern` keywords.
-# MIT/Apache-2.0, already in the tree. pipeui-core checks the JSON Schema
-# subset it supports itself (src/schema.rs) rather than pulling in
-# `jsonschema`, whose resolver, format and HTTP machinery a panel never uses.
+# panel-spec: JSON Schema `pattern` keywords. MIT/Apache-2.0, already in the
+# tree. panel-spec checks the JSON Schema subset it supports itself
+# (src/schema.rs) rather than pulling in `jsonschema`, whose resolver, format
+# and HTTP machinery a panel never uses.
 regex = "1"
 toml = "1"
+# YAML for panel specs, kinds and items: the maintained fork of serde_yaml
+# (MIT/Apache-2.0), with anchors, aliases and `<<` merge keys through
+# `Value::apply_merge`.
+serde_norway = "0.9.42"
 toml_edit = "0.25"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 # The `log` feature is on for every target. On Linux, eframe's calloop turns it
@@ -152,9 +170,9 @@ sha2 = "0.11"
 # well as the bundled app; the freedesktop notification service over D-Bus
 # (zbus, the default feature) on Linux; WinRT toasts on Windows.
 notify-rust = "4.18"
-# File change notifications for pipeui panels (FSEvents, inotify,
+# File change notifications for panels (FSEvents, inotify,
 # ReadDirectoryChangesW), debounced to 50 ms with renames stitched into one
-# event so a panel's attached state follows its file. Worker side only.
+# event so an item's part follows its file. Worker side only.
 notify = "8.2"
 notify-debouncer-full = "0.7"
 # Random bytes for the `lev serve` sidecar's bearer token.
@@ -189,6 +207,15 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2-io-surface = { version = "0.3", default-features = false, features = ["std", "IOSurfaceRef", "IOSurfaceTypes", "libc", "objc2-core-foundation"] }
 objc2-metal = { version = "0.3", default-features = false, features = ["std", "MTLAllocation", "MTLDevice", "MTLResource", "MTLTexture", "MTLPixelFormat", "MTLTypes", "objc2-io-surface"] }
 mach2 = "0.7"
+# media-frames: still frames through AVFoundation (an asset, its video
+# tracks, an image generator), CoreMedia's times and a CoreGraphics bitmap
+# context to read a frame's pixels; block2 for the completion handlers.
+# All already in the tree through winit and eframe.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSURL"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetImageGenerator", "AVAssetTrack", "AVMediaFormat", "block2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"] }
+block2 = "0.6"
 libc = "0.2"
 # Linux: the raw Vulkan calls behind DMA-BUF export, at wgpu-hal's version.
 ash = "0.38"
@@ -205,15 +232,6 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "str
 # GraphQL subscriptions (graphql-transport-ws) over the sidecar's loopback
 # WebSocket. Plain ws: the sidecar only ever listens on 127.0.0.1.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
-# pipeui-wasm's sandbox for JS and WebAssembly transforms. Default features
-# off: only the synchronous component runtime, the Cranelift compiler, the
-# on-disk compile cache, the pooling allocator (fast per-node instances) and
-# `wat`, so tests write components as text with no wasm toolchain. No GC,
-# threads, profiling or debugger support.
-wasmtime = { version = "49.0.4", default-features = false, features = ["runtime", "std", "component-model", "cranelift", "cache", "pooling-allocator", "wat"] }
-# The guest's WASI imports, linked to an empty context: no preopened
-# directories, environment, arguments or sockets. Preview 2 only.
-wasmtime-wasi = { version = "49.0.4", default-features = false, features = ["p2"] }
 # The OS credential store (Keychain, Credential Manager, Secret Service), the
 # same crate and default stores Leviath uses, so a shared key is one item.
 keyring = "4"
@@ -230,9 +248,14 @@ apollo-compiler = "1"
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
 # release carries them; deny.toml allows this one git source.
-leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "feac69f764f878059cd82926bf6f5718ebca1cb1" }
-# Tests only: the graph checker a design is held to, run in process.
-leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "feac69f764f878059cd82926bf6f5718ebca1cb1" }
+leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "9eedaf01ceebd798752a2c09ec7742c24aae1c6c" }
+# Leviath's region kinds (polywright-project-agent), and its spawn-time
+# resolver, which polywright-leviath runs in process behind `offline-check`
+# so a test checks a launch the way Leviath checks it.
+leviath-runtime = { git = "https://github.com/GEMISIS/leviath", rev = "9eedaf01ceebd798752a2c09ec7742c24aae1c6c" }
+# Leviath's `ResolveEnv` is an async trait, so the offline check's machine
+# implements it with the crate Leviath declares it with.
+async-trait = "0.1"
 
 # Bug-report bundles: writing the report's zip, and reading the zips
 # `lev rage` makes so their files can be redacted into it. Deflate only,

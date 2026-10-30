@@ -2,13 +2,14 @@
 //! and the agent that draws it, and a dispatch running on the frames'
 //! graph built from that agent's design.
 
+use polywright_context::testing::Seed;
 use std::io::Cursor;
 
 use image::{ImageFormat, Rgba, RgbaImage};
 use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_core::kind::{KindDef, KindRef};
 use polywright_core::specialist::ProjectSpecialist;
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use serde_json::{Value, json};
 
 use super::kinds::*;
@@ -24,8 +25,10 @@ name = "Hero"
 [[parts]]
 name = "sprite"
 accepts = ["image/*"]
-image = { pixel_art = true, alpha = true }
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
+pixel_art = true
+alpha = true
 frame_size = "4x4"
 states = [{ name = "idle", frames = 2 }, { name = "walk", frames = 3 }]
 [layout]
@@ -39,7 +42,8 @@ fields = { type = "object", properties = { hp = { type = "integer" } }, required
 [[parts]]
 name = "body"
 accepts = ["image/*"]
-[parts.animation]
+contract = "sprite_animation@1"
+[parts.spec]
 frame_size = "4x4"
 storage = "frames"
 states = [{ name = "wiggle", frames = 2 }]
@@ -67,12 +71,17 @@ pub(crate) fn animator(kind_id: &str) -> ProjectSpecialist {
 /// A picture on a white background with a red square in its middle, as an
 /// image model draws one, `side` pixels a side, as PNG.
 pub(crate) fn drawn(side: u32) -> Vec<u8> {
+    // Each picture a model draws is its own: one pixel says which, so no
+    // two are the same file, as no two frames drawn are.
+    static DRAWN: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let which = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut picture = RgbaImage::from_pixel(side, side, Rgba([255, 255, 255, 255]));
     for x in side / 4..side * 3 / 4 {
         for y in side / 4..side * 3 / 4 {
             picture.put_pixel(x, y, Rgba([200, 30, 30, 255]));
         }
     }
+    picture.put_pixel(side / 2, side / 2, Rgba([200, 30, which, 255]));
     let mut out = Cursor::new(Vec::new());
     picture.write_to(&mut out, ImageFormat::Png).unwrap();
     out.into_inner()
@@ -122,24 +131,49 @@ fn an_animated_part_s_agent_runs_on_the_frames_graph() {
     h.say(&conversation, "Animate the knight");
     h.task_started();
     let request = h.rig.backend.wait_started(1)[0].clone();
-    assert_eq!(
-        names(&request.graph),
-        [
-            "plan",
-            "key_pose",
-            "keep_key",
-            "states",
-            "load_idle",
-            "draw_idle",
-            "keep_idle",
-            "done_idle",
-            "load_walk",
-            "draw_walk",
-            "keep_walk",
-            "done_walk",
-            "report"
-        ]
-    );
+    let mut expected: Vec<String> = ["plan", "key_pose", "keep_key", "states"]
+        .map(str::to_owned)
+        .to_vec();
+    for (state, frames) in [("idle", 2), ("walk", 3)] {
+        for n in 1..=frames {
+            for lead in ["load", "draw", "keep"] {
+                expected.push(format!("{lead}_{state}_{n}"));
+            }
+        }
+        expected.push(format!("done_{state}"));
+    }
+    expected.push("report".to_owned());
+    assert_eq!(names(&request.graph), expected);
+    // Live run 6: the store's tools in the frame steps were where the keep
+    // step wandered off to. Only the plan, the one open step, has them;
+    // and Leviath is sent no mark of PolyWright's own.
+    let stages = request.graph["stages"].as_array().unwrap();
+    for stage in stages {
+        let tools = stage["tools"].as_array().cloned().unwrap_or_default();
+        let store = tools
+            .iter()
+            .any(|tool| tool.as_str().unwrap().starts_with("items__"));
+        assert_eq!(store, stage["name"] == "plan", "{}", stage["name"]);
+        assert!(
+            stage.get(crate::context_mcp::OWN_TOOLS).is_none(),
+            "{}",
+            stage["name"]
+        );
+    }
+    // And Leviath takes the graph as it is sent.
+    let mut sent = request.graph.clone();
+    sent["layout"]["total_budget_tokens"] = json!(100_000);
+    // The fixture's design leaves its regions' budgets out.
+    for region in sent["layout"]["regions"].as_array_mut().unwrap() {
+        if region.get("budget").is_none() {
+            region["budget"] = json!("2%");
+        }
+    }
+    let parsed: leviath_runtime::spec::graph::RunGraph =
+        serde_json::from_value(sent).expect("Leviath reads the graph");
+    let root = leviath_runtime::spec::issues::SpecPath::root();
+    let checked = parsed.validate(&root.field("graph"));
+    assert!(checked.is_ok(), "{checked:?}");
     let brief = request
         .context
         .iter()
@@ -158,7 +192,7 @@ fn an_animated_part_s_agent_runs_on_the_frames_graph() {
 
 #[test]
 fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
-    use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+    use polywright_core::kind::animation::job::AnimationAsk;
     let rig = Rig::new(Vec::new());
     with_story(&rig);
     for kind in animated_kinds() {
@@ -198,8 +232,8 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
     args.animation = Some(AnimationAsk {
         state: Some("walk".to_owned()),
         frame: Some(1),
-        budget: Budget::Cheap,
         redraw: None,
+        ..AnimationAsk::default()
     });
     let handed = unit
         .service
@@ -223,8 +257,8 @@ fn a_dispatch_hands_the_job_and_leaves_the_animation_s_own_files_out() {
     wrong.animation = Some(AnimationAsk {
         state: Some("fly".to_owned()),
         frame: None,
-        budget: Budget::Full,
         redraw: None,
+        ..AnimationAsk::default()
     });
     assert!(
         unit.service

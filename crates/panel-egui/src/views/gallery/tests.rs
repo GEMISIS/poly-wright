@@ -1,0 +1,277 @@
+use egui::Role;
+use egui_kittest::kittest::Queryable;
+use serde_json::json;
+
+use super::*;
+use crate::tests::{ViewBench, brand_collection, view_harness};
+
+fn size() -> egui::Vec2 {
+    egui::vec2(520.0, 500.0)
+}
+
+#[test]
+fn tiles_reflow_to_the_width_and_never_past_it() {
+    assert_eq!(tiles_across(100.0, 8.0).0, 1);
+    let (across, side) = tiles_across(520.0, 8.0);
+    assert_eq!(across, 4);
+    assert!(side >= MIN_TILE - 1.0 && across as f32 * side + 8.0 * 3.0 <= 520.5);
+    // A wide gallery's tiles stop growing at the most.
+    let (_, side) = tiles_across(MAX_TILE * 1.5, 8.0);
+    assert!(side <= MAX_TILE);
+}
+
+#[test]
+fn a_gallery_shows_a_captioned_tile_per_item_and_reports_a_click() {
+    let mut harness = view_harness(Gallery, ViewBench::new(brand_collection()), size());
+    for title in ["Honolulu shoreline reference", "App icon", "Primary logo"] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, title)
+                .is_some()
+        );
+    }
+    harness
+        .get_by_role_and_label(Role::Button, "App icon")
+        .click();
+    harness.run_ok();
+    let responses = &harness.state().responses;
+    assert!(
+        responses
+            .iter()
+            .any(|r| r.clicked.as_deref() == Some("brand_asset/icon"))
+    );
+    assert!(
+        responses
+            .iter()
+            .any(|r| r.hovered.as_deref() == Some("brand_asset/icon"))
+    );
+}
+
+#[test]
+fn the_caption_prop_names_the_field_that_captions() {
+    let bench = ViewBench::new(brand_collection()).props(json!({"caption": "type"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "photo")
+            .is_some()
+    );
+    // An item without that field falls back to its title.
+    let bench = ViewBench::new(brand_collection()).props(json!({"caption": "nope"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "App icon")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_picture_the_host_has_is_drawn_and_the_selected_tile_is_ringed() {
+    let mut bench = ViewBench::new(brand_collection()).props(json!({"asset": "content"}));
+    bench
+        .host
+        .images
+        .insert("brand_asset/honolulu".into(), egui::TextureId::Managed(0));
+    bench.selected = vec!["brand_asset/honolulu".into()];
+    let harness = view_harness(Gallery, bench, size());
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+            .is_some()
+    );
+}
+
+#[test]
+fn many_tiles_wrap_onto_rows() {
+    let ModelSlice::Collection { items } = brand_collection() else {
+        unreachable!()
+    };
+    let mut many = Vec::new();
+    for at in 0..9 {
+        let mut copy = items[0].clone();
+        copy.key = format!("brand_asset/copy-{at}");
+        copy.fields
+            .insert("title".into(), json!(format!("Copy {at}")));
+        many.push(copy);
+    }
+    let harness = view_harness(
+        Gallery,
+        ViewBench::new(ModelSlice::Collection { items: many }),
+        egui::vec2(300.0, 500.0),
+    );
+    let top = harness
+        .get_by_role_and_label(Role::Button, "Copy 0")
+        .rect()
+        .top();
+    let later = harness
+        .get_by_role_and_label(Role::Button, "Copy 4")
+        .rect()
+        .top();
+    assert!(later > top);
+}
+
+#[test]
+fn a_tile_drags_to_a_new_place_when_arranging_is_attached() {
+    let mut bench = ViewBench::new(brand_collection());
+    bench.needs.reorder = true;
+    let mut harness = view_harness(Gallery, bench, size());
+    let from = harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .rect()
+        .center();
+    let to = harness
+        .get_by_role_and_label(Role::Button, "Primary logo")
+        .rect()
+        .center();
+    harness.hover_at(from);
+    harness.drag_at(from);
+    harness.run_ok();
+    for step in 1..=4 {
+        harness.hover_at(from + (to - from) * (step as f32 / 4.0));
+        harness.run_ok();
+    }
+    harness.drop_at(to);
+    harness.run_ok();
+    let reorder = harness
+        .state()
+        .responses
+        .iter()
+        .find_map(|response| response.reorder.clone())
+        .expect("a reorder was reported");
+    assert_eq!(reorder.key, "brand_asset/honolulu");
+    assert_eq!(reorder.to, 2);
+}
+
+#[test]
+fn empty_pending_and_wrong_slices_say_so() {
+    let harness = view_harness(
+        Gallery,
+        ViewBench::new(ModelSlice::Collection { items: Vec::new() }),
+        size(),
+    );
+    assert!(harness.query_by_label("Nothing here").is_some());
+    let harness = view_harness(Gallery, ViewBench::new(ModelSlice::Pending), size());
+    assert!(harness.query_by_label("Working on it...").is_some());
+    let harness = view_harness(
+        Gallery,
+        ViewBench::new(ModelSlice::Value { value: json!(1) }),
+        size(),
+    );
+    assert!(
+        harness
+            .query_by_label("view.gallery cannot show a value")
+            .is_some()
+    );
+}
+
+#[test]
+fn a_video_shows_its_poster_frame_and_a_missing_one_its_initial() {
+    use panel_spec::slice::{PartStatus, SlicePart};
+    let mut clip = crate::tests::item("brand_asset", "clip", json!({"title": "Launch clip"}));
+    clip.parts
+        .push(SlicePart::made("content", "media/clip.mp4", "video/mp4"));
+    let mut gone = crate::tests::item("brand_asset", "gone", json!({"title": "Gone clip"}));
+    gone.parts.push(SlicePart {
+        status: PartStatus::Missing,
+        ..SlicePart::made("content", "media/gone.mp4", "video/mp4")
+    });
+    let mut bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![clip, gone],
+    });
+    bench
+        .host
+        .frames
+        .insert("brand_asset/clip".into(), egui::TextureId::Managed(0));
+    let harness = view_harness(Gallery, bench, size());
+    for title in ["Launch clip", "Gone clip"] {
+        assert!(
+            harness
+                .query_by_role_and_label(Role::Button, title)
+                .is_some()
+        );
+    }
+}
+
+/// A hero as its artist writes it (live run 11's): an index, a key pose
+/// and the sheet the index names, all in its `sprite_sheet` slot.
+fn animated_hero() -> SliceItem {
+    use panel_spec::slice::SlicePart;
+    let mut hero = crate::tests::item("hero", "hop", json!({"name": "Hop"}));
+    let mut index = SlicePart::made("sprite_sheet", "art/hop.json", "application/json");
+    index.value = Some(json!({
+        "sheet": "hop.png",
+        "key": "hop-key.png",
+        "states": [{"name": "idle", "frames": [{"x": 0, "y": 0}]}],
+    }));
+    hero.parts.push(index);
+    for file in ["art/hop-key.png", "art/hop.png"] {
+        hero.parts
+            .push(SlicePart::made("sprite_sheet", file, "image/png"));
+    }
+    hero
+}
+
+#[test]
+fn an_animated_part_shows_its_pieces_by_role_never_by_number() {
+    // Live run 11's hero picker listed the key pose and the sheet as
+    // "Hop 1" and "Hop 2".
+    let bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![animated_hero()],
+    })
+    .props(json!({"asset": "sprite_sheet", "caption": "name"}));
+    let mut harness = view_harness(Gallery, bench, size());
+    assert!(harness.query_by_label_contains("Hop 1").is_none());
+    assert!(harness.query_by_label_contains("Hop 2").is_none());
+    let sheet = format!("Hop · {SHEET}");
+    let key = format!("Hop · {KEY_POSE}");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, &key)
+            .is_some()
+    );
+    // Picking a piece still picks that picture for the part's views.
+    harness.get_by_role_and_label(Role::Button, &sheet).click();
+    harness.run_ok();
+    let responses = &harness.state().responses;
+    assert!(
+        responses
+            .iter()
+            .any(|r| r.clicked.as_deref() == Some("hero/hop"))
+    );
+}
+
+#[test]
+fn a_set_that_names_its_tiles_but_has_no_pictures_is_one_card() {
+    // Live run 12's tile set named twelve tiles and made none: the set is
+    // one card with its initial, not twelve empty ones.
+    let mut set = crate::tests::contracts::tile_set();
+    set.parts.clear();
+    let bench = ViewBench::new(ModelSlice::Collection { items: vec![set] })
+        .props(json!({"asset": "sheet"}));
+    let harness = view_harness(Gallery, bench, size());
+    assert_eq!(harness.query_all_by_role(Role::Button).count(), 1);
+    assert!(harness.query_by_label("grass-top").is_none());
+}
+
+#[test]
+fn a_piece_has_a_role_only_in_an_animated_part() {
+    let hero = animated_hero();
+    let pictures = hero.pictures("sprite_sheet");
+    let roles: Vec<Option<&str>> = pictures
+        .iter()
+        .map(|(_, part)| piece_role(&hero, "sprite_sheet", part))
+        .collect();
+    assert_eq!(roles, [Some(KEY_POSE), Some(SHEET)]);
+    // A picture the index names neither way has no role.
+    let stray = panel_spec::slice::SlicePart::made("sprite_sheet", "art/stray.png", "image/png");
+    assert_eq!(piece_role(&hero, "sprite_sheet", &stray), None);
+    // A tile set's pictures are pieces of no role: they are numbered.
+    let mut tiles = crate::tests::item("tileset", "pond", json!({}));
+    tiles.parts.push(panel_spec::slice::SlicePart::made(
+        "tiles",
+        "a.png",
+        "image/png",
+    ));
+    assert_eq!(piece_role(&tiles, "tiles", &tiles.parts[0]), None);
+}

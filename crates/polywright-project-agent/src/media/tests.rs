@@ -10,6 +10,7 @@ use serde_json::json;
 
 use super::*;
 use crate::repair::tests::{game_kind_defs, game_kinds};
+use crate::tests::support::{layout, pinned, taking, task_input};
 
 fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str], on: bool) -> ModelInfo {
     ModelInfo {
@@ -95,11 +96,18 @@ pub(crate) fn agent(
         route: None,
         regions: Vec::new(),
         model_reason: String::new(),
-        graph: json!({"stages": [
-            {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}},
-            {"name": "render", "model": {"models": [{"model": model}]},
-             "output_routing": {"image/*": "frames"}}
-        ]}),
+        graph: json!({
+            "entry": "plan",
+            "inputs": [task_input()],
+            "layout": layout(vec![pinned("task"), taking("frames", "image/*")]),
+            "stages": [
+                {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}},
+                {"name": "render", "model": {"models": [{"model": model}]},
+                 "output_routing": {"image/*": "frames"}}
+            ],
+            "edges": [{"name": "planned", "from": "plan", "to": "render"}],
+        }),
+        stages: Vec::new(),
         created_at: Utc::now(),
     }
 }
@@ -178,7 +186,7 @@ fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect()
     );
     assert_eq!(
         lines[2],
-        "- video/* (cutscene's clip): agents make it on google/veo-3.1-fast once Google is \
+        "- video/* (cutscene's clip): agents make it on veo-3.1-fast once Google is \
          connected, key from https://aistudio.google.com/apikey; PolyWright reads it on \
          muse-spark-1.3 (meta, set up). No agent makes it yet: create one with \
          create_specialist."

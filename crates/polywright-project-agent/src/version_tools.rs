@@ -60,11 +60,15 @@ impl Service {
         if !self.store.exists() {
             return Err(NO_STATE.to_string());
         }
-        let hash = self.restore_panel(&args.id, args.version, ChangedBy::Agent)?;
+        let restored = self.restore_panel(&args.id, args.version, ChangedBy::Agent)?;
+        let note = restored
+            .note()
+            .map(|note| format!(" It {note}."))
+            .unwrap_or_default();
         Ok(format!(
-            "Restored version {} of the panel \"{}\": it is at version {hash} now, and the \
-             version before it is kept too.",
-            args.version, args.id
+            "Restored version {} of the panel \"{}\": it is at version {} now, and the \
+             version before it is kept too.{note}",
+            args.version, args.id, restored.hash
         ))
     }
 }
@@ -83,8 +87,8 @@ pub(crate) fn panel_text(id: &str, state: &PanelState, budget: usize) -> String 
 /// within `budget` bytes all told.
 pub(crate) fn panel_body(id: &str, state: &PanelState, budget: usize) -> String {
     let hash = state.hash();
-    let file = crate::pipeline::panel_file(state.storage, id);
-    let folder = file.trim_end_matches(".json").to_string();
+    let file = crate::designer::panel_file(state.storage, id);
+    let folder = file.trim_end_matches(".yaml").to_string();
     let mut text = format!(
         "The panel \"{id}\", at version {hash}.\n\nIts file, {file}:\n```json\n{}```\n",
         state.panel

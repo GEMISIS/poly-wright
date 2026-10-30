@@ -103,6 +103,9 @@ fn step_line(progress: &CreationProgress) -> String {
 pub fn step_name(step: CreationStep) -> &'static str {
     match step {
         CreationStep::SaveConfig => "Save the configuration",
+        CreationStep::MeasureMedia => "Measure the media models",
+        CreationStep::DesignModel => "Design the model",
+        CreationStep::ReviewModel => "Review the model",
         CreationStep::Scaffold => "Scaffold",
         CreationStep::SlicePlan => "Plan the slice",
         CreationStep::ApproveSlice => "Approve the slice",

@@ -109,7 +109,7 @@ enum KeyUse {
 }
 
 /// What a command comes to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     /// Print this, and send nothing.
     Say(String),
@@ -714,9 +714,9 @@ fn purposes(needs: &[ContentNeed]) -> Vec<String> {
         .collect()
 }
 
-/// A model, as `provider/model`.
+/// A model, by its bare name: Leviath picks the provider.
 fn route_words(route: &ModelRoute) -> String {
-    format!("{}/{}", route.provider, route.model)
+    polywright_core::capability::resolve::bare_id(&route.model).to_string()
 }
 
 #[cfg(test)]

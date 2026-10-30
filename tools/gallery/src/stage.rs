@@ -47,6 +47,8 @@ pub struct Stage {
     pub launcher: LauncherEndpoint,
     /// Whether the scene rests the pointer on a control, to show its hover.
     hovering: bool,
+    /// The panels' model, answering what they ask, once a scene gave one.
+    model: Option<crate::model::Model>,
 }
 
 /// The project every scene opens.
@@ -126,6 +128,7 @@ impl Stage {
             endpoints,
             launcher: launcher_endpoint,
             hovering: false,
+            model: None,
         }
     }
 
@@ -143,9 +146,89 @@ impl Stage {
         }
     }
 
+    /// The panels' model from now on: every [`Stage::settle`] answers the
+    /// panel commands the app sent from it.
+    pub fn use_model(&mut self, model: crate::model::Model) {
+        self.model = Some(model);
+    }
+
+    /// The panels' model, once a scene gave one.
+    pub fn model(&self) -> Option<&crate::model::Model> {
+        self.model.as_ref()
+    }
+
+    /// Settle, answering what the panels ask until they ask for nothing
+    /// more.
+    pub fn serve(&mut self) {
+        self.settle();
+    }
+
+    /// Answer the panel commands the app sent from the model, the way the
+    /// worker's panel host would, drawing between rounds, until it asks for
+    /// nothing more. Every other command is dropped.
+    fn answer_panels(&mut self) {
+        let Some(model) = self.model.take() else {
+            return;
+        };
+        for _ in 0..16 {
+            let mut commands = Vec::new();
+            if let Some(endpoint) = self.endpoints.lock().expect("endpoints").last() {
+                while let Some(command) = endpoint.try_recv() {
+                    commands.push(command);
+                }
+            }
+            let answers: Vec<Event> = commands
+                .iter()
+                .filter_map(|command| match command {
+                    polywright_core::Command::Panel(command) => Some(model.answer(command)),
+                    _ => None,
+                })
+                .flatten()
+                .map(Event::Panel)
+                .collect();
+            if answers.is_empty() {
+                break;
+            }
+            for event in answers {
+                self.emit(event);
+            }
+            self.harness.run_steps(4);
+        }
+        self.model = Some(model);
+    }
+
+    /// Drag with the primary button from `from` to `to`, in steps.
+    pub fn drag(&mut self, from: egui::Pos2, to: egui::Pos2) {
+        self.harness.hover_at(from);
+        self.harness.step();
+        self.harness.drag_at(from);
+        self.harness.step();
+        for step in 1..=6 {
+            self.harness
+                .hover_at(from + (to - from) * (step as f32 / 6.0));
+            self.harness.step();
+        }
+        self.harness.drop_at(to);
+        self.settle();
+    }
+
+    /// Click the tab named `label`, such as a panel's row in the nav.
+    pub fn click_tab(&mut self, label: &str) {
+        let tab = self
+            .harness
+            .query_all_by_label(label)
+            .find(|node| node.accesskit_node().role() == Role::Tab);
+        match tab {
+            Some(node) => node.click(),
+            None => eprintln!("    (no tab named {label:?})"),
+        }
+        self.settle();
+    }
+
     /// Let the app draw a few frames.
     pub fn settle(&mut self) {
         self.harness.run_steps(8);
+        self.answer_panels();
     }
 
     /// Click the control named `label`, if there is one: the first node so

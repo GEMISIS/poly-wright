@@ -109,9 +109,11 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
         .find(|(name, _)| name == ITEMS)
         .map(|(_, text)| text.clone())
         .unwrap();
+    // The shot it makes is fed too, to read through its context tools.
     assert_eq!(
         items,
-        "- character/mira; its sheet is art/mira.png (image/png)"
+        "- character/mira; its sheet is art/mira.png (image/png)\n\nAlso in your context, to \
+         read with read_item when the work needs them: shot/opening (version 1)."
     );
     // A real PNG signature: PolyWright keeps media only when its bytes are.
     h.rig
@@ -125,7 +127,7 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Drew it".to_string(),
+                summary: passed_report("Drew it"),
                 outputs: vec![RunOutput {
                     name: "frame".to_string(),
                     path: "image-1.png".to_string(),
@@ -141,20 +143,27 @@ fn a_dispatch_hands_its_items_and_its_run_s_frame_lands_as_the_shot_s() {
     h.until("the task lands", &landed_as(TaskDisposition::Landed, &task));
     let root = h.rig.project.root.clone();
     let frame = root.join("art/shots/opening-frame.png");
-    let record = root.join(".polywright/items/shot/opening.toml");
     assert_eq!(std::fs::read(&frame).unwrap(), b"\x89PNG\r\n\x1a\n");
-    let text = std::fs::read_to_string(&record).unwrap();
-    assert!(text.contains("agent = \"storyboard-artist\""), "{text}");
-    assert!(
-        text.contains("prompt = \"Draw the opening shot's frame\""),
-        "{text}"
+    let store = std::sync::Arc::clone(&h.rig.store);
+    let opening = move || {
+        polywright_core::store::ItemStore::load_item(&store.inner, &key("shot/opening"))
+            .unwrap()
+            .unwrap()
+    };
+    let made = opening().provenance.unwrap();
+    assert_eq!(made.agent.as_deref(), Some("storyboard-artist"));
+    assert_eq!(
+        made.prompt.as_deref(),
+        Some("Draw the opening shot's frame")
     );
+    assert_eq!(opening().parts.len(), 1);
     h.send(Command::UndoTask(task.clone()));
     h.until(
         "the task is undone",
         &landed_as(TaskDisposition::Undone, &task),
     );
-    assert!(!frame.exists() && !record.exists(), "undone");
+    assert!(!frame.exists(), "undone");
+    assert!(opening().parts.is_empty(), "its placement undone too");
     h.stop();
 }
 
@@ -194,7 +203,13 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
             task: task.clone(),
             status: TaskStatus::Succeeded,
             result: Some(TaskResult {
-                summary: "Drew it.\n## Beyond the focus\nA note on the frame.".to_string(),
+                summary: serde_json::json!({
+                    "verdict": "pass",
+                    "findings": [],
+                    "report": "Drew it.",
+                    "beyond_focus": [{"path": "notes.md", "why": "A note on the frame."}],
+                })
+                .to_string(),
                 outputs: vec![RunOutput {
                     name: "frame".to_string(),
                     path: "image-1.png".to_string(),
@@ -209,7 +224,15 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
     );
     h.until("the task lands", &landed_as(TaskDisposition::Landed, &task));
     let root = h.rig.project.root.clone();
-    assert!(root.join(".polywright/items/shot/opening.toml").exists());
+    // The item is placed in the model once the files landed.
+    let opening =
+        polywright_core::store::ItemStore::load_item(&h.rig.store.inner, &key("shot/opening"))
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        opening.parts[0].path.as_str(),
+        "art/shots/opening-frame.png"
+    );
     assert!(root.join("art/shots/opening-frame.png").exists());
     assert!(root.join("notes.md").exists());
     assert!(!root.join(".polywright/agents/helper.toml").exists());
@@ -227,7 +250,13 @@ fn the_floor_puts_back_an_agent_s_own_state_writes_and_its_items_still_land() {
         "{:?}",
         result.notes
     );
-    assert_eq!(result.beyond_focus.as_deref(), Some("A note on the frame."));
+    let beyond = result.beyond_focus();
+    assert_eq!(beyond.len(), 1);
+    assert_eq!(
+        (beyond[0].path.as_str(), beyond[0].why.as_str()),
+        ("notes.md", "A note on the frame.")
+    );
+    assert_eq!(result.summary.lines().next(), Some("Drew it."));
     assert!(
         result.areas.contains(&"art/shots".to_string()),
         "{:?}",
@@ -463,12 +492,16 @@ fn the_models_a_graph_names_are_read_from_its_stages() {
         {"model": {"models": [{"provider": "p"}]}},
         {"name": "no model"}
     ]});
-    assert_eq!(named_models(&graph), ["a", "p/b"]);
+    // By bare name: the provider a saved design names is not where it runs.
+    assert_eq!(named_models(&graph), ["a", "b"]);
     let mut b = brush();
     b.provider = "p".to_string();
     b.model = "b".to_string();
     assert_eq!(uncovered(&graph, &[draws()], &[b.clone()]), vec![]);
+    // Any provider's model of that name covers it; another model doesn't.
     b.provider = "q".to_string();
+    assert_eq!(uncovered(&graph, &[draws()], &[b.clone()]), vec![]);
+    b.model = "c".to_string();
     assert_eq!(uncovered(&graph, &[draws()], &[b]), vec![draws()]);
     assert_eq!(describe_kinds(&[]), "none named");
     assert_eq!(describe_kinds(&artist().produces), "shot (its frame)");
@@ -551,7 +584,7 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     assert!(
         request.context[3]
             .1
-            .contains("acme/brush-1: takes text/*, image/*; produces image/png"),
+            .contains("brush-1 (acme): takes text/*, image/*; produces image/png"),
         "{}",
         request.context[3].1
     );
@@ -571,7 +604,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         "produces": [{"kind": "prop"}, {"kind": "shot", "slot": "nope"}],
         "graph": artist_graph()
     });
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     // Kinds the project doesn't have go back to the creator to fix.
     let fix = h.task_started();
     let again = h.rig.backend.wait_started(2)[1].clone();
@@ -585,7 +623,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
     );
     let mut fixed = draft.clone();
     fixed["produces"] = json!([]);
-    answer(&h, &fix, TaskStatus::Succeeded, &fixed.to_string());
+    answer(
+        &h,
+        &fix,
+        TaskStatus::Succeeded,
+        &super::routing::declared(fixed).to_string(),
+    );
     // It only reads and draws, so Balanced saves it as an assumption.
     let (text, is_error) = result(&mut h, "Done.", "c");
     assert!(!is_error, "{text}");
@@ -600,7 +643,12 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         json!([{"model": "brush-1"}]),
         "blueprint order is unchanged"
     );
-    assert_eq!(specialist.model_reason, "Its draw stage makes pictures.");
+    // No Muse model draws in this catalog: the stage keeps brush-1, said.
+    assert_eq!(
+        specialist.model_reason,
+        "Its draw stage makes pictures. PolyWright kept brush-1 on the draw stage: no Muse \
+         model handles its image/* in, image/* out."
+    );
     h.stop();
 }
 
@@ -626,7 +674,12 @@ fn a_design_over_kinds_that_can_t_be_read_says_why() {
         "model_reason": "Its draw stage makes pictures.",
         "graph": artist_graph()
     });
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     // Not the design's fault: the user and the call hear why at once.
     let notice = h.notice_message();
     assert!(
@@ -732,10 +785,7 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     );
     assert_eq!(
         request.graph["stages"][1]["layout"]["regions"],
-        json!([
-            {"name": "character", "kind": "pinned", "accepts": ["image/*"]},
-            {"name": "frames", "kind": "pinned", "accepts": ["image/*"]}
-        ])
+        json!([taking("character", "image/*"), taking("frames", "image/*")])
     );
     let inputs: Vec<&str> = request.graph["inputs"]
         .as_array()
@@ -748,6 +798,7 @@ fn a_kinds_specialist_with_needs_is_not_routed_to_one_model() {
     assert_eq!(
         inputs,
         [
+            "task",
             "items",
             "media",
             "panel",
@@ -950,22 +1001,21 @@ fn sound_designer() -> polywright_core::specialist::ProjectSpecialist {
         produces: Vec::new(),
         graph: json!({
             "entry": "plan",
-            "layout": {"regions": [
-                {"name": "task", "kind": "pinned"},
-                {"name": "items", "kind": "pinned", "accepts": ["*/*"]},
-                {"name": "sounds", "kind": "pinned", "accepts": ["audio/*"]}
-            ]},
+            "inputs": [task_input()],
+            "layout": layout(vec![pinned("task"), taking("items", "*/*"), taking("sounds", "audio/*")]),
             "stages": [
                 {"name": "plan", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": ["context_write"],
-                 "layout": {"regions": [{"name": "task"}, {"name": "items", "accepts": ["*/*"]}]}},
+                 "layout": layout(vec![pinned("task"), taking("items", "*/*")])},
                 {"name": "generate", "mode": "output", "require_output": true, "allow_complete": true, "tools": ["submit_output"],
-                 "layout": {"regions": [{"name": "task"}]},
+                 "layout": layout(vec![pinned("task")]),
                  "model": {"models": [{"provider": "acme", "model": "sfx-1"}]},
                  "output_routing": {"audio/*": "sounds"},
                  "output": {"artifacts": [{"name": "sound", "mime_type": "audio/*", "required": true}]}}
             ],
             "edges": [{"name": "generate", "from": "plan", "to": "generate"}]
         }),
+        // Saved before stages were declared: its needs say what it makes.
+        stages: Vec::new(),
         ..artist()
     }
 }

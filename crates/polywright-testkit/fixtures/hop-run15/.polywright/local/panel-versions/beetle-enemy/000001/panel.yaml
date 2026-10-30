@@ -1,0 +1,75 @@
+panel_id: beetle-enemy
+title: Beetle Enemy
+description: Watch the beetle walk and idle, repaint its sprite, and tune its real patrol code.
+layout:
+  split:
+    a:
+      split:
+        a:
+          split:
+            a: sheet
+            b: playback
+            direction: horizontal
+            ratio: 0.55
+        b: frames
+        direction: vertical
+        ratio: 0.7
+    b: details
+    direction: horizontal
+    ratio: 0.65
+header:
+  - component: view.agent_status
+    bind:
+      item: agent/sprite-artist
+  - controllers:
+      - pack: ctl.invoke
+        agent: sprite-artist
+        item: enemy/meadow-beetle
+        label: Regenerate
+        slot: sprite
+  - controllers:
+      - pack: ctl.invoke
+        agent: godot-developer
+        item: enemy/meadow-beetle
+        label: Change patrol code
+        prompt: Change patrol and fairness behavior in scripts/enemies/ and scenes/enemies/
+  - controllers:
+      - pack: ctl.run
+        command: command/tune-frog-hero-feel
+        label: Run in Godot
+components:
+  - slot: sheet
+    component: view.image_canvas
+    bind:
+      item: enemy/meadow-beetle
+      asset: sprite
+    controllers:
+      - ctl.pixel_edit
+      - ctl.navigate
+  - slot: playback
+    component: view.animation
+    bind:
+      item: enemy/meadow-beetle
+      asset: sprite
+    controllers:
+      - ctl.transport
+  - slot: frames
+    component: view.sprite_sheet
+    bind:
+      item: enemy/meadow-beetle
+      asset: sprite
+    controllers:
+      - ctl.sprite_frames
+  - slot: details
+    component: view.field_grid
+    bind:
+      item: enemy/meadow-beetle
+    props:
+      fields:
+        - title
+        - description
+    controllers:
+      - pack: ctl.field_edit
+        fields:
+          - title
+          - description

@@ -12,7 +12,6 @@ fn model(provider: &str, id: &str) -> StagePick {
             provider: provider.to_string(),
             model: id.to_string(),
         },
-        bare: true,
     }
 }
 
@@ -246,4 +245,37 @@ fn a_pinned_model_marked_unfit_or_outdone_by_one_made_for_the_purpose_is_not_cov
         &both,
         &none
     ));
+}
+
+#[test]
+fn a_stage_that_names_no_models_is_routed_over_the_whole_catalog() {
+    let snapshot = snapshot();
+    let render = StageNeed {
+        purpose: None,
+        stage: "render".to_string(),
+        reads: Vec::new(),
+        writes: vec!["image/*".to_string()],
+        tools: false,
+        clarity: Default::default(),
+    };
+    let routed = stage_status_declared(&render, &[], &snapshot, &UnfitMarks::default());
+    assert_eq!(routed.stage, "render");
+    assert!(
+        matches!(routed.status, CapabilityStatus::Available { .. }),
+        "{:?}",
+        routed.status
+    );
+}
+
+#[test]
+fn a_saved_agent_whose_output_workflow_is_broken_is_not_run() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let mut agent = crate::tests::routing::mine("tidy", Vec::new(), true);
+    // It hands back, but names no first stage.
+    agent.graph["entry"] = serde_json::json!("");
+    let refused = unit.service.ready(&agent).err().unwrap_or_default();
+    assert!(
+        refused.starts_with("This saved agent has an invalid output workflow: "),
+        "{refused}"
+    );
 }

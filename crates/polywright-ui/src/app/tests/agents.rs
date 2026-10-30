@@ -353,7 +353,7 @@ fn a_proposal_shows_what_the_specialist_may_do_and_needs() {
     assert!(rig.has_label("Saved as .polywright/agents/mesh-checker.toml"));
     assert!(rig.has_label_containing("Tools: read_file (allow), list_dir (allow)"));
     assert!(rig.has_label("Content: model/obj (Read) — it reads the meshes"));
-    assert!(rig.has_label("First model: openai/gpt-4o"));
+    assert!(rig.has_label("First model: gpt-4o"));
     assert!(rig.has_label(
         "Region brief: pinned, 5% (the plan every stage follows; keeps when continued)"
     ));

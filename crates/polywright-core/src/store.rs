@@ -3,19 +3,22 @@
 //! ```text
 //! .polywright/
 //!   project.toml          the manifest (commit it)
-//!   workspace.toml        the panels' order, and which are accepted (commit it)
-//!   panels/               one JSON file per panel (commit it)
+//!   workspace.yaml        the panels' order, and which are accepted (commit it)
+//!   panels/               one YAML spec per panel (commit it)
 //!   decisions.jsonl       the decision ledger, append-only (commit it)
 //!   agents/               one TOML file per project specialist (commit it)
-//!   kinds/                one TOML file per project kind (commit it)
-//!   items/<kind>/         one TOML record per item of that kind (commit it)
+//!   kinds/                one YAML file per project kind (commit it)
+//!   items/<kind>/         one YAML record per item of that kind (commit it)
 //!   mime_types.toml       the project's own mime rows, `[mime_types]` (commit it)
+//!   reads.json            where the code reads each bound value, the binding
+//!                         manifest (polywright_context::bound::reads; commit it)
 //!   .gitignore            ignores the entries below, and worktrees/
 //!   conversations/        transcripts, append-only JSONL (may hold sensitive text)
 //!   tasks/                one JSON record per task
 //!   local/panels/         panels kept on this machine only
 //!   local/blobs/<sha256>  bytes not yet kept as a project file, such as
 //!                         what was dropped into a conversation
+//!   local/log/            the mutation log (polywright_context::log)
 //!   local/creation.json   setting the project up, while it runs
 //!   local/jobs.json       the jobs that recur in the project (crate::jobs)
 //!   local/panel-versions/ the last versions of each panel (crate::panel_versions)
@@ -25,7 +28,8 @@
 //!
 //! [`StateStore`] keeps what PolyWright itself runs on; [`ItemStore`] keeps
 //! the project's kinds and items (see [`crate::kind`] and [`crate::item`])
-//! and the blob cache.
+//! and the blob cache. Both live in `polywright-context`, which is the one
+//! writer of kinds and items (`polywright_context::Store::apply`).
 //!
 //! Tasks work in workspaces outside the project
 //! (`polywright_landing::FsLander`). Older versions kept git worktrees in
@@ -35,7 +39,6 @@
 //! Nothing writes here until the user agrees to [`StateStore::init`].
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -50,19 +53,21 @@ use crate::item::{ItemKey, ItemRecord};
 use crate::jobs::{JOBS_FILE, Jobs};
 use crate::kind::{KindDef, KindId};
 use crate::manifest::ProjectManifest;
-use crate::pipeline::{PIPELINES_DIR, PanelPlan};
 use crate::specialist::ProjectSpecialist;
 use crate::task::TaskRecord;
 use crate::workspace::{WorkspaceFile, WorkspaceManifest};
-use crate::{ConversationId, MARKER_DIR, TaskId};
-use pipeui_core::path::ProjectPath;
+use crate::{ConversationId, MARKER_DIR};
+use panel_spec::path::ProjectPath;
+use polywright_context::backend::{FsItems, MemoryItems, WriteToken, file_stem, invalid, io};
+pub(crate) use polywright_context::backend::{is_record_id, list_files};
+use polywright_context::bound::reads::{CodeReads, READS_FILE};
 
-mod adopted;
-mod items;
 mod panels;
 
-pub use adopted::MAX_ADOPTED_BYTES;
-pub use items::blob_path;
+pub use polywright_context::backend::{
+    BLOBS_DIR, GITIGNORE, GITIGNORE_FILE, ITEMS_DIR, ItemStore, KINDS_DIR, LOG_DIR,
+    MAX_ADOPTED_BYTES, MIME_TYPES_FILE, StoreError, blob_path,
+};
 
 /// One line of a conversation transcript.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,31 +124,6 @@ impl TranscriptRecord {
             Self::Message { .. } | Self::ModelItems { .. } => None,
         }
     }
-}
-
-/// Why project state could not be read or written.
-#[derive(Debug, thiserror::Error)]
-pub enum StoreError {
-    /// The project has no `.polywright/` directory yet.
-    #[error("this project has no {MARKER_DIR} directory yet")]
-    NotInitialized,
-    /// A file could not be read or written.
-    #[error("could not access {}: {source}", path.display())]
-    Io {
-        /// The file.
-        path: PathBuf,
-        /// The underlying error.
-        #[source]
-        source: std::io::Error,
-    },
-    /// A file's contents are not valid.
-    #[error("{} is not valid: {message}", path.display())]
-    Invalid {
-        /// The file.
-        path: PathBuf,
-        /// What is wrong with it.
-        message: String,
-    },
 }
 
 /// Reads and writes a project's state, its kinds and items included.
@@ -204,63 +184,19 @@ pub trait StateStore: ItemStore + Send + Sync {
     fn load_jobs(&self) -> Result<Option<Jobs>, StoreError>;
     /// Write or replace the project's jobs.
     fn save_jobs(&self, jobs: &Jobs) -> Result<(), StoreError>;
-    /// Every panel designer task's plan still kept, by task id.
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError>;
-    /// Write or replace a panel designer task's plan, keyed by its task.
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError>;
-    /// Forget the plan of the panel designer task `task`, which has ended.
-    /// Forgetting one that is not there is not an error.
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError>;
-}
-
-/// Reads and writes a project's kinds, items, blob cache and mime rows.
-pub trait ItemStore: Send + Sync {
-    /// The project's own kinds, by id; none before any is saved. A file
-    /// that does not parse, or holds a kind other than the one it is named
-    /// after, is skipped with a warning. They are not checked against each
-    /// other here: [`crate::kind::KindCatalog::with_project`] does that.
-    fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError>;
-    /// Write or replace a project kind, keyed by its id.
-    fn save_kind(&self, kind: &KindDef) -> Result<(), StoreError>;
-    /// Remove the project kind `id`; its items stay. Removing one that is
-    /// not there is not an error.
-    fn remove_kind(&self, id: &KindId) -> Result<(), StoreError>;
-    /// The item `key`, or `None` when it has no record.
-    fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError>;
-    /// Every item of `kind`, by id. A record that does not parse, or is
-    /// not the item its file is named after, is skipped with a warning.
-    fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError>;
-    /// Every item of every kind, by kind and then id.
-    fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError>;
-    /// Write or replace an item's record, keyed by its kind and id. The
-    /// record is not checked against its kind here.
-    fn save_item(&self, item: &ItemRecord) -> Result<(), StoreError>;
-    /// Remove the item `key`'s record; its parts' files stay. Removing one
-    /// that is not there is not an error.
-    fn remove_item(&self, key: &ItemKey) -> Result<(), StoreError>;
-    /// Keep `bytes` in the blob cache under `sha256`, which must be their
-    /// SHA-256 in lowercase hex, and say where they are. Keeping bytes the
-    /// cache has already is not an error, and does not write them again.
-    fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError>;
-    /// The bytes the blob cache keeps under `sha256`, or `None` when it
-    /// has none. Bytes that no longer hash to `sha256` are refused.
-    fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError>;
-    /// The project's own mime rows: the `[mime_types]` table of
-    /// [`MIME_TYPES_FILE`], laid out as in a Leviath config or blueprint.
-    /// Empty when there is none.
-    fn load_mime_rows(&self) -> Result<toml::Table, StoreError>;
-    /// Replace the project's own mime rows.
-    fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError>;
+    /// The project's binding manifest: where its code reads each bound
+    /// value (empty before any is kept).
+    fn load_reads(&self) -> Result<CodeReads, StoreError>;
+    /// Write or replace the project's binding manifest.
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError>;
 }
 
 /// The manifest's file name in `.polywright/`.
 pub const MANIFEST_FILE: &str = "project.toml";
 /// The generated workspace's file name in `.polywright/`.
-pub const WORKSPACE_FILE: &str = "workspace.toml";
+pub const WORKSPACE_FILE: &str = "workspace.yaml";
 /// The decision ledger's file name in `.polywright/`.
 pub const DECISIONS_FILE: &str = "decisions.jsonl";
-/// The ignore file that keeps local state out of git.
-pub const GITIGNORE_FILE: &str = ".gitignore";
 /// The transcripts' directory in `.polywright/`.
 pub const CONVERSATIONS_DIR: &str = "conversations";
 /// The task records' directory in `.polywright/`.
@@ -268,20 +204,6 @@ pub const TASKS_DIR: &str = "tasks";
 /// The project specialists' directory in `.polywright/`, committed with the
 /// project's code.
 pub const AGENTS_DIR: &str = "agents";
-/// The project kinds' directory in `.polywright/`, committed with the
-/// project.
-pub const KINDS_DIR: &str = "kinds";
-/// The item records' directory in `.polywright/`, one folder per kind,
-/// committed with the project.
-pub const ITEMS_DIR: &str = "items";
-/// The blob cache's directory in `.polywright/`, on this machine only.
-pub const BLOBS_DIR: &str = "local/blobs";
-/// The project's own mime rows' file name in `.polywright/`.
-pub const MIME_TYPES_FILE: &str = "mime_types.toml";
-/// What [`GITIGNORE_FILE`] holds: transcripts may carry sensitive text, and
-/// task records and local panels belong to this machine, as do the git
-/// worktrees older versions left in `worktrees/`.
-pub const GITIGNORE: &str = "conversations/\ntasks/\nworktrees/\nlocal/\n";
 
 /// A transcript's file extension.
 const TRANSCRIPT_EXTENSION: &str = "jsonl";
@@ -289,8 +211,6 @@ const TRANSCRIPT_EXTENSION: &str = "jsonl";
 const TASK_EXTENSION: &str = "json";
 /// A project specialist's file extension.
 const SPECIALIST_EXTENSION: &str = "toml";
-/// A panel plan's file extension.
-const PLAN_EXTENSION: &str = "json";
 
 /// State in a project's `.polywright/` directory.
 ///
@@ -300,6 +220,8 @@ const PLAN_EXTENSION: &str = "json";
 /// is skipped with a warning rather than hiding everything else.
 pub struct FsStateStore {
     root: PathBuf,
+    /// Its kinds, items, blobs and mime rows.
+    items: FsItems,
 }
 
 impl FsStateStore {
@@ -307,6 +229,7 @@ impl FsStateStore {
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
+            items: FsItems::new(root),
         }
     }
 
@@ -463,28 +386,24 @@ impl StateStore for FsStateStore {
         Ok(tasks)
     }
 
-    /// `workspace.toml` and the panel files together; panels still inline
-    /// in an older `workspace.toml` are read as they are.
+    /// `workspace.yaml` and the panel files together.
     fn load_workspace(&self) -> Result<WorkspaceManifest, StoreError> {
         let path = self.file(WORKSPACE_FILE);
         let file: WorkspaceFile = match files::read_if_exists(&path).map_err(io(&path))? {
-            Some(text) => toml::from_str(&text).map_err(|e| invalid(&path, &e))?,
+            Some(text) => panel_spec::from_yaml(&text).map_err(|e| invalid(&path, &e))?,
             None => WorkspaceFile::default(),
         };
         Ok(file.assemble(panels::found(&self.root)?))
     }
 
-    /// `workspace.toml` first, then the panel files that changed, then the
-    /// removal of the ones the workspace no longer has, so inline panels
-    /// move to their files. Makes sure `.gitignore` keeps local panels out
+    /// `workspace.yaml` first, then the panel files that changed, then the
+    /// removal of the ones the workspace no longer has. Makes sure `.gitignore` keeps local panels out
     /// of git.
     fn save_workspace(&self, workspace: &WorkspaceManifest) -> Result<(), StoreError> {
         self.require()?;
         panels::ignore_local(&self.dir())?;
         let path = self.file(WORKSPACE_FILE);
-        // Each panel is an id and a flag; nothing in it can fail to serialize.
-        let text = toml::to_string_pretty(&WorkspaceFile::of(workspace))
-            .expect("a workspace file holds only strings and bools");
+        let text = panel_spec::yaml::to_yaml(&WorkspaceFile::of(workspace));
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))?;
         panels::write(&self.root, workspace)
     }
@@ -565,62 +484,21 @@ impl StateStore for FsStateStore {
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
     }
 
-    /// Every plan, by task id. A file that does not parse is skipped with a
-    /// warning.
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        let mut plans = Vec::new();
-        for path in list_files(&self.file(PIPELINES_DIR), PLAN_EXTENSION)? {
-            let text = std::fs::read_to_string(&path).map_err(io(&path))?;
-            match serde_json::from_str::<PanelPlan>(&text) {
-                Ok(plan) => plans.push(plan),
-                Err(error) => {
-                    let file = path.display();
-                    tracing::warn!(%file, %error, "skipped a panel plan that does not parse");
-                }
-            }
+    fn load_reads(&self) -> Result<CodeReads, StoreError> {
+        let path = self.file(READS_FILE);
+        match files::read_if_exists(&path).map_err(io(&path))? {
+            Some(text) => serde_json::from_str(&text).map_err(|e| invalid(&path, &e)),
+            None => Ok(CodeReads::default()),
         }
-        Ok(plans)
     }
 
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError> {
         self.require()?;
-        let path = self.record_path(PIPELINES_DIR, &plan.task.0, PLAN_EXTENSION)?;
-        // Strings, ids, lists and JSON values: nothing in it can fail.
-        let mut text = serde_json::to_string_pretty(plan).expect("a panel plan always serializes");
+        let path = self.file(READS_FILE);
+        // Strings and numbers: nothing in it can fail.
+        let mut text = serde_json::to_string_pretty(reads).expect("read sites always serialize");
         text.push('\n');
         files::write_atomic(&path, text.as_bytes()).map_err(io(&path))
-    }
-
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        let path = self.record_path(PIPELINES_DIR, &task.0, PLAN_EXTENSION)?;
-        match std::fs::remove_file(&path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(&path)(error)),
-            _ => Ok(()),
-        }
-    }
-}
-
-/// Whether `id` is safe as a file name: ASCII letters, digits, `-` and `_`,
-/// as every generated id is. Anything else (a separator, `..`) is refused.
-pub(crate) fn is_record_id(id: &str) -> bool {
-    !id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// Maps an I/O error on `path` to a [`StoreError::Io`].
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> StoreError + '_ {
-    move |source| StoreError::Io {
-        path: path.to_path_buf(),
-        source,
-    }
-}
-
-fn invalid(path: &Path, error: &dyn std::fmt::Display) -> StoreError {
-    StoreError::Invalid {
-        path: path.to_path_buf(),
-        message: error.to_string().trim().to_string(),
     }
 }
 
@@ -648,34 +526,10 @@ fn read_jsonl(
     Ok(())
 }
 
-/// The entries of `dir` with `extension`, sorted by name; none when `dir`
-/// does not exist.
-fn list_files(dir: &Path, extension: &str) -> Result<Vec<PathBuf>, StoreError> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(io(dir)(error)),
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension() == Some(OsStr::new(extension)))
-        .collect();
-    paths.sort();
-    Ok(paths)
-}
-
 fn modified(path: &Path) -> SystemTime {
     std::fs::metadata(path)
         .and_then(|metadata| metadata.modified())
         .unwrap_or(SystemTime::UNIX_EPOCH)
-}
-
-fn file_stem(path: &Path) -> String {
-    path.file_stem()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned()
 }
 
 #[derive(Default)]
@@ -689,11 +543,7 @@ struct Memory {
     specialists: BTreeMap<String, ProjectSpecialist>,
     creation: Option<CreationRecord>,
     jobs: Option<Jobs>,
-    plans: BTreeMap<TaskId, PanelPlan>,
-    kinds: BTreeMap<KindId, KindDef>,
-    items: BTreeMap<ItemKey, ItemRecord>,
-    blobs: BTreeMap<String, Vec<u8>>,
-    mime_rows: toml::Table,
+    reads: CodeReads,
 }
 
 /// State held in memory: for tests, and for a session the user chose not to
@@ -701,6 +551,8 @@ struct Memory {
 #[derive(Default)]
 pub struct MemoryStateStore {
     state: Mutex<Memory>,
+    /// Its kinds, items, blobs and mime rows.
+    items: MemoryItems,
 }
 
 impl MemoryStateStore {
@@ -806,18 +658,64 @@ impl StateStore for MemoryStateStore {
         self.with(|m| m.jobs = Some(jobs.clone()));
         Ok(())
     }
-    fn load_panel_plans(&self) -> Result<Vec<PanelPlan>, StoreError> {
-        Ok(self.with(|m| m.plans.values().cloned().collect()))
+    fn load_reads(&self) -> Result<CodeReads, StoreError> {
+        Ok(self.with(|m| m.reads.clone()))
     }
-    fn save_panel_plan(&self, plan: &PanelPlan) -> Result<(), StoreError> {
-        self.with(|m| m.plans.insert(plan.task.clone(), plan.clone()));
-        Ok(())
-    }
-    fn remove_panel_plan(&self, task: &TaskId) -> Result<(), StoreError> {
-        self.with(|m| m.plans.remove(task));
+    fn save_reads(&self, reads: &CodeReads) -> Result<(), StoreError> {
+        self.with(|m| m.reads = reads.clone());
         Ok(())
     }
 }
+
+/// Forwards [`ItemStore`] to the store's kinds and items.
+macro_rules! forward_items {
+    ($store:ty) => {
+        impl ItemStore for $store {
+            fn load_kinds(&self) -> Result<Vec<KindDef>, StoreError> {
+                self.items.load_kinds()
+            }
+            fn write_kind(&self, kind: &KindDef, token: WriteToken) -> Result<(), StoreError> {
+                self.items.write_kind(kind, token)
+            }
+            fn delete_kind(&self, id: &KindId, token: WriteToken) -> Result<(), StoreError> {
+                self.items.delete_kind(id, token)
+            }
+            fn load_item(&self, key: &ItemKey) -> Result<Option<ItemRecord>, StoreError> {
+                self.items.load_item(key)
+            }
+            fn load_items(&self, kind: &KindId) -> Result<Vec<ItemRecord>, StoreError> {
+                self.items.load_items(kind)
+            }
+            fn load_all_items(&self) -> Result<Vec<ItemRecord>, StoreError> {
+                self.items.load_all_items()
+            }
+            fn write_item(&self, item: &ItemRecord, token: WriteToken) -> Result<(), StoreError> {
+                self.items.write_item(item, token)
+            }
+            fn delete_item(&self, key: &ItemKey, token: WriteToken) -> Result<(), StoreError> {
+                self.items.delete_item(key, token)
+            }
+            fn put_blob(&self, sha256: &str, bytes: &[u8]) -> Result<ProjectPath, StoreError> {
+                self.items.put_blob(sha256, bytes)
+            }
+            fn load_blob(&self, sha256: &str) -> Result<Option<Vec<u8>>, StoreError> {
+                self.items.load_blob(sha256)
+            }
+            fn load_mime_rows(&self) -> Result<toml::Table, StoreError> {
+                self.items.load_mime_rows()
+            }
+            fn save_mime_rows(&self, rows: &toml::Table) -> Result<(), StoreError> {
+                self.items.save_mime_rows(rows)
+            }
+            fn project_root(&self) -> Option<PathBuf> {
+                self.items.project_root()
+            }
+        }
+    };
+}
+
+forward_items!(FsStateStore);
+forward_items!(MemoryStateStore);
 
 #[cfg(test)]
 mod tests;

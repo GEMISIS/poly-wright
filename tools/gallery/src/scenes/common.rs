@@ -109,7 +109,15 @@ pub fn answer(stage: &mut Stage, startup: Startup) {
     stage.emit(Event::ProjectConfig(startup.config));
     stage.emit(Event::Tasks(startup.tasks));
     stage.emit(Event::Decisions(startup.decisions));
+    // The panels, checked against Northstar's model (or the scene's own).
+    let views = startup.workspace.views.clone();
     stage.emit(Event::Workspace(startup.workspace));
+    if !views.is_empty() {
+        if stage.model().is_none() {
+            stage.use_model(crate::studio::model());
+        }
+        super::kit::list(stage, &views);
+    }
     stage.emit(listed(""));
     stage.settle();
     stage.drain_commands();

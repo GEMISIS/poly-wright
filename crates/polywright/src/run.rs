@@ -12,12 +12,12 @@ use clap::error::ErrorKind;
 use polywright_core::profile::{BaseDirs, Profile};
 use polywright_core::recents::{self, RecentsStore};
 use polywright_core::{Project, Repaint, WorkerLink};
-use polywright_project_agent::{PanelValidator, model_tools, panel_check};
+use polywright_project_agent::model_tools;
 use polywright_ui::LaunchConfig;
 
 use crate::chat::{Session, StdinKeyboard};
 use crate::cli::{
-    self, ChatArgs, Cli, CliCommand, InfoArgs, KeyArgs, ModelsMcpArgs, NewArgs, PanelCheckArgs,
+    self, ChatArgs, Cli, CliCommand, ContextMcpArgs, InfoArgs, KeyArgs, ModelsMcpArgs, NewArgs,
     SandboxAction, SetupArgs, SurfaceTestArgs, WindowArgs,
 };
 use crate::headless::ServiceRequest;
@@ -116,10 +116,6 @@ pub struct Host<'a> {
     /// Starts the app `surface-test` checks. The binary passes
     /// [`surface_test::spawn_app`].
     pub spawn_app: &'a SpawnApp,
-    /// Makes the panel check `panel-check-mcp` serves: the binary passes
-    /// the one the service checks panels with, and the transform runner
-    /// its smoke test uses the panels with (none skips the smoke test).
-    pub panel_validator: &'a dyn Fn() -> PanelChecks,
 }
 
 /// What a headless command needs to reach the service.
@@ -174,7 +170,6 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         wait,
         wake,
         spawn_app,
-        panel_validator,
     } = host;
     let args = detach::without_process_serial(args);
     let child_args = detach::child_args(&args);
@@ -263,8 +258,8 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             SandboxAction::Reset => profile::reset(&profile, os, sandbox_tools, out),
         },
         Some(CliCommand::SurfaceTest(args)) => run_surface_test(args, spawn_app, out),
-        Some(CliCommand::PanelCheck(args)) => run_panel_check(args, panel_validator(), stdin, out),
         Some(CliCommand::ModelsMcp(args)) => run_models_mcp(args, stdin, out),
+        Some(CliCommand::ContextMcp(args)) => run_context_mcp(args, stdin, out),
         None => run_start(cli.window, cli.new_project, &gui),
     };
     match result {
@@ -372,23 +367,6 @@ fn run_surface_test(
     surface_test::run(&request, spawn, out)
 }
 
-/// Serve the panel builders' check over MCP until stdin ends.
-fn run_panel_check(
-    args: PanelCheckArgs,
-    (validate, runner): PanelChecks,
-    stdin: Box<dyn BufRead + Send>,
-    out: &mut dyn Write,
-) -> anyhow::Result<()> {
-    let site = panel_check::CheckSite {
-        work: args.work,
-        project: args.project,
-        storage: panel_check::storage_of(&args.storage).unwrap_or_default(),
-        look_wait: polywright_project_agent::LOOK_WAIT,
-    };
-    let runner = runner.as_deref();
-    Ok(panel_check::serve(&validate, runner, &site, stdin, out)?)
-}
-
 /// Serve the agent creator's model tools over MCP until stdin ends.
 fn run_models_mcp(
     args: ModelsMcpArgs,
@@ -400,12 +378,20 @@ fn run_models_mcp(
     Ok(model_tools::serve(&desk, wait, stdin, out)?)
 }
 
-/// What checks a panel: its validator, and the transform runner its smoke
-/// test uses it with.
-pub type PanelChecks = (
-    PanelValidator,
-    Option<Arc<dyn pipeui_core::host::TransformRunner>>,
-);
+/// Serve the model store to an agent's run over MCP until stdin ends.
+fn run_context_mcp(
+    args: ContextMcpArgs,
+    stdin: Box<dyn BufRead + Send>,
+    out: &mut dyn Write,
+) -> anyhow::Result<()> {
+    let site = polywright_project_agent::context_mcp::ContextSite {
+        project: args.project,
+        run: args.run,
+    };
+    Ok(polywright_project_agent::context_mcp::serve(
+        &site, stdin, out,
+    )?)
+}
 
 /// What `chat` reads from.
 struct Typing {

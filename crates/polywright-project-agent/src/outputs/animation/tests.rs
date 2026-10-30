@@ -1,11 +1,12 @@
 //! An animated part's staged frames, landed on its item.
 
+use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use polywright_core::TaskId;
 use polywright_core::kind::KindCatalog;
-use polywright_core::kind::animation::job::{AnimationAsk, Budget};
+use polywright_core::kind::animation::job::AnimationAsk;
 use polywright_core::landing::Lander;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{
@@ -35,8 +36,8 @@ fn rig() -> (Unit, PathBuf) {
 fn job(kind_id: &str, ask: &AnimationAsk) -> AnimationJob {
     let catalog = KindCatalog::with_project(animated_kinds()).0;
     let slot = catalog.get(kind_id).unwrap().parts[0].clone();
-    let spec = slot.animation.as_ref().unwrap();
-    AnimationJob::plan((&kind(kind_id), &slot.name), spec, ask, None).unwrap()
+    let spec = slot.animation().unwrap();
+    AnimationJob::plan((&kind(kind_id), &slot.name), &spec, ask, None).unwrap()
 }
 
 fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
@@ -46,8 +47,10 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         from: Vec::new(),
         target: target.map(key),
         slot: None,
+        count: None,
         prompt: "Animate a knight".to_string(),
         animation: Some(job),
+        pieces: None,
         makes: Vec::new(),
     };
     TaskRecord {
@@ -102,17 +105,13 @@ fn keep(unit: &Unit, record: &TaskRecord) -> TaskResult {
 
 fn whole() -> AnimationAsk {
     AnimationAsk {
-        budget: Budget::Cheap,
         ..AnimationAsk::default()
     }
 }
 
 fn spec(kind_id: &str) -> AnimationSpec {
     let catalog = KindCatalog::with_project(animated_kinds()).0;
-    catalog.get(kind_id).unwrap().parts[0]
-        .animation
-        .clone()
-        .unwrap()
+    catalog.get(kind_id).unwrap().parts[0].animation().unwrap()
 }
 
 fn counts(animation: &Animation) -> Vec<(&str, usize)> {
@@ -154,20 +153,26 @@ fn a_run_s_planned_frames_land_as_the_target_s_sheet_and_index() {
         ".pw-animation/walk-9.png was left out",
         ".pw-animation/notes.txt was left out",
         ".pw-animation/walk-3.png wasn't kept",
-        "walk frame 3 wasn't drawn, so it is blank.",
+        "walk frame 3 wasn't drawn, so the state has 2 of its 3 frames.",
+        // What was written is held to the contract, and the findings said
+        // with it: the state short of a frame, the sheet short of its grid.
+        "hero/knight's sprite doesn't hold to its contract yet:\nhero/knight's sprite at \
+         /states/1/frames: expected 3 frames, found 2 frames\nhero/knight's sprite at the \
+         whole: expected a sheet of exactly 12x8 pixels",
     ] {
         assert!(says(notes, said), "{said}: {notes:?}");
     }
-    assert_eq!(notes.len(), 5, "{notes:?}");
+    assert_eq!(notes.len(), 6, "{notes:?}");
+    // Live run 6: the frog's idle came back with 2 of its 4 frames and its
+    // index listed 4, two of them blank. A frame not drawn is no frame.
     assert_eq!(
         result.summary,
-        "Kept as hero/knight: 4 of the 5 frames planned, with the index."
+        "Kept as hero/knight: 4 of the 5 frames planned, with the index. Only what came \
+         back is indexed: walk has 2 of 3 frames; the frames missing are being drawn on \
+         their own, once."
     );
     assert!(!dir.join(STAGING).exists(), "the staging folder is gone");
-    let knight = FsStateStore::new(&dir)
-        .load_item(&key("hero/knight"))
-        .unwrap()
-        .unwrap();
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
     let paths: Vec<&str> = knight.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(
         paths,
@@ -178,7 +183,7 @@ fn a_run_s_planned_frames_land_as_the_target_s_sheet_and_index() {
         ]
     );
     let read = files::read(&dir, &knight, "sprite", &spec("hero"));
-    assert_eq!(counts(&read), [("idle", 2), ("walk", 3)]);
+    assert_eq!(counts(&read), [("idle", 2), ("walk", 2)]);
     assert_eq!(read.states[0].frames[0].dimensions(), (4, 4));
     assert_eq!(
         read.states[0].frames[0].get_pixel(0, 0).0[..3],
@@ -264,6 +269,7 @@ fn a_planned_state_a_worker_drew_none_of_lands_the_rest_and_is_owed() {
         Some(crate::redraw::Undrawn {
             item: Some(key("hero/knight")),
             states: vec!["walk".to_string()],
+            short: Vec::new(),
         })
     );
     assert_eq!(
@@ -302,6 +308,94 @@ fn a_planned_state_a_worker_drew_none_of_lands_the_rest_and_is_owed() {
 }
 
 #[test]
+fn a_frame_that_is_the_one_before_saved_again_is_no_frame_and_the_state_is_owed_it() {
+    // Live run 6: the frog's walk 1 and 2, and the beetle's hop 2 and 3,
+    // were byte for byte the same file: the keep step saved the last
+    // picture again when the draw made no new one.
+    let (unit, dir) = rig();
+    let same = drawn(16);
+    stage(
+        &dir,
+        &[
+            ("key.png", drawn(16)),
+            ("idle-1.png", same.clone()),
+            ("idle-2.png", same),
+            ("walk-1.png", drawn(16)),
+            ("walk-2.png", drawn(16)),
+            ("walk-3.png", drawn(16)),
+        ],
+    );
+    let record = record(job("hero", &whole()), Some("hero/knight"));
+    let mut result = TaskResult::default();
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    assert!(
+        says(
+            &result.notes,
+            ".pw-animation/idle-2.png is the same picture as .pw-animation/idle-1.png, so it \
+             wasn't kept as a new frame."
+        ),
+        "{:?}",
+        result.notes
+    );
+    assert_eq!(
+        kept.undrawn.unwrap().short,
+        [("idle".to_string(), "1 of 2 frames".to_string())]
+    );
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let read = files::read(&dir, &knight, "sprite", &spec("hero"));
+    assert_eq!(counts(&read), [("idle", 1), ("walk", 3)]);
+    // The frame kept is the picture drawn, never a blank.
+    assert_ne!(read.states[0].frames[0], RgbaImage::new(4, 4));
+}
+
+#[test]
+fn a_redraw_of_the_frames_a_state_lacks_keeps_those_it_has() {
+    let (unit, dir) = rig();
+    let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("hero/knight")));
+    stage(
+        &dir,
+        &[
+            ("key.png", drawn(16)),
+            ("idle-1.png", drawn(16)),
+            ("idle-2.png", drawn(16)),
+            ("walk-1.png", drawn(16)),
+        ],
+    );
+    land(&unit, job("hero", &whole()));
+    let knight = || made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let first = files::read(&dir, &knight(), "sprite", &spec("hero"));
+    assert_eq!(counts(&first), [("idle", 2), ("walk", 1)]);
+    // The redraw is planned against the part as it is: walk's frames 2-3.
+    let catalog = KindCatalog::with_project(animated_kinds()).0;
+    let slot = catalog.get("hero").unwrap().parts[0].clone();
+    let index = files::load_index(&dir, &knight(), "sprite").map(|(_, index)| index);
+    let ask = AnimationAsk {
+        state: Some("walk".to_string()),
+        missing: true,
+        ..whole()
+    };
+    let redraw = AnimationJob::plan(
+        (&kind("hero"), "sprite"),
+        &slot.animation().unwrap(),
+        &ask,
+        index.as_ref(),
+    )
+    .unwrap();
+    assert_eq!(redraw.states[0].frames, [2, 3]);
+    stage(
+        &dir,
+        &[("walk-2.png", drawn(16)), ("walk-3.png", drawn(16))],
+    );
+    let result = land(&unit, redraw);
+    assert_eq!(result.notes, Vec::<String>::new());
+    let second = files::read(&dir, &knight(), "sprite", &spec("hero"));
+    assert_eq!(counts(&second), [("idle", 2), ("walk", 3)]);
+    assert_eq!(second.states[1].frames[0], first.states[1].frames[0]);
+}
+
+#[test]
 fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let (unit, dir) = rig();
     let mut blob = item("slime/blob");
@@ -309,10 +403,7 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     FsStateStore::new(&dir).save_item(&blob).unwrap();
     let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("slime/blob")));
     let frames = || {
-        let blob = FsStateStore::new(&dir)
-            .load_item(&key("slime/blob"))
-            .unwrap()
-            .unwrap();
+        let blob = made(&dir).load_item(&key("slime/blob")).unwrap().unwrap();
         files::read(&dir, &blob, "body", &spec("slime"))
     };
     stage(
@@ -362,8 +453,8 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let ask = AnimationAsk {
         state: Some("wiggle".to_string()),
         frame: Some(2),
-        budget: Budget::Full,
         redraw: None,
+        ..AnimationAsk::default()
     };
     let mut alone = job("slime", &ask);
     alone.key = KeyPose::Keep;
@@ -372,10 +463,7 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let result = land(&unit, alone.clone());
     assert_eq!(result.notes, Vec::<String>::new());
     assert_eq!(frames().key, kept);
-    let blob = FsStateStore::new(&dir)
-        .load_item(&key("slime/blob"))
-        .unwrap()
-        .unwrap();
+    let blob = made(&dir).load_item(&key("slime/blob")).unwrap().unwrap();
     let paths: Vec<&str> = blob.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(
         paths,
@@ -413,7 +501,7 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
     // A record that can't be read.
     let records = dir.join(".polywright/items/hero");
     std::fs::create_dir_all(&records).unwrap();
-    std::fs::write(records.join("knight.toml"), "not = [toml").unwrap();
+    std::fs::write(records.join("knight.yaml"), "not: [yaml").unwrap();
     stage(&dir, &[("key.png", drawn(8))]);
     let unread = keep(&unit, &record(job("hero", &whole()), Some("hero/knight")));
     assert!(unread.notes[0].starts_with("PolyWright couldn't read hero/knight"));
@@ -455,4 +543,91 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
         .animation = None;
     keep_as(&unit, &plain, failed);
     assert!(dir.join(STAGING).exists());
+}
+
+#[test]
+fn what_is_left_out_is_said_for_one_state_and_for_many() {
+    assert_eq!(left_out(&[]), "");
+    let many = left_out(&["walk".to_string(), "jump".to_string()]);
+    assert!(
+        many.contains("leaves them out; each is being redrawn on their own"),
+        "{many}"
+    );
+    let one = left_out(&["walk".to_string()]);
+    assert!(
+        one.contains("leaves it out; it is being redrawn on its own"),
+        "{one}"
+    );
+    let short = [("walk".to_string(), "1 of 3 frames".to_string())];
+    assert_eq!(
+        fewer(&short),
+        " Only what came back is indexed: walk has 1 of 3 frames; the frames missing are \
+         being drawn on their own, once."
+    );
+    assert_eq!(fewer(&[]), "");
+}
+
+#[test]
+fn a_frame_s_rules_are_its_spec_s_size_and_none_without_one() {
+    let spec = spec("hero");
+    let rules = frame_rules(&spec, None).unwrap();
+    assert_eq!(rules.size(), spec.frame_dimensions().unwrap());
+    assert!(
+        rules.alpha && !rules.pixel_art,
+        "a transparent background when the part says none"
+    );
+    let mut no_size = spec;
+    no_size.frame_size = "big".to_owned();
+    assert_eq!(frame_rules(&no_size, None), None);
+}
+
+#[test]
+fn a_redraw_that_still_leaves_a_state_short_is_refused_whole() {
+    let (unit, dir) = rig();
+    let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("hero/knight")));
+    stage(
+        &dir,
+        &[
+            ("key.png", drawn(16)),
+            ("idle-1.png", drawn(16)),
+            ("idle-2.png", drawn(16)),
+            ("walk-1.png", drawn(16)),
+        ],
+    );
+    land(&unit, job("hero", &whole()));
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let catalog = KindCatalog::with_project(animated_kinds()).0;
+    let slot = catalog.get("hero").unwrap().parts[0].clone();
+    let index = files::load_index(&dir, &knight, "sprite").map(|(_, index)| index);
+    let ask = AnimationAsk {
+        state: Some("walk".to_string()),
+        missing: true,
+        redraw: Some(polywright_context::kind::animation::job::Redraw {
+            of: task(),
+            then: Vec::new(),
+        }),
+        ..whole()
+    };
+    let redraw = AnimationJob::plan(
+        (&kind("hero"), "sprite"),
+        &slot.animation().unwrap(),
+        &ask,
+        index.as_ref(),
+    )
+    .unwrap();
+    assert!(redraw.redraw.is_some());
+    // Its one redraw hands back one of the two frames walk lacks: the part
+    // still breaks its contract, and nothing of the redraw is kept.
+    stage(&dir, &[("walk-2.png", drawn(16))]);
+    let result = land(&unit, redraw);
+    let refused = result
+        .notes
+        .iter()
+        .find(|note| note.contains("on their one redraw the part still breaks its contract"))
+        .unwrap();
+    assert!(
+        refused.contains("at /states/1/frames: expected 3 frames, found 2 frames"),
+        "{refused}"
+    );
+    assert_eq!(result.summary, "", "nothing was kept");
 }

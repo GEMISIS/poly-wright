@@ -79,13 +79,13 @@ pub const DOMAINS: [DomainProfile; 7] = [
         ],
         panels: "a level or map editor, a sprite and asset board, a playtest or live view of the \
                  running game, the build and run commands, and the coder's tasks with what they \
-                 changed (the task-board recipe)",
+                 changed (the task-board preset)",
         agents: "sprite and tile artists, a level designer, sound effects and music, and a coder \
                  for gameplay",
         avoid: "",
         slice: "one playable level with the player and one enemy, each with a basic \
                  animation (idle and one move, a few frames each), one spell or attack, one \
-                 music loop and two sound effects, wired so the game runs",
+                 music loop and the sound effects the request names, wired so the game runs",
     },
     DomainProfile {
         id: "film",
@@ -186,32 +186,13 @@ pub const DOMAINS: [DomainProfile; 7] = [
         id: "software",
         name: "software",
         code: true,
-        markers: &[
-            "Cargo.toml",
-            "package.json",
-            "pyproject.toml",
-            "setup.py",
-            "go.mod",
-            "Gemfile",
-            "pom.xml",
-            "build.gradle",
-            "build.gradle.kts",
-            "CMakeLists.txt",
-            "Makefile",
-            "Package.swift",
-            "composer.json",
-            "pubspec.yaml",
-            "mix.exs",
-            "deno.json",
-            "*.csproj",
-            "*.sln",
-        ],
+        markers: &polywright_context::walk::SOFTWARE_MARKERS,
         extensions: &[
             "rs", "py", "js", "mjs", "ts", "tsx", "jsx", "go", "java", "kt", "c", "h", "cc", "cpp",
             "hpp", "cs", "swift", "rb", "php", "ex", "exs", "dart", "scala", "lua", "zig", "sh",
         ],
         panels: "its parts (crates, packages or modules) with what each does, the tests with \
-                 their latest results (the test-results recipe), the build and lint checks \
+                 their latest results, the build and lint checks \
                  (check-runner), and the coder's tasks with what they changed and where \
                  (task-board)",
         agents: "the built-in coder and investigator; a project agent only for work they don't \

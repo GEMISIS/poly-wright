@@ -32,7 +32,6 @@ use polywright_core::evidence::Surroundings;
 use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::panel_versions::ChangedBy;
-use polywright_core::pipeline::PanelPlan;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{BackendStatus, ProviderPreference};
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
@@ -49,19 +48,18 @@ use polywright_core::{
 };
 use tokio::runtime::Handle;
 
+use crate::ServiceParts;
 use crate::actions::{Actions, REPORT_EVERY};
 use crate::browse::Browser;
 use crate::budget::INLINE_MS;
 use crate::capabilities::{Request, SIGN_IN_EVERY_MS, SIGN_IN_TRIES};
 use crate::conversation::Conversation;
+use crate::designer::{LOOKS_EVERY_MS, PanelTask};
 use crate::editor::Editor;
-use crate::panel_watch::{POLL_EVERY_MS, Watch};
-use crate::pipeline::{BUILDERS_EVERY_MS, PanelTask};
-use crate::pipeui::Pipeui;
+use crate::panel_host::{Jobs, PanelHost};
 use crate::policy::{self, EffectivePreferences};
 use crate::specialists::Proposed;
 use crate::tasks::LiveTask;
-use crate::{PanelValidator, ServiceParts};
 
 /// Work for a blocking thread.
 pub(crate) type Job = Box<dyn FnOnce(&Arc<Service>) + Send>;
@@ -75,8 +73,8 @@ pub(crate) enum Target {
     Turn(ConversationId),
     /// A specialist task.
     Task(TaskId),
-    /// A pipeui panel's command run: the panel and the run.
-    Pipe(String, pipeui_core::engine::RunId),
+    /// A panel's command run: the panel and the run.
+    PanelRun(String, u64),
 }
 
 /// Everything the service tracks in memory.
@@ -104,11 +102,18 @@ pub(crate) struct State {
     /// The requests the user said no to this session ([`crate::declined`]).
     pub(crate) declined: Vec<crate::declined::Declined>,
     /// What a new project's panel designer is to be asked, from the proposal
-    /// the user accepted, until its planner starts or the Project Agent's
-    /// conversation opens.
+    /// the user accepted, until the Project Agent's conversation opens.
     pub(crate) starting_panels: Option<String>,
-    /// A new project's panel designer task, once its planner started while
-    /// the scaffolder builds, until the Project Agent's conversation opens.
+    /// The setup waiting on the model designer ([`crate::model_design`]).
+    pub(crate) pending_model: Option<crate::model_design::PendingModel>,
+    /// The setup waiting on the samples that measure its media models,
+    /// before the model designer runs ([`crate::probe`]).
+    pub(crate) measuring: Option<crate::probe::Measuring>,
+    /// The models sampled this session, by bare name, whatever came of
+    /// it: a model is measured at most once in a session.
+    pub(crate) probed: BTreeSet<String>,
+    /// A new project's panel designer task, while it makes the starting
+    /// panels.
     pub(crate) starting_task: Option<TaskId>,
     /// The agents the accepted proposal sets up, by id, while they are
     /// designed or wait for the user ([`crate::starting`]).
@@ -120,16 +125,16 @@ pub(crate) struct State {
     /// How many times each design went back to the agent creator with its
     /// problems, by its call and agent ([`crate::designing`]).
     pub(crate) design_rounds: BTreeMap<String, u32>,
+    /// The designs whose run was stopped for its refusals, by their key:
+    /// the problems the last refusal listed ([`crate::design_check`]).
+    pub(crate) refused_designs: BTreeMap<String, Vec<String>>,
     /// The creator interviews whose proposal was already sent back once
     /// about a kind kept as free text where a structured format fits
     /// ([`crate::starting::Service::format_advice`]): the second proposal
     /// is the creator's last word.
     pub(crate) format_advised: std::collections::BTreeSet<ConversationId>,
-    /// Each panel designer task's plan and panels, by task.
+    /// Each running panel designer task, by task ([`crate::designer`]).
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
-    /// Each panel designer task's plan as it is kept across a restart, by
-    /// task ([`crate::kept`]).
-    pub(crate) plans: BTreeMap<TaskId, PanelPlan>,
     /// Each task's agents, by task, as last sent: its runs and every run
     /// below them ([`crate::agents`]).
     pub(crate) agents: BTreeMap<TaskId, AgentTree>,
@@ -166,10 +171,9 @@ pub(crate) struct Service {
     pub(crate) credentials: Arc<dyn CredentialProvider>,
     pub(crate) backend: Arc<dyn Backend>,
     pub(crate) reasoner: Arc<dyn Reasoner>,
-    /// Draws built panels off screen, for their visual check.
+    /// Draws written panels off screen, for their visual check.
     pub(crate) camera: Option<Arc<dyn crate::PanelCamera>>,
     pub(crate) catalog: AgentCatalog,
-    pub(crate) validate_panel: PanelValidator,
     pub(crate) runtime: Handle,
     pub(crate) events: EventSender,
     /// Jobs in flight.
@@ -181,6 +185,9 @@ pub(crate) struct Service {
     pub(crate) closing: AtomicBool,
     /// Whether the tasks left running last time have been picked up again.
     pub(crate) resumed: AtomicBool,
+    /// Held across each read, change and write of the open model
+    /// conflicts, so two settling at once never lose each other's.
+    pub(crate) pending_lock: Mutex<()>,
     /// The backend's status at its last probe.
     pub(crate) backend_status: Mutex<BackendStatus>,
     /// Where the user's Meta key stood in Leviath's provider preference when
@@ -191,13 +198,9 @@ pub(crate) struct Service {
     /// How many times a browser sign-in is checked for.
     pub(crate) sign_in_tries: AtomicU32,
     /// What the panels' watcher knows.
-    pub(crate) panels: Watch,
-    /// How often the panels' watcher looks, in milliseconds.
-    pub(crate) panel_poll_ms: AtomicU64,
+    pub(crate) panels: PanelHost,
     /// Where to look for evidence of how the user works.
     pub(crate) surroundings: Surroundings,
-    /// The project's pipeui driver and its host ports.
-    pub(crate) pipeui: Pipeui,
     /// Setting the project up, while it runs: kept apart from [`State`] so
     /// a step can be recorded with the state's lock held.
     pub(crate) record: Mutex<Option<CreationRecord>>,
@@ -208,17 +211,19 @@ pub(crate) struct Service {
     pub(crate) editor: Editor,
     /// The file browser's open folders.
     pub(crate) browser: Browser,
-    /// How often a panel builder's workers are read, in milliseconds.
-    pub(crate) builders_poll_ms: AtomicU64,
+    /// How often a running panel designer's look desk is read, in
+    /// milliseconds ([`crate::designer`]).
+    pub(crate) looks_poll_ms: AtomicU64,
     /// How long one look at a panel may take, drawing and asking Muse, in
     /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
     pub(crate) look_budget_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for
     /// registrations, in milliseconds ([`crate::model_registry`]).
     pub(crate) model_desk_poll_ms: AtomicU64,
-    /// Held while a panel builder's workers are read, so two reads never
-    /// land the same panel.
-    pub(crate) popping: Mutex<()>,
+    /// How often a running task's made desk is read for the files its
+    /// check stage asks to measure, in milliseconds
+    /// ([`crate::made_desk`]).
+    pub(crate) made_poll_ms: AtomicU64,
     /// Held while a panel changes, from its state before to its state after
     /// ([`Service::panel_change`]).
     pub(crate) versioning: Mutex<()>,
@@ -256,13 +261,11 @@ impl Service {
     /// sending its events to `events`.
     pub(crate) fn new(parts: ServiceParts, runtime: Handle, events: EventSender) -> Arc<Self> {
         let busy = Arc::new(AtomicUsize::new(0));
-        let mut pipeui = Pipeui::new(
+        let panels = PanelHost::new(
             &parts.project.root,
-            Arc::clone(&parts.transforms),
-            crate::pipeui::Jobs::new(runtime.clone(), events.clone()),
+            Jobs::new(runtime.clone(), events.clone()),
         );
-        pipeui.live_gpu = parts.live_gpu;
-        pipeui.poll = Mutex::new(parts.watch_poll);
+        *crate::panel_host::lock(&panels.poll) = parts.watch_poll;
         let browser = Browser::new(&parts.project.root, events.clone());
         let actions = Actions::new(
             events.clone(),
@@ -291,29 +294,27 @@ impl Service {
             reasoner: parts.reasoner,
             camera: parts.panel_camera,
             catalog: parts.catalog,
-            validate_panel: parts.validate_panel,
             runtime,
             events,
             busy,
             actions,
             closing: AtomicBool::new(false),
             resumed: AtomicBool::new(false),
+            pending_lock: Mutex::new(()),
             backend_status: Mutex::new(BackendStatus::Unknown),
             meta_preference: Mutex::new(ProviderPreference::Unknown),
             sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
-            panels: Watch::default(),
-            panel_poll_ms: AtomicU64::new(POLL_EVERY_MS),
+            panels,
             surroundings: parts.surroundings,
-            pipeui,
             record: Mutex::new(None),
             unsaved_tasks: Mutex::new(BTreeMap::new()),
             editor: Editor::default(),
             browser,
-            builders_poll_ms: AtomicU64::new(BUILDERS_EVERY_MS),
+            looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
             look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
             model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
-            popping: Mutex::new(()),
+            made_poll_ms: AtomicU64::new(crate::made_desk::MADE_EVERY_MS),
             versioning: Mutex::new(()),
             step_clock: Mutex::new(HashMap::new()),
             given_paths: Mutex::new(BTreeSet::new()),
@@ -363,9 +364,8 @@ impl Service {
 
     /// Send `event` to the UI.
     pub(crate) fn emit(&self, event: Event) {
-        self.panels.observe(&event);
+        self.panels_observe(&event);
         self.editor.observe(&event);
-        self.pipe_observe(&event);
         self.events.emit(event);
     }
 
@@ -502,7 +502,7 @@ impl Service {
             Command::LoadTasks => self.load_tasks(),
             Command::LoadDiff(task) => self.load_diff(task),
             Command::LandTask(task) => self.land_command(task),
-            Command::UndoTask(task) => self.undo_command(task),
+            Command::UndoTask(task) => self.undo_task(task),
             Command::ResolveConflict { task, path, choice } => {
                 self.choose_command(task, path, choice);
             }
@@ -516,18 +516,13 @@ impl Service {
             }
             Command::LoadWorkspace => {
                 self.load_workspace();
-                self.watch_panels();
-                self.start_pipeui();
+                self.start_panels();
             }
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
             Command::RenameView { view, title } => self.rename_view(&view, &title),
             Command::MoveView { view, index } => self.move_view(&view, index),
-            Command::MovePanel {
-                view,
-                storage,
-                files,
-            } => self.move_panel(&view, storage, &files),
+            Command::MovePanel { view, storage } => self.move_panel(&view, storage),
             Command::LoadPanelVersions(panel) => self.load_panel_versions(panel),
             Command::LoadPanelVersion { panel, seq } => self.load_panel_version(panel, seq),
             Command::RestorePanelVersion { panel, seq } => self.restore_command(&panel, seq),
@@ -569,7 +564,23 @@ impl Service {
                 file,
                 attachments,
             } => self.send_attached(&conversation, text, None, Some(file), attachments),
-            Command::Pipe(command) => self.pipe(command),
+            Command::Panel(command) => self.panel(command),
+            Command::LoadTimeline => self.spawn(Box::new(|service| service.emit_timeline())),
+            Command::UndoEntry { seq, force } => {
+                self.spawn(Box::new(move |service| service.undo_entry(seq, force)));
+            }
+            Command::LoadInbox => self.spawn(Box::new(|service| service.emit_inbox())),
+            Command::InboxAccept(id) => {
+                self.spawn(Box::new(move |service| service.inbox_accept(&id)));
+            }
+            Command::InboxReject(id) => {
+                self.spawn(Box::new(move |service| service.inbox_reject(&id)));
+            }
+            Command::InboxRetarget { id, target } => {
+                self.spawn(Box::new(move |service| {
+                    service.inbox_retarget(&id, &target)
+                }));
+            }
             Command::Browse(command) => self.browse(command),
             Command::AgentPage(command) => self.agent_page(command),
         }
@@ -900,7 +911,7 @@ impl Service {
                 self.stop_turn(&conversation, Subject::Activity(id))
             }
             Some(Target::Task(task)) => self.stop_task(&task, Subject::Activity(id)),
-            Some(Target::Pipe(panel, run)) => self.pipe_cancel(&panel, run),
+            Some(Target::PanelRun(panel, run)) => self.cancel_run(&panel, run),
             // Unknown and finished ids are ignored quietly: headless clients
             // send Cancel(ActivityId(0)) as a liveness probe.
             None => {

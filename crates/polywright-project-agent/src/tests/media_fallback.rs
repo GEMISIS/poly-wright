@@ -379,12 +379,177 @@ fn a_new_sora_only_design_is_saved_with_grok_fallbacks_and_says_so() {
         ]
     );
     assert!(
-        saved.model_reason.ends_with(
+        saved.model_reason.contains(
             "PolyWright added grok-imagine-video-1.5, grok-imagine-video-1.5-lite, \
-             grok-imagine-video to the generate stage as fallbacks from another provider."
+             grok-imagine-video to the generate stage as fallbacks from another provider. \
+             PolyWright kept sora-2, sora-2-pro, grok-imagine-video-1.5"
         ),
         "{}",
         saved.model_reason
     );
     h.stop();
+}
+
+/// [`dispatching`] with Grok, where OpenAI shows no name.
+fn nameless_openai() -> Rig {
+    let rig = dispatching(true);
+    let providers = vec![
+        provider("meta", "Meta", true),
+        provider("openai", "", true),
+        provider("grok", "xAI Grok", true),
+    ];
+    let order = ["meta", "openai", "grok"].map(String::from).to_vec();
+    rig.backend.inner.on_providers(Ok((providers, order)));
+    rig
+}
+
+#[test]
+fn gone_models_of_a_nameless_provider_start_again() {
+    let mut h = nameless_openai().start();
+    let conversation = h.open();
+    h.say(&conversation, "Make the post's video");
+    let first = h.task_started();
+    finish(&h, &first, failed(SORA_GONE.to_string()));
+    let second = h.rig.backend.wait_started(2)[1].clone();
+    assert_eq!(generate_models(&second.graph)[0], "grok-imagine-video-1.5");
+    wait_failed(&mut h);
+    let marks = routing::load(&h.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(
+        marks.unfit[0]
+            .reason
+            .starts_with("Its provider couldn't serve it")
+    );
+    h.stop();
+}
+
+#[test]
+fn gone_models_that_cant_be_marked_still_fail_with_why() {
+    let rig = dispatching(true);
+    let marks = rig
+        .project
+        .root
+        .join(MARKER_DIR)
+        .join(polywright_core::capability::routing::UNFIT_FILE);
+    std::fs::create_dir_all(&marks).unwrap();
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Make the post's video");
+    let first = h.task_started();
+    finish(&h, &first, failed(SORA_GONE.to_string()));
+    wait_failed(&mut h);
+    assert!(marks.is_dir(), "nothing was written over the folder");
+    let message = failure(&record_of(&h, &first));
+    assert!(message.starts_with("sora-2 and sora-2-pro"), "{message}");
+    h.stop();
+}
+
+#[test]
+fn gone_models_whose_agent_cant_be_read_leave_the_failure_as_it_is() {
+    let mut h = dispatching(true).start();
+    let conversation = h.open();
+    h.say(&conversation, "Make the post's video");
+    let first = h.task_started();
+    h.rig.store.fail.set("load_kinds");
+    finish(&h, &first, failed(SORA_GONE.to_string()));
+    wait_failed(&mut h);
+    h.sync();
+    assert_eq!(h.rig.backend.started().len(), 1);
+    assert!(failure(&record_of(&h, &first)).starts_with(SORA_GONE));
+    h.stop();
+}
+
+#[test]
+fn gone_models_of_a_task_in_no_conversation_cant_start_again_and_say_why() {
+    let unit = dispatching(true).unit();
+    unit.service.snapshot().unwrap();
+    let mut record = super::records::task(1, TaskStatus::Running { stage: None }, &[]);
+    record.specialist = "campaign-video-maker".to_string();
+    record.conversation = None;
+    let args = crate::slice::setup_args(
+        "campaign-video-maker",
+        "Video",
+        "Make the post's video".to_string(),
+    );
+    let mut live = crate::tasks::LiveTask {
+        record,
+        activity: polywright_core::ActivityId(1),
+        caller: None,
+        scout: None,
+        filing: false,
+        interactions: std::collections::BTreeMap::new(),
+        doing: Default::default(),
+        stopping: false,
+        accepts: None,
+        refused: crate::refusals::Refused::default(),
+        retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
+            args,
+            context: Vec::new(),
+            allow: Vec::new(),
+        })),
+    };
+    let status = unit
+        .service
+        .gone_models(&mut live, failed(SORA_GONE.to_string()));
+    let TaskStatus::Failed { message } = status else {
+        unreachable!("{status:?}")
+    };
+    assert!(
+        message.contains(
+            "Starting the task again on grok-imagine-video-1.5 failed: its task belongs to no \
+             conversation"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn gone_models_whose_agent_cant_be_made_ready_wait_for_a_model() {
+    let unit = dispatching(true).unit();
+    // The models are read once to say what went; then the task runner
+    // can't be asked again, so the agent can't be made ready to run.
+    unit.rig
+        .backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Unavailable(
+            "down".to_string(),
+        )));
+    let mut record = super::records::task(1, TaskStatus::Running { stage: None }, &[]);
+    record.specialist = "campaign-video-maker".to_string();
+    record.conversation = None;
+    let args = crate::slice::setup_args(
+        "campaign-video-maker",
+        "Video",
+        "Make the post's video".to_string(),
+    );
+    let mut live = crate::tasks::LiveTask {
+        record,
+        activity: polywright_core::ActivityId(1),
+        caller: None,
+        scout: None,
+        filing: false,
+        interactions: std::collections::BTreeMap::new(),
+        doing: Default::default(),
+        stopping: false,
+        accepts: None,
+        refused: crate::refusals::Refused::default(),
+        retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
+            args,
+            context: Vec::new(),
+            allow: Vec::new(),
+        })),
+    };
+    let status = unit
+        .service
+        .gone_models(&mut live, failed(SORA_GONE.to_string()));
+    let TaskStatus::Failed { message } = status else {
+        unreachable!("{status:?}")
+    };
+    assert!(
+        message.contains("no other connected model makes video"),
+        "{message}"
+    );
+    assert!(
+        unit.rig.backend.started().is_empty(),
+        "nothing started again"
+    );
 }

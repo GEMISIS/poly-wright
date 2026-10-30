@@ -52,6 +52,7 @@ use crate::catalog_ops::{
     UpsertMimeRowData, VALIDATE, ValidateData, ValidateOutcome,
 };
 use crate::gql::{Client, backend_error, decode};
+use crate::inputs::declared_inputs;
 use crate::ops::Issue;
 
 /// The most pages of models read: past it, a server whose cursor never ends
@@ -66,7 +67,8 @@ pub const MAX_MCP_PAGES: usize = 20;
 /// [`MAX_MODEL_PAGES`].
 pub const MAX_MIME_PAGES: usize = 20;
 
-/// The tools [`plan_web_tools`] puts in Leviath's global tools directory.
+/// The tools setting up puts in Leviath's global tools directory
+/// (`plan_web_tools`), for every agent.
 pub const WEB_TOOL_NAMES: [&str; 2] = ["web_search", "web_fetch"];
 
 /// The secret `web_search` reads its Brave Search key from.
@@ -664,29 +666,31 @@ pub async fn store_brave_key(
 }
 
 /// What a spawn of `graph`, working in `workdir`, would be refused for, in
-/// plain words. Issues about the spawn's inputs are left out: none are sent,
-/// and that is a property of a request, not of the graph.
+/// plain words. The spawn carries a text for every input the graph
+/// declares, as a launch fills them (every input PolyWright sends is
+/// text), so what Leviath finds wrong with the inputs (one bound to no
+/// region, one of a type no launch fills) is found here, as the offline
+/// check finds it.
 pub async fn validate(
     client: &Client,
     graph: Value,
     workdir: &str,
     timeout: Duration,
 ) -> Result<Vec<String>, BackendError> {
-    let request = json!({ "request": { "source": { "graph": graph }, "workdir": workdir } });
+    let inputs: Vec<Value> = declared_inputs(&graph)
+        .iter()
+        .map(|name| json!({ "name": name, "value": { "text": format!("the {name} input") } }))
+        .collect();
+    let request = json!({
+        "request": { "source": { "graph": graph }, "inputs": inputs, "workdir": workdir }
+    });
     let answer: ValidateData = ask(client, VALIDATE, request, timeout).await?;
     Ok(match answer.validate_spawn {
         ValidateOutcome::SpawnSummaryOutput {} => Vec::new(),
-        ValidateOutcome::SpawnRejectedOutput { issues } => issues
-            .iter()
-            .filter(|issue| !about_inputs(issue))
-            .map(Issue::describe)
-            .collect(),
+        ValidateOutcome::SpawnRejectedOutput { issues } => {
+            issues.iter().map(Issue::describe).collect()
+        }
     })
-}
-
-/// Whether `issue` is about the spawn's inputs (`inputs`, `inputs.task`).
-fn about_inputs(issue: &Issue) -> bool {
-    issue.path.split(['.', '[']).next() == Some("inputs")
 }
 
 /// `error` with every copy of `key` in its words replaced by `***`.

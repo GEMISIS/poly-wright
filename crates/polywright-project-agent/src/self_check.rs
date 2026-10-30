@@ -1,36 +1,46 @@
-//! A project agent's verdict on its own work.
+//! A project agent's verdict on its own work, in fields.
 //!
 //! An agent's graph often checks what it made (a verify stage that looks at
-//! the sprite sheet, listens to the track) and its report says how that
-//! went. A run that ends is complete to Leviath whatever its check found, so
-//! a report saying "FAIL - no verified sheet" read as a success. Every
-//! project agent's output stage is told to start its answer with one
-//! verdict line ([`VERDICT`]), on its design and again on each dispatch
-//! ([`ask`]), and a task whose report says its own check failed fails with
-//! what the agent said ([`failed`]).
+//! the sprite sheet, listens to the track), and a run that ends is complete
+//! to Leviath whatever its check found. So every project agent's report
+//! stage is held to [`CheckedReport`]'s schema ([`hold`]), on its design and
+//! again on each dispatch: Leviath validates each submission, and refuses
+//! one without a `pass` or `fail` verdict back to the model inside the
+//! stage. PolyWright reads the field and nothing else ([`read`]): a fail
+//! fails the task with what the check found, and a report with no verdict
+//! fails it too ([`failure`]). A run that ends by handing back the files
+//! its media stage made is judged by what lands, not by a verdict.
 
+use polywright_core::report::{CheckedReport, TaskReport};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use serde_json::{Value, json};
 
 use crate::service::Service;
 
-/// What every verdict line starts with.
-pub(crate) const VERDICT: &str = "Verdict:";
+/// The format a report stage's answer is in.
+pub(crate) const VERDICT_FORMAT: &str = "json";
 
-/// The verdicts that say the agent's own check failed.
-const FAILS: [&str; 2] = ["fail", "failed"];
+/// What a report stage is told about its fields. It starts with
+/// [`polywright_core::report::WHOLE_IN_CONTENT`], word for word.
+pub(crate) const VERDICT_RULE: &str = "Submit one JSON object, written whole as the text of \
+    submit_output's `content`, never as separate arguments; the example shows its shape. \
+    `verdict` is what the \
+    run's checks came to: `pass` when what the task asked for was made and every check of it \
+    passed, `fail` when a check failed or something it asked for was not made; PolyWright \
+    reads it, and a fail fails the task. `findings` lists what the checks found wrong; \
+    `report` is the report, in the sections below; `beyond_focus` lists each file changed \
+    outside the focus and why.";
 
-/// What an output stage is told about its verdict line.
-pub(crate) const VERDICT_RULE: &str = "Start the answer with one line, before anything else: \
-    `Verdict: PASS` when what the task asked for was made and every check of it passed, or \
-    `Verdict: FAIL - <what failed or is missing>` when a check failed or something it asked \
-    for was not made. PolyWright reads the line: a FAIL fails the task.";
+/// What a task comes to when its report gives no verdict.
+pub(crate) const NO_VERDICT: &str = "The agent's report gave no verdict on its own work, so \
+    PolyWright can't tell whether it did the job.";
 
-/// Tell each output stage of `graph` that writes a report (none of its own
-/// artifacts) to start its answer with a verdict line, when its
-/// instructions don't say so already. Whether anything changed.
-pub(crate) fn ask(graph: &mut Value) -> bool {
+/// Hold each output stage of `graph` that reports (it declares none of its
+/// own artifacts) to [`CheckedReport`]'s schema, its instructions starting
+/// with [`VERDICT_RULE`]. Whether anything changed.
+pub(crate) fn hold(graph: &mut Value) -> bool {
     let mut changed = false;
+    let schema = CheckedReport::schema();
     let stages = graph.get_mut("stages").and_then(Value::as_array_mut);
     for stage in stages.into_iter().flatten() {
         let makes = stage["output"]["artifacts"]
@@ -40,48 +50,59 @@ pub(crate) fn ask(graph: &mut Value) -> bool {
             continue;
         }
         let said = stage["output"]["instructions"].as_str().unwrap_or_default();
-        if said.contains(VERDICT) {
-            continue;
-        }
-        let instructions = match said.trim().is_empty() {
-            true => VERDICT_RULE.to_string(),
-            false => format!("{VERDICT_RULE} {}", said.trim()),
+        let instructions = match said.trim() {
+            "" => VERDICT_RULE.to_string(),
+            said if said.starts_with(VERDICT_RULE) => said.to_string(),
+            said => format!("{VERDICT_RULE} {said}"),
         };
-        stage["output"]["instructions"] = json!(instructions);
-        changed = true;
+        let held = json!({
+            "format": VERDICT_FORMAT,
+            "schema": schema,
+            "instructions": instructions,
+            "example": CheckedReport::example(),
+        });
+        let output = &mut stage["output"];
+        if !output.is_object() {
+            *output = json!({});
+        }
+        for (key, value) in held.as_object().into_iter().flatten() {
+            if output[key] != *value {
+                output[key] = value.clone();
+                changed = true;
+            }
+        }
     }
     changed
 }
 
-/// What failed, when `report`'s verdict line says its own check failed:
-/// its words after `FAIL`, or that its check failed when it gave none.
-/// `None` for a pass, or a report with no verdict line.
-pub(crate) fn failed(report: &str) -> Option<String> {
-    let verdict = report.lines().find_map(|line| {
-        let line = line.trim_start_matches(|c: char| "#*>-_ \t".contains(c));
-        let (head, rest) = line.split_at_checked(VERDICT.len())?;
-        head.eq_ignore_ascii_case(VERDICT).then_some(rest)
-    })?;
-    let verdict = verdict.trim_matches(|c: char| "*_` \t".contains(c));
-    let end = verdict
-        .find(|c: char| !c.is_ascii_alphabetic())
-        .unwrap_or(verdict.len());
-    let (word, why) = verdict.split_at_checked(end)?;
-    if !FAILS.iter().any(|fail| word.eq_ignore_ascii_case(fail)) {
-        return None;
+/// Read a project agent's answer in `result` into its fields: a
+/// [`CheckedReport`] becomes the task's report, its Markdown the summary.
+/// An answer that is not one is left as it is, for [`failure`] to judge.
+pub(crate) fn read(result: &mut TaskResult) {
+    if let Ok(report) = CheckedReport::parse(&result.summary) {
+        result.summary = report.report.clone();
+        result.report = Some(TaskReport::Checked(report));
     }
-    let why = why.trim_matches(|c: char| " \t:-*_`\u{2013}\u{2014}".contains(c));
-    Some(match why.is_empty() {
-        true => "The agent's own check of its work failed.".to_string(),
-        false => format!("The agent's own check of its work failed: {why}"),
-    })
+}
+
+/// What failed, by a project agent's `result`: its verdict's findings when
+/// it is a fail, [`NO_VERDICT`] when its answer has no verdict and hands
+/// back no files. `None` for a pass, or a run that ended by handing back
+/// what its media stage made.
+pub(crate) fn failure(result: &TaskResult) -> Option<String> {
+    match &result.report {
+        Some(TaskReport::Checked(report)) => report.failure(),
+        _ if !result.artifacts.is_empty() => None,
+        _ => Some(NO_VERDICT.to_string()),
+    }
 }
 
 impl Service {
     /// What `record`'s task comes to, its run having ended as `status`
-    /// with `result`: failed when it is a project agent's whose report says
-    /// its own check failed, or that landed none of the media its graph
-    /// makes (`missing` says what), each said; `status` otherwise.
+    /// with `result`: failed when it is a project agent's whose verdict on
+    /// its own work is a fail or missing ([`failure`]), or that landed none
+    /// of the media its graph makes (`missing` says what), each said;
+    /// `status` otherwise.
     pub(crate) fn judged(
         &self,
         record: &TaskRecord,
@@ -93,7 +114,7 @@ impl Service {
             return status;
         }
         let own = self.project_specialist(&record.specialist).is_some();
-        let verdict = own.then(|| failed(&result.summary)).flatten();
+        let verdict = own.then(|| failure(result)).flatten();
         // That nothing landed is said first: it is what the task came to,
         // whatever the agent's own check said of its work.
         let said: Vec<String> = missing.into_iter().chain(verdict).collect();

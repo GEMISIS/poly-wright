@@ -172,7 +172,7 @@ pub enum Wait {
 }
 
 /// A command to send, and what to wait for after it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Request {
     /// The command.
     pub command: Command,
@@ -181,7 +181,7 @@ pub struct Request {
 }
 
 /// What a typed line comes to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Plan {
     /// Leave the session.
     Quit,
@@ -434,20 +434,15 @@ impl ChatState {
             | Event::History(_)
             | Event::DecisionRecorded(_)
             | Event::Workspace(_)
-            | Event::PanelFiles { .. }
-            | Event::PanelPending { .. }
             | Event::PanelVersions { .. }
             | Event::PanelVersionPreview { .. }
-            | Event::PanelsBuilding { .. }
             | Event::Browse(_)
             | Event::AgentPage(_)
             | Event::AttachmentStaged { .. }
             | Event::AttachmentPicture { .. }
-            | Event::Pipe(_)
-            | Event::PipePanels(_)
-            | Event::PipeImage { .. }
-            | Event::PipeFilesChanged { .. }
-            | Event::PipeSurfaces(_)
+            | Event::Panel(_)
+            | Event::Timeline(_)
+            | Event::Inbox(_)
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }

@@ -46,7 +46,7 @@ fn every_status_reads_as_words() {
     };
     assert_eq!(
         status_words(&needs, &available),
-        "A model the user has set up can read model/stl: acme/mesh-1. Nothing needs connecting."
+        "A model the user has set up can read model/stl: mesh-1. Nothing needs connecting."
     );
     let offer = |models: Vec<ModelInfo>| CapabilityStatus::NeedsProvider {
         offer: ProviderOffer {
@@ -265,8 +265,8 @@ fn the_catalog_reads_as_lines_for_the_scout() {
     assert_eq!(
         catalog_text(&snapshot),
         "Configured models:\n\
-         - acme/mesh-1, acme/mesh-2, other/mesh-3: takes text/*, model/stl; produces text/*; tool calls\n\
-         - plain/text-1: takes text/*, model/stl; produces text/*; no tool calls\n\
+         - mesh-1 (acme), mesh-2 (acme), mesh-3 (other): takes text/*, model/stl; produces text/*; tool calls\n\
+         - text-1 (plain): takes text/*, model/stl; produces text/*; no tool calls\n\
          Providers it knows:\n\
          - acme (acme name): connects with an API key; set up\n\
          - codex (codex name): connects with a browser sign-in; not set up\n\
@@ -279,7 +279,7 @@ fn the_catalog_reads_as_lines_for_the_scout() {
     bare.output_types.clear();
     assert_eq!(
         catalog_text(&(vec![bare], Vec::new(), Vec::new())),
-        "Configured models:\n- bare/b-1: takes none; produces none; no tool calls\n\
+        "Configured models:\n- b-1 (bare): takes none; produces none; no tool calls\n\
          Providers it knows:\n- none\nProvider order: none"
     );
     assert!(

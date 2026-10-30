@@ -3,6 +3,7 @@
 //! have problems, the routing tables, every file landing whatever its type,
 //! and spending under each autonomy level.
 
+use polywright_context::testing::Seed;
 use std::path::PathBuf;
 
 use chrono::Utc;
@@ -13,7 +14,7 @@ use polywright_core::conversation::{MessageContent, NoticeTone};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::specialist::{Continuation, ProjectSpecialist};
-use polywright_core::store::{ItemStore, StateStore};
+use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::{Command, Event, MARKER_DIR, Subject, TaskId};
 use serde_json::{Value, json};
@@ -65,7 +66,12 @@ pub(super) fn designing(rig: Rig, draft: &Value) -> Harness {
     let conversation = h.open();
     h.say(&conversation, "Set up the game's agents");
     let task = h.task_started();
-    answer(&h, &task, TaskStatus::Succeeded, &draft.to_string());
+    answer(
+        &h,
+        &task,
+        TaskStatus::Succeeded,
+        &super::routing::declared(draft.clone()).to_string(),
+    );
     h
 }
 
@@ -285,7 +291,7 @@ fn a_design_with_problems_goes_back_twice_then_the_user_is_told() {
             &h,
             &task,
             TaskStatus::Succeeded,
-            &sprite_artist().to_string(),
+            &super::routing::declared(sprite_artist()).to_string(),
         );
     }
     let notice = h.message(
@@ -332,7 +338,7 @@ fn an_answer_that_is_not_a_design_is_asked_for_again() {
         &h,
         &task,
         TaskStatus::Succeeded,
-        &sprite_artist().to_string(),
+        &super::routing::declared(sprite_artist()).to_string(),
     );
     let artist = saved(&mut h, "sprite-artist");
     assert_eq!(
@@ -372,10 +378,11 @@ fn a_stage_that_needs_google_offers_to_connect_it_and_its_runs_wait() {
         unreachable!("{status:?}")
     };
     assert_eq!(offer.provider.id, "google");
+    // Saved by its bare name: the provider is Leviath's to pick.
     let clips = saved(&mut h, "clip-maker");
     assert_eq!(
         stage_model(&clips, 1)["models"],
-        json!([{"provider": "google", "model": "veo-3.1-fast"}])
+        json!([{"model": "veo-3.1-fast"}])
     );
     h.stop();
 }
@@ -770,8 +777,7 @@ fn the_project_agent_and_every_agent_run_hear_the_media_section() {
     for kind in game_kind_defs() {
         rig.store.inner.save_kind(&kind).unwrap();
     }
-    let mut artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
-    artist.graph["layout"] = json!({"regions": [{"name": "task", "kind": "pinned"}]});
+    let artist = agent("sprite-artist", &["sprite"], &["sprite"], "muse-image-1.0");
     rig.store.inner.save_specialist(&artist).unwrap();
     let (models, providers, order) = snapshot();
     rig.backend.inner.on_models(Ok(models));
@@ -1143,4 +1149,29 @@ fn call_result(h: &mut Harness, text: &str, id: &str) -> (String, bool) {
     );
     let requests = h.requests(2);
     result_of(requests.last().unwrap(), id)
+}
+
+#[cfg(unix)]
+#[test]
+fn an_old_project_table_that_cant_be_removed_is_warned_about_and_kept() {
+    use polywright_core::capability::routing;
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new(Vec::new());
+    let marker = rig.project.root.join(MARKER_DIR);
+    std::fs::create_dir_all(&marker).unwrap();
+    std::fs::write(
+        marker.join(routing::RETIRED_FILE),
+        "[[rules]]\nmime = \"image/*\"\nmodels = [\"gpt-image-2\"]\nsource = \"auto\"\n",
+    )
+    .unwrap();
+    let unit = rig.unit();
+    // No marks to move, and a folder nothing can be removed from.
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o555)).unwrap();
+    unit.service.retire_routing();
+    std::fs::set_permissions(&marker, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let warned = unit.events().into_iter().any(
+        |e| matches!(e, Event::Notice { text, .. } if text.contains("Couldn't remove models.toml")),
+    );
+    assert!(warned);
+    assert!(marker.join(routing::RETIRED_FILE).exists());
 }

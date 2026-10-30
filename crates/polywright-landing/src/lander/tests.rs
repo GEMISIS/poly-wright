@@ -413,12 +413,12 @@ fn changes_that_overlap_are_a_conflict_and_nothing_is_written() {
 fn two_tasks_filling_different_slots_of_one_item_both_land_its_record() {
     // The icon's task and the effect's each add their part to the spell's
     // record; as lines both land at its end, as a record they merge.
-    let record = ".polywright/items/spell/ember-spark.toml";
-    let base = "id = \"ember-spark\"\nkind = \"spell\"\n\n[fields]\ntitle = \"Ember Spark\"\n";
+    let record = ".polywright/items/spell/ember-spark.yaml";
+    let base = "id: ember-spark\nkind: spell\nfields:\n  title: Ember Spark\n";
     let part = |slot: &str, sha: &str| {
         format!(
-            "\n[[parts]]\nslot = \"{slot}\"\npath = \"art/spells/ember-spark-{slot}.png\"\n\
-             sha256 = \"{}\"\nmime_type = \"image/png\"\nsize = 10\n",
+            "parts:\n  - {{ slot: {slot}, path: art/spells/ember-spark-{slot}.png, \
+             sha256: {}, mime_type: image/png, size: 10 }}\n",
             sha.repeat(64)
         )
     };
@@ -431,7 +431,7 @@ fn two_tasks_filling_different_slots_of_one_item_both_land_its_record() {
     assert_eq!(landing.conflicts, []);
     assert_eq!(landing.merged, [record]);
     let landed = rig.project_file(record).unwrap();
-    let item: polywright_core::item::ItemRecord = toml::from_str(&landed).unwrap();
+    let item: polywright_core::item::ItemRecord = panel_spec::yaml::from_yaml(&landed).unwrap();
     let slots: Vec<&str> = item.parts.iter().map(|part| part.slot.as_str()).collect();
     assert_eq!(slots, ["icon", "effect"]);
     // Any other file both changed that way is still a conflict.

@@ -17,6 +17,7 @@
 //! |---|---|
 //! | [`button`] | [`Button`], [`icon_button`], [`IconButton`], [`link`], [`text_link`], [`menu_item`], [`menu_item_keys`] |
 //! | [`code`] | [`CodeEditor`] |
+//! | [`fade`] | [`edge_fade`] |
 //! | [`field`] | [`text_field`], [`compact_field`], [`secret_field`], [`search_field`], [`search_field_sized`], [`text_area`], [`TextArea`] |
 //! | [`choice`] | [`toggle`], [`switch`], [`checkbox`], [`segmented`], [`segmented_with`], [`chip`], [`slider`] |
 //! | [`indicator`] | [`tag`], [`status_dot`], [`status_pill`], [`spinner`], [`skeleton`], [`monogram`], [`progress_ring`], [`progress_row`], [`ProgressRow`], [`step_list`] |
@@ -33,7 +34,7 @@
 //! | [`split`] | [`SplitButton`], [`warning_link`] |
 //! | [`toast`](mod@toast) | [`toast()`] |
 //! | [`progress`] | [`progress_bar`], [`progress_dots`] |
-//! | [`pipe`] | [`PipeControls`] (pipeui's controls), [`dropdown`] |
+//! | [`file_tree`] | a file browser's row: [`file_tree::paint`], [`file_tree::Glyph`] |
 //! | [`tree`](mod@tree) | [`tree_row`], [`TreeRow`]: a row of a tree with its guides and chevron |
 
 pub mod banner;
@@ -41,7 +42,9 @@ pub mod button;
 pub mod choice;
 pub mod close;
 pub mod code;
+pub mod fade;
 pub mod field;
+pub mod file_tree;
 pub(crate) mod fit;
 pub mod indicator;
 pub mod layout;
@@ -51,7 +54,6 @@ pub mod menu_bar;
 pub mod nav;
 pub mod option;
 pub mod picture;
-pub mod pipe;
 pub mod progress;
 pub mod sidebar;
 pub mod split;
@@ -71,6 +73,7 @@ pub use choice::{
 };
 pub use close::{CloseStyle, dialog_close};
 pub use code::{CodeEditor, CodeOutput};
+pub use fade::edge_fade;
 pub use field::{
     TextArea, TextAreaOutput, compact_field, search_field, search_field_sized, secret_field,
     text_area, text_field,
@@ -92,7 +95,6 @@ pub use menu_bar::{MenuEntry, menu_bar, menu_entry, menu_title, submenu};
 pub use nav::{NavItem, NavState, nav_row};
 pub use option::{option_row, warned_option_row};
 pub use picture::{Picture, picture_choice};
-pub use pipe::{PipeControls, dropdown};
 pub use progress::{progress_bar, progress_dots};
 pub use sidebar::{FILE_ROW, FileRow, SECTION_HEADER, file_row, section_header, splitter};
 pub use split::{SplitButton, SplitOutput, warning_link};

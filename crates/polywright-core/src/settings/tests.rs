@@ -29,6 +29,35 @@ fn custom() -> UserSettings {
             model: "foley-forge-2".to_string(),
             serves: vec!["sound_effect".to_string()],
         }],
+        limits: [
+            (
+                "lyria-3-clip-preview".to_string(),
+                crate::capability::limits::Observed {
+                    seconds: Some(crate::capability::limits::Shortfall {
+                        asked: 60.0,
+                        made: 30.8,
+                        at: chrono::DateTime::parse_from_rfc3339("2026-10-29T10:00:00Z")
+                            .unwrap()
+                            .to_utc(),
+                    }),
+                    probe: None,
+                },
+            ),
+            (
+                "lyria-002".to_string(),
+                crate::capability::limits::Observed {
+                    seconds: None,
+                    probe: Some(crate::capability::limits::Probe {
+                        asked: 2.0,
+                        made: 32.5,
+                        at: chrono::DateTime::parse_from_rfc3339("2026-10-30T10:00:00Z")
+                            .unwrap()
+                            .to_utc(),
+                    }),
+                },
+            ),
+        ]
+        .into(),
     }
 }
 
@@ -49,6 +78,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             commit_landed: false,
             routing: Retired::default(),
             purposes: Vec::new(),
+            limits: Limits::new(),
         }
     );
 }
@@ -139,6 +169,25 @@ fn settings_serialize_in_snake_case() {
     assert!(text.contains("credentials = \"poly_wright\""), "{text}");
     assert!(text.contains("run_without_asking = true"), "{text}");
     assert!(text.contains("panel_storage = \"local\""), "{text}");
+}
+
+#[test]
+fn an_observed_limit_is_kept_by_the_bare_model_and_none_is_not_written() {
+    // `{model: {seconds: {asked, made, at}}}`, under `limits`; a machine
+    // that saw no shortfall writes no table.
+    let text = toml::to_string(&custom()).unwrap();
+    assert!(
+        text.contains("[limits.lyria-3-clip-preview.seconds]\nasked = 60.0\nmade = 30.8\n"),
+        "{text}"
+    );
+    // A measured model's record is its own table, beside a shortfall's.
+    assert!(
+        text.contains("[limits.lyria-002.probe]\nasked = 2.0\nmade = 32.5\n"),
+        "{text}"
+    );
+    assert!(!text.contains("provider"), "{text}");
+    let text = toml::to_string(&UserSettings::default()).unwrap();
+    assert!(!text.contains("limits"), "{text}");
 }
 
 #[test]

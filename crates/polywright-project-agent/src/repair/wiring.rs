@@ -5,12 +5,10 @@
 //!
 //! - **Nulls** ([`nulls`]): a field written `null` is left out, which is
 //!   what the model meant; Leviath refuses a `null` where it wants a list.
-//! - **Inputs** ([`inputs`]): an input with no `name` takes the region it
-//!   binds, or the declared input its description names; one with no
-//!   `type` is text, and one with no `binds` binds the region of its name.
-//! - **Edge conditions** ([`conditions`]): a `when` Leviath doesn't know
-//!   becomes the one it means (`"failure"` is `error`), else `llm_choice`,
-//!   its words kept in the edge's hint for the model to choose by.
+//! - **Inputs** ([`inputs`]): one with no `binds` binds the region of its
+//!   name. Every input's `name` and `type`, and every edge's `when` (one of
+//!   Leviath's conditions), are held by the draft's schema, so none is
+//!   guessed from words.
 //! - **Edge names** ([`edge_names`]): every edge has a name, unique among
 //!   the edges leaving its stage.
 //! - **The output stage** ([`output_stage`]): a graph with none has the
@@ -19,82 +17,27 @@
 //! - **Unreachable stages** ([`reachable`]): one no edge leads to is wired
 //!   from the stages left with no way on (else the stage before it); one
 //!   that also leads nowhere is dropped, a leftover such as a second check.
+//! - **Checking made media** ([`check_made`]): a stage declared to check,
+//!   reached from one declared to make media, is given the context tool
+//!   that measures what the run made and holds it to its part's contract;
+//!   without it the stage sees stand-ins alone and can check nothing.
 
 use std::collections::{HashSet, VecDeque};
 
+use polywright_core::specialist::stages::{StageDecl, StageRole};
 use serde_json::{Map, Value, json};
 
-/// The conditions Leviath takes an edge on.
-pub(crate) const CONDITIONS: [&str; 6] = [
-    "always",
-    "error",
-    "max_iterations",
-    "llm_choice",
-    "dead_end",
-    "stuck",
-];
+use crate::context_mcp::tool_name;
 
 /// The conditions that follow a stage's failure or limit, not its work.
 const FAILURES: [&str; 4] = ["error", "dead_end", "max_iterations", "stuck"];
-
-/// Other words a model writes for a condition, by the condition.
-const CONDITION_WORDS: [(&str, &[&str]); 4] = [
-    (
-        "error",
-        &[
-            "failure",
-            "fail",
-            "failed",
-            "fails",
-            "errored",
-            "on_error",
-            "exception",
-        ],
-    ),
-    ("dead_end", &["deadend", "blocked", "no_route", "nowhere"]),
-    (
-        "max_iterations",
-        &[
-            "max_iteration",
-            "max_iters",
-            "iteration_limit",
-            "iterations",
-            "limit",
-        ],
-    ),
-    (
-        "always",
-        &[
-            "default",
-            "next",
-            "done",
-            "success",
-            "succeeded",
-            "complete",
-            "completed",
-            "normal",
-            "ok",
-        ],
-    ),
-];
-
-/// The inputs every project agent takes, which an unnamed input's
-/// description may name.
-const KNOWN_INPUTS: [&str; 6] = [
-    "task",
-    "constraints",
-    "acceptance",
-    "project",
-    "request",
-    "autonomy",
-];
 
 /// The report stage added to a graph with no output stage.
 const REPORT: &str = "report";
 
 /// What the added report stage hands back.
-const REPORT_INSTRUCTIONS: &str = "Sections, in order: Done; Files; Beyond the focus (what it \
-    changed outside its focus, and why, or \"Nothing.\"); Not done. At most about 300 words.";
+const REPORT_INSTRUCTIONS: &str = "Sections, in order: Done; Files; Not done. At most about \
+    300 words.";
 
 /// The added report stage's prompt.
 const REPORT_PROMPT: &str = "You work for PolyWright. Report what this run did, from the \
@@ -110,7 +53,6 @@ pub(crate) fn wiring(graph: &mut Value) -> Vec<String> {
     }
     let mut notes = nulls(graph);
     notes.extend(inputs(graph));
-    notes.extend(conditions(graph));
     notes.extend(edge_names(graph));
     notes.extend(output_stage(graph));
     notes.extend(reachable(graph));
@@ -132,9 +74,10 @@ pub(crate) fn nulls(graph: &mut Value) -> Vec<String> {
             notes.push(format!("Left out {at}`{key}`, written null."));
         }
     };
-    if let Some(table) = graph.as_object_mut() {
-        clear("", table);
-    }
+    graph
+        .as_object_mut()
+        .into_iter()
+        .for_each(|table| clear("", table));
     for list in ["inputs", "stages", "edges"] {
         for (index, item) in objects(graph, &[list]).enumerate() {
             clear(&format!("{list}[{index}]."), item);
@@ -149,113 +92,23 @@ pub(crate) fn nulls(graph: &mut Value) -> Vec<String> {
     notes
 }
 
-/// Name, type and bind each input that lacks one, as [`wiring`] says.
+/// Bind each input that binds nothing to the region of its name, as
+/// [`wiring`] says.
 pub(crate) fn inputs(graph: &mut Value) -> Vec<String> {
     let regions = names(graph, &["layout", "regions"]);
-    let mut taken = names(graph, &["inputs"]);
     let mut notes = Vec::new();
-    for (index, input) in objects(graph, &["inputs"]).enumerate() {
-        let named = input.get("name").and_then(Value::as_str);
-        if named.is_none_or(str::is_empty) {
-            let Some(name) = input_name(input, &regions, &taken) else {
-                continue;
-            };
-            notes.push(format!("Named inputs[{index}] \"{name}\"."));
-            taken.push(name.clone());
-            input.insert("name".to_string(), json!(name));
-        }
-        let name = input["name"].as_str().unwrap_or_default().to_string();
-        if !input.contains_key("type") {
-            input.insert(
-                "type".to_string(),
-                json!({"kind": "text", "multiline": true}),
-            );
-            notes.push(format!("Gave the input {name} the text type."));
-        }
+    for input in objects(graph, &["inputs"]) {
+        let name = input
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
         if !input.contains_key("binds") && regions.contains(&name) {
             input.insert("binds".to_string(), json!([{"region": name}]));
             notes.push(format!("Bound the input {name} to its region."));
         }
     }
     notes
-}
-
-/// The name an unnamed `input` takes: the region it binds, else the first
-/// known input its description names that has a region, never one `taken`.
-fn input_name(input: &Map<String, Value>, regions: &[String], taken: &[String]) -> Option<String> {
-    let free = |name: &String| !taken.contains(name);
-    let bound = input
-        .get("binds")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|slot| slot["region"].as_str())
-        .map(str::to_string)
-        .find(free);
-    let said = || {
-        let description = input
-            .get("description")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let words: Vec<&str> = description
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .collect();
-        words
-            .iter()
-            .find(|word| KNOWN_INPUTS.contains(word) && regions.iter().any(|r| r == *word))
-            .map(|word| word.to_string())
-            .filter(free)
-    };
-    bound.or_else(said)
-}
-
-/// Make each edge's `when` one Leviath takes, as [`wiring`] says.
-pub(crate) fn conditions(graph: &mut Value) -> Vec<String> {
-    let mut notes = Vec::new();
-    for (index, edge) in objects(graph, &["edges"]).enumerate() {
-        let Some(when) = edge.get("when").and_then(Value::as_str).map(str::to_string) else {
-            continue;
-        };
-        if CONDITIONS.contains(&when.as_str()) {
-            continue;
-        }
-        let meant = condition(&when);
-        if meant == "llm_choice" {
-            let hint = edge.get("hint").and_then(Value::as_str).unwrap_or_default();
-            let hint = match hint.trim().is_empty() {
-                true => format!("Take this edge when: {when}"),
-                false => format!("{} Take it when: {when}", hint.trim()),
-            };
-            edge.insert("hint".to_string(), json!(hint));
-        }
-        edge.insert("when".to_string(), json!(meant));
-        notes.push(format!("Made edges[{index}]'s when \"{when}\" {meant}."));
-    }
-    notes
-}
-
-/// The condition `when` means: itself spelled as Leviath spells it, a
-/// condition it is another word for, else `llm_choice`.
-pub(crate) fn condition(when: &str) -> &'static str {
-    let spelled: String = when
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| match c.is_ascii_alphanumeric() {
-            true => c,
-            false => '_',
-        })
-        .collect();
-    let spelled = spelled.trim_matches('_');
-    let exact = CONDITIONS.iter().find(|known| **known == spelled);
-    let other = || {
-        CONDITION_WORDS
-            .iter()
-            .find(|(_, words)| words.contains(&spelled))
-            .map(|(known, _)| known)
-    };
-    exact.or_else(other).copied().unwrap_or("llm_choice")
 }
 
 /// Name each unnamed edge after where it goes, and rename each edge whose
@@ -351,9 +204,10 @@ pub(crate) fn output_stage(graph: &mut Value) -> Vec<String> {
         .filter(|stage| !has_edge(graph, stage, "error"))
         .cloned()
         .collect();
-    if let Some(stages) = graph["stages"].as_array_mut() {
-        stages.push(report);
-    }
+    graph["stages"]
+        .as_array_mut()
+        .into_iter()
+        .for_each(|stages| stages.push(report.clone()));
     for stage in &ends {
         let edge =
             json!({"name": name, "from": stage, "to": name, "hint": "The work is done: report it"});
@@ -465,9 +319,67 @@ pub(crate) fn reachable(graph: &mut Value) -> Vec<String> {
     notes
 }
 
+/// The tool a check stage measures the run's made media with, as a stage
+/// lists it.
+pub(crate) fn check_made_tool() -> String {
+    tool_name("check_made")
+}
+
+/// The stages `declared` to check that an edge leads to, however many
+/// stages on, from one declared to make media (its `outputs` say so): by
+/// name, each with the maker it follows. Nothing is read from words: the
+/// roles and outputs are the declarations', the edges the graph's.
+pub(crate) fn checks_after_makers(graph: &Value, declared: &[StageDecl]) -> Vec<(String, String)> {
+    let makers = declared
+        .iter()
+        .filter(|decl| decl.role == StageRole::Make && !decl.outputs.is_empty());
+    let mut found = Vec::new();
+    for maker in makers {
+        let reached = walk(graph, [maker.name.clone()], "from", "to");
+        for check in declared.iter().filter(|decl| decl.role == StageRole::Check) {
+            let after = reached.contains(&check.name);
+            if after && !found.iter().any(|(name, _)| *name == check.name) {
+                found.push((check.name.clone(), maker.name.clone()));
+            }
+        }
+    }
+    found
+}
+
+/// Give each stage `declared` to check that follows one declared to make
+/// media ([`checks_after_makers`]) the tool that measures what was made
+/// ([`check_made_tool`]), when it lacks it; a note for each given.
+pub(crate) fn check_made(graph: &mut Value, declared: &[StageDecl]) -> Vec<String> {
+    let tool = check_made_tool();
+    let mut notes = Vec::new();
+    for (check, maker) in checks_after_makers(graph, declared) {
+        for stage in objects(graph, &["stages"]) {
+            if stage.get("name").and_then(Value::as_str) != Some(check.as_str()) {
+                continue;
+            }
+            let given = stage
+                .get("tools")
+                .and_then(Value::as_array)
+                .is_some_and(|tools| tools.iter().any(|named| named == tool.as_str()));
+            if given {
+                continue;
+            }
+            match stage.get_mut("tools").and_then(Value::as_array_mut) {
+                Some(tools) => tools.push(json!(tool)),
+                None => drop(stage.insert("tools".to_owned(), json!([tool]))),
+            }
+            notes.push(format!(
+                "Gave the stage {check}, which checks what {maker} makes, {tool}: it measures \
+                 a made file and holds it to its part's contract."
+            ));
+        }
+    }
+    notes
+}
+
 /// Take `stage` and every edge to or from it out of the graph.
 fn drop_stage(graph: &mut Value, stage: &str) {
-    if let Some(stages) = graph["stages"].as_array_mut() {
+    if let Some(stages) = graph.get_mut("stages").and_then(Value::as_array_mut) {
         stages.retain(|kept| kept["name"] != stage);
     }
     if let Some(edges) = graph.get_mut("edges").and_then(Value::as_array_mut) {

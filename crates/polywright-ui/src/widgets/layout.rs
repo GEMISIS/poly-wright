@@ -180,39 +180,59 @@ pub fn page_header(ui: &mut Ui, header: Header<'_>) {
 }
 
 /// One row of keys and values: `key` on the left, `value` on the right in
-/// mono and in `tone`'s color. It stays on one line: when the two don't
-/// fit, they are cut with "…" and the tooltip says them in full.
+/// mono and in `tone`'s color. When the two don't fit side by side but each
+/// fits alone, the value goes on a second line under the key, so neither is
+/// cut. Only a text too long for a line of its own is cut with "…", the
+/// tooltip then saying both in full.
 pub fn key_value(ui: &mut Ui, key: &str, value: &str, tone: Tone) -> Response {
     let p = colors(ui);
     let width = ui.available_width();
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
-    let name = format!("{key}: {value}");
-    response.widget_info(|| WidgetInfo::labeled(Role::Row, true, &name));
     let lead = fit::natural(ui, key, Text::Callout.font());
     let trail = fit::natural(ui, value, Text::Mono.font());
-    let (lead, trail) = fit::share(width, lead, trail, space::S16);
+    let stacked = lead + space::S16 + trail > width && lead <= width && trail <= width;
+    let height = if stacked { STACKED_ROW } else { 32.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let name = format!("{key}: {value}");
+    response.widget_info(|| WidgetInfo::labeled(Role::Row, true, &name));
+    let (lead, trail) = if stacked {
+        (width, width)
+    } else {
+        fit::share(width, lead, trail, space::S16)
+    };
     let (key_line, key_cut) = fit::line(ui, key, Text::Callout.font(), lead);
     let (value_line, value_cut) = fit::line(ui, value, Text::Mono.font(), trail);
-    let middle = rect.center().y;
-    let painter = ui.painter();
-    let at = pos2(rect.left(), middle - key_line.size().y / 2.0);
-    painter.galley(at, key_line, p.text_secondary);
     let color = match tone {
         Tone::Neutral => p.text,
         other => p.tone(other),
     };
-    let size = value_line.size();
-    painter.galley(
-        pos2(rect.right() - size.x, middle - size.y / 2.0),
-        value_line,
-        color,
-    );
+    let painter = ui.painter();
+    if stacked {
+        let gap = space::S4;
+        let total = key_line.size().y + gap + value_line.size().y;
+        let top = rect.center().y - total / 2.0;
+        let below = top + key_line.size().y + gap;
+        painter.galley(pos2(rect.left(), top), key_line, p.text_secondary);
+        painter.galley(pos2(rect.left(), below), value_line, color);
+    } else {
+        let middle = rect.center().y;
+        let at = pos2(rect.left(), middle - key_line.size().y / 2.0);
+        painter.galley(at, key_line, p.text_secondary);
+        let size = value_line.size();
+        painter.galley(
+            pos2(rect.right() - size.x, middle - size.y / 2.0),
+            value_line,
+            color,
+        );
+    }
     if key_cut || value_cut {
         response.on_hover_text(name)
     } else {
         response
     }
 }
+
+/// How tall a key and value row is when the value goes under the key.
+const STACKED_ROW: f32 = 54.0;
 
 /// A hairline across the available width, with a little space around it.
 pub fn divider(ui: &mut Ui) {

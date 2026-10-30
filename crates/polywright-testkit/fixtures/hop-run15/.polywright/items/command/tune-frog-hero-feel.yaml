@@ -1,0 +1,15 @@
+id: tune-frog-hero-feel
+kind: command
+created: "2026-10-29T21:22:43.468822Z"
+updated: "2026-10-29T21:22:43.468822Z"
+fields:
+  argv:
+    - godot
+  category: run
+  title: Tune frog hero feel
+provenance:
+  created_by:
+    type: system
+  modified_by:
+    type: system
+version: 1

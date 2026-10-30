@@ -334,7 +334,6 @@ fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
         .get(path)
         .map(|file| file.text.clone())
         .unwrap_or_default();
-    let root = ctx.project.root.clone();
     let mut asked = Vec::new();
     egui::ScrollArea::vertical()
         .id_salt(("polywright-preview", path))
@@ -343,7 +342,7 @@ fn preview(ui: &mut Ui, ctx: &mut Ctx<'_>, path: &str) {
             ui.set_max_width(crate::theme::shell::READING_WIDTH);
             let mut draw = |ui: &mut Ui, index: usize, source: &str| {
                 let key = Id::unique(("polywright-preview-graph", path, index));
-                asked.extend(graph::show(ui, key, source, &root));
+                asked.extend(graph::show(ui, key, source));
             };
             let prose = Prose {
                 heading: messages::document_heading,
