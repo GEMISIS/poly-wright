@@ -1043,7 +1043,26 @@ fn facts_are_described_as_what_was_found() {
         ("application", Some("json"))
     );
     assert!(FileFacts::Json(json!(1)).is("application/*"));
+    assert!(FileFacts::Json(json!(1)).is("application/json"));
+    assert!(!FileFacts::Json(json!(1)).is("application/xml"));
     assert!(!FileFacts::Json(json!(1)).is("json"));
+    let plain = FileFacts::Other {
+        mime: "text/plain".to_owned(),
+    };
+    assert_eq!(plain.mime(), ("text", Some("plain")));
+    assert!(plain.is("text/plain") && !plain.is("application/json"));
+    let bare = FileFacts::Other {
+        mime: "octet".to_owned(),
+    };
+    assert_eq!(bare.mime(), ("octet", None));
+    // A family without a subtype matches its wildcard and no subtype.
+    assert!(bare.is("octet/*") && !bare.is("octet/stream"));
+    // A picture's or clip's own subtype isn't known, so only its family matches.
+    assert!(!picture_of(1, 1, true).is("image/png"));
+    assert!(clip_of(1, 1, 3.0).is("video/*") && !clip_of(1, 1, 3.0).is("video/mp4"));
+    assert_eq!(picture_of(1, 1, true).seconds(), None);
+    assert_eq!(sound_of(2.5).seconds(), Some(2.5));
+    assert_eq!(clip_of(1, 1, 3.0).seconds(), Some(3.0));
     assert_eq!(Linked::default(), Linked::default());
     let image = ImageSpec {
         width: 64,

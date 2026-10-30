@@ -566,3 +566,17 @@ fn what_is_left_out_is_said_for_one_state_many_and_a_redraw() {
     );
     assert_eq!(fewer(&planned, &[]), "");
 }
+
+#[test]
+fn a_frame_s_rules_are_its_spec_s_size_and_none_without_one() {
+    let spec = spec("hero");
+    let rules = frame_rules(&spec, None).unwrap();
+    assert_eq!(rules.size(), spec.frame_dimensions().unwrap());
+    assert!(
+        rules.alpha && !rules.pixel_art,
+        "a transparent background when the part says none"
+    );
+    let mut no_size = spec;
+    no_size.frame_size = "big".to_owned();
+    assert_eq!(frame_rules(&no_size, None), None);
+}

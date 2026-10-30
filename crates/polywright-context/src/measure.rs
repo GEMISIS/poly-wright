@@ -38,11 +38,13 @@ pub fn facts(bytes: &[u8], mime: &str) -> Result<FileFacts, String> {
                 Some((_, sub)) => sub.strip_prefix("x-").unwrap_or(sub),
                 None => mime,
             };
-            let mut spilled = tempfile::Builder::new()
-                .suffix(&format!(".{extension}"))
-                .tempfile()
-                .map_err(|error| format!("couldn't keep the video to measure it: {error}"))?;
-            std::io::Write::write_all(&mut spilled, bytes)
+            let spill = || {
+                let mut spilled = tempfile::Builder::new()
+                    .suffix(&format!(".{extension}"))
+                    .tempfile()?;
+                std::io::Write::write_all(&mut spilled, bytes).map(|()| spilled)
+            };
+            let spilled = spill()
                 .map_err(|error| format!("couldn't keep the video to measure it: {error}"))?;
             clip(spilled.path())
         }
@@ -73,13 +75,11 @@ pub fn facts_of(path: &Path, mime: &str) -> Result<FileFacts, String> {
 /// The picture `bytes` is: its size and whether it has an alpha channel,
 /// from its header alone.
 fn picture(bytes: &[u8]) -> Result<FileFacts, String> {
-    let reader = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| format!("it isn't a picture PolyWright reads ({error})"))?;
-    let format = reader.format();
-    let decoder = reader
+    let not_a_picture = |error| format!("it isn't a picture PolyWright reads ({error})");
+    let format = image::guess_format(bytes).map_err(not_a_picture)?;
+    let decoder = image::ImageReader::with_format(Cursor::new(bytes), format)
         .into_decoder()
-        .map_err(|error| format!("it isn't a picture PolyWright reads ({error})"))?;
+        .map_err(not_a_picture)?;
     let (width, height) = image::ImageDecoder::dimensions(&decoder);
     let alpha = image::ImageDecoder::color_type(&decoder).has_alpha();
     tracing::trace!(?format, width, height, alpha, "measured a picture");

@@ -207,15 +207,45 @@ fn a_sounds_samples_go_to_the_sink_and_its_clock_counts_each_rate() {
     assert_eq!(Clock::default().ms(), 0);
 }
 
+/// A committed fixture of the timeline reader's tests: a second of a
+/// tone, a few KB, or a short movie.
+fn track_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../polywright-project-agent/src/panel_host/track/fixtures")
+        .join(name)
+}
+
 #[test]
 fn a_sound_in_a_codec_nobody_decodes_is_refused() {
     // Apple Lossless in an M4A: the container reads, the codec doesn't.
-    let alac = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../polywright-project-agent/src/panel_host/track/fixtures/alac.m4a");
-    let error = facts_of(&alac, "audio/mp4").unwrap_err();
+    let error = facts_of(&track_fixture("alac.m4a"), "audio/mp4").unwrap_err();
     assert!(
         error.starts_with("it isn't a sound PolyWright reads"),
         "{error}"
+    );
+}
+
+#[test]
+fn a_movie_s_soundtrack_is_read_past_its_video_and_one_without_is_no_sound() {
+    // The clip's video packets are skipped for its soundtrack.
+    let sound = facts_of(&track_fixture("clip.mp4"), "audio/mp4").unwrap();
+    assert!(
+        matches!(sound, FileFacts::Audio { seconds, .. } if seconds > 0.5),
+        "{sound:?}"
+    );
+    assert_eq!(
+        facts_of(&track_fixture("silent.mp4"), "audio/mp4").unwrap_err(),
+        "it has no sound"
+    );
+}
+
+#[test]
+fn a_sound_cut_short_ends_where_it_got_to() {
+    let flac = std::fs::read(track_fixture("tone.flac")).unwrap();
+    let cut = facts(&flac[..flac.len() - 100], "audio/flac").unwrap();
+    assert!(
+        matches!(cut, FileFacts::Audio { seconds, .. } if seconds > 0.0 && seconds < 0.95),
+        "{cut:?}"
     );
 }
 
@@ -271,6 +301,11 @@ fn a_video_is_its_size_and_length_where_the_system_decodes_it() {
     }
     let error = facts_of(Path::new("not-there.mp4"), "video/mp4").unwrap_err();
     assert!(error.contains("not-there.mp4"), "{error}");
+    // Nowhere to spill the bytes to: said, not panicked.
+    let error = temp_env::with_var("TMPDIR", Some("/no/such/folder"), || {
+        facts(&bytes, "video/mp4").unwrap_err()
+    });
+    assert!(error.starts_with("couldn't keep the video"), "{error}");
 }
 
 #[test]

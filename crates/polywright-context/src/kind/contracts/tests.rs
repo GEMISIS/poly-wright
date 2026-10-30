@@ -179,6 +179,7 @@ fn a_sprite_and_a_map_resolve_to_their_own_specs() {
             Contract::SpriteAnimation,
             json!({"frame_size": "big", "states": []}),
         ),
+        (Contract::SpriteAnimation, json!({"states": []})),
     ] {
         let no_size = slot("pic", "image/*", contract, spec);
         assert!(no_size.image().is_none(), "{contract:?}");

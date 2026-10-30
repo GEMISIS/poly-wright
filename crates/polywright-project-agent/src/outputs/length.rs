@@ -14,7 +14,6 @@
 
 use std::path::Path;
 
-use panel_spec::contract::FileFacts;
 use panel_spec::length;
 use polywright_context::measure;
 use polywright_core::item::{ItemRecord, PartRef};
@@ -85,10 +84,8 @@ pub(crate) fn mismatch(
             Some((name, wanted, unit))
         })
     })?;
-    let runs = match measure::facts_of(&dir.join(part.path.as_str()), mime).ok()? {
-        FileFacts::Audio { seconds, .. } | FileFacts::Video { seconds, .. } => seconds * 1000.0,
-        _ => return None,
-    };
+    let measured = measure::facts_of(&dir.join(part.path.as_str()), mime).ok();
+    let runs = measured.and_then(|facts| facts.seconds())? * 1000.0;
     if length::matches(wanted * unit, runs) {
         return None;
     }

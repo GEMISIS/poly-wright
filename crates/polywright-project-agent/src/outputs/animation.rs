@@ -276,9 +276,11 @@ impl crate::service::Service {
             .and_then(Result::ok);
         let found = landing.catalog.slot(job.kind.as_str(), &job.slot);
         let Some((slot, spec, rules)) = found.zip(part).and_then(|(slot, part)| {
-            let spec = part.animation()?;
-            let rules = frame_rules(&spec, part.picture_rules().as_ref())?;
-            Some((slot, spec, rules))
+            let spec = part.animation();
+            let rules = spec
+                .as_ref()
+                .and_then(|spec| frame_rules(spec, part.picture_rules().as_ref()));
+            spec.zip(rules).map(|(spec, rules)| (slot, spec, rules))
         }) else {
             clear(dir);
             notes.push(format!(

@@ -586,6 +586,14 @@ impl FileFacts {
         }
     }
 
+    /// How long it runs, for a sound or a clip; `None` for anything else.
+    pub fn seconds(&self) -> Option<f64> {
+        match self {
+            Self::Audio { seconds, .. } | Self::Video { seconds, .. } => Some(*seconds),
+            _ => None,
+        }
+    }
+
     /// It in words, as what was found.
     pub fn describe(&self) -> String {
         match self {

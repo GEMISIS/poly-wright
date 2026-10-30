@@ -119,6 +119,10 @@ fn nothing_is_said_without_a_length_to_check() {
     broken.truncate(30);
     let (item, part) = landed(dir, "track", json!({"duration": 1}), ("d.wav", broken));
     assert_eq!(mismatch(&catalog, &item, &part, dir), None);
+    // A sound with nothing in it can't be measured either.
+    let (item, part) = landed(dir, "track", json!({"duration": 1}), ("g.wav", wav(0)));
+    assert_eq!(part.blob.mime_type.as_str(), "audio/wav");
+    assert_eq!(mismatch(&catalog, &item, &part, dir), None);
     // A movie that isn't one.
     let (item, part) = landed(
         dir,
