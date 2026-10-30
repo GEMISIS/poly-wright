@@ -17,7 +17,10 @@ name = "tiles"
 accepts = ["image/*"]
 many = true
 contract = "image@1"
-spec = { width = 16, height = 16, alpha = true, pixel_art = true }
+spec = { width = 16, height = 16, alpha = true, pixel_art = true, pieces = [
+  { name = "grass", look = "short green grass" }, { name = "dirt" }, { name = "stone" },
+  { name = "water" }, { name = "leaf" }, { name = "flower" },
+] }
 [layout]
 folder = "art/tiles"
 file = "{id}-{slot}.{ext}"
@@ -88,12 +91,28 @@ pub(crate) fn sprite_artist() -> ProjectSpecialist {
     }
 }
 
-fn tiles_task(count: Option<u32>) -> DispatchArgs {
+fn tiles_task() -> DispatchArgs {
     DispatchArgs {
         slot: Some("tiles".to_owned()),
-        count,
         ..handing("sprite-artist", &[], Some("tileset/pond-tiles"))
     }
+}
+
+/// The pond set naming its first `n` pieces of its own, over the kind's.
+fn pond(n: usize) -> ItemRecord {
+    let names = ["grass", "dirt", "stone", "water", "leaf", "flower"];
+    let pieces: Vec<Value> = names[..n]
+        .iter()
+        .map(|name| json!({"name": name}))
+        .collect();
+    let mut set = item("tileset/pond-tiles");
+    set.fields.insert("pieces".to_owned(), json!(pieces));
+    set
+}
+
+/// The job of the pond set drawing its first `n` pieces.
+fn planned_n(n: usize) -> PiecesJob {
+    planned(&tiles_task(), Some(&pond(n))).unwrap()
 }
 
 fn planned(args: &DispatchArgs, target: Option<&ItemRecord>) -> Option<PiecesJob> {
@@ -106,15 +125,20 @@ fn planned(args: &DispatchArgs, target: Option<&ItemRecord>) -> Option<PiecesJob
 
 #[test]
 fn a_tile_set_s_tiles_are_six_pieces_at_the_layout_s_files() {
-    let job = planned(&tiles_task(Some(6)), None).unwrap();
+    let job = planned(&tiles_task(), None).unwrap();
     assert_eq!(job.count, 6);
     assert_eq!(job.rules, "16x16 pixels, pixel art, transparent background");
-    assert_eq!(job.pieces[0].path, "art/tiles/pond-tiles-tiles-1.png");
-    assert_eq!(job.pieces[5].path, "art/tiles/pond-tiles-tiles-6.png");
-    // With no slot named, the one picture part of the kind is filled.
-    let mut unnamed = tiles_task(Some(2));
+    assert_eq!(job.pieces[0].path, "art/tiles/pond-tiles-grass.png");
+    assert_eq!(job.pieces[5].path, "art/tiles/pond-tiles-flower.png");
+    assert_eq!(job.pieces[0].look, "short green grass");
+    assert_eq!(job.pieces[1].name.as_deref(), Some("dirt"));
+    // With no slot named, the one picture part of the kind is filled, and
+    // the item's own pieces are the set.
+    let mut unnamed = tiles_task();
     unnamed.slot = None;
-    assert_eq!(planned(&unnamed, None).unwrap().count, 2);
+    let two = planned(&unnamed, Some(&pond(2))).unwrap();
+    assert_eq!(two.count, 2);
+    assert_eq!(two.pieces[1].path, "art/tiles/pond-tiles-dirt.png");
 }
 
 #[test]
@@ -129,7 +153,7 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
     unnamed.slot = None;
     assert_eq!(planned(&unnamed, None), None);
     // A task aimed at no item, or at a kind the agent doesn't make, has none.
-    let mut loose = tiles_task(Some(6));
+    let mut loose = tiles_task();
     loose.target = None;
     assert_eq!(planned(&loose, None), None);
     let shot = DispatchArgs {
@@ -138,7 +162,7 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
     };
     assert_eq!(planned(&shot, None), None);
     // A slot the kind doesn't have, or one taking no PNG or JPEG.
-    let mut wrong = tiles_task(Some(6));
+    let mut wrong = tiles_task();
     wrong.slot = Some("icons".to_owned());
     assert_eq!(planned(&wrong, None), None);
     let mut kinds = hop_kinds();
@@ -148,12 +172,7 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
     let aim = key("tileset/pond-tiles");
     let root = tempfile::tempdir().unwrap();
     let at = (&catalog, Some(&aim), None);
-    let webp = prepare(
-        (&agent, &agent.graph),
-        &tiles_task(Some(6)),
-        at,
-        root.path(),
-    );
+    let webp = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert_eq!(webp, Ok(None));
     // A design with no picture stage builds no graph, so it has no job.
     let mut design = agent.graph.clone();
@@ -161,7 +180,7 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
         stage.as_object_mut().unwrap().remove("output_routing");
     }
     let at = (&hop_catalog(), Some(&aim), None);
-    let flat = prepare((&agent, &design), &tiles_task(Some(6)), at, root.path());
+    let flat = prepare((&agent, &design), &tiles_task(), at, root.path());
     assert_eq!(flat, Ok(None));
     // With no slot named, a kind with two picture parts names none.
     let mut kinds = hop_kinds();
@@ -169,7 +188,7 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
     icon.name = "icon".to_owned();
     kinds[0].parts.push(icon);
     let two = KindCatalog::with_project(kinds).0;
-    let mut unnamed = tiles_task(Some(6));
+    let mut unnamed = tiles_task();
     unnamed.slot = None;
     let mut both = agent.clone();
     both.produces[1].slot = None;
@@ -178,15 +197,30 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
         prepare((&both, &both.graph), &unnamed, at, root.path()),
         Ok(None)
     );
-    // A count past the most a task draws is refused.
-    let at = (&hop_catalog(), Some(&aim), None);
-    let many = prepare(
-        (&agent, &agent.graph),
-        &tiles_task(Some(99)),
-        at,
-        root.path(),
-    );
-    assert!(many.is_err());
+    // More pieces than a task draws are refused by the spec.
+    let mut crowded = item("tileset/pond-tiles");
+    let names: Vec<Value> = (0..25).map(|n| json!({"name": format!("p{n}")})).collect();
+    crowded.fields.insert("pieces".to_owned(), json!(names));
+    let at = (&hop_catalog(), Some(&aim), Some(&crowded));
+    let many = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
+    assert!(many.unwrap_err().contains("/pieces"));
+}
+
+#[test]
+fn a_set_of_pictures_whose_spec_names_no_pieces_is_no_kind_to_draw_for() {
+    // The design check refuses it, so the catalog holds no such kind and
+    // a task has nothing to draw for.
+    let mut kinds = hop_kinds();
+    kinds[0].parts[0].spec.remove("pieces");
+    let (catalog, problems) = KindCatalog::with_project(kinds);
+    assert!(problems[0].message.contains("/spec/pieces"), "{problems:?}");
+    assert!(catalog.get("tileset").is_none());
+    let agent = sprite_artist();
+    let aim = key("tileset/pond-tiles");
+    let root = tempfile::tempdir().unwrap();
+    let at = (&catalog, Some(&aim), None);
+    let job = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
+    assert_eq!(job, Ok(None));
 }
 
 #[test]
@@ -198,14 +232,9 @@ fn a_kind_with_no_layout_keeps_its_pieces_in_a_folder_named_after_it() {
     let aim = key("tileset/pond-tiles");
     let root = tempfile::tempdir().unwrap();
     let at = (&catalog, Some(&aim), None);
-    let job = prepare(
-        (&agent, &agent.graph),
-        &tiles_task(Some(2)),
-        at,
-        root.path(),
-    );
+    let job = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     let job = job.unwrap().unwrap();
-    assert_eq!(job.pieces[1].path, "tileset/pond-tiles-tiles-2.png");
+    assert_eq!(job.pieces[1].path, "tileset/pond-tiles-dirt.png");
 }
 
 #[test]
@@ -213,14 +242,14 @@ fn asked_for_what_is_missing_it_draws_only_the_tiles_whose_file_is_gone() {
     let root = tempfile::tempdir().unwrap();
     let mut set = item("tileset/pond-tiles");
     for path in [
-        "art/tiles/pond-tiles-tiles.png",
-        "art/tiles/pond-tiles-tiles-2.png",
+        "art/tiles/pond-tiles-grass.png",
+        "art/tiles/pond-tiles-dirt.png",
     ] {
         set.parts.push(part("tiles", path, "image/png", b"png"));
     }
     std::fs::create_dir_all(root.path().join("art/tiles")).unwrap();
-    std::fs::write(root.path().join("art/tiles/pond-tiles-tiles.png"), b"png").unwrap();
-    let mut args = tiles_task(Some(3));
+    std::fs::write(root.path().join("art/tiles/pond-tiles-grass.png"), b"png").unwrap();
+    let mut args = tiles_task();
     args.missing = true;
     let agent = sprite_artist();
     let aim = key("tileset/pond-tiles");
@@ -229,7 +258,19 @@ fn asked_for_what_is_missing_it_draws_only_the_tiles_whose_file_is_gone() {
         .unwrap()
         .unwrap();
     let drawn: Vec<u32> = job.pieces.iter().map(|piece| piece.n).collect();
-    assert_eq!(drawn, [2, 3]);
+    assert_eq!(drawn, [2, 3, 4, 5, 6]);
+    // With every file there, there is nothing to draw, and it is said.
+    let names = ["grass", "dirt", "stone", "water", "leaf", "flower"];
+    for name in names {
+        let path = format!("art/tiles/pond-tiles-{name}.png");
+        std::fs::write(root.path().join(&path), b"png").unwrap();
+        if !set.parts.iter().any(|held| held.path.as_str() == path) {
+            set.parts.push(part("tiles", &path, "image/png", b"png"));
+        }
+    }
+    let at = (&hop_catalog(), Some(&aim), Some(&set));
+    let all = prepare((&agent, &agent.graph), &args, at, root.path());
+    assert!(all.unwrap_err().contains("every one of the 6 pieces"));
 }
 
 fn stage<'a>(graph: &'a Value, name: &str) -> &'a Value {
@@ -277,7 +318,7 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
     // Live run 6: a tile set's task ran the design's character sheet stage
     // ($0.01 and a wrong picture in `made`), then its tile stage once, which
     // drew one picture of all six tiles; the task failed its own check.
-    let job = planned(&tiles_task(Some(3)), None).unwrap();
+    let job = planned_n(3);
     let graph = graph(&sprite_artist_graph(), &job).unwrap();
     let stages = names(&graph, "stages");
     assert_eq!(
@@ -363,11 +404,14 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
 
 #[test]
 fn the_most_pieces_a_task_draws_still_make_a_graph_leviath_takes() {
-    let job = planned(
-        &tiles_task(Some(polywright_core::kind::pieces::MAX_PIECES)),
-        None,
-    )
-    .unwrap();
+    let mut set = item("tileset/pond-tiles");
+    let most = polywright_core::kind::pieces::MAX_PIECES;
+    let names: Vec<Value> = (0..most)
+        .map(|n| json!({"name": format!("p{n}")}))
+        .collect();
+    set.fields.insert("pieces".to_owned(), json!(names));
+    let job = planned(&tiles_task(), Some(&set)).unwrap();
+    assert_eq!(job.count, most);
     let mut sent = graph(&sprite_artist_graph(), &job).unwrap();
     sent["layout"]["total_budget_tokens"] = json!(100_000);
     crate::context_mcp::unmark(&mut sent);
@@ -380,7 +424,7 @@ fn the_most_pieces_a_task_draws_still_make_a_graph_leviath_takes() {
 
 #[test]
 fn a_design_without_a_text_or_picture_stage_builds_no_pieces_graph() {
-    let job = planned(&tiles_task(Some(2)), None).unwrap();
+    let job = planned_n(2);
     assert_eq!(graph(&json!({}), &job), None);
     let mut design = sprite_artist_graph();
     for stage in design["stages"].as_array_mut().unwrap() {
@@ -436,7 +480,7 @@ pub(crate) fn named_set(names: &[&str], tile: Option<Value>) -> ItemRecord {
 
 fn sheet_job(catalog: &KindCatalog, set: &ItemRecord) -> Result<Option<PiecesJob>, String> {
     let root = tempfile::tempdir().unwrap();
-    let args = tiles_task(None);
+    let args = tiles_task();
     let aim = key("tileset/pond-tiles");
     let agent = sprite_artist();
     prepare(
@@ -488,7 +532,7 @@ fn a_sheet_whose_spec_is_not_complete_is_refused_with_what_it_lacks() {
     let agent = sprite_artist();
     let aim = key("tileset/pond-tiles");
     let at = (&catalog, Some(&aim), None);
-    let job = prepare((&agent, &agent.graph), &tiles_task(None), at, root.path());
+    let job = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert!(job.unwrap_err().contains("fill the item's spec"));
     // An item whose sheet would be no project file is refused too.
     let outside = polywright_core::ItemId("../../../away".to_owned());
@@ -499,7 +543,7 @@ fn a_sheet_whose_spec_is_not_complete_is_refused_with_what_it_lacks() {
         id: outside,
     };
     let at = (&catalog, Some(&aim), Some(&far));
-    let refused = prepare((&agent, &agent.graph), &tiles_task(None), at, root.path());
+    let refused = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert!(refused.is_err(), "{refused:?}");
 }
 
@@ -508,34 +552,25 @@ fn a_still_picture_part_has_no_pieces_and_a_part_with_no_contract_none_either() 
     let still = "contract = \"image@1\"\nspec = { width = 8, height = 8 }";
     let mut kinds = hop_kinds();
     kinds[0].parts[0].many = false;
+    kinds[0].parts[0].spec.remove("pieces");
     let catalog = KindCatalog::with_project(kinds).0;
     let agent = sprite_artist();
     let aim = key("tileset/pond-tiles");
     let root = tempfile::tempdir().unwrap();
     let at = (&catalog, Some(&aim), None);
-    let job = prepare((&agent, &agent.graph), &tiles_task(None), at, root.path());
+    let job = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert_eq!(job, Ok(None), "{still}");
     let mut kinds = hop_kinds();
     kinds[0].parts[0].contract = None;
     let catalog = KindCatalog::with_project(kinds).0;
     let at = (&catalog, Some(&aim), None);
-    let job = prepare(
-        (&agent, &agent.graph),
-        &tiles_task(Some(2)),
-        at,
-        root.path(),
-    );
+    let job = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert_eq!(job, Ok(None));
     // A set of pictures whose item gives a size its schema refuses can't
     // be made.
     let mut odd = item("tileset/pond-tiles");
     odd.fields.insert("width".to_owned(), json!("wide"));
     let at = (&hop_catalog(), Some(&aim), Some(&odd));
-    let refused = prepare(
-        (&agent, &agent.graph),
-        &tiles_task(Some(2)),
-        at,
-        root.path(),
-    );
+    let refused = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert!(refused.unwrap_err().contains("/width"));
 }

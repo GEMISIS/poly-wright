@@ -41,6 +41,21 @@ impl Layout {
         self.place(id, slot, n, ext, true)
     }
 
+    /// The project file for the piece called `name` of `slot`, a part that
+    /// keeps a named picture a file, of the item `id`: `<id>-<name>.<ext>`
+    /// in the folder [`Layout::path_for`] puts the part's files in.
+    pub fn named_path_for(
+        &self,
+        id: &str,
+        slot: &str,
+        name: &str,
+        ext: &str,
+    ) -> Result<ProjectPath, String> {
+        let first = self.path_for(id, slot, 1, ext)?;
+        let dir = first.parent().unwrap_or_default();
+        ProjectPath::new(&format!("{dir}/{id}-{name}.{ext}"))
+    }
+
     /// The project file for part `n` of `slot` of the item `id`, with the
     /// extension `ext`, the first numbered too when `first`.
     fn place(

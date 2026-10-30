@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{ContractError, NAME_PATTERN};
+use super::{ContractError, NAME_PATTERN, unique_names};
 
 /// The most tiles one sheet has: one task draws every tile of a sheet.
 pub const MAX_TILES: u32 = 24;
@@ -117,25 +117,7 @@ pub(super) fn spec_properties() -> Value {
 
 /// The rules no schema says: each tile named once.
 pub(super) fn check_spec(spec: &Value) -> Vec<ContractError> {
-    let names: Vec<&str> = spec["tiles"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|tile| tile["name"].as_str())
-        .collect();
-    names
-        .iter()
-        .enumerate()
-        .filter(|(at, name)| names[..*at].contains(name))
-        .map(|(at, name)| {
-            ContractError::new(
-                &format!("/tiles/{at}/name"),
-                "a name no other tile has",
-                format!("{name:?} again"),
-            )
-            .fix("give each tile its own name")
-        })
-        .collect()
+    unique_names(&spec["tiles"], "/tiles", "tile")
 }
 
 impl SheetSpec {

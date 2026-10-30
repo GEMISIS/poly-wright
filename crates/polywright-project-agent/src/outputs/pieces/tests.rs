@@ -4,14 +4,16 @@ use polywright_context::testing::Seed;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
+use panel_spec::contract::image::PieceSpec;
 use polywright_core::TaskId;
-use polywright_core::kind::pieces::{PieceShape, PiecesJob, Planning};
+use polywright_core::kind::pieces::{PieceShape, PiecesJob};
 use polywright_core::kind::{KindId, Layout};
 use polywright_core::landing::Lander;
 use polywright_core::store::{FsStateStore, ItemStore};
 use polywright_core::task::{
     ItemPlan, RunOutput, TaskDisposition, TaskLanding, TaskRecord, TaskResult, TaskStatus,
 };
+use serde_json::json;
 
 use super::*;
 use crate::outputs::Kept;
@@ -24,10 +26,15 @@ fn task() -> TaskId {
     TaskId("task_1".to_string())
 }
 
-/// A rig with live run 6's kinds, and the task's workspace open.
+/// A rig with live run 6's kinds, but for its tile set's pieces: the
+/// pond's three, and the task's workspace open.
 fn rig() -> (Unit, PathBuf) {
     let rig = Rig::new(Vec::new());
-    for kind in hop_kinds() {
+    for mut kind in hop_kinds() {
+        if kind.id.as_str() == "tileset" {
+            let pieces = json!([{"name": "grass"}, {"name": "dirt"}, {"name": "stone"}]);
+            kind.parts[0].spec.insert("pieces".to_owned(), pieces);
+        }
         rig.store.inner.save_kind(&kind).unwrap();
     }
     let workspace = rig.lander.open(&task()).unwrap();
@@ -35,29 +42,21 @@ fn rig() -> (Unit, PathBuf) {
     (rig.unit(), workspace.dir)
 }
 
-/// Three pond pictures, the first two named, planned over `held` (the
+/// Three pond pictures, grass, dirt and stone, planned over `held` (the
 /// files the set has), or only those missing.
 fn job(held: &[String], missing: bool) -> PiecesJob {
-    let mut job = job_named(held, missing);
-    for (piece, name) in job.pieces.iter_mut().zip(["grass", "dirt"]) {
-        piece.name = Some(name.to_owned());
-    }
-    job
-}
-
-/// Three pond pictures, planned over `held`.
-fn job_named(held: &[String], missing: bool) -> PiecesJob {
     let layout = Layout::new("art/tiles", "{id}-{slot}.{ext}");
     let kind = KindId::new("tileset").unwrap();
-    let planning = Planning {
-        part: (&kind, "tiles"),
-        id: "pond",
-        layout: (&layout, "png"),
-        count: Some(3),
-        held,
-        missing,
-    };
-    PiecesJob::plan(planning, &|_| true).unwrap()
+    let specs: Vec<PieceSpec> = ["grass", "dirt", "stone"]
+        .iter()
+        .map(|name| PieceSpec {
+            name: (*name).to_owned(),
+            look: String::new(),
+        })
+        .collect();
+    let have = |path: &str| held.iter().any(|file| file == path);
+    let have = missing.then_some(&have as &dyn Fn(&str) -> bool);
+    PiecesJob::named((&kind, "tiles"), ("pond", &layout, "png"), &specs, have).unwrap()
 }
 
 /// A 3 by 2 sheet of brown squares on magenta, as live run 7's dirt tile
@@ -98,13 +97,16 @@ fn a_piece_its_spec_calls_a_fill_lands_solid_and_a_subject_cut_out() {
         &dir,
         &[("1.png", disc()), ("2.png", disc()), ("3.png", disc())],
     );
-    let mut asked = job_named(&[], false);
+    let mut asked = job(&[], false);
     asked.pieces[0].shape = Some(PieceShape::Fill);
     asked.pieces[1].shape = Some(PieceShape::Subject);
     let (result, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
     let corner = |n: u32| {
-        let path = dir.join(format!("art/tiles/pond-tiles-{n}.png"));
+        let path = dir.join(format!(
+            "art/tiles/pond-{}.png",
+            ["", "grass", "dirt", "stone"][n as usize]
+        ));
         image::open(path).unwrap().to_rgba8().get_pixel(0, 0).0
     };
     // The fill is cropped to the disc and solid; the subject is cut out,
@@ -136,16 +138,19 @@ fn a_piece_that_is_no_picture_or_all_background_is_not_kept_and_said() {
             ("3.png", disc()),
         ],
     );
-    let (result, _) = keep_as(&unit, &record(job_named(&[], false)), TaskStatus::Succeeded);
+    let (result, _) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
     let notes = &result.notes;
     assert!(
-        says(notes, "piece 1 wasn't kept: PolyWright couldn't make it"),
+        says(
+            notes,
+            "piece 1 (grass) wasn't kept: PolyWright couldn't make it"
+        ),
         "{notes:?}"
     );
     assert!(
         says(
             notes,
-            "piece 2 wasn't kept: PolyWright couldn't make it fit its slot: nothing is left"
+            "piece 2 (dirt) wasn't kept: PolyWright couldn't make it fit its slot: nothing is left"
         ),
         "{notes:?}"
     );
@@ -169,7 +174,7 @@ fn a_piece_drawn_as_a_sheet_of_pieces_is_not_kept() {
         result.notes
     );
     assert!(says(&result.notes, "piece 2 (dirt) is missing"));
-    assert!(!dir.join("art/tiles/pond-tiles-2.png").exists());
+    assert!(!dir.join("art/tiles/pond-dirt.png").exists());
 }
 
 /// Packed earth edge to edge, its pebbles strewn in rows, as live run
@@ -207,7 +212,7 @@ fn a_fill_is_never_taken_for_a_sheet() {
     }
     let (result, kept) = keep_as(&unit, &record(asked), TaskStatus::Succeeded);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
-    assert!(dir.join("art/tiles/pond-tiles-2.png").exists());
+    assert!(dir.join("art/tiles/pond-dirt.png").exists());
 }
 
 fn record(job: PiecesJob) -> TaskRecord {
@@ -302,13 +307,24 @@ fn each_staged_piece_lands_cut_to_size_at_its_file_and_a_missing_one_is_said() {
     for said in [
         ".pw-pieces/7.png was left out",
         ".pw-pieces/notes.txt was left out",
-        "Short: 2 of the 3 pieces asked for tileset/pond's tiles were made; piece 3 is missing. \
+        "Short: 2 of the 3 pieces asked for tileset/pond's tiles were made; piece 3 (stone) is missing. \
          Ask for the rest again with missing.",
     ] {
         assert!(says(notes, said), "{said}: {notes:?}");
     }
+    // The set is held to the pieces its spec names, as every other path
+    // holds it: the third is said missing at its place in the spec.
+    let set = notes
+        .iter()
+        .find(|note| note.contains("isn't the whole set yet"));
+    let set = set.expect("the set is said short");
+    assert!(
+        set.contains("at /pieces/2: expected a picture of the piece \"stone\", found none"),
+        "{set}"
+    );
+    assert_eq!(set.matches("/pieces/").count(), 1, "{set}");
     // The staged files never land as parts of their own.
-    assert_eq!(notes.len(), 3, "{notes:?}");
+    assert_eq!(notes.len(), 4, "{notes:?}");
     assert!(
         result.summary.starts_with(
             "Kept as tileset/pond: 2 of the 3 pieces planned (piece 1 (grass), piece 2 (dirt))."
@@ -321,9 +337,9 @@ fn each_staged_piece_lands_cut_to_size_at_its_file_and_a_missing_one_is_said() {
     let paths: Vec<&str> = pond.parts.iter().map(|part| part.path.as_str()).collect();
     assert_eq!(
         paths,
-        ["art/tiles/pond-tiles-1.png", "art/tiles/pond-tiles-2.png"]
+        ["art/tiles/pond-grass.png", "art/tiles/pond-dirt.png"]
     );
-    let tile = image::open(dir.join("art/tiles/pond-tiles-2.png")).unwrap();
+    let tile = image::open(dir.join("art/tiles/pond-dirt.png")).unwrap();
     assert_eq!(
         (tile.width(), tile.height()),
         (16, 16),
@@ -340,9 +356,9 @@ fn each_staged_piece_lands_cut_to_size_at_its_file_and_a_missing_one_is_said() {
 fn a_redrawn_piece_replaces_the_file_it_had_and_the_part_keeps_the_pieces_order() {
     let (unit, dir) = rig();
     let held = [
-        "art/tiles/pond-tiles.png".to_owned(),
-        "art/tiles/pond-tiles-2.png".to_owned(),
-        "art/tiles/pond-tiles-3.png".to_owned(),
+        "art/tiles/pond-grass.png".to_owned(),
+        "art/tiles/pond-dirt.png".to_owned(),
+        "art/tiles/pond-stone.png".to_owned(),
     ];
     // The set has its three tiles and an icon; the second tile is redrawn.
     let mut pond = item("tileset/pond");
@@ -419,7 +435,7 @@ fn pieces_that_cannot_be_read_written_or_named_are_said_and_two_missing_are_list
     for said in [
         ".pw-pieces/1.png wasn't kept",
         "piece 2 (dirt) wasn't kept",
-        "piece 3 wasn't kept: PolyWright couldn't write art/tiles/pond-tiles-3.png",
+        "piece 3 (stone) wasn't kept: PolyWright couldn't write art/tiles/pond-stone.png",
     ] {
         assert!(says(notes, said), "{said}: {notes:?}");
     }
@@ -449,7 +465,7 @@ fn a_part_with_no_picture_rules_keeps_its_pieces_as_drawn_and_an_unread_item_lan
     stage(&dir, &[("1.png", drawn(32))]);
     let (_, kept) = keep_as(&unit, &record(job(&[], false)), TaskStatus::Succeeded);
     assert_eq!(kept.missing, None);
-    let tile = image::open(dir.join("art/tiles/pond-tiles-1.png")).unwrap();
+    let tile = image::open(dir.join("art/tiles/pond-grass.png")).unwrap();
     assert_eq!((tile.width(), tile.height()), (32, 32), "kept as drawn");
     // A record that can't be read, in a task of its own.
     let (unit, dir) = rig();
@@ -605,4 +621,86 @@ fn a_sheet_starts_clear_when_it_had_none_of_its_size_and_says_what_it_could_not_
         "{:?}",
         result.notes
     );
+}
+
+#[test]
+fn a_set_landed_whole_keeps_each_piece_as_a_file_of_its_own_name_and_says_nothing_short() {
+    let (unit, dir) = rig();
+    stage(
+        &dir,
+        &[
+            ("1.png", drawn(64)),
+            ("2.png", drawn(64)),
+            ("3.png", drawn(64)),
+        ],
+    );
+    let outputs: Vec<RunOutput> = (1..=3)
+        .map(|n| RunOutput {
+            name: format!("{n}.png"),
+            path: format!("{STAGING}/{n}.png"),
+            mime: "image/png".to_string(),
+            sha256: None,
+            size: None,
+            part: false,
+        })
+        .collect();
+    let mut result = TaskResult {
+        outputs,
+        ..TaskResult::default()
+    };
+    let record = record(job(&[], false));
+    let kept = unit
+        .service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(result.notes.is_empty(), "{:?}", result.notes);
+    let pond = made(&dir).load_item(&key("tileset/pond")).unwrap().unwrap();
+    let paths: Vec<&str> = pond.parts.iter().map(|part| part.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "art/tiles/pond-grass.png",
+            "art/tiles/pond-dirt.png",
+            "art/tiles/pond-stone.png"
+        ]
+    );
+    for path in paths {
+        assert!(dir.join(path).is_file(), "{path}");
+    }
+}
+
+#[test]
+fn a_file_of_no_piece_the_set_holds_is_said_extra_when_pieces_land() {
+    let (unit, dir) = rig();
+    // The set holds a picture no piece of its spec names.
+    let mut pond = item("tileset/pond");
+    std::fs::create_dir_all(dir.join("art/tiles")).unwrap();
+    std::fs::write(dir.join("art/tiles/pond-title.png"), drawn(16)).unwrap();
+    pond.parts.push(part(
+        "tiles",
+        "art/tiles/pond-title.png",
+        "image/png",
+        &drawn(16),
+    ));
+    FsStateStore::new(&dir).save_item(&pond).unwrap();
+    stage(
+        &dir,
+        &[
+            ("1.png", drawn(64)),
+            ("2.png", drawn(64)),
+            ("3.png", drawn(64)),
+        ],
+    );
+    let mut result = TaskResult::default();
+    let record = record(job(&[], false));
+    unit.service
+        .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
+    let set = result
+        .notes
+        .iter()
+        .find(|note| note.contains("isn't the whole set yet"));
+    let set = set.expect("the extra file is said");
+    assert!(set.contains("at /pieces/3"), "{set}");
+    assert!(set.contains("another picture of \"title\""), "{set}");
+    assert!(!set.contains("found none"), "{set}");
 }

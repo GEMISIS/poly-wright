@@ -321,7 +321,40 @@ pub fn slot_errors(slot: &PartSlot) -> Vec<ContractError> {
     if let Err(found) = contract::resolve(contract, &[&slot.spec], Need::Kind) {
         errors.extend(found.into_iter().map(|e| e.under("/spec")));
     }
+    errors.extend(pieces_error(slot, contract));
     errors
+}
+
+/// The problem with a picture slot's `pieces`: a slot that keeps many
+/// pictures names them, and one that keeps one has none to name. Its
+/// pointer is into the slot.
+fn pieces_error(slot: &PartSlot, contract: Contract) -> Option<ContractError> {
+    let named = slot
+        .spec
+        .get("pieces")
+        .is_some_and(|pieces| !pieces.is_null());
+    match (contract, slot.many, named) {
+        (Contract::Image, true, false) => Some(
+            ContractError::new(
+                "/spec/pieces",
+                "the pictures the set holds, named: [{name, look}]",
+                "nothing",
+            )
+            .fix(
+                "give the part's spec its pieces, one {name, look} for each picture, or make the \
+                 part keep one picture (many: false)",
+            ),
+        ),
+        (Contract::Image, false, true) => Some(
+            ContractError::new(
+                "/spec/pieces",
+                "no pieces in a part that keeps one picture",
+                "pieces",
+            )
+            .fix("remove the pieces, or make the part keep many pictures (many: true)"),
+        ),
+        _ => None,
+    }
 }
 
 /// The longest sound or clip the models that could make a media type for
