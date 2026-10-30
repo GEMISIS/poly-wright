@@ -47,7 +47,7 @@ components:
       - ctl.navigate
       - { pack: ctl.select_region, into: region }
       - { pack: ctl.invoke, agent: brand-asset-maker, slice: $region,
-          prompt: "What to change in the selected area", label: "Generate content" }
+          hint: "What to change in the selected area", label: "Generate content" }
   - slot: details
     component: view.field_grid
     bind: { item: $asset }
@@ -178,8 +178,8 @@ fn brand(stage: &mut Stage, pick: bool) {
     }
 }
 
-/// The shoreline picked, a region dragged out over the sun and a prompt
-/// typed.
+/// The shoreline picked, a region dragged out over the sun, the question
+/// opened and a prompt typed.
 fn brand_region(stage: &mut Stage) {
     brand(stage, true);
     let canvas = stage
@@ -196,11 +196,23 @@ fn brand_region(stage: &mut Stage) {
         let to = rect.center() + egui::vec2(rect.width() * 0.32, rect.height() * 0.05);
         stage.drag(from, to);
     }
-    stage.type_into(
-        Role::TextInput,
-        "What to change in the selected area",
-        "Make the sun a little lower and warmer",
-    );
+    stage.click("Generate content");
+    // The question's field is named by its hint alone.
+    let field = stage
+        .harness
+        .query_all_by_role(Role::TextInput)
+        .find(|node| {
+            node.accesskit_node().placeholder().as_deref()
+                == Some("What to change in the selected area")
+        });
+    match field {
+        Some(field) => {
+            field.focus();
+            field.type_text("Make the sun a little lower and warmer");
+        }
+        None => eprintln!("    (no question to answer)"),
+    }
+    stage.settle();
     stage.serve();
 }
 

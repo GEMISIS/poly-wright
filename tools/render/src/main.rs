@@ -104,13 +104,21 @@ fn main() -> Result<()> {
                 open_tab(&mut harness, rect.center());
                 text.push_str(&format!("\n-- tab {label}\n"));
                 text.push_str(&listing(&harness).join("\n"));
-                shot(&mut harness, &args.out.join(format!("{name}-tab{}.png", at + 1)))?;
+                shot(
+                    &mut harness,
+                    &args.out.join(format!("{name}-tab{}.png", at + 1)),
+                )?;
             }
             scroll_down(&mut harness, size);
             shot(&mut harness, &args.out.join(format!("{name}-scrolled.png")))?;
             let listed = args.out.join(format!("{name}.txt"));
-            std::fs::write(&listed, &text).with_context(|| format!("can't write {}", listed.display()))?;
-            println!("  {} lines listed, {} tabs", text.lines().count(), others.len() + 1);
+            std::fs::write(&listed, &text)
+                .with_context(|| format!("can't write {}", listed.display()))?;
+            println!(
+                "  {} lines listed, {} tabs",
+                text.lines().count(),
+                others.len() + 1
+            );
         }
     }
     println!("{} panels drawn into {}", panels.len(), args.out.display());
