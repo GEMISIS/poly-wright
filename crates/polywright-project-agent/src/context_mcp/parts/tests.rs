@@ -249,6 +249,14 @@ fn a_check_stage_measures_what_its_run_made_and_sees_what_landing_will_say() {
     assert_eq!(checked["errors"], json!([]));
     assert_eq!(checked["is"], "a 32x32 picture with an alpha channel");
     assert_eq!(checked["unmeasured"], Value::Null);
+    // A map is held to the tile set its level links to.
+    let map = &wrong_files()[3];
+    answered(&f, "one-map.json", Some(&map.bytes), None);
+    let args = json!({"made": "one-map.json", "item": "level/one", "slot": "map"});
+    let (checked, error) = f.call("check_made", args);
+    assert!(!error, "{checked}");
+    let errors: Vec<ContractError> = serde_json::from_value(checked["errors"].clone()).unwrap();
+    assert_eq!(errors, std::slice::from_ref(&map.error));
     // A tile sheet is never pointed at whole: PolyWright packs it.
     let path = "made/tiles.png";
     std::fs::create_dir_all(f.workspace.path().join("made")).unwrap();
