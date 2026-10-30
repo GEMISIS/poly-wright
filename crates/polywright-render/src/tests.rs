@@ -153,9 +153,11 @@ fn the_host_answers_from_the_model_and_the_project_s_files() {
     assert!(host.pickable("nothing").is_empty());
     assert_eq!(host.kind_policy("hero"), EditPolicy::Authored);
     assert_eq!(host.kind_policy("nothing"), EditPolicy::Authored);
-    // No sound was ever made.
+    // No sound was ever made; a part that is no sound has no timeline.
     assert_eq!(host.waveform("sound_effect/hop-sound", "audio", 8), None);
     assert_eq!(host.duration_ms("sound_effect/hop-sound", "audio"), None);
+    assert_eq!(host.waveform("hero/hop-the-frog", "sprite", 8), None);
+    assert_eq!(host.duration_ms("hero/hop-the-frog", "sprite"), None);
     // Pictures wait for a context to upload to.
     assert_eq!(host.image("hero/hop-the-frog", "sprite", 2048), None);
     let ctx = egui::Context::default();
@@ -168,6 +170,7 @@ fn the_host_answers_from_the_model_and_the_project_s_files() {
     );
     assert!(host.raster("hero/hop-the-frog", "sprite").is_some());
     assert_eq!(host.image("hero/hop-the-frog", "nothing", 2048), None);
+    assert_eq!(host.image_size("hero/hop-the-frog", "nothing"), None);
     // Another context: uploaded again.
     let other = egui::Context::default();
     host.uploading_to(&other);
@@ -187,7 +190,8 @@ fn a_folder_that_is_no_project_a_missing_panel_and_a_broken_one_are_refused() {
     assert!(error.contains("not a PolyWright project"), "{error}");
     let temp = polywright_testkit::TempProject::new()
         .with_marker()
-        .with_file(".polywright/panels/broken.yaml", "panel_id: [");
+        .with_file(".polywright/panels/broken.yaml", "panel_id: [")
+        .with_file(".polywright/panels/notes.txt", "not a panel");
     let project = Project::open(temp.path()).unwrap();
     assert_eq!(project.root(), temp.path());
     assert_eq!(project.panels().unwrap(), ["broken"]);
@@ -205,6 +209,9 @@ fn a_folder_that_is_no_project_a_missing_panel_and_a_broken_one_are_refused() {
             .unwrap()
             .starts_with("broken: ")
     );
+    assert!(project.bench("nothing").is_err());
+    let refused = project.harness("broken", SIZES[0], Harness::builder());
+    assert!(refused.err().unwrap().starts_with("broken: "));
     let empty = polywright_testkit::TempProject::new().with_marker();
     let project = Project::open(empty.path()).unwrap();
     assert!(project.panels().err().unwrap().contains("can't list"));

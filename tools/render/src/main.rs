@@ -109,7 +109,7 @@ fn main() -> Result<()> {
             scroll_down(&mut harness, size);
             shot(&mut harness, &args.out.join(format!("{name}-scrolled.png")))?;
             let listed = args.out.join(format!("{name}.txt"));
-            std::fs::write(&listed, text).with_context(|| format!("can't write {}", listed.display()))?;
+            std::fs::write(&listed, &text).with_context(|| format!("can't write {}", listed.display()))?;
             println!("  {} lines listed, {} tabs", text.lines().count(), others.len() + 1);
         }
     }

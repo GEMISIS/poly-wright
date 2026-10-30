@@ -96,9 +96,8 @@ impl Project {
         let mut ids: Vec<String> = entries
             .flatten()
             .filter_map(|entry| {
-                let name = entry.file_name();
-                let id = name.to_str()?.strip_suffix(".yaml")?;
-                Some(id.to_owned())
+                let name = entry.file_name().to_string_lossy().into_owned();
+                name.strip_suffix(".yaml").map(str::to_owned)
             })
             .collect();
         ids.sort();
