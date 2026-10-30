@@ -20,18 +20,9 @@
 //! states = [{ name = "idle", frames = 4 }, { name = "walk", frames = 6 }]
 //! ```
 
+use panel_spec::contract::sprite::{self, SpriteSpec};
 use serde::{Deserialize, Serialize};
-
-use super::ImageSpec;
-
-/// The most states a part declares.
-pub const MAX_STATES: usize = 32;
-/// The most frames one state has.
-pub const MAX_FRAMES: u32 = 64;
-/// The fastest an animation plays, in frames per second.
-pub const MAX_FPS: u32 = 60;
-/// The fps a declaration has when it names none.
-pub const DEFAULT_FPS: u32 = 8;
+use serde_json::Value;
 
 /// How an animated part's frames are kept.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +64,8 @@ pub struct AnimationSpec {
     /// The size of every frame, `<width>x<height>` in pixels, such as
     /// `64x64`.
     pub frame_size: String,
-    /// Frames per second, [`DEFAULT_FPS`] when left out.
+    /// Frames per second, the contract's default
+    /// ([`sprite::DEFAULT_FPS`]) when left out.
     #[serde(default = "default_fps")]
     pub fps: u32,
     /// How the frames are kept.
@@ -84,19 +76,46 @@ pub struct AnimationSpec {
 }
 
 fn default_fps() -> u32 {
-    DEFAULT_FPS
+    sprite::DEFAULT_FPS
 }
 
 impl AnimationSpec {
+    /// The animation the resolved `sprite_animation@1` spec `spec`
+    /// ([`panel_spec::contract::resolve`]) declares; `None` when it is not
+    /// one.
+    #[must_use]
+    pub fn of(spec: &Value) -> Option<Self> {
+        SpriteSpec::of(spec).map(|sprite| Self::from_sprite(&sprite))
+    }
+
+    /// `sprite`, as the frames' jobs and files take it.
+    #[must_use]
+    pub fn from_sprite(sprite: &SpriteSpec) -> Self {
+        Self {
+            frame_size: sprite.frame_size.clone(),
+            fps: sprite.fps,
+            storage: match sprite.storage.as_str() {
+                "frames" => AnimationStorage::Frames,
+                _ => AnimationStorage::Sheet,
+            },
+            states: sprite
+                .states
+                .iter()
+                .map(|state| AnimationState {
+                    name: state.name.clone(),
+                    frames: state.frames,
+                    looping: state.looping,
+                    fps: state.fps,
+                })
+                .collect(),
+        }
+    }
+
     /// The frame's width and height; `None` when `frame_size` is not
     /// `<width>x<height>`.
     #[must_use]
     pub fn frame_dimensions(&self) -> Option<(u32, u32)> {
-        ImageSpec {
-            size: Some(self.frame_size.clone()),
-            ..ImageSpec::default()
-        }
-        .dimensions()
+        sprite::dimensions(&self.frame_size)
     }
 
     /// The state named `name`.

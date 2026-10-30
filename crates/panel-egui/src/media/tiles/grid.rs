@@ -2,7 +2,7 @@
 //!
 //! With a `part` prop the grid is that part's file, which must hold to
 //! `tile_map@1` ([`panel_spec::contract::tile_map`]): read by
-//! [`tile_map::read`] against the item's spec of the part, its cells
+//! [`TileMap::read`] against the item's spec of the part, its cells
 //! naming tiles of the linked tile set's sheet ([`Sheet`]). With none, it
 //! is an item's field (`cells_from`, [`CELLS`] by default), a bound field
 //! or a value holding the same rows: each a list of cells, each a tile's
@@ -16,8 +16,8 @@
 //! ([`link_of`]). Its spec is the legend: a cell holds a tile's `name`,
 //! painting writes it, and erasing writes `null`.
 
-use panel_spec::contract::tile_map::{self, MapSpec};
-use panel_spec::contract::{self, Contract, ContractError};
+use panel_spec::contract::tile_map::{MapSpec, TileMap};
+use panel_spec::contract::{self, Contract, ContractError, Linked};
 use panel_spec::slice::{ModelSlice, Mutation, SliceItem};
 use serde_json::{Value, json};
 
@@ -322,8 +322,8 @@ fn part_grid<'a>(
         errors,
         start: None,
     };
-    let spec = spec_of(item, slot, Contract::TileMap).map_err(unreadable)?;
-    let Some(spec) = MapSpec::of(spec) else {
+    let resolved = spec_of(item, slot, Contract::TileMap).map_err(unreadable)?;
+    let Some(spec) = MapSpec::of(resolved) else {
         let error = ContractError::new("", "a tile_map@1 spec", "one it can't read")
             .fix("give the map's spec its width, height and tileset");
         return Err(unreadable(vec![error]));
@@ -364,8 +364,11 @@ fn part_grid<'a>(
             start: start(true),
         });
     };
-    let names = sheet.as_ref().map(Sheet::names);
-    let map = tile_map::read(doc, &spec, names.as_deref()).map_err(|errors| Unreadable {
+    let linked = Linked {
+        tiles: sheet.as_ref().map(Sheet::names),
+        ..Linked::default()
+    };
+    let map = TileMap::read(doc, resolved, &linked).map_err(|errors| Unreadable {
         errors,
         start: start(true),
     })?;

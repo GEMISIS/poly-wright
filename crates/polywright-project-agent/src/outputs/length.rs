@@ -4,7 +4,7 @@
 //! task's words), and its music model made 30.7: a clip model makes the
 //! length it makes, whatever the brief says. Landing never rewrites the
 //! user's field to fit the file; it measures each sound or video part it
-//! lands ([`crate::panel_host::track::length_ms`]) and, when its part's
+//! lands ([`measure::facts_of`]) and, when its part's
 //! contract asks for a length (an `audio@1` or `video@1` spec's typed
 //! `seconds`, the item's or its kind's), or else the item has a length
 //! field (a number in seconds, `unit:seconds`, or milliseconds, `unit:ms`),
@@ -14,7 +14,9 @@
 
 use std::path::Path;
 
+use panel_spec::contract::FileFacts;
 use panel_spec::length;
+use polywright_context::measure;
 use polywright_core::item::{ItemRecord, PartRef};
 use polywright_core::kind::KindCatalog;
 use serde_json::Value;
@@ -83,7 +85,10 @@ pub(crate) fn mismatch(
             Some((name, wanted, unit))
         })
     })?;
-    let runs = crate::panel_host::track::length_ms(&dir.join(part.path.as_str()))? as f64;
+    let runs = match measure::facts_of(&dir.join(part.path.as_str()), mime).ok()? {
+        FileFacts::Audio { seconds, .. } | FileFacts::Video { seconds, .. } => seconds * 1000.0,
+        _ => return None,
+    };
     if length::matches(wanted * unit, runs) {
         return None;
     }

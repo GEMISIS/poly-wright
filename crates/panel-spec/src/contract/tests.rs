@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 use super::image::{ImageSpec, check_size};
 use super::sprite::{Facing, SpriteSpec, check_index, dimensions};
-use super::tile_map::{MapSpec, read};
+use super::tile_map::{MapSpec, TileMap, read};
 use super::tile_sheet::{Shape, SheetSpec, check_picture};
 use super::*;
 
@@ -437,4 +437,631 @@ fn a_data_part_holds_to_the_schema_its_kind_gives() {
     assert!(errors[0].fix.contains("keywords"));
     let none = resolve(Contract::Data, &[&Map::new()], Need::Kind).unwrap_err();
     assert_eq!(none[0].pointer, "/schema");
+}
+
+/// A resolved spec of `contract` from `layers`, for `check`.
+fn spec_of(contract: Contract, layers: Value) -> Value {
+    resolve(contract, &[&map(layers)], Need::Make).unwrap()
+}
+
+/// `check` of `contract`'s file `facts` held to `spec`, with nothing
+/// linked.
+fn checked(contract: Contract, spec: &Value, facts: &FileFacts) -> Vec<ContractError> {
+    check(
+        ContractRef::current(contract),
+        spec,
+        facts,
+        &Linked::default(),
+    )
+}
+
+fn picture_of(width: u32, height: u32, alpha: bool) -> FileFacts {
+    FileFacts::Image {
+        width,
+        height,
+        alpha,
+    }
+}
+
+/// One case of a contract's table: its facts, and the one error expected,
+/// `None` for a file that holds.
+type Case = (&'static str, FileFacts, Option<ContractError>);
+
+/// Every case of `table`, each the one error (or none) it says, from
+/// `check` of `contract` held to `spec`.
+fn table(contract: Contract, spec: &Value, table: Vec<Case>) {
+    for (name, facts, want) in table {
+        let errors = checked(contract, spec, &facts);
+        match want {
+            None => assert!(errors.is_empty(), "{name}: {errors:?}"),
+            Some(error) => assert_eq!(errors, vec![error], "{name}"),
+        }
+    }
+}
+
+const WRONG_KIND: &str = "hand the part a file of a type its contract takes";
+
+#[test]
+fn an_image_is_checked_by_its_size_and_transparency() {
+    let spec = spec_of(
+        Contract::Image,
+        json!({"width": 64, "height": 32, "alpha": true}),
+    );
+    table(
+        Contract::Image,
+        &spec,
+        vec![
+            (
+                "the spec's size, transparent",
+                picture_of(64, 32, true),
+                None,
+            ),
+            (
+                "another size",
+                picture_of(4646, 468, true),
+                Some(
+                    ContractError::new("", "a picture of exactly 64x32 pixels", "4646x468 pixels")
+                        .fix("make it again at the spec's size"),
+                ),
+            ),
+            (
+                "no alpha channel",
+                picture_of(64, 32, false),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a picture with a transparent background (an alpha channel)",
+                        "one without an alpha channel",
+                    )
+                    .fix("make it again on a transparent background, kept as a PNG"),
+                ),
+            ),
+            (
+                "not a picture",
+                FileFacts::Json(json!({})),
+                Some(
+                    ContractError::new("", "a file image@1 takes (image/*)", "JSON: an object {}")
+                        .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+    let opaque = spec_of(Contract::Image, json!({"width": 8, "height": 8}));
+    assert!(checked(Contract::Image, &opaque, &picture_of(8, 8, false)).is_empty());
+}
+
+#[test]
+fn a_tile_sheet_picture_is_checked_against_its_grid() {
+    let spec = spec_of(
+        Contract::TileSheet,
+        json!({"tile_size": 16, "tiles": [{"name": "grass", "shape": "fill"}, {"name": "leaf", "shape": "subject"}]}),
+    );
+    table(
+        Contract::TileSheet,
+        &spec,
+        vec![
+            ("the grid", picture_of(32, 16, true), None),
+            (
+                "a strip a model drew",
+                picture_of(4646, 468, false),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a sheet of exactly 32x16 pixels: 2 tiles of 16px, 2 to a row",
+                        "4646x468 pixels",
+                    )
+                    .fix("remake the tile set: each tile is drawn alone and packed into the grid"),
+                ),
+            ),
+            (
+                "a sound",
+                FileFacts::Audio {
+                    seconds: 2.0,
+                    channels: 1,
+                    sample_rate: 8000,
+                },
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file tile_sheet@1 takes (image/*)",
+                        "a 2.0 s sound, 1 channels at 8000 Hz",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_sprite_s_index_and_sheet_are_checked_against_its_states() {
+    let spec = spec_of(
+        Contract::SpriteAnimation,
+        json!({"frame_size": "32x32", "states": [{"name": "idle", "frames": 4}, {"name": "hop", "frames": 2}]}),
+    );
+    let good = index(
+        json!([{"name": "idle", "frames": cells(0, 4)}, {"name": "hop", "frames": cells(1, 2)}]),
+    );
+    let short = index(
+        json!([{"name": "idle", "frames": cells(0, 4)}, {"name": "hop", "frames": cells(1, 1)}]),
+    );
+    table(
+        Contract::SpriteAnimation,
+        &spec,
+        vec![
+            ("the index", FileFacts::Json(good.clone()), None),
+            ("the sheet", picture_of(128, 64, true), None),
+            (
+                "a state short of its frames",
+                FileFacts::Json(short),
+                Some(ContractError::new(
+                    "/states/1/frames",
+                    "2 frames",
+                    "1 frames",
+                )),
+            ),
+            (
+                "a sheet of another size",
+                picture_of(128, 32, true),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a sheet of exactly 128x64 pixels: 2 states of 4 frames, each 32x32",
+                        "128x32 pixels",
+                    )
+                    .fix("make the sprite again: a row per state, its frames left to right"),
+                ),
+            ),
+            (
+                "a clip",
+                FileFacts::Video {
+                    width: 1,
+                    height: 1,
+                    seconds: 1.0,
+                },
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file sprite_animation@1 takes (image/*, application/json)",
+                        "a 1x1 clip of 1.0 s",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+    // The sheet's measured size, linked, holds every frame inside it.
+    let linked = Linked {
+        sheet: Some((64, 64)),
+        ..Linked::default()
+    };
+    let contract = ContractRef::current(Contract::SpriteAnimation);
+    let errors = check(contract, &spec, &FileFacts::Json(good), &linked);
+    assert_eq!(errors[0].pointer, "/states/0/frames/2");
+}
+
+#[test]
+fn a_tile_map_is_checked_with_its_linked_tiles() {
+    let spec = spec_of(
+        Contract::TileMap,
+        json!({"width": 3, "height": 2, "tileset": "tileset", "entities": [{"name": "start"}]}),
+    );
+    let good = json!({"width": 3, "height": 2, "tileset": "meadow",
+        "grid": [[null, null, "flower"], ["grass", "grass", "grass"]],
+        "entities": [{"kind": "start", "x": 0, "y": 0}]});
+    let wrong = json!({"width": 3, "height": 2, "tileset": "meadow",
+        "grid": [[null, null, "lava"], ["grass", "grass", "grass"]], "entities": []});
+    let linked = Linked {
+        tiles: Some(tiles()),
+        ..Linked::default()
+    };
+    let contract = ContractRef::current(Contract::TileMap);
+    assert!(check(contract, &spec, &FileFacts::Json(good.clone()), &linked).is_empty());
+    assert_eq!(
+        check(contract, &spec, &FileFacts::Json(wrong.clone()), &linked),
+        vec![
+            ContractError::new(
+                "/grid/0/2",
+                "null or one of the tile set's tiles (grass, flower)",
+                "\"lava\""
+            )
+            .fix("name a tile of the linked tile set, or null for an empty cell")
+        ]
+    );
+    table(
+        Contract::TileMap,
+        &spec,
+        vec![
+            ("the map, no set linked", FileFacts::Json(wrong), None),
+            (
+                "a picture",
+                picture_of(3, 2, false),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file tile_map@1 takes (application/json)",
+                        "a 3x2 picture without an alpha channel",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+            (
+                "the wrong size",
+                FileFacts::Json(json!({"width": 3, "height": 2, "tileset": "m",
+                    "grid": [[null, null, null]], "entities": []})),
+                Some(
+                    ContractError::new("/grid", "2 rows", "1 rows")
+                        .fix("start it again at the spec's size, or change the spec's size"),
+                ),
+            ),
+        ],
+    );
+    // The typed reader is the same check, then the map.
+    let read = TileMap::read(&good, &spec, &linked).unwrap();
+    assert_eq!(read.cell(0, 2), Some("flower"));
+    let errors = TileMap::read(&json!([1]), &spec, &linked).unwrap_err();
+    assert_eq!(errors[0].pointer, "");
+}
+
+#[test]
+fn a_values_file_is_checked_with_its_kind_s_fields() {
+    let spec = spec_of(Contract::Values, json!({}));
+    let fields = json!({"type": "object", "properties": {"speed": {"type": "number"}}});
+    let linked = Linked {
+        fields: Some(fields),
+        ..Linked::default()
+    };
+    let contract = ContractRef::current(Contract::Values);
+    assert!(
+        check(
+            contract,
+            &spec,
+            &FileFacts::Json(json!({"speed": 3})),
+            &linked
+        )
+        .is_empty()
+    );
+    assert_eq!(
+        check(
+            contract,
+            &spec,
+            &FileFacts::Json(json!({"colour": 1})),
+            &linked
+        ),
+        vec![
+            ContractError::new("/colour", "one of the fields speed", "\"colour\"")
+                .fix("keep only the item's fields in its values file")
+        ]
+    );
+    table(
+        Contract::Values,
+        &spec,
+        vec![
+            (
+                "any members, no fields linked",
+                FileFacts::Json(json!({"any": 1})),
+                None,
+            ),
+            (
+                "a list",
+                FileFacts::Json(json!([1])),
+                Some(
+                    ContractError::new("", "a JSON object of the item's fields", "an array [1]")
+                        .fix("write the values as one object, a member per field"),
+                ),
+            ),
+            (
+                "a picture",
+                picture_of(1, 1, true),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file values@1 takes (application/json)",
+                        "a 1x1 picture with an alpha channel",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_data_part_is_checked_by_its_spec_s_schema() {
+    let spec = spec_of(
+        Contract::Data,
+        json!({"schema": {"type": "object", "required": ["beats"]}}),
+    );
+    table(
+        Contract::Data,
+        &spec,
+        vec![
+            (
+                "the schema's shape",
+                FileFacts::Json(json!({"beats": 4})),
+                None,
+            ),
+            (
+                "a member missing",
+                FileFacts::Json(json!({})),
+                Some(ContractError::new(
+                    "",
+                    "it needs the property \"beats\"",
+                    "an object {}",
+                )),
+            ),
+            (
+                "text",
+                FileFacts::Other {
+                    mime: "text/plain".to_owned(),
+                },
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file data@1 takes (application/json)",
+                        "a file of text/plain",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+}
+
+fn sound_of(seconds: f64) -> FileFacts {
+    FileFacts::Audio {
+        seconds,
+        channels: 2,
+        sample_rate: 44_100,
+    }
+}
+
+#[test]
+fn a_sound_is_checked_by_its_length_within_the_tolerance() {
+    let spec = spec_of(Contract::Audio, json!({"seconds": 60, "loop": true}));
+    table(
+        Contract::Audio,
+        &spec,
+        vec![
+            ("the length", sound_of(60.0), None),
+            ("a little over", sound_of(60.4), None),
+            ("a little under", sound_of(59.6), None),
+            (
+                "a second over",
+                sound_of(61.0),
+                Some(
+                    ContractError::new("", "a sound of about 60 s (within 0.5 s)", "one of 61.0 s")
+                        .fix("make it again at the spec's length, or change the spec's seconds"),
+                ),
+            ),
+            (
+                "a picture",
+                picture_of(1, 1, true),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file audio@1 takes (audio/*)",
+                        "a 1x1 picture with an alpha channel",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+    let any = spec_of(Contract::Audio, json!({}));
+    assert!(checked(Contract::Audio, &any, &sound_of(1234.5)).is_empty());
+    let audio = media::AudioSpec::of(&spec).unwrap();
+    assert!(audio.looping);
+    assert_eq!(audio.seconds, Some(60.0));
+    let not = media::not_a_loop();
+    assert_eq!(not.pointer, "");
+    assert!(not.expected.contains("loops seamlessly"));
+    assert!(not.fix.contains("loop"));
+}
+
+fn clip_of(width: u32, height: u32, seconds: f64) -> FileFacts {
+    FileFacts::Video {
+        width,
+        height,
+        seconds,
+    }
+}
+
+#[test]
+fn a_clip_is_checked_by_its_size_and_length() {
+    let spec = spec_of(
+        Contract::Video,
+        json!({"width": 640, "height": 480, "seconds": 10}),
+    );
+    table(
+        Contract::Video,
+        &spec,
+        vec![
+            ("the size and length", clip_of(640, 480, 10.2), None),
+            (
+                "another size",
+                clip_of(1280, 720, 10.0),
+                Some(
+                    ContractError::new("", "a clip of exactly 640x480 pixels", "1280x720 pixels")
+                        .fix("make it again at the spec's size"),
+                ),
+            ),
+            (
+                "too long",
+                clip_of(640, 480, 12.0),
+                Some(
+                    ContractError::new("", "a clip of about 10 s (within 0.5 s)", "one of 12.0 s")
+                        .fix("make it again at the spec's length, or change the spec's seconds"),
+                ),
+            ),
+            (
+                "a sound",
+                sound_of(10.0),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file video@1 takes (video/*)",
+                        "a 10.0 s sound, 2 channels at 44100 Hz",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+    let any_length = spec_of(Contract::Video, json!({"width": 8, "height": 8}));
+    assert!(checked(Contract::Video, &any_length, &clip_of(8, 8, 99.0)).is_empty());
+    assert_eq!(media::VideoSpec::of(&any_length).unwrap().size(), (8, 8));
+}
+
+#[test]
+fn a_model_text_or_code_file_is_checked_by_its_type_alone() {
+    let other = |mime: &str| FileFacts::Other {
+        mime: mime.to_owned(),
+    };
+    let spec = spec_of(Contract::Model3d, json!({}));
+    table(
+        Contract::Model3d,
+        &spec,
+        vec![
+            ("a model", other("model/gltf-binary"), None),
+            (
+                "a picture",
+                picture_of(1, 1, true),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file model3d@1 takes (model/*)",
+                        "a 1x1 picture with an alpha channel",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+    let spec = spec_of(Contract::Text, json!({}));
+    table(
+        Contract::Text,
+        &spec,
+        vec![
+            ("text", other("text/markdown"), None),
+            (
+                "JSON",
+                FileFacts::Json(json!(1)),
+                Some(
+                    ContractError::new("", "a file text@1 takes (text/*)", "JSON: a number 1")
+                        .fix(WRONG_KIND),
+                ),
+            ),
+            (
+                "no family",
+                other("octet"),
+                Some(
+                    ContractError::new("", "a file text@1 takes (text/*)", "a file of octet")
+                        .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+    let spec = spec_of(Contract::Code, json!({}));
+    table(
+        Contract::Code,
+        &spec,
+        vec![
+            ("source", other("text/x-rust"), None),
+            ("JSON source", FileFacts::Json(json!({})), None),
+            (
+                "a sound",
+                sound_of(1.0),
+                Some(
+                    ContractError::new(
+                        "",
+                        "a file code@1 takes (text/*, application/*)",
+                        "a 1.0 s sound, 2 channels at 44100 Hz",
+                    )
+                    .fix(WRONG_KIND),
+                ),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_spec_that_does_not_read_as_its_contract_s_is_the_one_problem() {
+    let bare = json!({});
+    let fix =
+        "resolve the part's spec first: the contract's defaults, the kind's values, the item's";
+    let cases = [
+        (Contract::Image, picture_of(1, 1, true), "a image@1 spec"),
+        (
+            Contract::TileSheet,
+            picture_of(1, 1, true),
+            "a tile_sheet@1 spec",
+        ),
+        (
+            Contract::SpriteAnimation,
+            FileFacts::Json(json!({})),
+            "a sprite_animation@1 spec",
+        ),
+        (
+            Contract::TileMap,
+            FileFacts::Json(json!({})),
+            "a tile_map@1 spec",
+        ),
+        (Contract::Video, clip_of(1, 1, 1.0), "a video@1 spec"),
+    ];
+    for (contract, facts, expected) in cases {
+        assert_eq!(
+            checked(contract, &bare, &facts),
+            vec![ContractError::new("", expected, "one it can't read").fix(fix)],
+            "{contract:?}"
+        );
+    }
+    // A sound's spec has nothing it must give.
+    assert!(checked(Contract::Audio, &bare, &sound_of(1.0)).is_empty());
+    // A spec that is no object at all reads as none.
+    assert_eq!(
+        checked(Contract::Audio, &json!("x"), &sound_of(1.0)),
+        vec![ContractError::new("", "a audio@1 spec", "one it can't read").fix(fix)]
+    );
+}
+
+#[test]
+fn facts_are_described_as_what_was_found() {
+    assert_eq!(
+        picture_of(2, 3, false).describe(),
+        "a 2x3 picture without an alpha channel"
+    );
+    assert_eq!(
+        FileFacts::Other {
+            mime: "model/gltf+json".to_owned()
+        }
+        .describe(),
+        "a file of model/gltf+json"
+    );
+    assert_eq!(
+        FileFacts::Json(json!("x")).mime(),
+        ("application", Some("json"))
+    );
+    assert!(FileFacts::Json(json!(1)).is("application/*"));
+    assert!(!FileFacts::Json(json!(1)).is("json"));
+    assert_eq!(Linked::default(), Linked::default());
+    let image = ImageSpec {
+        width: 64,
+        height: 32,
+        alpha: true,
+        pixel_art: true,
+    };
+    assert_eq!(
+        image.describe(),
+        "64x32 pixels, pixel art, transparent background"
+    );
+    assert_eq!(
+        ImageSpec {
+            alpha: false,
+            pixel_art: false,
+            ..image
+        }
+        .describe(),
+        "64x32 pixels"
+    );
 }

@@ -112,10 +112,7 @@ fn fit_around(
             false => image::imageops::crop_imm(&pixels, left, top, width, height).to_image(),
         };
     }
-    let mut scaled = match spec.dimensions() {
-        Some(size) => scale(&pixels, size, spec),
-        None => pixels,
-    };
+    let mut scaled = scale(&pixels, spec.size(), spec);
     if !spec.alpha {
         fill_holes(&mut scaled);
     }
@@ -606,10 +603,7 @@ pub(crate) fn fit_piece(
             PieceShape::Subject => frame,
         },
     };
-    let spec = ImageSpec {
-        alpha,
-        ..spec.clone()
-    };
+    let spec = ImageSpec { alpha, ..*spec };
     fit_around(pixels, &spec, &cut)
 }
 

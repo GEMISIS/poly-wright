@@ -13,7 +13,7 @@ states = [{ name = "idle", frames = 4 }, { name = "attack", frames = 3, loop = f
 #[test]
 fn a_declaration_reads_with_its_defaults() {
     let spec = spec();
-    assert_eq!(spec.fps, DEFAULT_FPS);
+    assert_eq!(spec.fps, sprite::DEFAULT_FPS);
     assert_eq!(spec.storage, AnimationStorage::Sheet);
     assert!(spec.states[0].looping);
     assert!(!spec.states[1].looping);
@@ -70,7 +70,20 @@ spec = {{ {animation} }}
 fn a_kind_keeps_an_animated_part_and_the_catalog_checks_it() {
     let good = character("frame_size = \"32x32\", states = [{ name = \"idle\", frames = 2 }]");
     let sprite = &good.parts[0];
-    assert_eq!(sprite.animation().unwrap().fps, DEFAULT_FPS);
+    assert_eq!(sprite.animation().unwrap().fps, sprite::DEFAULT_FPS);
+    // The declaration reads straight from a resolved sprite spec too.
+    let resolved = serde_json::json!({"frame_size": "32x32", "fps": 8, "facing": "right",
+        "alpha": true, "pixel_art": false, "storage": "sheet",
+        "states": [{"name": "idle", "frames": 2, "loop": true}]});
+    assert_eq!(
+        AnimationSpec::of(&resolved),
+        sprite.animation(),
+        "the same animation either way"
+    );
+    assert_eq!(
+        AnimationSpec::of(&serde_json::json!({"frame_size": "big"})),
+        None
+    );
     let text = toml::to_string_pretty(&good).unwrap();
     assert_eq!(toml::from_str::<crate::kind::KindDef>(&text).unwrap(), good);
     let (catalog, problems) = crate::kind::KindCatalog::with_project(vec![good]);

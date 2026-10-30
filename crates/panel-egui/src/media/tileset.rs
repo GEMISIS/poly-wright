@@ -9,11 +9,11 @@
 //! and the set says its sheet is not its spec's grid.
 
 use egui::{Rect, pos2};
-use panel_spec::contract::tile_sheet::{SheetSpec, check_picture};
-use panel_spec::contract::{Contract, ContractError, ContractRef};
+use panel_spec::contract::tile_sheet::SheetSpec;
+use panel_spec::contract::{self, Contract, ContractError, ContractRef, Linked};
 use panel_spec::slice::SliceItem;
 
-use crate::media::contracted::{complete, id_of, slot_holding};
+use crate::media::contracted::{complete, id_of, sized, slot_holding};
 use crate::media::is_made;
 
 /// How far inside its cell a tile is sampled, in texels: drawn scaled, a
@@ -57,14 +57,14 @@ impl Sheet {
     ) -> Option<Result<Self, Vec<ContractError>>> {
         let (slot, found) = slot_holding(item, Contract::TileSheet)?;
         let want = ContractRef::current(Contract::TileSheet);
-        let spec = match complete(found, want).map(SheetSpec::of) {
-            Ok(Some(spec)) => spec,
-            Ok(None) => {
-                let error = ContractError::new("", "a tile_sheet@1 spec", "one it can't read")
-                    .fix("give the set's spec its tile size and tiles");
-                return Some(Err(vec![error]));
-            }
+        let resolved = match complete(found, want) {
+            Ok(resolved) => resolved,
             Err(errors) => return Some(Err(errors)),
+        };
+        let Some(spec) = SheetSpec::of(resolved) else {
+            let error = ContractError::new("", "a tile_sheet@1 spec", "one it can't read")
+                .fix("give the set's spec its tile size and tiles");
+            return Some(Err(vec![error]));
         };
         let pictures = item.pictures(slot);
         let made = pictures.iter().find(|(_, part)| is_made(part));
@@ -73,10 +73,12 @@ impl Sheet {
             Some((address, _)) => {
                 let picture = match size(&item.key, address) {
                     None => Picture::Unknown,
-                    Some([w, h]) => match check_picture((w, h), &spec) {
-                        errors if errors.is_empty() => Picture::Cut,
-                        errors => Picture::NotItsGrid(errors),
-                    },
+                    Some(size) => {
+                        match contract::check(want, resolved, &sized(size), &Linked::default()) {
+                            errors if errors.is_empty() => Picture::Cut,
+                            errors => Picture::NotItsGrid(errors),
+                        }
+                    }
                 };
                 (address.clone(), picture)
             }

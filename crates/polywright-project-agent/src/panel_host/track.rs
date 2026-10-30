@@ -15,18 +15,14 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
-use symphonia::core::codecs::CodecParameters;
-use symphonia::core::codecs::audio::AudioDecoderOptions;
-use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
-use symphonia::core::formats::{FormatOptions, TrackType};
-use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::io::MediaSource;
 
 use polywright_context::Store;
 use polywright_context::item::ItemKey;
+use polywright_context::measure::sound;
 use polywright_core::project_file;
 use polywright_core::worker::{DecodedImage, TrackInfo};
 
@@ -67,21 +63,9 @@ const MOVIES: &[&str] = &["mp4", "m4a", "m4v", "mov"];
 /// The most files' timelines kept, by fingerprint.
 const MAX_KEPT: usize = 32;
 
-/// How much of a sound is read before giving up on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Limits {
-    /// The most packets read, of any track.
-    pub(crate) packets: usize,
-    /// The longest the reading may take.
-    pub(crate) budget: Duration,
-}
-
-/// The limits every panel's sound is read within: about six hours of MP3
-/// or AAC, and longer than any panel should wait.
-pub(crate) const LIMITS: Limits = Limits {
-    packets: 1_000_000,
-    budget: Duration::from_secs(30),
-};
+/// How much of a sound is read before giving up on it, and the limits
+/// every panel's sound is read within ([`sound`]).
+pub(crate) use sound::{LIMITS, Limits};
 
 /// A file as it was when its timeline was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,18 +129,6 @@ pub(crate) fn load(
     read
 }
 
-/// How long the sound or video file at `path` runs, in milliseconds, read
-/// as a timeline is ([`decode`], [`movie_info`]); `None` when it is no kind
-/// PolyWright reads or can't be read.
-pub(crate) fn length_ms(path: &Path) -> Option<u64> {
-    let kind = path.extension()?.to_string_lossy().to_ascii_lowercase();
-    let file = File::open(path).ok()?;
-    match MOVIES.contains(&kind.as_str()) {
-        true => movie_info(Box::new(file), &kind).duration_ms,
-        false => decode(Box::new(file), &kind, LIMITS).ok()?.duration_ms,
-    }
-}
-
 /// A movie's timeline: its length from its header, or from its soundtrack
 /// when the header can't be read, and the soundtrack's loudness when it
 /// has one PolyWright reads. A header that fails to read never hides a
@@ -207,131 +179,41 @@ fn bytes_at<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
     Some(out)
 }
 
-/// Why a sound couldn't be read.
-fn unreadable(error: SymphoniaError) -> String {
-    format!("it isn't a sound PolyWright reads ({error})")
-}
-
 /// A sound's length and loudness, decoded packet by packet so the file is
-/// never held whole: the loudest sample of each span of [`SPAN`] frames,
-/// then folded down to at most [`PEAKS`] spans; the length counted at the
-/// rate each buffer decodes at. `extension` hints the container. Err when
-/// it has no readable audio track, when a read fails partway (only the end
-/// of the file ends it), or when it runs past `limits`.
+/// never held whole ([`sound::read`]): the loudest sample of each span of
+/// [`SPAN`] frames, then folded down to at most [`PEAKS`] spans; the length
+/// counted at the rate each buffer decodes at. `extension` hints the
+/// container. Err when it has no readable audio track, when a read fails
+/// partway (only the end of the file ends it), or when it runs past
+/// `limits`.
 pub(crate) fn decode(
     source: Box<dyn MediaSource>,
     extension: &str,
     limits: Limits,
 ) -> Result<TrackInfo, String> {
-    let started = Instant::now();
-    let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
     let mut hint = Hint::new();
     hint.with_extension(extension);
-    let mut format = symphonia::default::get_probe()
-        .probe(
-            &hint,
-            stream,
-            FormatOptions::default(),
-            MetadataOptions::default(),
-        )
-        .map_err(unreadable)?;
-    let (id, params) = format
-        .default_track(TrackType::Audio)
-        .and_then(|track| {
-            let params = track.codec_params.as_ref();
-            params
-                .and_then(CodecParameters::audio)
-                .map(|params| (track.id, params.clone()))
-        })
-        .ok_or("it has no sound")?;
-    let mut decoder = symphonia::default::get_codecs()
-        .make_audio_decoder(&params, &AudioDecoderOptions::default())
-        .map_err(unreadable)?;
     let mut spans: Vec<f32> = Vec::new();
     let mut frames = 0_usize;
-    let mut clock = Clock::default();
-    let mut samples: Vec<f32> = Vec::new();
-    for read in 1.. {
-        let packet = match format.next_packet() {
-            Ok(Some(packet)) => packet,
-            // The end, or a file cut short: the sound ends where it got to.
-            Ok(None) => break,
-            Err(SymphoniaError::IoError(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
-                break;
+    let read = sound::read(source, &hint, limits, &mut |samples, channels| {
+        for frame in samples.chunks_exact(channels) {
+            let loudest = frame
+                .iter()
+                .fold(0.0_f32, |most, sample| most.max(sample.abs()));
+            if frames.is_multiple_of(SPAN) {
+                spans.push(0.0);
             }
-            Err(error) => return Err(format!("it couldn't be read to the end ({error})")),
-        };
-        if read > limits.packets || started.elapsed() > limits.budget {
-            return Err("it is too long to read".to_owned());
+            spans
+                .last_mut()
+                .into_iter()
+                .for_each(|span| *span = span.max(loudest.min(1.0)));
+            frames += 1;
         }
-        if packet.track_id != id {
-            continue;
-        }
-        // A corrupt packet gives no buffer and is skipped.
-        for buffer in decoder.decode(&packet).iter() {
-            let rate = buffer.spec().rate();
-            if rate == 0 {
-                return Err("it doesn't say how fast it plays".to_owned());
-            }
-            let channels = buffer.spec().channels().count().max(1);
-            buffer.copy_to_vec_interleaved(&mut samples);
-            let before = frames;
-            for frame in samples.chunks_exact(channels) {
-                let loudest = frame
-                    .iter()
-                    .fold(0.0_f32, |most, sample| most.max(sample.abs()));
-                if frames.is_multiple_of(SPAN) {
-                    spans.push(0.0);
-                }
-                spans
-                    .last_mut()
-                    .into_iter()
-                    .for_each(|span| *span = span.max(loudest.min(1.0)));
-                frames += 1;
-            }
-            clock.add((frames - before) as u64, rate);
-        }
-    }
-    if frames == 0 {
-        return Err("it has no sound".to_owned());
-    }
+    })?;
     Ok(TrackInfo {
-        duration_ms: Some(clock.ms()),
+        duration_ms: Some(read.ms),
         peaks: fold(&spans),
     })
-}
-
-/// How long a sound has played, counted buffer by buffer at the rate each
-/// one decoded at, so a stream whose rate changes, or a decoder that plays
-/// at another rate than the container says, still adds up.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Clock {
-    /// Whole milliseconds of the runs at earlier rates.
-    before_ms: u64,
-    /// The rate of the current run, in frames a second.
-    rate: u32,
-    /// The frames of the current run.
-    frames: u64,
-}
-
-impl Clock {
-    /// `frames` more played at `rate` (never 0).
-    pub(crate) fn add(&mut self, frames: u64, rate: u32) {
-        if rate != self.rate {
-            self.before_ms = self.ms();
-            self.rate = rate;
-            self.frames = 0;
-        }
-        self.frames += frames;
-    }
-
-    /// The milliseconds played so far.
-    pub(crate) fn ms(&self) -> u64 {
-        match self.rate {
-            0 => self.before_ms,
-            rate => self.before_ms + self.frames * 1_000 / u64::from(rate),
-        }
-    }
 }
 
 /// `spans` folded to at most [`PEAKS`], keeping the loudest of each group.

@@ -1,7 +1,7 @@
 use serde_json::json;
 
 use super::*;
-use crate::kind::{KindCatalog, KindId, RefDef};
+use crate::kind::{AnimationStorage, KindCatalog, KindId, RefDef};
 
 fn slot(name: &str, accepts: &str, contract: Contract, spec: Value) -> PartSlot {
     PartSlot {
@@ -103,10 +103,7 @@ fn two_slots_sharing_a_parameter_each_have_their_own_field() {
     assert_eq!(properties["banner_width"]["default"], 640);
     let fields = json!({"banner_width": 320}).as_object().cloned().unwrap();
     let spec = part_spec(&card, &card.parts[1], &fields).unwrap().unwrap();
-    assert_eq!(
-        spec.picture_rules().unwrap().size.as_deref(),
-        Some("320x160")
-    );
+    assert_eq!(spec.picture_rules().unwrap().size(), (320, 160));
 }
 
 #[test]
@@ -119,7 +116,7 @@ fn a_part_spec_is_the_kinds_values_under_the_items() {
     assert_eq!(sheet.size(), (32, 16));
     assert!(spec.map().is_none() && spec.sprite().is_none() && spec.animation().is_none());
     let rules = spec.picture_rules().unwrap();
-    assert_eq!(rules.size.as_deref(), Some("16x16"));
+    assert_eq!(rules.size(), (16, 16));
     assert!(rules.alpha);
     // An item that names no tiles can't have its sheet made or read.
     let errors = part_spec(&set, &set.parts[0], &Map::new())
@@ -149,10 +146,7 @@ fn a_sprite_and_a_map_resolve_to_their_own_specs() {
     assert_eq!(animation.states.len(), 1);
     assert_eq!(animation.storage, AnimationStorage::Sheet);
     assert_eq!(hero.parts[0].animation().unwrap().states.len(), 2);
-    assert_eq!(
-        hero.parts[0].image().unwrap().size.as_deref(),
-        Some("32x32")
-    );
+    assert_eq!(hero.parts[0].image().unwrap().size(), (32, 32));
     let frames = slot(
         "sprite",
         "image/*",
@@ -177,6 +171,18 @@ fn a_sprite_and_a_map_resolve_to_their_own_specs() {
     assert!(none.image().is_none());
     let broken = slot("pic", "image/*", Contract::Image, json!({"width": "x"}));
     assert!(broken.image().is_none());
+    // A sheet or a sprite whose unchecked spec gives no size has no rules.
+    for (contract, spec) in [
+        (Contract::TileSheet, json!({"tile_size": "big"})),
+        (Contract::TileSheet, json!({"tile_size": 5_000_000_000_u64})),
+        (
+            Contract::SpriteAnimation,
+            json!({"frame_size": "big", "states": []}),
+        ),
+    ] {
+        let no_size = slot("pic", "image/*", contract, spec);
+        assert!(no_size.image().is_none(), "{contract:?}");
+    }
 }
 
 #[test]
@@ -270,7 +276,7 @@ fn a_sheet_or_an_animation_is_read_only_from_a_part_that_holds_to_it() {
     let fields = fields.as_object().cloned().unwrap();
     let (sheet, rules) = catalog.sheet_spec("tileset", "tiles", &fields).unwrap();
     assert_eq!(sheet.size(), (16, 16));
-    assert_eq!(rules.unwrap().size.as_deref(), Some("16x16"));
+    assert_eq!(rules.unwrap().size(), (16, 16));
     // Not complete, another contract, or no such part: each says why.
     let empty = Map::new();
     assert_eq!(

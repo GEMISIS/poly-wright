@@ -27,6 +27,12 @@
 //! ([`schemas`]). Nothing here is specific to an engine or a file format a
 //! tool reads: a contract describes content (a grid of named tiles, a sheet
 //! of frames, a record of values).
+//!
+//! A file is held to its contract by [`check`], the one entry point every
+//! caller (landing, a proposal, the gap review, a view) goes through: it
+//! takes what the file *is*, measured ([`FileFacts`]), what the check needs
+//! of other items ([`Linked`]) and the resolved spec, and dispatches to the
+//! contract's own rules, so everyone says the same of the same file.
 
 use std::fmt;
 
@@ -37,6 +43,7 @@ use crate::pointer;
 use crate::schema;
 
 pub mod image;
+pub mod media;
 pub mod sprite;
 pub mod tile_map;
 pub mod tile_sheet;
@@ -511,6 +518,245 @@ pub fn context(contract: ContractRef, slot: &str, spec: &Value) -> Value {
         "spec": spec,
         "file_schema": contract.contract.file_schema(),
     })
+}
+
+/// What a file *is*, measured from its bytes, never declared: what a
+/// check holds to its contract's spec.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FileFacts {
+    /// A picture: its size, and whether it has an alpha channel.
+    Image {
+        /// Its width in pixels.
+        width: u32,
+        /// Its height in pixels.
+        height: u32,
+        /// Whether it has an alpha channel.
+        alpha: bool,
+    },
+    /// A sound: how long it runs, and how it is sampled.
+    Audio {
+        /// How long it runs.
+        seconds: f64,
+        /// How many channels it has.
+        channels: u32,
+        /// Its sample rate, in hertz.
+        sample_rate: u32,
+    },
+    /// A clip: its display size and how long it runs.
+    Video {
+        /// Its width in pixels.
+        width: u32,
+        /// Its height in pixels.
+        height: u32,
+        /// How long it runs.
+        seconds: f64,
+    },
+    /// A JSON file, parsed.
+    Json(Value),
+    /// Anything else: only its type is known.
+    Other {
+        /// Its mime type.
+        mime: String,
+    },
+}
+
+impl FileFacts {
+    /// The family of mime type it is (`image`, `audio`, `video`,
+    /// `application` for JSON), and its subtype when that is known.
+    fn mime(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Image { .. } => ("image", None),
+            Self::Audio { .. } => ("audio", None),
+            Self::Video { .. } => ("video", None),
+            Self::Json(_) => ("application", Some("json")),
+            Self::Other { mime } => mime
+                .split_once('/')
+                .map_or((mime.as_str(), None), |(family, sub)| (family, Some(sub))),
+        }
+    }
+
+    /// Whether it is a file of the mime pattern `pattern` (`image/*`,
+    /// `application/json`).
+    fn is(&self, pattern: &str) -> bool {
+        let (family, sub) = self.mime();
+        match pattern.split_once('/') {
+            Some((want, "*")) => want == family,
+            Some((want, want_sub)) => want == family && sub == Some(want_sub),
+            None => false,
+        }
+    }
+
+    /// It in words, as what was found.
+    pub fn describe(&self) -> String {
+        match self {
+            Self::Image {
+                width,
+                height,
+                alpha,
+            } => format!(
+                "a {width}x{height} picture {}",
+                match alpha {
+                    true => "with an alpha channel",
+                    false => "without an alpha channel",
+                }
+            ),
+            Self::Audio {
+                seconds,
+                channels,
+                sample_rate,
+            } => format!("a {seconds:.1} s sound, {channels} channels at {sample_rate} Hz"),
+            Self::Video {
+                width,
+                height,
+                seconds,
+            } => format!("a {width}x{height} clip of {seconds:.1} s"),
+            Self::Json(value) => format!("JSON: {}", pointer::describe(value)),
+            Self::Other { mime } => format!("a file of {mime}"),
+        }
+    }
+}
+
+/// What a check needs of other items than the one whose file it checks.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Linked {
+    /// The names of the tiles of the tile set a map's cells name, in
+    /// order; `None` leaves the cells' names unchecked.
+    pub tiles: Option<Vec<String>>,
+    /// The fields schema of the kind whose values file is checked; `None`
+    /// takes any members.
+    pub fields: Option<Value>,
+    /// The measured size of the sheet a sprite's index places its frames
+    /// in; `None` leaves the frames' places unchecked.
+    pub sheet: Option<(u32, u32)>,
+}
+
+/// The problem with a file held to `contract` that is not a file it takes.
+fn wrong_kind(contract: ContractRef, facts: &FileFacts) -> ContractError {
+    ContractError::new(
+        "",
+        format!(
+            "a file {contract} takes ({})",
+            contract.contract.accepts().join(", ")
+        ),
+        facts.describe(),
+    )
+    .fix("hand the part a file of a type its contract takes")
+}
+
+/// The problem with a spec that doesn't read as `contract`'s.
+fn unreadable_spec(contract: ContractRef) -> ContractError {
+    ContractError::new("", format!("a {contract} spec"), "one it can't read").fix(
+        "resolve the part's spec first: the contract's defaults, the kind's values, the item's",
+    )
+}
+
+/// `facts` as a picture (its size and whether it has an alpha channel),
+/// or the problem that it is no picture for `contract`.
+fn picture(contract: ContractRef, facts: &FileFacts) -> Result<(u32, u32, bool), ContractError> {
+    match facts {
+        FileFacts::Image {
+            width,
+            height,
+            alpha,
+        } => Ok((*width, *height, *alpha)),
+        other => Err(wrong_kind(contract, other)),
+    }
+}
+
+/// `facts` as a JSON document, or the problem that it is none for
+/// `contract`.
+fn document(contract: ContractRef, facts: &FileFacts) -> Result<&Value, ContractError> {
+    match facts {
+        FileFacts::Json(doc) => Ok(doc),
+        other => Err(wrong_kind(contract, other)),
+    }
+}
+
+/// What is wrong with a file that is `facts`, held to `contract` by
+/// `spec` (resolved, [`resolve`]) with `linked` from the items around it:
+/// nothing when it holds to its contract. The one way a file is checked.
+pub fn check(
+    contract: ContractRef,
+    spec: &Value,
+    facts: &FileFacts,
+    linked: &Linked,
+) -> Vec<ContractError> {
+    let found = match contract.contract {
+        Contract::Image => picture(contract, facts).map(|(width, height, alpha)| {
+            let Some(image) = image::ImageSpec::of(spec) else {
+                return vec![unreadable_spec(contract)];
+            };
+            let mut errors = image::check_size((width, height), image.size());
+            if image.alpha && !alpha {
+                errors.push(
+                    ContractError::new(
+                        "",
+                        "a picture with a transparent background (an alpha channel)",
+                        "one without an alpha channel",
+                    )
+                    .fix("make it again on a transparent background, kept as a PNG"),
+                );
+            }
+            errors
+        }),
+        Contract::TileSheet => picture(contract, facts).map(|(width, height, _)| {
+            match tile_sheet::SheetSpec::of(spec) {
+                Some(sheet) => tile_sheet::check_picture((width, height), &sheet),
+                None => vec![unreadable_spec(contract)],
+            }
+        }),
+        Contract::SpriteAnimation => {
+            let Some(sprite) = sprite::SpriteSpec::of(spec) else {
+                return vec![unreadable_spec(contract)];
+            };
+            match facts {
+                FileFacts::Json(doc) => Ok(sprite::check_index(doc, &sprite, linked.sheet)),
+                FileFacts::Image { width, height, .. } => {
+                    Ok(sprite::check_sheet((*width, *height), &sprite))
+                }
+                other => Err(wrong_kind(contract, other)),
+            }
+        }
+        Contract::TileMap => {
+            document(contract, facts).map(|doc| match tile_map::MapSpec::of(spec) {
+                Some(map) => tile_map::read(doc, &map, linked.tiles.as_deref())
+                    .err()
+                    .unwrap_or_default(),
+                None => vec![unreadable_spec(contract)],
+            })
+        }
+        Contract::Values => {
+            document(contract, facts).map(|doc| values::check(doc, linked.fields.as_ref()))
+        }
+        Contract::Data => document(contract, facts)
+            .map(|doc| from_schema(schema::validate(&spec["schema"], doc), doc)),
+        Contract::Audio => match facts {
+            FileFacts::Audio { seconds, .. } => Ok(match media::AudioSpec::of(spec) {
+                Some(audio) => media::check_sound(&audio, *seconds),
+                None => vec![unreadable_spec(contract)],
+            }),
+            other => Err(wrong_kind(contract, other)),
+        },
+        Contract::Video => match facts {
+            FileFacts::Video {
+                width,
+                height,
+                seconds,
+            } => Ok(match media::VideoSpec::of(spec) {
+                Some(video) => media::check_clip(&video, (*width, *height), *seconds),
+                None => vec![unreadable_spec(contract)],
+            }),
+            other => Err(wrong_kind(contract, other)),
+        },
+        Contract::Model3d | Contract::Text | Contract::Code => {
+            let takes = contract.contract.accepts();
+            match takes.iter().any(|pattern| facts.is(pattern)) {
+                true => Ok(Vec::new()),
+                false => Err(wrong_kind(contract, facts)),
+            }
+        }
+    };
+    found.unwrap_or_else(|error| vec![error])
 }
 
 #[cfg(test)]

@@ -29,6 +29,7 @@ pub mod ids;
 pub mod item;
 pub mod kind;
 pub mod log;
+pub mod measure;
 pub mod query;
 pub mod registry;
 pub mod stage;

@@ -35,6 +35,7 @@ use serde_json::{Map, Value, json};
 
 pub use animation::{AnimationSpec, AnimationState, AnimationStorage};
 pub use contracts::{PartSpec, spec_field};
+pub use panel_spec::contract::image::ImageSpec;
 pub use panel_spec::contract::tile_sheet;
 pub use panel_spec::contract::{Contract, ContractError, ContractRef};
 
@@ -213,61 +214,6 @@ pub struct PartSlot {
     /// unless it gives its own ([`contracts`]).
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub spec: Map<String, Value>,
-}
-
-/// The largest side, in pixels, an [`ImageSpec`] asks for.
-pub const MAX_IMAGE_SIDE: u32 = 4096;
-
-/// What a picture kept in a slot must look like, such as a game sprite:
-/// `image: { size: 64x64, alpha: true, pixel_art: true }`. A model
-/// draws its own size on its own background, so what lands is cut out,
-/// trimmed and scaled to this.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ImageSpec {
-    /// The size it is kept at, `<width>x<height>` in pixels, such as
-    /// `64x64`. Left out keeps whatever size it is cut down to.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
-    /// Whether its background is transparent, so the picture is cut out of
-    /// the plain background it was drawn on.
-    #[serde(default)]
-    pub alpha: bool,
-    /// Whether it is pixel art, so it is scaled with hard edges rather than
-    /// smoothed.
-    #[serde(default)]
-    pub pixel_art: bool,
-}
-
-impl ImageSpec {
-    /// The width and height `size` names; `None` when it names none.
-    #[must_use]
-    pub fn dimensions(&self) -> Option<(u32, u32)> {
-        let (width, height) = self.size.as_deref()?.split_once(['x', 'X'])?;
-        let side = |text: &str| {
-            text.trim()
-                .parse::<u32>()
-                .ok()
-                .filter(|side| (1..=MAX_IMAGE_SIDE).contains(side))
-        };
-        Some((side(width)?, side(height)?))
-    }
-
-    /// The spec in words, such as "64x64 pixels, pixel art, transparent
-    /// background".
-    #[must_use]
-    pub fn describe(&self) -> String {
-        let mut words = Vec::new();
-        if let Some(size) = &self.size {
-            words.push(format!("{size} pixels"));
-        }
-        if self.pixel_art {
-            words.push("pixel art".to_string());
-        }
-        if self.alpha {
-            words.push("transparent background".to_string());
-        }
-        words.join(", ")
-    }
 }
 
 /// One named link from an item to other items.

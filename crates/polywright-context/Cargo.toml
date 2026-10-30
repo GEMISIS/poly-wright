@@ -31,10 +31,15 @@ tracing = { workspace = true }
 ignore = { workspace = true }
 image = { workspace = true }
 base64 = { workspace = true }
+# What a file is, measured (`measure`): sounds' lengths, channels and
+# rates decoded with Symphonia, videos' sizes and lengths through the
+# OS's decoders, a video handed over as bytes probed from a temporary file.
+symphonia = { workspace = true }
+media-frames = { workspace = true }
+tempfile = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }
-tempfile = { workspace = true }
 
 [lints]
 workspace = true
