@@ -24,8 +24,8 @@
 //!   finding ([`over_limit`]).
 
 use chrono::Utc;
+use panel_spec::contract::ContractError;
 use panel_spec::contract::media::{AudioSpec, VideoSpec};
-use panel_spec::contract::{ContractError, FileFacts};
 use polywright_context::measure;
 use polywright_core::capability::limits::{self, Ceiling, ceiling_of, exceeds, over_limit};
 use polywright_core::capability::overlaps;
@@ -70,10 +70,7 @@ fn asked_length(catalog: &KindCatalog, record: &ItemRecord, slot: &str) -> Optio
 /// The length `bytes` (a file of the type `mime`) runs, in seconds, when
 /// it is a sound or clip.
 fn made_length(bytes: &[u8], mime: &str) -> Option<f64> {
-    match measure::facts(bytes, mime).ok()? {
-        FileFacts::Audio { seconds, .. } | FileFacts::Video { seconds, .. } => Some(seconds),
-        _ => None,
-    }
+    measure::facts(bytes, mime).ok()?.seconds()
 }
 
 /// The problem with the part `part` of `record`, of the kind `def`, when

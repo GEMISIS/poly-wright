@@ -37,6 +37,27 @@ folder = "levels"
 file = "{id}-{slot}.{ext}"
 "#;
 
+/// A cutscene kind whose clip asks for 12 s at 320x240.
+const CUTSCENE: &str = r#"
+id = "cutscene"
+name = "Cutscene"
+description = "A short video between levels."
+[[parts]]
+name = "clip"
+accepts = ["video/*"]
+contract = "video@1"
+spec = { width = 320, height = 240, seconds = 12 }
+"#;
+
+/// A video model.
+fn veo() -> ModelInfo {
+    ModelInfo {
+        model: "veo-3.1-fast".to_string(),
+        output_types: vec!["video/*".to_string()],
+        ..lyria()
+    }
+}
+
 /// A second music model, with no record.
 fn lyria_002() -> ModelInfo {
     ModelInfo {
@@ -112,6 +133,22 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     // breaks its contract.
     let stubs = unit.service.subjects(None).stubs;
     assert_eq!(stubs, vec![finding(60)]);
+    // A clip is held to what the video model was seen to make the same.
+    let clips = project(60, vec![muse(), veo()], {
+        let mut limits = Limits::new();
+        note_shortfall(&mut limits, "veo-3.1-fast", (12.0, 8.0), Utc::now());
+        limits
+    });
+    let cutscene: KindDef = toml::from_str(CUTSCENE).unwrap();
+    clips.rig.store.inner.save_kind(&cutscene).unwrap();
+    let refused = clips
+        .service
+        .length_refusal("cutscene/intro", None)
+        .unwrap();
+    assert!(
+        refused.contains("cutscene/intro's clip at /seconds: expected a clip of at most 8 s"),
+        "{refused}"
+    );
     // The ceilings say the one thing known: music, 30.8 s.
     let ceilings = unit.service.ceilings();
     let music = ceilings
@@ -248,7 +285,11 @@ fn the_model_a_family_was_made_on_is_the_routed_stage_s_first_bare_model() {
     assert_eq!(unit.service.made_on(&task, "image/png"), None);
     task.specialist = "coder".to_string();
     assert_eq!(unit.service.made_on(&task, "audio/wav"), None);
-    let waiting = project(60, vec![muse()], Limits::new());
+    let unplugged = ModelInfo {
+        configured: false,
+        ..lyria()
+    };
+    let waiting = project(60, vec![muse(), unplugged], Limits::new());
     task.specialist = "composer".to_string();
     assert_eq!(waiting.service.made_on(&task, "audio/wav"), None);
 }
