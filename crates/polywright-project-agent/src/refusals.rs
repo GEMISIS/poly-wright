@@ -34,12 +34,39 @@ pub(crate) fn reword(message: &str, explained: &str) -> String {
 pub(crate) const RUN_ENDED: &str =
     "the run ended without its final output: its last stage ran out of replies before submitting";
 
+/// Leviath's words in a message for a stage whose every submission was
+/// refused, with the last refusal after them.
+pub(crate) const EVERY_REFUSED: &str = "every submission was refused";
+
+/// Leviath's refusal of a submission whose `content` is not JSON.
+pub(crate) const NOT_JSON: &str = "the final output is not valid json";
+
+/// The one line a task whose every submission was refused as not JSON
+/// gets, naming the fix: live run 15's coder filled the schema's fields as
+/// `submit_output`'s own arguments, with prose as `content`, nine times
+/// ([`polywright_core::report::WHOLE_IN_CONTENT`] now says so up front).
+pub(crate) const FIELDS_AS_ARGUMENTS: &str = "the answer's fields were passed as the tool's \
+    arguments; the whole JSON object goes in `content`";
+
+/// `message`, with [`FIELDS_AS_ARGUMENTS`] added when it says every
+/// submission was refused and the last refusal was [`NOT_JSON`]: the shape
+/// of a schema'd answer handed in as arguments, since the refusal reads
+/// the `content` alone. A message that says otherwise is returned as it
+/// is.
+pub(crate) fn with_fix(message: &str) -> String {
+    match message.contains(EVERY_REFUSED) && message.contains(NOT_JSON) {
+        true => format!("{message}; {FIELDS_AS_ARGUMENTS}"),
+        false => message.to_string(),
+    }
+}
+
 /// `status`, a finished task's, with Leviath's words for a run that ended
-/// without its final output said plainly ([`RUN_ENDED`]).
+/// without its final output said plainly ([`RUN_ENDED`]), and the fix named
+/// when every submission was refused as not JSON ([`with_fix`]).
 pub(crate) fn plain(status: TaskStatus) -> TaskStatus {
     match status {
         TaskStatus::Failed { message } => TaskStatus::Failed {
-            message: reword(&message, RUN_ENDED),
+            message: with_fix(&reword(&message, RUN_ENDED)),
         },
         other => other,
     }

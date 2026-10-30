@@ -122,6 +122,7 @@ fn all_of_a_slice_s_code_is_one_task_with_a_goal_for_each_piece() {
         parts: vec!["- enemy/slime's sprite: art/slime.png (image/png, 64x32)".to_string()],
         missing: vec!["- track/loop: failed: no model".to_string()],
         values: vec!["- enemy/slime, in .polywright/items/enemy/slime.yaml: hp = 3".to_string()],
+        attached: Vec::new(),
     };
     let (task, acceptance) = code_brief(&three, &commands, &[], &landed);
     assert!(task.starts_with(CODE_TASK), "{task}");
@@ -215,7 +216,6 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
     let art = SliceMedia {
         item: "enemy/slime".to_string(),
         agent: "artist".to_string(),
-        units: 4,
         ..SliceMedia::default()
     };
     let song = SliceMedia {
@@ -229,26 +229,35 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
             model: model.to_string(),
         })
     };
+    let priced = |usd: &str, unit: &str| {
+        Some(ModelPricing {
+            input_per_mtok: "0".to_string(),
+            output_per_mtok: "0".to_string(),
+            unit: Some(UnitPrice {
+                usd: usd.to_string(),
+                unit: unit.to_string(),
+                label: String::new(),
+            }),
+        })
+    };
     let models = vec![
         model("openrouter", "meta/muse-spark-1.3", false, tokens("9", "9")),
         model("meta", "muse-spark-1.3", true, tokens("1.25", "4.25")),
-        model(
-            "acme",
-            "brush-1",
-            true,
-            Some(ModelPricing {
-                input_per_mtok: "0".to_string(),
-                output_per_mtok: "0".to_string(),
-                unit: Some(UnitPrice {
-                    usd: "0.04".to_string(),
-                    unit: "IMAGE".to_string(),
-                    label: "img".to_string(),
-                }),
-            }),
-        ),
+        model("acme", "brush-1", true, priced("0.04", "IMAGE")),
         model("acme", "tune-1", true, tokens("1", "1")),
+        model("acme", "reel-1", true, priced("0.5", "VIDEO_SECOND")),
+        model("acme", "band-1", true, priced("36", "AUDIO_HOUR")),
+        model("acme", "clip-1", true, priced("2", "CLIP")),
     ];
-    let media = [(&art, route("brush-1")), (&song, route("tune-1"))];
+    // Four frames, as the sprite's spec says, never a count of the plan's.
+    let frames = Takes {
+        pictures: 4,
+        seconds: None,
+    };
+    let media = [
+        (&art, frames, route("brush-1")),
+        (&song, Takes::default(), route("tune-1")),
+    ];
     let worked = cost(2, &media, &models);
     // Two coder tasks at Muse Spark's price, the configured one, and four
     // pictures; the song's model is priced by tokens, not by the clip.
@@ -262,8 +271,25 @@ fn the_cost_is_worked_out_from_the_catalog_s_prices() {
             2.0 * coder + 0.16
         )
     );
+    // A length is priced by the spec's seconds, by the second or the hour,
+    // and a clip as one; a spec with no length prices no time.
+    let long = Takes {
+        pictures: 1,
+        seconds: Some(60.0),
+    };
+    let timed = [
+        (&song, long, route("reel-1")),
+        (&song, long, route("band-1")),
+        (&song, long, route("clip-1")),
+    ];
+    assert!((cost(0, &timed, &models).dollars - (30.0 + 0.6 + 2.0)).abs() < 1e-9);
+    let unsaid = [(&song, Takes::default(), route("reel-1"))];
+    assert_eq!(
+        cost(0, &unsaid, &models).unknown,
+        ["track/loop by composer"]
+    );
     // Nothing priced: said as such.
-    let unknown = cost(1, &[(&art, None)], &[]);
+    let unknown = cost(1, &[(&art, Takes::default(), None)], &[]);
     assert_eq!(unknown.dollars, 0.0);
     assert_eq!(unknown.unknown, ["1 coder tasks", "enemy/slime by artist"]);
     assert_eq!(cost(0, &[], &[]).words(), "about $0.00");
@@ -295,58 +321,6 @@ pub(crate) fn one_picture(edit: impl FnOnce(&mut serde_json::Value)) -> serde_js
     });
     edit(&mut graph);
     graph
-}
-
-#[test]
-fn an_agent_that_draws_one_picture_a_run_is_told_apart() {
-    assert!(draws_one_picture(&one_picture(|_| {})));
-    // A stage after the drawing (keeping, redrawing) draws more.
-    assert!(!draws_one_picture(&one_picture(|graph| {
-        graph["edges"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({"from": "sprite", "to": "brief"}));
-    })));
-    // A fan-out draws as many as it is given.
-    assert!(!draws_one_picture(&one_picture(|graph| {
-        graph["stages"][0]["mode"] = serde_json::json!({"fan_out": {"stage": "sprite"}});
-    })));
-    // Two pictures declared, or two stages drawing, or none.
-    assert!(!draws_one_picture(&one_picture(|graph| {
-        let artifact = graph["stages"][1]["output"]["artifacts"][0].clone();
-        graph["stages"][1]["output"]["artifacts"]
-            .as_array_mut()
-            .unwrap()
-            .push(artifact);
-    })));
-    assert!(!draws_one_picture(&one_picture(|graph| {
-        let mut again = graph["stages"][1].clone();
-        again["name"] = serde_json::json!("again");
-        graph["stages"].as_array_mut().unwrap().push(again);
-    })));
-    assert!(!draws_one_picture(&serde_json::json!({"stages": []})));
-}
-
-#[test]
-fn a_media_piece_made_one_file_a_run_is_that_many_pieces() {
-    let mut two = plan();
-    two.media.push(SliceMedia::default());
-    let all = fanned(pieces(&two, false), &|at| (at == 1).then_some(3));
-    assert_eq!(
-        parts(&all),
-        [
-            "slice_items",
-            "slice_media_0",
-            "slice_media_1_1",
-            "slice_media_1_2",
-            "slice_media_1_3",
-            "slice_code"
-        ]
-    );
-    assert_eq!(all[3].work, Work::MediaPiece(1, 2, 3));
-    assert!(all[1..5].iter().all(|piece| piece.wave == 1));
-    let told = one_of("tiles", 2, 3);
-    assert!(told.contains("piece 2 of 3, and only it"), "{told}");
 }
 
 /// A plan making `media` (each its item's key and the keys its item
@@ -400,9 +374,6 @@ fn a_media_piece_whose_item_links_to_another_slice_media_item_waits_for_it() {
     );
     assert_eq!(waves(&all), [0, 2, 1, 3]);
     assert_eq!(waited_for(&plan), [vec![1], vec![]]);
-    // Fanned pieces keep their piece's wave.
-    let fan = fanned(all, &|at| (at == 1).then_some(2));
-    assert_eq!(waves(&fan), [0, 2, 1, 1, 3]);
     // A chain waits link by link; a link to an item no media piece makes,
     // or to its own item, waits for nothing.
     let chain = linked(&[

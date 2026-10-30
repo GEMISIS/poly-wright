@@ -100,11 +100,12 @@ fn picture_rules(contract: Contract, spec: &Value) -> Option<ImageSpec> {
 
 impl PartSlot {
     /// The slot's spec as the kind gives it, over the contract's defaults,
-    /// unchecked; `None` with no contract.
+    /// checked as a kind's must be; `None` with no contract, or a spec that
+    /// fails the check: a part is never read by a spec the design check
+    /// would refuse.
     fn kind_spec(&self) -> Option<(Contract, Value)> {
         let contract = self.contract?.contract;
-        let spec = contract::resolve(contract, &[&self.spec], Need::Kind)
-            .unwrap_or_else(|_| Value::Object(self.spec.clone()));
+        let spec = contract::resolve(contract, &[&self.spec], Need::Kind).ok()?;
         Some((contract, spec))
     }
 

@@ -34,8 +34,8 @@
 //!   panel would show it; and every JSON data part holds what it is for:
 //!   a tile map with only its size is a gap, said as `level/pond-hop's
 //!   tilemap has no cells` ([`crate::data_parts`]); and every state an
-//!   animated part's index lists has the frames even a first, cheap
-//!   version of it draws: a frog's idle with 2 of its 4 is a gap, said
+//!   animated part's index lists has every frame its spec declares for
+//!   it: a frog's idle with 2 of its 4 is a gap, said
 //!   with the button that makes the rest ([`short_frames`]).
 //!
 //! - every file the project's code names is there: a sprite sheet or a

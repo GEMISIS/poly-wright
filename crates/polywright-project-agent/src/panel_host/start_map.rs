@@ -3,9 +3,10 @@
 //!
 //! When a panel's New button makes an item, it links, through each
 //! one-item link, what every sibling links there (the tile set they are
-//! all built from); its values file starts beside theirs, holding the same
-//! members from its own fields, so tuning it changes its file and not
-//! theirs (run 11's level 2 had none); and each of its `tile_map@1` parts
+//! all built from); its values file starts from its kind's fields (each
+//! number and switch, at the item's value, else the field's default) at
+//! the kind's values path, never copied from a sibling's, so tuning it
+//! changes its file and not theirs (run 11's level 2 had none); and each of its `tile_map@1` parts
 //! starts as the empty map its spec says ([`MapSpec::empty`]: its width and
 //! height, every cell `null`, nothing placed, drawn from the tile set it
 //! now links), never a copy of a sibling's emptied by guesses at its
@@ -25,7 +26,7 @@ use polywright_context::Envelope;
 use polywright_context::bound::{self, VALUES_SLOT};
 use polywright_core::files::write_atomic;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::{KindCatalog, KindDef};
+use polywright_core::kind::{KindCatalog, KindDef, spec_field};
 use serde_json::Value;
 
 use crate::service::Service;
@@ -68,10 +69,11 @@ impl Service {
                 to,
             });
         }
-        let values = siblings
+        // The project binds its values through files when its siblings do.
+        let bound_by_file = siblings
             .iter()
-            .find_map(|sibling| self.sibling_values(sibling, &record));
-        if let Some((path, doc)) = values {
+            .any(|sibling| sibling.parts.iter().any(|part| part.slot == VALUES_SLOT));
+        if let Some((path, doc)) = kind_values(&def, &record).filter(|_| bound_by_file) {
             self.write_part(&record, VALUES_SLOT, &path, &doc, &apply);
         }
         // The links are there now, so a map knows its tile set.
@@ -91,35 +93,6 @@ impl Service {
                 self.write_part(&record, slot, &path, &doc, &apply);
             }
         }
-    }
-
-    /// `record`'s values file, from `sibling`'s ([`VALUES_SLOT`]): where it
-    /// goes (where `sibling`'s is, named for `record`) and what it holds
-    /// (each of its members `record` has a field for, from that field).
-    /// None when `sibling` has no values file that is a JSON object, or
-    /// `record` has none of its fields.
-    fn sibling_values(
-        &self,
-        sibling: &ItemRecord,
-        record: &ItemRecord,
-    ) -> Option<(ProjectPath, Value)> {
-        let part = sibling.parts.iter().find(|part| part.slot == VALUES_SLOT)?;
-        let bytes = std::fs::read(self.project.root.join(part.path.as_str())).ok()?;
-        let members = bound::values_of(&bytes).ok()?;
-        let own: serde_json::Map<String, Value> = members
-            .keys()
-            .filter_map(|name| Some((name.clone(), record.fields.get(name)?.clone())))
-            .collect();
-        let kind = record.kind.as_str();
-        let was = bound::values_path(kind, &sibling.id.0);
-        let path = match part.path.as_str() {
-            at if at == was => bound::values_path(kind, &record.id.0),
-            at => at.replacen(&sibling.id.0, &record.id.0, 1),
-        };
-        let path = ProjectPath::new(&path)
-            .ok()
-            .filter(|path| *path != part.path)?;
-        (!own.is_empty()).then_some((path, Value::Object(own)))
     }
 
     /// Write `doc` at `path` as `record`'s part in `slot` and point the
@@ -199,6 +172,46 @@ fn maps(def: &KindDef) -> Vec<&str> {
         .filter(|slot| slot.holds(Contract::TileMap))
         .map(|slot| slot.name.as_str())
         .collect()
+}
+
+/// `record`'s values file, from its kind `def`'s fields: at the kind's
+/// values path ([`bound::values_path`]), holding each field a panel tunes
+/// (a number or a switch, by its schema's type, not a part's spec
+/// parameter such as a map's width, which its file holds) at the item's
+/// value, else the field's default. None when the kind has no such field
+/// with a value.
+fn kind_values(def: &KindDef, record: &ItemRecord) -> Option<(ProjectPath, Value)> {
+    let fields = def.fields.as_ref()?["properties"].as_object()?;
+    let spec_fields: Vec<String> = def
+        .parts
+        .iter()
+        .filter_map(|slot| Some((slot, slot.contract?.contract.spec_schema())))
+        .flat_map(|(slot, schema)| {
+            let params: Vec<String> = schema["properties"]
+                .as_object()
+                .map(|params| params.keys().cloned().collect())
+                .unwrap_or_default();
+            params
+                .into_iter()
+                .map(|param| spec_field(def, &slot.name, &param))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let tuned = |schema: &Value| {
+        let kind = schema["type"].as_str().unwrap_or_default();
+        matches!(kind, "number" | "integer" | "boolean")
+    };
+    let members: serde_json::Map<String, Value> = fields
+        .iter()
+        .filter(|(name, schema)| tuned(schema) && !spec_fields.contains(name))
+        .filter_map(|(name, schema)| {
+            let value = record.fields.get(name).or_else(|| schema.get("default"))?;
+            Some((name.clone(), value.clone()))
+        })
+        .collect();
+    let path = bound::values_path(record.kind.as_str(), &record.id.0);
+    let path = ProjectPath::new(&path).ok()?;
+    (!members.is_empty()).then_some((path, Value::Object(members)))
 }
 
 /// What every one of `siblings` links through their one-item link

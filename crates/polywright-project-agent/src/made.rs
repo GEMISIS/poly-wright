@@ -25,16 +25,89 @@
 //! ([`crate::repair::media_stages`]), and given a purpose.
 
 use leviath_core::mime::MimeRegistry;
+use panel_spec::contract::media::{AudioSpec, VideoSpec};
+use polywright_backend::tools::DispatchArgs;
 use polywright_core::capability::{ModelInfo, overlaps};
-use polywright_core::kind::{KindCatalog, KindRef};
+use polywright_core::item::ItemKey;
+use polywright_core::kind::{Contract, KindCatalog, KindRef};
 use polywright_core::task::MADE_REGION;
 use serde_json::{Map, Value, json};
 
 use crate::designing::is_named;
 use crate::repair::{media_types, push_new, stage_needs};
+use crate::service::Service;
 
 /// The share of the window [`MADE_REGION`] gets when PolyWright adds it.
 const MADE_BUDGET: &str = "2%";
+
+/// The model parameter Leviath's providers read a sound's or clip's length
+/// from, in whole seconds.
+pub(crate) const DURATION: &str = "duration";
+
+/// Send each stage of `graph` that makes a sound or clip (its writes are
+/// audio or video) the length `seconds`, as [`DURATION`] in its model's
+/// `params.extra`, rounded up to a whole second (Leviath refuses a
+/// fraction, and a provider asked for nothing runs at its own default,
+/// which can be longer and cost more); the stages set. A design never
+/// bakes one in: it would be the same for every item.
+pub(crate) fn set_length(graph: &mut Value, registry: &MimeRegistry, seconds: f64) -> Vec<String> {
+    let whole = seconds.ceil().max(1.0);
+    let timed = |pattern: &String| pattern.starts_with("audio/") || pattern.starts_with("video/");
+    let makers: Vec<usize> = stage_needs(graph, registry)
+        .iter()
+        .enumerate()
+        .filter(|(_, need)| need.writes.iter().any(timed))
+        .map(|(at, _)| at)
+        .collect();
+    let mut set = Vec::new();
+    for at in makers {
+        let stage = &mut graph["stages"][at];
+        stage["model"]["params"]["extra"][DURATION] = json!(whole);
+        set.push(stage["name"].as_str().unwrap_or_default().to_string());
+    }
+    set
+}
+
+impl Service {
+    /// Send the length the dispatch `args` makes its media at, when its
+    /// target's part says one ([`Self::spec_length`]), to the stages of
+    /// `graph` that make it ([`set_length`]).
+    pub(crate) fn send_length(&self, args: &DispatchArgs, graph: &mut Value) {
+        let seconds = self.spec_length(args.target.as_deref(), args.slot.as_deref());
+        if let (Some(seconds), Ok((_, registry))) = (seconds, self.kinds()) {
+            set_length(graph, &registry, seconds);
+        }
+    }
+
+    /// The length the part a task fills on `target` (`kind/id`) is made
+    /// at: the item's `audio@1` or `video@1` spec's `seconds`, resolved as
+    /// the item is saved (the part `slot`, else the first such part of its
+    /// kind). `None` with no target, no such part, or no `seconds`.
+    pub(crate) fn spec_length(&self, target: Option<&str>, slot: Option<&str>) -> Option<f64> {
+        let target = ItemKey::parse(target?).ok()?;
+        let (catalog, _) = self.kinds().ok()?;
+        let fields = self
+            .item(&target)
+            .ok()
+            .flatten()
+            .map(|item| item.fields)
+            .unwrap_or_default();
+        let def = catalog.get(target.kind.as_str())?;
+        let timed = |contract: Contract| matches!(contract, Contract::Audio | Contract::Video);
+        let slot = def
+            .parts
+            .iter()
+            .filter(|part| slot.is_none_or(|named| named == part.name))
+            .find(|slot| slot.contract.is_some_and(|c| timed(c.contract)))?;
+        let spec = catalog
+            .part_spec(target.kind.as_str(), &slot.name, &fields)?
+            .ok()?;
+        match spec.contract.contract {
+            Contract::Audio => AudioSpec::of(&spec.spec)?.seconds,
+            _ => VideoSpec::of(&spec.spec)?.seconds,
+        }
+    }
+}
 
 /// The one tool a stage that makes media may name: an output stage's.
 const SUBMIT: &str = "submit_output";

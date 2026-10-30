@@ -1,11 +1,13 @@
-//! Building a project's slice: small, well-defined pieces, fanned out, in
-//! waves ([`pieces`], [`step`]).
+//! Building a project's slice: small, well-defined pieces, in waves
+//! ([`pieces`], [`step`]).
 //!
 //! 1. Its items, saved by PolyWright itself as `save_item` saves one: no
 //!    model, no cost.
 //! 2. Each piece of media, made by the project's own agent for that kind,
-//!    with its target item, at cheap quality ([`CHEAP`]): media is never
-//!    made as code. They start at once, but for a piece whose item links to
+//!    with its target item, in one take at what its part's spec says
+//!    ([`ONE_TAKE`]): its sizes, frames and lengths are the spec's, never
+//!    the plan's, and media is never made as code. They start at once, but
+//!    for a piece whose item links to
 //!    another item the slice makes media for: it waits for that piece
 //!    ([`media_depths`]), and is told what it landed, as the code is (a
 //!    level's map drawn by its own agent names its tile set's tiles).
@@ -33,33 +35,36 @@
 //!
 //! What it would cost is worked out before the user is asked
 //! ([`cost`]): each piece of media at its agent's model's price per unit,
-//! and each coder task at an estimate of the tokens one takes, at Muse
-//! Spark's price, both from the backend's catalog.
+//! for what its part's spec takes ([`Takes`]), and each coder task at an
+//! estimate of the tokens one takes, at Muse Spark's price, both from the
+//! backend's catalog.
 
 use std::sync::Arc;
 
 use leviath_core::mime::MimeType;
+use panel_spec::contract::media::{AudioSpec, VideoSpec};
 use polywright_backend::tools::{SliceMedia, SlicePlanned};
 use polywright_core::capability::{ModelInfo, ModelRoute};
 use polywright_core::creation::{CreationRecord, SLICE_PART};
 use polywright_core::item::ItemKey;
-use polywright_core::kind::PartSlot;
 use polywright_core::kind::animation::job::AnimationAsk;
-use polywright_core::kind::{DEFAULT_LAYOUT_FILE, Layout};
+use polywright_core::kind::{Contract, DEFAULT_LAYOUT_FILE, Layout, PartSlot, PartSpec};
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
 
 use crate::designing::Ready;
 use crate::live_view::CODER;
+use crate::media::is_media;
 use crate::service::Service;
 use crate::slice::setup_args;
 use crate::slice_landed::Landed;
 
-/// The hint every piece of the slice's media carries: low effort, for the
-/// first slice. The media agents read it in their constraints.
-pub(crate) const CHEAP: &str = "quality: cheap. This is the project's first working slice: \
-    make a low-effort version in one take, at exactly what the part's contract specifies (its \
-    sizes, frames and lengths). Never make media as code or text.";
+/// What every piece of the slice's media is held to: one take, at exactly
+/// what the part's contract specifies. The media agents read it in their
+/// constraints.
+pub(crate) const ONE_TAKE: &str = "This is the project's first working slice: make it in one \
+    take, at exactly what the part's contract specifies (its sizes, frames and lengths), nothing \
+    more and nothing less. Never make media as code or text.";
 
 /// What every coder task of the slice is held to.
 pub(crate) const SLICE_SCOPE: &str = "This is the project's first working slice: keep it \
@@ -101,10 +106,6 @@ pub(crate) enum Work {
     Code,
     /// Make its media piece at this place in the plan.
     Media(usize),
-    /// Make one of the files of the media piece at this place in the plan:
-    /// the first number of the second, from one, for an agent that makes
-    /// one picture a run ([`fanned`]).
-    MediaPiece(usize, u32, u32),
     /// Join the pieces up.
     Wire,
     /// Run its commands once.
@@ -249,75 +250,6 @@ pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
         pieces.push(piece(format!("{SLICE_PART}smoke"), after + 1, Work::Smoke));
     }
     pieces
-}
-
-/// `pieces` with each media piece that `fan` says makes its files one a
-/// run (a count of them) as that many pieces, one a file, in its wave:
-/// `slice_media_3_1` to `slice_media_3_6` for six tiles drawn one at a time.
-pub(crate) fn fanned(pieces: Vec<Piece>, fan: &dyn Fn(usize) -> Option<u32>) -> Vec<Piece> {
-    let mut out = Vec::new();
-    for piece in pieces {
-        let Work::Media(at) = piece.work else {
-            out.push(piece);
-            continue;
-        };
-        let Some(count) = fan(at) else {
-            out.push(piece);
-            continue;
-        };
-        out.extend((1..=count).map(|index| Piece {
-            part: format!("{}_{index}", piece.part),
-            wave: piece.wave,
-            work: Work::MediaPiece(at, index, count),
-        }));
-    }
-    out
-}
-
-/// Whether the agent's `graph` makes one picture a run: one stage writes
-/// pictures, declaring at most one, nothing comes after it, and no stage
-/// fans out. Such an agent asked for six tiles makes one.
-pub(crate) fn draws_one_picture(graph: &serde_json::Value) -> bool {
-    let registry = leviath_core::mime::MimeRegistry::builtin();
-    let needs = crate::repair::stage_needs(graph, &registry);
-    let pictures = |pattern: &String| pattern.starts_with("image/");
-    let drawing: Vec<&str> = needs
-        .iter()
-        .filter(|need| need.writes.iter().any(pictures))
-        .map(|need| need.stage.as_str())
-        .collect();
-    let [stage] = drawing.as_slice() else {
-        return false;
-    };
-    let stages = graph["stages"].as_array().into_iter().flatten();
-    let mut fans = false;
-    let mut declared = 0;
-    for each in stages {
-        fans |= each["mode"].get("fan_out").is_some();
-        if each["name"] == *stage {
-            let artifacts = each["output"]["artifacts"].as_array().into_iter().flatten();
-            declared = artifacts
-                .filter(|artifact| {
-                    artifact["mime_type"]
-                        .as_str()
-                        .is_some_and(|m| m.starts_with("image/"))
-                })
-                .count();
-        }
-    }
-    let edges = graph["edges"].as_array().into_iter().flatten();
-    let onward = edges.into_iter().any(|edge| edge["from"] == *stage);
-    !fans && !onward && declared <= 1
-}
-
-/// What one run of a media piece made one file a run is told: which of
-/// the `count` files it makes.
-pub(crate) fn one_of(slot: &str, index: u32, count: u32) -> String {
-    format!(
-        "\n\nIt fills the item's {slot} part, which keeps one file per piece. This run makes \
-         piece {index} of {count}, and only it: one file on its own (when the pieces are named \
-         above, the one named {index}th), never one picture of them all."
-    )
 }
 
 /// What the slice's code task is held to when media landed before it.
@@ -493,11 +425,47 @@ fn dollars(text: &str) -> Option<f64> {
         .filter(|value| *value >= 0.0)
 }
 
-/// What `coders` coder tasks and `media` (each with its agent's model)
-/// would cost at `models`' prices.
+/// What a media piece's model bills for, as its part's spec says: never a
+/// count of the plan's own.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Takes {
+    /// How many pictures: one for a still, a sheet's tiles, a sprite's
+    /// frames (of the states asked for).
+    pub(crate) pictures: u32,
+    /// How long a sound or clip runs, from its spec's `seconds`; `None`
+    /// when the spec gives none.
+    pub(crate) seconds: Option<f64>,
+}
+
+impl Default for Takes {
+    /// One picture, and no length.
+    fn default() -> Self {
+        Self {
+            pictures: 1,
+            seconds: None,
+        }
+    }
+}
+
+impl Takes {
+    /// How many of `unit` (a price's, in Leviath's words: `IMAGE`,
+    /// `VIDEO_SECOND`, `AUDIO_HOUR`, else one of the thing) it comes to;
+    /// `None` for a time the spec doesn't give.
+    fn of(self, unit: &str) -> Option<f64> {
+        match unit {
+            "IMAGE" => Some(f64::from(self.pictures)),
+            "VIDEO_SECOND" => self.seconds,
+            "AUDIO_HOUR" => self.seconds.map(|seconds| seconds / 3600.0),
+            _ => Some(1.0),
+        }
+    }
+}
+
+/// What `coders` coder tasks and `media` (each with what its spec takes
+/// and its agent's model) would cost at `models`' prices.
 pub(crate) fn cost(
     coders: usize,
-    media: &[(&SliceMedia, Option<ModelRoute>)],
+    media: &[(&SliceMedia, Takes, Option<ModelRoute>)],
     models: &[ModelInfo],
 ) -> Cost {
     let mut cost = Cost::default();
@@ -527,7 +495,7 @@ pub(crate) fn cost(
             None => cost.unknown.push(format!("{coders} coder tasks")),
         }
     }
-    for (piece, route) in media {
+    for (piece, takes, route) in media {
         let model = route.as_ref().and_then(|route| {
             models
                 .iter()
@@ -536,9 +504,9 @@ pub(crate) fn cost(
         let unit = model
             .and_then(|model| model.pricing.as_ref())
             .and_then(|price| price.unit.as_ref())
-            .and_then(|unit| dollars(&unit.usd));
+            .and_then(|unit| Some((dollars(&unit.usd)?, takes.of(&unit.unit)?)));
         match unit {
-            Some(usd) => cost.dollars += usd * f64::from(piece.units.max(1)),
+            Some((usd, count)) => cost.dollars += usd * count,
             None => cost
                 .unknown
                 .push(format!("{} by {}", piece.item, piece.agent)),
@@ -582,7 +550,7 @@ impl Service {
             false => 1,
             true => usize::from(!plan.wire.trim().is_empty()) + usize::from(smoke),
         };
-        let media: Vec<(&SliceMedia, Option<ModelRoute>)> = plan
+        let media: Vec<(&SliceMedia, Takes, Option<ModelRoute>)> = plan
             .media
             .iter()
             .map(|piece| {
@@ -602,10 +570,66 @@ impl Service {
                         .and_then(|stage| stage.models.first().cloned())?;
                     routed(&model, &models, &order)
                 });
-                (piece, route)
+                (piece, self.takes(piece), route)
             })
             .collect();
         cost(coders, &media, &models).words()
+    }
+
+    /// What the part `media` fills takes to make, by its item's resolved
+    /// spec ([`Self::media_spec`]): a sheet's tiles and a sprite's asked
+    /// frames as pictures, a sound's or clip's `seconds`; one picture when
+    /// the spec says nothing of it.
+    pub(crate) fn takes(&self, media: &SliceMedia) -> Takes {
+        let Some(spec) = self.media_spec(media) else {
+            return Takes::default();
+        };
+        let mut takes = Takes::default();
+        if let Some(sheet) = spec.sheet() {
+            takes.pictures = u32::try_from(sheet.tiles.len()).unwrap_or(u32::MAX);
+        }
+        if let Some(animation) = spec.animation() {
+            let asked = self.asked_states(media);
+            let frames = animation
+                .states
+                .iter()
+                .filter(|state| asked.is_empty() || asked.contains(&state.name))
+                .map(|state| state.frames)
+                .sum();
+            takes.pictures = frames;
+        }
+        takes.seconds = match spec.contract.contract {
+            Contract::Audio => AudioSpec::of(&spec.spec).and_then(|audio| audio.seconds),
+            Contract::Video => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
+            _ => None,
+        };
+        takes
+    }
+
+    /// The resolved spec of the part `media` fills: its slot of its item's
+    /// kind, or the kind's first part that holds media when it names none,
+    /// at its item's fields as saved. `None` when the item isn't one, the
+    /// kind has no such part, or the spec isn't complete.
+    pub(crate) fn media_spec(&self, media: &SliceMedia) -> Option<PartSpec> {
+        let (catalog, registry) = self.kinds().ok()?;
+        let key = ItemKey::parse(&media.item).ok()?;
+        let def = catalog.get(key.kind.as_str())?;
+        let named = media.slot.trim();
+        let holds_media = |slot: &&PartSlot| slot.accepts.iter().any(|m| is_media(m, &registry));
+        let slot = match named.is_empty() {
+            true => def.parts.iter().find(holds_media)?,
+            false => def.parts.iter().find(|slot| slot.name == named)?,
+        };
+        let fields = self
+            .store
+            .load_item(&key)
+            .ok()
+            .flatten()
+            .map(|item| item.fields)
+            .unwrap_or_default();
+        catalog
+            .part_spec(key.kind.as_str(), &slot.name, &fields)?
+            .ok()
     }
 
     /// The parts of `plan`'s items no media piece makes and that hold no
@@ -691,11 +715,8 @@ impl Service {
         };
         let commands = self.smoke_commands(&plan);
         let pieces = pieces(&plan, !commands.is_empty());
-        let pieces = fanned(pieces, &|at| self.fan_count(&plan.media[at]));
         let held = |piece: &Piece| match piece.work {
-            Work::Media(at) | Work::MediaPiece(at, _, _) => {
-                self.agent_starting(&plan.media[at].agent)
-            }
+            Work::Media(at) => self.agent_starting(&plan.media[at].agent),
             _ => false,
         };
         match step(&pieces, record, &held) {
@@ -733,12 +754,10 @@ impl Service {
             Work::Code => {
                 let landed = self.slice_landed(plan, record);
                 let brief = code_brief(plan, commands, &self.laid_out_parts(plan), &landed);
-                self.start_coder((&piece.part, true), "Slice: code", brief, plan)
+                let part = (piece.part.as_str(), true);
+                self.start_coder(part, "Slice: code", brief, &landed.attached, plan)
             }
-            Work::Media(at) => self.start_media(&piece.part, (plan, at), None, record),
-            Work::MediaPiece(at, index, count) => {
-                self.start_media(&piece.part, (plan, at), Some((index, count)), record)
-            }
+            Work::Media(at) => self.start_media(&piece.part, (plan, at), record),
             Work::Wire => {
                 let task = format!(
                     "Wire the project's slice together: {}\n\nWhat the slice made:\n{}",
@@ -746,12 +765,12 @@ impl Service {
                     done_lines(record)
                 );
                 let part = (piece.part.as_str(), false);
-                self.start_coder(part, "Slice: wire it up", (task, Vec::new()), plan)
+                self.start_coder(part, "Slice: wire it up", (task, Vec::new()), &[], plan)
             }
             Work::Smoke => {
                 let task = format!("{SMOKE_TASK}\n\n{}", commands.join("\n"));
                 let part = (piece.part.as_str(), false);
-                self.start_coder(part, "Slice: smoke run", (task, Vec::new()), plan)
+                self.start_coder(part, "Slice: smoke run", (task, Vec::new()), &[], plan)
             }
         };
         let Err(outcome) = started else {
@@ -780,14 +799,16 @@ impl Service {
         words
     }
 
-    /// Start a coder task of the slice, as `part`, held to `acceptance`;
-    /// the slice's code task (`code`) also adds the live view client that
-    /// waits for it. Err says why it could not start.
+    /// Start a coder task of the slice, as `part`, held to `acceptance`,
+    /// handed the `items` whose files it must read whole (an index too
+    /// long to show it); the slice's code task (`code`) also adds the live
+    /// view client that waits for it. Err says why it could not start.
     fn start_coder(
         self: &Arc<Self>,
         (part, code): (&str, bool),
         title: &str,
         (task, acceptance): (String, Vec<String>),
+        items: &[String],
         plan: &SlicePlanned,
     ) -> Result<(), String> {
         let definition = self.catalog.specialist(CODER).cloned();
@@ -796,6 +817,7 @@ impl Service {
         let mut args = setup_args(CODER, title, task);
         args.constraints.push(SLICE_SCOPE.to_string());
         args.acceptance = acceptance;
+        args.items = items.to_vec();
         if code {
             self.fold_live_view(&mut args);
         }
@@ -816,16 +838,14 @@ impl Service {
         }
     }
 
-    /// Start the agent that makes the media piece at `at` of `plan`,
-    /// cheaply, on its item, as `part`: all of it, or the one file of it
-    /// `one` names (its place, of how many). It is told what landed for the
-    /// pieces it waited for, by `record` ([`Self::tell_linked`]). Err says
-    /// why it could not start.
+    /// Start the agent that makes the media piece at `at` of `plan`, on its
+    /// item, as `part`, at what its part's spec says ([`ONE_TAKE`]). It is
+    /// told what landed for the pieces it waited for, by `record`
+    /// ([`Self::tell_linked`]). Err says why it could not start.
     fn start_media(
         self: &Arc<Self>,
         part: &str,
         (plan, at): (&SlicePlanned, usize),
-        one: Option<(u32, u32)>,
         record: &CreationRecord,
     ) -> Result<(), String> {
         let media = &plan.media[at];
@@ -869,7 +889,7 @@ impl Service {
                 args.acceptance
                     .push(format!("The item's {slot} part is written whole: {every}"));
             }
-            false => args.constraints.push(CHEAP.to_string()),
+            false => args.constraints.push(ONE_TAKE.to_string()),
         }
         // An animated part is drawn for the states the plan lists for its
         // item, when it lists some, each with the frames its spec declares.
@@ -880,18 +900,8 @@ impl Service {
         args.target = Some(media.item.clone());
         args.slot = Some(media.slot.trim().to_string()).filter(|slot| !slot.is_empty());
         self.tell_linked(&mut args, (plan, at), record);
-        if let (Some(slot), Some((index, count))) = (args.slot.clone(), one) {
-            args.task.push_str(&one_of(&slot, index, count));
-            args.acceptance.push(format!(
-                "One file in the item's {slot} part: piece {index} of {count}"
-            ));
-        } else if let Some(slot) = args.slot.clone() {
-            args.count = self.piece_count(media, &slot);
-            args.task.push_str(&fills(&slot, args.count));
-            if let Some(count) = args.count {
-                args.acceptance
-                    .push(format!("{count} separate files in the item's {slot} part"));
-            }
+        if let Some(slot) = args.slot.clone() {
+            args.task.push_str(&fills(&slot));
         }
         self.launch_part(part, args, definition, Vec::new())
             .map(drop)
@@ -934,41 +944,44 @@ impl Service {
         }
     }
 
-    /// How many files `media` makes for the item's `slot`: its units, when
-    /// the slot keeps many pictures, one per piece (six tiles are six
-    /// files); `None` for one file, for an animation's frames, a sound's
-    /// seconds, and a slot the item's kind doesn't have.
-    pub(crate) fn piece_count(&self, media: &SliceMedia, slot: &str) -> Option<u32> {
-        let (catalog, _) = self.kinds().ok()?;
-        let (kind, _) = media.item.split_once('/')?;
-        let part = catalog.slot(kind, slot)?;
-        let pictures = part.accepts.iter().any(|mime| mime.starts_with("image/"));
-        let pieces = part.many && pictures && part.animation().is_none();
-        (pieces && media.units > 1).then_some(media.units)
-    }
-
     /// The states of the animated part `media` fills (its slot, or its
     /// kind's first animated part when it names none) that the plan lists
     /// for it ([`SliceMedia::states`]): a frog's idle and hop of a character
-    /// kind whose beetles walk. Only states its kind declares are kept: a
-    /// name it doesn't is left out, never drawn. Empty, for every state,
-    /// when it lists none or the part isn't animated.
+    /// kind whose beetles walk. The part's spec is its item's, resolved as
+    /// saved ([`KindCatalog::part_spec`]): only states it declares are
+    /// kept, and a name it doesn't is left out, never drawn. Empty, for
+    /// every state, when it lists none, the part isn't animated, or its spec
+    /// isn't complete.
     ///
     /// The plan says them outright, never read from its words: live run 7's
     /// "hit feedback done in code" asked for the hit it was ruling out.
+    ///
+    /// [`KindCatalog::part_spec`]: polywright_core::kind::KindCatalog::part_spec
     pub(crate) fn asked_states(&self, media: &SliceMedia) -> Vec<String> {
-        let (Ok((catalog, _)), Some((kind, _))) = (self.kinds(), media.item.split_once('/')) else {
+        let (Ok((catalog, _)), Ok(key)) = (self.kinds(), ItemKey::parse(&media.item)) else {
             return Vec::new();
         };
         let slot = media.slot.trim();
+        let fields = self
+            .store
+            .load_item(&key)
+            .ok()
+            .flatten()
+            .map(|item| item.fields)
+            .unwrap_or_default();
         let parts = catalog
-            .get(kind)
+            .get(key.kind.as_str())
             .map(|def| def.parts.clone())
             .unwrap_or_default();
         let Some(spec) = parts
             .iter()
             .filter(|part| slot.is_empty() || part.name == slot)
-            .find_map(PartSlot::animation)
+            .find_map(|part| {
+                catalog
+                    .part_spec(key.kind.as_str(), &part.name, &fields)?
+                    .ok()?
+                    .animation()
+            })
         else {
             return Vec::new();
         };
@@ -979,18 +992,6 @@ impl Service {
             .filter(|name| spec.state(name).is_some())
             .map(str::to_owned)
             .collect()
-    }
-
-    /// How many runs `media` takes, one a file, when its agent makes one
-    /// picture a run ([`draws_one_picture`]) and it asks for more
-    /// ([`Self::piece_count`]); `None` when one run makes them all, as one
-    /// does whose design the pieces' graph is built from
-    /// ([`crate::pieces::draws_pieces`]): it draws them a file a piece.
-    pub(crate) fn fan_count(&self, media: &SliceMedia) -> Option<u32> {
-        let count = self.piece_count(media, media.slot.trim())?;
-        let agent = self.project_specialist(&media.agent)?;
-        let one = draws_one_picture(&agent.graph) && !crate::pieces::draws_pieces(&agent.graph);
-        one.then_some(count)
     }
 
     /// The slice's piece `part` ended as `task`: mark it over, with how it
@@ -1098,16 +1099,9 @@ pub(crate) fn built_words(pieces: &[Piece], record: &CreationRecord) -> String {
     }
 }
 
-/// What a media task is told of the part `slot` it fills: and, when it
-/// keeps many, the `count` of files to make.
-pub(crate) fn fills(slot: &str, count: Option<u32>) -> String {
-    match count {
-        None => format!("\n\nIt fills the item's {slot} part."),
-        Some(count) => format!(
-            "\n\nIt fills the item's {slot} part, which keeps one file per piece: make {count} \
-             files, each one piece on its own, never one picture of them all."
-        ),
-    }
+/// What a media task is told of the part `slot` it fills.
+pub(crate) fn fills(slot: &str) -> String {
+    format!("\n\nIt fills the item's {slot} part.")
 }
 
 #[cfg(test)]

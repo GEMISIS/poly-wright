@@ -42,8 +42,9 @@ use crate::service::Service;
 /// What the code task is told before the parts that landed.
 pub(crate) const LANDED: &str = "Made by the project's own agents before this task, and \
     landed on their items. Load each file from exactly the path listed, never a path of your \
-    own, as the type listed (an audio/mpeg file is an MP3, so loop it as one). A sprite sheet's \
-    frames are where its index puts them: cut them by the index, never by a guess:";
+    own, as the type listed. A sound loops only when its contract below says `loop: true`, and \
+    plays once otherwise. A sprite sheet's frames are where its index puts them: cut them by \
+    the index, never by a guess:";
 
 /// What the code task is told before the parts that did not land.
 pub(crate) const MISSING: &str = "Planned, but not made, so no file is there: name no path \
@@ -68,7 +69,8 @@ pub(crate) const VALUES: &str = "The items' values, which the user tunes in Poly
     its unit says: a height in px is how high, so a jump's speed is worked out from it, never \
     the number used as a speed:";
 
-/// The longest index the code task is shown whole, in bytes.
+/// The longest index the code task is shown whole, in bytes; a longer one
+/// goes with the task as its item's file ([`Landed::attached`]).
 pub(crate) const MAX_INDEX: usize = 3_000;
 
 /// What landed for the slice's code: a line each.
@@ -80,6 +82,9 @@ pub(crate) struct Landed {
     pub(crate) missing: Vec<String>,
     /// The slice's items' values, with their records.
     pub(crate) values: Vec<String>,
+    /// The items (`kind/id`) handed to the task with their files, for an
+    /// index too long to show in its line: the task reads it whole there.
+    pub(crate) attached: Vec<String>,
 }
 
 impl Landed {
@@ -132,12 +137,29 @@ pub(crate) fn values_file(item: Option<&ItemRecord>, key: &str) -> String {
     )
 }
 
-/// `text` as compact JSON, when it is JSON and no longer than
-/// [`MAX_INDEX`].
-pub(crate) fn compact_index(text: &str) -> Option<String> {
-    let value: Value = serde_json::from_str(text).ok()?;
+/// How an animated part's index is told to the code task: never passed
+/// over in silence, since the code cuts the sheet by it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum IndexTold {
+    /// Shown whole in its line, as compact JSON.
+    Shown(String),
+    /// Longer than [`MAX_INDEX`] by this many bytes: the item's files go
+    /// with the task, and the line says to read it there.
+    TooLong(usize),
+    /// Not JSON, or not readable: the line says so.
+    Unreadable,
+}
+
+/// `text`, an index's, as the code task is told it ([`IndexTold`]).
+pub(crate) fn compact_index(text: &str) -> IndexTold {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return IndexTold::Unreadable;
+    };
     let compact = value.to_string();
-    (compact.len() <= MAX_INDEX).then_some(compact)
+    match compact.len() <= MAX_INDEX {
+        true => IndexTold::Shown(compact),
+        false => IndexTold::TooLong(compact.len()),
+    }
 }
 
 impl Service {
@@ -214,27 +236,37 @@ impl Service {
                     .and_then(|(catalog, kind)| catalog.slot(kind, part))
                     .is_some_and(|slot| slot.animation().is_some())
             };
-            let files: Vec<String> = parts
-                .iter()
-                .map(|part| {
-                    let mut file = format!("{} ({}", part.path, part.blob.mime_type);
-                    if let Some((width, height)) = part.blob.dims() {
-                        file.push_str(&format!(", {width}x{height}"));
+            let mut files = Vec::new();
+            for part in &parts {
+                let mut file = format!("{} ({}", part.path, part.blob.mime_type);
+                if let Some((width, height)) = part.blob.dims() {
+                    file.push_str(&format!(", {width}x{height}"));
+                }
+                file.push(')');
+                let json = part.blob.mime_type.as_str() == "application/json";
+                if json && animated(&part.slot) {
+                    let text = std::fs::read_to_string(self.project.root.join(part.path.as_str()));
+                    let told = text.map_or(IndexTold::Unreadable, |text| compact_index(&text));
+                    match told {
+                        IndexTold::Shown(index) => file.push_str(&format!(", its index: {index}")),
+                        IndexTold::TooLong(bytes) => {
+                            file.push_str(&format!(
+                                ", its index is {bytes} bytes, too long to show here: the item's \
+                                 files go with this task, so read it whole from the attached {}",
+                                part.path
+                            ));
+                            if !landed.attached.contains(&media.item) {
+                                landed.attached.push(media.item.clone());
+                            }
+                        }
+                        IndexTold::Unreadable => file.push_str(
+                            ", its index could not be read as JSON: cut nothing by a guess, and \
+                             say so in your summary",
+                        ),
                     }
-                    file.push(')');
-                    let json = part.blob.mime_type.as_str() == "application/json";
-                    let index = (json && animated(&part.slot))
-                        .then(|| {
-                            std::fs::read_to_string(self.project.root.join(part.path.as_str()))
-                        })
-                        .and_then(Result::ok)
-                        .and_then(|text| compact_index(&text));
-                    if let Some(index) = index {
-                        file.push_str(&format!(", its index: {index}"));
-                    }
-                    file
-                })
-                .collect();
+                }
+                files.push(file);
+            }
             let mut slots: Vec<&str> = parts.iter().map(|part| part.slot.as_str()).collect();
             slots.dedup();
             let contracts: Vec<String> = item
@@ -264,20 +296,14 @@ impl Service {
     }
 }
 
-/// How the media piece at `at` in the plan went, by `record`: the first of
-/// its pieces' outcomes that says something other than done, or that it
-/// made nothing.
+/// How the media piece at `at` in the plan went, by `record`: its outcome
+/// when that says something other than done, else that it made nothing.
 fn how_it_went(record: &CreationRecord, at: usize) -> String {
     let part = format!("{}media_{at}", polywright_core::creation::SLICE_PART);
-    let fanned = format!("{part}_");
-    let outcomes = record
+    let failed = record
         .slice_done
-        .iter()
-        .filter(|(done, _)| **done == part || done.starts_with(&fanned))
-        .map(|(_, how)| how.as_str());
-    let failed = outcomes
-        .into_iter()
-        .find(|how| *how != crate::slice_build::DONE);
+        .get(&part)
+        .filter(|how| how.as_str() != crate::slice_build::DONE);
     match failed {
         Some(how) => how.to_string(),
         None => "its agent landed no file".to_string(),
