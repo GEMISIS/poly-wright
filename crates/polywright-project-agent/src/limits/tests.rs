@@ -27,6 +27,11 @@ accepts = ["audio/*"]
 description = "The level's looping theme music."
 contract = "audio@1"
 spec = { seconds = SECONDS, loop = true }
+[[parts]]
+name = "cover"
+accepts = ["image/*"]
+contract = "image@1"
+spec = { width = 8, height = 8 }
 [layout]
 folder = "levels"
 file = "{id}-{slot}.{ext}"
@@ -132,6 +137,13 @@ fn music_within_the_limit_and_media_with_no_length_pass() {
     );
     assert_eq!(unit.service.length_refusal("no such key", None), None);
     assert_eq!(unit.service.length_refusal("nokind/x", None), None);
+    // Nor has a project whose kinds can't be read.
+    let over = project(60, vec![muse(), lyria()], seen_short());
+    over.rig.store.fail.set("load_kinds");
+    assert_eq!(over.service.length_refusal("level/pond-hop", None), None);
+    let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
+    task.specialist = "composer".to_string();
+    assert_eq!(over.service.made_on(&task, "audio/wav"), None);
 }
 
 #[test]
@@ -186,6 +198,7 @@ fn nothing_seen_short_means_no_ceilings_and_no_model_read() {
         matches!(call, polywright_backend::fake::FakeBackendCall::Models)
     };
     assert!(!unit.rig.backend.calls().iter().any(read), "no model read");
+    assert!(unit.service.subjects(None).stubs.is_empty());
     // Models that can't be read: nothing is known to be short either.
     let blind = project(60, vec![muse(), lyria()], seen_short());
     blind
@@ -203,6 +216,18 @@ fn nothing_seen_short_means_no_ceilings_and_no_model_read() {
 #[test]
 fn the_model_designer_is_told_each_limit_as_structured_json() {
     let unit = project(60, vec![muse(), lyria()], seen_short());
+    assert_eq!(
+        unit.service.known_limits(),
+        json!({"lyria-3-clip-preview": {"seconds": 30.8}})
+    );
+    // A model with a record of nothing yet is left out.
+    let store = &unit.rig.settings.inner;
+    let mut settings = polywright_core::settings::SettingsStore::load(store).unwrap();
+    settings.limits.insert(
+        "lyria-002".to_string(),
+        polywright_core::capability::limits::Observed::default(),
+    );
+    polywright_core::settings::SettingsStore::save(store, &settings).unwrap();
     assert_eq!(
         unit.service.known_limits(),
         json!({"lyria-3-clip-preview": {"seconds": 30.8}})
@@ -244,11 +269,14 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
             .unwrap()
             .limits
     };
-    // Bytes that aren't a sound, a part with no length, and a length as
-    // asked: no news.
+    // Bytes that aren't a sound, a picture, a part with no length, and a
+    // length as asked: no news.
     let part = (&catalog, &pond, "music");
     unit.service
         .note_shortfall(&task, part, (b"not a sound", "audio/wav"));
+    let png = crate::tests::support::png();
+    unit.service
+        .note_shortfall(&task, part, (&png, "image/png"));
     unit.service
         .note_shortfall(&task, (&catalog, &pond, "map"), (&wav, "audio/wav"));
     let whole = crate::tests::wrong_files::wav(60.0);
@@ -267,8 +295,12 @@ fn a_shortfall_is_noted_only_for_a_sound_or_clip_short_of_its_spec_from_a_known_
     let noted = seen(&unit);
     let short = noted["lyria-3-clip-preview"].seconds.as_ref().unwrap();
     assert_eq!((short.asked, short.made), (60.0, 30.8));
-    // Settings that can't be saved are warned about, and the run goes on.
+    // A shorter shortfall is no news, so nothing is saved; settings that
+    // can't be saved are warned about, and the run goes on.
     unit.rig.settings.fail.set("save");
+    let shorter = crate::tests::wrong_files::wav(20.0);
+    unit.service
+        .note_shortfall(&task, part, (&shorter, "audio/wav"));
     let longer = crate::tests::wrong_files::wav(40.0);
     unit.service
         .note_shortfall(&task, part, (&longer, "audio/wav"));

@@ -188,6 +188,8 @@ fn the_ceilings_are_per_family_and_purpose_over_the_models_that_make_each() {
     assert_eq!(of(Some("sound_effect")), None);
     // Video: its one model isn't connected.
     assert!(found.iter().all(|c| c.mime == "audio/*"), "{found:?}");
+    // A stage that writes nothing has no makers.
+    assert!(makers_of(&StageNeed::default(), &catalog, &unfit).is_empty());
     // A model marked unfit for a purpose is no longer a maker for it.
     let mut marks = UnfitMarks::default();
     marks.mark_unfit("lyria-002", "music", "refused");

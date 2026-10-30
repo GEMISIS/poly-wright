@@ -56,10 +56,12 @@ pub(crate) fn timed_slot<'a>(def: &'a KindDef, slot: Option<&str>) -> Option<&'a
 /// that is no sound or clip, or whose spec says no length.
 fn asked_length(catalog: &KindCatalog, record: &ItemRecord, slot: &str) -> Option<(Contract, f64)> {
     let kind = record.kind.as_str();
-    let spec = catalog.part_spec(kind, slot, &record.fields)?.ok()?;
+    let spec = catalog
+        .part_spec(kind, slot, &record.fields)
+        .and_then(Result::ok)?;
     let seconds = match spec.contract.contract {
-        Contract::Audio => AudioSpec::of(&spec.spec)?.seconds,
-        Contract::Video => VideoSpec::of(&spec.spec)?.seconds,
+        Contract::Audio => AudioSpec::of(&spec.spec).and_then(|audio| audio.seconds),
+        Contract::Video => VideoSpec::of(&spec.spec).and_then(|video| video.seconds),
         _ => None,
     }?;
     Some((spec.contract.contract, seconds))
@@ -74,19 +76,17 @@ fn made_length(bytes: &[u8], mime: &str) -> Option<f64> {
     }
 }
 
-/// The problem with the part `slot` of `record` when its spec asks for a
-/// longer sound or clip than `ceilings` say any model that could make it
-/// was seen to make ([`over_limit`]); `None` when it asks within, asks no
-/// length, or nothing is known to be short.
+/// The problem with the part `part` of `record`, of the kind `def`, when
+/// its spec asks for a longer sound or clip than `ceilings` say any model
+/// that could make it was seen to make ([`over_limit`]); `None` when it
+/// asks within, asks no length, or nothing is known to be short.
 pub(crate) fn over_limit_part(
     ceilings: &[Ceiling],
     catalog: &KindCatalog,
     record: &ItemRecord,
-    slot: &str,
+    (def, part): (&KindDef, &PartSlot),
 ) -> Option<ContractError> {
-    let (contract, seconds) = asked_length(catalog, record, slot)?;
-    let def = catalog.get(record.kind.as_str())?;
-    let part = def.parts.iter().find(|part| part.name == slot)?;
+    let (contract, seconds) = asked_length(catalog, record, &part.name)?;
     let limit = ceiling_of(ceilings, def, part)?;
     exceeds(seconds, limit).then(|| over_limit(contract, seconds, limit))
 }
@@ -138,7 +138,7 @@ impl Service {
             .flatten()
             .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
         let ceilings = self.ceilings();
-        let error = over_limit_part(&ceilings, &catalog, &record, &part.name)?;
+        let error = over_limit_part(&ceilings, &catalog, &record, (def, part))?;
         let named = format!("{key}'s {}", part.name);
         Some(format!(
             "Not started, so nothing was spent: {}.",
@@ -169,7 +169,7 @@ impl Service {
                 .iter()
                 .filter(|part| !item.parts.iter().any(|held| held.slot == part.name));
             for part in unmade {
-                if let Some(error) = over_limit_part(ceilings, catalog, &item, &part.name) {
+                if let Some(error) = over_limit_part(ceilings, catalog, &item, (kind, part)) {
                     let named = format!("{}'s {}", item.key(), part.name);
                     lines.push(said(&named, &[error]));
                 }
