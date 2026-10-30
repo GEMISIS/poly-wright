@@ -515,20 +515,35 @@ fn field_names(catalog: &KindCatalog, record: &ItemRecord) -> Vec<String> {
         .collect()
 }
 
-/// `fields` with every member of the values file `members` that names one
-/// of `record`'s kind's fields in `catalog` taken in.
+/// `record`'s fields with every member of the values file `members` taken
+/// in; or why not: a member that names no field of its kind in `catalog`
+/// (the file's members are the kind's fields, nothing else).
 pub fn taken(
     catalog: &KindCatalog,
     record: &ItemRecord,
     members: &Map<String, Value>,
-) -> Map<String, Value> {
+) -> Result<Map<String, Value>, String> {
+    let names = field_names(catalog, record);
+    let unknown: Vec<&str> = members
+        .keys()
+        .filter(|name| !names.contains(name))
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        return Err(format!(
+            "names {}, which {} no field of {}",
+            unknown.join(", "),
+            if unknown.len() == 1 { "is" } else { "are" },
+            record.kind
+        ));
+    }
     let mut fields = record.fields.clone();
-    for name in field_names(catalog, record) {
+    for name in names {
         if let Some(value) = members.get(&name) {
             fields.insert(name, value.clone());
         }
     }
-    fields
+    Ok(fields)
 }
 
 /// The line of a [`MARKER`]ed constant on `line`, when it is one: the item

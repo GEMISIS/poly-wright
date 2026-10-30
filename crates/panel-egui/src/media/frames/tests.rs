@@ -7,6 +7,8 @@ use super::*;
 use crate::tests::contracts::{hero, incomplete, spec, sprite_index};
 use crate::tests::{FakeHost, ViewBench, item, view_harness};
 
+/// A frame item, as sprites were once kept: its own picture, its place
+/// and length its fields.
 fn frame_item(id: &str, fields: serde_json::Value) -> SliceItem {
     let mut one = item("frame", id, fields);
     one.parts.push(SlicePart::made(
@@ -17,6 +19,7 @@ fn frame_item(id: &str, fields: serde_json::Value) -> SliceItem {
     one
 }
 
+/// Three frame items, the old shape.
 fn three() -> ModelSlice {
     ModelSlice::Collection {
         items: vec![
@@ -27,6 +30,7 @@ fn three() -> ModelSlice {
     }
 }
 
+/// A plain picture, held to no contract.
 fn sheet() -> ModelSlice {
     let mut one = item("art", "sheet", json!({}));
     one.parts
@@ -39,8 +43,6 @@ fn sheet() -> ModelSlice {
 
 fn host() -> FakeHost {
     let mut host = FakeHost::default();
-    host.images
-        .insert("frame/a".into(), egui::TextureId::Managed(0));
     host.images
         .insert("art/sheet".into(), egui::TextureId::Managed(0));
     host.sizes.insert("art/sheet".into(), [64, 32]);
@@ -58,12 +60,12 @@ fn strip(bench: ViewBench) -> egui_kittest::Harness<'static, ViewBench> {
 }
 
 #[test]
-fn frames_play_in_order_for_their_durations() {
-    let harness = strip(bench(three(), json!({"fps": 10})));
+fn frames_play_in_order_each_a_tick_at_the_specs_fps() {
+    // Idle: four frames at the spec's 8 fps, whatever the panel says.
+    let harness = strip(frog_bench(json!({"fps": 10})));
     let timeline = harness.state().responses[0].timeline.unwrap();
-    // 50 + 100 + 100.
-    assert_eq!(timeline.duration_ms, 250);
-    assert_eq!(timeline.step_ms, 50);
+    assert_eq!(timeline.duration_ms, 4 * 125);
+    assert_eq!(timeline.step_ms, 125);
     let first = harness
         .get_by_role_and_label(Role::Button, "Frame 1")
         .rect();
@@ -71,7 +73,67 @@ fn frames_play_in_order_for_their_durations() {
         .get_by_role_and_label(Role::Button, "Frame 2")
         .rect();
     assert!(second.left() > first.left());
-    assert!(harness.query_by_label("50 ms").is_some());
+    assert_eq!(harness.query_all_by_label("125 ms").count(), 4);
+    assert!(harness.query_by_label("100 ms").is_none());
+}
+
+/// The invalid notice, with the sprite's first problem, and no frame.
+fn invalid_with(harness: &egui_kittest::Harness<'static, ViewBench>, problem: &str) {
+    assert!(harness.query_by_label(INVALID_SPRITE).is_some());
+    assert!(
+        harness
+            .query_all_by_label_contains(problem)
+            .next()
+            .is_some(),
+        "{problem:?} is said"
+    );
+    assert!(harness.query_by_label("Frame 1").is_none());
+    assert!(harness.query_by_label("Nothing here").is_none());
+}
+
+#[test]
+fn frame_items_are_no_sprite_and_show_the_notice_not_frames() {
+    // Sprites were once a sprite item's linked frame items, each its own
+    // picture with an `order` and a `duration_ms`: that shape holds to no
+    // contract, so both views say so, never play it.
+    let harness = strip(bench(three(), json!({"fps": 10})));
+    invalid_with(&harness, "a list of items");
+    assert!(harness.query_by_label("50 ms").is_none());
+    let harness = animation(bench(three(), json!({})));
+    invalid_with(&harness, "a list of items");
+    assert!(harness.query_by_label_contains("of 3").is_none());
+    // A field or a value is no part either.
+    let field = ModelSlice::Field {
+        item: "sprite/hero".into(),
+        path: "/frames".into(),
+        value: json!([]),
+    };
+    invalid_with(&strip(bench(field, json!({}))), "one field");
+}
+
+#[test]
+fn a_plain_sheet_is_not_cut_by_the_panels_frame_size() {
+    // A picture held to no contract was once cut into equal frames, as
+    // tall as the sheet or as the `frame_width`/`frame_height` props said:
+    // now its problem is shown, and the props change nothing.
+    let harness = strip(bench(sheet(), json!({})));
+    invalid_with(&harness, "names no contract");
+    let harness = strip(bench(
+        sheet(),
+        json!({"frame_width": 16, "frame_height": 16}),
+    ));
+    invalid_with(&harness, "names no contract");
+    assert!(harness.query_by_label("Frame 8").is_none());
+    let harness = animation(bench(sheet(), json!({})));
+    invalid_with(&harness, "names no contract");
+    // A sheet not made yet has nothing to read: it says so.
+    let ModelSlice::Asset { mut item, slot } = sheet() else {
+        unreachable!()
+    };
+    item.parts[0].status = panel_spec::slice::PartStatus::Missing;
+    let harness = strip(bench(ModelSlice::Asset { item, slot }, json!({})));
+    assert!(harness.query_by_label("Not made yet").is_some());
+    assert!(harness.query_by_label(INVALID_SPRITE).is_none());
 }
 
 #[test]
@@ -92,30 +154,9 @@ fn which_frame_shows_when() {
 }
 
 #[test]
-fn a_sheet_is_cut_into_frames() {
-    // 64 x 32: square frames as tall as the sheet, two of them.
-    let harness = strip(bench(sheet(), json!({})));
-    assert!(harness.query_by_label("Frame 2").is_some());
-    assert!(harness.query_by_label("Frame 3").is_none());
-    // Named frames: 16 x 16, eight.
-    let harness = strip(bench(
-        sheet(),
-        json!({"frame_width": 16, "frame_height": 16}),
-    ));
-    assert!(harness.query_by_label("Frame 8").is_some());
-    // A sheet not made yet has no frames.
-    let ModelSlice::Asset { mut item, slot } = sheet() else {
-        unreachable!()
-    };
-    item.parts[0].status = panel_spec::slice::PartStatus::Missing;
-    let harness = strip(bench(ModelSlice::Asset { item, slot }, json!({})));
-    assert!(harness.query_by_label("Not made yet").is_some());
-}
-
-#[test]
 fn a_click_picks_a_frame_and_the_selected_and_playing_ones_are_lit() {
-    let mut bench = bench(three(), json!({}));
-    bench.selected = vec!["frame/b".into()];
+    let mut bench = frog_bench(json!({}));
+    bench.selected = vec!["hero/frog#idle-1".into()];
     bench.needs.transport = true;
     bench.playback = Playback {
         position_ms: 0,
@@ -144,12 +185,12 @@ fn a_click_picks_a_frame_and_the_selected_and_playing_ones_are_lit() {
         .responses
         .iter()
         .find_map(|r| r.clicked.clone());
-    assert_eq!(clicked.as_deref(), Some("frame/c"));
+    assert_eq!(clicked.as_deref(), Some("hero/frog#idle-2"));
 }
 
 #[test]
 fn frames_drag_to_reorder_when_wanted() {
-    let mut bench = bench(three(), json!({}));
+    let mut bench = frog_bench(json!({}));
     bench.needs.reorder = true;
     let mut harness = strip(bench);
     let from = harness
@@ -171,7 +212,10 @@ fn frames_drag_to_reorder_when_wanted() {
 
 #[test]
 fn empty_and_pending_strips_say_so() {
-    let harness = strip(bench(ModelSlice::Collection { items: vec![] }, json!({})));
+    let empty = ModelSlice::Empty {
+        hint: String::new(),
+    };
+    let harness = strip(bench(empty, json!({})));
     assert!(harness.query_by_label("Nothing here").is_some());
     let harness = strip(bench(ModelSlice::Pending, json!({})));
     assert!(harness.query_by_label("Working on it...").is_some());
@@ -183,26 +227,26 @@ fn animation(bench: ViewBench) -> egui_kittest::Harness<'static, ViewBench> {
 
 #[test]
 fn an_animation_plays_by_itself_or_follows_its_playhead() {
-    let harness = animation(bench(three(), json!({})));
-    assert!(harness.query_all_by_label_contains("of 3").next().is_some());
-    let mut bench = bench(three(), json!({}));
+    let harness = animation(frog_bench(json!({})));
+    assert!(harness.query_all_by_label_contains("of 4").next().is_some());
+    let mut bench = frog_bench(json!({}));
     bench.needs.transport = true;
     bench.playback = Playback {
-        position_ms: 60,
+        position_ms: 130,
         playing: false,
     };
     let harness = animation(bench);
     assert!(
         harness
-            .query_all_by_label_contains("Frame 2 of 3")
+            .query_all_by_label_contains("Frame 2 of 4")
             .next()
             .is_some()
     );
     let timeline = harness.state().responses[0].timeline.unwrap();
-    assert_eq!(timeline.duration_ms, 50 + 125 + 125);
+    assert_eq!(timeline.duration_ms, 4 * 125);
     assert!(
         harness
-            .query_all_by_label_contains("0:00.3")
+            .query_all_by_label_contains("0:00.5")
             .next()
             .is_some()
     );
@@ -210,27 +254,22 @@ fn an_animation_plays_by_itself_or_follows_its_playhead() {
 
 #[test]
 fn an_animation_with_nothing_to_play_says_so() {
-    let harness = animation(bench(ModelSlice::Collection { items: vec![] }, json!({})));
+    let empty = ModelSlice::Empty {
+        hint: String::new(),
+    };
+    let harness = animation(bench(empty, json!({})));
     assert!(harness.query_by_label("Nothing here").is_some());
     let harness = animation(bench(ModelSlice::Pending, json!({})));
     assert!(harness.query_by_label("Working on it...").is_some());
-}
-
-#[test]
-fn a_frame_item_without_a_picture_part_reads_its_content_slot() {
-    let bare = item("frame", "z", json!({}));
-    assert_eq!(image_slot(&bare), "content");
-    let mut wide = frame_item("w", json!({}));
-    wide.parts[0].mime = None;
-    let mut bench = bench(
-        ModelSlice::Collection {
-            items: vec![wide, bare],
-        },
-        json!({}),
-    );
-    bench.host.sizes.insert("frame/w".into(), [40, 20]);
-    let harness = strip(bench);
-    assert!(harness.query_by_label("Frame 2").is_some());
+    // Made and held to its contract, with no index yet.
+    let ModelSlice::Asset { mut item, slot } = indexed() else {
+        unreachable!()
+    };
+    item.parts.remove(0);
+    let mut bench = frog_bench(json!({}));
+    bench.slice = ModelSlice::Asset { item, slot };
+    let harness = animation(bench);
+    invalid_with(&harness, "no index");
 }
 
 /// A frog as its artist writes it: the JSON index, the key pose, then the
@@ -326,8 +365,9 @@ fn a_sprite_is_read_by_its_contract_and_nothing_else() {
     let names: Vec<&str> = states.iter().map(|state| state.name.as_str()).collect();
     assert_eq!(names, ["idle", "hop"]);
     assert_eq!(states[1].cells, vec![[0, 32, 32, 32], [32, 32, 32, 32]]);
-    assert_eq!(states[0].fps, Some(8.0));
-    assert_eq!(states[1].fps, Some(12.0));
+    // The spec's fps, and the index's own for a state.
+    assert_eq!(states[0].fps, 8.0);
+    assert_eq!(states[1].fps, 12.0);
     assert_eq!(pick_state(&states, Some("hop")), Some(1));
     assert_eq!(pick_state(&states, Some("gone")), Some(0));
     assert_eq!(pick_state(&[], None), None);
@@ -388,16 +428,19 @@ fn a_sprite_with_no_contract_another_or_no_index_is_invalid() {
     bare.parts.remove(0);
     let errors = sprite_states(&bare, "sprite", None).unwrap().unwrap_err();
     assert_eq!(errors[0].actual, "no index");
-    // Not made, or a plain picture with no contract: nothing to read.
+    // Not made: nothing to read yet.
     for part in &mut bare.parts {
         part.status = PartStatus::Missing;
     }
     assert!(sprite_states(&bare, "sprite", None).is_none());
+    // A plain picture with no contract is no sprite: its problem, never
+    // cut some other way.
     let plain = match sheet() {
         ModelSlice::Asset { item, .. } => item,
         _ => unreachable!(),
     };
-    assert!(sprite_states(&plain, "content", None).is_none());
+    let errors = sprite_states(&plain, "content", None).unwrap().unwrap_err();
+    assert!(errors[0].actual.contains("names no contract"));
 }
 
 #[test]

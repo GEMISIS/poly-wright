@@ -12,9 +12,9 @@
 //! never reinterpreted.
 //!
 //! The tile set is the item the map links to through `tiles_via_link`,
-//! else through the ref its spec's `tileset` names, else [`TILE_LINK`]
-//! ([`link_of`]). Its spec is the legend: a cell holds a tile's `name`,
-//! painting writes it, and erasing writes `null`.
+//! else through the ref its spec's `tileset` names ([`link_of`]); with
+//! neither, none is linked. Its spec is the legend: a cell holds a tile's
+//! `name`, painting writes it, and erasing writes `null`.
 
 use panel_spec::contract::tile_map::{MapSpec, TileMap};
 use panel_spec::contract::{self, Contract, ContractError, Linked};
@@ -27,9 +27,6 @@ use crate::media::is_made;
 use crate::media::tileset::{Picture, Sheet};
 use crate::view::{Props, ViewHost};
 
-/// The link a map's tiles come through when neither `tiles_via_link`
-/// nor its spec names one.
-pub const TILE_LINK: &str = "tiles";
 /// The field a grid is in when `cells_from` names none.
 pub const CELLS: &str = "cells";
 /// Where a tile map's rows are in its file.
@@ -148,27 +145,32 @@ pub type Read<'a> = Result<Grid<'a>, Unreadable>;
 
 /// The link `item`'s map draws its tiles through: the `tiles_via_link`
 /// prop, else the `tileset` its part's spec names (the `part` prop's, else
-/// its first map's), else [`TILE_LINK`].
-pub fn link_of(item: &SliceItem, props: &Props<'_>) -> String {
+/// its first map's); `None` when neither names one.
+pub fn link_of(item: &SliceItem, props: &Props<'_>) -> Option<String> {
     if let Some(link) = props.str("tiles_via_link") {
-        return link.to_owned();
+        return Some(link.to_owned());
     }
     let named = props.str("part").and_then(|slot| item.specs.get(slot));
     let spec = named.or_else(|| slot_holding(item, Contract::TileMap).map(|(_, spec)| spec));
-    spec.and_then(|spec| spec.spec.get("tileset")?.as_str())
-        .unwrap_or(TILE_LINK)
-        .to_owned()
+    let link = spec.and_then(|spec| spec.spec.get("tileset")?.as_str())?;
+    Some(link.to_owned())
 }
 
-/// The sheet `item`'s map draws from through `link`, among `linked`, with
-/// what it says of it; the link's target's id even when its sheet isn't
-/// there.
+/// The sheet `item`'s map draws from through `link` (none when nothing
+/// names one), among `linked`, with what it says of it; the link's
+/// target's id even when its sheet isn't there.
 fn linked_sheet(
     item: &SliceItem,
-    link: &str,
+    link: Option<&str>,
     linked: Option<&ModelSlice>,
     host: &dyn ViewHost,
 ) -> (Option<Sheet>, Option<String>, Option<String>) {
+    let Some(link) = link else {
+        let note = "No tile set is linked: its map's spec names no tileset ref, and no \
+                    tiles_via_link prop names a link"
+            .to_owned();
+        return (None, Some(note), None);
+    };
     let Some(key) = item.refs.get(link).and_then(|keys| keys.first()) else {
         let note = format!("No tile set is linked ({link}): link one to paint with its tiles");
         return (None, Some(note), None);
@@ -240,7 +242,7 @@ pub fn grid_of<'a>(
         _ => return None,
     };
     let (sheet, note, _) = match item {
-        Some(item) => linked_sheet(item, &link_of(item, props), linked, host),
+        Some(item) => linked_sheet(item, link_of(item, props).as_deref(), linked, host),
         None => (None, None, None),
     };
     let names = sheet.as_ref().map(Sheet::names);
@@ -328,7 +330,7 @@ fn part_grid<'a>(
             .fix("give the map's spec its width, height and tileset");
         return Err(unreadable(vec![error]));
     };
-    let (sheet, note, set) = linked_sheet(item, &link_of(item, props), linked, host);
+    let (sheet, note, set) = linked_sheet(item, link_of(item, props).as_deref(), linked, host);
     let start = |made: bool| {
         let value = item
             .starts

@@ -198,7 +198,7 @@ pub fn components() -> Vec<ComponentSpec> {
                 Shape::collection(Shape::asset("image/*")),
             ]),
             object(
-                json!({"frame_width": {"type": "integer"}, "frame_height": {"type": "integer"}}),
+                json!({"state": {"type": "string", "description": "The state shown first, by name"}}),
                 &[],
             ),
             &[Subset],
@@ -213,7 +213,7 @@ pub fn components() -> Vec<ComponentSpec> {
                 Shape::collection(Shape::asset("image/*")),
             ]),
             object(
-                json!({"fps": {"type": "number", "exclusiveMinimum": 0}}),
+                json!({"state": {"type": "string", "description": "The state played first, by name"}}),
                 &[],
             ),
             &[TimeRange],

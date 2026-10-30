@@ -73,9 +73,9 @@ pub fn refresh(ui: &mut Ui) -> bool {
     controls::button(ui, REFRESH, controls::ButtonStyle::Secondary, true).clicked()
 }
 
-/// What a view that doesn't take this slice says.
-pub fn unsupported(ui: &mut Ui, theme: &Theme, view: &str, slice: &ModelSlice) {
-    let what = match slice {
+/// What `slice` is, in a person's words: `a list of items`.
+pub fn shape_of(slice: &ModelSlice) -> &'static str {
+    match slice {
         ModelSlice::Empty { .. } => "nothing",
         ModelSlice::Pending => "a pending result",
         ModelSlice::Item { .. } => "one item",
@@ -84,7 +84,12 @@ pub fn unsupported(ui: &mut Ui, theme: &Theme, view: &str, slice: &ModelSlice) {
         ModelSlice::Field { .. } => "one field",
         ModelSlice::Log { .. } => "log entries",
         ModelSlice::Value { .. } => "a value",
-    };
+    }
+}
+
+/// What a view that doesn't take this slice says.
+pub fn unsupported(ui: &mut Ui, theme: &Theme, view: &str, slice: &ModelSlice) {
+    let what = shape_of(slice);
     ui.label(egui::RichText::new(format!("{view} cannot show {what}")).color(theme.text_tertiary));
 }
 

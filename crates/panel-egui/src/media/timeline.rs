@@ -1,9 +1,10 @@
 //! `view.lanes` and `view.audio`: things in time, with a playhead.
 //!
 //! Lanes show clips on named lanes over a ruler: clip items (their
-//! `lane`, `start_ms` and `duration_ms` or `end_ms` fields), or one item's
-//! `clips` list of the same. Audio shows a sound's waveform (from the
-//! host, [`crate::ViewHost::waveform`]) and its length.
+//! `lane`, `start_ms` and `duration_ms` fields), or one item's `clips`
+//! list of the same. Audio shows a sound's waveform (from the host,
+//! [`crate::ViewHost::waveform`]) and its length as the host measured it
+//! ([`crate::ViewHost::duration_ms`]).
 //!
 //! Both draw the playhead and the selected time range. A click on a clip
 //! reports it; with `ctl.arrange` a clip drags along its lane and reports
@@ -89,9 +90,7 @@ fn clip(
 ) -> Clip {
     let number = |name: &str| fields.get(name).and_then(Value::as_u64);
     let start_ms = number("start_ms").unwrap_or(0);
-    let duration_ms = number("duration_ms")
-        .or_else(|| number("end_ms").map(|end| end.saturating_sub(start_ms)))
-        .unwrap_or(MIN_DURATION);
+    let duration_ms = number("duration_ms").unwrap_or(MIN_DURATION);
     Clip {
         key,
         item: item.to_owned(),
@@ -452,13 +451,10 @@ pub(crate) fn strip(
     });
 }
 
-/// How long the file in `slot` of `item` runs: the host's word, else its
-/// `duration_ms` field.
+/// How long the file in `slot` of `item` runs: what the host measured of
+/// it, nothing until it has.
 pub(crate) fn duration_of(cx: &ViewCx<'_>, item: &panel_spec::slice::SliceItem, slot: &str) -> u64 {
-    cx.host
-        .duration_ms(&item.key, slot)
-        .or_else(|| item.fields.get("duration_ms").and_then(Value::as_u64))
-        .unwrap_or(0)
+    cx.host.duration_ms(&item.key, slot).unwrap_or(0)
 }
 
 impl ViewComponent for Audio {
