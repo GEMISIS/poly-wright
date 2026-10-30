@@ -7,7 +7,8 @@ use crate::item::{ItemKey, ItemRecord};
 use crate::log::Entry;
 use crate::store::{Applied, Refusal};
 
-/// The values file Mira's code reads, as written by hand.
+/// The values file Mira's code reads, as written by hand: her kind's
+/// fields, nothing else.
 const VALUES: &str = "{\n  \"age\": 30,\n  \"town\": \"Oslo\"\n}\n";
 
 /// Mira, aged 30 in Oslo, her values in `data/character/mira.json`.
@@ -124,6 +125,26 @@ fn a_values_file_changed_outside_flows_into_the_fields_or_is_flagged() {
     let report = p.store.files_seen(&["data/character/mira.json".to_owned()]);
     assert!(report.problems.is_empty());
     assert!(p.store.record_problems().is_empty());
+    // A member that is no field of her kind: not taken, flagged until it
+    // goes, never read around.
+    p.file(
+        "data/character/mira.json",
+        b"{\"age\": 41, \"extra\": [1, 2]}",
+    );
+    let report = p.store.files_seen(&["data/character/mira.json".to_owned()]);
+    assert_eq!(mira(&p).fields["age"], 40);
+    let flagged = &report.problems[0];
+    assert!(
+        flagged
+            .message
+            .contains("names extra, which is no field of character"),
+        "{flagged:?}"
+    );
+    assert_eq!(p.store.record_problems().len(), 1);
+    p.file("data/character/mira.json", b"{\"age\": 41}");
+    let report = p.store.files_seen(&["data/character/mira.json".to_owned()]);
+    assert!(report.problems.is_empty());
+    assert_eq!(mira(&p).fields["age"], 41);
 }
 
 #[test]
@@ -142,6 +163,14 @@ fn a_value_set_in_the_values_part_is_taken_into_the_fields() {
     assert_eq!(mira(&p).fields["age"], 33);
     let refused = part("/age", json!("x")).unwrap_err();
     assert!(refused.to_string().contains("can't take"), "{refused}");
+    // A member that is no field of her kind is refused the same way.
+    let refused = part("", json!({"age": 33, "town": "Oslo", "extra": 1})).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("names extra, which is no field of character"),
+        "{refused}"
+    );
 }
 
 #[test]

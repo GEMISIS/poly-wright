@@ -261,9 +261,12 @@ pub fn picture_part(
 /// What an editor is sent for `record`'s animated `slot` in the project at
 /// `root`: its index with project paths, or, before it has one, `spec`'s
 /// states as blank frames. A state `spec` declares that the index lacks is
-/// added blank. A field the index leaves out (a state's own fps, a sheet
-/// or key it has none of) is left out, never null.
+/// added blank: its frames in the index's shape, the cells [`write()`]
+/// lays a state out in, with no picture yet. A field
+/// the index leaves out (a state's own fps, a sheet or key it has none
+/// of) is left out, never null.
 pub fn editor_doc(root: &Path, record: &ItemRecord, slot: &str, spec: &AnimationSpec) -> Value {
+    let size = spec.frame_dimensions().unwrap_or((1, 1));
     let mut doc = match load_index(root, record, slot) {
         Some((path, index)) => {
             let names = Names::of(&path);
@@ -293,11 +296,22 @@ pub fn editor_doc(root: &Path, record: &ItemRecord, slot: &str, spec: &Animation
     let states = doc["states"].as_array_mut().expect("made as a list");
     for declared in &spec.states {
         if !states.iter().any(|state| state["name"] == declared.name) {
+            let row = u32::try_from(states.len()).unwrap_or(u32::MAX);
+            let frames = blank_frames(declared.frames, row, size);
             states.push(given(json!({"name": declared.name, "fps": declared.fps,
-                                     "loop": declared.looping, "frames": declared.frames})));
+                                     "loop": declared.looping, "frames": frames})));
         }
     }
     doc
+}
+
+/// `count` frames of a state on sheet row `row`, none drawn yet, where
+/// [`write()`] lays them: the cells `size` big across the row, left to
+/// right.
+fn blank_frames(count: u32, row: u32, (width, height): (u32, u32)) -> Vec<Value> {
+    (0..count)
+        .map(|column| json!({"x": column * width, "y": row * height}))
+        .collect()
 }
 
 /// `object` with only the fields it has: one that is `None` is left out,

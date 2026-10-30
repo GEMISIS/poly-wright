@@ -15,7 +15,7 @@ layout: { single: strip }
 components:
   - slot: strip
     component: view.sprite_sheet
-    bind: { linked: ["sprite/hero", frames] }
+    bind: { item: "sprite/hero", asset: sprite }
     controllers: [ctl.transport]
 "#;
 
@@ -30,15 +30,16 @@ fn play_pause_step_and_scrub_move_only_the_playhead() {
         sprite_host(),
         egui::vec2(600.0, 500.0),
     );
+    // Idle: four frames at the spec's 8 fps, a step 125 ms.
     harness.get_by_label(FORWARD).click();
     harness.run_ok();
-    assert_eq!(playback(&harness).position_ms, 100);
+    assert_eq!(playback(&harness).position_ms, 125);
     harness.get_by_label(BACK).click();
     harness.run_ok();
     harness.get_by_label(BACK).click();
     harness.run_ok();
     // Back from the start wraps to the last step.
-    assert_eq!(playback(&harness).position_ms, 200);
+    assert_eq!(playback(&harness).position_ms, 375);
     harness.get_by_label(PLAY).click();
     harness.run_ok();
     assert!(playback(&harness).playing);
@@ -47,7 +48,7 @@ fn play_pause_step_and_scrub_move_only_the_playhead() {
     assert!(!playback(&harness).playing);
     let slider = harness.get_by_role(egui::Role::Slider).rect();
     crate::tests::media_panels::drag(&mut harness, slider.center(), slider.left_center());
-    assert!(playback(&harness).position_ms < 200);
+    assert!(playback(&harness).position_ms < 250);
     assert!(harness.state_mut().taken().submissions.is_empty());
 }
 

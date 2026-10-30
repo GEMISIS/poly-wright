@@ -115,9 +115,12 @@ fn a_sheet_is_written_with_its_index_and_read_back() {
     assert_eq!(doc["sheet"], "art/knight/sprite.png");
     assert_eq!(doc["key"], "art/knight/sprite-key.png");
     assert_eq!(doc["states"][0]["frames"][1], json!({"x": 2, "y": 0}));
+    // Its frames in the index's shape: the cells of the third row, with
+    // no picture yet, never a count.
     assert_eq!(
         doc["states"][2],
-        json!({"name": "jump", "loop": true, "frames": 3})
+        json!({"name": "jump", "loop": true,
+               "frames": [{"x": 0, "y": 4}, {"x": 2, "y": 4}, {"x": 4, "y": 4}]})
     );
 }
 
@@ -181,8 +184,8 @@ fn a_part_without_an_index_reads_as_its_declaration() {
     assert_eq!(
         editor_doc(dir.path(), &item, "sprite", &spec),
         json!({"frame_size": "2x2", "fps": 8, "states": [
-            {"name": "idle", "loop": true, "frames": 2},
-            {"name": "attack", "fps": 12, "loop": false, "frames": 1}]})
+            {"name": "idle", "loop": true, "frames": [{"x": 0, "y": 0}, {"x": 2, "y": 0}]},
+            {"name": "attack", "fps": 12, "loop": false, "frames": [{"x": 0, "y": 2}]}]})
     );
     assert_eq!(
         index_path(&item, "sprite", &layout()).unwrap().as_str(),

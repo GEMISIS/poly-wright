@@ -76,11 +76,11 @@ layout: { split: { direction: horizontal, a: strip, b: play } }
 components:
   - slot: strip
     component: view.sprite_sheet
-    bind: { linked: ["sprite/hero", frames] }
-    controllers: [ctl.transport, ctl.sprite_frames]
+    bind: { item: "sprite/hero", asset: sprite }
+    controllers: [ctl.transport]
   - slot: play
     component: view.animation
-    bind: { linked: ["sprite/hero", frames] }
+    bind: { item: "sprite/hero", asset: sprite }
     controllers: [ctl.transport]
 "#;
 
