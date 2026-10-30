@@ -573,7 +573,7 @@ fn a_new_item_whose_names_are_all_unreadable_gets_a_generated_id() {
 #[test]
 fn a_type_with_no_extension_or_a_bad_one_is_handled() {
     let (unit, dir) = rig();
-    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    unit.rig.backend.inner.on_run_file(Ok(png()));
     let record = record(plan(&[("location", None)], Some("location/dock")));
     let odd = vec![output("plate", "p", "image/x-polywright-odd")];
     assert_eq!(keep(&unit, &record, odd), Vec::<String>::new());
@@ -643,7 +643,7 @@ fn a_picture_in_a_format_its_slot_does_not_keep_is_redrawn_in_one_it_does() {
 }
 
 #[test]
-fn a_picture_that_cannot_be_read_is_kept_as_it_is_and_other_types_are_not_redrawn() {
+fn bytes_that_are_not_the_picture_the_run_said_are_refused_and_other_types_are_not_redrawn() {
     let (unit, dir) = still_rig("image/png");
     unit.rig
         .backend
@@ -655,17 +655,21 @@ fn a_picture_that_cannot_be_read_is_kept_as_it_is_and_other_types_are_not_redraw
         &record,
         vec![output("frame", "f.webp", "image/webp")],
     );
-    // Bytes that aren't a picture stay as they are: no note, and the part
-    // says what they are.
-    assert_eq!(notes, Vec::<String>::new());
-    let kept = saved(&dir, "still/frame").unwrap();
-    assert_eq!(kept.parts[0].blob.mime_type.as_str(), "text/plain");
-    assert_eq!(kept.parts[0].blob.size, 13);
+    // A redraw that fails is never swallowed: the file is not kept, and
+    // the note says why.
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("\"frame\" wasn't kept: PolyWright couldn't make it image/png"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "still/frame").is_none_or(|item| item.parts.is_empty()));
     // A clip has no other format to be redrawn in.
     let clip = vec![output("frame", "c.webm", "video/webm")];
     assert_eq!(keep(&unit, &record, clip), Vec::<String>::new());
-    let item = saved(&dir, "still/frame").unwrap();
-    assert_eq!(item.parts.len(), 1, "the clip took no part: {item:?}");
+    assert!(
+        saved(&dir, "still/frame").is_none_or(|item| item.parts.is_empty()),
+        "the clip took no part"
+    );
 }
 
 /// A task titled `title` asked for `prompt`, whose `outputs` land as new
@@ -835,8 +839,9 @@ fn a_picture_for_a_slot_with_rules_is_cut_out_and_scaled_as_png() {
 }
 
 #[test]
-fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_left_alone() {
+fn a_picture_that_cannot_be_made_to_fit_its_rules_is_refused_whatever_its_format() {
     let spec = "{ width = 4, height = 4, alpha = true }";
+    // Bytes that aren't a picture.
     let (unit, dir) = sprite_rig("image/png", spec);
     let junk = record(plan(&[("sprite", None)], None));
     unit.rig
@@ -844,9 +849,13 @@ fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_l
         .inner
         .on_run_file(Ok(b"not a picture".to_vec()));
     let notes = keep(&unit, &junk, vec![output("junk", "j.png", "image/png")]);
-    assert_eq!(notes, Vec::<String>::new());
-    let item = saved(&dir, "sprite/junk").unwrap();
-    assert_eq!(item.parts[0].blob.mime_type.as_str(), "text/plain");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].starts_with("\"junk\" wasn't kept: PolyWright couldn't make it image/png"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "sprite/junk").is_none_or(|item| item.parts.is_empty()));
+    // A picture that is all background has nothing to cut out.
     let (unit, dir) = sprite_rig("image/png", spec);
     let blank = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
         4,
@@ -859,17 +868,37 @@ fn a_picture_that_cannot_be_cut_out_is_kept_as_it_is_and_a_slot_without_png_is_l
     let first = record(plan(&[("sprite", None)], None));
     let made = vec![output("blank", "b.png", "image/png")];
     let notes = keep(&unit, &first, made);
-    assert_eq!(notes, Vec::<String>::new());
-    let item = saved(&dir, "sprite/blank").unwrap();
-    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("PolyWright couldn't make it fit its slot"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "sprite/blank").is_none_or(|item| item.parts.is_empty()));
+    // A slot that keeps only JPEG is fitted as JPEG, which has no alpha,
+    // so a see-through spec refuses what it keeps: the contract's verdict
+    // on a kind that asks for both.
     let (unit, dir) = sprite_rig("image/jpeg", spec);
-    unit.rig.backend.inner.on_run_file(Ok(PNG.to_vec()));
+    unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
     let again = record(plan(&[("sprite", None)], None));
-    let made = vec![output("jpg", "j.jpg", "image/jpeg")];
-    assert_eq!(keep(&unit, &again, made), Vec::<String>::new());
+    let made = vec![output("jpg", "j.webp", "image/webp")];
+    let notes = keep(&unit, &again, made);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("expected a picture with a transparent background"),
+        "{notes:?}"
+    );
+    assert!(saved(&dir, "sprite/jpg").is_none_or(|item| item.parts.is_empty()));
+    // Without the see-through rule, the fitted JPEG is kept.
+    let (unit, dir) = sprite_rig("image/jpeg", "{ width = 4, height = 4 }");
+    unit.rig.backend.inner.on_run_file(Ok(SLIME.to_vec()));
+    let flat = record(plan(&[("sprite", None)], None));
+    let made = vec![output("jpg", "j.webp", "image/webp")];
+    assert_eq!(keep(&unit, &flat, made), Vec::<String>::new());
     let item = saved(&dir, "sprite/jpg").unwrap();
-    // Its bytes are a PNG's, and that is what the part says.
-    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/png");
+    assert_eq!(item.parts[0].blob.mime_type.as_str(), "image/jpeg");
+    let bytes = std::fs::read(dir.join(item.parts[0].path.as_str())).unwrap();
+    let kept = image::load_from_memory(&bytes).unwrap();
+    assert_eq!((kept.width(), kept.height()), (4, 4));
 }
 
 #[test]
@@ -1203,7 +1232,9 @@ fn hop_rig() -> (Unit, PathBuf) {
 fn the_same_wrong_file_is_refused_by_landing_with_the_one_check_s_error() {
     // Live run 15's hop sprite landed with 4 of its 6 frames: landing held
     // the index to its file schema alone. Every part is held to the one
-    // check now, and a file that breaks it is never kept.
+    // check now, and a file that breaks it is never kept. The one file
+    // landing can mend is a picture: a 48x48 for a 32x32 slot is cut out
+    // and scaled to its rules first, and what is kept holds to them.
     for wrong in crate::tests::wrong_files::wrong_files() {
         let (unit, dir) = hop_rig();
         unit.rig.backend.inner.on_run_file(Ok(wrong.bytes.clone()));
@@ -1213,18 +1244,21 @@ fn the_same_wrong_file_is_refused_by_landing_with_the_one_check_s_error() {
         plan.makes = vec![wrong.mime.to_owned()];
         let made = vec![output(wrong.name, wrong.name, wrong.mime)];
         let notes = keep(&unit, &record(plan), made);
+        let item = saved(&dir, wrong.item).unwrap();
+        let kept = item.parts.iter().find(|part| part.slot == wrong.slot);
+        if wrong.mime.starts_with("image/") {
+            assert_eq!(notes, Vec::<String>::new(), "{}", wrong.name);
+            let bytes = std::fs::read(dir.join(kept.unwrap().path.as_str())).unwrap();
+            let picture = image::load_from_memory(&bytes).unwrap();
+            assert_eq!((picture.width(), picture.height()), (32, 32));
+            continue;
+        }
         let said = wrong.error.to_string();
         assert!(
             notes.iter().any(|note| note.contains(&said)),
             "{}: {notes:?}",
             wrong.name
         );
-        let item = saved(&dir, wrong.item).unwrap();
-        assert!(
-            !item.parts.iter().any(|part| part.slot == wrong.slot),
-            "{} was kept: {:?}",
-            wrong.name,
-            item.parts
-        );
+        assert!(kept.is_none(), "{} was kept: {:?}", wrong.name, item.parts);
     }
 }

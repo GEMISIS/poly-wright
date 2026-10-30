@@ -613,9 +613,9 @@ fn a_projects_items_with_a_part_that_holds_no_file_are_its_gaps() {
 }
 
 #[test]
-fn an_animated_part_short_of_frames_is_a_gap_and_a_state_it_leaves_out_is_not() {
+fn an_animated_part_short_of_a_frame_or_a_state_is_a_gap_with_the_check_s_finding() {
     // Live run 6: the frog's idle came back with 2 of its 4 frames, and
-    // setting up said nothing of it.
+    // setting up said nothing of it. Live run 15's hop had 4 of 6.
     use polywright_context::testing::Seed;
     let rig = crate::tests::support::Rig::new(Vec::new());
     for kind in crate::tests::animation::animated_kinds() {
@@ -634,8 +634,8 @@ fn an_animated_part_short_of_frames_is_a_gap_and_a_state_it_leaves_out_is_not() 
         hero.parts = vec![sprite];
         rig.store.inner.save_item(&hero).unwrap();
     };
-    // The knight's idle is short; a state the kind doesn't declare isn't
-    // counted, and its walk is left out of its index: its own states.
+    // The knight's idle is short, and its index has jump where the kind
+    // declares walk; the squire's walk is whole, but its idle is missing.
     animated(
         "knight",
         serde_json::json!([
@@ -643,46 +643,31 @@ fn an_animated_part_short_of_frames_is_a_gap_and_a_state_it_leaves_out_is_not() 
             {"name": "jump", "frames": [{"file": "j1.png"}]}
         ]),
     );
-    // The squire's walk has all its frames.
     let walk = serde_json::json!([{"name": "walk", "frames": [
         {"file": "w1.png"}, {"file": "w2.png"}, {"file": "w3.png"}
     ]}]);
     animated("squire", walk);
     let unit = rig.unit();
-    let short = unit.service.subjects(None).short;
-    assert_eq!(
-        short,
-        [(
-            "hero/knight".to_string(),
-            "sprite".to_string(),
-            "has 1 of 2 idle frames".to_string()
-        )]
+    let stubs = unit.service.subjects(None).stubs;
+    let knight = stubs
+        .iter()
+        .find(|line| line.starts_with("hero/knight's sprite"))
+        .unwrap();
+    assert!(
+        knight.contains("at /states: expected the states idle, walk, found idle, jump"),
+        "{knight}"
     );
-    // With a button that makes the part, it is not made yet; else said.
-    let spec = panel_spec::yaml::parse_panel(LEVEL_AUDIO).unwrap();
-    let specs = vec![(spec, LEVEL_AUDIO.to_string())];
-    let subjects = Subjects {
-        short: vec![
-            (
-                "level/two".to_string(),
-                "tilemap".to_string(),
-                "has 1 of 2 idle frames".to_string(),
-            ),
-            (
-                "hero/knight".to_string(),
-                "sprite".to_string(),
-                "has 1 of 2 idle frames".to_string(),
-            ),
-        ],
-        ..Subjects::default()
-    };
-    assert_eq!(
-        gaps(&subjects, &specs, &BTreeMap::new()),
-        [
-            "level/two's tilemap has 1 of 2 idle frames; the rest is not made yet: Make it in \
-             Level Audio.",
-            "hero/knight's sprite has 1 of 2 idle frames.",
-        ]
+    assert!(
+        knight.contains("at /states/0/frames: expected 2 frames, found 1 frames"),
+        "{knight}"
+    );
+    let squire = stubs
+        .iter()
+        .find(|line| line.starts_with("hero/squire's sprite"))
+        .unwrap();
+    assert!(
+        squire.contains("expected the states idle, walk, found walk"),
+        "{squire}"
     );
 }
 

@@ -1632,7 +1632,7 @@ fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
     );
     // A map that isn't JSON says so; no kinds, no gaps.
     std::fs::write(root.join("levels/one-map.json"), "not json").unwrap();
-    assert!(unit.service.layout_gaps()[0].contains("expected JSON"));
+    assert!(unit.service.layout_gaps()[0].contains("found it isn't JSON"));
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.layout_gaps().is_empty());
 }

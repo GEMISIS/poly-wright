@@ -8,7 +8,7 @@ use crate::log::Entry;
 use crate::store::{Applied, Refusal};
 
 /// The values file Mira's code reads, as written by hand.
-const VALUES: &str = "{\n  \"age\": 30,\n  \"town\": \"Oslo\",\n  \"extra\": [1, 2]\n}\n";
+const VALUES: &str = "{\n  \"age\": 30,\n  \"town\": \"Oslo\"\n}\n";
 
 /// Mira, aged 30 in Oslo, her values in `data/character/mira.json`.
 fn valued(p: &Project) {

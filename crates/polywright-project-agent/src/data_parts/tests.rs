@@ -332,9 +332,16 @@ fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() 
     let unit = rig.unit();
     let record = saved(&unit, STUB);
     let problems = unit.service.part_problems(&catalog(), &record);
-    assert_eq!(problems.len(), 1, "{problems:?}");
+    // The map, and the byte that stands in for its music: every part is
+    // measured and held to its contract, a values file that is gone passed
+    // over.
+    assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(
         problems[0].starts_with("level/pond-hop's tilemap at"),
+        "{problems:?}"
+    );
+    assert!(
+        problems[1].contains("music at the whole: expected a file audio@1 takes"),
         "{problems:?}"
     );
     let subjects = unit.service.subjects(None);
@@ -359,7 +366,11 @@ fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() 
         made.contains(&"Data parts: level/pond-hop tilemap (3x2 cells, 1 placed)".to_owned()),
         "{made:?}"
     );
-    assert!(unit.service.subjects(None).stubs.is_empty());
+    let stubs = unit.service.subjects(None).stubs;
+    assert!(
+        !stubs.iter().any(|stub| stub.contains("tilemap")),
+        "{stubs:?}"
+    );
     // Without the kinds, nothing is said.
     unit.rig.store.fail.set("load_kinds");
     let made = unit.service.setup_made();

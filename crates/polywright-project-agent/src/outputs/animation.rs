@@ -21,7 +21,14 @@
 //! and redrawn on its own, once ([`Landed::undrawn`], [`crate::redraw`]).
 //! The animation is then written as the part
 //! keeps it, with its index ([`files::write`]), on the item the dispatch
-//! named (or the single handed one of the kind), else a new one. The
+//! named (or the single handed one of the kind), else a new one, and what
+//! was written is held to the part's contract as any file is
+//! ([`crate::data_parts::problems_of`]): every state with its frames, the
+//! sheet exactly its grid. A redraw that still leaves a state short or
+//! missing is refused whole, with the findings: it was the one more
+//! chance, and nothing of it is kept. A first landing short of frames is
+//! kept only because its redraw is queued on it, and the findings are
+//! said with it. The
 //! staging folder is removed, so only the part's files land; a task that
 //! didn't succeed has it removed too ([`clear`]).
 
@@ -311,13 +318,30 @@ impl crate::service::Service {
             notes.push(format!("{key}'s frames weren't kept: {problem}"));
             return None;
         }
+        let load = |key: &ItemKey| landing.load(key).ok().flatten();
+        let catalog = &landing.catalog;
+        let problems = crate::data_parts::problems_of(dir, catalog, &item, Some(&slot.name), &load);
+        if !problems.is_empty() {
+            let findings = problems.join("\n");
+            if job.redraw.is_some() {
+                notes.push(format!(
+                    "{key}'s frames weren't kept: on their one redraw the part still breaks its \
+                     contract:\n{findings}"
+                ));
+                return None;
+            }
+            notes.push(format!(
+                "{key}'s {} doesn't hold to its contract yet:\n{findings}",
+                slot.name
+            ));
+        }
         let planned: usize = job.states.iter().map(|plan| plan.frames.len()).sum();
         let new_key = match job.key_missing {
             true => " It had no key pose, so a new one was drawn first.",
             false => "",
         };
-        let left_out = left_out(job, &undrawn);
-        let fewer = fewer(job, &short);
+        let left_out = left_out(&undrawn);
+        let fewer = fewer(&short);
         record(landing, key.clone(), item, notes).then(|| Landed {
             line: format!(
                 "Kept as {key}: {placed} of the {planned} frames planned, with the \
@@ -330,45 +354,37 @@ impl crate::service::Service {
     }
 }
 
-/// What a kept animation's line says of the states of `job` that came back
-/// `short` of frames: how many each has, and that the rest are drawn on
-/// their own, once; or, for a redraw, that they stay missing.
-fn fewer(job: &AnimationJob, short: &[(String, String)]) -> String {
+/// What a kept animation's line says of the states that came back `short`
+/// of frames: how many each has, and that the rest are drawn on their
+/// own, once (a redraw still short is never kept).
+fn fewer(short: &[(String, String)]) -> String {
     let has: Vec<String> = short
         .iter()
         .map(|(state, has)| format!("{state} has {has}"))
         .collect();
-    match (has.is_empty(), job.redraw.is_some()) {
-        (true, _) => String::new(),
-        (false, false) => format!(
+    match has.is_empty() {
+        true => String::new(),
+        false => format!(
             " Only what came back is indexed: {}; the frames missing are being drawn on \
              their own, once.",
-            has.join(", ")
-        ),
-        (false, true) => format!(
-            " Only what came back is indexed: {}; the frames missing stay missing.",
             has.join(", ")
         ),
     }
 }
 
-/// What a kept animation's line says of the states of `job` that got no
-/// frame (`undrawn`): that the index leaves them out and each is redrawn
-/// on its own, once; or, for a redraw, that its state stays missing.
-fn left_out(job: &AnimationJob, undrawn: &[String]) -> String {
+/// What a kept animation's line says of the states that got no frame
+/// (`undrawn`): that the index leaves them out and each is redrawn on its
+/// own, once (a redraw that leaves one out is never kept).
+fn left_out(undrawn: &[String]) -> String {
     let (one, states) = (undrawn.len() == 1, undrawn.join(", "));
-    match (undrawn.is_empty(), job.redraw.is_some()) {
-        (true, _) => String::new(),
-        (false, false) => format!(
+    match undrawn.is_empty() {
+        true => String::new(),
+        false => format!(
             " No frame of {states} came back, so the index leaves {} out; {} being \
              redrawn on {} own, once.",
             if one { "it" } else { "them" },
             if one { "it is" } else { "each is" },
             if one { "its" } else { "their" },
-        ),
-        (false, true) => format!(
-            " No frame of {states} came back on its one redraw either, so it stays \
-             missing."
         ),
     }
 }

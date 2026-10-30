@@ -675,7 +675,7 @@ fn mutation(run: &Run, name: &str, args: &Value) -> Result<Asked, PanelError> {
                 note,
             } = args::parse(args)?;
             let bytes = wrote(run, &path)?;
-            parts::holds_contract(run, (&item, &slot), &bytes)?;
+            parts::holds_contract(run, (&item, &slot), (&path, &bytes))?;
             asked(Mutation::SetAsset { item, slot, path }, placement, note)
         }
         "propose_link" | "propose_unlink" => {

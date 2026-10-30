@@ -5,7 +5,9 @@
 //! guesses at its members ([`check_json`]): a `tile_map@1` is read as the
 //! one shape its contract says, its size the spec's and its cells tiles of
 //! the tile set it links (that set's own spec, [`tiles_of`]); a `values@1`
-//! holds only the item's fields, each as its schema takes it.
+//! holds only the item's fields, each as its schema takes it. Any part's
+//! file, JSON or media, is measured and held to its contract the same way
+//! ([`check_file`]).
 
 use serde_json::{Value, json};
 
@@ -134,14 +136,16 @@ pub fn check_part(
 /// `slot`, is ([`crate::measure::facts`]), once it holds to the part's
 /// contract and spec ([`contract::check`]), else every problem: the one
 /// check landing, a proposal, the gap review and an agent's own check share,
-/// so each says the same of the same file. `None` for a part that names no
-/// contract. A spec that isn't complete is its problems: the part can't be
-/// checked, so it can't be made.
+/// so each says the same of the same file. `sheet` is the measured size of
+/// the sheet a sprite's index places its frames in, when the caller has
+/// it. `None` for a part that names no contract. A spec that isn't complete
+/// is its problems: the part can't be checked, so it can't be made.
 pub fn check_file(
     catalog: &KindCatalog,
     record: &ItemRecord,
     slot: &str,
     (bytes, mime): (&[u8], &str),
+    sheet: Option<(u32, u32)>,
     load: Lookup<'_>,
 ) -> Option<Result<FileFacts, Vec<ContractError>>> {
     let kind = record.kind.as_str();
@@ -168,7 +172,7 @@ pub fn check_file(
     let linked = Linked {
         tiles,
         fields: catalog.get(kind).and_then(|def| def.fields.clone()),
-        sheet: None,
+        sheet,
     };
     let errors = contract::check(spec.contract, &spec.spec, &facts, &linked);
     Some(match errors.is_empty() {

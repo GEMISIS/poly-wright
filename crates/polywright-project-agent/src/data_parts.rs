@@ -20,7 +20,8 @@
 //! - **save_item** ([`crate::item_tools`]): such a text part is refused,
 //!   with each problem.
 //! - **The gap review** ([`crate::gaps`]): a part that breaks its contract
-//!   is a gap ([`Service::part_problems`], [`Service::layout_gaps`]).
+//!   is a gap, every part of every contract in one pass, media measured
+//!   ([`problems_of`], [`Service::layout_gaps`]).
 //! - **The setup's summary** ([`crate::setup_summary`]): each of the
 //!   slice's data parts, with its result.
 //!
@@ -28,9 +29,13 @@
 //! object ([`Service::part_context`]): the spec, the file's schema and,
 //! for a map, its tile set's tiles by name, in order.
 
-use panel_spec::contract::{self, ContractError};
+use std::path::Path;
+
+use panel_spec::contract::{self, Contract, ContractError, FileFacts};
 use polywright_backend::tools::{SaveItemArgs, SliceMedia, SlicePlanned};
-use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_context::measure;
+use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::contracts::files;
 use polywright_core::kind::{KindCatalog, KindRef};
 use serde_json::Value;
@@ -53,6 +58,66 @@ pub(crate) fn is_json(accepts: &[String]) -> bool {
     accepts
         .iter()
         .any(|mime| mime == "application/json" || mime.ends_with("+json"))
+}
+
+/// The problems of `record`'s parts (those of `only`, or every slot) as
+/// its files are at `root`: one pass over every part holding each to its
+/// contract with the one check ([`files::check_file`]), so a picture of
+/// the wrong size, a sheet that isn't its grid, a sound or clip of the
+/// wrong length, a map naming a tile its set lacks, a values file with a
+/// field its kind lacks, and an index missing a state or a frame are each
+/// a line, said after the part. A sprite's pictures are placed by its
+/// index: the sheet it names is held to the grid and gives the index its
+/// size, and the key pose and frame files beside it are the index's to
+/// place. A part whose file can't be read is not checked: the gap review
+/// says when a part has no file.
+pub(crate) fn problems_of(
+    root: &Path,
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    only: Option<&str>,
+    load: files::Lookup<'_>,
+) -> Vec<String> {
+    let key = record.key();
+    let kind = record.kind.as_str();
+    let mut lines = Vec::new();
+    for part in &record.parts {
+        if only.is_some_and(|slot| slot != part.slot) {
+            continue;
+        }
+        let slot = &part.slot;
+        let sprite = catalog
+            .slot(kind, slot)
+            .is_some_and(|slot| slot.holds(Contract::SpriteAnimation));
+        let picture = part.blob.mime_type.kind() == "image";
+        let named = sprite
+            .then(|| animation::load_index(root, record, slot))
+            .flatten()
+            .and_then(|(_, index)| index.sheet);
+        let is_sheet = |part: &PartRef| Some(part.path.file_name()) == named.as_deref();
+        if sprite && picture && !is_sheet(part) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(root.join(part.path.as_str())) else {
+            continue;
+        };
+        let sheet = (sprite && !picture)
+            .then(|| {
+                let sheet = record.parts.iter().find(|part| is_sheet(part))?;
+                let bytes = std::fs::read(root.join(sheet.path.as_str())).ok()?;
+                match measure::facts(&bytes, sheet.blob.mime_type.as_str()) {
+                    Ok(FileFacts::Image { width, height, .. }) => Some((width, height)),
+                    _ => None,
+                }
+            })
+            .flatten();
+        let mime = part.blob.mime_type.as_str();
+        let checked = files::check_file(catalog, record, slot, (&bytes, mime), sheet, load);
+        if let Some(Err(errors)) = checked {
+            lines.push(said(&format!("{key}'s {slot}"), &errors));
+        }
+    }
+    lines
 }
 
 /// `errors` said after the part `named` (`level/a's tilemap`), a line each.
@@ -107,25 +172,15 @@ impl Service {
             .unwrap_or_default()
     }
 
-    /// The problems of `record`'s JSON parts, read from the project: a
-    /// line each, said after the part. A part whose file can't be read is
-    /// not checked: the gap review says when a part has no file.
+    /// The problems of `record`'s parts, read from the project
+    /// ([`problems_of`]): a line each, said after the part.
     pub(crate) fn part_problems(&self, catalog: &KindCatalog, record: &ItemRecord) -> Vec<String> {
-        let key = record.key();
-        record
-            .parts
-            .iter()
-            .filter_map(|part| {
-                let content = std::fs::read(self.project.root.join(part.path.as_str())).ok()?;
-                let checked = self.check_part(catalog, record, &part.slot, &content)?;
-                checked
-                    .err()
-                    .map(|errors| said(&format!("{key}'s {}", part.slot), &errors))
-            })
-            .collect()
+        problems_of(&self.project.root, catalog, record, None, &|key| {
+            self.lookup(key)
+        })
     }
 
-    /// The gaps in the project's JSON parts, a line each: every part of an
+    /// The gaps in the project's parts, a line each: every part of an
     /// item of its own kinds that breaks its contract.
     pub(crate) fn layout_gaps(&self) -> Vec<String> {
         let Ok((catalog, _)) = self.kinds() else {
