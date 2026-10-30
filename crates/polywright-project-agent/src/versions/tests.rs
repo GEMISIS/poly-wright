@@ -219,11 +219,12 @@ fn restoring_puts_a_version_back_and_keeps_the_one_before() {
             .any(|e| matches!(e, Event::PanelVersions { versions, .. } if versions.len() == 4))
     );
     // And it can be undone the same way.
-    let hash = unit
+    let restored = unit
         .service
         .restore_panel("todos", 2, ChangedBy::Agent)
         .unwrap();
-    assert_eq!(Some(hash), unit.service.panel_hash("todos"));
+    assert_eq!(Some(restored.hash), unit.service.panel_hash("todos"));
+    assert!(restored.dropped.is_empty());
     assert_eq!(
         std::fs::read_to_string(folder.join("b.js")).unwrap(),
         "extra"
@@ -322,4 +323,65 @@ fn a_panel_whose_workspace_cannot_be_read_has_no_state() {
     unit.rig.store.fail.set("load_workspace");
     assert_eq!(unit.service.panel_state("todos"), None);
     assert_eq!(unit.service.panel_hash("todos"), None);
+}
+
+/// Frog Hero as the run-15 fixture's first version kept it: its sheet
+/// beside the retired `ctl.sprite_frames`.
+const RETIRED_PACK: &str = include_str!(
+    "../../../polywright-testkit/fixtures/hop-run15/.polywright/local/panel-versions/frog-hero/000001/panel.yaml"
+);
+
+#[test]
+fn a_version_naming_a_retired_pack_is_restored_without_it() {
+    let doc: serde_json::Value = panel_spec::from_yaml(RETIRED_PACK).unwrap();
+    let packs = |doc: &serde_json::Value| doc.to_string().matches("ctl.sprite_frames").count();
+    assert_eq!(packs(&doc), 1);
+    let mut old = view("frog-hero", "");
+    old.doc = doc;
+    let unit = unit(vec![old]);
+    unit.service
+        .keep_versions(&["frog-hero".to_string()], &ChangedBy::Agent, "");
+    change(&unit, "frog-hero", "a later one", ChangedBy::Agent);
+
+    let restored = unit
+        .service
+        .restore_panel("frog-hero", 1, ChangedBy::You)
+        .unwrap();
+    assert_eq!(restored.dropped, ["ctl.sprite_frames"]);
+    let workspace = unit.rig.store.inner.load_workspace().unwrap();
+    let doc = &workspace.views[0].doc;
+    assert_eq!(packs(doc), 0);
+    // Everything else it had stays: the other packs, the components.
+    let text = doc.to_string();
+    assert!(text.contains("ctl.transport") && text.contains("view.sprite_sheet"));
+    let note = restored.note().unwrap();
+    assert!(note.ends_with("ctl.sprite_frames"));
+    let versions = panel_versions::list(root(&unit), "frog-hero");
+    assert!(versions[0].summary.ends_with(&note));
+    assert!(unit.events().iter().any(|event| matches!(
+        event,
+        Event::Notice { level: NoticeLevel::Warning, text } if text.contains(&note)
+    )));
+    // The agent is told too, and a panel with no retired pack says nothing.
+    let said = unit
+        .service
+        .restore_panel_call(&polywright_backend::tools::RestorePanelArgs {
+            id: "frog-hero".to_string(),
+            version: 1,
+        })
+        .unwrap();
+    assert!(said.contains("ctl.sprite_frames"));
+    let objects = json!({"components": [
+        {"controllers": [{"pack": "ctl.gone", "into": "x"}, {"pack": "ctl.navigate"}, 7]},
+        {"slot": "no controllers"}
+    ]});
+    let mut doc = objects.clone();
+    let dropped = drop_retired_packs(&mut doc, &Catalog::builtin());
+    assert_eq!(dropped, ["ctl.gone"]);
+    assert_eq!(
+        doc["components"][0]["controllers"][0]["pack"],
+        "ctl.navigate"
+    );
+    assert_eq!(doc["components"][0]["controllers"][1], 7);
+    assert!(drop_retired_packs(&mut json!({}), &Catalog::builtin()).is_empty());
 }
