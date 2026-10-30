@@ -1182,3 +1182,49 @@ fn a_json_part_that_breaks_its_contract_is_never_kept() {
     let kept = saved(&dir, "sprite/beats").map(|item| item.parts.len());
     assert!(kept.is_none_or(|parts| parts == 0), "{kept:?}");
 }
+
+/// The story rig with the hop game's kinds and items, in the project and
+/// in the task's copy of it.
+fn hop_rig() -> (Unit, PathBuf) {
+    use crate::tests::wrong_files::{hop_items, hop_kinds};
+    let (unit, dir) = rig();
+    let copy = FsStateStore::new(&dir);
+    for kind in hop_kinds() {
+        unit.rig.store.inner.save_kind(&kind).unwrap();
+    }
+    for item in hop_items() {
+        unit.rig.store.inner.save_item(&item).unwrap();
+        copy.save_item(&item).unwrap();
+    }
+    (unit, dir)
+}
+
+#[test]
+fn the_same_wrong_file_is_refused_by_landing_with_the_one_check_s_error() {
+    // Live run 15's hop sprite landed with 4 of its 6 frames: landing held
+    // the index to its file schema alone. Every part is held to the one
+    // check now, and a file that breaks it is never kept.
+    for wrong in crate::tests::wrong_files::wrong_files() {
+        let (unit, dir) = hop_rig();
+        unit.rig.backend.inner.on_run_file(Ok(wrong.bytes.clone()));
+        let target = key(wrong.item);
+        let mut plan = plan(&[(target.kind.as_str(), None)], Some(wrong.item));
+        plan.slot = Some(wrong.slot.to_owned());
+        plan.makes = vec![wrong.mime.to_owned()];
+        let made = vec![output(wrong.name, wrong.name, wrong.mime)];
+        let notes = keep(&unit, &record(plan), made);
+        let said = wrong.error.to_string();
+        assert!(
+            notes.iter().any(|note| note.contains(&said)),
+            "{}: {notes:?}",
+            wrong.name
+        );
+        let item = saved(&dir, wrong.item).unwrap();
+        assert!(
+            !item.parts.iter().any(|part| part.slot == wrong.slot),
+            "{} was kept: {:?}",
+            wrong.name,
+            item.parts
+        );
+    }
+}

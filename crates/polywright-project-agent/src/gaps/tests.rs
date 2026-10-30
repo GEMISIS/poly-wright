@@ -829,3 +829,39 @@ fn a_file_the_project_s_code_names_that_isn_t_there_is_a_gap() {
     let lines = gaps(&subjects, &[], &BTreeMap::new());
     assert!(lines.contains(&line.to_string()), "{lines:?}");
 }
+
+#[test]
+fn the_same_wrong_file_in_the_project_is_a_gap_with_the_one_check_s_error() {
+    // The gap review read only a part's JSON and an index's short states:
+    // a picture of the wrong size or a track of the wrong length passed.
+    use crate::tests::wrong_files::{hop_items, hop_kinds, wrong_files};
+    use polywright_context::testing::Seed;
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    for kind in hop_kinds() {
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    std::fs::create_dir_all(rig.project.root.join(".polywright")).unwrap();
+    std::fs::write(rig.project.root.join(".polywright/project.toml"), "").unwrap();
+    std::fs::create_dir_all(rig.project.root.join("made")).unwrap();
+    let mut items = hop_items();
+    let mut expected = Vec::new();
+    for wrong in wrong_files() {
+        let path = format!("made/{}", wrong.name);
+        std::fs::write(rig.project.root.join(&path), &wrong.bytes).unwrap();
+        let item = items
+            .iter_mut()
+            .find(|item| item.key().to_string() == wrong.item)
+            .unwrap();
+        let part = crate::tests::kinds::part(wrong.slot, &path, wrong.mime, &wrong.bytes);
+        item.parts.push(part);
+        expected.push(format!("{}'s {} {}", wrong.item, wrong.slot, wrong.error));
+    }
+    for item in items {
+        rig.store.inner.save_item(&item).unwrap();
+    }
+    let unit = rig.unit();
+    let stubs = unit.service.subjects(None).stubs;
+    for line in expected {
+        assert!(stubs.contains(&line), "{line} not in {stubs:?}");
+    }
+}

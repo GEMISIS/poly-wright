@@ -148,3 +148,51 @@ fn a_part_that_cannot_be_read_is_refused_not_guessed() {
     let set = json!({"item": "level/two", "slot": "map", "path": "levels/one-map.json"});
     assert_eq!(f.refused("propose_set_asset", set), "MutationNotPermitted");
 }
+
+/// The fixture with the hop game's kinds and items, and a desk that
+/// proposes changes to every one of them.
+fn hop() -> Fixture {
+    use crate::tests::wrong_files::{hop_items, hop_kinds};
+    let f = fixture();
+    let items = FsItems::new(f.root());
+    for kind in hop_kinds() {
+        items.save_kind(&kind).unwrap();
+    }
+    for item in hop_items() {
+        items.save_item(&item).unwrap();
+    }
+    f.desk(|desk| {
+        for item in hop_items() {
+            desk.scope.mutate_items.insert(item.key().to_string());
+            desk.fed.insert(item.key().to_string(), 1);
+        }
+    });
+    f
+}
+
+#[test]
+fn the_same_wrong_file_is_refused_by_a_proposal_with_the_one_check_s_error() {
+    // A proposal held a binary part to nothing: a 48x48 picture for a 32x32
+    // slot, or a 61 s track for a 60 s one, was staged as proposed.
+    for wrong in crate::tests::wrong_files::wrong_files() {
+        let f = hop();
+        let path = format!("made/{}", wrong.name);
+        let full = f.workspace.path().join(&path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, &wrong.bytes).unwrap();
+        let args = json!({"item": wrong.item, "slot": wrong.slot, "path": path});
+        let (refusal, error) = f.call("propose_set_asset", args);
+        assert!(error, "{}: {refusal}", wrong.name);
+        let refusal = &refusal["error"];
+        assert_eq!(refusal["code"], "SchemaViolation", "{}", wrong.name);
+        let message = refusal["message"].as_str().unwrap();
+        assert!(
+            message.contains(&wrong.error.to_string()),
+            "{}: {message}",
+            wrong.name
+        );
+        assert_eq!(refusal["expected"], wrong.error.expected, "{}", wrong.name);
+        assert_eq!(refusal["actual"], wrong.error.actual, "{}", wrong.name);
+        assert!(f.staged().is_empty(), "{} was staged", wrong.name);
+    }
+}

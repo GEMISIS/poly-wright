@@ -130,6 +130,53 @@ pub fn check_part(
     check_json(&spec, bytes, tiles.as_deref(), fields)
 }
 
+/// What `bytes`, a file of the type `mime` handed to `record`'s part
+/// `slot`, is ([`crate::measure::facts`]), once it holds to the part's
+/// contract and spec ([`contract::check`]), else every problem: the one
+/// check landing, a proposal, the gap review and an agent's own check share,
+/// so each says the same of the same file. `None` for a part that names no
+/// contract. A spec that isn't complete is its problems: the part can't be
+/// checked, so it can't be made.
+pub fn check_file(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    (bytes, mime): (&[u8], &str),
+    load: Lookup<'_>,
+) -> Option<Result<FileFacts, Vec<ContractError>>> {
+    let kind = record.kind.as_str();
+    let spec = match catalog.part_spec(kind, slot, &record.fields)? {
+        Ok(spec) => spec,
+        Err(errors) => return Some(Err(errors)),
+    };
+    let facts = match crate::measure::facts(bytes, mime) {
+        Ok(facts) => facts,
+        Err(why) => {
+            let error = ContractError::new(
+                "",
+                format!("a file {} takes, readable as one", spec.contract),
+                why,
+            )
+            .fix("hand the part a whole file of a type its contract takes");
+            return Some(Err(vec![error]));
+        }
+    };
+    let tiles = spec
+        .map()
+        .and_then(|map| tiles_of(catalog, record, &map, load))
+        .map(|(_, sheet)| sheet.names());
+    let linked = Linked {
+        tiles,
+        fields: catalog.get(kind).and_then(|def| def.fields.clone()),
+        sheet: None,
+    };
+    let errors = contract::check(spec.contract, &spec.spec, &facts, &linked);
+    Some(match errors.is_empty() {
+        true => Ok(facts),
+        false => Err(errors),
+    })
+}
+
 /// What whoever makes or writes `record`'s part `slot` is told of it, as
 /// one JSON object: its contract, its spec, its file's schema and, for a
 /// map, the tile set it draws from (its item id and its tiles by name, in
