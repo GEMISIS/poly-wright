@@ -241,9 +241,10 @@ impl Service {
     /// context: feed it, write its desk, and declare the context tools on
     /// `graph`. A `selection` input (a region and its halo) on a single
     /// item makes it a slice run ([`crate::slice_dispatch`]). The items it
-    /// is fed beyond those handed go in its `items` context. Nothing fails
-    /// the task: a desk that can't be written is logged, and the run works
-    /// without the tools.
+    /// is fed beyond those handed go in its `items` context, and a sound's
+    /// or clip's length goes to the stage that makes it, from its target's
+    /// spec ([`Service::send_length`]). Nothing fails the task: a desk that
+    /// can't be written is logged, and the run works without the tools.
     pub(crate) fn give_context(
         &self,
         task: &TaskId,
@@ -256,6 +257,7 @@ impl Service {
         if specialist.consumes.is_empty() && specialist.produces.is_empty() {
             return;
         }
+        self.send_length(args, graph);
         let store = self.model();
         // A button with a fixed context feeds its one item, and it may
         // change only that.

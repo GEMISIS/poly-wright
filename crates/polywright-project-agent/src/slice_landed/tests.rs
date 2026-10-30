@@ -9,6 +9,7 @@ fn what_landed_is_told_a_section_each_and_nothing_when_nothing_did() {
         parts: vec!["- a/b's sprite: art/b.png (image/png)".to_string()],
         missing: vec!["- c/d: failed: no".to_string()],
         values: Vec::new(),
+        attached: Vec::new(),
     };
     assert_eq!(
         landed.words(),
@@ -91,14 +92,14 @@ fn the_code_is_told_never_to_read_polywrights_folder_and_how_to_bind_values() {
 }
 
 #[test]
-fn an_index_is_shown_compact_and_only_when_short_json() {
+fn an_index_is_shown_compact_and_never_passed_over_in_silence() {
     assert_eq!(
-        compact_index("{\n  \"fps\": 8\n}").as_deref(),
-        Some("{\"fps\":8}")
+        compact_index("{\n  \"fps\": 8\n}"),
+        IndexTold::Shown("{\"fps\":8}".to_string())
     );
-    assert_eq!(compact_index("not json"), None);
+    assert_eq!(compact_index("not json"), IndexTold::Unreadable);
     let long = format!("\"{}\"", "x".repeat(MAX_INDEX));
-    assert_eq!(compact_index(&long), None);
+    assert_eq!(compact_index(&long), IndexTold::TooLong(MAX_INDEX + 2));
 }
 
 #[test]
@@ -107,12 +108,13 @@ fn a_piece_that_made_nothing_says_how_it_went() {
     assert_eq!(how_it_went(&record, 0), "its agent landed no file");
     let done = crate::slice_build::DONE.to_string();
     let outcomes = [
-        ("slice_media_0_1", done.as_str()),
-        ("slice_media_0_2", "failed: no model"),
+        ("slice_media_0", "failed: no model"),
+        ("slice_media_1", done.as_str()),
         ("slice_media_10", "failed: other"),
     ];
     for (part, how) in outcomes {
         record.slice_done.insert(part.to_string(), how.to_string());
     }
     assert_eq!(how_it_went(&record, 0), "failed: no model");
+    assert_eq!(how_it_went(&record, 1), "its agent landed no file");
 }

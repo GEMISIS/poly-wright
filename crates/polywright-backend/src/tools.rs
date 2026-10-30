@@ -204,8 +204,8 @@ pub struct DispatchArgs {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ambiguous: bool,
     /// For a specialist that makes an animated part: which state, or
-    /// which frame of one, to draw again, and how much to spend (`cheap`
-    /// draws a few frames a state); all of it, in full, when left out.
+    /// which frame of one, to draw again, each at the frames its spec
+    /// declares; all of it, in full, when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation: Option<polywright_core::kind::animation::job::AnimationAsk>,
     /// With a `target`: the one part of it the task fills, by its slot
@@ -874,7 +874,8 @@ pub struct SlicePlanned {
     /// it): each saved as `save_item` saves one.
     #[serde(default)]
     pub items: Vec<SaveItemArgs>,
-    /// The media it makes, cheaply, each by the agent that makes that kind.
+    /// The media it makes, each at its part's spec, by the agent that makes
+    /// that kind.
     #[serde(default)]
     pub media: Vec<SliceMedia>,
     /// The code and files that make it run, each a small task of its own.
@@ -921,20 +922,11 @@ pub struct SliceMedia {
     pub agent: String,
     /// What to make, in a sentence.
     pub what: String,
-    /// How many units it takes at the agent's model: pictures, frames,
-    /// seconds of audio or video.
-    #[serde(default = "one")]
-    pub units: u32,
     /// The states it draws, by the names its kind declares, when it fills
     /// an animated part: the item's own (a frog's idle and hop of a kind
     /// whose beetles walk); every state declared when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub states: Vec<String>,
-}
-
-/// One unit, a [`SliceMedia`]'s default.
-fn one() -> u32 {
-    1
 }
 
 /// One piece of code or files a slice makes.
@@ -1551,27 +1543,30 @@ mod tests {
     }
 
     #[test]
-    fn a_slice_plan_reads_with_one_unit_of_media_unless_it_says() {
+    fn a_slice_plan_reads_its_media_with_no_count_of_its_own() {
         let planned: SlicePlanned = serde_json::from_value(json!({
             "summary": "One level.",
             "items": [{"kind": "enemy", "item": "slime", "fields": {"hp": 3}}],
             "media": [
                 {"item": "enemy/slime", "slot": "sprite", "agent": "artist", "what": "A slime."},
-                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.", "units": 4,
+                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.",
                  "states": ["walk"]}
             ],
-            "code": [{"what": "The level scene.", "files": ["level.tscn"]}],
+            "code": [{"what": "The level scene.", "files": ["level.json"]}],
         }))
         .unwrap();
         assert_eq!(planned.items[0].kind, "enemy");
-        let units: Vec<u32> = planned.media.iter().map(|media| media.units).collect();
-        assert_eq!(units, [1, 4]);
         // Its states are said outright, none when it says none.
         assert!(planned.media[0].states.is_empty());
         assert_eq!(planned.media[1].states, ["walk"]);
-        assert_eq!(planned.code[0].files, ["level.tscn"]);
+        assert_eq!(planned.code[0].files, ["level.json"]);
         assert_eq!(planned.wire, "");
         assert!(serde_json::from_value::<SlicePlanned>(json!({"summary": "x", "y": 1})).is_err());
+        // How many pictures, frames or seconds a piece takes is its part's
+        // spec's to say, never the plan's.
+        let counted = json!({"summary": "x", "media": [
+            {"item": "enemy/slime", "agent": "artist", "what": "A slime.", "units": 4}]});
+        assert!(serde_json::from_value::<SlicePlanned>(counted).is_err());
     }
 
     #[test]

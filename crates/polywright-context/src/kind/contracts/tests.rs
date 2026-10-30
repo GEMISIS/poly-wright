@@ -171,7 +171,15 @@ fn a_sprite_and_a_map_resolve_to_their_own_specs() {
     assert!(none.image().is_none());
     let broken = slot("pic", "image/*", Contract::Image, json!({"width": "x"}));
     assert!(broken.image().is_none());
-    // A sheet or a sprite whose unchecked spec gives no size has no rules.
+    // A spec the design check refuses (a parameter the contract doesn't
+    // take) is never read: a sprite that would read as one unchecked has
+    // no animation and no rules.
+    let refused = json!({"frame_size": "32x32", "states": [{"name": "idle", "frames": 4}],
+                         "budget": "cheap"});
+    let refused = slot("pic", "image/*", Contract::SpriteAnimation, refused);
+    assert!(!slot_errors(&refused).is_empty());
+    assert!(refused.animation().is_none() && refused.image().is_none());
+    // A sheet or a sprite whose spec gives no size has no rules.
     for (contract, spec) in [
         (Contract::TileSheet, json!({"tile_size": "big"})),
         (Contract::TileSheet, json!({"tile_size": 5_000_000_000_u64})),

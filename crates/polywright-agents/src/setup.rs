@@ -31,8 +31,9 @@ pub(crate) fn slice_planner() -> SpecialistDefinition {
         SLICE_PLANNER_ID,
         "Slice planner",
         "Plans the smallest working version of a new project, end to end, before its panels \
-         are planned: one or two items of each kind, cheap media made by the project's own \
-         media agents, the code or files that make it run, and the commands that show it does.",
+         are planned: one or two items of each kind, media made by the project's own media \
+         agents at each part's spec, the code or files that make it run, and the commands that \
+         show it does.",
         true,
         SLICE_PLANNER,
     );
@@ -81,7 +82,7 @@ pub(crate) fn slice_planned() -> Value {
             },
             "media": {
                 "type": "array",
-                "description": "Each piece of media it makes, cheaply, by the agent that makes that kind.",
+                "description": "Each piece of media it makes, by the agent that makes that kind, at what its part's spec says (its sizes, frames and lengths come from the spec, never from the plan).",
                 "items": {
                     "type": "object",
                     "properties": {
@@ -89,7 +90,6 @@ pub(crate) fn slice_planned() -> Value {
                         "slot": text("The item's part it fills."),
                         "agent": text("The id of the agent that makes it."),
                         "what": text("What to make, in a sentence."),
-                        "units": {"type": "integer", "minimum": 1, "description": "How many units it takes: pictures, frames, seconds."},
                         "states": texts("For an animated part: the states this item has, by the names its kind declares (a frog's idle and hop of a kind whose beetles also walk). Leave it out for a part that isn't animated.")
                     },
                     "required": ["item", "agent", "what"],
