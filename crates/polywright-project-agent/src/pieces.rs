@@ -170,17 +170,6 @@ pub(crate) fn prepare(
     let named = spec
         .map(|spec| image::pieces_of(&spec.spec))
         .unwrap_or_default();
-    if named.is_empty() {
-        return Err(spec_problem(
-            &slot.name,
-            &[ContractError::new(
-                "/pieces",
-                "the pictures the set holds, named: [{name, look}]",
-                "nothing",
-            )
-            .fix("give the part's spec its pieces, one {name, look} for each picture")],
-        ));
-    }
     let on_disk = |path: &str| {
         let held =
             target.is_some_and(|record| record.parts.iter().any(|part| part.path.as_str() == path));

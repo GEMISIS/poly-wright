@@ -1,20 +1,16 @@
 //! What making a part that keeps several still pictures takes (a tile
 //! set's tiles, a deck's cards), worked out in code before a model is
-//! asked anything: how many pieces, which of them to draw, what each is
-//! called and the file each lands as.
+//! asked anything: which pictures there are, which of them to draw, what
+//! each is called and the file each lands as.
 //!
 //! A part keeps one file per piece ([`super::PartSlot::many`]), so each
 //! piece is its own picture, drawn on its own and saved as its own file.
-//! How many there are is what the dispatch asks for (its count), else the
-//! files the part has (a remake redraws each), else one. Each piece's file is the
-//! part's file of that place: the item's own file there, when it has one,
-//! else the next name the kind's layout gives the part's pieces that no
-//! file of it holds, every one numbered from 1 (`<id>-tiles-1.png` to
-//! `<id>-tiles-7.png`, [`Layout::piece_path_for`]); an item that holds its
-//! first piece under the layout's bare name (`<id>-tiles.png`, from before)
-//! keeps that scheme, so its files stay one set of names. A dispatch that
-//! asks only for what is missing draws just the pieces whose file isn't
-//! there.
+//! Which pieces there are is the part's spec, an `image@1`'s `pieces`
+//! ([`panel_spec::contract::image`]): each a name and a look, in order.
+//! Each piece's file is `<id>-<name>.<ext>` in the folder the kind's layout
+//! keeps the part's files in ([`Layout::named_path_for`]), so a piece is
+//! found by its name. A dispatch that asks only for what is missing draws
+//! just the pieces whose file isn't there.
 //!
 //! The run hands its pictures back in a staging folder of its copy of the
 //! project ([`STAGING`]), `<n>.png` for piece `n` (from 1); PolyWright
@@ -128,98 +124,7 @@ pub struct PiecesJob {
     pub sheet: Option<Sheet>,
 }
 
-/// What a job is planned from: the part's place, what was asked and what
-/// the item has.
-#[derive(Debug, Clone, Copy)]
-pub struct Planning<'a> {
-    /// The kind and its part's slot.
-    pub part: (&'a KindId, &'a str),
-    /// The item's id.
-    pub id: &'a str,
-    /// Where the kind keeps its files, and the extension a piece is kept
-    /// with.
-    pub layout: (&'a Layout, &'a str),
-    /// How many pieces the dispatch asked for.
-    pub count: Option<u32>,
-    /// The part's files the item has, in order.
-    pub held: &'a [String],
-    /// Draw only the pieces whose file isn't there.
-    pub missing: bool,
-}
-
 impl PiecesJob {
-    /// The job `planning` describes; `on_disk` says whether a project file
-    /// is there.
-    pub fn plan(planning: Planning<'_>, on_disk: &dyn Fn(&str) -> bool) -> Result<Self, String> {
-        let Planning {
-            part: (kind, slot),
-            id,
-            layout: (layout, ext),
-            held,
-            ..
-        } = planning;
-        let count = planning
-            .count
-            .or_else(|| (!held.is_empty()).then_some(held.len() as u32))
-            .unwrap_or(1);
-        if !(1..=MAX_PIECES).contains(&count) {
-            return Err(format!(
-                "one task makes 1 to {MAX_PIECES} of a part's files, one a piece, not {count}: \
-                 ask for the rest in another task"
-            ));
-        }
-        let suffix = format!(".{ext}");
-        let bare = layout.path_for(id, slot, 1, ext).ok();
-        let numbered = !bare.is_some_and(|bare| held.iter().any(|path| path == bare.as_str()));
-        let place = |n: usize| match numbered {
-            true => layout.piece_path_for(id, slot, n, ext),
-            false => layout.path_for(id, slot, n, ext),
-        };
-        let mut planned: Vec<String> = Vec::new();
-        let mut next = 1;
-        for n in 1..=count as usize {
-            let own = held.get(n - 1).filter(|path| path.ends_with(&suffix));
-            let path = match own {
-                Some(path) => path.clone(),
-                None => loop {
-                    let path = place(next)?.as_str().to_owned();
-                    next += 1;
-                    if !held.contains(&path) && !planned.contains(&path) {
-                        break path;
-                    }
-                },
-            };
-            planned.push(path);
-        }
-        let pieces: Vec<Piece> = planned
-            .iter()
-            .cloned()
-            .zip(1..)
-            .filter(|(path, _)| !(planning.missing && held.contains(path) && on_disk(path)))
-            .map(|(path, n)| Piece {
-                n,
-                name: None,
-                path,
-                shape: None,
-                look: String::new(),
-            })
-            .collect();
-        if pieces.is_empty() {
-            return Err(format!(
-                "every one of the {count} pieces of the {slot} part has its file already"
-            ));
-        }
-        Ok(Self {
-            kind: kind.clone(),
-            slot: slot.to_owned(),
-            count,
-            pieces,
-            files: planned,
-            rules: String::new(),
-            sheet: None,
-        })
-    }
-
     /// The job of drawing each tile of the sheet `spec` describes as a
     /// piece, for `part`, a kind's slot that keeps them packed in that one
     /// sheet at `path`: piece `n` is the spec's `n`th tile and the sheet's

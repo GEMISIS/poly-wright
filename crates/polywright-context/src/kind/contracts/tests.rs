@@ -371,3 +371,67 @@ fn a_sheet_or_an_animation_is_read_only_from_a_part_that_holds_to_it() {
     assert!(catalog.animation_spec("hero", "nope", &empty).is_err());
     assert!(rules.unwrap().alpha);
 }
+
+fn cards(many: bool, spec: Value) -> KindDef {
+    let mut cards = slot("cards", "image/*", Contract::Image, spec);
+    cards.many = many;
+    KindDef {
+        parts: vec![cards],
+        ..KindDef::new(KindId::new("deck").unwrap(), "Deck")
+    }
+}
+
+#[test]
+fn the_design_check_holds_a_picture_slot_s_pieces_to_whether_it_keeps_many() {
+    let size = json!({"width": 8, "height": 8});
+    let pieces = json!({"width": 8, "height": 8, "pieces": [{"name": "cover", "look": "red"}]});
+    // A set names its pieces; a single picture has none.
+    let set = design_errors(&cards(true, pieces.clone()), &|_| None, &no_ceiling);
+    assert_eq!(set, vec![]);
+    let one = design_errors(&cards(false, size.clone()), &|_| None, &no_ceiling);
+    assert_eq!(one, vec![]);
+    let bare = design_errors(&cards(true, size), &|_| None, &no_ceiling);
+    assert_eq!(bare.len(), 1);
+    assert_eq!(bare[0].pointer, "/parts/0/spec/pieces");
+    assert_eq!(bare[0].actual, "nothing");
+    assert!(bare[0].fix.contains("{name, look}"));
+    let single = design_errors(&cards(false, pieces), &|_| None, &no_ceiling);
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].pointer, "/parts/0/spec/pieces");
+    assert!(single[0].fix.contains("many: true"));
+    // A null stands for none; pieces matter to a picture only.
+    let null = json!({"width": 8, "height": 8, "pieces": null});
+    assert!(!design_errors(&cards(true, null), &|_| None, &no_ceiling).is_empty());
+    let mut sheet = tileset();
+    sheet.parts[0].many = true;
+    assert_eq!(design_errors(&sheet, &|_| None, &no_ceiling), vec![]);
+    // The lines name the kind.
+    let deck = cards(true, json!({"width": 8, "height": 8}));
+    let lines = design_lines(&[deck], &no_ceiling);
+    assert!(
+        lines[0].starts_with("The kind \"deck\" at /parts/0/spec/pieces"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_item_may_give_its_own_pieces_over_the_kind_s() {
+    let kind = cards(
+        true,
+        json!({"width": 8, "height": 8, "pieces": [{"name": "cover"}]}),
+    );
+    let (catalog, problems) = KindCatalog::with_project(vec![kind]);
+    assert_eq!(problems, vec![]);
+    let properties = &catalog.get("deck").unwrap().fields.as_ref().unwrap()["properties"];
+    assert_eq!(properties["pieces"]["type"], "array");
+    let mut fields = Map::new();
+    fields.insert(
+        "pieces".to_owned(),
+        json!([{"name": "back"}, {"name": "spine"}]),
+    );
+    let spec = catalog
+        .part_spec("deck", "cards", &fields)
+        .unwrap()
+        .unwrap();
+    assert_eq!(panel_spec::contract::image::pieces_of(&spec.spec).len(), 2);
+}

@@ -589,7 +589,9 @@ fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
     let rig = rig();
     let tileset = "id = \"tileset\"\nname = \"Tileset\"\n[[parts]]\nname = \"tiles\"\n\
                    accepts = [\"image/*\"]\nmany = true\n\
-                   contract = \"image@1\"\nspec = { width = 16, height = 16, pixel_art = true }\n";
+                   contract = \"image@1\"\n\
+                   spec = { width = 16, height = 16, pixel_art = true, \
+                   pieces = [{ name = \"sky\", look = \"open blue\" }, { name = \"dirt\" }] }\n";
     rig.store
         .inner
         .save_kind(&toml::from_str(tileset).unwrap())
@@ -611,6 +613,13 @@ fn an_agent_that_makes_a_set_of_pieces_is_told_a_fill_is_drawn_edge_to_edge() {
     assert!(text.ends_with(PIECES_GUIDE), "{text}");
     assert!(
         text.contains("covers its whole picture edge to edge"),
+        "{text}"
+    );
+    // The set's pieces are named with their looks.
+    assert!(
+        text.contains(
+            "It is a set of 2 separate pictures, one a file, each drawn alone: sky (open blue); dirt."
+        ),
         "{text}"
     );
 }

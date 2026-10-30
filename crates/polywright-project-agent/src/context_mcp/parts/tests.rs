@@ -304,3 +304,46 @@ fn check_made_refuses_what_the_run_did_not_make_and_a_part_it_cannot_hold_to() {
     let args = json!({"made": "one.wav", "item": "level/one", "slot": "music"});
     assert_eq!(f.refused("check_made", args), "MutationNotPermitted");
 }
+
+/// The fixture with a deck kind keeping a set of three pictures (cover,
+/// back, spine) and the deck `spring`, with a desk that proposes changes
+/// to it.
+fn deck() -> Fixture {
+    let f = fixture();
+    let items = FsItems::new(f.root());
+    let text = "id: deck\nname: Deck\nparts:\n  - { name: cards, accepts: [\"image/*\"], many: true, contract: image@1, spec: { width: 8, height: 8, pieces: [{ name: cover }, { name: back }, { name: spine }] } }\n";
+    let kind: KindDef = panel_spec::yaml::from_yaml(text).unwrap();
+    items.save_kind(&kind).unwrap();
+    let spring = ItemRecord::new(KindId::new("deck").unwrap(), ItemId("spring".to_owned()));
+    items.save_item(&spring).unwrap();
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("deck/spring".to_owned());
+        desk.fed.insert("deck/spring".to_owned(), 1);
+    });
+    f
+}
+
+#[test]
+fn a_proposal_pointing_a_set_s_part_at_one_picture_is_refused_by_the_one_check() {
+    // Pointing the part at a file makes it the part's only file: a piece
+    // the spec doesn't name is extra, and the pieces it leaves out are
+    // missing, as the one check says them.
+    let f = deck();
+    for (name, said) in [
+        ("spring-title.png", "another picture of \"title\""),
+        ("spring-cover.png", "a picture of the piece \"back\""),
+    ] {
+        let path = format!("made/{name}");
+        let full = f.workspace.path().join(&path);
+        std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+        std::fs::write(full, crate::tests::wrong_files::png_of(8, 8)).unwrap();
+        let args = json!({"item": "deck/spring", "slot": "cards", "path": path});
+        let (refusal, error) = f.call("propose_set_asset", args);
+        assert!(error, "{name}: {refusal}");
+        assert_eq!(refusal["error"]["code"], "SchemaViolation", "{name}");
+        let message = refusal["error"]["message"].as_str().unwrap();
+        assert!(message.contains(said), "{name}: {message}");
+        assert!(message.contains("/pieces/"), "{name}: {message}");
+        assert!(f.staged().is_empty(), "{name} was staged");
+    }
+}

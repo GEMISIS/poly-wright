@@ -9,17 +9,6 @@ fn layout() -> Layout {
     Layout::new("art/tiles", "{id}-{slot}.{ext}")
 }
 
-fn planning<'a>(layout: &'a Layout, kind: &'a KindId) -> Planning<'a> {
-    Planning {
-        part: (kind, "tiles"),
-        id: "pond",
-        layout: (layout, "png"),
-        count: None,
-        held: &[],
-        missing: false,
-    }
-}
-
 /// Tiles of a sheet's spec, each a fill but a `leaf`, which looks like
 /// one.
 fn tiles_named(names: &[&str]) -> Vec<TileSpec> {
@@ -55,118 +44,6 @@ fn paths(job: &PiecesJob) -> Vec<&str> {
 }
 
 #[test]
-fn a_count_plans_a_file_a_piece_at_the_layout_s_names() {
-    let (layout, kind) = (layout(), tiles());
-    let job = PiecesJob::plan(
-        Planning {
-            count: Some(3),
-            ..planning(&layout, &kind)
-        },
-        &|_| false,
-    )
-    .unwrap();
-    assert_eq!(
-        paths(&job),
-        [
-            "art/tiles/pond-tiles-1.png",
-            "art/tiles/pond-tiles-2.png",
-            "art/tiles/pond-tiles-3.png"
-        ]
-    );
-    assert_eq!(
-        (job.count, job.kind.as_str(), job.slot.as_str()),
-        (3, "tileset", "tiles")
-    );
-    assert_eq!(job.pieces[2].name, None);
-    let brief = job.brief();
-    assert!(brief.starts_with("Part tiles of a tileset item: 3 separate pictures, one a piece.\n"));
-    assert!(
-        brief.contains("- piece 2: save it as .pw-pieces/2.png"),
-        "{brief}"
-    );
-    assert!(brief.contains("never a sheet"));
-}
-
-#[test]
-fn a_remake_keeps_the_files() {
-    let (layout, kind) = (layout(), tiles());
-    // A remake redraws each file the part has, where it is; a file of
-    // another format gets a name of its own, never one a file holds.
-    let held = [
-        "art/tiles/pond-tiles-2.png".to_owned(),
-        "art/tiles/old.jpg".to_owned(),
-    ];
-    let mut job = PiecesJob::plan(
-        Planning {
-            held: &held,
-            ..planning(&layout, &kind)
-        },
-        &|_| true,
-    )
-    .unwrap();
-    assert_eq!(
-        paths(&job),
-        ["art/tiles/pond-tiles-2.png", "art/tiles/pond-tiles-1.png"]
-    );
-    job.rules = "pixel art".to_owned();
-    assert!(job.brief().contains("one a piece, each kept as pixel art."));
-}
-
-#[test]
-fn only_the_missing_pieces_are_drawn_when_asked() {
-    let (layout, kind) = (layout(), tiles());
-    let held = [
-        "art/tiles/pond-tiles.png".to_owned(),
-        "art/tiles/pond-tiles-2.png".to_owned(),
-    ];
-    // The second file is gone from the project, so it is drawn again.
-    let there = |path: &str| path == "art/tiles/pond-tiles.png";
-    let ask = Planning {
-        count: Some(4),
-        held: &held,
-        missing: true,
-        ..planning(&layout, &kind)
-    };
-    let job = PiecesJob::plan(ask, &there).unwrap();
-    let drawn: Vec<u32> = job.pieces.iter().map(|piece| piece.n).collect();
-    assert_eq!(drawn, [2, 3, 4]);
-    // Its first file has the bare name, from before: its new files keep
-    // that scheme, so the set is one set of names.
-    assert_eq!(job.piece(3).unwrap().path, "art/tiles/pond-tiles-3.png");
-    assert_eq!(job.piece(1), None);
-    assert_eq!(job.files[..2], held);
-    assert!(job.brief().contains("Draw only these 3 of them"));
-    // With every file there, there is nothing to draw.
-    let all = Planning {
-        count: Some(2),
-        ..ask
-    };
-    let problem = PiecesJob::plan(all, &|_| true).unwrap_err();
-    assert!(problem.contains("every one of the 2 pieces"), "{problem}");
-}
-
-#[test]
-fn too_many_pieces_or_none_are_refused_and_one_is_the_least() {
-    let (layout, kind) = (layout(), tiles());
-    for count in [0, MAX_PIECES + 1] {
-        let ask = Planning {
-            count: Some(count),
-            ..planning(&layout, &kind)
-        };
-        assert!(PiecesJob::plan(ask, &|_| false).is_err(), "{count}");
-    }
-    let one = PiecesJob::plan(planning(&layout, &kind), &|_| false).unwrap();
-    assert_eq!(one.count, 1);
-    // A layout that can't name a file says so.
-    let broken = Layout::new("../out", "{id}.{ext}");
-    let ask = Planning {
-        layout: (&broken, "png"),
-        ..planning(&layout, &kind)
-    };
-    assert!(PiecesJob::plan(ask, &|_| false).is_err());
-}
-
-#[test]
 fn staged_files_name_their_piece() {
     assert_eq!(PiecesJob::staged(4), ".pw-pieces/4.png");
     assert_eq!(PiecesJob::unstage(".pw-pieces/4.png"), Some(4));
@@ -179,101 +56,6 @@ fn staged_files_name_their_piece() {
     ] {
         assert_eq!(PiecesJob::unstage(other), None, "{other}");
     }
-}
-
-#[test]
-fn each_draw_is_told_to_draw_its_one_piece_alone() {
-    let (layout, kind) = (layout(), tiles());
-    let ask = Planning {
-        count: Some(2),
-        ..planning(&layout, &kind)
-    };
-    let job = PiecesJob::plan(ask, &|_| false).unwrap();
-    let mut grass = job.pieces[0].clone();
-    grass.name = Some("grass".to_owned());
-    let named = job.alone(&grass);
-    assert!(
-        named.starts_with("Draw exactly one picture of the grass piece of the tiles part,"),
-        "{named}"
-    );
-    assert!(named.contains("never a sheet, a grid"), "{named}");
-    let unnamed = job.alone(&job.pieces[1]);
-    assert!(
-        unnamed.contains("the one piece of the tiles part described below"),
-        "{unnamed}"
-    );
-}
-
-#[test]
-fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
-    assert_eq!(PiecesAsk::default(), PiecesAsk::Remake);
-    for word in PiecesAsk::WORDS {
-        let ask = PiecesAsk::parse(word).unwrap();
-        assert_eq!(serde_json::to_value(ask).unwrap(), word);
-    }
-    assert_eq!(PiecesAsk::parse("variant"), None);
-    assert_eq!(PiecesAsk::Remake.asked(6), (None, false));
-    assert_eq!(PiecesAsk::Missing.asked(6), (None, true));
-    assert_eq!(PiecesAsk::Add.asked(6), (Some(7), true));
-    // Live run 7's Request variant on its six tiles: one new tile, after
-    // them, and none of the six drawn again.
-    let (layout, kind) = (layout(), tiles());
-    let held: Vec<String> = (1..=6)
-        .map(|n| match n {
-            1 => "art/tiles/pond-tiles.png".to_owned(),
-            n => format!("art/tiles/pond-tiles-{n}.png"),
-        })
-        .collect();
-    let (count, missing) = PiecesAsk::Add.asked(held.len());
-    let ask = Planning {
-        count,
-        missing,
-        held: &held,
-        ..planning(&layout, &kind)
-    };
-    let job = PiecesJob::plan(ask, &|path| held.iter().any(|file| file == path)).unwrap();
-    assert_eq!(job.count, 7);
-    assert_eq!(paths(&job), ["art/tiles/pond-tiles-7.png"]);
-    assert_eq!(job.pieces[0].n, 7);
-    assert_eq!(job.pieces[0].name, None);
-    assert!(
-        job.brief()
-            .contains("- piece 7: save it as .pw-pieces/7.png")
-    );
-    // A remake draws all six again, in place.
-    let (count, missing) = PiecesAsk::Remake.asked(held.len());
-    let ask = Planning {
-        count,
-        missing,
-        held: &held,
-        ..planning(&layout, &kind)
-    };
-    let job = PiecesJob::plan(ask, &|_| true).unwrap();
-    assert_eq!(
-        paths(&job),
-        held.iter().map(String::as_str).collect::<Vec<_>>()
-    );
-    assert!(!job.brief().contains("already"));
-}
-
-#[test]
-fn a_piece_is_told_how_a_fill_and_a_subject_are_drawn() {
-    assert_eq!(PieceShape::Fill.word(), "fill");
-    assert_eq!(PieceShape::Subject.word(), "subject");
-    // The picture model is told how each is drawn; the brief too.
-    let (layout, kind) = (layout(), tiles());
-    let job = PiecesJob::plan(planning(&layout, &kind), &|_| false).unwrap();
-    let alone = job.alone(&job.pieces[0]);
-    for rule in [
-        "covers the whole picture edge to edge and tiles seamlessly, with no frame",
-        "drawn alone on a plain flat background of one colour it doesn't use",
-    ] {
-        assert!(alone.contains(rule), "{rule}: {alone}");
-    }
-    assert!(
-        job.brief()
-            .contains("Neither has a frame or border drawn around it")
-    );
 }
 
 #[test]
@@ -327,7 +109,9 @@ fn a_sheet_s_named_tiles_are_drawn_a_piece_each_and_packed_in_order() {
     // It round-trips; a job from before has no sheet.
     let text = serde_json::to_string(&job).unwrap();
     assert_eq!(serde_json::from_str::<PiecesJob>(&text).unwrap(), job);
-    let plain = PiecesJob::plan(planning(&layout(), &kind), &|_| false).unwrap();
+    let layout = layout();
+    let part = (&kind, "tiles");
+    let plain = PiecesJob::named(part, ("pond", &layout, "png"), &deck_pieces(), None).unwrap();
     assert_eq!(plain.sheet, None);
     assert!(!plain.brief().contains("packs them"));
 }
@@ -339,4 +123,124 @@ fn a_sheet_job_has_a_piece_for_every_tile_of_its_spec_in_its_grid() {
     assert_eq!(job.sheet.unwrap().size, (32, 32));
     assert_eq!(job.sheet.unwrap().cell(3), (0, 16));
     assert_eq!(job.count, 3);
+}
+
+fn deck_pieces() -> Vec<PieceSpec> {
+    ["cover", "back", "spine"]
+        .iter()
+        .map(|name| PieceSpec {
+            name: (*name).to_owned(),
+            look: match *name {
+                "back" => String::new(),
+                _ => format!("the {name} of the deck"),
+            },
+        })
+        .collect()
+}
+
+#[test]
+fn a_set_of_named_pictures_is_drawn_a_piece_each_at_its_own_file() {
+    let (layout, kind) = (layout(), tiles());
+    let part = (&kind, "cards");
+    let job = PiecesJob::named(part, ("spring", &layout, "png"), &deck_pieces(), None).unwrap();
+    assert_eq!(
+        paths(&job),
+        [
+            "art/tiles/spring-cover.png",
+            "art/tiles/spring-back.png",
+            "art/tiles/spring-spine.png"
+        ]
+    );
+    assert_eq!((job.count, job.sheet), (3, None));
+    assert_eq!(job.files.len(), 3);
+    let named: Vec<Option<&str>> = job.pieces.iter().map(|p| p.name.as_deref()).collect();
+    assert_eq!(named, [Some("cover"), Some("back"), Some("spine")]);
+    assert_eq!(job.pieces[2].n, 3);
+    // The brief names every piece with its look, each saved alone.
+    let brief = job.brief();
+    assert!(brief.contains("3 separate pictures"), "{brief}");
+    assert!(
+        brief.contains("- piece 1 (cover): the cover of the deck: save it as .pw-pieces/1.png"),
+        "{brief}"
+    );
+    assert!(
+        brief.contains("- piece 2 (back): save it as .pw-pieces/2.png"),
+        "{brief}"
+    );
+    assert!(
+        brief.contains("- piece 3 (spine): the spine of the deck: save it"),
+        "{brief}"
+    );
+}
+
+#[test]
+fn only_the_pieces_whose_file_is_gone_are_drawn_again_when_asked() {
+    let (layout, kind) = (layout(), tiles());
+    let part = (&kind, "cards");
+    let there = |path: &str| path == "art/tiles/spring-back.png";
+    let specs = deck_pieces();
+    let job = PiecesJob::named(part, ("spring", &layout, "png"), &specs, Some(&there)).unwrap();
+    let drawn: Vec<u32> = job.pieces.iter().map(|piece| piece.n).collect();
+    assert_eq!(drawn, [1, 3]);
+    assert_eq!((job.count, job.files.len()), (3, 3));
+    assert!(job.brief().contains("Draw only these 2 of them"));
+    let all = PiecesJob::named(part, ("spring", &layout, "png"), &specs, Some(&|_| true));
+    assert!(all.unwrap_err().contains("every one of the 3 pieces"));
+    let broken = Layout::new("../out", "{id}.{ext}");
+    assert!(PiecesJob::named(part, ("spring", &broken, "png"), &specs, None).is_err());
+}
+
+#[test]
+fn each_draw_is_told_to_draw_its_one_piece_alone() {
+    let (layout, kind) = (layout(), tiles());
+    let part = (&kind, "tiles");
+    let job = PiecesJob::named(part, ("pond", &layout, "png"), &deck_pieces(), None).unwrap();
+    let named = job.alone(&job.pieces[0]);
+    assert!(
+        named.starts_with("Draw exactly one picture of the cover piece of the tiles part,"),
+        "{named}"
+    );
+    assert!(named.contains("never a sheet, a grid"), "{named}");
+    // A piece nothing names is the one the words below describe.
+    let mut unnamed = job.pieces[1].clone();
+    unnamed.name = None;
+    let said = job.alone(&unnamed);
+    assert!(
+        said.contains("the one piece of the tiles part described below"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_button_asks_to_remake_draw_what_is_missing_or_add_one() {
+    assert_eq!(PiecesAsk::default(), PiecesAsk::Remake);
+    for word in PiecesAsk::WORDS {
+        let ask = PiecesAsk::parse(word).unwrap();
+        assert_eq!(serde_json::to_value(ask).unwrap(), word);
+    }
+    assert_eq!(PiecesAsk::parse("variant"), None);
+    assert_eq!(PiecesAsk::Remake.asked(6), (None, false));
+    assert_eq!(PiecesAsk::Missing.asked(6), (None, true));
+    assert_eq!(PiecesAsk::Add.asked(6), (Some(7), true));
+}
+
+#[test]
+fn a_piece_is_told_how_a_fill_and_a_subject_are_drawn() {
+    assert_eq!(PieceShape::Fill.word(), "fill");
+    assert_eq!(PieceShape::Subject.word(), "subject");
+    // The picture model is told how each is drawn; the brief too.
+    let (layout, kind) = (layout(), tiles());
+    let part = (&kind, "tiles");
+    let job = PiecesJob::named(part, ("pond", &layout, "png"), &deck_pieces(), None).unwrap();
+    let alone = job.alone(&job.pieces[0]);
+    for rule in [
+        "covers the whole picture edge to edge and tiles seamlessly, with no frame",
+        "drawn alone on a plain flat background of one colour it doesn't use",
+    ] {
+        assert!(alone.contains(rule), "{rule}: {alone}");
+    }
+    assert!(
+        job.brief()
+            .contains("Neither has a frame or border drawn around it")
+    );
 }
