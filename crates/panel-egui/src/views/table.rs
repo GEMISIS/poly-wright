@@ -40,6 +40,8 @@ pub const MIN_COLUMN: f32 = 56.0;
 /// last columns are left out: until then every column shrinks, its header
 /// and cells cut short with an ellipsis.
 pub const MIN_LEAD: f32 = 100.0;
+/// What the table's own frame leaves inside its hairline, on each side.
+pub const INSET: f32 = 4.0;
 /// The most columns a table makes by itself.
 pub const AUTO_COLUMNS: usize = 5;
 /// What marks the sorted column, ascending and descending.
@@ -285,10 +287,13 @@ impl ViewComponent for Table {
             .fill(theme.raised)
             .stroke(Stroke::new(1.0, theme.hairline))
             .corner_radius(theme.radius)
-            .inner_margin(Margin::same(4))
+            .inner_margin(Margin::same(INSET as i8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                // What it needs to show every column, for the split it is
+                // beside to widen its pane to that.
+                crate::view::keep_least_width(ui, cx, least_width(columns.len()));
                 // The columns there is room for, each still readable: what
                 // each row is, then where it stands, then the rest.
                 let fit = columns_that_fit(columns.len(), ui.available_width());
@@ -445,10 +450,20 @@ pub fn rest_of(item: &SliceItem, left_out: &[Column]) -> String {
 /// readable: the first at least [`MIN_LEAD`] wide, each other at least
 /// [`MIN_COLUMN`]. Columns shrink, their headers and cells cut short,
 /// before any is left out; only then do the last go, as a narrow list
-/// leaves them to the details beside it. Always at least one of some.
+/// leaves them to the details beside it (the last resort, for a window
+/// too narrow for the table and what is beside it: a split first widens
+/// the table's pane to [`least_width`]). Always at least one of some.
 pub fn columns_that_fit(count: usize, room: f32) -> usize {
     let others = ((room - MIN_LEAD) / MIN_COLUMN).floor().max(0.0) as usize;
     count.min(1 + others)
+}
+
+/// The width a table of `columns` columns needs to show every one still
+/// readable, in its frame: the room [`columns_that_fit`] keeps them all
+/// in, the frame's hairline and inset on each side, and a point over so
+/// a pane sized to it exactly isn't short by a rounding.
+pub fn least_width(columns: usize) -> f32 {
+    MIN_LEAD + MIN_COLUMN * columns.saturating_sub(1) as f32 + 2.0 * (INSET + 1.0) + 1.0
 }
 
 /// The header row; the column clicked, to sort by.
