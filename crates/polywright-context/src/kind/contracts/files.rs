@@ -205,27 +205,24 @@ pub fn check_pieces(
     let image = catalog
         .slot(kind, slot)
         .is_some_and(|part| part.many && part.holds(Contract::Image));
-    if !image {
-        return None;
-    }
-    let spec = match catalog.part_spec(kind, slot, &record.fields)? {
-        Ok(spec) => spec,
-        Err(errors) => return Some(Err(errors)),
-    };
-    let held = record
-        .parts
-        .iter()
-        .filter(|part| part.slot == slot)
-        .map(|part| part.path.as_str());
-    let names = held
-        .chain(more.iter().copied())
-        .map(|path| image::piece_name(&record.id.0, path))
-        .collect();
-    let facts = FileFacts::Pieces(names);
-    let errors = contract::check(spec.contract, &spec.spec, &facts, &Linked::default());
-    Some(match errors.is_empty() {
-        true => Ok(facts),
-        false => Err(errors),
+    let spec = catalog.part_spec(kind, slot, &record.fields);
+    spec.filter(|_| image).map(|spec| {
+        let spec = spec?;
+        let held = record
+            .parts
+            .iter()
+            .filter(|part| part.slot == slot)
+            .map(|part| part.path.as_str());
+        let names = held
+            .chain(more.iter().copied())
+            .map(|path| image::piece_name(&record.id.0, path))
+            .collect();
+        let facts = FileFacts::Pieces(names);
+        let errors = contract::check(spec.contract, &spec.spec, &facts, &Linked::default());
+        match errors.is_empty() {
+            true => Ok(facts),
+            false => Err(errors),
+        }
     })
 }
 

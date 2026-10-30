@@ -156,8 +156,20 @@ fn a_set_of_named_pictures_is_drawn_a_piece_each_at_its_own_file() {
     let named: Vec<Option<&str>> = job.pieces.iter().map(|p| p.name.as_deref()).collect();
     assert_eq!(named, [Some("cover"), Some("back"), Some("spine")]);
     assert_eq!(job.pieces[2].n, 3);
+    assert_eq!(job.piece(2), Some(&job.pieces[1]));
+    assert_eq!(job.piece(4), None);
+    assert_eq!(PiecesJob::called(&job.pieces[1]), "piece 2 (back)");
+    let mut unnamed = job.pieces[1].clone();
+    unnamed.name = None;
+    assert_eq!(PiecesJob::called(&unnamed), "piece 2");
     // The brief names every piece with its look, each saved alone.
+    let mut job = job;
+    job.rules = "pixel art".to_owned();
     let brief = job.brief();
+    assert!(
+        brief.contains("one a piece, each kept as pixel art."),
+        "{brief}"
+    );
     assert!(brief.contains("3 separate pictures"), "{brief}");
     assert!(
         brief.contains("- piece 1 (cover): the cover of the deck: save it as .pw-pieces/1.png"),
