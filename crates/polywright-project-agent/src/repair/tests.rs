@@ -1023,3 +1023,44 @@ fn a_media_stage_with_no_brief_region_prompts_from_what_leads_into_it() {
     assert!(media_stages(&mut graph, &registry));
     assert_eq!(graph["stages"][1].get("prompt_regions"), None);
 }
+
+#[test]
+fn a_check_stage_after_a_media_stage_without_check_made_is_refused() {
+    let graph = json!({
+        "stages": [
+            {"name": "draw", "tools": []},
+            {"name": "check", "tools": ["read_file"]},
+            {"name": "deliver", "mode": "output", "output": {"format": "markdown"}},
+        ],
+        "edges": [
+            {"name": "drawn", "from": "draw", "to": "check"},
+            {"name": "checked", "from": "check", "to": "deliver"},
+        ],
+    });
+    let needs = [
+        need("draw", &[], &["image/*"], false),
+        need("check", &["image/*"], &[], true),
+        need("deliver", &[], &[], true),
+    ];
+    let declared = [
+        decl("draw", StageRole::Make, Purpose::Sprite, &["image/*"]),
+        decl("check", StageRole::Check, Purpose::Prose, &[]),
+        decl("deliver", StageRole::Report, Purpose::Prose, &[]),
+    ];
+    let problems = stage_problems(&needs, &declared, &graph, &[]);
+    assert_eq!(
+        problems,
+        [
+            "Stage 'check' checks what 'draw' makes, but isn't given items__check_made: a check \
+          stage sees stand-ins for the run's media, and only that tool measures a made file \
+          and holds it to its part's contract."
+        ]
+    );
+    // Given the tool, by hand or by the wiring, it passes.
+    let mut given = graph.clone();
+    given["stages"][1]["tools"] = json!(["read_file", "items__check_made"]);
+    assert!(stage_problems(&needs, &declared, &given, &[]).is_empty());
+    let mut wired = graph;
+    assert_eq!(wiring::check_made(&mut wired, &declared).len(), 1);
+    assert!(stage_problems(&needs, &declared, &wired, &[]).is_empty());
+}

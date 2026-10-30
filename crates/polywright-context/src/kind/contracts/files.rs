@@ -5,7 +5,9 @@
 //! guesses at its members ([`check_json`]): a `tile_map@1` is read as the
 //! one shape its contract says, its size the spec's and its cells tiles of
 //! the tile set it links (that set's own spec, [`tiles_of`]); a `values@1`
-//! holds only the item's fields, each as its schema takes it.
+//! holds only the item's fields, each as its schema takes it. Any part's
+//! file, JSON or media, is measured and held to its contract the same way
+//! ([`check_file`]).
 
 use serde_json::{Value, json};
 
@@ -19,6 +21,13 @@ use crate::kind::KindCatalog;
 
 /// How an item is looked up by its key.
 pub type Lookup<'a> = &'a dyn Fn(&ItemKey) -> Option<ItemRecord>;
+
+/// The lookup of a check whose part links no other item (a sprite's: its
+/// index and pictures name nothing beyond the slot): nothing is found, so
+/// a map checked with it has its cells' names unchecked.
+pub fn unlinked(_: &ItemKey) -> Option<ItemRecord> {
+    None
+}
 
 /// `bytes`, a JSON part held to `spec`, checked: a short result when it
 /// holds to its contract, else every problem. `tiles` are the names of
@@ -128,6 +137,55 @@ pub fn check_part(
         .map(|(_, sheet)| sheet.names());
     let fields = catalog.get(kind).and_then(|def| def.fields.as_ref());
     check_json(&spec, bytes, tiles.as_deref(), fields)
+}
+
+/// What `bytes`, a file of the type `mime` handed to `record`'s part
+/// `slot`, is ([`crate::measure::facts`]), once it holds to the part's
+/// contract and spec ([`contract::check`]), else every problem: the one
+/// check landing, a proposal, the gap review and an agent's own check share,
+/// so each says the same of the same file. `sheet` is the measured size of
+/// the sheet a sprite's index places its frames in, when the caller has
+/// it. `None` for a part that names no contract. A spec that isn't complete
+/// is its problems: the part can't be checked, so it can't be made.
+pub fn check_file(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    (bytes, mime): (&[u8], &str),
+    sheet: Option<(u32, u32)>,
+    load: Lookup<'_>,
+) -> Option<Result<FileFacts, Vec<ContractError>>> {
+    let kind = record.kind.as_str();
+    let spec = match catalog.part_spec(kind, slot, &record.fields)? {
+        Ok(spec) => spec,
+        Err(errors) => return Some(Err(errors)),
+    };
+    let facts = match crate::measure::facts(bytes, mime) {
+        Ok(facts) => facts,
+        Err(why) => {
+            let error = ContractError::new(
+                "",
+                format!("a file {} takes, readable as one", spec.contract),
+                why,
+            )
+            .fix("hand the part a whole file of a type its contract takes");
+            return Some(Err(vec![error]));
+        }
+    };
+    let tiles = spec
+        .map()
+        .and_then(|map| tiles_of(catalog, record, &map, load))
+        .map(|(_, sheet)| sheet.names());
+    let linked = Linked {
+        tiles,
+        fields: catalog.get(kind).and_then(|def| def.fields.clone()),
+        sheet,
+    };
+    let errors = contract::check(spec.contract, &spec.spec, &facts, &linked);
+    Some(match errors.is_empty() {
+        true => Ok(facts),
+        false => Err(errors),
+    })
 }
 
 /// What whoever makes or writes `record`'s part `slot` is told of it, as

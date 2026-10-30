@@ -95,8 +95,11 @@ fn a_map_is_read_by_its_spec_and_its_linked_sets_tiles() {
         .unwrap()
         .unwrap_err();
     assert_eq!(errors[0].pointer, "/grid/0/2");
-    // With the set gone, the cells' names go unchecked.
+    // With the set gone, or a lookup that links nothing, the cells' names
+    // go unchecked.
     let alone = check_part(&catalog, &level(), "map", lava.as_bytes(), &|_| None);
+    assert!(alone.unwrap().is_ok());
+    let alone = check_part(&catalog, &level(), "map", lava.as_bytes(), &unlinked);
     assert!(alone.unwrap().is_ok());
     let (id, sheet) = tiles_of(
         &catalog,
@@ -188,4 +191,69 @@ fn a_linked_set_that_is_no_tile_sheet_names_no_tiles() {
     assert!(tiles_of(&catalog, &level(), &map, &note).is_none());
     let bare = |_: &ItemKey| Some(record("tileset/bare"));
     assert!(tiles_of(&catalog, &level(), &map, &bare).is_none());
+}
+
+/// A mono 16-bit WAV of one second at 8 kHz, silent.
+fn wav() -> Vec<u8> {
+    let data = vec![0_u8; 16_000];
+    let mut out = b"RIFF".to_vec();
+    out.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&8000_u32.to_le_bytes());
+    out.extend_from_slice(&16_000_u32.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&16_u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend(data);
+    out
+}
+
+#[test]
+fn any_part_s_file_is_measured_and_held_to_its_contract() {
+    let catalog = catalog();
+    let level = level();
+    // No contract, nothing to hold to.
+    let none = check_file(&catalog, &level, "nope", (b"x", "text/plain"), None, &found);
+    assert_eq!(none, None);
+    // A sound is measured; a byte that isn't one is the problem.
+    let sound = check_file(
+        &catalog,
+        &level,
+        "music",
+        (&wav(), "audio/wav"),
+        None,
+        &found,
+    );
+    assert!(
+        matches!(sound, Some(Ok(FileFacts::Audio { seconds, .. })) if seconds == 1.0),
+        "{sound:?}"
+    );
+    let junk = check_file(
+        &catalog,
+        &level,
+        "music",
+        (b"x", "audio/mpeg"),
+        None,
+        &found,
+    );
+    let errors = junk.unwrap().unwrap_err();
+    assert_eq!(errors[0].expected, "a file audio@1 takes, readable as one");
+    assert!(errors[0].actual.contains("isn't a sound"), "{errors:?}");
+    // A map's cells are held to its linked set, as the JSON check holds them.
+    let lava = MAP.replace("flower", "lava");
+    let file = (lava.as_bytes(), "application/json");
+    let errors = check_file(&catalog, &level, "map", file, None, &found);
+    assert_eq!(errors.unwrap().unwrap_err()[0].pointer, "/grid/0/2");
+    let file = (MAP.as_bytes(), "application/json");
+    let read = check_file(&catalog, &level, "map", file, None, &found);
+    assert!(matches!(read, Some(Ok(FileFacts::Json(_)))), "{read:?}");
+    // A spec that isn't complete is its problems.
+    let mut odd = level.clone();
+    odd.fields.insert("width".to_owned(), json!("wide"));
+    let errors = check_file(&catalog, &odd, "map", file, None, &found);
+    assert_eq!(errors.unwrap().unwrap_err()[0].pointer, "/width");
 }

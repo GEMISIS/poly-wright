@@ -80,7 +80,6 @@ use crate::service::Service;
 mod animation;
 mod contract;
 mod cutout;
-mod length;
 mod pieces;
 
 /// The extension of a file whose type names none.
@@ -364,8 +363,11 @@ impl Service {
                     let plan = landing.plan;
                     let at = plan.target.as_ref() == Some(&key);
                     aimed += u32::from(at && plan.slot.as_deref() == Some(slot.as_str()));
-                    let dir = &landing.workspace.dir;
-                    notes.extend(length::mismatch(&landing.catalog, item, &part, dir));
+                    let spec = landing
+                        .catalog
+                        .part_spec(key.kind.as_str(), &slot, &item.fields);
+                    let spec = spec.and_then(Result::ok);
+                    notes.extend(spec.and_then(|spec| contract::unmeasured(&spec, &slot)));
                     item.parts.push(part);
                     landed += 1;
                 }
@@ -411,55 +413,68 @@ impl Service {
             .map_err(|error| format!("PolyWright couldn't fetch it: {error}"))?;
         // What the bytes are, whatever the run called them.
         let sniffed = landing.registry.sniff(&bytes);
-        let mime = match sniffed.as_ref() {
+        let mut mime = match sniffed.as_ref() {
             Some(real) => kept_as(landing, key, slot, mime, real)?,
             None => mime,
         };
-        let info = landing.registry.info(&mime);
-        let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
-        let layout = landing
-            .catalog
-            .get(key.kind.as_str())
-            .and_then(|kind| kind.layout.clone())
-            .unwrap_or_else(|| Layout::new(key.kind.as_str(), DEFAULT_LAYOUT_FILE));
-        let path = match held {
-            None => layout.path_for(&key.id.0, slot, 1, ext)?,
-            Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
-        };
         let made = sniffed.or_else(|| MimeType::parse(&output.mime).ok());
+        let kind = key.kind.as_str();
+        let found = landing.catalog.slot(kind, slot);
+        found.map(contract::sheet_refused).unwrap_or(Ok(()))?;
         // The part is made to its spec: the item's own values over its
         // kind's.
-        let fields = landing
+        let record = landing
             .load(key)
             .ok()
             .flatten()
-            .map(|record| record.fields)
-            .unwrap_or_default();
-        let found = landing.catalog.slot(key.kind.as_str(), slot);
-        found.map(contract::sheet_refused).unwrap_or(Ok(()))?;
-        let part = landing.catalog.part_spec(key.kind.as_str(), slot, &fields);
-        let part = part.and_then(Result::ok);
-        if let Some(part) = &part {
-            contract::holds(part, &bytes)?;
-        }
-        let spec = part.as_ref().and_then(PartSpec::picture_rules).or_else(|| {
-            let found = landing.catalog.slot(key.kind.as_str(), slot);
-            found.and_then(PartSlot::image)
-        });
-        // A picture is redrawn or cut to fit when it can be; bytes that
-        // aren't a picture stay as they are, and the part says what they are.
-        let converted = match &spec {
-            Some(spec) if mime.as_str() == STILL_FORMATS[0] => {
-                Some(made_to_fit(&bytes, spec, &mime))
+            .unwrap_or_else(|| ItemRecord::new(key.kind.clone(), key.id.clone()));
+        let part = landing.catalog.part_spec(kind, slot, &record.fields);
+        let rules = part
+            .and_then(Result::ok)
+            .as_ref()
+            .and_then(PartSpec::picture_rules);
+        let rules = rules.or_else(|| found.and_then(PartSlot::image));
+        // A picture its slot makes demands of is cut out and scaled to
+        // them, whatever format it came in, and kept as PNG unless its
+        // slot keeps JPEG; one whose slot keeps none of its format is
+        // redrawn in one it does. A picture that can't be made to fit, or
+        // bytes that aren't the picture the run said, are not kept. Any
+        // other bytes stay as they are, and the part says what they are.
+        let picture = made.as_ref().is_some_and(|real| real.kind() == "image");
+        let converted = match &rules {
+            Some(rules) if picture => {
+                mime = still(&mime);
+                Some(made_to_fit(&bytes, rules, &mime))
             }
             _ if made.as_ref().map(MimeType::as_str) != Some(mime.as_str()) => {
                 Some(redraw(&bytes, &mime))
             }
             _ => None,
         };
-        if let Some(Ok(drawn)) = converted {
-            bytes = drawn;
+        if let Some(drawn) = converted {
+            bytes = drawn?;
         }
+        // Then held to its contract: what a part is, measured, against
+        // its spec, the one check every path shares.
+        let load = |key: &ItemKey| landing.load(key).ok().flatten();
+        contract::holds(
+            &landing.catalog,
+            &record,
+            slot,
+            (&bytes, mime.as_str()),
+            &load,
+        )?;
+        let info = landing.registry.info(&mime);
+        let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
+        let layout = landing
+            .catalog
+            .get(kind)
+            .and_then(|kind| kind.layout.clone())
+            .unwrap_or_else(|| Layout::new(kind, DEFAULT_LAYOUT_FILE));
+        let path = match held {
+            None => layout.path_for(&key.id.0, slot, 1, ext)?,
+            Some(held) => self.free_path(landing, output, (key, slot, held), (&layout, ext))?,
+        };
         let dir = &landing.workspace.dir;
         files::write_atomic(&dir.join(path.as_str()), &bytes)
             .map_err(|error| format!("PolyWright couldn't write {path}: {error}"))?;
@@ -868,7 +883,17 @@ fn draw(picture: image::DynamicImage, to: &MimeType) -> Result<Vec<u8>, String> 
         .map_err(failed(to))
 }
 
-/// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG).
+/// The format a picture made to fit its rules is kept in: `mime` when it
+/// is one of [`STILL_FORMATS`], else PNG, which keeps a cut-out's
+/// transparency.
+fn still(mime: &MimeType) -> MimeType {
+    match STILL_FORMATS.contains(&mime.as_str()) {
+        true => mime.clone(),
+        false => MimeType::parse(STILL_FORMATS[0]).expect("PNG is a mime type"),
+    }
+}
+
+/// `bytes`, a picture, made to fit `spec` and kept as `to` (PNG or JPEG).
 fn made_to_fit(bytes: &[u8], spec: &ImageSpec, to: &MimeType) -> Result<Vec<u8>, String> {
     let fitted = cutout::fit(&load(bytes, to)?, spec)
         .map_err(|problem| format!("PolyWright couldn't make it fit its slot: {problem}"))?;

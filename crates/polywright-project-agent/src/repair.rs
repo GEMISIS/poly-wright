@@ -44,7 +44,7 @@ mod routes;
 mod wiring;
 
 pub(crate) use needs::own_needs;
-pub(crate) use wiring::wiring;
+pub(crate) use wiring::{check_made, wiring};
 
 /// The fields a region table takes, beside its kind; anything else written
 /// beside a kind word belongs inside the kind.
@@ -966,8 +966,9 @@ pub(crate) fn known_purposes(stages: &mut [StageNeed], known: &[ContentNeed]) {
 /// a sentence: each stage is declared once, and only stages the graph has;
 /// each declaration agrees with what its stage makes
 /// ([`StageDecl::problems`]); a kind it names is one the specialist
-/// produces; and a stage that checks the work has a report stage to hand
-/// its verdict back through.
+/// produces; a stage that checks the work has a report stage to hand
+/// its verdict back through; and a stage that checks what a media stage
+/// made is given the tool that measures it ([`wiring::check_made`]).
 pub(crate) fn stage_problems(
     needs: &[StageNeed],
     declared: &[StageDecl],
@@ -1010,6 +1011,21 @@ pub(crate) fn stage_problems(
                 "Stage '{}' makes the kind {}, which the specialist doesn't produce: name one \
                  of `produces`.",
                 decl.name, kind.kind
+            ));
+        }
+    }
+    let tool = wiring::check_made_tool();
+    for (check, maker) in wiring::checks_after_makers(graph, declared) {
+        let given = stages
+            .iter()
+            .find(|stage| named(stage) == check)
+            .and_then(|stage| stage["tools"].as_array())
+            .is_some_and(|tools| tools.iter().any(|named| named == tool.as_str()));
+        if !given {
+            problems.push(format!(
+                "Stage '{check}' checks what '{maker}' makes, but isn't given {tool}: a check \
+                 stage sees stand-ins for the run's media, and only that tool measures a made \
+                 file and holds it to its part's contract."
             ));
         }
     }

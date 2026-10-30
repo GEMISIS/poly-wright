@@ -14,8 +14,7 @@
 //! ([`crate::restart`]) has no call either.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::{Arc, mpsc::Receiver};
 
 use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
@@ -41,13 +40,10 @@ use polywright_core::{
 };
 
 use crate::calls::NO_STATE;
-use crate::context;
 use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
 use crate::land::landing_outcome;
-use crate::live_view;
 use crate::model_hint::with_model_hint;
-use crate::policy;
 use crate::record::part_of;
 use crate::redraw::Undrawn;
 use crate::resolve::Resolving;
@@ -56,6 +52,7 @@ use crate::service::{Service, Target};
 pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
+use crate::{context, live_view, policy};
 
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
@@ -592,8 +589,10 @@ impl Service {
     }
 
     /// Follow the live task `task` on its own blocking task, beginning with
-    /// `begin`. A bug in following it fails just the task.
+    /// `begin`, its made desk read meanwhile ([`Service::poll_made`]). A bug
+    /// in following it fails just the task.
     pub(crate) fn spawn_watcher(self: &Arc<Self>, task: TaskId, begin: Begin) {
+        self.poll_made(&task);
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {
             let _ = sender.send(event);

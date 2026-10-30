@@ -332,9 +332,16 @@ fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() 
     let unit = rig.unit();
     let record = saved(&unit, STUB);
     let problems = unit.service.part_problems(&catalog(), &record);
-    assert_eq!(problems.len(), 1, "{problems:?}");
+    // The map, and the byte that stands in for its music: every part is
+    // measured and held to its contract, a values file that is gone passed
+    // over.
+    assert_eq!(problems.len(), 2, "{problems:?}");
     assert!(
         problems[0].starts_with("level/pond-hop's tilemap at"),
+        "{problems:?}"
+    );
+    assert!(
+        problems[1].contains("music at the whole: expected a file audio@1 takes"),
         "{problems:?}"
     );
     let subjects = unit.service.subjects(None);
@@ -359,7 +366,11 @@ fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() 
         made.contains(&"Data parts: level/pond-hop tilemap (3x2 cells, 1 placed)".to_owned()),
         "{made:?}"
     );
-    assert!(unit.service.subjects(None).stubs.is_empty());
+    let stubs = unit.service.subjects(None).stubs;
+    assert!(
+        !stubs.iter().any(|stub| stub.contains("tilemap")),
+        "{stubs:?}"
+    );
     // Without the kinds, nothing is said.
     unit.rig.store.fail.set("load_kinds");
     let made = unit.service.setup_made();
@@ -367,4 +378,51 @@ fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() 
         !made.iter().any(|line| line.starts_with("Data")),
         "{made:?}"
     );
+}
+
+#[test]
+fn the_pass_over_the_parts_takes_one_slot_and_a_sheet_it_cannot_measure() {
+    let rig = rig();
+    let unit = rig.unit();
+    let record = saved(&unit, STUB);
+    let root = unit.service.project.root.clone();
+    // Only the music: the map's problems are left out.
+    let music = problems_of(&root, &catalog(), &record, Some("music"), &|_| None);
+    assert_eq!(music.len(), 1, "{music:?}");
+    assert!(music[0].starts_with("level/pond-hop's music"), "{music:?}");
+    // A sprite's index is placed in the sheet it names: a sheet whose file
+    // is gone, or that isn't a picture, gives the index no size, and the
+    // index is checked without it.
+    for kind in crate::tests::animation::animated_kinds() {
+        unit.rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let catalog = KindCatalog::with_project(crate::tests::animation::animated_kinds()).0;
+    let index = json!({"frame_size": "4x4", "fps": 8, "sheet": "sprite.png", "states": [
+        {"name": "idle", "frames": [{"x": 0, "y": 0}, {"x": 4, "y": 0}]},
+        {"name": "walk", "frames": [{"x": 0, "y": 4}, {"x": 4, "y": 4}, {"x": 8, "y": 4}]}
+    ]});
+    let bytes = index.to_string().into_bytes();
+    std::fs::create_dir_all(root.join("art/heroes/knight")).unwrap();
+    std::fs::write(root.join("art/heroes/knight/sprite.json"), &bytes).unwrap();
+    let mut knight = item("hero/knight");
+    knight.parts = vec![
+        part(
+            "sprite",
+            "art/heroes/knight/sprite.json",
+            "application/json",
+            &bytes,
+        ),
+        part(
+            "sprite",
+            "art/heroes/knight/sprite.png",
+            "image/png",
+            b"\x89PNG",
+        ),
+    ];
+    let gone = problems_of(&root, &catalog, &knight, None, &|_| None);
+    assert_eq!(gone, Vec::<String>::new());
+    std::fs::write(root.join("art/heroes/knight/sprite.png"), b"not a picture").unwrap();
+    let junk = problems_of(&root, &catalog, &knight, None, &|_| None);
+    assert_eq!(junk.len(), 1, "{junk:?}");
+    assert!(junk[0].contains("isn't a picture"), "{junk:?}");
 }
