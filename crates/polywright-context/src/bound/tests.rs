@@ -146,11 +146,22 @@ fn a_values_file_is_a_json_object_whose_fields_are_taken() {
     let catalog = catalog();
     let mut record = ItemRecord::new(KindId::new("character").unwrap(), ItemId("frog".into()));
     record.fields.insert("title".into(), json!("Frog"));
-    let members = values_of(b"{\"speed\": 150, \"sprite_row\": 2}").unwrap();
-    let fields = taken(&catalog, &record, &members);
+    let members = values_of(b"{\"speed\": 150}").unwrap();
+    let fields = taken(&catalog, &record, &members).unwrap();
     assert_eq!(fields["speed"], 150);
     assert_eq!(fields["title"], "Frog");
-    assert!(!fields.contains_key("sprite_row"), "no field of the kind");
+    // A member that is no field of the kind: the file isn't taken, never
+    // read around.
+    let odd = values_of(b"{\"speed\": 150, \"sprite_row\": 2, \"zed\": 1}").unwrap();
+    assert_eq!(
+        taken(&catalog, &record, &odd).unwrap_err(),
+        "names sprite_row, zed, which are no fields of character"
+    );
+    let one = values_of(b"{\"sprite_row\": 2}").unwrap();
+    assert_eq!(
+        taken(&catalog, &record, &one).unwrap_err(),
+        "names sprite_row, which is no field of character"
+    );
     assert_eq!(values_path("character", "frog"), "data/character/frog.json");
     assert_eq!(values_slot().accepts, [VALUES_MIME]);
 }
@@ -245,6 +256,7 @@ fn drift_says_where_an_item_and_its_files_disagree() {
     assert_eq!(
         lines,
         [
+            "character/frog's values file data/ok.json names extra, which is no field of character",
             "character/frog's values file data/off.json says hit_points is 2, but the item says nothing",
             "character/frog's values file data/off.json says speed is 150, but the item says 120",
             "character/frog's values file data/list.json isn't a JSON object",

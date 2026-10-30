@@ -381,6 +381,33 @@ fn level_host() -> FakeHost {
 }
 
 #[test]
+fn a_map_naming_no_tile_link_has_no_set_to_draw_from() {
+    // The level links its set through `tiles`, as every map once did by
+    // default: with nothing naming that link, the panel resolves no set,
+    // and the map says so instead of painting from a link taken on faith.
+    let unnamed = LEVEL.replace(", tiles_via_link: tiles", "");
+    assert_ne!(unnamed, LEVEL);
+    let harness = panel_harness(
+        view_of(&unnamed, None),
+        level_host(),
+        egui::vec2(600.0, 600.0),
+    );
+    assert!(
+        harness
+            .query_by_label_contains("No tile set is linked")
+            .is_some()
+    );
+    assert!(harness.query_by_label("Tile dirt").is_none());
+    assert!(
+        harness
+            .get_by_role_and_label(Role::Image, "Tile map, 3 x 2 cells")
+            .accesskit_node()
+            .label()
+            .is_some()
+    );
+}
+
+#[test]
 fn painting_a_cell_sets_that_cell_to_the_tile_in_hand() {
     let mut harness = panel_harness(view_of(LEVEL, None), level_host(), egui::vec2(600.0, 600.0));
     harness
@@ -457,16 +484,46 @@ layout: { single: strip }
 components:
   - slot: strip
     component: view.sprite_sheet
-    bind: { linked: ["sprite/hero", frames] }
-    controllers: [ctl.transport, ctl.sprite_frames]
+    bind: { item: "sprite/hero", asset: sprite }
+    controllers: [ctl.transport]
   - slot: play
     component: view.animation
-    bind: { linked: ["sprite/hero", frames] }
-    props: { fps: 10 }
+    bind: { item: "sprite/hero", asset: sprite }
     controllers: [ctl.transport]
 "#;
 
+/// The hero as its contract has it: `sprite/hero`, its `sprite` slot the
+/// index, the key pose and the 128 x 64 sheet (idle, four frames at the
+/// spec's 8 fps; hop, two at its own 12), held to `sprite_animation@1`.
 pub(crate) fn sprite_host() -> FakeHost {
+    let mut host = FakeHost::default();
+    let mut hero = item("sprite", "hero", json!({"name": "Hero"}));
+    let mut index = SlicePart::made("sprite", "art/hero/hero.json", "application/json");
+    index.value = Some(super::contracts::sprite_index());
+    hero.parts.push(index);
+    for file in ["art/hero/hero-key.png", "art/hero/hero.png"] {
+        hero.parts
+            .push(SlicePart::made("sprite", file, "image/png"));
+    }
+    hero.specs.insert(
+        "sprite".into(),
+        super::contracts::spec(
+            panel_spec::contract::Contract::SpriteAnimation,
+            super::contracts::sprite_spec(),
+        ),
+    );
+    host.items.insert(hero.key.clone(), hero);
+    host.images
+        .insert("sprite/hero".into(), egui::TextureId::Managed(0));
+    host.sizes.insert("sprite/hero".into(), [128, 64]);
+    host
+}
+
+/// A sprite's frames as they were once kept, and as `ctl.sprite_frames`
+/// still works on them: `sprite/hero` linking three frame items through
+/// `frames`, each its own picture with an `order` and a `duration_ms`. No
+/// view plays this shape any more.
+pub(crate) fn frame_items_host() -> FakeHost {
     let mut host = FakeHost::default();
     let mut hero = item("sprite", "hero", json!({"name": "Hero"}));
     let mut keys = Vec::new();
@@ -500,7 +557,7 @@ fn the_transport_only_changes_view_state() {
     );
     assert!(
         harness
-            .query_all_by_label("0:00.0 / 0:00.3")
+            .query_all_by_label("0:00.0 / 0:00.5")
             .next()
             .is_some()
     );
@@ -532,20 +589,65 @@ fn the_transport_only_changes_view_state() {
     assert!(!playback.playing);
 }
 
+/// A strip of frame items with the frames pack, as sprites were once
+/// edited.
+const FRAME_ITEMS: &str = r#"
+panel_id: hero
+title: "Hero"
+layout: { single: strip }
+components:
+  - slot: strip
+    component: view.sprite_sheet
+    bind: { linked: ["sprite/hero", frames] }
+    controllers: [ctl.transport, ctl.sprite_frames]
+"#;
+
+/// A view state with the frame `key` picked in the strip's frames pack.
+pub(crate) fn frame_picked(key: &str) -> panel_spec::slice::ViewState {
+    let mut state = panel_spec::slice::ViewState::default();
+    state
+        .components
+        .insert("strip/ctl.sprite_frames".into(), json!({"frame": key}));
+    state
+}
+
 #[test]
-fn a_frame_is_picked_then_duplicated_moved_retimed_and_removed() {
-    let mut harness = panel_harness(
-        view_of(SPRITE, None),
-        sprite_host(),
+fn frame_items_show_the_notice_in_a_panel_and_the_pack_still_edits_a_pick() {
+    // The old shape in a panel: the strip shows why it can't be played,
+    // with no frame to click, and the transport has nothing to play.
+    let harness = panel_harness(
+        view_of(FRAME_ITEMS, None),
+        frame_items_host(),
         egui::vec2(700.0, 900.0),
     );
+    assert!(
+        harness
+            .query_by_label(crate::media::INVALID_SPRITE)
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("a list of items")
+            .next()
+            .is_some()
+    );
+    assert!(harness.query_by_label("Frame 2").is_none());
+    assert!(
+        harness
+            .get_all_by_role_and_label(Role::Button, crate::packs::transport::PLAY)
+            .next()
+            .unwrap()
+            .accesskit_node()
+            .is_disabled()
+    );
     assert!(harness.query_by_label(crate::packs::frames::PICK).is_some());
-    harness
-        .get_all_by_role_and_label(Role::Button, "Frame 2")
-        .next()
-        .unwrap()
-        .click();
-    harness.run_ok();
+    // The pack works on the frame items themselves, so a frame picked
+    // earlier can still be moved, copied, retimed and removed.
+    let mut harness = panel_harness(
+        view_of(FRAME_ITEMS, Some(frame_picked("frame/f1"))),
+        frame_items_host(),
+        egui::vec2(700.0, 900.0),
+    );
     assert!(harness.query_by_label("Frame 2 of 3").is_some());
     for label in ["Move earlier", "Move later", "Duplicate", "Remove"] {
         harness.get_by_role_and_label(Role::Button, label).click();
@@ -580,8 +682,10 @@ fn a_frame_is_picked_then_duplicated_moved_retimed_and_removed() {
 }
 
 #[test]
-fn a_strip_drawn_alone_reports_its_length() {
-    let host = sprite_host();
+fn a_strip_of_frame_items_drawn_alone_reports_no_length() {
+    // Two frame items of 100 ms were once a 200 ms strip: no shape of
+    // frame items is read now, so there is nothing to time.
+    let host = frame_items_host();
     let items = ["frame/f0", "frame/f1"]
         .iter()
         .map(|key| host.items[*key].clone())
@@ -591,8 +695,12 @@ fn a_strip_drawn_alone_reports_its_length() {
         ViewBench::new(panel_spec::slice::ModelSlice::Collection { items }),
         egui::vec2(400.0, 300.0),
     );
-    let timeline = harness.state().responses.last().unwrap().timeline.unwrap();
-    assert_eq!(timeline.duration_ms, 200);
+    assert!(
+        harness
+            .query_by_label(crate::media::INVALID_SPRITE)
+            .is_some()
+    );
+    assert!(harness.state().responses.last().unwrap().timeline.is_none());
 }
 
 /// The sprite-viewer preset on a frog: its raw sheet beside its playback.

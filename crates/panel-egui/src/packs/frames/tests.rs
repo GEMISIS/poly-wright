@@ -5,7 +5,7 @@ use panel_spec::slice::SlicePart;
 use panel_spec::{Binding, EditPolicy};
 
 use super::*;
-use crate::tests::media_panels::sprite_host;
+use crate::tests::media_panels::{frame_items_host, frame_picked};
 use crate::tests::{FakeHost, item, pack_cx, panel_harness, view_of};
 use crate::theme::Theme;
 
@@ -41,7 +41,7 @@ fn the_sprite_is_the_one_the_frames_are_linked_from() {
 }
 
 fn frames() -> Vec<SliceItem> {
-    let host = sprite_host();
+    let host = frame_items_host();
     ["frame/f0", "frame/f1", "frame/f2"]
         .iter()
         .map(|key| host.items[*key].clone())
@@ -144,7 +144,7 @@ components:
 "#;
     let harness = panel_harness(
         view_of(sheet, None),
-        sprite_host(),
+        frame_items_host(),
         egui::vec2(600.0, 400.0),
     );
     // On a sheet's frames that are no sprite's, the controls could change
@@ -155,7 +155,7 @@ components:
             .query_by_label_contains("Frames can be changed")
             .is_none()
     );
-    let mut host = sprite_host();
+    let mut host = frame_items_host();
     host.items.get_mut("frame/f0").unwrap().policy = EditPolicy::Derived;
     let linked = sheet.replace(
         "{ items: [frame] }",
@@ -183,7 +183,11 @@ components:
     bind: { linked: [$sprite, frames] }
     controllers: [ctl.sprite_frames]
 "#;
-    let harness = panel_harness(view_of(yaml, None), sprite_host(), egui::vec2(600.0, 400.0));
+    let harness = panel_harness(
+        view_of(yaml, None),
+        frame_items_host(),
+        egui::vec2(600.0, 400.0),
+    );
     assert!(harness.query_by_label(PICK).is_none());
     assert!(harness.query_by_label("Move earlier").is_none());
 }
@@ -200,14 +204,20 @@ components:
     bind: { linked: ["sprite/hero", frames] }
     controllers: [{ pack: ctl.sprite_frames, order_field: order, duration_field: duration_ms }]
 "#;
-    let mut harness = panel_harness(view_of(yaml, None), sprite_host(), egui::vec2(600.0, 400.0));
-    harness.get_by_label("Frame 1").click();
-    harness.run_ok();
+    // The strip plays no frame items, so the picks are the pack's state.
+    let harness = panel_harness(
+        view_of(yaml, Some(frame_picked("frame/f0"))),
+        frame_items_host(),
+        egui::vec2(600.0, 400.0),
+    );
     use egui_kittest::kittest::NodeT;
     let earlier = harness.get_by_label("Move earlier");
     assert!(earlier.accesskit_node().is_disabled());
-    harness.get_by_label("Frame 3").click();
-    harness.run_ok();
+    let harness = panel_harness(
+        view_of(yaml, Some(frame_picked("frame/f2"))),
+        frame_items_host(),
+        egui::vec2(600.0, 400.0),
+    );
     let later = harness.get_by_label("Move later");
     assert!(later.accesskit_node().is_disabled());
 }

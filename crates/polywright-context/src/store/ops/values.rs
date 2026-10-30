@@ -168,9 +168,9 @@ fn follow_files(
 }
 
 /// `record` with its fields taken from its values file, when `slot` is
-/// [`VALUES_SLOT`] and the file is now `bytes`: each member that names one
-/// of its kind's fields. Why not, when the file isn't a JSON object or its
-/// values don't fit the kind.
+/// [`VALUES_SLOT`] and the file is now `bytes`: each member, every one a
+/// field of its kind. Why not, when the file isn't a JSON object, names a
+/// member that is no field, or its values don't fit the kind.
 pub(super) fn take_values(
     ctx: &Ctx<'_>,
     record: &mut ItemRecord,
@@ -182,7 +182,7 @@ pub(super) fn take_values(
     }
     let members = bound::values_of(bytes)?;
     let mut taken = record.clone();
-    taken.fields = bound::taken(&ctx.catalog, record, &members);
+    taken.fields = bound::taken(&ctx.catalog, record, &members)?;
     ctx.fits(&taken)
         .map_err(|refusal| refusal.panel_error().message)?;
     record.fields = taken.fields;

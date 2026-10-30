@@ -9,7 +9,16 @@ use crate::tests::contracts::{LAYOUT, LEVEL, SET, level, old_pond_map, pond_map,
 use crate::tests::{FakeHost, item, pack_cx, panel_harness, view_of};
 use crate::theme::Theme;
 
-/// A level whose `cells` field names the set's tiles, linked by `tiles`.
+/// The link a field grid's level links its set through; only a prop or
+/// the pack's `link` param names it ([`via`]).
+const VIA: &str = "tiles";
+
+/// The binding props that name the link.
+fn via() -> Value {
+    json!({"tiles_via_link": VIA})
+}
+
+/// A level whose `cells` field names the set's tiles, linked by [`VIA`].
 fn field_level(policy: EditPolicy) -> SliceItem {
     let mut one = item(
         "level",
@@ -17,7 +26,7 @@ fn field_level(policy: EditPolicy) -> SliceItem {
         json!({"cells": [[null, "dirt"], ["grass-top", null]]}),
     );
     one.policy = policy;
-    one.refs.insert("tiles".into(), vec![SET.into()]);
+    one.refs.insert(VIA.into(), vec![SET.into()]);
     one
 }
 
@@ -63,7 +72,7 @@ fn cells(cells: &[[u32; 2]]) -> ViewResponse {
 }
 
 fn paint(slice: &ModelSlice, state: &mut ViewState, at: &[[u32; 2]], params: Value) -> PackOutput {
-    handle(slice, state, &cells(at), (params, json!({})))
+    handle(slice, state, &cells(at), (params, via()))
 }
 
 fn hand(tile: Value) -> ViewState {
@@ -165,7 +174,7 @@ layout: { single: map }
 components:
   - slot: map
     component: view.tile_grid
-    bind: { item: "level/one" }
+    bind: { item: "level/one", tiles_via_link: tiles }
     controllers: [ctl.tile_paint]
 "#;
 
@@ -241,11 +250,12 @@ fn the_palette_is_the_sets_tiles_and_says_why_when_refused() {
 }
 
 #[test]
-fn without_a_binding_the_defaults_name_the_field_and_link() {
+fn without_a_binding_the_params_name_the_field_and_link() {
     let theme = Theme::default();
     let host = FakeHost::default();
     let decls = BTreeMap::new();
-    let attached = PackRef::new("ctl.tile_paint");
+    let mut attached = PackRef::new("ctl.tile_paint");
+    attached.params.insert("link".into(), json!(VIA));
     let linked = linked();
     let cx = PackCx {
         linked: Some(&linked),
@@ -256,6 +266,15 @@ fn without_a_binding_the_defaults_name_the_field_and_link() {
     };
     let out = TilePaint.handle_input(&cx, &mut ViewState::default(), &slice, &cells(&[[0, 0]]));
     assert_eq!(out.mutations.len(), 1);
+    // With nothing naming the link, no set is linked: no palette, so
+    // nothing to paint with.
+    let bare = PackRef::new("ctl.tile_paint");
+    let cx = PackCx {
+        linked: Some(&linked),
+        ..pack_cx(&theme, &host, &bare, &decls, None)
+    };
+    let out = TilePaint.handle_input(&cx, &mut ViewState::default(), &slice, &cells(&[[0, 0]]));
+    assert!(out.mutations.is_empty());
 }
 
 /// The pond level, its map `map`.

@@ -16,7 +16,7 @@ fn clips() -> ModelSlice {
             item(
                 "clip",
                 "line",
-                json!({"title": "Line", "lane": "Voice", "start_ms": 500, "end_ms": 1500}),
+                json!({"title": "Line", "lane": "Voice", "start_ms": 500, "duration_ms": 1000}),
             ),
             item("clip", "beep", json!({"title": "Beep"})),
         ],
@@ -33,6 +33,11 @@ fn clips_come_from_clip_items_or_an_items_list() {
     assert_eq!(found[1].duration_ms, 1000);
     assert_eq!(found[2].lane, "Lane 1");
     assert_eq!(found[2].duration_ms, MIN_DURATION);
+    // A clip's length is its `duration_ms`: an end is no second way to
+    // say it.
+    let ended = item("clip", "e", json!({"start_ms": 500, "end_ms": 1500}));
+    let found = clips_of(&ModelSlice::Collection { items: vec![ended] }).unwrap();
+    assert_eq!(found[0].duration_ms, MIN_DURATION);
     assert_eq!(found[0].start_path, "/start_ms");
     let one = item(
         "track",
@@ -218,14 +223,21 @@ fn a_sound_shows_its_waveform_and_length() {
 
 #[test]
 fn a_sound_without_analysis_or_file_says_so() {
-    // The length falls back to the item's field.
+    // Until the host has measured it, it has no length: the item's
+    // `duration_ms` field is no word on the file.
     let harness = audio(ViewBench::new(sound(PartStatus::Made)));
     assert!(harness.query_by_label(NO_WAVE).is_some());
     assert!(
         harness
-            .query_all_by_label_contains("0:01.5")
+            .query_all_by_label_contains("0:00.0 / 0:00.0")
             .next()
             .is_some()
+    );
+    assert!(
+        harness
+            .query_all_by_label_contains("0:01.5")
+            .next()
+            .is_none()
     );
     let mut empty = ViewBench::new(sound(PartStatus::Made));
     empty.host.waves.insert("sfx/jump".into(), Vec::new());

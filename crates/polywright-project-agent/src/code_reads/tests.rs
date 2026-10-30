@@ -189,16 +189,26 @@ fn a_task_keeps_only_the_read_sites_that_read_and_they_join_the_manifest_when_it
     unit.service.keep_reads(&record(None));
     assert_eq!(store.inner.load_reads().unwrap().reads.len(), 1);
     // The gap review reads them only where there is code, of items not
-    // merged away.
+    // merged away. The values file's members are no fields of the rig's
+    // `character` kind (it declares none), which the review says of every
+    // item holding the file; it says nothing of the reads.
+    let unknown = "names lives, name, speed, which are no fields of character.";
     let roots = crate::roots::Roots::default();
-    assert_eq!(unit.service.binding_gaps(&[], &roots), Vec::<String>::new());
+    assert_eq!(
+        unit.service.binding_gaps(&[], &roots),
+        [format!(
+            "character/frog's values file data/frog.json {unknown}"
+        )]
+    );
     let mut merged = frog();
     merged.id = polywright_core::ItemId("toad".into());
     merged.tombstone = Some(frog().key());
     store.inner.save_item(&merged).unwrap();
     let texts = crate::tuning::code_texts(&unit.rig.project.root);
-    assert_eq!(
-        unit.service.binding_gaps(&texts, &roots),
-        Vec::<String>::new()
+    let lines = unit.service.binding_gaps(&texts, &roots);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(
+        lines.iter().all(|line| line.ends_with(unknown)),
+        "{lines:?}"
     );
 }
