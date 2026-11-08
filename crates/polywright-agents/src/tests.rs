@@ -9,12 +9,12 @@ use polywright_backend::tools::{
     DISPATCH_SPECIALIST, DispatchArgs, EDIT_PANEL, FIND_ITEMS, FOLLOW_UP_TASK, FieldType,
     FollowUpTaskArgs, KEEP_ATTACHMENT, KeepAttachmentArgs, LIST_DIR, ListDirArgs, MERGE_ITEMS,
     MESSAGE_TASK, MessageTaskArgs, PANEL_VERSIONS, PLACE_OUTPUT, PROPOSE_PROJECT,
-    PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposeProjectArgs, ProposeVersionControlArgs,
-    ProposedAgent, ProposedField, ProposedKind, ProposedRef, ProposedSlot, READ_FILE, READ_PANEL,
-    RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL, ReadFileArgs, RecordAssumptionArgs,
-    ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES, STOP_TASK, SaveItemArgs, ScoutReport,
-    SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs, TASK_STATUS, TaskStatusArgs,
-    WorkflowStep,
+    PROPOSE_STRUCTURE, PROPOSE_VERSION_CONTROL, PanelIdArgs, ProposeProjectArgs,
+    ProposeStructureArgs, ProposeVersionControlArgs, ProposedAgent, ProposedField, ProposedKind,
+    ProposedRef, ProposedSlot, READ_FILE, READ_PANEL, RECORD_ASSUMPTION, REPORT_BUG, RESTORE_PANEL,
+    ReadFileArgs, RecordAssumptionArgs, ReportBugArgs, RestorePanelArgs, SAVE_ITEM, SEARCH_FILES,
+    STOP_TASK, SaveItemArgs, ScoutReport, SearchFilesArgs, SpecialistDraft, StepBy, StopTaskArgs,
+    TASK_STATUS, TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
@@ -354,6 +354,16 @@ fn every_project_agent_tool_matches_its_argument_type() {
         }),
     );
     holds::<PanelIdArgs>(&tools, READ_PANEL, json!({"id": "open-todos"}));
+    holds::<ProposeStructureArgs>(
+        &tools,
+        PROPOSE_STRUCTURE,
+        json!({
+            "summary": "A platformer.",
+            "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}}],
+            "panels": [{"id": "enemies", "title": "Enemies", "what": "edit each enemy"}],
+            "tasks": [{"title": "Draw the slime", "what": "its sprite", "specialist": "artist"}]
+        }),
+    );
     holds::<PanelIdArgs>(&tools, PANEL_VERSIONS, json!({"id": "open-todos"}));
     holds::<RestorePanelArgs>(
         &tools,
@@ -737,7 +747,8 @@ fn the_agents_have_the_contracted_tools_in_order() {
             EDIT_PANEL,
             PANEL_VERSIONS,
             RESTORE_PANEL,
-            REPORT_BUG
+            REPORT_BUG,
+            PROPOSE_STRUCTURE
         ]
     );
     assert_eq!(
@@ -1115,8 +1126,9 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "heavy native SDKs without a command-line build",
         "When the project is software, push back",
         "starting_setup",
-        "the smallest useful starting setup for this kind of project",
-        "checklists, scripts or configuration",
+        "at most a hello-world skeleton that proves the build/run loop works",
+        "Never any content: no sprites, tilesets, levels, story, spells, copy",
+        "never a file inside a kind's folder",
         // What the work makes: kinds, a workflow and agents, made here.
         "What the work makes and works from",
         "make the thing itself here",
@@ -1337,7 +1349,6 @@ fn expected_stage_model(id: &str, name: &str) -> Value {
         PROJECT_EXPLORER_ID => name == "explore",
         PROVIDER_SCOUT_ID => name == "research",
         SCAFFOLDER_ID => ["plan", "verify", "error_recovery"].contains(&name),
-        SLICE_PLANNER_ID => name == "survey",
         MODEL_DESIGNER_ID => ["design", "review"].contains(&name),
         _ => false,
     };
@@ -1949,7 +1960,8 @@ fn project_setup_sets_up_any_kind_of_project_and_tests_only_software() {
     let plan = prompt("plan");
     for phrase in [
         "A project can be any kind",
-        "templates, checklists, scripts or configuration",
+        "a note, a sample or any content",
+        "Never a file inside a folder `constraints` names",
         "when a README helps",
         "the check command, only when there is one",
         "never a test command for a project",
@@ -1958,7 +1970,7 @@ fn project_setup_sets_up_any_kind_of_project_and_tests_only_software() {
         "its build command alone",
         "Never one that starts the program",
         "never a global install",
-        "smallest useful starting setup for this kind of project",
+        "toolchain's configuration and the hello-world entry point",
     ] {
         assert!(plan.contains(phrase), "plan says {phrase:?}");
     }
@@ -1967,6 +1979,7 @@ fn project_setup_sets_up_any_kind_of_project_and_tests_only_software() {
         "Every folder and file in `plan` exists",
         "When the plan has a check command",
         "no check command, run nothing",
+        "nothing inside a folder `constraints` names",
     ] {
         assert!(verify.contains(phrase), "verify says {phrase:?}");
     }
@@ -2196,18 +2209,6 @@ fn the_creator_s_agents_gather_without_working_and_never_copy_a_field_or_paint_a
     ] {
         assert!(design.contains(phrase), "says {phrase:?}");
     }
-    // The slice planner names no pickup a tile, and gives a deep surface
-    // a body tile.
-    let planner: String = stages(&catalog.slice_planner.graph)
-        .iter()
-        .filter_map(|stage| stage["system_prompt"].as_str())
-        .collect();
-    for phrase in [
-        "(a pickup, an enemy) is never a tile",
-        "(\"water-top\" and \"water\")",
-    ] {
-        assert!(planner.contains(phrase), "says {phrase:?}");
-    }
 }
 
 #[test]
@@ -2216,8 +2217,7 @@ fn the_creator_s_checks_read_the_part_s_contract_in_the_task_and_send_failures_b
     // (`null` for an empty cell) while its task said a legend gives an
     // empty cell "empty". Its validate stage checked the map against its
     // brief alone and passed; its report stage, which cannot send work
-    // back, read the task, said FAIL, and the level never got a map. The
-    // slice planner had written "every cell as tile name or empty".
+    // back, read the task, said FAIL, and the level never got a map.
     let catalog = catalog();
     let design = stages(&catalog.agent_creator.graph)
         .iter()
@@ -2232,16 +2232,6 @@ fn the_creator_s_checks_read_the_part_s_contract_in_the_task_and_send_failures_b
         "judges nothing anew",
     ] {
         assert!(design.contains(phrase), "says {phrase:?}");
-    }
-    let planner: String = stages(&catalog.slice_planner.graph)
-        .iter()
-        .filter_map(|stage| stage["system_prompt"].as_str())
-        .collect();
-    for phrase in [
-        "an empty cell is\n   `null`",
-        "never a word of your own such as \"empty\"",
-    ] {
-        assert!(planner.contains(phrase), "says {phrase:?}");
     }
 }
 
@@ -2998,7 +2988,6 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.provider_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
-        &catalog.slice_planner,
         &catalog.job_deriver,
         &catalog.model_designer,
     ]);
@@ -3241,7 +3230,6 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.bug_filer,
         &catalog.project_explorer,
         &catalog.conflict_resolver,
-        &catalog.slice_planner,
         &catalog.job_deriver,
         &catalog.model_designer,
     ] {

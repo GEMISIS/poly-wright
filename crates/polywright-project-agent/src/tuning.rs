@@ -14,7 +14,7 @@
 //! nothing is said: a project with no code has nothing to read them.
 //!
 //! The panel designer is told which values the code reads (its `jobs`
-//! input, [`crate::slice`]), and a panel that tunes one no code reads is a
+//! input, [`crate::setup_flow`]), and a panel that tunes one no code reads is a
 //! gap ([`untuned`]), as is code that reads `.polywright/` and an item
 //! whose bound files disagree with it ([`Service::binding_gaps`]).
 

@@ -866,3 +866,14 @@ fn undoing_a_task_takes_what_still_waits_on_the_user_with_it() {
         .answer_question(&conversation, &asked[0].id, &Answer::Option(2));
     assert_eq!(load(&unit, "character/mira").unwrap().version, 1);
 }
+
+#[test]
+fn what_a_run_made_cannot_be_read_when_the_workspaces_store_fails() {
+    let unit = unit();
+    let staged = StagedRun::new(&unit.service.project.root, RUN);
+    let read = overlaid(&unit.rig.store.inner, unit.service.store.as_ref(), &staged);
+    assert!(read.is_ok(), "{read:?}");
+    unit.rig.store.fail.set("load_all_items");
+    let read = overlaid(&unit.rig.store.inner, unit.service.store.as_ref(), &staged);
+    assert!(read.is_err(), "{read:?}");
+}

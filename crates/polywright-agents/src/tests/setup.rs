@@ -1,30 +1,9 @@
-//! The slice planner and the job deriver: read-only graphs whose answers
-//! are a slice and a list of jobs.
+//! The job deriver: a read-only graph whose answer is a list of jobs.
 
-use polywright_backend::tools::{PanelsDesigned, SlicePlanned};
+use polywright_backend::tools::PanelsDesigned;
 use polywright_core::jobs::JobsDerived;
 
 use super::*;
-
-/// A slice with every field the planner writes set.
-fn full_slice() -> Value {
-    json!({
-        "summary": "One level with a player, a slime and a fireball.",
-        "items": [{
-            "kind": "enemy",
-            "item": "slime",
-            "fields": {"hp": 3, "speed": 1.5},
-            "links": [{"name": "level", "items": ["level/one"]}],
-            "text": {"slot": "notes", "content": "Slow, bouncy."}
-        }],
-        "media": [{"item": "enemy/slime", "slot": "sprite", "agent": "sprite-artist", "what": "A green slime, idle and hop.", "states": ["idle", "hop"]}],
-        "code": [{"what": "The level scene and its spawn points.", "files": ["level.tscn"]}],
-        "wire": "Load the slime's sheet in the enemy scene.",
-        "checks": ["godot --headless --quit"],
-        "notes": "Music is a single loop.",
-        "deferred": [{"what": "hit sound effect", "why": "the slice has no hits"}]
-    })
-}
 
 /// Jobs with every field the deriver writes set.
 fn full_jobs() -> Value {
@@ -60,12 +39,9 @@ fn answer_schema(definition: &SpecialistDefinition) -> Value {
 }
 
 #[test]
-fn both_only_read_and_answer_in_json_after_an_open_study() {
+fn the_deriver_only_reads_and_answers_in_json_after_an_open_study() {
     let catalog = catalog();
-    for (definition, id, first, last) in [
-        (&catalog.slice_planner, SLICE_PLANNER_ID, "survey", "slice"),
-        (&catalog.job_deriver, JOB_DERIVER_ID, "study", "jobs"),
-    ] {
+    for (definition, id, first, last) in [(&catalog.job_deriver, JOB_DERIVER_ID, "study", "jobs")] {
         assert_eq!(definition.id, id);
         assert!(definition.read_only, "{id}");
         assert!(definition.name.is_ascii() && definition.description.is_ascii());
@@ -87,51 +63,23 @@ fn both_only_read_and_answer_in_json_after_an_open_study() {
         assert!(inputs.contains(&"autonomy"), "{id}");
         assert!(inputs.contains(&PROJECT_MAP_INPUT), "{id}");
     }
-    let words = prompt_words(designer_stage(&catalog.slice_planner.graph, "survey"));
-    for phrase in [
-        "real media at each part's spec",
-        "never a count of your own",
-        "Never media as code or text",
-        "never placeholders or",
-        "is three, and one left out unsaid is never made",
-    ] {
-        assert!(words.contains(phrase), "the slice planner says {phrase:?}");
-    }
-    // Counts come from each part's spec: the plan names none, in no words.
-    let whole = catalog.slice_planner.graph.to_string();
-    for gone in ["cheap", "few frames", "units", "short loops", "small sizes"] {
-        assert!(
-            !whole.contains(gone),
-            "the slice planner still says {gone:?}"
-        );
-    }
     let words = prompt_words(designer_stage(&catalog.job_deriver.graph, "study"));
     for phrase in [
         "how often",
         "\"panel\"",
         "\"agent\"",
         "Cover every kind and every agent",
+        "A new project is blank",
     ] {
         assert!(words.contains(phrase), "the job deriver says {phrase:?}");
     }
-}
-
-#[test]
-fn the_slice_s_schema_matches_its_type() {
-    let schema = answer_schema(&catalog().slice_planner);
-    let full = full_slice();
-    check(&schema, &full, "slice").expect("a full slice fits");
-    let planned: SlicePlanned = serde_json::from_value(full.clone()).expect("it reads");
-    assert_eq!(serde_json::to_value(&planned).unwrap(), full);
-    assert_eq!(
-        properties(&schema),
-        value_keys(&serde_json::to_value(&planned).unwrap())
-    );
-    let least = json!({"summary": "x"});
-    check(&schema, &least, "slice").expect("only a summary is required");
-    assert_eq!(required(&schema), BTreeSet::from(["summary".to_string()]));
-    let wrong = json!({"summary": "x", "media": [{"item": "a/b", "agent": "c"}]});
-    assert!(check(&schema, &wrong, "slice").is_err(), "media says what");
+    let inputs: Vec<&str> = catalog.job_deriver.graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .map(|input| input["name"].as_str().expect("a name"))
+        .collect();
+    assert!(!inputs.contains(&"slice"), "no slice is built any more");
 }
 
 #[test]

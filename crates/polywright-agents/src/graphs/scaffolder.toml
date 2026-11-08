@@ -8,9 +8,10 @@
 #
 # The user accepted the project's name, kind, tools and starting setup before
 # this runs (a one-way door in PolyWright), so the run carries those out and
-# nothing more: the smallest useful starting setup for this kind of project,
-# with a README when it helps, and a test command that passes only for
-# software with tests. It runs in the task's own copy of the project, which
+# nothing more: the toolchain's configuration and at most a hello-world entry
+# point, with a README when it helps, and a test command that passes only for
+# software with tests. Never content: a new project starts blank, and its
+# agents make what the user asks for later. It runs in the task's own copy of the project, which
 # lands when it finishes. Its plan stage may ask the user what the accepted
 # proposal leaves open (the ask policy in its prompt); build and verify
 # follow the plan and never ask. Shell commands still ask the
@@ -24,7 +25,7 @@
 
 [graph]
 title = "PolyWright project setup"
-description = "Creates the smallest useful starting setup for a new project of any kind, with a README when it helps"
+description = "Sets up a new project's toolchain and at most a hello-world entry point, with a README when it helps"
 entry = "plan"
 
 # An unattended task's launch allows write_file and edit_file and nothing
@@ -195,11 +196,15 @@ Plan before you create anything:
    (it asks nothing) and `machine`. Leave their versions to the build stage.
 3. Write the plan to `plan` (context_write, key "plan"):
    - every folder and file to create, one line each on what it holds: the
-     templates, checklists, scripts or configuration the instructions name
-     for this kind of project. PolyWright keeps the project's kinds of items
-     (`.polywright/kinds/`) and their folders itself: never write a record,
-     template or list standing in for one, and never anything under
-     .polywright/
+     toolchain's configuration and the hello-world entry point the
+     instructions name, and nothing else. Never a template, a checklist,
+     a note, a sample or any content (a sprite, a level, a story, a
+     post): a new project starts blank, and its agents make those later
+     from the user's requests. PolyWright keeps the project's kinds of
+     items (`.polywright/kinds/`) and their folders itself: never write a
+     record, template or list standing in for one, and never anything
+     under .polywright/. Never a file inside a folder `constraints` names:
+     those are the kinds' folders
    - the README's sections, when a README helps: what the project is and how
      its workflow runs, and for software how to run it and how to test it
    - the check command, only when there is one: for software with tests, the
@@ -221,8 +226,8 @@ Plan before you create anything:
      (the instructions, the files here, the tools installed); never a tool
      picked only because it is popular
 
-Keep it the smallest useful starting setup for this kind of project: nothing
-beyond what the instructions name. If a tool the setup needs is missing, plan
+Keep it to the toolchain and hello world: nothing beyond what the
+instructions name. If a tool the setup needs is missing, plan
 the files anyway, and record in `decisions` what could not be run here and
 why."""
 
@@ -355,7 +360,8 @@ You check; you do not repair. There is no write or edit tool here.
   effect another way: say in your verdict that it was not run. When there is
   no check command, run nothing.
 - Nothing under `.polywright/` changed but the files `maintained` names,
-  and nothing beyond the instructions was added.
+  nothing inside a folder `constraints` names, and nothing beyond the
+  instructions was added: the toolchain and hello world, never content.
 
 End with one of:
   VERIFIED - <what you checked, and the check command and its result if

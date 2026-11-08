@@ -24,6 +24,7 @@ use polywright_core::{ActivityId, ConversationId, MessageId, QuestionId, TurnId}
 use crate::budget::Budget;
 use crate::context;
 use crate::creator::Proposal;
+use crate::first_step::StructureProposal;
 use crate::generate::Generation;
 use crate::service::{Service, State};
 
@@ -51,6 +52,8 @@ pub(crate) enum Purpose {
     /// The Project Creator's question whether to make the folder a git
     /// repository.
     VersionControl,
+    /// The Project Agent's structure for a blank project's first step.
+    Structure(StructureProposal),
 }
 
 /// A question waiting for the user.
@@ -126,6 +129,10 @@ pub(crate) struct Conversation {
     pub(crate) rounds: u32,
     /// What the running turn has spent of its inline budget.
     pub(crate) budget: Budget,
+    /// Whether the turn running, or next to run, is a blank project's
+    /// first step ([`crate::first_step`]): it refuses every tool that
+    /// creates, changes or starts something until a structure is proposed.
+    pub(crate) first_step_turn: bool,
 }
 
 /// Why StartCreator is refused once the project has state.

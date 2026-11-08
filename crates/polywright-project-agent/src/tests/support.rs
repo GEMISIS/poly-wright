@@ -497,7 +497,6 @@ fn shipped_graph(id: &str) -> Option<Value> {
         catalog.bug_filer,
         catalog.conflict_resolver,
         catalog.project_explorer,
-        catalog.slice_planner,
         catalog.job_deriver,
         catalog.model_designer,
     ];
@@ -1174,6 +1173,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 PANEL_VERSIONS,
                 RESTORE_PANEL,
                 REPORT_BUG,
+                polywright_backend::tools::PROPOSE_STRUCTURE,
                 MYSTERY_TOOL,
             ]
             .into_iter()
@@ -1242,12 +1242,8 @@ pub(crate) fn catalog() -> AgentCatalog {
             ..specialist("project-explorer", true)
         },
         // No graphs: projects are set up with panels straight from the
-        // design, unless a test sets them up slice first
-        // ([`slice_catalog`]).
-        slice_planner: SpecialistDefinition {
-            graph: Value::Null,
-            ..specialist("slice-planner", true)
-        },
+        // design, unless a test sets them up through their jobs
+        // ([`jobs_catalog`]).
         job_deriver: SpecialistDefinition {
             graph: Value::Null,
             ..specialist("job-deriver", true)
@@ -1259,11 +1255,10 @@ pub(crate) fn catalog() -> AgentCatalog {
     }
 }
 
-/// [`catalog`], setting projects up slice first: its slice planner and job
-/// deriver have graphs.
-pub(crate) fn slice_catalog() -> AgentCatalog {
+/// [`catalog`], setting projects up through their jobs: its job deriver
+/// has a graph.
+pub(crate) fn jobs_catalog() -> AgentCatalog {
     let mut catalog = catalog();
-    catalog.slice_planner.graph = json!({"stages": ["survey", "slice"]});
     catalog.job_deriver.graph = json!({"stages": ["study", "jobs"]});
     catalog
 }

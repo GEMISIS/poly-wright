@@ -7,7 +7,6 @@ use polywright_backend::tools::DISPATCH_SPECIALIST;
 use polywright_backend::{TaskEvent, TaskRequest};
 use polywright_context::testing::Seed;
 use polywright_core::conversation::{MessageContent, NoticeTone};
-use polywright_core::creation::{CreationRecord, SLICE_PART};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::kind::animation::job::STAGING;
 use polywright_core::kind::{KindCatalog, KindDef};
@@ -403,7 +402,6 @@ fn entry(running: bool, exhausted: bool, sha256: Option<&str>) -> Repair {
         running,
         sha256: sha256.map(str::to_owned),
         exhausted,
-        part: None,
         conversation: None,
     }
 }
@@ -526,8 +524,6 @@ fn the_ledger_outlives_a_restart_and_forgets_a_task_undone() {
         Some(held.clone())
     );
     assert_eq!(ledger.repairing(&TaskId("task_0".to_string())), None);
-    assert!(ledger.is_repair(&TaskId("task_1".to_string())));
-    assert!(!ledger.is_repair(&TaskId("task_0".to_string())));
     // Read again, as after a restart.
     let again = Repairs::new(root);
     assert_eq!(again.get(&knight(), "sprite"), Some(held.clone()));
@@ -600,42 +596,8 @@ fn a_sprite_s_repair_asks_for_the_frames_its_states_lack_or_the_whole_part_again
 }
 
 #[test]
-fn a_slice_s_piece_a_repair_plays_is_done_when_the_repair_ends_however_it_ends() {
-    // While a repair plays the piece, the task before it ends nothing.
-    let unit = setting_up("task_r", vec![muse(), brush()]);
-    let first = ended("task_0", "fighter-animator", TaskStatus::Succeeded);
-    unit.service.piece_ended(&piece(), &first);
-    let record = unit.service.creation_record().unwrap();
-    assert!(!record.slice_done.contains_key(&piece()));
-    // A repair that failed made its item all the same: the piece is done.
-    let mut held = entry(true, false, None);
-    held.repairs.push(TaskId("task_r".to_string()));
-    unit.service.repairs().put(held);
-    let failed = TaskStatus::Failed {
-        message: "Nothing landed".to_string(),
-    };
-    unit.service.piece_ended(
-        &piece(),
-        &ended("task_r", "fighter-animator", failed.clone()),
-    );
-    let record = unit.service.creation_record().unwrap();
-    assert_eq!(record.slice_done[&piece()], crate::slice_build::DONE);
-    // A first task that failed, repairing nothing, failed the piece.
-    let unit = setting_up("task_r", vec![muse(), brush()]);
-    unit.service
-        .piece_ended(&piece(), &ended("task_r", "fighter-animator", failed));
-    let record = unit.service.creation_record().unwrap();
-    assert!(
-        record.slice_done[&piece()].starts_with("failed"),
-        "{:?}",
-        record.slice_done
-    );
-}
-
-#[test]
-fn the_keys_name_the_part_and_the_piece_s_state() {
+fn the_ledger_s_key_names_the_item_and_the_slot() {
     assert_eq!(ledger_key(&knight(), "sprite"), "fighter/knight#sprite");
-    assert_eq!(held_key("slice_media_0", "jump"), "slice_media_0/jump");
 }
 
 // ── What a repair is told ─────────────────────────────────────────────
@@ -927,13 +889,8 @@ fn found(slot: &str) -> Checked {
     }
 }
 
-fn piece() -> String {
-    format!("{SLICE_PART}media_0")
-}
-
-/// A unit setting up slice first, with `task` playing the slice's first
-/// media piece, the fighter's animator saved and `models` connected.
-fn setting_up(task: &str, models: Vec<polywright_core::capability::ModelInfo>) -> Unit {
+/// A unit with the fighter's animator saved and `models` connected.
+fn animating_unit(models: Vec<polywright_core::capability::ModelInfo>) -> Unit {
     let rig = Rig::new(Vec::new());
     rig.store.inner.save_kind(&fighter()).unwrap();
     rig.store
@@ -941,28 +898,12 @@ fn setting_up(task: &str, models: Vec<polywright_core::capability::ModelInfo>) -
         .save_specialist(&animator("fighter"))
         .unwrap();
     rig.backend.inner.on_models(Ok(models));
-    let unit = rig.unit();
-    let mut record = CreationRecord {
-        slice_first: true,
-        ..CreationRecord::default()
-    };
-    record.slice = Some(json!({"summary": "s", "media": [
-        {"item": "fighter/knight", "slot": "sprite", "agent": "fighter-animator", "what": "x"}
-    ]}));
-    record.tasks.insert(piece(), TaskId(task.to_string()));
-    unit.service.begin_record(record);
-    unit
+    rig.unit()
 }
 
-/// What the slice's piece holds, by state, once `unit`'s setup heard.
-fn held_states(unit: &Unit) -> Vec<(String, String)> {
-    let record = unit.service.creation_record().unwrap();
-    let states = format!("{}/", piece());
-    record
-        .slice_done
-        .iter()
-        .filter_map(|(key, why)| Some((key.strip_prefix(&states)?.to_owned(), why.clone())))
-        .collect()
+/// The first note on `task`'s result.
+fn first_note(task: &TaskRecord) -> String {
+    task.result.as_ref().unwrap().notes[0].clone()
 }
 
 #[test]
@@ -1010,61 +951,31 @@ fn a_part_no_agent_is_known_to_make_is_said_to_be_beyond_repair() {
 }
 
 #[test]
-fn a_slice_s_part_whose_repair_cant_start_is_held_with_why_and_each_missing_state_named() {
-    // No agent draws it any more: held, every state its index lacks.
-    let unit = setting_up("task_0", vec![muse(), brush()]);
+fn a_part_whose_repair_cant_start_is_reported_with_why() {
+    // No agent draws it any more.
+    let unit = animating_unit(vec![muse(), brush()]);
     let mut task = ended("task_0", "gone", TaskStatus::Succeeded);
     unit.service.mend(&mut task, found("sprite"));
     let why = "fighter/knight's sprite could not be made to its contract by gone: no repair \
                could be sent, and repairing stopped: there is no agent \"gone\" any more.";
-    let states = ["cast", "hurt", "idle", "jump", "run"].map(|s| (s.to_string(), why.to_string()));
-    assert_eq!(held_states(&unit), states);
     assert_eq!(task.result.unwrap().notes, [why]);
-    let made = unit.service.setup_made();
-    let held: Vec<&String> = made
-        .iter()
-        .filter(|l| l.starts_with("Media held"))
-        .collect();
-    assert_eq!(held.len(), 1, "{made:?}");
-    assert!(
-        held[0].contains("fighter/knight sprite's jump (fighter/knight's sprite could not"),
-        "{}",
-        held[0]
-    );
-    // A part that is no sprite is held by its slot.
-    let unit = setting_up("task_0", vec![muse(), brush()]);
+    // A part that is no sprite is reported the same way.
+    let unit = animating_unit(vec![muse(), brush()]);
     let mut task = ended("task_0", "gone", TaskStatus::Succeeded);
     unit.service.mend(&mut task, found("notes"));
-    assert_eq!(held_states(&unit)[0].0, "notes");
+    assert!(first_note(&task).starts_with("fighter/knight's notes could not be made"));
     // Its animator waits for a model that draws.
-    let unit = setting_up("task_0", vec![muse()]);
+    let unit = animating_unit(vec![muse()]);
     unit.service.snapshot().unwrap();
     let mut task = ended("task_0", "fighter-animator", TaskStatus::Succeeded);
     unit.service.mend(&mut task, found("sprite"));
     assert!(
-        held_states(&unit)[0]
-            .1
-            .ends_with("repairing stopped: it waits for a model that can make it."),
-        "{:?}",
-        held_states(&unit)
+        first_note(&task).ends_with("repairing stopped: it waits for a model that can make it."),
+        "{}",
+        first_note(&task)
     );
-    // With one, the piece is started where setting up talks, which this
-    // setup has not opened.
-    let unit = setting_up("task_0", vec![muse(), brush()]);
-    unit.service.snapshot().unwrap();
-    let mut task = ended("task_0", "fighter-animator", TaskStatus::Succeeded);
-    unit.service.mend(&mut task, found("sprite"));
-    let why = &held_states(&unit)[0].1;
-    assert!(why.contains(crate::slice::NO_HOME), "{why}");
-    // Outside setting up, in no conversation, the same says so.
-    let unit = Rig::new(Vec::new()).unit();
-    unit.rig.store.inner.save_kind(&fighter()).unwrap();
-    unit.rig
-        .store
-        .inner
-        .save_specialist(&animator("fighter"))
-        .unwrap();
-    unit.rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    // With one, in no conversation, the same says so.
+    let unit = animating_unit(vec![muse(), brush()]);
     unit.service.snapshot().unwrap();
     let mut task = ended("task_0", "fighter-animator", TaskStatus::Succeeded);
     unit.service.mend(&mut task, found("sprite"));
@@ -1086,7 +997,7 @@ fn a_slice_s_part_whose_repair_cant_start_is_held_with_why_and_each_missing_stat
 
 #[test]
 fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_released() {
-    let unit = setting_up("task_r", vec![muse(), brush()]);
+    let unit = animating_unit(vec![muse(), brush()]);
     let diffs = vec![RepairDiff {
         check: "sprite_animation@1 /states".to_string(),
         expected: "the states idle, run, jump, cast, hurt".to_string(),
@@ -1094,17 +1005,16 @@ fn a_repair_the_user_stopped_is_reported_as_stopped_and_one_whose_part_holds_is_
         repair_hint: "draw the missing states run (2 frames)".to_string(),
     }];
     let mut held = entry(true, false, Some("abc"));
-    held.part = Some(piece());
     held.failures.push(Failure {
         task: TaskId("task_0".to_string()),
         diffs: diffs.clone(),
     });
     held.repairs.push(TaskId("task_r".to_string()));
     unit.service.repairs().put(held.clone());
-    // Stopped by the user: nothing more is sent, and the piece is held.
+    // Stopped by the user: nothing more is sent, and the task says so.
     let mut stopped = ended("task_r", "fighter-animator", TaskStatus::Cancelled);
     unit.service.mend(&mut stopped, Checked::default());
-    let why = held_states(&unit)[0].1.clone();
+    let why = first_note(&stopped);
     assert!(
         why.ends_with(": one repair was sent, and repairing stopped: its repair was stopped."),
         "{why}"

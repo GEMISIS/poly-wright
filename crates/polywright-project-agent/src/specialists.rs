@@ -154,27 +154,12 @@ impl Service {
     /// What the agent creator is told setting the project up settled, so
     /// its study reads files only for what this and `project_map` lack: how
     /// the project's work flows and which agent does each part
-    /// ([`Service::workflow_input`]), and the slice it builds first once
-    /// that is planned.
+    /// ([`Service::workflow_input`]).
     pub(crate) fn setup_digest(&self) -> String {
-        let mut parts = vec![format!(
+        format!(
             "How the project's work flows, and which agent does each part:\n{}",
             self.workflow_input().trim()
-        )];
-        let slice = self.creation_record().and_then(|record| record.slice);
-        let said = |key: &str| {
-            let text = slice.as_ref().and_then(|slice| slice[key].as_str());
-            text.map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_string)
-        };
-        if let Some(summary) = said("summary") {
-            parts.push(format!("The first slice the project builds: {summary}"));
-        }
-        if let Some(wire) = said("wire") {
-            parts.push(format!("How that slice comes together: {wire}"));
-        }
-        parts.join("\n\n")
+        )
     }
 
     /// Why `id` cannot name a new project specialist, if it cannot.

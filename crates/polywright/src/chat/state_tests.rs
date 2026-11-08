@@ -1372,7 +1372,7 @@ fn a_model_request_prints_its_choices_and_needs_the_user() {
     let mut state = ChatState::default();
     state.apply(opened(Vec::new(), true));
     state.expect(Wait::Turn);
-    state.apply(step(CreationStep::SliceBuild, StepState::Running));
+    state.apply(step(CreationStep::Jobs, StepState::Running));
     assert!(!state.done());
     let text = state.apply(unknown("cap_1"));
     assert!(

@@ -3,10 +3,9 @@
 #
 # study -> jobs
 #
-# Panels are planned from jobs, not guessed from a description. For a new
-# project it reads the slice PolyWright just built (`slice`: its items, the
-# files its tasks made, the commands that ran); for a project that already
-# exists, the project itself, which is its own slice. Each job says how
+# Panels are planned from jobs, not guessed from a description. It reads
+# the project as it is: its kinds, workflow, agents, project map and files.
+# A new project is blank, so its jobs come from the design. Each job says how
 # often it comes round and whether it needs eyes or hands (a panel) or only
 # a request to an agent. PolyWright keeps the list in
 # `.polywright/local/jobs.json` and hands it to the panel planner.
@@ -40,12 +39,6 @@ description = "The PolyWright project manifest (TOML)."
 binds = [{ region = "project" }]
 
 [[graph.inputs]]
-name = "slice"
-type = { kind = "text", multiline = true }
-description = "What the slice built: its items, the files its tasks made or changed, and how its smoke run went. Empty for a project that already exists: the project is its own slice."
-binds = [{ region = "slice" }]
-
-[[graph.inputs]]
 name = "kinds"
 type = { kind = "text", multiline = true }
 description = "The project's kinds of items, each with its fields, parts and refs; then its agents, with the kinds each consumes and produces."
@@ -74,10 +67,9 @@ total_budget_tokens = 0
 regions = [
     { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The job deriver needs a task: what to work out.", volatility = "stable" },
     { name = "project", kind = "pinned", budget = "2%", volatility = "stable" },
-    { name = "slice", kind = "pinned", budget = "6%", volatility = "stable" },
     { name = "kinds", kind = "pinned", budget = "5%", volatility = "stable" },
     { name = "workflow", kind = "pinned", budget = "2%", volatility = "stable" },
-    { name = "project_map", kind = "pinned", budget = "5%", volatility = "stable" },
+    { name = "project_map", kind = "pinned", budget = "11%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "tree", kind = "pinned", budget = "2%", volatility = "stable", seed = { tools = { calls = [{ tool = "list_dir", args = { path = "." } }] } } },
     # The jobs found so far, each with its evidence. The answer is written
@@ -105,12 +97,14 @@ not a description of it. You only read: you have list_dir, read_file and
 read_files, and nothing that writes or runs a command. Never ask the user
 anything.
 
-Work backwards from what is real: `slice` (the items, files and commands a
-small working version of the project just made; empty when the project
-already existed, then the project itself is the slice), `kinds`,
+Work backwards from what is real: the project as it is, through `kinds`,
 `workflow`, `project_map` and the files. Read a few of the real files
 (read_files takes several at once): an item's record, a scene, a chapter,
-a config the work tunes.
+a config the work tunes. A new project is blank: it has its kinds, its
+agents, its workflow and at most a hello-world skeleton, and no items yet.
+Then its jobs are the ones its design says will recur once the work
+starts, one per kind the user will make and edit and per agent they will
+ask.
 
 For each job the user will do again and again, settle:
 - what they do, in a sentence (tune an enemy's stats, redraw a sprite's

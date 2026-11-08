@@ -129,7 +129,6 @@ fn the_project_agent_shuts_its_backend_down_before_join_returns() {
             bug_filer: specialist("bug-filer"),
             conflict_resolver: specialist("conflict_resolver"),
             project_explorer: specialist("project-explorer"),
-            slice_planner: specialist("slice-planner"),
             job_deriver: specialist("job-deriver"),
             model_designer: specialist("model-designer"),
         },

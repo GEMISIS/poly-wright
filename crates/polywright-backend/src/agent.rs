@@ -64,15 +64,10 @@ pub struct AgentCatalog {
     /// catalog whose explorer has no graph (`null`) maps projects from
     /// PolyWright's scan alone.
     pub project_explorer: SpecialistDefinition,
-    /// The slice planner: plans the smallest working version of a new
-    /// project, end to end, before its panels are planned. Not dispatchable
-    /// itself; setting a project up starts it. A catalog whose slice planner
-    /// has no graph (`null`) sets new projects up without a slice.
-    pub slice_planner: SpecialistDefinition,
-    /// The job deriver: lists the jobs that recur in a project, from its
-    /// slice or from the project as it is, which its panels are planned
-    /// from. Not dispatchable itself. A catalog whose job deriver has no
-    /// graph (`null`) plans panels from the proposal alone.
+    /// The job deriver: lists the jobs that recur in a project, from the
+    /// project as it is, which its panels are planned from. Not
+    /// dispatchable itself. A catalog whose job deriver has no graph
+    /// (`null`) plans panels from the proposal alone.
     pub job_deriver: SpecialistDefinition,
     /// The model designer: designs the project's kinds (each part's
     /// contract and spec) and reviews them against the request, before any
@@ -123,7 +118,6 @@ mod tests {
             bug_filer: specialist("bug-filer", true),
             conflict_resolver: specialist("conflict_resolver", false),
             project_explorer: specialist("project-explorer", true),
-            slice_planner: specialist("slice-planner", true),
             job_deriver: specialist("job-deriver", true),
             model_designer: specialist("model-designer", true),
         }
@@ -157,7 +151,6 @@ mod tests {
         assert_eq!(catalog.specialist("bug-filer"), None);
         assert_eq!(catalog.conflict_resolver.id, "conflict_resolver");
         assert_eq!(catalog.specialist("conflict_resolver"), None);
-        assert_eq!(catalog.specialist("slice-planner"), None);
         assert_eq!(catalog.job_deriver.id, "job-deriver");
     }
 }

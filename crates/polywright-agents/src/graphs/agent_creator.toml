@@ -102,7 +102,7 @@ binds = [{ region = "project_map" }]
 [[graph.inputs]]
 name = "setup"
 type = { kind = "text", multiline = true }
-description = "What setting the project up settled: how its work flows and which agent does each part, and the first slice it builds once that is planned."
+description = "What setting the project up settled: how its work flows and which agent does each part."
 binds = [{ region = "setup" }]
 
 [[graph.inputs]]
@@ -218,8 +218,8 @@ Before designing anything, learn what the specialist will work with in THIS
 project:
 1. Start from what you already have: `project_map` (what PolyWright's
    explorer found: the kind of work, every area, its workflows and tools,
-   and which agents suit that work), `setup` (how the project's work flows,
-   which agent does each part, and the slice it builds first), `kinds`,
+   and which agents suit that work), `setup` (how the project's work flows
+   and which agent does each part), `kinds`,
    `tree`, `architecture` and `project`. Read files only for what these
    don't say, and never re-read what they say. A new project's map counts
    few or no files: there is little to read, so don't list folders that

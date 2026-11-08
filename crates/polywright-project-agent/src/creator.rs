@@ -185,7 +185,7 @@ impl Service {
         let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
         record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args);
-        record.slice_first = self.slice_first();
+        record.jobs_first = self.jobs_first();
         record.live_view = Some(proposal.args.live_view.trim().to_string())
             .filter(|view| scaffolds && !view.is_empty());
         self.begin_record(record);
@@ -251,10 +251,10 @@ impl Service {
     ) {
         let scaffolds = proposal.scaffolds();
         let args = proposal.args;
-        // Set up slice first, the panels wait for the jobs; otherwise their
-        // designer starts once the scaffold lands.
-        if self.slice_first() {
-            self.announce_slice_steps(proposal.mode);
+        // Set up through its jobs, the panels wait for the jobs; otherwise
+        // their designer starts once the scaffold lands.
+        if self.jobs_first() {
+            self.announce_setup_steps();
         } else {
             self.state().starting_panels = Some(starting_request(&args));
         }
@@ -279,7 +279,7 @@ impl Service {
                     specialist: SCAFFOLDER.to_string(),
                     title: format!("Set up {}", args.name),
                     task: args.starting_setup,
-                    constraints: Vec::new(),
+                    constraints: self.scaffold_constraints(),
                     acceptance: Vec::new(),
                     live_view: false,
                     items: Vec::new(),
@@ -421,12 +421,12 @@ impl Service {
             );
         }
         fresh.queue = carried;
-        let slice_first = self
+        let jobs_first = self
             .creation_record()
-            .is_some_and(|record| record.slice_first);
-        // Set up slice first, the designer waits for the jobs; otherwise it
+            .is_some_and(|record| record.jobs_first);
+        // Set up through its jobs, the designer waits for them; otherwise it
         // starts with the request the proposal left, or says there is none.
-        let designer = match (slice_first, state.starting_panels.take()) {
+        let designer = match (jobs_first, state.starting_panels.take()) {
             (true, _) => Designer::Held,
             (false, Some(request)) => Designer::Waiting(request),
             (false, None) => Designer::Ended(NO_PANELS_MADE.to_string()),
@@ -437,6 +437,22 @@ impl Service {
         self.opened(state, &id);
         self.change_record(&mut |record| record.agent = Some(id.clone()));
         id
+    }
+}
+
+/// What the scaffolder is told it must never do, before the folders.
+pub(crate) const KIND_FOLDERS: &str = "Never write inside these folders: they belong to the \
+    project's kinds of items, which only its agents and panels fill, never the starting setup:";
+
+impl Service {
+    /// What the scaffolder must not do: write inside a kind's folder
+    /// ([`KIND_FOLDERS`]); nothing when the project has no such folder.
+    pub(crate) fn scaffold_constraints(&self) -> Vec<String> {
+        let folders = self.kind_folders();
+        match folders.is_empty() {
+            true => Vec::new(),
+            false => vec![format!("{KIND_FOLDERS} {}.", folders.join(", "))],
+        }
     }
 }
 

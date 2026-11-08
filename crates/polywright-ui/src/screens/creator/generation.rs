@@ -1,5 +1,5 @@
-//! The last step, "Generate workspace": three phases (design, first slice,
-//! workspace), one bar and one line saying what is happening now, driven
+//! The last step, "Generate workspace": two phases (design, workspace),
+//! one bar and one line saying what is happening now, driven
 //! by `CreationProgress`; then the way into the project. Every step still
 //! has its row behind "All steps", and a step that failed or waits for the
 //! user's OK shows its row at once.
@@ -67,8 +67,8 @@ pub(crate) const EARLY_NOTE: &str =
 
 /// Whether the project can be opened before setting it up is over: its
 /// scaffold has landed (or it had none), and a later step is running: its
-/// panels, or, set up slice first, its slice and jobs, whose questions are
-/// answered in the project's conversation.
+/// panels or its jobs, whose questions are answered in the project's
+/// conversation.
 pub(crate) fn open_early(creation: &Creation) -> bool {
     let state = |step: CreationStep| {
         let known = creation.steps.iter().find(|known| known.step == step);
@@ -89,7 +89,7 @@ pub(crate) fn open_early(creation: &Creation) -> bool {
 pub(crate) const RETRY_PANELS: &str = "Suggest 2–4 starting panels for this project.";
 
 /// The steps a flow shows, in order: every setup's three, and the steps a
-/// slice-first setup reports; an existing folder has nothing to scaffold. Version control is never one of them:
+/// jobs-first setup reports; an existing folder has nothing to scaffold. Version control is never one of them:
 /// the Project Creator asks about it in the interview, and only when the
 /// project needs it.
 fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {

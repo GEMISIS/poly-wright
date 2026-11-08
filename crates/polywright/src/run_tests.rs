@@ -1093,9 +1093,9 @@ fn setting_up() -> FakeService {
                     turn: TurnId("turn_1".to_string()),
                 },
                 progress(CreationStep::SaveConfig, StepState::Done),
-                progress(CreationStep::SliceBuild, StepState::Running),
+                progress(CreationStep::Jobs, StepState::Running),
                 Event::CreationDoing {
-                    step: CreationStep::SliceBuild,
+                    step: CreationStep::Jobs,
                     doing: Doing {
                         stage: Some("build".to_string()),
                         tool: Some("write_file".to_string()),
@@ -1124,7 +1124,7 @@ fn setting_up() -> FakeService {
                         model: "tune-1".to_string(),
                     },
                 },
-                progress(CreationStep::SliceBuild, StepState::Done),
+                progress(CreationStep::Jobs, StepState::Done),
                 Event::CreationFinished {
                     conversation: ConversationId("agent_1".to_string()),
                     made: Vec::new(),
@@ -1168,8 +1168,8 @@ fn new_cli_scripts_a_whole_setup_and_leaves_once_it_is_over() {
         "note: Reading the Meta key from the keychain (dev.leviath.lev): approve the macOS \
          prompt if one appears.\n",
         "note: PolyWright no longer keeps routing rules of its own.\nSetup:\n",
-        "setup: Save the configuration: done\nsetup: Build the slice: running\n  Build the \
-         slice: Building, writing files\n",
+        "setup: Save the configuration: done\nsetup: Jobs: running\n  Jobs: Building, \
+         writing files\n",
         "model request 1, for Theme composer: needs a model that can write audio/* for music.\n",
         "/research 1 lets PolyWright search the web for one",
         "model request 1: searching the web for a model...\n",
@@ -1177,7 +1177,7 @@ fn new_cli_scripts_a_whole_setup_and_leaves_once_it_is_over() {
          tune-1; serves: music; Rhai script: needed.\n",
         "/script approve 1 runs it;",
         "model request 1 met: tune-1.\n",
-        "Setup finished:\n  Save the configuration: done\n  Build the slice: done\n",
+        "Setup finished:\n  Save the configuration: done\n  Jobs: done\n",
         crate::chat::state::SET_UP,
     ] {
         assert!(out.contains(expected), "{expected:?} not in:\n{out}");

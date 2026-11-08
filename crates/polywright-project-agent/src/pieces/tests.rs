@@ -132,6 +132,17 @@ fn a_tile_set_s_tiles_are_six_pieces_at_the_layout_s_files() {
     assert_eq!(job.pieces[5].path, "art/tiles/pond-tiles-flower.png");
     assert_eq!(job.pieces[0].look, "short green grass");
     assert_eq!(job.pieces[1].name.as_deref(), Some("dirt"));
+    let sent = inputs(&job);
+    assert!(
+        sent.iter()
+            .any(|(_, text)| text.ends_with("it looks like this: short green grass")),
+        "{sent:?}"
+    );
+    assert!(
+        sent.iter()
+            .any(|(_, text)| text.ends_with("draw it as the task describes it.")),
+        "{sent:?}"
+    );
     // With no slot named, the one picture part of the kind is filled, and
     // the item's own pieces are the set.
     let mut unnamed = tiles_task();

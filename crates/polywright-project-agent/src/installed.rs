@@ -14,12 +14,9 @@
 //! it is on `PATH`, by its full path when it is installed elsewhere
 //! ([`programs::shell_word`]), or that it is not installed. The programs
 //! are the ones the project names, never a list of PolyWright's own: the
-//! first word of each command its map, its slice's checks, its jobs and
-//! its command items run, and of each tool its manifest lists. And each
-//! command a task is told to run calls its program that way
-//! ([`Service::callable`]).
+//! first word of each command its map, its jobs and its command items
+//! run, and of each tool its manifest lists.
 
-use polywright_backend::tools::SlicePlanned;
 use polywright_core::programs;
 
 use crate::service::Service;
@@ -40,17 +37,13 @@ impl Service {
     /// each with whether a command runs it: the first word of each command
     /// the project runs, then of each tool its manifest lists, lowercased.
     pub(crate) fn named_programs(&self) -> Vec<(String, bool)> {
-        let plan = self
-            .creation_record()
-            .and_then(|record| record.slice)
-            .and_then(|slice| serde_json::from_value::<SlicePlanned>(slice).ok());
         let jobs = self.store.load_jobs().ok().flatten().unwrap_or_default();
         let jobs: Vec<(String, Vec<String>)> = jobs
             .jobs
             .into_iter()
             .map(|job| (job.title, job.commands))
             .collect();
-        let sources = crate::seed_commands::sources(&self.project_map(), plan.as_ref(), &jobs);
+        let sources = crate::seed_commands::sources(&self.project_map(), &jobs);
         let commands = sources
             .iter()
             .filter_map(|(_, text)| programs::program_of(text).map(str::to_owned));
@@ -99,11 +92,6 @@ impl Service {
             true => String::new(),
             false => format!("{PROGRAMS_LEAD}\n{}", lines.join("\n")),
         }
-    }
-
-    /// `command` as a task's shell runs it here ([`programs::callable`]).
-    pub(crate) fn callable(&self, command: &str) -> String {
-        programs::callable(command, &self.surroundings.path, &self.surroundings.apps)
     }
 
     /// Tell `launch`'s task how a shell here calls the programs the project
