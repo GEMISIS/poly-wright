@@ -29,11 +29,8 @@
 //! wrong, not the run: so the loop ends with a report to whoever asked
 //! ([`Service::report`]), never a fourth try. In a conversation, the report
 //! is posted and the Project Agent is given a turn on it, so it can change
-//! the spec, the agent or the ask, or put it to the user. For a piece of
-//! setting a project up slice first, the report is held in the creation
-//! record ([`held_key`]), where the setup summary and the gap review read
-//! it. A fresh task on the same part (one that is no repair) starts a fresh
-//! loop.
+//! the spec, the agent or the ask, or put it to the user. A fresh task on
+//! the same part (one that is no repair) starts a fresh loop.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -56,7 +53,7 @@ use serde_json::Value;
 use crate::conversation::Queued;
 use crate::designing::Ready;
 use crate::service::Service;
-use crate::slice::setup_args;
+use crate::setup_flow::setup_args;
 use crate::tasks::Launch;
 use crate::turn::conversation;
 
@@ -144,9 +141,6 @@ pub(crate) struct Repair {
     /// Whether repairing has stopped and whoever asked was told.
     #[serde(default)]
     pub(crate) exhausted: bool,
-    /// The piece of setting up the part plays, when it plays one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) part: Option<String>,
     /// The conversation the part was asked in, when it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) conversation: Option<ConversationId>,
@@ -242,11 +236,6 @@ impl Repairs {
             .cloned()
     }
 
-    /// Whether `task` is a repair this ledger sent.
-    pub(crate) fn is_repair(&self, task: &TaskId) -> bool {
-        self.lock().values().any(|repair| repair.sent(task))
-    }
-
     /// Keep `repair`, over the entry it replaces.
     pub(crate) fn put(&self, repair: Repair) {
         let mut held = self.lock();
@@ -274,13 +263,6 @@ impl Repairs {
             self.save(&held);
         }
     }
-}
-
-/// The key a state (or the slot) of the slice's piece `part` that could
-/// not be made is held under in the creation record's `slice_done`, with
-/// why.
-pub(crate) fn held_key(part: &str, state: &str) -> String {
-    format!("{part}/{state}")
 }
 
 /// `errors`, found checking `record`'s part `slot` (of `contract`), as the
@@ -519,18 +501,6 @@ impl Service {
         &self.panels.repairs
     }
 
-    /// The slice's media piece `task` plays in setting up, while setting
-    /// up is under way.
-    fn media_part(&self, task: &TaskId) -> Option<String> {
-        let record = self.creation_record().filter(|record| !record.finished)?;
-        let media = format!("{}media_", polywright_core::creation::SLICE_PART);
-        record
-            .tasks
-            .iter()
-            .find(|(part, id)| *id == task && part.starts_with(&media))
-            .map(|(part, _)| part.clone())
-    }
-
     /// Push the slices that show `item` again: its parts' status changed.
     fn holds_changed(&self, item: &ItemKey) {
         self.refresh_slices(&Changed {
@@ -603,7 +573,6 @@ impl Service {
                 running: false,
                 sha256: None,
                 exhausted: false,
-                part: self.media_part(&record.id),
                 conversation: record.conversation.clone(),
             })
         };
@@ -719,9 +688,8 @@ impl Service {
     }
 
     /// Start the repair of `repair`'s part by its agent, told the last
-    /// shortfall, on the item and slot it fills; as the slice's piece when
-    /// the part plays one, else in the conversation `record` belongs to.
-    /// Err says why it couldn't start.
+    /// shortfall, on the item and slot it fills, in the conversation
+    /// `record` belongs to. Err says why it couldn't start.
     fn start_repair(
         self: &Arc<Self>,
         record: &TaskRecord,
@@ -757,9 +725,6 @@ impl Service {
         args.target = Some(item.to_string());
         args.slot = Some(slot.to_owned());
         args.animation = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
-        if let Some(part) = &repair.part {
-            return self.launch_part(part, args, definition, Vec::new());
-        }
         let conversation: ConversationId = record
             .conversation
             .clone()
@@ -781,9 +746,8 @@ impl Service {
 
     /// Repairing `repair`'s part has stopped (`why`, or the cap): tell
     /// whoever asked for it, in detail. In the conversation it was asked
-    /// in, the report is posted and the Project Agent takes a turn on it;
-    /// for a piece of setting up, it is held in the creation record. The
-    /// task's card says so too, and the part now reads as breaking its
+    /// in, the report is posted and the Project Agent takes a turn on it.
+    /// The task's card says so too, and the part now reads as breaking its
     /// contract.
     fn report(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair, why: Option<String>) {
         repair.exhausted = true;
@@ -798,22 +762,13 @@ impl Service {
         let first = text.lines().next().unwrap_or_default().to_owned();
         let result = record.result.get_or_insert_with(Default::default);
         result.notes.push(first.clone());
-        // A piece of setting up is the setup's to hear of: its summary and
-        // the gap review read what is held. Anything else was asked in a
-        // conversation, where the Project Agent takes it up.
-        let posted = match &repair.part {
-            Some(part) => {
-                self.hold_piece(part, &repair, &first);
-                false
-            }
-            None => {
-                let home = record
-                    .conversation
-                    .clone()
-                    .or_else(|| repair.conversation.clone());
-                home.is_some_and(|id| self.post_report(&id, &text))
-            }
-        };
+        // The part was asked in a conversation, where the Project Agent
+        // takes it up; with none, the user hears.
+        let home = record
+            .conversation
+            .clone()
+            .or_else(|| repair.conversation.clone());
+        let posted = home.is_some_and(|id| self.post_report(&id, &text));
         if !posted {
             self.warn(first);
         }
@@ -821,27 +776,6 @@ impl Service {
         let item = repair.item.clone();
         self.repairs().put(repair);
         self.holds_changed(&item);
-    }
-
-    /// Hold `repair`'s part in the creation record as the slice's piece
-    /// `part`: each state a sprite still lacks under its own key, else the
-    /// slot, with `why`.
-    fn hold_piece(&self, part: &str, repair: &Repair, why: &str) {
-        let (_, spec, index) = self.part_shape(&repair.item, &repair.slot);
-        let states: Vec<String> = spec
-            .map(|spec| Self::sprite_ask(&spec, index.as_ref()).states)
-            .unwrap_or_default();
-        let held = match states.is_empty() {
-            true => vec![repair.slot.clone()],
-            false => states,
-        };
-        self.change_record(&mut |record| {
-            for state in &held {
-                record
-                    .slice_done
-                    .insert(held_key(part, state), why.to_owned());
-            }
-        });
     }
 
     /// Post `text` in the conversation `id` and give the Project Agent a

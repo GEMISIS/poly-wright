@@ -28,6 +28,7 @@ use polywright_core::item::{ItemKey, ItemRecord, PartRef};
 use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::contracts::files;
+use serde_json::Value;
 
 use crate::service::Service;
 
@@ -149,6 +150,14 @@ impl Service {
         bytes: &[u8],
     ) -> Option<Result<String, Vec<ContractError>>> {
         files::check_part(catalog, record, slot, bytes, &|key| self.lookup(key))
+    }
+
+    /// What whoever writes `record`'s part `slot` is told of it, as one
+    /// JSON object ([`files::part_context`]); `None` when the part names no
+    /// contract or its spec isn't complete.
+    pub(crate) fn part_context(&self, record: &ItemRecord, slot: &str) -> Option<Value> {
+        let (catalog, _) = self.kinds().ok()?;
+        files::part_context(&catalog, record, slot, &|key| self.lookup(key))?.ok()
     }
 
     /// The problems of `record`'s parts, read from the project

@@ -353,3 +353,33 @@ fn the_pass_flags_a_set_missing_a_piece_or_holding_an_extra_one() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert!(lines[0].contains("/pieces"), "{lines:?}");
 }
+
+#[test]
+fn a_writer_is_told_the_part_s_contract_spec_and_tiles_as_json() {
+    let rig = rig();
+    let unit = rig.unit();
+    let context = unit.service.part_context(&level_item(), "tilemap").unwrap();
+    assert_eq!(context["contract"], "tile_map@1");
+    assert_eq!(context["spec"]["width"], 3);
+    assert_eq!(context["tileset"]["item"], "meadow");
+    assert_eq!(context["tileset"]["tiles"], json!(["grass", "flower"]));
+    assert!(context["file_schema"]["properties"]["grid"].is_object());
+    // A map that links no set says so; a part with no contract says nothing.
+    let alone = unit
+        .service
+        .part_context(&item("level/alone"), "tilemap")
+        .unwrap();
+    assert!(alone["tileset"].is_null());
+    assert!(
+        unit.service
+            .part_context(&level_item(), "nothing")
+            .is_none()
+    );
+    // Without the kinds, nothing is said.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(
+        unit.service
+            .part_context(&level_item(), "tilemap")
+            .is_none()
+    );
+}
