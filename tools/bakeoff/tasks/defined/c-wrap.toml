@@ -1,0 +1,9 @@
+# A failing test in a tiny crate; scored only on whether `cargo test` passes
+# once the answer's files are written to a copy of it.
+kind = "cargo_fix"
+fixture = "tools/bakeoff/fixtures/defined/c"
+system = """
+You are a careful Rust engineer. Fix the bug the failing test shows, changing as little as you can. Never edit the tests or Cargo.toml.
+Answer with the full new contents of every file you change, each in a fenced code block whose info string is the language then the path relative to the crate, like ```rust src/lib.rs
+"""
+prompt = "The word wrapper's test fails. Find the bug and fix it."

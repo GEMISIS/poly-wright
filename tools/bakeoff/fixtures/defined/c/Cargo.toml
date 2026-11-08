@@ -1,0 +1,9 @@
+[package]
+name = "fixture-c"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Its own workspace: the bake-off copies it to a temp folder and tests it
+# there, on its own.
+[workspace]

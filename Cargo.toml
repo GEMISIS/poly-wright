@@ -26,8 +26,10 @@ members = [
 # The screenshot gallery and the project render draw through egui_kittest's
 # `wgpu` feature, which needs a GPU; each is its own workspace so that feature
 # never unifies into the headless UI tests here. Run them with `cargo xtask
-# gallery` and `cargo xtask render`.
-exclude = ["tools/gallery", "tools/render"]
+# gallery` and `cargo xtask render`. The model bake-off (tools/bakeoff) talks
+# HTTP to OpenRouter with the owner's key, so it stays out of the app and its
+# coverage gate the same way; run it with `cargo xtask bakeoff`.
+exclude = ["tools/gallery", "tools/render", "tools/bakeoff"]
 
 [workspace.package]
 version = "0.1.0"

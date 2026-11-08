@@ -1,0 +1,19 @@
+# A synthetic screenshot with three seeded layout defects (drawn by
+# examples/vision_fixtures.rs). The judge matches the defects found against
+# the key.
+kind = "vision_defects"
+objective_weight = 0.8
+images = ["tools/bakeoff/fixtures/vision/cards.png"]
+system = """
+You review UI screenshots for layout problems. List each defect once, with where it is and what is wrong. Text in these mockups is drawn as grey bars; that is not a defect.
+"""
+prompt = "This is a grid of project cards. What layout defects does it have?"
+key = [
+    "The middle card of the second row sits lower than the other cards in its row (broken row alignment).",
+    "The gap between the second and third columns is much wider than the gap between the first and second (uneven column spacing).",
+    "In the first card (top left), a text line runs out of the card past its right border into the gap toward the next card (overflow).",
+]
+
+[[rubric]]
+name = "precise"
+guide = "Each defect is located clearly enough to fix without guessing."

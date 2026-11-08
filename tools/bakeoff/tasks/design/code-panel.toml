@@ -1,0 +1,27 @@
+# A panel design over samples/todo-web's items. Objective: the spec parses
+# and passes panel-spec's validation against those items (the panel guide
+# and the item list are appended to the prompt). The judge scores the rest.
+kind = "panel_design"
+objective_weight = 0.5
+system = """
+You design PolyWright panels. Answer with exactly one panel spec in a ```yaml fenced block, then at most three sentences on why it is laid out that way.
+"""
+prompt = """
+Design the Code panel for this small todo-list web app: the person picks one of the project's code files from a list, reads and edits it with plenty of room, and can run the tests without leaving the panel. Only the project's code files belong in the list, not its README.
+"""
+files = ["samples/todo-web/README.md"]
+judge_notes = """
+A strong answer: a browser-style or split layout with a narrow file list (view.table or view.tree bound to {items: [file]}, filtered to js/html/css/json with the extensions prop or similar) and a wide view.text_doc bound to the selected file (bind: {item: $file}) with ctl.text_edit; a selection declared and written by ctl.select; a Run tests button (ctl.run on command/test) in the header. Binding sample rows, non-existent items, or a status line for the button is a fault.
+"""
+
+[[rubric]]
+name = "hierarchy"
+guide = "The editor gets most of the room; the list is narrow; the Run button sits where it reads as the panel's action."
+
+[[rubric]]
+name = "job_fit"
+guide = "Every part of the brief is met (pick, read, edit, run tests; code files only) and nothing unasked-for clutters it."
+
+[[rubric]]
+name = "binds_real_items"
+guide = "It binds only the project's real kinds and items (file, command/test), never invented ones."

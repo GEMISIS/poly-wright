@@ -1,0 +1,24 @@
+# A codebase question over samples/todo-web with path:line answers. The
+# judge matches the locations the candidate gives against the key.
+kind = "code_question"
+objective_weight = 0.7
+files = ["samples/todo-web/todo.js", "samples/todo-web/app.js"]
+system = """
+You investigate codebases. Answer with each location as path:line (or path:start-end) and one sentence on what happens there. Only cite lines you have read.
+"""
+prompt = """
+Typing only spaces and pressing Enter adds nothing, and the spaces stay in the input box. Is that deliberate? Trace exactly why it happens, step by step.
+"""
+key = [
+    "samples/todo-web/app.js:73-75: the form's submit handler prevents the reload and calls add(todos, input.value, newId()).",
+    "samples/todo-web/todo.js:21-22: add trims the text and, when it is blank, returns the very same todos array (deliberate, per the doc comment at todo.js:16-19).",
+    "samples/todo-web/app.js:76-77: `if (next === todos) return;` returns before `input.value = \"\"`, so the box keeps its text and nothing is saved or redrawn.",
+]
+
+[[rubric]]
+name = "accuracy"
+guide = "Every cited line says what the answer claims; no invented code or files."
+
+[[rubric]]
+name = "explanation"
+guide = "It answers whether it is deliberate, and why the input keeps its text, plainly."
