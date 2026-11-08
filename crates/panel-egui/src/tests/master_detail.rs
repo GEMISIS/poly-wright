@@ -315,19 +315,33 @@ fn editing_a_field_reports_a_set_field_when_it_settles() {
 }
 
 #[test]
-fn invoke_asks_for_its_prompt_first_and_starts_only_with_one() {
-    let mut harness = brand_harness();
-    assert!(harness.query_by_label("What to change").is_none());
+fn invoke_with_a_template_naming_what_the_panel_hasnt_errors_and_starts_nothing() {
+    let yaml = BRAND.replace("Change {{item.title}}", "Change {{item.nope}}");
+    let mut harness = panel_harness(
+        view_of(&yaml, None),
+        FakeHost::brand(),
+        egui::vec2(1000.0, 800.0),
+    );
+    click_row(&mut harness, "Primary logo");
+    harness.state_mut().taken();
     harness.get_by_label("Ask Brand asset maker").click();
     harness.run_ok();
-    assert!(harness.query_by_label("What to change").is_some());
-    let start = harness.get_by_label(crate::packs::invoke::START);
-    assert!(start.accesskit_node().is_disabled());
-    // Cancel puts the question away, asking nothing.
-    harness.get_by_label(crate::packs::invoke::CANCEL).click();
-    harness.run_ok();
-    assert!(harness.query_by_label("What to change").is_none());
-    assert!(harness.state_mut().taken().invokes.is_empty());
+    let out = harness.state_mut().taken();
+    assert!(out.invokes.is_empty());
+    assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+    let error = &out.errors[0];
+    assert_eq!(error.code, panel_spec::ErrorCode::TemplateError);
+    assert!(error.message.contains("{{item.nope}}"), "{}", error.message);
+    assert_eq!(error.at.panel.as_deref(), Some("brand-assets"));
+    assert_eq!(error.at.component.as_deref(), Some("preview"));
+    assert_eq!(error.at.pack.as_deref(), Some("ctl.invoke"));
+    // The button stays on: nothing started, so there is nothing to wait for.
+    assert!(
+        !harness
+            .get_by_label("Ask Brand asset maker")
+            .accesskit_node()
+            .is_disabled()
+    );
 }
 
 #[test]
@@ -337,20 +351,17 @@ fn invoke_asks_the_agent_with_the_selection_and_never_mutates() {
     harness.state_mut().taken();
     harness.get_by_label("Ask Brand asset maker").click();
     harness.run_ok();
-    harness.get_by_label("What to change").focus();
-    harness.run_ok();
-    harness
-        .get_by_label("What to change")
-        .type_text("Make it bluer");
-    harness.run_ok();
-    harness.get_by_label(crate::packs::invoke::START).click();
-    harness.run_ok();
     let out = harness.state_mut().taken();
     assert_eq!(
         out.invokes,
         [InvokeRequest {
             agent: "brand-asset-maker".into(),
-            prompt: "Make it bluer".into(),
+            // Rendered from the picked asset: its title, and its rights
+            // notes in the section since it has some.
+            prompt: "Change Primary logo (Ours)".into(),
+            template: "Change {{item.title}}{{#item.rights_notes}} ({{item.rights_notes}})\
+                       {{/item.rights_notes}}"
+                .into(),
             items: vec![LOGO.into()],
             // The detail view is bound to the picked asset: its button is
             // about that one.
@@ -362,6 +373,7 @@ fn invoke_asks_the_agent_with_the_selection_and_never_mutates() {
     );
     assert!(out.submissions.is_empty());
     assert!(out.runs.is_empty());
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
 }
 
 #[test]

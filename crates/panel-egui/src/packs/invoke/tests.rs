@@ -1,5 +1,5 @@
-//! The agent and run buttons: fixed contexts, asking for a prompt, and
-//! their live states.
+//! The agent and run buttons: fixed contexts, prompts rendered from their
+//! templates at the press, and their live states.
 
 use egui::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -155,23 +155,29 @@ fn a_press_the_host_never_heard_of_is_let_go() {
 const SELECTED: &str = r#"
 panel_id: pick
 title: Pick
-layout: { single: list }
+layout: { split: { direction: horizontal, a: list, b: details } }
 selections:
   asset: { kind: brand_asset }
   other: { }
 header:
-  - controllers: [{ pack: ctl.invoke, agent: maker, item: $asset, label: "Redo" }]
-  - controllers: [{ pack: ctl.invoke, agent: maker, item: $other, label: "Other" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, item: $asset, label: "Redo", prompt: "Redo {{item.title}}{{^item.approved}} (not approved yet){{/item.approved}}" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, item: $other, label: "Other", prompt: "Other" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, label: "Scoped", prompt: "{{selection.asset.title}} / {{slot.details.type}} / {{#selection.other}}some{{/selection.other}}{{^selection.other}}none{{/selection.other}}" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, label: "Broken", prompt: "{{item.nope}}" }]
+  - controllers: [{ pack: ctl.invoke, agent: maker, label: "Listed", prompt: "{{#slot.list}}{{title}}; {{/slot.list}}" }]
 components:
   - slot: list
     component: view.table
     bind: { items: [brand_asset] }
     props: { columns: [title] }
     controllers: [{ pack: ctl.select, into: asset }]
+  - slot: details
+    component: view.item_card
+    bind: { item: $asset }
 "#;
 
 #[test]
-fn a_selection_button_works_on_what_is_selected_and_asks_its_prompt_first() {
+fn a_selection_button_renders_its_template_from_what_is_selected() {
     let mut h = harness(SELECTED, FakeHost::brand(), None);
     assert!(h.query_by_label("Select a brand asset first").is_some());
     assert!(h.query_by_label(SELECT_ONE).is_some());
@@ -181,19 +187,68 @@ fn a_selection_button_works_on_what_is_selected_and_asks_its_prompt_first() {
     h.run_ok();
     h.get_by_label("Redo").click();
     h.run_ok();
-    // No preset prompt: it asks, with the default placeholder.
-    h.get_by_label(WHAT).focus();
-    h.run_ok();
-    h.get_by_label(WHAT).type_text("Bolder");
-    h.run_ok();
-    h.get_by_label(START).click();
-    h.run_ok();
     let out = h.state_mut().taken();
     assert_eq!(out.invokes.len(), 1);
     assert_eq!(out.invokes[0].items, [LOGO]);
-    assert_eq!(out.invokes[0].prompt, "Bolder");
+    // One click: the template rendered from the logo's fields, its unset
+    // `approved` taking the inverted branch.
+    assert_eq!(
+        out.invokes[0].prompt,
+        "Redo Primary logo (not approved yet)"
+    );
     assert!(out.invokes[0].only);
     assert_eq!(out.invokes[0].slot, None);
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+}
+
+#[test]
+fn a_template_sees_the_selections_and_the_other_components() {
+    let mut h = harness(SELECTED, FakeHost::brand(), None);
+    h.get_by_role_and_label(Role::Button, "App icon").click();
+    h.run_ok();
+    h.get_by_label("Scoped").click();
+    h.run_ok();
+    h.get_by_label("Listed").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    let prompts: Vec<&str> = out.invokes.iter().map(|ask| ask.prompt.as_str()).collect();
+    assert_eq!(
+        prompts,
+        [
+            "App icon / icon / none",
+            "Honolulu shoreline reference; App icon; Primary logo; "
+        ]
+    );
+    assert!(out.errors.is_empty(), "{:?}", out.errors);
+}
+
+#[test]
+fn a_template_naming_what_the_panel_hasnt_errors_at_the_press_and_starts_nothing() {
+    let mut h = harness(SELECTED, FakeHost::brand(), None);
+    h.get_by_label("Broken").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert!(out.invokes.is_empty());
+    assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
+    assert_eq!(out.errors[0].code, panel_spec::ErrorCode::TemplateError);
+    assert!(
+        out.errors[0].message.contains("{{item.nope}}"),
+        "{}",
+        out.errors[0].message
+    );
+    assert_eq!(out.errors[0].at.panel.as_deref(), Some("pick"));
+    assert_eq!(out.errors[0].at.component.as_deref(), Some("header[3]"));
+    // Nothing started: the button is on, and says nothing is starting.
+    assert!(!disabled(&h, "Broken"));
+    assert!(h.query_by_label(STARTING).is_none());
+}
+
+#[test]
+fn a_button_with_no_template_is_off_and_says_so() {
+    let yaml = SELECTED.replace(r#", prompt: "Other""#, "");
+    let h = harness(&yaml, FakeHost::brand(), None);
+    assert!(disabled(&h, "Other"));
+    assert!(h.query_by_label(NO_PROMPT).is_some());
 }
 
 const RUNNER: &str = r#"

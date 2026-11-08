@@ -254,7 +254,7 @@ layout: { single: main }
 header:
   - component: view.agent_status
     bind: { item: agent/painter }
-  - controllers: [{ pack: ctl.invoke, agent: painter }, { pack: ctl.invoke, agent: singer }]
+  - controllers: [{ pack: ctl.invoke, agent: painter, prompt: Go }, { pack: ctl.invoke, agent: singer, prompt: Go }]
 components:
   - slot: main
     component: view.field_grid
@@ -527,6 +527,7 @@ header:
         agent: level-designer
         item: $level
         label: Relayout route
+        prompt: "Lay out {{item.title}}'s route again"
         slot: tilemap
 components:
   - slot: levels
@@ -662,10 +663,10 @@ selections:
 header:
   - component: view.agent_status
     bind: { item: agent/composer }
-  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, label: Compose loop }]
+  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, label: Compose loop, prompt: Go }]
   - component: view.agent_status
     bind: { item: agent/designer }
-  - controllers: [{ pack: ctl.invoke, agent: designer, item: $effect, label: Make clip }]
+  - controllers: [{ pack: ctl.invoke, agent: designer, item: $effect, label: Make clip, prompt: Go }]
 components:
   - slot: tracks
     component: view.table

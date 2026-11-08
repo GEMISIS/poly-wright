@@ -54,11 +54,11 @@ components:
   - slot: frog
     component: view.item_card
     bind: { item: sprite/frog }
-    controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: "Draw the sheet again", label: "Regenerate" }]
+    controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: "Draw {{item.title}}'s sheet again", label: "Regenerate" }]
   - slot: beetle
     component: view.item_card
     bind: { item: sprite/beetle }
-    controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: sprite/beetle, slot: sheet, prompt: "Draw the sheet again", label: "Regenerate" }]
+    controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: sprite/beetle, slot: sheet, prompt: "Draw {{item.title}}'s sheet again", label: "Regenerate" }]
 "#;
 
 /// A header of buttons around an agent's status, over a table.
@@ -70,8 +70,8 @@ header:
   - component: view.agent_status
     bind: { item: agent/sprite-artist }
   - controllers: [{ pack: ctl.create, kind: sprite, label: "New sprite" }]
-  - controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: "Draw the sheet again", label: "Regenerate frog" }]
-  - controllers: [{ pack: ctl.invoke, agent: level-designer, item: sprite/beetle, prompt: "Place it", label: "Place beetle" }]
+  - controllers: [{ pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: "Draw {{item.title}}'s sheet again", label: "Regenerate frog" }]
+  - controllers: [{ pack: ctl.invoke, agent: level-designer, item: sprite/beetle, prompt: "Place {{item.title}} in the level", label: "Place beetle" }]
   - controllers: [{ pack: ctl.run, command: command/build, label: "Build" }]
   - controllers: [{ pack: ctl.run, command: command/play, label: "Play" }]
   - controllers: [{ pack: ctl.run, command: command/test, label: "Run tests" }]

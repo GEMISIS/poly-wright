@@ -59,7 +59,7 @@ pub fn scenes() -> Vec<Scene> {
                 "Asset card",
                 "view.item_card",
                 "{ item: brand_asset/honolulu-shoreline }",
-                "    controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, prompt: \"What to change\", label: \"Ask the maker\" }]\n",
+                "    controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, prompt: \"Rework {{item.title}}\", label: \"Ask the maker\" }]\n",
             ),
         ),
         scene(

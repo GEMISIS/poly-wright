@@ -555,7 +555,7 @@ fn what_is_of_no_kind_fails_with_the_kind_to_declare() {
     let decls = "  any: {}\n";
     let button = only(&with_selections(
         decls,
-        "    controllers: [{ pack: ctl.invoke, agent: artist, item: $any, slot: image }]\n",
+        "    controllers: [{ pack: ctl.invoke, agent: artist, item: $any, slot: image, prompt: Go }]\n",
     ));
     assert!(
         button.message.starts_with("$any declares no kind"),
@@ -563,7 +563,7 @@ fn what_is_of_no_kind_fails_with_the_kind_to_declare() {
         button.message
     );
     let slot = only(&single(
-        "    component: view.gallery\n    bind: { linked: [\"brand_asset/honolulu-shoreline-reference\", related] }\n    controllers: [{ pack: ctl.invoke, agent: artist, slot: image }]\n",
+        "    component: view.gallery\n    bind: { linked: [\"brand_asset/honolulu-shoreline-reference\", related] }\n    controllers: [{ pack: ctl.invoke, agent: artist, slot: image, prompt: Go }]\n",
     ));
     assert!(
         slot.message
@@ -655,7 +655,7 @@ fn pack_params_requires_and_emits() {
     ));
     assert_eq!(locked.code, ErrorCode::MutationNotPermitted);
     let no_kind_bound = single(
-        "    component: view.web\n    props: { entry: x }\n    controllers: [ctl.annotate, { pack: ctl.invoke, agent: a, label: Go }]\n",
+        "    component: view.web\n    props: { entry: x }\n    controllers: [ctl.annotate, { pack: ctl.invoke, agent: a, label: Go, prompt: Go }]\n",
     );
     assert_eq!(errors(&no_kind_bound), vec![]);
 }
@@ -698,7 +698,7 @@ fn packs_name_declared_selections() {
         ),
         (
             canvas,
-            "{ pack: ctl.invoke, agent: a, slice: $nope }",
+            "{ pack: ctl.invoke, agent: a, slice: $nope, prompt: Go }",
             ErrorCode::UnknownSelection,
             "slice: names no declared selection \"nope\"",
         ),
@@ -719,7 +719,7 @@ fn packs_name_declared_selections() {
     }
     // A slice named without its `$` would never be read as a selection.
     let bare = format!(
-        "panel_id: p\ntitle: P\nlayout: main\nselections:\n{decls}components:\n  - slot: main\n{canvas}    controllers: [{{ pack: ctl.invoke, agent: a, slice: region }}]\n"
+        "panel_id: p\ntitle: P\nlayout: main\nselections:\n{decls}components:\n  - slot: main\n{canvas}    controllers: [{{ pack: ctl.invoke, agent: a, slice: region, prompt: Go }}]\n"
     )
     .replace("  elsewhere: { of: other }\n", "");
     assert_eq!(
@@ -871,7 +871,7 @@ fn agent_button(params: &str) -> String {
     format!(
         "panel_id: p\ntitle: P\nlayout: main\nselections:\n  hero: {{ kind: game.sprite }}\n  \
          area: {{ of: main, shape: rect }}\nheader:\n  - controllers: [{{ pack: ctl.invoke, \
-         {params} }}]\ncomponents:\n  - slot: main\n    component: view.image_canvas\n    \
+         prompt: Redo, {params} }}]\ncomponents:\n  - slot: main\n    component: view.image_canvas\n    \
          bind: {{ item: game.sprite/hero, asset: frames }}\n    controllers: \
          [{{ pack: ctl.select_region, into: area }}]\n"
     )
@@ -879,7 +879,7 @@ fn agent_button(params: &str) -> String {
 
 #[test]
 fn an_agent_buttons_agent_item_and_slot_are_checked() {
-    let clean = agent_button("agent: artist, item: game.sprite/hero, slot: frames, prompt: Redo");
+    let clean = agent_button("agent: artist, item: game.sprite/hero, slot: frames");
     assert_eq!(errors_with_agents(&clean, &["artist"]), vec![]);
     // A model that doesn't know its agents checks none.
     assert_eq!(errors_with_agents(&clean, &[]), vec![]);
@@ -929,7 +929,7 @@ fn an_agent_buttons_agent_item_and_slot_are_checked() {
     // On a component, the slot is a part of the bound item.
     let bound = single(
         "    component: view.image_canvas\n    bind: { item: game.sprite/hero, asset: frames }\n    \
-         controllers: [{ pack: ctl.invoke, agent: artist, slot: frames }]\n",
+         controllers: [{ pack: ctl.invoke, agent: artist, slot: frames, prompt: Go }]\n",
     );
     assert_eq!(errors_with_agents(&bound, &["artist"]), vec![]);
     let wrong = bound.replace("slot: frames", "slot: sheet");
@@ -1030,4 +1030,220 @@ fn one_project_files_content_is_checked_as_the_type_it_is() {
     assert_eq!(refused[0].code, ErrorCode::ShapeMismatch);
     // A file picked at run time might be either: shown, or said it can't.
     assert_eq!(check("{item: $file, asset: content}"), vec![]);
+}
+
+#[test]
+fn an_agent_buttons_prompt_is_a_template_naming_what_the_panel_has() {
+    let button = |params: &str| agent_button(params).replace("prompt: Redo, ", "");
+    let clean = button(
+        "agent: artist, item: game.sprite/hero, slot: frames, prompt: \"Redo {{item.name}} at \
+         {{item.fps}} fps{{#item.size}} ({{w}}x{{h}}){{/item.size}}{{^item.size}} any \
+         size{{/item.size}}, with {{selection.hero.name}}{{#selection.area}} in the \
+         region{{/selection.area}} and {{slot.main.name}} ({{item.key}}, {{items}})\"",
+    );
+    assert_eq!(errors_with_agents(&clean, &["artist"]), vec![]);
+    // No prompt: the schema says so.
+    let bare = errors_with_agents(
+        &button("agent: artist, item: game.sprite/hero"),
+        &["artist"],
+    );
+    assert_eq!(bare.len(), 1, "{bare:?}");
+    assert_eq!(bare[0].0, ErrorCode::SchemaViolation);
+    assert!(bare[0].1.contains("\"prompt\""), "{bare:?}");
+    // A hint is no longer a param: buttons never ask.
+    let hinted = errors_with_agents(
+        &button("agent: artist, item: game.sprite/hero, prompt: Go, hint: What"),
+        &["artist"],
+    );
+    assert_eq!(hinted.len(), 1, "{hinted:?}");
+    assert_eq!(hinted[0].0, ErrorCode::SchemaViolation);
+    // Bad syntax.
+    let broken = errors_with_agents(
+        &button("agent: artist, item: game.sprite/hero, prompt: \"{{#item.name}}open\""),
+        &["artist"],
+    );
+    assert_eq!(broken.len(), 1, "{broken:?}");
+    assert_eq!(broken[0].0, ErrorCode::TemplateError);
+    assert!(broken[0].1.contains("never closed"), "{broken:?}");
+    // A field the kind hasn't, with the nearest suggested.
+    let spec = parse_panel(&button(
+        "agent: artist, item: game.sprite/hero, prompt: \"{{item.nam}}\"",
+    ))
+    .unwrap();
+    let out = validate(&spec, &Catalog::builtin(), &model().with_agent("artist"));
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert_eq!(out[0].code, ErrorCode::TemplateError);
+    assert!(
+        out[0].message.contains("no field \"nam\""),
+        "{}",
+        out[0].message
+    );
+    assert_eq!(out[0].suggestions, vec!["name"]);
+    // Through a selection and a slot too; a region selection has no fields
+    // to check; the item's reserved names are always there.
+    let cases = [
+        ("{{selection.hero.nam}}", "no field \"nam\""),
+        ("{{slot.main.nam}}", "no field \"nam\""),
+        ("{{#items}}{{nam}}{{/items}}", "no field \"nam\""),
+        (
+            "{{#selection.hero}}{{nam}}{{/selection.hero}}",
+            "no field \"nam\"",
+        ),
+        ("{{#slot.main}}{{nam}}{{/slot.main}}", "no field \"nam\""),
+        (
+            "{{selection.villain.name}}",
+            "no declared selection \"villain\"",
+        ),
+        ("{{slot.side.name}}", "no component slot \"side\""),
+        ("{{nope.name}}", "names nothing the button has"),
+    ];
+    for (template, expected) in cases {
+        let found = errors_with_agents(
+            &button(&format!(
+                "agent: artist, item: game.sprite/hero, prompt: \"{template}\""
+            )),
+            &["artist"],
+        );
+        assert_eq!(found.len(), 1, "{template}: {found:?}");
+        assert_eq!(found[0].0, ErrorCode::TemplateError, "{template}");
+        assert!(found[0].1.contains(expected), "{template}: {}", found[0].1);
+    }
+    let fine = [
+        "{{selection.area.shape}}",
+        "{{#selection.area}}{{anything}}{{/selection.area}}",
+        "{{item.id}} {{item.kind}} {{selection.hero.key}} {{slot.main.id}}",
+        "{{#item.size}}{{w}}{{/item.size}}",
+        "{{item.size.w.deeper}}",
+    ];
+    for template in fine {
+        let found = errors_with_agents(
+            &button(&format!(
+                "agent: artist, item: game.sprite/hero, prompt: \"{template}\""
+            )),
+            &["artist"],
+        );
+        assert_eq!(found, vec![], "{template}");
+    }
+    // A selection with no kind, or a kind with no fields, checks nothing
+    // under it; an unknown root selection or slot is an error even so.
+    let suggested = parse_panel(&button(
+        "agent: artist, item: game.sprite/hero, prompt: \"{{selection.hro.name}} {{slot.mian.x}}\"",
+    ))
+    .unwrap();
+    let out = validate(
+        &suggested,
+        &Catalog::builtin(),
+        &model().with_agent("artist"),
+    );
+    assert_eq!(out.len(), 2, "{out:?}");
+    assert_eq!(out[0].suggestions, vec!["selection.hero"]);
+    assert_eq!(out[1].suggestions, vec!["slot.main"]);
+    let any = single(
+        "    component: view.gallery\n    bind: { items: [tile] }\n    controllers: [{ pack: ctl.invoke, agent: a, prompt: \"{{item.whatever}} {{#items}}{{x}}{{/items}}\" }]\n",
+    );
+    assert_eq!(errors(&any), vec![]);
+    let kindless = with_selections(
+        "  any: {}\n",
+        "    component: view.table\n    bind: { items: [brand_asset] }\n    controllers: [{ pack: ctl.invoke, agent: a, prompt: \"{{selection.any.what}} {{#selection.any}}{{x}}{{/selection.any}} {{slot.main.title}} {{slot.main.nope}}\" }]\n",
+    );
+    let found = problems(&kindless);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.contains("no field \"nope\""), "{found:?}");
+    // No selections declared at all: the error says where to declare one.
+    let none = single(
+        "    component: view.table\n    bind: { items: [brand_asset] }\n    controllers: [{ pack: ctl.invoke, agent: a, prompt: \"{{selection.x}}\" }]\n",
+    );
+    let spec = parse_panel(&none).unwrap();
+    let out = validate(&spec, &Catalog::builtin(), &model());
+    assert_eq!(out.len(), 1, "{out:?}");
+    assert!(
+        out[0]
+            .expected
+            .as_deref()
+            .unwrap()
+            .contains("declared under selections")
+    );
+}
+
+#[test]
+fn a_templates_roots_and_frames_check_only_what_the_spec_can_know() {
+    let button = |params: &str| agent_button(params).replace("prompt: Redo, ", "");
+    let with = |template: &str| {
+        errors_with_agents(
+            &button(&format!(
+                "agent: artist, item: game.sprite/hero, prompt: \"{template}\""
+            )),
+            &["artist"],
+        )
+    };
+    // The bare roots as sections, and a frame over an undeclared slot.
+    assert_eq!(
+        with("{{#selection}}x{{/selection}}{{#slot}}y{{/slot}}"),
+        vec![]
+    );
+    let ghost = with("{{#slot.ghost}}{{x}}{{/slot.ghost}}");
+    assert_eq!(ghost.len(), 1, "{ghost:?}");
+    assert!(
+        ghost[0].1.contains("no component slot \"ghost\""),
+        "{ghost:?}"
+    );
+    // A kind the model doesn't know, or whose record isn't a record, says
+    // nothing of its fields.
+    let unknown = "panel_id: p\ntitle: P\nlayout: main\nselections:\n  thing: { kind: nowhere }\nheader:\n  - controllers: [{ pack: ctl.invoke, agent: a, item: $thing, prompt: \"{{item.x}} {{selection.thing.y}}\" }]\ncomponents:\n  - slot: main\n    component: view.table\n    bind: { items: [brand_asset] }\n".to_owned();
+    let found = problems(&unknown);
+    assert!(
+        found
+            .iter()
+            .all(|(code, _)| *code != ErrorCode::TemplateError),
+        "{found:?}"
+    );
+    let spec = parse_panel(&unknown.replace("kind: nowhere", "kind: blob")).unwrap();
+    let blobbed = model().with_kind(
+        "blob",
+        crate::model::KindInfo::new(crate::shape::Shape::Text),
+    );
+    let out = validate(&spec, &Catalog::builtin(), &blobbed);
+    assert!(
+        out.iter()
+            .all(|error| error.code != ErrorCode::TemplateError),
+        "{out:?}"
+    );
+    // A slot's kind comes from its binding: a selection, a key, a list; a
+    // component with no binding, or bound through a link, names no kind.
+    let two = |side: &str, template: &str| {
+        format!(
+            "panel_id: p\ntitle: P\nlayout: {{ split: {{ direction: horizontal, a: main, b: side }} }}\nselections:\n  hero: {{ kind: game.sprite }}\nheader:\n  - controllers: [{{ pack: ctl.invoke, agent: a, prompt: \"{template}\" }}]\ncomponents:\n  - slot: main\n    component: view.table\n    bind: {{ items: [game.sprite] }}\n    controllers: [{{ pack: ctl.select, into: hero }}]\n  - slot: side\n{side}"
+        )
+    };
+    let selected = two(
+        "    component: view.item_card\n    bind: { item: $hero }\n",
+        "{{slot.side.nam}}",
+    );
+    let found = problems(&selected);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.contains("no field \"nam\""), "{found:?}");
+    let unbound = two(
+        "    component: view.web\n    props: { entry: x }\n",
+        "{{slot.side.anything}}",
+    );
+    assert_eq!(errors(&unbound), vec![]);
+    let linked = two(
+        "    component: view.gallery\n    bind: { linked: [$hero, frames] }\n",
+        "{{slot.side.anything}}",
+    );
+    assert_eq!(errors(&linked), vec![]);
+    // Bound to a selection nobody declared: that is the error, not the
+    // template's.
+    let undeclared = two(
+        "    component: view.item_card\n    bind: { item: $ghost }\n",
+        "{{slot.side.anything}}",
+    );
+    let found = problems(&undeclared);
+    assert!(!found.is_empty());
+    assert!(
+        found
+            .iter()
+            .all(|(code, _)| *code != ErrorCode::TemplateError),
+        "{found:?}"
+    );
 }

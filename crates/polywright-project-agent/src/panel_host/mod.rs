@@ -608,6 +608,14 @@ impl Service {
             PanelCommand::Cancel { panel, run } => self.cancel_run(&panel, run),
             PanelCommand::Stop { panel, action } => self.stop_action(&panel, &action),
             PanelCommand::AskFix { panel, errors } => self.ask_fix(&panel, &errors),
+            PanelCommand::EditPrompt {
+                panel,
+                instance,
+                pack,
+                template,
+            } => self.spawn(Box::new(move |service| {
+                service.edit_prompt(&panel, &instance, pack, &template);
+            })),
             PanelCommand::CheckAgents { agents, .. } => {
                 self.spawn(Box::new(move |service| service.check_agents(Some(&agents))));
             }

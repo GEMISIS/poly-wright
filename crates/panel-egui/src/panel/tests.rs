@@ -447,3 +447,137 @@ components:
         ["file/scenes/main.tscn"]
     );
 }
+
+/// A header button on a fixed key no component shows, beside a list, a
+/// card and a field.
+const SCOPED: &str = r#"
+panel_id: scoped
+title: Scoped
+layout: { split: { direction: horizontal, a: assets, b: { split: { direction: vertical, a: preview, b: { split: { direction: horizontal, a: name, b: picture } } } } } }
+selections:
+  asset: { kind: brand_asset, default: first }
+header:
+  - controllers: [{ pack: ctl.invoke, agent: maker, item: "brand_asset/icon", prompt: "Redo {{item.title}} beside {{slot.preview.title}} named {{slot.name}}", label: Redo icon }]
+  - controllers: [{ pack: ctl.create, kind: brand_asset }]
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title] }
+    controllers: [{ pack: ctl.select, into: asset }]
+  - slot: preview
+    component: view.item_card
+    bind: { item: $asset }
+  - slot: name
+    component: view.text_doc
+    bind: { field: { item: $asset, path: /title } }
+  - slot: picture
+    component: view.image_canvas
+    bind: { item: "brand_asset/logo", asset: content }
+"#;
+
+#[test]
+fn the_scope_finds_items_in_the_panels_slices_or_from_the_host_and_lists_the_slots() {
+    use crate::pack::Scope;
+    let mut host = FakeHost::brand();
+    host.items.remove("brand_asset/icon");
+    let elsewhere = crate::tests::item(
+        "brand_asset",
+        "elsewhere",
+        serde_json::json!({"title": "Elsewhere"}),
+    );
+    let mut h = panel_harness(view_of(SCOPED, None), host, egui::vec2(900.0, 600.0));
+    h.run_ok();
+    let bench = h.state_mut();
+    bench.host.items.insert(elsewhere.key.clone(), elsewhere);
+    let scope = bench.view.scope(&bench.host);
+    // Shown in a slice: found there, whatever the host now holds.
+    assert_eq!(
+        scope.item("brand_asset/logo").unwrap().fields["title"],
+        "Primary logo"
+    );
+    // Shown nowhere: the host resolves it.
+    assert_eq!(
+        scope.item("brand_asset/elsewhere").unwrap().fields["title"],
+        "Elsewhere"
+    );
+    assert!(scope.item("brand_asset/nowhere").is_none());
+    assert_eq!(scope.slots(), ["assets", "preview", "name", "picture"]);
+    assert!(matches!(
+        scope.slot("assets"),
+        Some(ModelSlice::Collection { .. })
+    ));
+    assert!(matches!(
+        scope.slot("preview"),
+        Some(ModelSlice::Item { .. })
+    ));
+    assert!(matches!(scope.slot("name"), Some(ModelSlice::Field { .. })));
+    assert!(matches!(
+        scope.slot("picture"),
+        Some(ModelSlice::Asset { .. })
+    ));
+    // A pack drawn outside a panel sees nothing beyond its own slice.
+    let none = crate::pack::NoScope;
+    assert!(none.item("brand_asset/logo").is_none());
+    assert!(none.slot("assets").is_none());
+    assert!(none.slots().is_empty());
+    assert!(
+        scope.slot("header[0]").is_none(),
+        "header entries have no slot"
+    );
+    assert!(scope.slot("nope").is_none());
+}
+
+#[test]
+fn a_buttons_prompt_context_is_what_its_press_renders_against() {
+    let mut h = panel_harness(
+        view_of(SCOPED, None),
+        FakeHost::brand(),
+        egui::vec2(900.0, 600.0),
+    );
+    h.run_ok();
+    let bench = h.state_mut();
+    let context = bench
+        .view
+        .prompt_context(&bench.host, "header[0]", 0)
+        .expect("the button");
+    assert_eq!(context["item"]["title"], "App icon");
+    assert_eq!(
+        context["selection"]["asset"]["title"],
+        "Honolulu shoreline reference"
+    );
+    assert_eq!(
+        context["slot"]["preview"]["title"],
+        "Honolulu shoreline reference"
+    );
+    assert_eq!(context["slot"]["name"], "Honolulu shoreline reference");
+    assert_eq!(context["slot"]["assets"].as_array().unwrap().len(), 3);
+    assert_eq!(context["slot"]["picture"]["title"], "Primary logo");
+    // Not an agent button, or no such instance or pack: nothing.
+    assert!(
+        bench
+            .view
+            .prompt_context(&bench.host, "header[1]", 0)
+            .is_none()
+    );
+    assert!(
+        bench
+            .view
+            .prompt_context(&bench.host, "header[0]", 1)
+            .is_none()
+    );
+    assert!(
+        bench
+            .view
+            .prompt_context(&bench.host, "nowhere", 0)
+            .is_none()
+    );
+    // A press renders the same context.
+    h.get_by_label("Redo icon").click();
+    h.run_ok();
+    let out = h.state_mut().taken();
+    assert_eq!(
+        out.invokes[0].prompt,
+        "Redo App icon beside Honolulu shoreline reference named Honolulu shoreline reference"
+    );
+}

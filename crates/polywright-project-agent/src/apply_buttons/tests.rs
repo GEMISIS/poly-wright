@@ -52,13 +52,13 @@ header:
   - controllers:
       - { pack: ctl.invoke, agent: developer, item: hero/frog, label: Apply frog tuning, prompt: apply tuning to scripts/player.gd }
       - { pack: ctl.invoke, agent: developer, item: $beetle, label: Push, prompt: Syncs patrol_speed }
-      - { pack: ctl.invoke, agent: developer, item: $level, label: Apply level }
-      - { pack: ctl.invoke, agent: developer, item: $ghost, label: Apply }
-      - { pack: ctl.invoke, agent: developer, item: $unknown, label: Apply }
-      - { pack: ctl.invoke, agent: developer, item: level/gone, label: Apply }
-      - { pack: ctl.invoke, agent: developer, item: hero/frog, label: Fix the jumps }
-      - { pack: ctl.invoke, agent: artist, item: hero/frog, slot: sheet, label: Apply a new look }
-      - { pack: ctl.invoke, agent: developer, label: Apply }
+      - { pack: ctl.invoke, agent: developer, item: $level, label: Apply level, prompt: Go }
+      - { pack: ctl.invoke, agent: developer, item: $ghost, label: Apply, prompt: Go }
+      - { pack: ctl.invoke, agent: developer, item: $unknown, label: Apply, prompt: Go }
+      - { pack: ctl.invoke, agent: developer, item: level/gone, label: Apply, prompt: Go }
+      - { pack: ctl.invoke, agent: developer, item: hero/frog, label: Fix the jumps, prompt: Go }
+      - { pack: ctl.invoke, agent: artist, item: hero/frog, slot: sheet, label: Apply a new look, prompt: Go }
+      - { pack: ctl.invoke, agent: developer, label: Apply, prompt: Go }
       - { pack: ctl.create, kind: level, label: Apply }
 components:
   - slot: frog_fields
@@ -66,7 +66,7 @@ components:
     bind: { item: hero/frog }
     controllers:
       - ctl.field_edit
-      - { pack: ctl.invoke, agent: developer, item: hero/frog, label: Sync }
+      - { pack: ctl.invoke, agent: developer, item: hero/frog, label: Sync, prompt: Go }
 ";
 
 #[test]

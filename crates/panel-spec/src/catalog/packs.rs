@@ -167,10 +167,11 @@ pub fn packs() -> Vec<PackSpec> {
         ),
         standalone(invoking(pack(
             "ctl.invoke",
-            "Ask an agent: on a fixed item (a key, or a $selection) and slot, all it is fed \
-             and may change, or on the bound item (a selection as its slice); a preset \
-             prompt starts in one click, else it is asked first; pieces: add draws one more \
-             of a slot's pictures",
+            "Ask an agent in one click: on a fixed item (a key, or a $selection) and slot, all \
+             it is fed and may change, or on the bound item (a selection as its slice); its \
+             prompt is a Mustache template ({{item.title}}, {{#x}}...{{/x}}, {{^x}}...{{/x}}) \
+             rendered from the item, the selections and the other components when pressed; \
+             pieces: add draws one more of a slot's pictures",
             &[],
             &[],
             None,
@@ -180,8 +181,12 @@ pub fn packs() -> Vec<PackSpec> {
                     "item": {"type": "string"},
                     "slot": {"type": "string"},
                     "slice": {"type": "string", "format": SELECTION_FORMAT},
-                    "prompt": {"type": "string"},
-                    "hint": {"type": "string"},
+                    "prompt": {
+                        "type": "string",
+                        "description": "A Mustache template: {{item.<field>}}, {{items}}, \
+                                        {{selection.<name>.<field>}}, {{slot.<name>.<field>}}; \
+                                        {{#x}}...{{/x}} when x is set, {{^x}}...{{/x}} when it isn't"
+                    },
                     "label": label,
                     "halo": {"type": "number", "minimum": 0},
                     "pieces": {
@@ -191,7 +196,7 @@ pub fn packs() -> Vec<PackSpec> {
                                         add one more"
                     }
                 }),
-                &["agent"],
+                &["agent", "prompt"],
             ),
         ))),
         pack(

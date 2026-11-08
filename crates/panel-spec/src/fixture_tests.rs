@@ -49,7 +49,7 @@ components:
     bind: { item: $asset, asset: content }
     controllers: [ctl.navigate, { pack: ctl.select_region, into: region },
                   { pack: ctl.invoke, agent: brand-asset-maker, slice: $region,
-                    hint: "What to change in the selected area" }]
+                    prompt: "Change {{item.title}} in the selected area" }]
   - slot: details
     component: view.field_grid
     bind: { item: $asset }

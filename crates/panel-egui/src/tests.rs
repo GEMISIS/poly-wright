@@ -58,7 +58,7 @@ components:
   - slot: preview
     component: view.item_card
     bind: { item: $asset }
-    controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, hint: "What to change" }]
+    controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, prompt: "Change {{item.title}}{{#item.rights_notes}} ({{item.rights_notes}}){{/item.rights_notes}}" }]
   - slot: details
     component: view.field_grid
     bind: { item: $asset }
@@ -676,6 +676,7 @@ pub(crate) fn pack_cx<'a>(
         binding,
         props: no_props(),
         playback: Default::default(),
+        scope: &crate::pack::NoScope,
     }
 }
 

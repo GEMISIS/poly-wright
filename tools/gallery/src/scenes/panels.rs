@@ -47,7 +47,7 @@ components:
       - ctl.navigate
       - { pack: ctl.select_region, into: region }
       - { pack: ctl.invoke, agent: brand-asset-maker, slice: $region,
-          hint: "What to change in the selected area", label: "Generate content" }
+          prompt: "Redraw the selected area of {{item.title}}'s content{{#item.description}} to match: {{item.description}}{{/item.description}}", label: "Generate content" }
   - slot: details
     component: view.field_grid
     bind: { item: $asset }
@@ -192,22 +192,9 @@ fn brand_region(stage: &mut Stage) {
         let to = rect.center() + egui::vec2(rect.width() * 0.32, rect.height() * 0.05);
         stage.drag(from, to);
     }
+    // One press starts the agent on the selected area: its prompt template
+    // is rendered from the asset, so nothing is asked first.
     stage.click("Generate content");
-    // The question's field is named by its hint alone.
-    let field = stage
-        .harness
-        .query_all_by_role(Role::TextInput)
-        .find(|node| {
-            node.accesskit_node().placeholder().as_deref()
-                == Some("What to change in the selected area")
-        });
-    match field {
-        Some(field) => {
-            field.focus();
-            field.type_text("Make the sun a little lower and warmer");
-        }
-        None => eprintln!("    (no question to answer)"),
-    }
     stage.settle();
     stage.serve();
 }

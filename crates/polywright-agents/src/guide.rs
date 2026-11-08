@@ -23,7 +23,7 @@ A panel is one YAML spec: `panel_id` (1-64 lowercase letters, digits and dashes)
 - Bind a sprite's animation or sheet to the item that owns it, by its part (`bind: {item: character/frog, asset: sprite}`), never to its bare file (`file/art/frog.png`): the item knows its frames. Show any animated part with the sprite-viewer preset: its raw sheet (view.image_canvas) beside one view.animation (transport, state tabs), both on the same item and part. A view.sprite_sheet strip may join them, with no ctl.transport (two transports play it twice).
 - A list of the project's files for its code (view.table or view.tree bound to `{items: [file]}`) keeps only the code's types with the `extensions` prop (the code's own: `extensions: [py]`): pictures and sounds have panels of their own.
 - Tile maps: view.tile_grid on the level (`part:` its tile_map@1 part) with ctl.tile_paint. Its cells name the linked tile set's tiles (its tile_sheet@1 spec's `tiles`), cut from the set's sheet by the spec's grid; nothing else is read. A level's links (`tileset`) named in a field_grid's `fields` are pickers.
-- A part's spec values are item fields (`tile_size`, `frame_size`, `width`): put those a user tunes in a field_grid, beside the agent button (ctl.invoke) that remakes the part (Regenerate).
+- A part's spec values are item fields (`tile_size`, `frame_size`, `width`): put those a user tunes in a field_grid, beside the agent button (ctl.invoke) that remakes the part (Regenerate), whose required `prompt` is a Mustache template over the item (`prompt: "Redraw {{item.title}}'s sheet"`; Buttons, below).
 - The work (a map, canvas, code) gets the most room; a list to pick from is narrow (`ratio` 0.25-0.3); a map wider than tall spans the width.
 - An agent is started from a panel with ctl.invoke (Buttons, below); view.agent_status bound to it shows its state.
 - Tasks, agents, panels, decisions and conversations are PolyWright's own and read-only: show them, never ctl.create or edit them. A task is made by an agent button.
@@ -58,7 +58,7 @@ header:
   - component: view.agent_status
     bind: {item: agent/brand-asset-maker}
   - controllers: [{pack: ctl.create, kind: brand_asset, select: asset}]
-  - controllers: [{pack: ctl.invoke, agent: brand-asset-maker, item: $asset, slot: content, label: Remake}]
+  - controllers: [{pack: ctl.invoke, agent: brand-asset-maker, item: $asset, slot: content, prompt: "Make {{item.title}}'s content again", label: Remake}]
 components:
   - slot: assets
     component: view.table
@@ -80,7 +80,9 @@ components:
 pub(crate) const BUTTONS: &str = r#"# Buttons
 Two buttons start work, and each shows its own state (starting, waiting for approval, running with a Stop beside it, then done or failed with why): add no status line for them.
 - A Run button runs a command item (`command/<id>`; `workflow` lists the project's). In the header: `{pack: ctl.run, command: command/test, label: Run tests}`. Or a `view.command` bound to the item with `ctl.run`, and a `view.log` of its runs under it (the check-runner preset). The user's press runs it, behind their approvals.
-- An agent button starts an agent on a fixed context: `{pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: "Redraw the sheet", label: Regenerate}`. `item` is a key, or `$sprite` to follow a selection. With `slot` (one of its kind's parts) the button remakes that part of that item and changes nothing else; without `slot` the item is what the agent works from, and the prompt says what it changes (a script fix asked from a level: `{pack: ctl.invoke, agent: developer, item: $level, prompt: "Fix the player script's jumps"}`). A button in a view bound to one item is about that item, as if it named it, so the view's button and the header's for the same item and slot do the same work. A button whose selection is empty is off until one is picked. With `prompt` one click starts it; without, the user is asked what they want first, and `hint` is the placeholder.
+- An agent button starts an agent on a fixed context: `{pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: "Redraw {{item.title}}'s sheet", label: Regenerate}`. `item` is a key, or `$sprite` to follow a selection. With `slot` (one of its kind's parts) the button remakes that part of that item and changes nothing else; without `slot` the item is what the agent works from, and the prompt says what it changes (a script fix asked from a level: `{pack: ctl.invoke, agent: developer, item: $level, prompt: "Fix the player script's jumps for {{item.title}}"}`). A button in a view bound to one item is about that item, as if it named it, so the view's button and the header's for the same item and slot do the same work. A button whose selection is empty is off until one is picked. One press starts it; the button never asks the user anything first.
+- `prompt` is required: a Mustache template rendered at the press. Three tags only: `{{name}}` inserts a value, `{{#name}}...{{/name}}` renders when it is set (non-empty), `{{^name}}...{{/name}}` renders when it is empty; no else, comments or helpers. Four roots: `item` (the button's item: `item.key`, `item.kind`, `item.id` and its kind's fields, `item.title`, `item.description`), `items` (a list of such), `selection.<name>` (a declared selection's item; a list for `cardinality: many`) and `slot.<slot>` (another component's bound item). A name the panel can't provide (a field the kind lacks, an undeclared selection) fails the press. Inside `{ }` flow YAML a template must be quoted: `prompt: "Redraw {{item.title}}"`.
+- Fallback for an optional field: `{{#item.description}} They look like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current look.{{/item.description}}`.
 When to add them: a job that runs a command gets its Run button; an agent that makes items gets a button in the panel where those items are edited.
 
 # Example: buttons
@@ -93,7 +95,7 @@ selections:
   sprite: {kind: sprite, default: first}
 header:
   - controllers: [{pack: ctl.run, command: command/test, label: Run tests}]
-  - controllers: [{pack: ctl.invoke, agent: sprite-artist, item: $sprite, slot: sheet, prompt: "Redraw the sheet", label: Regenerate}]
+  - controllers: [{pack: ctl.invoke, agent: sprite-artist, item: $sprite, slot: sheet, prompt: "Redraw {{item.title}}'s sheet", label: Regenerate}]
 components:
   - slot: list
     component: view.gallery
@@ -103,7 +105,7 @@ components:
   - slot: sheet
     component: view.image_canvas
     bind: {item: $sprite, asset: sheet}
-    controllers: [ctl.navigate, {pack: ctl.invoke, agent: sprite-artist, slot: sheet, label: Change it}]
+    controllers: [ctl.navigate, {pack: ctl.invoke, agent: sprite-artist, slot: sheet, prompt: "Change {{item.title}}'s sheet{{#item.description}} to match: {{item.description}}{{/item.description}}", label: Change it}]
 ```"#;
 
 /// The panel format: what a spec is, its layout and selection syntax, every

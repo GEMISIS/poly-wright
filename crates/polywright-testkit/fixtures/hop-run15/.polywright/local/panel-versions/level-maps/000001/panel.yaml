@@ -34,13 +34,14 @@ header:
         agent: level-designer
         item: $level
         label: Regenerate map
+        prompt: "Make {{item.title}}'s map part again with frog start, goal, beetles and flies placed.{{#item.description}} It plays like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current layout.{{/item.description}}"
         slot: map
   - controllers:
       - pack: ctl.invoke
         agent: godot-developer
         item: $level
         label: Wire level in Godot
-        prompt: Wire/fix this level in scenes/levels/
+        prompt: "Wire or fix {{item.title}} in scenes/levels/"
   - controllers:
       - pack: ctl.run
         command: command/tune-frog-hero-feel

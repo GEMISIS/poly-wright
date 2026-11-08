@@ -207,7 +207,8 @@ Then decide:
 - Every kind of the project's own is editable in some panel (a component
   bound to it with an editing pack), and every agent that makes items can be
   started where its items are edited (ctl.invoke, view.agent_status): a
-  button with that item fixed, such as Regenerate on a sprite's sheet.
+  button with that item fixed, such as Regenerate on a sprite's sheet, with
+  its prompt template (required).
 - A kind of the project's own with several items, or one `request` asks for
   several of (three levels, five songs), gets a New button (ctl.create)
   where its items are listed, so the user makes the rest: say so in the

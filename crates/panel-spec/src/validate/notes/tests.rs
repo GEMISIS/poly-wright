@@ -56,10 +56,10 @@ const TABS: &str = "{tabs: [{title: Levels, content: a}, {title: Tiles, content:
 
 #[test]
 fn a_button_with_nothing_to_give_an_agent_that_reads_is_noted() {
-    let header = "  - controllers: [{pack: ctl.invoke, agent: scout, label: Scout}]\n  - \
-                  controllers: [{pack: ctl.invoke, agent: coder, label: Code}]\n  - controllers: \
-                  [{pack: ctl.invoke, agent: builtin, label: Built}]\n  - controllers: [{pack: \
-                  ctl.invoke, agent: painter, label: Paint}]";
+    let header = "  - controllers: [{pack: ctl.invoke, agent: scout, label: Scout, prompt: Go}]\n  - \
+                  controllers: [{pack: ctl.invoke, agent: coder, label: Code, prompt: Go}]\n  - controllers: \
+                  [{pack: ctl.invoke, agent: builtin, label: Built, prompt: Go}]\n  - controllers: [{pack: \
+                  ctl.invoke, agent: painter, label: Paint, prompt: Go}]";
     let found = notes(&panel(SPLIT, header));
     // Only the scout reads anything; the coder and painter start fine on
     // nothing, and a built-in agent isn't known.
@@ -71,10 +71,10 @@ fn a_button_with_nothing_to_give_an_agent_that_reads_is_noted() {
 #[test]
 fn a_button_on_an_item_its_agent_neither_reads_nor_makes_is_noted() {
     let header = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $level, label: \
-                  Paint}]\n  - controllers: [{pack: ctl.invoke, agent: scout, item: level/one, \
-                  label: Scout}]\n  - controllers: [{pack: ctl.invoke, agent: coder, item: \
-                  $tile, label: Code}]\n  - controllers: [{pack: ctl.invoke, agent: scout, item: \
-                  $tile, label: Look}]";
+                  Paint, prompt: Go}]\n  - controllers: [{pack: ctl.invoke, agent: scout, item: level/one, \
+                  label: Scout, prompt: Go}]\n  - controllers: [{pack: ctl.invoke, agent: coder, item: \
+                  $tile, label: Code, prompt: Go}]\n  - controllers: [{pack: ctl.invoke, agent: scout, item: \
+                  $tile, label: Look, prompt: Go}]";
     let found = notes(&panel(SPLIT, header));
     assert_eq!(found.len(), 1, "{found:#?}");
     assert_eq!(found[0].0, ErrorCode::PackNotApplicable);
@@ -87,8 +87,8 @@ fn a_button_on_an_item_its_agent_neither_reads_nor_makes_is_noted() {
 #[test]
 fn header_buttons_that_say_the_same_thing_are_noted() {
     let header = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $level, label: \
-                  Change it}]\n  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, \
-                  label: Change it}]\n  - controllers: [{pack: ctl.invoke, agent: coder}]";
+                  Change it, prompt: Go}]\n  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, \
+                  label: Change it, prompt: Go}]\n  - controllers: [{pack: ctl.invoke, agent: coder, prompt: Go}]";
     let found = notes(&panel(SPLIT, header));
     assert_eq!(
         found,
@@ -101,8 +101,8 @@ fn header_buttons_that_say_the_same_thing_are_noted() {
 
 /// Two header buttons that say "Change it", one on each selection.
 const CHANGE_BOTH: &str = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $level, \
-                           label: Change it}]\n  - controllers: [{pack: ctl.invoke, agent: \
-                           painter, item: $tile, label: Change it}]";
+                           label: Change it, prompt: Go}]\n  - controllers: [{pack: ctl.invoke, agent: \
+                           painter, item: $tile, label: Change it, prompt: Go}]";
 
 #[test]
 fn buttons_on_different_tabs_selections_never_show_together() {
@@ -116,7 +116,7 @@ fn buttons_on_different_tabs_selections_never_show_together() {
     let outside = "{split: {direction: horizontal, a: a, b: {tabs: [{title: T, content: b}]}}}";
     assert_eq!(notes(&panel(outside, CHANGE_BOTH)).len(), 1);
     let plain = "  - controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: \
-                 Change it}]\n  - controllers: [{pack: ctl.invoke, agent: coder, label: Change it}]";
+                 Change it, prompt: Go}]\n  - controllers: [{pack: ctl.invoke, agent: coder, label: Change it, prompt: Go}]";
     assert_eq!(notes(&panel(TABS, plain)).len(), 1);
     // A layout that doesn't expand has no tabs to go by.
     let broken = panel("{template: nowhere}", CHANGE_BOTH);
@@ -147,8 +147,8 @@ fn what_a_view_shows_of_a_selection_and_what_a_button_works_on() {
     assert!(!bound("{items: [tile]}").shows_selection("tile"));
     assert!(!bound("{item: tile/a}").shows_selection("tile"));
     let buttons: ComponentInstance = serde_norway::from_str(
-        "controllers: [{pack: ctl.invoke, item: $tile}, {pack: ctl.create, select: level}, \
-         {pack: ctl.invoke, item: tile/a}]",
+        "controllers: [{pack: ctl.invoke, item: $tile, prompt: Go}, {pack: ctl.create, select: level}, \
+         {pack: ctl.invoke, item: tile/a, prompt: Go}]",
     )
     .unwrap();
     assert_eq!(buttons.button_targets(), ["tile", "level"]);
@@ -160,7 +160,7 @@ fn a_view_whose_button_works_on_a_selection_shows_it() {
     // The tiles tab's view works on $tile through its own button.
     let yaml = panel(TABS, CHANGE_BOTH).replace(
         "controllers: [{pack: ctl.select, into: tile}]",
-        "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q}]",
+        "controllers: [{pack: ctl.invoke, agent: painter, item: $tile, label: Q, prompt: Go}]",
     );
     let found = notes(&yaml);
     assert!(
@@ -172,7 +172,7 @@ fn a_view_whose_button_works_on_a_selection_shows_it() {
     // A button naming no agent is an error, and nothing to note.
     let spec = parse_panel(&panel(
         SPLIT,
-        "  - controllers: [{pack: ctl.invoke, label: X}]",
+        "  - controllers: [{pack: ctl.invoke, label: X, prompt: Go}]",
     ))
     .unwrap();
     let all = validate_all(

@@ -14,6 +14,7 @@
 //! host does the rest.
 
 mod draw;
+mod scope;
 
 pub use draw::{
     LAYOUT_STATE, LEAST_VIEW, MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights, pane_least,

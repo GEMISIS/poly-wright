@@ -26,13 +26,14 @@ header:
         agent: sprite-artist
         item: enemy/meadow-beetle
         label: Regenerate
+        prompt: "Make {{item.title}}'s sprite part again: the animated beetle sheet with idle and walk states.{{#item.description}} They look like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current look.{{/item.description}}"
         slot: sprite
   - controllers:
       - pack: ctl.invoke
         agent: godot-developer
         item: enemy/meadow-beetle
         label: Change patrol code
-        prompt: Change patrol and fairness behavior in scripts/enemies/ and scenes/enemies/
+        prompt: "Change {{item.title}}'s patrol and fairness behavior in scripts/enemies/ and scenes/enemies/.{{#item.patrol_speed}} Its patrol speed is {{item.patrol_speed}} px/s.{{/item.patrol_speed}}"
   - controllers:
       - pack: ctl.run
         command: command/tune-frog-hero-feel

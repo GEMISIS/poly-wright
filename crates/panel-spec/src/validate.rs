@@ -20,13 +20,16 @@
 //! - **Packs:** each exists, applies to its component (or stands alone),
 //!   its params fit, its `requires` shape fits, its `emits` are permitted
 //!   by the bound kind's edit policy, and every selection it names
-//!   (`into:`, `select:`, `$name`) is declared and of the right sort.
+//!   (`into:`, `select:`, `$name`) is declared and of the right sort. An
+//!   agent button's `prompt` is a template that parses and names only what
+//!   the panel has (the `template` submodule).
 //!
 //! Unknown ids come with near-match suggestions.
 
 mod names;
 mod notes;
 mod resolve;
+mod template;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -758,6 +761,7 @@ impl Check<'_> {
             && resolved.is_none();
         self.agent_fit(attached, kind.as_deref(), subjectless, at);
         self.fenced_prompt(attached, at);
+        self.prompt_template(attached, kind.as_deref(), at);
         let Some(slot) = attached.param_str("slot") else {
             return;
         };

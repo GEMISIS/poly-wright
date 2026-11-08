@@ -9,9 +9,9 @@
 use std::sync::Arc;
 
 use egui::{Id, Ui, vec2};
-use panel_spec::Source;
 use panel_spec::slice::ModelSlice;
 use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
+use panel_spec::{Source, Where};
 use serde_json::{Map, Value, json};
 
 use super::{Instance, PanelView};
@@ -820,6 +820,12 @@ impl PanelView {
                 ui.ctx().request_repaint();
             }
             let binding = instance.binding.as_ref();
+            let scope = super::scope::PanelScope {
+                slices: &self.slices,
+                kind_items: &self.kind_items,
+                instances: &self.instances,
+                host,
+            };
             let wanted: Vec<usize> = instance
                 .packs
                 .iter()
@@ -836,6 +842,7 @@ impl PanelView {
                         props: &instance.props,
                         playback,
                         linked,
+                        scope: &scope,
                     };
                     registry
                         .pack_or_none(&attached.spec.id)
@@ -975,6 +982,7 @@ impl PanelView {
                     props: &instance.props,
                     playback,
                     linked,
+                    scope: &scope,
                 };
                 let behavior = registry.pack_or_none(&attached.spec.id);
                 outputs.push((
@@ -1003,6 +1011,7 @@ impl PanelView {
                             props: &instance.props,
                             playback,
                             linked,
+                            scope: &scope,
                         };
                         let output = registry.pack_or_none(&attached.spec.id).affordances(
                             ui,
@@ -1068,6 +1077,10 @@ impl PanelView {
                 output,
             );
             out.errors.extend(errors);
+            out.errors.extend(output.errors.into_iter().map(|error| {
+                let at = Where::clone(&error.at).panel(&self.spec.panel_id);
+                error.at(at)
+            }));
             for write in output.selection_writes {
                 let name = write.name.clone();
                 if apply_write(&mut self.state, write) {
