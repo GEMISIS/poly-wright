@@ -9,9 +9,10 @@
 //!   the route the user's provider order gives it. A stage whose work is
 //!   open ([`Clarity::Open`]) runs on Muse Wonder ([`MUSE_WONDER`]) instead
 //!   when it is set up and fits, Muse Spark when it isn't.
-//! - **Anything else**: the configured model that covers every type, a Muse
-//!   model first (such as `muse-image-1.0` for pictures), then the user's
-//!   provider order, then the lowest price.
+//! - **Anything else**: the configured model that covers every type, ranked
+//!   by its place in the stage's role list ([`roles`]), then the user's
+//!   provider order, then the lowest price. (The Muse text pre-pass above is
+//!   scheduled for removal in a later slice.)
 //! - **Only some of what it reads**: an agent's stage still runs on the
 //!   model that makes what it makes, or, when it makes nothing, the text
 //!   model that reads the most. What it doesn't take reaches it as text
@@ -32,12 +33,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::clarity::Clarity;
+use super::roles::{self, Role};
 use super::{
     ContentNeed, Direction, Fitness, ModelInfo, ModelRoute, ProviderInfo, ProviderOffer,
     can_browse, connect_how, handles, make_purpose, purposes, suits_all,
 };
 
-/// Meta's text model, which every stage that reads and writes text runs on.
+/// Meta's text model, the last resort of the defined and fast role lists.
+/// The Muse text pre-pass in [`resolve`] still runs stages on it first; that
+/// is scheduled for removal in a later slice.
 pub const MUSE_SPARK: &str = "muse-spark-1.3";
 
 /// Meta's deeper text model, for a stage whose work is open: investigating
@@ -45,15 +49,6 @@ pub const MUSE_SPARK: &str = "muse-spark-1.3";
 /// several times what Muse Spark does, so only open work runs on it, and
 /// only when the user allows it.
 pub const MUSE_WONDER: &str = "muse-wonder-1.0";
-
-/// The spellings of Muse's text models that name the same model, each with
-/// the one name PolyWright uses for it.
-const MUSE_NAMES: [(&str, &str); 4] = [
-    ("muse-spark", MUSE_SPARK),
-    (MUSE_SPARK, MUSE_SPARK),
-    ("muse-wonder", MUSE_WONDER),
-    (MUSE_WONDER, MUSE_WONDER),
-];
 
 /// Meta's provider id in Leviath.
 pub const META: &str = "meta";
@@ -231,11 +226,7 @@ impl StagePick {
 /// model (`muse-wonder`, `meta/muse-wonder`, `Muse-Wonder-1.0`) gives its
 /// one name ([`MUSE_WONDER`], [`MUSE_SPARK`]).
 pub fn bare_id(model: &str) -> &str {
-    let id = model.rsplit('/').next().unwrap_or(model);
-    MUSE_NAMES
-        .iter()
-        .find(|(spelling, _)| id.eq_ignore_ascii_case(spelling))
-        .map_or(id, |(_, name)| name)
+    roles::table().canonical(model.rsplit('/').next().unwrap_or(model))
 }
 
 /// Whether `model` is one of Meta's Muse models, on Meta or a gateway.
@@ -373,8 +364,9 @@ pub fn stand_ins(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> V
 
 /// How good a fitting model is: lower is better. One made for the purpose
 /// of what the stage writes (media, or text for `code` or `prose`) comes
-/// before one nothing is known of, then Meta's Muse models (a model
-/// choice, on whichever provider serves them), then the user's order,
+/// before one nothing is known of, then its place in the role list of the
+/// stage's clarity ([`roles::Roles::rank_canonical`]; a model in no list comes
+/// after every one in it), then the user's order,
 /// then the lowest price, with an unpriced model last. Prices compare within
 /// one basis (per million tokens, per image, per second of video): models
 /// charged on different bases, which cannot be converted into one another,
@@ -384,7 +376,8 @@ pub(crate) fn key<'a>(
     needs: &[ContentNeed],
     order: &[String],
     stage: &StageNeed,
-) -> (Fitness, bool, usize, bool, &'a str, u64) {
+) -> (Fitness, usize, usize, bool, &'a str, u64) {
+    let role = Role::for_clarity(stage.clarity, false);
     let rate = model.pricing.as_ref().and_then(super::ModelPricing::rate);
     let (basis, amount) = rate.unwrap_or(("", u64::MAX));
     let text = stage.text_purpose().map_or(Fitness::Verified, |purpose| {
@@ -392,7 +385,7 @@ pub(crate) fn key<'a>(
     });
     (
         suits_all(model, needs).max(text),
-        !is_muse(model),
+        roles::table().rank_canonical(role, bare_id(&model.model)),
         place(order, &model.provider),
         rate.is_none(),
         basis,

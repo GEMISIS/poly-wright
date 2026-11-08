@@ -355,16 +355,12 @@ pub const BROWSING_CONTEXT: u32 = 64_000;
 
 /// Whether `model` can drive a stage that works with tools: it takes tool
 /// definitions, and its context window, when Leviath reports one, is at
-/// least [`BROWSING_CONTEXT`]. Muse Spark, the shipped default, is exempt
-/// from the window floor: a small or fallback figure for it never makes
-/// the Muse-only graphs unrunnable.
+/// least [`BROWSING_CONTEXT`].
 pub fn can_browse(model: &ModelInfo) -> bool {
-    let spark = resolve::bare_id(&model.model) == resolve::MUSE_SPARK;
     model.supports_tools
-        && (spark
-            || model
-                .context_window
-                .is_none_or(|window| window >= BROWSING_CONTEXT))
+        && model
+            .context_window
+            .is_none_or(|window| window >= BROWSING_CONTEXT)
 }
 
 /// Whether `model` can handle every one of `needs`: it takes and puts out
@@ -552,6 +548,7 @@ pub mod limits;
 pub mod lookup;
 pub mod purposes;
 pub mod resolve;
+pub mod roles;
 pub mod routing;
 
 pub use purposes::Fitness;
