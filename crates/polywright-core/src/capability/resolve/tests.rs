@@ -198,12 +198,11 @@ fn every_stage_gets_the_model_the_rules_say() {
             need("watch", &["video/*"], &[], true),
             pick(META, MUSE_SPARK),
         ),
-        // Pictures are made by Meta's own image model, before OpenAI's,
-        // which comes first in the order; no one earlier in the order
-        // serves it, so it is named bare.
+        // No role list names an image model, so the order decides: OpenAI's
+        // comes before Meta's.
         (
             need("render", &["image/*"], &["image/*"], false),
-            pick(META, "muse-image-1.0"),
+            pick("openai", "gpt-image-2"),
         ),
         // Video takes Google, which is not connected: the cheaper Veo first.
         (
@@ -458,7 +457,7 @@ fn a_browsing_stage_needs_at_least_64k_of_context_when_it_is_known() {
 }
 
 #[test]
-fn muse_spark_browses_whatever_window_leviath_reports_for_it() {
+fn muse_spark_needs_the_browsing_window_like_any_model() {
     let models = vec![windowed(META, MUSE_SPARK, Some(8_000))];
     let order = names(&[META]);
     let catalog = Catalog {
@@ -469,11 +468,16 @@ fn muse_spark_browses_whatever_window_leviath_reports_for_it() {
     let browse = need("explore", &[], &[], true);
     assert_eq!(
         resolve(&browse, &catalog, Scope::InApp),
-        pick(META, MUSE_SPARK)
+        StagePick::Offload {
+            mime: String::new()
+        }
     );
-    assert!(can_browse(&models[0]));
-    // Another model on that small a window can't.
-    assert!(!can_browse(&windowed(META, "muse-flash-1.0", Some(8_000))));
+    assert!(!can_browse(&models[0]));
+    assert!(can_browse(&windowed(
+        META,
+        MUSE_SPARK,
+        Some(crate::capability::BROWSING_CONTEXT)
+    )));
 }
 
 #[test]
@@ -887,7 +891,7 @@ fn a_muse_model_is_always_named_bare_whichever_provider_serves_it() {
         &catalog,
         Scope::Agent,
     );
-    assert_eq!(image.names(), names(&["muse-image-1.0"]));
+    assert_eq!(image.names(), names(&["gpt-image-2"]));
 }
 
 #[test]
@@ -930,7 +934,7 @@ fn a_model_that_is_not_muse_is_named_bare_too() {
 /// reports for it.
 fn both_muses(wonder_window: Option<u32>) -> Vec<ModelInfo> {
     vec![
-        windowed(META, MUSE_SPARK, Some(8_000)),
+        windowed(META, MUSE_SPARK, None),
         windowed(META, MUSE_WONDER, wonder_window),
     ]
 }

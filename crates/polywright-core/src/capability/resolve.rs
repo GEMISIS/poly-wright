@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::clarity::Clarity;
+use super::roles::{self, Role};
 use super::{
     ContentNeed, Direction, Fitness, ModelInfo, ModelRoute, ProviderInfo, ProviderOffer,
     can_browse, connect_how, handles, make_purpose, purposes, suits_all,
@@ -45,15 +46,6 @@ pub const MUSE_SPARK: &str = "muse-spark-1.3";
 /// several times what Muse Spark does, so only open work runs on it, and
 /// only when the user allows it.
 pub const MUSE_WONDER: &str = "muse-wonder-1.0";
-
-/// The spellings of Muse's text models that name the same model, each with
-/// the one name PolyWright uses for it.
-const MUSE_NAMES: [(&str, &str); 4] = [
-    ("muse-spark", MUSE_SPARK),
-    (MUSE_SPARK, MUSE_SPARK),
-    ("muse-wonder", MUSE_WONDER),
-    (MUSE_WONDER, MUSE_WONDER),
-];
 
 /// Meta's provider id in Leviath.
 pub const META: &str = "meta";
@@ -231,11 +223,7 @@ impl StagePick {
 /// model (`muse-wonder`, `meta/muse-wonder`, `Muse-Wonder-1.0`) gives its
 /// one name ([`MUSE_WONDER`], [`MUSE_SPARK`]).
 pub fn bare_id(model: &str) -> &str {
-    let id = model.rsplit('/').next().unwrap_or(model);
-    MUSE_NAMES
-        .iter()
-        .find(|(spelling, _)| id.eq_ignore_ascii_case(spelling))
-        .map_or(id, |(_, name)| name)
+    roles::table().canonical(model.rsplit('/').next().unwrap_or(model))
 }
 
 /// Whether `model` is one of Meta's Muse models, on Meta or a gateway.
@@ -384,7 +372,8 @@ pub(crate) fn key<'a>(
     needs: &[ContentNeed],
     order: &[String],
     stage: &StageNeed,
-) -> (Fitness, bool, usize, bool, &'a str, u64) {
+) -> (Fitness, usize, usize, bool, &'a str, u64) {
+    let role = Role::for_clarity(stage.clarity, false);
     let rate = model.pricing.as_ref().and_then(super::ModelPricing::rate);
     let (basis, amount) = rate.unwrap_or(("", u64::MAX));
     let text = stage.text_purpose().map_or(Fitness::Verified, |purpose| {
@@ -392,7 +381,7 @@ pub(crate) fn key<'a>(
     });
     (
         suits_all(model, needs).max(text),
-        !is_muse(model),
+        roles::table().rank(role, bare_id(&model.model)),
         place(order, &model.provider),
         rate.is_none(),
         basis,

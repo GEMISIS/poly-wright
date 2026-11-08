@@ -148,6 +148,62 @@ mime = "image/*"
 purpose = "illustration"
 keywords = ["illustration", "concept art", "portrait", "painting", "artwork", "picture", "image", "draw"]
 
+# Text models of the makers the role lists draw on: verified for code and prose.
+
+[[family]]
+pattern = "claude*"
+serves = ["code", "prose"]
+provider = "anthropic"
+family = "Claude"
+
+[[family]]
+pattern = "gpt-5*"
+serves = ["code", "prose"]
+provider = "openai"
+family = "GPT"
+
+[[family]]
+pattern = "gpt-6*"
+serves = ["code", "prose"]
+provider = "openai"
+family = "GPT"
+
+[[family]]
+pattern = "gemini*"
+serves = ["code", "prose"]
+provider = "google"
+family = "Gemini"
+
+[[family]]
+pattern = "kimi*"
+serves = ["code", "prose"]
+provider = "moonshot"
+family = "Kimi"
+
+[[family]]
+pattern = "grok-4*"
+serves = ["code", "prose"]
+provider = "grok"
+family = "Grok"
+
+[[family]]
+pattern = "deepseek*"
+serves = ["code", "prose"]
+provider = "deepseek"
+family = "DeepSeek"
+
+[[family]]
+pattern = "glm*"
+serves = ["code", "prose"]
+provider = "zhipu"
+family = "GLM"
+
+[[family]]
+pattern = "qwen*"
+serves = ["code", "prose"]
+provider = "qwen"
+family = "Qwen"
+
 [[infer]]
 mime = "video/*"
 purpose = "video"
@@ -159,7 +215,8 @@ purpose = "3d_model"
 keywords = ["3d", "mesh", "model", "prop"]
 
 # The text a stage writes, for stages that make no media: code or prose.
-# Meta's Muse Spark is verified for both. The first entry whose keywords are in
+# The families above (Muse, Claude, GPT, Gemini, Kimi, Grok and others) are
+# verified for both. The first entry whose keywords are in
 # the stage's words (its name and description, else the agent's) wins, so code
 # comes before prose.
 [[infer]]

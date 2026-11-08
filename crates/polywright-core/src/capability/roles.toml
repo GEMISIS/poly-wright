@@ -1,0 +1,102 @@
+# The models PolyWright runs stages on, by role. Each role is a ranked list,
+# best first: Leviath routes a bare name by the user's provider order and falls
+# through the list when a model is unavailable.
+#
+# Ids are bare and spelled exactly as the last path segment of OpenRouter's id
+# (`anthropic/claude-opus-5.5` is `claude-opus-5.5`); nothing is normalized.
+# `roles/openrouter_ids.txt` is a snapshot of OpenRouter's catalog that a test
+# checks every id against.
+#
+# family  the maker, as `Roles::family_of` answers
+# reach   how a model can be served: openrouter, codex (an OpenAI
+#         subscription), meta (Meta's own API)
+# notes   what the model is good for
+
+[[model]]
+id = "claude-opus-5.5"
+family = "anthropic"
+reach = ["openrouter"]
+notes = "Anthropic's deepest model: open-ended investigation, design and review."
+
+[[model]]
+id = "claude-sonnet-5.5"
+family = "anthropic"
+reach = ["openrouter"]
+notes = "Anthropic's balanced model: well-defined work and reading images."
+
+[[model]]
+id = "claude-haiku-5.5"
+family = "anthropic"
+reach = ["openrouter"]
+notes = "Anthropic's quick model, for small fast steps."
+
+[[model]]
+id = "gpt-6.1-sol"
+family = "openai"
+reach = ["openrouter", "codex"]
+notes = "OpenAI's strongest general model."
+
+[[model]]
+id = "gpt-6.1-terra"
+family = "openai"
+reach = ["openrouter", "codex"]
+notes = "OpenAI's economical general model."
+
+[[model]]
+id = "gpt-6-luna"
+family = "openai"
+reach = ["openrouter", "codex"]
+notes = "OpenAI's small, quick model."
+
+[[model]]
+id = "gemini-4-argon"
+family = "google"
+reach = ["openrouter"]
+notes = "Google's general model, strong with images and long context."
+
+[[model]]
+id = "kimi-k3.1-pro"
+family = "moonshot"
+reach = ["openrouter"]
+notes = "Moonshot's strongest model, good at code and design."
+
+[[model]]
+id = "kimi-k3"
+family = "moonshot"
+reach = ["openrouter"]
+notes = "Moonshot's quicker model."
+
+[[model]]
+id = "grok-4.7"
+family = "xai"
+reach = ["openrouter"]
+notes = "xAI's model, a second opinion in review."
+
+[[model]]
+id = "muse-spark-1.3"
+family = "meta"
+reach = ["openrouter", "meta"]
+notes = "Meta's text model, the last resort for defined work."
+
+[[model]]
+id = "muse-wonder-1.0"
+family = "meta"
+reach = ["openrouter", "meta"]
+notes = "Meta's deeper model, the last resort for open work. OpenRouter lists it as muse-wonder."
+
+# Other spellings of one model, each with the id PolyWright uses.
+[[alias]]
+spelling = "muse-spark"
+id = "muse-spark-1.3"
+
+[[alias]]
+spelling = "muse-wonder"
+id = "muse-wonder-1.0"
+
+[roles]
+defined = ["claude-sonnet-5.5", "gpt-6.1-sol", "gemini-4-argon", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-spark-1.3"]
+open = ["claude-opus-5.5", "gpt-6.1-sol", "gemini-4-argon", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-wonder-1.0"]
+review = ["claude-opus-5.5", "gpt-6.1-sol", "gemini-4-argon", "grok-4.7", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-wonder-1.0"]
+design = ["claude-opus-5.5", "kimi-k3.1-pro", "gpt-6.1-sol", "gemini-4-argon", "gpt-6.1-terra", "muse-wonder-1.0"]
+vision = ["claude-sonnet-5.5", "gemini-4-argon", "gpt-6.1-sol", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-spark-1.3"]
+fast = ["claude-haiku-5.5", "gpt-6-luna", "gemini-4-argon", "kimi-k3", "gpt-6.1-terra", "muse-spark-1.3"]

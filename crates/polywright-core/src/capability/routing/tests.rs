@@ -81,7 +81,7 @@ fn route(provider: &str, model: &str) -> StagePick {
 fn with<T>(run: impl FnOnce(&Catalog<'_>) -> T) -> T {
     let models = models();
     let providers = providers();
-    let order = vec!["openai".to_string(), META.to_string()];
+    let order = vec![META.to_string(), "openai".to_string()];
     run(&Catalog {
         models: &models,
         providers: &providers,
@@ -133,7 +133,7 @@ fn candidates_are_every_model_that_handles_the_type() {
                 Scope::Agent,
                 catalog
             )),
-            vec!["gpt-image-2", "muse-image-1.0"]
+            vec!["muse-image-1.0", "gpt-image-2"]
         );
         assert_eq!(
             ids(candidates(
