@@ -241,11 +241,11 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             SCAFFOLDER_ID,
             "Project setup",
             "Creates a new project's starting setup from accepted starting-setup instructions, \
-             for any kind of project: the smallest useful setup, such as folders, templates, \
-             checklists, scripts or configuration, with a README when it helps and, for \
-             software with tests, a test command that passes. Then it reports what it set up. \
-             Only for setting up a project, not for later work. Each shell command it runs, \
-             such as an install or a check command, waits for the user to approve it.",
+             for any kind of project: its toolchain's configuration and at most a hello-world \
+             entry point, with a README when it helps and, for software with tests, a test \
+             command that passes; never content. Then it reports what it set up. Only for \
+             setting up a project, not for later work. Each shell command it runs, such as an \
+             install or a check command, waits for the user to approve it.",
             false,
             SCAFFOLDER,
         ),

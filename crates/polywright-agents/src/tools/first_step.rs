@@ -1,0 +1,77 @@
+//! The Project Agent's tool for a blank project's first step: proposing
+//! the structure the user approves before anything is created.
+
+use polywright_backend::ToolSpec;
+use polywright_backend::tools::PROPOSE_STRUCTURE;
+use serde_json::json;
+
+use super::spec;
+
+/// propose_structure: the items, panels and first tasks for what the user
+/// described, put to them before anything exists.
+pub(super) fn propose_structure() -> ToolSpec {
+    spec(
+        PROPOSE_STRUCTURE,
+        "For a blank project's first step: propose its structure from the user's description \
+         of what they are making, as the items to make first, the panels to build and the first \
+         tasks. The user approves first: accepting saves the items empty, has the panel_designer \
+         build the panels, and lists the tasks for the user to start one by one; nothing else is \
+         created or run. Call it once per proposal, as the last call of your turn; if the user \
+         wants changes, call it again with them.",
+        json!({
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "description": "What is being made, in a sentence or two the user reads before approving."
+                },
+                "items": {
+                    "type": "array",
+                    "description": "The items to make first, in order: the few the user named or the work needs to start, each of one of the project's kinds, with no parts (the agents and editors fill those later).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "description": "The item's kind, by id: one of the project's kinds."},
+                            "item": {"type": "string", "description": "Its id: lowercase letters, digits, - and _."},
+                            "name": {"type": "string", "description": "What it is called, in a few words."},
+                            "fields": {"type": "object", "description": "Fields to set from the user's words, by name; leave out what they did not say.", "additionalProperties": true}
+                        },
+                        "required": ["kind", "item"],
+                        "additionalProperties": false
+                    }
+                },
+                "panels": {
+                    "type": "array",
+                    "maxItems": 6,
+                    "description": "The panels the user will work in, one per tool or editor (a level editor and a sprite editor are two), at most six.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string", "description": "The panel's id: lowercase letters, digits and dashes."},
+                            "title": {"type": "string", "description": "Its title."},
+                            "what": {"type": "string", "description": "What it shows and edits, and which items or kinds it binds to."}
+                        },
+                        "required": ["id", "title", "what"],
+                        "additionalProperties": false
+                    }
+                },
+                "tasks": {
+                    "type": "array",
+                    "description": "The first tasks, in the order they should run, each one bounded job for one specialist. They are listed for the user to start, never started here.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string", "description": "A few words for the task list."},
+                            "what": {"type": "string", "description": "What the task does."},
+                            "specialist": {"type": "string", "description": "The specialist or project agent that does it, by id; leave it out when unsure."}
+                        },
+                        "required": ["title", "what"],
+                        "additionalProperties": false
+                    }
+                }
+            },
+            "required": ["summary"],
+            "additionalProperties": false
+        }),
+    )
+}

@@ -279,7 +279,7 @@ impl Service {
                     specialist: SCAFFOLDER.to_string(),
                     title: format!("Set up {}", args.name),
                     task: args.starting_setup,
-                    constraints: Vec::new(),
+                    constraints: self.scaffold_constraints(),
                     acceptance: Vec::new(),
                     live_view: false,
                     items: Vec::new(),
@@ -437,6 +437,22 @@ impl Service {
         self.opened(state, &id);
         self.change_record(&mut |record| record.agent = Some(id.clone()));
         id
+    }
+}
+
+/// What the scaffolder is told it must never do, before the folders.
+pub(crate) const KIND_FOLDERS: &str = "Never write inside these folders: they belong to the \
+    project's kinds of items, which only its agents and panels fill, never the starting setup:";
+
+impl Service {
+    /// What the scaffolder must not do: write inside a kind's folder
+    /// ([`KIND_FOLDERS`]); nothing when the project has no such folder.
+    pub(crate) fn scaffold_constraints(&self) -> Vec<String> {
+        let folders = self.kind_folders();
+        match folders.is_empty() {
+            true => Vec::new(),
+            false => vec![format!("{KIND_FOLDERS} {}.", folders.join(", "))],
+        }
     }
 }
 

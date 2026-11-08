@@ -100,6 +100,10 @@ impl Service {
         let args = &call.arguments;
         let schema = &spec.parameters;
         let root = &self.project.root;
+        // The first step's turn proposes before anything is made.
+        if self.first_step_fenced(id) && crate::first_step::FENCED.contains(&name) {
+            return Err(crate::first_step::FIRST_STEP_FENCE.to_string());
+        }
         match name {
             READ_FILE => tools::parse(name, args, schema)
                 .and_then(|args| tools::read_file(root, &args, &LIMITS))
@@ -161,6 +165,8 @@ impl Service {
                 .map(Some),
             PROPOSE_PROJECT => tools::parse(name, args, schema)
                 .and_then(|args| self.propose_project(id, &call.id, args)),
+            polywright_backend::tools::PROPOSE_STRUCTURE => tools::parse(name, args, schema)
+                .and_then(|args| self.propose_structure(id, &call.id, args)),
             REPORT_BUG => tools::parse(name, args, schema)
                 .and_then(|args| self.report_bug(args))
                 .map(Some),

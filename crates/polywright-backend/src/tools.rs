@@ -55,6 +55,68 @@ pub struct ProposeVersionControlArgs {
     /// this one is code."
     pub reason: String,
 }
+
+/// Project Agent, in a blank project's first step: propose the items,
+/// panels and first tasks for what the user described. The user approves
+/// before anything is created.
+pub const PROPOSE_STRUCTURE: &str = "propose_structure";
+
+/// Arguments of [`PROPOSE_STRUCTURE`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProposeStructureArgs {
+    /// What is being made, in a sentence or two the user reads first.
+    pub summary: String,
+    /// The items to make first, in order.
+    #[serde(default)]
+    pub items: Vec<ProposedItem>,
+    /// The panels the user will work in, one per tool or editor.
+    #[serde(default)]
+    pub panels: Vec<ProposedPanel>,
+    /// The first tasks, in the order they should run. They are listed for
+    /// the user, never started by the proposal.
+    #[serde(default)]
+    pub tasks: Vec<ProposedTask>,
+}
+
+/// One item a structure makes first: empty but for the fields the user's
+/// words gave.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProposedItem {
+    /// Its kind, by id: one of the project's kinds.
+    pub kind: String,
+    /// Its id: lowercase letters, digits, `-` and `_`.
+    pub item: String,
+    /// What it is called, in a few words, when the kind has a name or
+    /// title field to hold it.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Fields to set from the user's words, by name.
+    #[serde(default)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+/// One panel a structure builds.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedPanel {
+    /// Its id: lowercase letters, digits and dashes.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// What it shows and edits, and which items or kinds it binds to.
+    pub what: String,
+}
+
+/// One task a structure lists for the user to start.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProposedTask {
+    /// A few words for the task list.
+    pub title: String,
+    /// What it does, as one bounded job.
+    pub what: String,
+    /// The specialist or project agent that does it, by id, when known.
+    #[serde(default)]
+    pub specialist: Option<String>,
+}
 /// Read where one specialist task stands, or every task.
 pub const TASK_STATUS: &str = "task_status";
 /// Stop a running specialist task.
@@ -1075,6 +1137,31 @@ mod tests {
             serde_json::from_value(json!({"reason": "Your other projects use git."})).unwrap();
         assert_eq!(args.reason, "Your other projects use git.");
         assert!(serde_json::from_value::<ProposeVersionControlArgs>(json!({})).is_err());
+    }
+
+    #[test]
+    fn a_structure_reads_with_its_defaults() {
+        let least: ProposeStructureArgs = serde_json::from_value(json!({"summary": "s"})).unwrap();
+        assert_eq!(
+            least,
+            ProposeStructureArgs {
+                summary: "s".to_string(),
+                ..Default::default()
+            }
+        );
+        let full: ProposeStructureArgs = serde_json::from_value(json!({
+            "summary": "A platformer.",
+            "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}}],
+            "panels": [{"id": "enemies", "title": "Enemies", "what": "edit each enemy"}],
+            "tasks": [{"title": "Draw the slime", "what": "its sprite", "specialist": "artist"},
+                      {"title": "Plan a level", "what": "its layout"}]
+        }))
+        .unwrap();
+        assert_eq!(full.items[0].name.as_deref(), Some("Slime"));
+        assert_eq!(full.items[0].fields["hp"], 3);
+        assert_eq!(full.panels[0].id, "enemies");
+        assert_eq!(full.tasks[1].specialist, None);
+        assert!(serde_json::from_value::<ProposeStructureArgs>(json!({})).is_err());
     }
 
     #[test]

@@ -15,11 +15,13 @@ use polywright_backend::tools::{
 use polywright_core::specialist::EDGE_CONDITIONS;
 use serde_json::{Value, json};
 
+mod first_step;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
 mod stages;
 
+use first_step::propose_structure;
 use model::{edit_panel, find_items, merge_items, place_output};
 use stages::stage_decls;
 
@@ -122,6 +124,7 @@ pub(crate) fn project_agent(specialists: &[&str]) -> Vec<ToolSpec> {
         panel_versions(),
         restore_panel(),
         report_bug(),
+        propose_structure(),
     ]
 }
 
@@ -665,7 +668,7 @@ fn propose_project() -> ToolSpec {
                 },
                 "starting_setup": {
                     "type": "string",
-                    "description": "Precise instructions for the project setup specialist: the smallest useful starting setup for this kind of project, such as folders, templates, checklists, scripts or configuration, what each holds, and a README when it helps. Never a template or a list standing in for a kind in `kinds`: PolyWright keeps those itself. For software with tests, the test runner and exact test command; never a test command otherwise. A .gitignore only if the project uses git. Leave it empty for a project that already exists: empty means nothing is set up."
+                    "description": "Precise instructions for the project setup specialist: the framework or toolchain the user chose, set up, and at most a hello-world skeleton that proves the build/run loop works (for software: the framework's manifest or config, one entry point that runs and shows hello world, the test runner with one trivial test when it has tests, and a README saying only how to build, run and test; for other work: only the tool configuration its workflow needs, or nothing). Never any content: no sprites, tilesets, levels, story, copy, checklists, templates, notes or code beyond hello world, and never a file inside a kind's folder; the project's agents make those later from the user's requests. Never a test command for a project that isn't software with tests. A .gitignore only if the project uses git. Leave it empty for a project that already exists, or when nothing needs setting up: empty means nothing is set up."
                 },
                 "kinds": {
                     "type": "array",

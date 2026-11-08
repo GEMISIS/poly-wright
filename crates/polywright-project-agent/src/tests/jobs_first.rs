@@ -54,7 +54,7 @@ pub(crate) fn jobs() -> String {
 
 /// The designer's answer: each of `panels` written, with the jobs it
 /// covers.
-fn designed(panels: &[(&str, &[&str])]) -> String {
+pub(crate) fn designed(panels: &[(&str, &[&str])]) -> String {
     let panels: Vec<Value> = panels
         .iter()
         .map(|(id, jobs)| json!({"id": id, "title": id, "jobs": jobs}))
@@ -65,7 +65,7 @@ fn designed(panels: &[(&str, &[&str])]) -> String {
 /// The spec of a panel `id` that edits the kind `edits`, and shows its
 /// sprite, or none (a table
 /// of the tasks).
-fn editing(id: &str, edits: Option<&str>) -> String {
+pub(crate) fn editing(id: &str, edits: Option<&str>) -> String {
     match edits {
         Some(kind) => format!(
             "panel_id: {id}\ntitle: {id}\nlayout: {{ template: editor, main: main, side: picture \
@@ -79,7 +79,7 @@ fn editing(id: &str, edits: Option<&str>) -> String {
 }
 
 /// The context `name` a task was started with.
-fn context(request: &TaskRequest, name: &str) -> String {
+pub(crate) fn context(request: &TaskRequest, name: &str) -> String {
     request
         .context
         .iter()
@@ -89,12 +89,12 @@ fn context(request: &TaskRequest, name: &str) -> String {
 }
 
 /// The started request of `task`.
-fn started(h: &Harness, task: &TaskId) -> TaskRequest {
+pub(crate) fn started(h: &Harness, task: &TaskId) -> TaskRequest {
     h.rig.backend.started_task(task)
 }
 
 /// The latest news of `step` among `events`.
-fn latest(events: &[Event], step: CreationStep) -> Option<CreationProgress> {
+pub(crate) fn latest(events: &[Event], step: CreationStep) -> Option<CreationProgress> {
     events.iter().rev().find_map(|event| match event {
         Event::CreationProgress(progress) if progress.step == step => Some(progress.clone()),
         _ => None,
@@ -102,7 +102,7 @@ fn latest(events: &[Event], step: CreationStep) -> Option<CreationProgress> {
 }
 
 /// Wait until `step` reports `state`.
-fn reached(h: &mut Harness, step: CreationStep, state: StepState) -> CreationProgress {
+pub(crate) fn reached(h: &mut Harness, step: CreationStep, state: StepState) -> CreationProgress {
     let want = state.clone();
     h.until("the step", &|seen| {
         latest(seen, step).is_some_and(|progress| progress.state == want)
@@ -113,7 +113,12 @@ fn reached(h: &mut Harness, step: CreationStep, state: StepState) -> CreationPro
 /// Have the designer task `task` write each of `written` (its id and the
 /// kind it edits) in its copy, then end saying `answer`; wait for each to
 /// land.
-fn design(h: &mut Harness, task: &TaskId, written: &[(&str, Option<&str>)], answer: &str) {
+pub(crate) fn design(
+    h: &mut Harness,
+    task: &TaskId,
+    written: &[(&str, Option<&str>)],
+    answer: &str,
+) {
     let request = started(h, task);
     assert_eq!(request.specialist, PANEL_DESIGNER);
     running_in(h, task, "run_design", "plan");

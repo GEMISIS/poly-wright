@@ -8,6 +8,7 @@ pub(crate) mod animation;
 mod any_kind;
 mod approvals;
 mod asking;
+mod blank_start;
 mod budget;
 mod bug_report;
 mod capabilities;

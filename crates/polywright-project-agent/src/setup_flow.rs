@@ -124,14 +124,16 @@ impl Service {
         }
     }
 
-    /// Setting up is over: say so, with what it made.
+    /// Setting up is over: say so, with what it made, then offer a new
+    /// project its first step ([`crate::first_step`]).
     pub(crate) fn finish_creation(&self, home: ConversationId) {
         self.change_record(&mut |record| record.finished = true);
         let made = self.setup_made();
         self.emit(Event::CreationFinished {
-            conversation: home,
+            conversation: home.clone(),
             made,
         });
+        self.offer_first_step(&home);
     }
 
     /// Start a task that plays `part` in setting up, in the Project Agent's
@@ -162,8 +164,7 @@ impl Service {
         if let Some(problem) = self.run_problem() {
             return Err(problem);
         }
-        let project =
-            crate::context::project_block(self.manifest().as_ref(), &self.project.name);
+        let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
         let mut context = context;
         context.push(("project".to_string(), project));
         self.launch_task(Launch {

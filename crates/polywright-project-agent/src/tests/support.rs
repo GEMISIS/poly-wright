@@ -1173,6 +1173,7 @@ pub(crate) fn catalog() -> AgentCatalog {
                 PANEL_VERSIONS,
                 RESTORE_PANEL,
                 REPORT_BUG,
+                polywright_backend::tools::PROPOSE_STRUCTURE,
                 MYSTERY_TOOL,
             ]
             .into_iter()

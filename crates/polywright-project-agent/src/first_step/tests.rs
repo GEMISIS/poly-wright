@@ -1,0 +1,288 @@
+//! The first step, called directly: the offer is posted once and only for
+//! a new project, a proposal is checked before it is put to the user, and
+//! the words of the question and the panels' task.
+
+use polywright_backend::tools::{ProposedItem, ProposedPanel, ProposedTask};
+use polywright_core::conversation::CreatorMode;
+use polywright_core::creation::CreationRecord;
+use polywright_core::store::TranscriptRecord;
+use polywright_core::worker::Event;
+
+use super::*;
+use crate::tests::kinds::with_story;
+use crate::tests::support::*;
+
+fn home() -> ConversationId {
+    ConversationId("conv_home".to_string())
+}
+
+/// A unit with the Project Agent's conversation `home` open, setting up a
+/// project in `mode`.
+fn setting_up(mode: CreatorMode) -> Unit {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    let unit = rig.unit();
+    let mut record = CreationRecord::started(mode, "Story", &ConversationId("c".into()), "p");
+    record.agent = Some(home());
+    unit.service.begin_record(record);
+    let fresh = unit.service.fresh(&home(), ConversationKind::ProjectAgent);
+    unit.service.state().conversations.insert(home(), fresh);
+    unit
+}
+
+/// The questions posted among `events`.
+fn questions(events: &[Event]) -> Vec<Question> {
+    events.iter().filter_map(question_of).collect()
+}
+
+#[test]
+fn the_offer_is_posted_once_for_a_new_project_and_never_for_one_that_existed() {
+    let unit = setting_up(CreatorMode::NewProject);
+    unit.service.offer_first_step(&home());
+    unit.service.offer_first_step(&home());
+    let asked = questions(&unit.events());
+    assert_eq!(asked.len(), 1, "once");
+    let offer = &asked[0];
+    assert_eq!(offer.prompt, OFFER);
+    assert!(offer.options.is_empty() && offer.allow_free_text && offer.long_answer);
+    assert_eq!(offer.door, Door::TwoWay);
+    assert!(unit.service.asks_first_step(&offer.id));
+    assert!(!unit.service.asks_first_step(&QuestionId("other".into())));
+    let record = unit.service.creation_record().unwrap();
+    assert_eq!(
+        record.first_step,
+        Some(FirstStep::Offered {
+            question: offer.id.clone()
+        })
+    );
+    // The transcript keeps it, so a restart shows it without posting again.
+    let kept = unit.rig.store.transcript(&home());
+    assert!(kept.iter().any(|record| matches!(record,
+        TranscriptRecord::Message { message } if message.content == MessageContent::Question(offer.clone()))));
+
+    let existing = setting_up(CreatorMode::ExistingProject);
+    existing.service.offer_first_step(&home());
+    assert!(questions(&existing.events()).is_empty());
+    assert_eq!(existing.service.creation_record().unwrap().first_step, None);
+    // Nor is one posted where there is no Project Agent conversation, or
+    // in a conversation that isn't the Project Agent's, or with no record
+    // of setting up at all.
+    let elsewhere = setting_up(CreatorMode::NewProject);
+    elsewhere
+        .service
+        .offer_first_step(&ConversationId("nowhere".into()));
+    let creator = ConversationId("conv_creator".into());
+    let interview = elsewhere
+        .service
+        .fresh(&creator, ConversationKind::Creator(CreatorMode::NewProject));
+    elsewhere
+        .service
+        .state()
+        .conversations
+        .insert(creator.clone(), interview);
+    elsewhere.service.offer_first_step(&creator);
+    assert!(questions(&elsewhere.events()).is_empty());
+    assert_eq!(
+        elsewhere.service.creation_record().unwrap().first_step,
+        None
+    );
+    let unrecorded = Rig::new(Vec::new()).unit();
+    unrecorded.service.offer_first_step(&home());
+    assert!(questions(&unrecorded.events()).is_empty());
+}
+
+fn item(kind: &str, id: &str) -> ProposedItem {
+    ProposedItem {
+        kind: kind.to_string(),
+        item: id.to_string(),
+        name: None,
+        fields: serde_json::Map::new(),
+    }
+}
+
+fn panel(id: &str) -> ProposedPanel {
+    ProposedPanel {
+        id: id.to_string(),
+        title: id.to_string(),
+        what: "shows it".to_string(),
+    }
+}
+
+fn task(title: &str, specialist: Option<&str>) -> ProposedTask {
+    ProposedTask {
+        title: title.to_string(),
+        what: "does it".to_string(),
+        specialist: specialist.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_proposal_is_checked_before_it_is_put_to_the_user() {
+    let unit = setting_up(CreatorMode::NewProject);
+    let empty = ProposeStructureArgs::default();
+    assert_eq!(
+        unit.service.structure_problems(&empty),
+        [EMPTY_STRUCTURE.to_string()]
+    );
+    let wrong = ProposeStructureArgs {
+        summary: "s".into(),
+        items: vec![
+            item("ghost", "a"),
+            item("character", "Bad Id"),
+            item("character", "mira"),
+            item("character", "new"),
+            item("character", "new"),
+        ],
+        panels: (0..7).map(|at| panel(&format!("p{at}"))).collect(),
+        tasks: vec![
+            task("Draw", Some("nobody")),
+            task("Plan", None),
+            task("Blank", Some(" ")),
+        ],
+    };
+    let problems = unit.service.structure_problems(&wrong);
+    let said = problems.join("\n");
+    for phrase in [
+        "ghost/a: the project has no kind \"ghost\"",
+        "character/Bad Id: an item's id is lowercase",
+        "character/mira is an item already",
+        "character/new is proposed twice",
+        "at most 6 panels",
+        "names no specialist the project has: \"nobody\"",
+    ] {
+        assert!(said.contains(phrase), "{phrase:?} in {said}");
+    }
+    let mut twice = ProposeStructureArgs {
+        summary: "s".into(),
+        panels: vec![panel("a"), panel("a"), panel("Bad")],
+        ..ProposeStructureArgs::default()
+    };
+    let said = unit.service.structure_problems(&twice).join("\n");
+    assert!(said.contains("the panel a is proposed twice"), "{said}");
+    assert!(
+        said.contains("the panel id \"Bad\" is not lowercase"),
+        "{said}"
+    );
+    twice.panels = vec![panel("fine")];
+    twice.tasks = vec![task("Code", Some("coder"))];
+    assert!(unit.service.structure_problems(&twice).is_empty());
+    // A proposal that fails its check is refused, and the fence stays.
+    conversation(&mut unit.service.state(), &home()).first_step_turn = true;
+    let refused = unit
+        .service
+        .propose_structure(&home(), "s", empty)
+        .unwrap_err();
+    assert!(refused.starts_with(FIX_PROPOSAL), "{refused}");
+    assert!(unit.service.first_step_fenced(&home()));
+    // One that passes is put to the user, and the fence lifts.
+    assert_eq!(
+        unit.service.propose_structure(&home(), "s", twice),
+        Ok(None)
+    );
+    assert!(!unit.service.first_step_fenced(&home()));
+    let asked = questions(&unit.events());
+    assert_eq!(asked.len(), 1);
+    let labels: Vec<&str> = asked[0].options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, ["Create it", "Change something"]);
+}
+
+#[test]
+fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does() {
+    let mut proposal = StructureProposal {
+        args: ProposeStructureArgs {
+            summary: " A platformer with slimes. ".into(),
+            items: vec![
+                ProposedItem {
+                    name: Some("Slime".into()),
+                    ..item("enemy", "slime")
+                },
+                item("enemy", "ghost"),
+            ],
+            panels: vec![ProposedPanel {
+                id: "enemies".into(),
+                title: "Enemies".into(),
+                what: "edit each enemy".into(),
+            }],
+            tasks: vec![
+                task("Draw the slime", Some("artist")),
+                task("Plan a level", None),
+            ],
+        },
+    };
+    let question = structure_question(&proposal, "Slimes");
+    assert_eq!(
+        question.prompt,
+        format!(
+            "Create this structure for Slimes?\n\nA platformer with slimes.\n\nItems:\n- \
+             enemy/slime: Slime\n- enemy/ghost\n\nPanels:\n- Enemies (enemies): edit each \
+             enemy\n\nFirst tasks:\n- Draw the slime (artist): does it\n- Plan a level: does \
+             it\n\n{ACCEPT_EFFECT}"
+        )
+    );
+    assert_eq!(question.category, DecisionCategory::Product);
+    assert!(question.allow_free_text && !question.long_answer);
+    let made = ["enemy/slime".to_string(), "enemy/ghost".to_string()];
+    let task = panels_task(&proposal.args, &made);
+    assert!(
+        task.contains("- Enemies (enemies): edit each enemy"),
+        "{task}"
+    );
+    assert!(
+        task.ends_with("fill them: enemy/slime, enemy/ghost."),
+        "{task}"
+    );
+    assert!(!panels_task(&proposal.args, &[]).contains("Bind each"));
+    // With nothing but a summary, the question is the summary and the effect.
+    proposal.args.items.clear();
+    proposal.args.panels.clear();
+    proposal.args.tasks.clear();
+    assert_eq!(
+        structure_question(&proposal, "Slimes").prompt,
+        format!(
+            "Create this structure for Slimes?\n\nA platformer with slimes.\n\n{ACCEPT_EFFECT}"
+        )
+    );
+}
+
+#[test]
+fn the_kinds_folders_are_the_projects_own_without_slashes() {
+    let unit = setting_up(CreatorMode::NewProject);
+    let folders = unit.service.kind_folders();
+    assert!(!folders.is_empty(), "{folders:?}");
+    assert!(
+        folders
+            .iter()
+            .all(|folder| !folder.starts_with('/') && !folder.ends_with('/')),
+        "{folders:?}"
+    );
+    let none = Rig::new(Vec::new()).unit();
+    assert!(none.service.kind_folders().is_empty());
+}
+
+#[test]
+fn a_turn_that_ended_without_a_proposal_says_so_once_and_lifts_the_fence() {
+    let unit = setting_up(CreatorMode::NewProject);
+    let unproposed = |unit: &Unit| {
+        let mut state = unit.service.state();
+        let conversation = conversation(&mut state, &home());
+        unit.service
+            .first_step_unproposed_locked(&home(), conversation);
+    };
+    unproposed(&unit);
+    assert!(unit.events().is_empty(), "no fence, nothing said");
+    conversation(&mut unit.service.state(), &home()).first_step_turn = true;
+    unproposed(&unit);
+    assert!(!unit.service.first_step_fenced(&home()));
+    let said: Vec<String> = unit
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::MessageAdded { message, .. } => match message.content {
+                MessageContent::Notice { text, .. } => Some(text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [NOT_PROPOSED.to_string()]);
+}

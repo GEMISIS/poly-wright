@@ -25,9 +25,9 @@ use std::path::Path;
 use panel_spec::contract::{Contract, ContractError, FileFacts};
 use polywright_context::measure;
 use polywright_core::item::{ItemKey, ItemRecord, PartRef};
+use polywright_core::kind::KindCatalog;
 use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::contracts::files;
-use polywright_core::kind::KindCatalog;
 
 use crate::service::Service;
 

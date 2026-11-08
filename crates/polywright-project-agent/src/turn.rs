@@ -171,8 +171,9 @@ impl Service {
         answer: &Answer,
     ) {
         let subject = Subject::Question(question.clone());
-        // Setting up waits on this, with no tool call behind it.
+        // Setting up waits on these, with no tool call behind them.
         let offer = self.offers_panels(question);
+        let first_step = self.asks_first_step(question);
         let duplicate = self.duplicates().asks(question);
         let mut state = self.state();
         let Some(conversation) = state.conversations.get_mut(id) else {
@@ -197,9 +198,12 @@ impl Service {
                 answer: answer.clone(),
             },
         );
-        if offer {
+        if offer || first_step {
             drop(state);
-            return self.panel_offer_answered(id, &asked, answer, &choice);
+            return match first_step {
+                true => self.first_step_answered(id, &choice),
+                false => self.panel_offer_answered(id, &asked, answer, &choice),
+            };
         }
         // A duplicate's card is placement's, with no tool call behind it.
         if let (true, Answer::Option(index)) = (duplicate, answer) {
@@ -270,6 +274,15 @@ impl Service {
             Purpose::VersionControl => {
                 self.version_control_answered(id, call, &question, &choice, first);
             }
+            Purpose::Structure(proposal) if first => {
+                // Saving items and starting the designer run git: not on
+                // the dispatcher.
+                let (id, call) = (id.clone(), call.to_string());
+                self.spawn(Box::new(move |service| {
+                    service.structure_accepted(&id, &call, &question, proposal, &choice);
+                }));
+            }
+            Purpose::Structure(_) => self.structure_declined(id, call, &question, &choice),
         }
     }
 
@@ -597,6 +610,7 @@ impl Service {
         let mut state = self.state();
         state.targets.remove(&turn.activity);
         let failed = matches!(end, End::Failed(_));
+        let waiting = matches!(end, End::Waiting);
         let (notice, outcome) = match end {
             End::Done(stop) => (stop_notice(stop), ActivityOutcome::Succeeded),
             End::Waiting => (None, ActivityOutcome::Succeeded),
@@ -625,6 +639,11 @@ impl Service {
                     tone: NoticeTone::Warning,
                 },
             );
+        }
+        // The first step's turn ended without proposing: say so, and lift
+        // its fence. One that waits (on a question) keeps it.
+        if !waiting {
+            self.first_step_unproposed_locked(id, conversation);
         }
         self.emit(Event::TurnFinished {
             conversation: id.clone(),

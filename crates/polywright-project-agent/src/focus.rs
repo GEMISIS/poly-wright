@@ -60,6 +60,11 @@ pub(crate) const NO_FOCUS: &str = "No focus was set: your work goes where the ta
 pub(crate) const FLOOR_NOTE: &str = "PolyWright put back what the task changed in its own state \
     or git's, which agents never write:";
 
+/// The note on what the starting setup wrote inside a kind's folder, which
+/// was put back, before the paths.
+pub(crate) const SCAFFOLD_KIND_NOTE: &str = "PolyWright put back what the starting setup wrote \
+    inside a kind's folder, which only the project's agents and panels fill:";
+
 /// Why nothing landed: the floor couldn't put back what it had to.
 pub(crate) const UNFLOORED: &str = "PolyWright couldn't put back what the task changed in \
     .polywright/ or .git/, so none of its changes landed";
@@ -384,18 +389,39 @@ impl Service {
             let why = format!("{ESCAPED} {}.", escaped.join(", "));
             return hold_back(record, result, why);
         }
-        let back = paths
-            .into_iter()
-            .filter(|path| below_floor_in(&workspace.dir, path, cfg!(windows)));
-        let (mut put_back, mut stuck) = (Vec::new(), Vec::new());
-        for path in back {
+        // The starting setup never fills a kind's folder: a new project
+        // starts blank, and only its agents and panels put items there.
+        let kind_folders = match record.specialist == crate::creator::SCAFFOLDER {
+            true => self.kind_folders(),
+            false => Vec::new(),
+        };
+        let in_kind_folder = |path: &str| {
+            kind_folders.iter().any(|folder| {
+                path.strip_prefix(folder.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+            })
+        };
+        let (mut put_back, mut kept_out, mut stuck) = (Vec::new(), Vec::new(), Vec::new());
+        for path in paths {
+            let floor = below_floor_in(&workspace.dir, &path, cfg!(windows));
+            let kind = !floor && in_kind_folder(&path);
+            if !floor && !kind {
+                continue;
+            }
             match self.lander.revert(&workspace, std::slice::from_ref(&path)) {
+                Ok(()) if kind => kept_out.push(path),
                 Ok(()) => put_back.push(path),
                 Err(error) => stuck.push(format!("{path} ({error})")),
             }
         }
         if !put_back.is_empty() {
             note(result, format!("{FLOOR_NOTE} {}.", put_back.join(", ")));
+        }
+        if !kept_out.is_empty() {
+            note(
+                result,
+                format!("{SCAFFOLD_KIND_NOTE} {}.", kept_out.join(", ")),
+            );
         }
         if !stuck.is_empty() {
             let why = format!("{UNFLOORED}: {}.", stuck.join("; "));

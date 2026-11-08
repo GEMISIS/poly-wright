@@ -319,5 +319,13 @@ mod tests {
             serde_json::from_str::<CreationRecord>(&json).unwrap(),
             offered
         );
+        for (text, step) in [
+            ("\"described\"", FirstStep::Described),
+            ("\"done\"", FirstStep::Done),
+        ] {
+            let record: CreationRecord =
+                serde_json::from_str(&format!(r#"{{"first_step": {text}}}"#)).unwrap();
+            assert_eq!(record.first_step, Some(step));
+        }
     }
 }
