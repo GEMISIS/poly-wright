@@ -69,6 +69,7 @@ fn request() -> TurnRequest {
             }),
         }],
         model: "muse-spark-1.3".to_string(),
+        models: Vec::new(),
         input_types: Vec::new(),
         blobs: BlobSource::default(),
         effort: Some(" low ".to_string()),
@@ -157,6 +158,18 @@ fn a_full_turn_becomes_this_exact_body() {
 }
 
 #[test]
+fn a_sealed_reasoning_blob_replays_as_a_reasoning_item() {
+    let mut turn = request();
+    turn.history = vec![TurnItem::Reasoning {
+        blob: "sealed".to_string(),
+    }];
+    assert_eq!(
+        body(&turn)["input"].as_array().unwrap().last(),
+        Some(&json!({ "type": "reasoning", "encrypted_content": "sealed" }))
+    );
+}
+
+#[test]
 fn a_bare_turn_sends_no_tools_no_cap_and_no_effort() {
     let request = TurnRequest {
         instructions: String::new(),
@@ -164,6 +177,7 @@ fn a_bare_turn_sends_no_tools_no_cap_and_no_effort() {
         history: vec![TurnItem::user("hi")],
         tools: Vec::new(),
         model: "muse-spark-1.3".to_string(),
+        models: Vec::new(),
         input_types: Vec::new(),
         blobs: BlobSource::default(),
         effort: None,
@@ -241,6 +255,7 @@ fn asking_with(parts: Vec<Part>, input: &[&str], blobs: BlobSource) -> TurnReque
         }],
         tools: Vec::new(),
         model: "muse-spark-1.3".to_string(),
+        models: Vec::new(),
         input_types: input.iter().map(|t| t.to_string()).collect(),
         blobs,
         effort: None,

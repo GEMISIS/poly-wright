@@ -693,6 +693,30 @@ fn stopping_a_task_shows_at_once_and_clears_its_last_refusal() {
 }
 
 #[test]
+fn the_provider_commands_show_their_own_pending_state() {
+    let key = Command::StoreProviderKey {
+        provider: "openrouter".to_string(),
+        key: Secret::new("k".to_string()),
+    };
+    let mut model = Model::default();
+    model.sent(&key);
+    assert!(model.setup.saving_key);
+    let mut model = Model::default();
+    model.sent(&Command::LetSpecialistsUse("codex".to_string()));
+    assert!(model.setup.preferring_meta);
+    for command in [
+        Command::ForgetKey("codex".to_string()),
+        Command::SignIn("codex".to_string()),
+        Command::SignOut("codex".to_string()),
+        Command::SetDefaultProvider("codex".to_string()),
+    ] {
+        let mut model = Model::default();
+        model.sent(&command);
+        assert!(model.setup.saving, "{command:?}");
+    }
+}
+
+#[test]
 fn sending_shows_every_pending_state_at_once() {
     let mut model = Model::default();
     apply_all(

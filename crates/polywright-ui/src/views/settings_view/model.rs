@@ -42,6 +42,7 @@ pub(crate) const SHARE_DATA: &str = "Use it and share my data";
 pub(crate) fn origin_text(found: Option<&KeyOrigin>) -> String {
     match found {
         Some(KeyOrigin::LeviathKeychain) => "Found in Leviath's credential store item".to_string(),
+        Some(KeyOrigin::LeviathFile) => "Found in Leviath's credentials file".to_string(),
         Some(KeyOrigin::PolyWrightKeychain) => {
             "Found in PolyWright's credential store item".to_string()
         }

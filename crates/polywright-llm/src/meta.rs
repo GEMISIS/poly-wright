@@ -317,6 +317,8 @@ fn redacted(error: ReasonerError, key: &Secret) -> ReasonerError {
         ReasonerError::RateLimited(text) => ReasonerError::RateLimited(scrub(text)),
         ReasonerError::Transport(text) => ReasonerError::Transport(scrub(text)),
         ReasonerError::Protocol(text) => ReasonerError::Protocol(scrub(text)),
+        ReasonerError::Unavailable(text) => ReasonerError::Unavailable(scrub(text)),
+        ReasonerError::NoModel(text) => ReasonerError::NoModel(scrub(text)),
         ReasonerError::Bug(text) => ReasonerError::Bug(scrub(text)),
     }
 }

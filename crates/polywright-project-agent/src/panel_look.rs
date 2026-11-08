@@ -678,6 +678,7 @@ impl Look {
                 history: history.clone(),
                 tools: vec![tool.clone()],
                 model: self.model.clone(),
+                models: Vec::new(),
                 input_types: self.inputs.clone(),
                 blobs: blobs.clone(),
                 effort: Some("low".to_string()),

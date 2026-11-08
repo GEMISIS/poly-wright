@@ -417,6 +417,12 @@ impl Model {
             | Command::SaveProjectConfig(_)
             | Command::InitGit
             | Command::FindModel(_)
+            | Command::StoreProviderKey { .. }
+            | Command::ForgetKey(_)
+            | Command::SignIn(_)
+            | Command::SignOut(_)
+            | Command::SetDefaultProvider(_)
+            | Command::LetSpecialistsUse(_)
             | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
@@ -498,8 +504,14 @@ impl Model {
             Command::LoadSetup => self.setup.loading = true,
             Command::InitProjectState => self.setup.initializing_state = true,
             Command::InitGit => self.setup.initializing_git = true,
-            Command::LetSpecialistsUseMeta => self.setup.preferring_meta = true,
+            Command::LetSpecialistsUseMeta | Command::LetSpecialistsUse(_) => {
+                self.setup.preferring_meta = true;
+            }
             Command::SetCredentialSource(_)
+            | Command::ForgetKey(_)
+            | Command::SignIn(_)
+            | Command::SignOut(_)
+            | Command::SetDefaultProvider(_)
             | Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
@@ -509,7 +521,9 @@ impl Model {
             | Command::SaveProjectConfig(_) => {
                 self.setup.saving = true;
             }
-            Command::StoreApiKey { .. } => self.setup.saving_key = true,
+            Command::StoreApiKey { .. } | Command::StoreProviderKey { .. } => {
+                self.setup.saving_key = true;
+            }
             Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;
             }

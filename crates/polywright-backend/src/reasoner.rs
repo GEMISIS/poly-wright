@@ -217,6 +217,13 @@ pub enum TurnItem {
         /// The item, verbatim.
         item: serde_json::Value,
     },
+    /// A sealed reasoning blob to hand back to the provider that made it on
+    /// the next turn, so its thinking carries across turns. Never edited.
+    #[serde(rename = "reasoning")]
+    Reasoning {
+        /// The blob, verbatim.
+        blob: String,
+    },
 }
 
 impl TurnItem {
@@ -270,8 +277,12 @@ pub struct TurnRequest {
     pub history: Vec<TurnItem>,
     /// The tools the agent may call.
     pub tools: Vec<ToolSpec>,
-    /// The model to use.
+    /// The model to use. The legacy head of [`TurnRequest::models`], kept
+    /// until every caller reads the ranked list; it will be removed.
     pub model: String,
+    /// The models to try, best first. Empty until callers fill it, in which
+    /// case only [`TurnRequest::model`] applies.
+    pub models: Vec<String>,
     /// The mime patterns the model takes, such as `image/*`, as Leviath's
     /// catalog describes it. A stored part of a type outside them is sent as
     /// its stand-in text; when this is empty, every one is.
@@ -359,6 +370,13 @@ pub enum ReasonerError {
     /// The provider answered with something this client does not understand.
     #[error("unexpected response from the model: {0}")]
     Protocol(String),
+    /// No provider is available to run the turn: none is connected, or every
+    /// connected one failed to start.
+    #[error("no model provider is available: {0}")]
+    Unavailable(String),
+    /// A provider is connected but has no model to run the turn on.
+    #[error("no model is available: {0}")]
+    NoModel(String),
     /// PolyWright hit a bug making the call, which it contained: what the
     /// panic said.
     #[error("PolyWright hit a bug: {0}")]
@@ -609,6 +627,14 @@ mod tests {
             (
                 ReasonerError::Protocol("bad json".to_string()),
                 "unexpected response from the model: bad json",
+            ),
+            (
+                ReasonerError::Unavailable("none connected".to_string()),
+                "no model provider is available: none connected",
+            ),
+            (
+                ReasonerError::NoModel("no ranked model".to_string()),
+                "no model is available: no ranked model",
             ),
             (
                 ReasonerError::Bug("index out of bounds".to_string()),

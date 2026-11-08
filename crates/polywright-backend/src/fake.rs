@@ -736,6 +736,43 @@ impl CredentialProvider for FakeCredentials {
         Ok(())
     }
 
+    fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
+        use polywright_core::setup::ProviderCredential;
+        match self.current() {
+            Some(_) => ProviderCredential::Key {
+                origin: KeyOrigin::Environment("FAKE_KEY".to_string()),
+            },
+            None => ProviderCredential::Missing {
+                detail: format!("no fake key for {provider}"),
+            },
+        }
+    }
+
+    fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+        self.current()
+            .ok_or_else(|| CredentialError::Missing(format!("no fake key for {provider}")))
+    }
+
+    fn store_for(&self, provider: &str, key: &Secret) -> Result<KeyOrigin, CredentialError> {
+        let _ = provider;
+        self.store(key).map(|()| KeyOrigin::PolyWrightKeychain)
+    }
+
+    fn forget(&self, provider: &str) -> Result<bool, CredentialError> {
+        let _ = provider;
+        let had = self
+            .key
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .is_some();
+        Ok(had)
+    }
+
+    fn all_keys(&self) -> Vec<Secret> {
+        self.current().into_iter().collect()
+    }
+
     fn announce_slow_reads(&self, announce: crate::SlowRead) {
         *self.announce.lock().unwrap_or_else(|e| e.into_inner()) = Some(announce);
     }

@@ -80,6 +80,16 @@ fn only_the_task_runner_check_and_sharing_a_key_are_slow() {
     };
     assert!(store(true).is_slow(), "sharing starts Leviath");
     assert!(LauncherCommand::LetSpecialistsUseMeta.is_slow());
+    assert!(LauncherCommand::LetSpecialistsUse("codex".to_string()).is_slow());
+    assert!(LauncherCommand::SignIn("codex".to_string()).is_slow());
+    assert!(
+        LauncherCommand::StoreProviderKey {
+            provider: "openrouter".to_string(),
+            key: Secret::new("sk-test-key-1234".to_string()),
+        }
+        .is_slow()
+    );
+    assert!(!LauncherCommand::ForgetKey("codex".to_string()).is_slow());
     assert!(!store(false).is_slow());
     assert!(!LauncherCommand::LoadUserSetup.is_slow());
     assert!(!LauncherCommand::LoadRecents.is_slow());

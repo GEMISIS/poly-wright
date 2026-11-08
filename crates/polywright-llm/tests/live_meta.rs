@@ -36,6 +36,7 @@ fn turn(history: Vec<TurnItem>) -> TurnRequest {
             parameters: serde_json::json!({ "type": "object", "properties": {} }),
         }],
         model: DEFAULT_MODEL.to_string(),
+        models: Vec::new(),
         input_types: Vec::new(),
         blobs: polywright_backend::BlobSource::default(),
         effort: Some("low".to_string()),

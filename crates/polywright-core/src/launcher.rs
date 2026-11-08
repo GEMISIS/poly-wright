@@ -20,7 +20,9 @@ use std::time::SystemTime;
 
 use crate::decision::AutonomyLevel;
 use crate::diagnostics::{BundleFile, BundleItem, BundleRequest, BundleResult, CrashReport};
-use crate::setup::{BackendStatus, CredentialStatus, ProviderPreference};
+use crate::setup::{
+    BackendStatus, CredentialStatus, ProviderPreference, ProviderReport, SpecialistStanding,
+};
 use crate::{Project, Repaint, Secret};
 
 /// A request from the start page, a menu or a project window to the launcher.
@@ -89,6 +91,32 @@ pub enum LauncherCommand {
     /// and a refusal about [`LauncherSubject::MetaPreference`] when Leviath
     /// did not take it.
     LetSpecialistsUseMeta,
+    /// Store `key` for `provider`; answers with [`LauncherEvent::UserSetup`],
+    /// or a refusal about [`LauncherSubject::ApiKey`]. Replaces
+    /// [`LauncherCommand::StoreApiKey`].
+    StoreProviderKey {
+        /// The provider's id.
+        provider: String,
+        /// The key, which is never logged.
+        key: Secret,
+    },
+    /// Forget the provider's stored key or sign-in; answers with
+    /// [`LauncherEvent::UserSetup`].
+    ForgetKey(String),
+    /// Sign in to the provider in the browser; answers with
+    /// [`LauncherEvent::UserSetup`], or a refusal about
+    /// [`LauncherSubject::SignIn`].
+    SignIn(String),
+    /// Sign out of the provider; answers with [`LauncherEvent::UserSetup`].
+    SignOut(String),
+    /// Make the provider the one the Project Agent runs on; answers with
+    /// [`LauncherEvent::UserSetup`].
+    SetDefaultProvider(String),
+    /// The user confirmed letting specialists use the provider; answers with
+    /// [`LauncherEvent::UserSetup`], and a refusal about
+    /// [`LauncherSubject::Preference`] when Leviath did not take it.
+    /// Replaces [`LauncherCommand::LetSpecialistsUseMeta`].
+    LetSpecialistsUse(String),
     /// List what a bug report can hold, with sizes: the system info, the
     /// logs, each crash report, the settings, and, for a project, its
     /// configuration, its tasks' runs and its conversations. Answers with
@@ -123,6 +151,9 @@ impl LauncherCommand {
             Self::CheckTaskRunner
                 | Self::StoreApiKey { share: true, .. }
                 | Self::LetSpecialistsUseMeta
+                | Self::StoreProviderKey { .. }
+                | Self::SignIn(_)
+                | Self::LetSpecialistsUse(_)
                 | Self::BuildBundle(_)
         )
     }
@@ -229,6 +260,10 @@ pub enum LauncherSubject {
     UserSetup,
     /// Letting specialists use the user's Meta key.
     MetaPreference,
+    /// Letting specialists use the named provider.
+    Preference(String),
+    /// Signing in to a provider.
+    SignIn,
 }
 
 /// What the user has set up, beyond any one project: what the start-up
@@ -250,6 +285,12 @@ pub struct UserSetup {
     /// which decides whether specialists can run on it;
     /// [`ProviderPreference::Unknown`] until Leviath is asked.
     pub meta_preference: ProviderPreference,
+    /// Every provider PolyWright shows, with what was found for each.
+    pub providers: Vec<ProviderReport>,
+    /// The provider the Project Agent runs on.
+    pub default_provider: String,
+    /// Where each shown provider stands for specialists.
+    pub specialists: Vec<SpecialistStanding>,
 }
 
 /// A recent project as the start page shows it.

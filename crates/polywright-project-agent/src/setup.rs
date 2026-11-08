@@ -52,6 +52,9 @@ pub(crate) const SET_UP_FIRST: &str = "Set this project up first, then its setti
 pub(crate) const NO_PROJECT_STATE: &str = "This project's own autonomy level is kept in \
     .polywright/project.toml. Choose \"Keep state here\" first, or change your default instead.";
 
+/// What a provider command says until it is wired to Leviath.
+pub(crate) const PROVIDER_NOT_WIRED: &str = "Connecting providers is not wired up yet.";
+
 impl Service {
     /// LoadSetup: report at once with what is cheap to check, the backend as
     /// not checked yet, then probe the backend and report again, then say
@@ -178,6 +181,9 @@ impl Service {
             meta_preference: self.last_meta(),
             panel_storage: settings.panel_storage,
             commit_landed: settings.commit_landed,
+            providers: Vec::new(),
+            default_provider: settings.default_provider,
+            specialists: Vec::new(),
         }
     }
 
@@ -289,6 +295,16 @@ impl Service {
             }
             service.report_setup();
         }));
+    }
+
+    /// The provider commands are accepted but not wired to Leviath yet: say
+    /// so, which also clears the pending state the UI showed for them.
+    pub(crate) fn provider_not_wired(&self) {
+        self.refuse_with(
+            NoticeLevel::Info,
+            Subject::Settings,
+            PROVIDER_NOT_WIRED.to_string(),
+        );
     }
 
     /// Every stored key is PolyWright's own item, so read that item from now

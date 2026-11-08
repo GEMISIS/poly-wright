@@ -87,6 +87,7 @@ fn turn_request(text: &str) -> TurnRequest {
         history: vec![TurnItem::user(text)],
         tools: vec![],
         model: "muse-spark-1.3".to_string(),
+        models: Vec::new(),
         input_types: vec![],
         blobs: BlobSource::default(),
         effort: Some("low".to_string()),
@@ -792,6 +793,38 @@ fn a_stored_key_is_recorded_and_found_afterwards() {
 }
 
 #[test]
+fn fake_credentials_answer_per_provider_too() {
+    use polywright_core::setup::ProviderCredential;
+    let credentials = FakeCredentials::new(None);
+    assert!(matches!(
+        credentials.provider_status("openrouter"),
+        ProviderCredential::Missing { .. }
+    ));
+    assert_eq!(
+        credentials.provider_key("openrouter"),
+        Err(CredentialError::Missing(
+            "no fake key for openrouter".to_string()
+        ))
+    );
+    assert_eq!(credentials.forget("openrouter"), Ok(false));
+    let key = Secret::new("sk-1".to_string());
+    assert_eq!(
+        credentials.store_for("openrouter", &key),
+        Ok(KeyOrigin::PolyWrightKeychain)
+    );
+    assert_eq!(
+        credentials.provider_status("openrouter"),
+        ProviderCredential::Key {
+            origin: KeyOrigin::Environment("FAKE_KEY".to_string())
+        }
+    );
+    assert_eq!(credentials.provider_key("openrouter"), Ok(key.clone()));
+    assert_eq!(credentials.all_keys(), vec![key]);
+    assert_eq!(credentials.forget("openrouter"), Ok(true));
+    assert!(credentials.all_keys().is_empty());
+}
+
+#[test]
 fn the_fake_credentials_survive_poisoned_locks() {
     let credentials = FakeCredentials::new(None);
     poison(&credentials.key);
@@ -800,6 +833,7 @@ fn the_fake_credentials_survive_poisoned_locks() {
     credentials.store(&key).unwrap();
     assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key.clone()));
     assert_eq!(credentials.stored(), vec![key]);
+    assert_eq!(credentials.forget("openrouter"), Ok(true));
     poison(&credentials.announce);
     credentials.announce_slow_reads(Arc::new(|_| {}));
     assert!(credentials.read_slowly("still heard"));

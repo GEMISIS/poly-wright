@@ -1078,6 +1078,21 @@ fn a_failed_command_is_refused_as_what_it_was_about() {
             S::ApiKey,
         ),
         (C::LetSpecialistsUseMeta, S::MetaPreference),
+        (
+            C::StoreProviderKey {
+                provider: "openrouter".to_string(),
+                key: polywright_core::Secret::new("k".to_string()),
+            },
+            S::ApiKey,
+        ),
+        (C::SignIn("codex".to_string()), S::SignIn),
+        (C::SignOut("codex".to_string()), S::SignIn),
+        (
+            C::LetSpecialistsUse("codex".to_string()),
+            S::Preference("codex".to_string()),
+        ),
+        (C::ForgetKey("codex".to_string()), S::UserSetup),
+        (C::SetDefaultProvider("codex".to_string()), S::UserSetup),
         (C::LoadUserSetup, S::UserSetup),
         (C::CheckTaskRunner, S::UserSetup),
         (

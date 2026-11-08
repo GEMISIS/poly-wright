@@ -170,6 +170,7 @@ pub(crate) fn request(
         history,
         tools: dispatchable(&agent.tools, &ids),
         model: settings.model,
+        models: Vec::new(),
         input_types,
         blobs: service.blob_source(focus.paths),
         effort: Some(settings.effort),

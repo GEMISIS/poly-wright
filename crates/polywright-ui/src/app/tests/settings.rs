@@ -589,6 +589,10 @@ fn words_for_levels_layers_keys_runners_and_places() {
         "Set for this project"
     );
     assert_eq!(
+        origin_text(Some(&KeyOrigin::LeviathFile)),
+        "Found in Leviath's credentials file"
+    );
+    assert_eq!(
         origin_text(Some(&KeyOrigin::PolyWrightKeychain)),
         "Found in PolyWright's credential store item"
     );
