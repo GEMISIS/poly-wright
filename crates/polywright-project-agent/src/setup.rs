@@ -52,9 +52,6 @@ pub(crate) const SET_UP_FIRST: &str = "Set this project up first, then its setti
 pub(crate) const NO_PROJECT_STATE: &str = "This project's own autonomy level is kept in \
     .polywright/project.toml. Choose \"Keep state here\" first, or change your default instead.";
 
-/// What a provider command says until it is wired to Leviath.
-pub(crate) const PROVIDER_NOT_WIRED: &str = "Connecting providers is not wired up yet.";
-
 impl Service {
     /// LoadSetup: report at once with what is cheap to check, the backend as
     /// not checked yet, then probe the backend and report again, then say
@@ -303,7 +300,7 @@ impl Service {
         self.refuse_with(
             NoticeLevel::Info,
             Subject::Settings,
-            PROVIDER_NOT_WIRED.to_string(),
+            polywright_core::providers::NOT_WIRED.to_string(),
         );
     }
 

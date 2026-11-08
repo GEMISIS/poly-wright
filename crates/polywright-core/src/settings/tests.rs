@@ -109,6 +109,12 @@ fn the_provider_fields_default_and_round_trip() {
     assert!(old.preferred_by_polywright.is_empty());
     let text = toml::to_string(&old).unwrap();
     assert!(!text.contains("preferred_by_polywright"), "{text}");
+    assert!(!text.contains("default_provider"), "{text}");
+    assert!(
+        toml::to_string(&custom())
+            .unwrap()
+            .contains("default_provider = \"codex\"")
+    );
     let back: UserSettings = toml::from_str(&toml::to_string(&custom()).unwrap()).unwrap();
     assert_eq!(back, custom());
 }

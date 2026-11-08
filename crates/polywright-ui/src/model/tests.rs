@@ -717,6 +717,27 @@ fn the_provider_commands_show_their_own_pending_state() {
 }
 
 #[test]
+fn a_refused_specialist_preference_clears_its_spinner_even_while_agents_load() {
+    let mut model = Model::default();
+    model.sent(&Command::LoadAgents);
+    model.sent(&Command::LetSpecialistsUse("codex".to_string()));
+    assert!(model.agents.loading && model.setup.preferring_meta);
+    apply_all(
+        &mut model,
+        vec![Event::Refused {
+            subject: Subject::Settings,
+            message: "Not wired.".to_string(),
+        }],
+    );
+    assert!(!model.setup.preferring_meta);
+    assert!(
+        model.agents.loading,
+        "agents still wait on their own answer"
+    );
+    assert_eq!(model.setup.refusal.as_deref(), Some("Not wired."));
+}
+
+#[test]
 fn sending_shows_every_pending_state_at_once() {
     let mut model = Model::default();
     apply_all(

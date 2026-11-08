@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use crate::capability::{ProviderAuth, ProviderInfo};
 use crate::decision::AutonomyLevel;
 use crate::panel::PanelStorage;
-use crate::providers;
 use crate::settings::CredentialSource;
 
 /// Where an API key was found.
@@ -81,10 +80,6 @@ pub struct SpecialistStanding {
 }
 
 /// What a report from before the provider catalog says is the default.
-pub(crate) fn default_provider() -> String {
-    providers::DEFAULT_PROVIDER.to_string()
-}
-
 /// Whether the model API key is available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialStatus {
@@ -241,7 +236,7 @@ pub struct SetupReport {
     #[serde(default)]
     pub providers: Vec<ProviderReport>,
     /// The provider the Project Agent runs on.
-    #[serde(default = "default_provider")]
+    #[serde(default = "crate::settings::default_provider")]
     pub default_provider: String,
     /// Where each shown provider stands for specialists.
     #[serde(default)]

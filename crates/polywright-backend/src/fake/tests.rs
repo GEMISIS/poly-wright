@@ -793,9 +793,9 @@ fn a_stored_key_is_recorded_and_found_afterwards() {
 }
 
 #[test]
-fn fake_credentials_answer_per_provider_too() {
+fn fake_credentials_keep_a_key_per_provider() {
     use polywright_core::setup::ProviderCredential;
-    let credentials = FakeCredentials::new(None);
+    let credentials = FakeCredentials::new(Some(Secret::new("old".to_string())));
     assert!(matches!(
         credentials.provider_status("openrouter"),
         ProviderCredential::Missing { .. }
@@ -807,6 +807,7 @@ fn fake_credentials_answer_per_provider_too() {
         ))
     );
     assert_eq!(credentials.forget("openrouter"), Ok(false));
+    assert!(credentials.all_keys().is_empty());
     let key = Secret::new("sk-1".to_string());
     assert_eq!(
         credentials.store_for("openrouter", &key),
@@ -815,9 +816,13 @@ fn fake_credentials_answer_per_provider_too() {
     assert_eq!(
         credentials.provider_status("openrouter"),
         ProviderCredential::Key {
-            origin: KeyOrigin::Environment("FAKE_KEY".to_string())
+            origin: KeyOrigin::PolyWrightKeychain
         }
     );
+    assert!(matches!(
+        credentials.provider_status("codex"),
+        ProviderCredential::Missing { .. }
+    ));
     assert_eq!(credentials.provider_key("openrouter"), Ok(key.clone()));
     assert_eq!(credentials.all_keys(), vec![key]);
     assert_eq!(credentials.forget("openrouter"), Ok(true));
@@ -833,7 +838,8 @@ fn the_fake_credentials_survive_poisoned_locks() {
     credentials.store(&key).unwrap();
     assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key.clone()));
     assert_eq!(credentials.stored(), vec![key]);
-    assert_eq!(credentials.forget("openrouter"), Ok(true));
+    poison(&credentials.by_provider);
+    assert_eq!(credentials.forget("openrouter"), Ok(false));
     poison(&credentials.announce);
     credentials.announce_slow_reads(Arc::new(|_| {}));
     assert!(credentials.read_slowly("still heard"));

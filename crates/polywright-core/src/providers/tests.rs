@@ -67,3 +67,38 @@ fn the_article_follows_the_first_letter() {
     assert_eq!(add_key("Groq"), "add a Groq key");
     assert_eq!(add_key("OpenRouter"), "add an OpenRouter key");
 }
+
+#[test]
+fn with_nothing_shown_the_sentence_still_says_something() {
+    assert_eq!(sentence_for(&[]), "Connect a model provider in Settings.");
+    assert_eq!(
+        sentence_for(&[entry("codex").unwrap()]),
+        "Sign in with ChatGPT in Settings."
+    );
+}
+
+#[test]
+fn every_catalog_entry_connects_by_key_or_sign_in() {
+    for entry in &CATALOG {
+        assert!(
+            matches!(entry.auth, ProviderAuth::ApiKey | ProviderAuth::SignIn),
+            "{}",
+            entry.id
+        );
+    }
+}
+
+#[test]
+fn key_pages_and_names_agree_with_the_provider_guides() {
+    for entry in &CATALOG {
+        if let Some(guide) = crate::capability::guide(entry.id) {
+            assert_eq!(entry.key_url, Some(guide.key_url), "{}", entry.id);
+            assert_eq!(entry.key_name, guide.key_name, "{}", entry.id);
+        }
+    }
+}
+
+#[test]
+fn the_not_wired_sentence_is_one_constant() {
+    assert_eq!(NOT_WIRED, "Connecting providers is not wired up yet.");
+}

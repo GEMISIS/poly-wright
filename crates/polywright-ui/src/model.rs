@@ -359,8 +359,11 @@ impl Model {
     /// when they wait on the worker and no settings change does.
     fn agents_refused(&self) -> bool {
         let setup = &self.setup;
-        let setup_busy =
-            setup.saving || setup.saving_key || setup.initializing_state || setup.initializing_git;
+        let setup_busy = setup.saving
+            || setup.saving_key
+            || setup.preferring_meta
+            || setup.initializing_state
+            || setup.initializing_git;
         self.agents.waiting() && !setup_busy
     }
 

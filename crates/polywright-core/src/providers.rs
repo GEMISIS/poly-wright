@@ -48,7 +48,7 @@ pub const CATALOG: [ProviderEntry; 3] = [
         name: "OpenRouter",
         auth: ProviderAuth::ApiKey,
         key_url: Some("https://openrouter.ai/keys"),
-        key_name: "OpenRouter API key",
+        key_name: "API key",
         account_name: "OpenRouter",
         env_var: Some("OPENROUTER_API_KEY"),
         steps: &[
@@ -77,7 +77,7 @@ pub const CATALOG: [ProviderEntry; 3] = [
         name: "Meta",
         auth: ProviderAuth::ApiKey,
         key_url: Some("https://dev.meta.ai"),
-        key_name: "Meta API key",
+        key_name: "API key",
         account_name: "Meta",
         env_var: Some("META_AI_API_KEY"),
         steps: &[],
@@ -117,7 +117,9 @@ pub fn display_name(id: &str) -> Option<&'static str> {
 }
 
 impl ProviderEntry {
-    /// How to connect this provider.
+    /// How to connect this provider. Defined for the two ways the catalog
+    /// uses, [`ProviderAuth::ApiKey`] and [`ProviderAuth::SignIn`]; every
+    /// catalog entry has one of them.
     pub fn connect_how(&self) -> ConnectHow {
         match self.auth {
             ProviderAuth::SignIn => ConnectHow::SignIn {
@@ -132,10 +134,23 @@ impl ProviderEntry {
     }
 }
 
+/// What to say when no provider is shown.
+const CONNECT_FALLBACK: &str = "Connect a model provider in Settings.";
+
+/// What a provider command says until it is wired to Leviath: the one
+/// sentence the worker and the launcher both refuse with.
+pub const NOT_WIRED: &str = "Connecting providers is not wired up yet.";
+
 /// The sentence that tells the user how to connect, built from the shown
 /// providers: "Add an OpenRouter key or sign in with ChatGPT in Settings."
 pub fn connect_sentence() -> String {
-    let ways: Vec<String> = shown()
+    sentence_for(&shown().collect::<Vec<_>>())
+}
+
+/// The connect sentence for `entries`, or a plain one when there are none.
+fn sentence_for(entries: &[&ProviderEntry]) -> String {
+    let ways: Vec<String> = entries
+        .iter()
         .map(|entry| match entry.auth {
             ProviderAuth::SignIn => format!("sign in with {}", entry.account_name),
             ProviderAuth::ApiKey | ProviderAuth::None | ProviderAuth::Other => {
@@ -145,10 +160,12 @@ pub fn connect_sentence() -> String {
         .collect();
     let sentence = ways.join(" or ");
     let mut letters = sentence.chars();
-    let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+    let Some(first) = letters.next() else {
+        return CONNECT_FALLBACK.to_string();
+    };
     format!(
         "{}{} in Settings.",
-        first.unwrap_or_default(),
+        first.to_ascii_uppercase(),
         letters.as_str()
     )
 }

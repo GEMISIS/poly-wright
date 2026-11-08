@@ -73,7 +73,7 @@ pub const KEY_NOT_SHARED: &str = "Your key is saved for PolyWright, but Leviath 
 pub const NOT_PREFERRED: &str = "Leviath didn’t take the change, so specialists still can’t use your Meta key. Check Leviath, then try again.";
 
 /// What a provider command says until it is wired to Leviath.
-pub const PROVIDER_NOT_WIRED: &str = "Connecting providers is not wired up yet.";
+pub const PROVIDER_NOT_WIRED: &str = polywright_core::providers::NOT_WIRED;
 
 /// Why a saved key still is not found.
 pub const KEY_NOT_FOUND: &str =

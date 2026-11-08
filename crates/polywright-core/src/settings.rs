@@ -96,7 +96,10 @@ pub struct UserSettings {
     pub limits: Limits,
     /// The provider the Project Agent runs on when more than one is
     /// connected (see [`crate::providers`]).
-    #[serde(default = "default_provider")]
+    #[serde(
+        default = "default_provider",
+        skip_serializing_if = "is_default_provider"
+    )]
     pub default_provider: String,
     /// The providers PolyWright itself put in Leviath's provider preference,
     /// so it can take back only what it added.
@@ -104,8 +107,14 @@ pub struct UserSettings {
     pub preferred_by_polywright: Vec<String>,
 }
 
-fn default_provider() -> String {
+pub(crate) fn default_provider() -> String {
     providers::DEFAULT_PROVIDER.to_string()
+}
+
+/// Whether `provider` is the built-in default, which is then not written, so
+/// an untouched setting is never kept as an explicit choice.
+fn is_default_provider(provider: &String) -> bool {
+    provider == providers::DEFAULT_PROVIDER
 }
 
 fn default_model() -> String {
