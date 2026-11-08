@@ -236,7 +236,7 @@ fn a_model_the_review_sends_back_goes_no_further_and_says_what_it_found() {
     let kinds = h.rig.store.inner.load_kinds().unwrap();
     assert_eq!(kinds[0].parts[0].spec["width"], 32);
     let record = h.rig.store.inner.load_creation().unwrap().unwrap();
-    assert!(!record.slice_first);
+    assert!(!record.jobs_first);
     h.stop();
 }
 

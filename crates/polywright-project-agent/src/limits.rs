@@ -20,8 +20,8 @@
 //!   review says which unmade part is over it
 //!   ([`Service::over_limit_parts_of`]), and a dispatch of such a part is
 //!   refused before it starts ([`Service::length_refusal`]): the Project
-//!   Agent's, a panel button's, and a slice piece's. Each says the one
-//!   finding ([`over_limit`]).
+//!   Agent's and a panel button's. Each says the one finding
+//!   ([`over_limit`]).
 
 use chrono::Utc;
 use panel_spec::contract::ContractError;

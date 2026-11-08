@@ -311,7 +311,7 @@ fn the_length_a_task_makes_is_its_target_s_spec_s_seconds() {
         {"name": "music", "tools": [], "output_routing": {"audio/*": MADE_REGION},
          "model": {"models": [{"model": "lyria-3-clip-preview"}]}}]});
     let args = |target: &str| {
-        let mut args = crate::slice::setup_args("composer", "Theme", "A theme.".to_string());
+        let mut args = crate::setup_flow::setup_args("composer", "Theme", "A theme.".to_string());
         args.target = Some(target.to_string());
         args
     };

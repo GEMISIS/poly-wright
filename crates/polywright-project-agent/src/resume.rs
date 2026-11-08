@@ -114,16 +114,12 @@ impl Service {
             let result = SET_UP.to_string();
             return self.close_interview(&record.interview, &record.call, result, false, notice);
         };
-        if record.slice_first {
-            return self.continue_slice_first(record, &agent, &ended);
+        if record.jobs_first {
+            return self.continue_jobs_first(record, &agent, &ended);
         }
         if record.settled(CreationStep::Panels) {
             // Every step is over: only the end was not said.
-            self.change_record(&mut |record| record.finished = true);
-            return self.emit(Event::CreationFinished {
-                conversation: agent,
-                made: self.setup_made(),
-            });
+            return self.finish_creation(agent);
         }
         let designer = match (record.task(PANELS_TASK), &record.panels_request) {
             (Some(_), _) => Designer::Working(Progress::default()),
@@ -142,12 +138,12 @@ impl Service {
         }
     }
 
-    /// Carry setting up slice first on in the Project Agent's conversation
+    /// Carry setting up through its jobs on in the Project Agent's conversation
     /// `agent`, from `record`: the panel designer is followed when it was
     /// running, or held for the jobs; each task of setting up that ended
     /// while PolyWright was away is taken as if it ended now; then what
     /// comes next starts.
-    fn continue_slice_first(
+    fn continue_jobs_first(
         self: &Arc<Self>,
         record: &CreationRecord,
         agent: &ConversationId,

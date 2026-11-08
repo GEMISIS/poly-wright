@@ -233,8 +233,8 @@ pub(crate) struct Service {
     /// tasks landing in one slot at once never take one name
     /// ([`crate::outputs`]).
     pub(crate) given_paths: Mutex<BTreeSet<String>>,
-    /// Held while setting up slice first decides and starts its next
-    /// piece ([`crate::slice`]), so two pieces ending at once never start
+    /// Held while setting up decides and starts its next part
+    /// ([`crate::setup_flow`]), so two parts ending at once never start
     /// the same one twice.
     pub(crate) advancing: Mutex<()>,
     /// The question offering to update the panels for kinds and agents

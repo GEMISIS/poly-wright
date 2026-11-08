@@ -1,0 +1,515 @@
+//! Setting up through the jobs, called directly: what each step does when
+//! something it needs is missing or fails, and what the jobs input says.
+
+use std::path::PathBuf;
+
+use chrono::Utc;
+use polywright_context::testing::Seed;
+use polywright_core::conversation::{ConversationKind, CreatorMode};
+use polywright_core::creation::{CreationRecord, JOBS_TASK};
+use polywright_core::jobs::{Jobs, Seen};
+use polywright_core::project_map::{DomainFinding, ProjectMap};
+use polywright_core::store::StateStore;
+use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
+use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::{ConversationId, Event, TaskId};
+use serde_json::json;
+
+use super::kinds::with_story;
+use super::routing::mine;
+use super::support::*;
+use crate::setup_flow::NO_HOME;
+
+#[test]
+fn setup_graphs_pass_the_pinned_leviath_validator() {
+    use leviath_runtime::spec::graph::RunGraph;
+    use leviath_runtime::spec::issues::SpecPath;
+
+    let catalog = polywright_agents::catalog();
+    let panel_designer = catalog
+        .specialist(polywright_agents::PANEL_DESIGNER_ID)
+        .expect("the panel designer is registered")
+        .clone();
+    let coder = catalog
+        .specialist(polywright_agents::CODER_ID)
+        .expect("the coder is registered")
+        .clone();
+    for definition in [
+        catalog.job_deriver,
+        catalog.agent_creator,
+        panel_designer,
+        coder,
+    ] {
+        let graph: RunGraph = serde_json::from_value(definition.graph)
+            .expect("Leviath reads the declared setup graph");
+        let checked = graph.validate(&SpecPath::root().field("graph"));
+        assert!(checked.is_ok(), "{}: {checked:?}", definition.id);
+    }
+}
+
+fn home() -> ConversationId {
+    ConversationId("conv_home".to_string())
+}
+
+/// A record set up through its jobs in `mode`, with `done` over and the
+/// Project Agent's conversation `home`.
+fn record(mode: CreatorMode, done: &[CreationStep]) -> CreationRecord {
+    let mut record = CreationRecord {
+        mode,
+        jobs_first: true,
+        agent: Some(home()),
+        ..CreationRecord::default()
+    };
+    for step in done {
+        record.progressed(CreationProgress {
+            step: *step,
+            state: StepState::Done,
+            detail: None,
+        });
+    }
+    record
+}
+
+/// `rig`'s service, setting up as `record` says, with its conversation
+/// open.
+fn unit(mut rig: Rig, record: Option<CreationRecord>) -> Unit {
+    rig.catalog = jobs_catalog();
+    let unit = rig.unit();
+    if let Some(record) = record {
+        unit.service.begin_record(record);
+    }
+    let fresh = unit.service.fresh(&home(), ConversationKind::ProjectAgent);
+    unit.service.state().conversations.insert(home(), fresh);
+    unit
+}
+
+/// The news of each step among `events`, in order.
+fn steps(events: &[Event]) -> Vec<(CreationStep, StepState)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::CreationProgress(progress) => Some((progress.step, progress.state.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A task of setting up that ended with `status`, answering `summary`.
+fn ended(id: &str, status: TaskStatus, summary: &str) -> TaskRecord {
+    TaskRecord {
+        id: TaskId(id.to_string()),
+        conversation: Some(home()),
+        specialist: "job-deriver".to_string(),
+        title: "t".to_string(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: PathBuf::new(),
+        branch: None,
+        base: None,
+        created_at: Utc::now(),
+        status,
+        run_id: None,
+        result: Some(TaskResult {
+            summary: summary.to_string(),
+            ..TaskResult::default()
+        }),
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+    }
+}
+
+#[test]
+fn nothing_is_carried_on_without_a_jobs_first_record_under_way() {
+    let unit = unit(Rig::new(Vec::new()), None);
+    unit.service.advance_setup();
+    let task = ended("x", TaskStatus::Succeeded, "");
+    unit.service.setup_task_ended(&task);
+    unit.service.setup_part_ended(JOBS_TASK, &task);
+    let mut legacy = record(CreatorMode::NewProject, &[]);
+    legacy.jobs_first = false;
+    unit.service.begin_record(legacy);
+    unit.service.advance_setup();
+    unit.service.setup_part_ended(JOBS_TASK, &task);
+    let mut over = record(CreatorMode::NewProject, &[]);
+    over.finished = true;
+    unit.service.begin_record(over);
+    unit.service.advance_setup();
+    // A task that plays no part is passed over.
+    unit.service.setup_task_ended(&task);
+    let mut homeless = record(CreatorMode::NewProject, &[]);
+    homeless.agent = None;
+    unit.service.begin_record(homeless);
+    unit.service.advance_setup();
+    let args = crate::setup_flow::setup_args("coder", "t", String::new());
+    let coder = unit.rig.catalog.specialist("coder").cloned().unwrap();
+    assert_eq!(
+        unit.service.launch_part("p", args, coder, Vec::new()),
+        Err(NO_HOME.to_string())
+    );
+    assert!(steps(&unit.events()).is_empty());
+}
+
+#[test]
+fn every_step_that_cannot_start_says_so_and_setting_up_still_ends() {
+    let rig = Rig::new(Vec::new());
+    rig.backend.fail.set("probe_down");
+    let done = [CreationStep::SaveConfig, CreationStep::Scaffold];
+    let unit = unit(rig, Some(record(CreatorMode::NewProject, &done)));
+    unit.service.state().project_map = Some(ProjectMap {
+        domains: vec![DomainFinding {
+            domain: "game".to_string(),
+            evidence: Vec::new(),
+        }],
+        ..ProjectMap::default()
+    });
+    unit.service.advance_setup();
+    let link = &unit.link;
+    let mut seen = Vec::new();
+    polywright_testkit::wait_until("setting up to end", &mut || {
+        seen.extend(link.drain());
+        seen.iter()
+            .any(|event| matches!(event, Event::CreationFinished { .. }))
+    });
+    let failed = |step| {
+        steps(&seen)
+            .into_iter()
+            .any(|(known, state)| known == step && matches!(state, StepState::Failed(_)))
+    };
+    assert!(failed(CreationStep::Jobs));
+    assert!(failed(CreationStep::Panels));
+    assert!(steps(&seen).contains(&(CreationStep::GapReview, StepState::Skipped)));
+}
+
+#[test]
+fn jobs_that_do_not_read_well_are_kept_with_what_is_wrong() {
+    let rig = Rig::new(Vec::new());
+    rig.store.fail.set("save_jobs");
+    let mut deriving = record(CreatorMode::ExistingProject, &[]);
+    deriving
+        .tasks
+        .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
+    let unit = unit(rig, Some(deriving));
+    let jobs = json!({"jobs": [
+        {"id": "a", "title": "A", "frequency": "daily", "need": "panel"},
+        {"id": "a", "title": "A", "frequency": "daily", "need": "agent"}
+    ]});
+    let task = ended("j", TaskStatus::Succeeded, &jobs.to_string());
+    unit.service.setup_part_ended(JOBS_TASK, &task);
+    let news = steps(&unit.events());
+    assert_eq!(news[0], (CreationStep::Jobs, StepState::Done));
+    let record = unit.service.creation_record().unwrap();
+    let detail = record.step(CreationStep::Jobs).unwrap().detail.clone();
+    assert_eq!(
+        detail.as_deref(),
+        Some("2 jobs, 1 need panels (Two jobs are called \"a\".)")
+    );
+    // Kept nowhere: saving failed, and said so.
+    assert_eq!(unit.rig.store.inner.load_jobs().unwrap(), None);
+}
+
+#[test]
+fn the_jobs_input_lists_the_real_items_with_their_parts() {
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    let unit = unit(rig, None);
+    let input = unit.service.jobs_input().unwrap();
+    assert!(input.contains("- character/mira (parts: sheet)"), "{input}");
+    unit.rig.store.fail.set("save_jobs");
+    let covers = std::collections::BTreeMap::from([("p".to_string(), vec!["j".to_string()])]);
+    unit.service.note_covers(&covers);
+    assert_eq!(
+        unit.rig.store.inner.load_jobs().unwrap(),
+        Some(Jobs::default())
+    );
+}
+
+#[test]
+fn the_jobs_input_says_which_of_an_item_s_values_the_code_reads() {
+    // Live run 6's playtest tuned a speed and a hop the code kept constants
+    // of its own for: the designer is told which values the code reads.
+    let rig = Rig::new(Vec::new());
+    let character: polywright_core::kind::KindDef = toml::from_str(
+        r#"
+id = "character"
+name = "Character"
+[fields]
+type = "object"
+[fields.properties.title]
+type = "string"
+[fields.properties.move_speed]
+type = "number"
+[fields.properties.hop_strength]
+type = "number"
+"#,
+    )
+    .unwrap();
+    rig.store.inner.save_kind(&character).unwrap();
+    let frog = polywright_core::item::ItemRecord::new(
+        polywright_core::kind::KindId::new("character").unwrap(),
+        polywright_core::ItemId("frog".to_string()),
+    );
+    rig.store.inner.save_item(&frog).unwrap();
+    rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    let root = rig.project.root.clone();
+    let unit = unit(rig, None);
+    // The project's code reads neither yet.
+    let input = unit.service.jobs_input().unwrap();
+    let neither = "- character/frog (values no code reads, so tune none: hop_strength, move_speed)";
+    assert!(input.ends_with(neither), "{input}");
+    // Code that only names a field, as live run 7's did while parsing
+    // PolyWright's records, doesn't read it.
+    std::fs::write(
+        root.join("player.gd"),
+        "var speed = fields[\"move_speed\"]\n",
+    )
+    .unwrap();
+    let input = unit.service.jobs_input().unwrap();
+    assert!(input.ends_with(neither), "{input}");
+    // Bound to a constant the code defines once, it is read.
+    std::fs::write(
+        root.join("player.gd"),
+        "const MOVE_SPEED = 90 # polywright: character/frog.move_speed\n",
+    )
+    .unwrap();
+    let mut bound = frog.clone();
+    bound
+        .constants
+        .push(polywright_context::bound::ConstantBinding {
+            field: "move_speed".into(),
+            path: panel_spec::path::ProjectPath::new("player.gd").unwrap(),
+            name: "MOVE_SPEED".into(),
+        });
+    unit.rig.store.inner.save_item(&bound).unwrap();
+    let input = unit.service.jobs_input().unwrap();
+    assert!(
+        input.contains(
+            "- character/frog (values the code reads: move_speed; values no code reads, so \
+             tune none: hop_strength)"
+        ),
+        "{input}"
+    );
+    let unread = unit.service.subjects().unread;
+    assert_eq!(
+        unread["character"].iter().collect::<Vec<_>>(),
+        ["hop_strength"]
+    );
+    // Kinds that can't be read tune nothing.
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.tunable_fields().is_empty());
+}
+
+#[test]
+fn updating_the_panels_says_why_when_it_can_t() {
+    let rig = Rig::new(Vec::new());
+    let unit = unit(rig, None);
+    // Nobody to ask: no conversation is open.
+    unit.rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    unit.rig
+        .store
+        .inner
+        .save_specialist(&mine("sfx", Vec::new(), false))
+        .unwrap();
+    unit.service.offer_panel_update();
+    // Asked where it isn't the Project Agent's conversation.
+    let creator = ConversationId("conv_creator".to_string());
+    let interview = unit
+        .service
+        .fresh(&creator, ConversationKind::Creator(CreatorMode::NewProject));
+    unit.service
+        .state()
+        .conversations
+        .insert(creator.clone(), interview);
+    unit.service.state().current = Some(creator);
+    unit.service.offer_panel_update();
+    assert!(unit.service.panel_offer.lock().unwrap().asked.is_none());
+    // A refresh whose answer isn't jobs, or whose designer can't start.
+    unit.service
+        .jobs_refreshed(&ended("r", TaskStatus::Succeeded, "no"));
+    unit.rig.store.fail.set("save_jobs");
+    let jobs = json!({"jobs": [{"id": "a", "title": "A", "frequency": "daily", "need": "panel"}]});
+    unit.service
+        .jobs_refreshed(&ended("r", TaskStatus::Succeeded, &jobs.to_string()));
+    // Its designer's end, with nothing uncovered, says nothing.
+    let designer = TaskId("d".to_string());
+    unit.service.panel_offer.lock().unwrap().designer = Some(designer.clone());
+    let mut finished = ended("d", TaskStatus::Succeeded, "");
+    finished.id = designer;
+    unit.rig.store.fail.clear("save_jobs");
+    unit.rig.store.inner.save_jobs(&Jobs::default()).unwrap();
+    unit.rig.store.inner.remove_specialist("sfx").unwrap();
+    unit.service.refresh_finished(&finished);
+    let notices: Vec<String> = unit
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Notice { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        notices
+            .iter()
+            .any(|text| text.contains("didn't hand back the project's jobs")),
+        "{notices:?}"
+    );
+    assert!(
+        notices
+            .iter()
+            .any(|text| text.starts_with("The panels couldn't be updated: ")),
+        "{notices:?}"
+    );
+    let _ = Seen::default();
+}
+
+#[test]
+fn a_panel_update_that_can_t_start_or_be_kept_says_so() {
+    let rig = Rig::new(Vec::new());
+    rig.backend.fail.set("probe_down");
+    rig.store.fail.set("save_jobs");
+    let unit = unit(rig, None);
+    let question = crate::gaps::offer_question(&["the agent sfx".to_string()]);
+    unit.service.panel_offer_answered(
+        &home(),
+        &question,
+        &polywright_core::conversation::Answer::Option(0),
+        "Update the panels",
+    );
+    let warned = unit.events().into_iter().any(|event| {
+        matches!(event, Event::Notice { text, .. } if text.starts_with("The panels couldn't be updated"))
+    });
+    assert!(warned);
+}
+
+/// Live run 8's pond: a tile sheet of seven named tiles, and a level that
+/// links to it, whose 16x4 map no agent makes.
+fn pond() -> Rig {
+    let rig = Rig::new(Vec::new());
+    for text in [
+        r#"
+id = "tile-set"
+name = "Tile Set"
+[[parts]]
+name = "tiles"
+accepts = ["image/*"]
+contract = "tile_sheet@1"
+spec = { tile_size = 16 }
+[layout]
+folder = "art/tiles"
+"#,
+        r#"
+id = "level"
+name = "Level"
+[fields.properties.fly_count]
+type = "integer"
+format = "unit:flies"
+[[parts]]
+name = "map"
+accepts = ["application/json"]
+description = "Tile map layout for this level."
+contract = "tile_map@1"
+spec = { width = 16, height = 4, tileset = "tileset", entities = [{ name = "fly" }] }
+[[refs]]
+name = "tileset"
+kind = "tile-set"
+[layout]
+folder = "levels"
+"#,
+    ] {
+        let kind: polywright_core::kind::KindDef = toml::from_str(text).unwrap();
+        rig.store.inner.save_kind(&kind).unwrap();
+    }
+    let names = [
+        "grass-top",
+        "dirt-fill",
+        "stone-block",
+        "water-surface",
+        "water-fill",
+        "lily-pad",
+        "sandy-shore",
+    ];
+    let mut tiles = super::kinds::item("tile-set/pond");
+    let spec: Vec<serde_json::Value> = names
+        .iter()
+        .map(|name| json!({"name": name, "shape": "fill"}))
+        .collect();
+    tiles.fields.insert("tiles".to_string(), json!(spec));
+    let mut png = Vec::new();
+    image::RgbaImage::new(112, 16)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    tiles.parts.push(super::kinds::part(
+        "tiles",
+        "art/tiles/pond-tiles.png",
+        "image/png",
+        &png,
+    ));
+    rig.store.inner.save_item(&tiles).unwrap();
+    let mut level = super::kinds::item("level/one");
+    level.fields.insert(
+        "description".to_string(),
+        json!("Frog starts col 1; platforms cols 3-4, 11-12; goal col 15."),
+    );
+    level.fields.insert("fly_count".to_string(), json!(3));
+    level
+        .refs
+        .push(super::kinds::link("tileset", "tile-set/pond"));
+    rig.store.inner.save_item(&level).unwrap();
+    rig
+}
+
+#[test]
+fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
+    let rig = pond();
+    let root = rig.project.root.clone();
+    let unit = unit(rig, None);
+    assert!(unit.service.layout_gaps().is_empty(), "no map yet");
+    let mut level = unit
+        .service
+        .store
+        .load_item(&polywright_core::item::ItemKey::parse("level/one").unwrap())
+        .unwrap()
+        .unwrap();
+    let mut grid = vec![vec![serde_json::Value::Null; 16]; 4];
+    grid[3][2] = json!("grass (solid)");
+    let map = json!({"width": 16, "height": 4, "tileset": "pond", "grid": grid, "entities": [
+        {"kind": "fly", "x": 40, "y": 0}]});
+    let bytes = serde_json::to_vec(&map).unwrap();
+    std::fs::create_dir_all(root.join("levels")).unwrap();
+    std::fs::write(root.join("levels/one-map.json"), &bytes).unwrap();
+    level.parts.push(super::kinds::part(
+        "map",
+        "levels/one-map.json",
+        "application/json",
+        &bytes,
+    ));
+    unit.service.store.save_item(&level).unwrap();
+    let gaps = unit.service.layout_gaps();
+    assert_eq!(gaps.len(), 1, "{gaps:?}");
+    let lines: Vec<&str> = gaps[0].lines().collect();
+    assert!(
+        lines[0].starts_with(
+            "level/one's map at /grid/3/2: expected null or one of the tile set's tiles \
+             (grass-top, dirt-fill,"
+        ),
+        "{gaps:?}"
+    );
+    assert!(lines[1].starts_with("level/one's map at /entities/0: expected a cell inside"));
+    // The gap review says them.
+    let subjects = unit.service.subjects();
+    assert_eq!(subjects.layouts, gaps);
+    let lines = crate::gaps::gaps(&subjects, &[], &std::collections::BTreeMap::new());
+    assert!(
+        lines.iter().any(|line| line.contains("/grid/3/2")),
+        "{lines:?}"
+    );
+    // A map that isn't JSON says so; no kinds, no gaps.
+    std::fs::write(root.join("levels/one-map.json"), "not json").unwrap();
+    assert!(unit.service.layout_gaps()[0].contains("found it isn't JSON"));
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.layout_gaps().is_empty());
+}

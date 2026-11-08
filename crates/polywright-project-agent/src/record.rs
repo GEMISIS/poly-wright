@@ -9,33 +9,27 @@
 use std::sync::PoisonError;
 
 use polywright_core::TaskId;
-use polywright_core::creation::{
-    CreationRecord, JOBS_TASK, PANELS_TASK, SCAFFOLD_TASK, SLICE_PART, SLICE_PLAN_TASK,
-};
+use polywright_core::creation::{CreationRecord, JOBS_TASK, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::worker::CreationStep;
 
 use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
 use crate::tasks::{After, Caller};
 
-/// The tasks' parts in setting up, with the step each one runs; every
-/// piece of building the slice ([`SLICE_PART`]) runs [`CreationStep::SliceBuild`].
-pub(crate) const STEP_PARTS: [(&str, CreationStep); 4] = [
+/// The tasks' parts in setting up, with the step each one runs.
+pub(crate) const STEP_PARTS: [(&str, CreationStep); 3] = [
     (SCAFFOLD_TASK, CreationStep::Scaffold),
     (PANELS_TASK, CreationStep::Panels),
-    (SLICE_PLAN_TASK, CreationStep::SlicePlan),
     (JOBS_TASK, CreationStep::Jobs),
 ];
 
-/// The step a task playing `part` in setting up runs.
+/// The step a task playing `part` in setting up runs; none for a part no
+/// step runs (a model probe, or a legacy record's slice piece).
 pub(crate) fn step_of(part: &str) -> Option<CreationStep> {
-    let known = STEP_PARTS.into_iter().find(|(known, _)| *known == part);
-    match known {
-        Some((_, step)) => Some(step),
-        None => part
-            .starts_with(SLICE_PART)
-            .then_some(CreationStep::SliceBuild),
-    }
+    STEP_PARTS
+        .into_iter()
+        .find(|(known, _)| *known == part)
+        .map(|(_, step)| step)
 }
 
 impl Service {

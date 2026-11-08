@@ -47,7 +47,7 @@ use serde_json::json;
 
 use crate::model_design::PendingModel;
 use crate::service::Service;
-use crate::slice::setup_args;
+use crate::setup_flow::setup_args;
 use crate::tasks::{After, Caller, Launch};
 
 /// The specialist id of a sample task.

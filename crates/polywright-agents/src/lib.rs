@@ -61,9 +61,7 @@
 //! when there are more than two. Its inputs are `task`, `conflicts`,
 //! `original` and `project`, and it may write only the conflicted files.
 //!
-//! Two more set a project up slice first, and only read: the slice planner,
-//! which plans the smallest working version of a new project
-//! ([`polywright_backend::tools::SlicePlanned`]), and the job deriver, which
+//! One more sets a project up, and only reads: the job deriver, which
 //! lists the jobs that recur in it ([`polywright_core::jobs::JobsDerived`]),
 //! which the panel designer then plans from (its [`JOBS_INPUT`]).
 
@@ -111,9 +109,6 @@ pub const CONFLICT_RESOLVER_ID: &str = "conflict_resolver";
 /// The project explorer's id: maps a project that already has files before
 /// it is set up.
 pub const PROJECT_EXPLORER_ID: &str = "project-explorer";
-/// The slice planner's id: plans the smallest working version of a new
-/// project before its panels are planned.
-pub const SLICE_PLANNER_ID: &str = "slice-planner";
 /// The job deriver's id: lists the jobs that recur in a project, which its
 /// panels are planned from.
 pub const JOB_DERIVER_ID: &str = "job-deriver";
@@ -235,7 +230,6 @@ pub fn catalog() -> AgentCatalog {
         bug_filer: specialists::bug_filer(),
         conflict_resolver: specialists::conflict_resolver(),
         project_explorer: explorer::project_explorer(),
-        slice_planner: setup::slice_planner(),
         job_deriver: setup::job_deriver(),
         model_designer: model::model_designer(),
     }

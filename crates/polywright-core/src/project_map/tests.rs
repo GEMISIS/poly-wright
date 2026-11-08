@@ -571,10 +571,7 @@ fn only_the_files_of_a_continuous_integration_folder_are_evidence() {
 }
 
 #[test]
-fn every_domain_has_a_slice_and_a_kind_of_project_names_its_domain() {
-    for domain in domains::DOMAINS {
-        assert!(domain.slice.len() > 20, "{} has a slice", domain.id);
-    }
+fn a_kind_of_project_names_its_domain() {
     let id = |text: &str| domains::named(text).map(|domain| domain.id);
     assert_eq!(id("A 2D platformer game"), Some("game"));
     assert_eq!(id("short film"), Some("film"));

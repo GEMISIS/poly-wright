@@ -3,11 +3,12 @@
 //! project opens: it follows the runs still going, lands their work, starts
 //! what comes next, and never repeats a finished step.
 //!
-//! A new project is set up slice first: its design (the proposal), then a
-//! small working slice of it with cheap real media, then the jobs that
-//! recur in it, then panels for those jobs and a review of what they leave
-//! uncovered. A project that already exists is its own slice: it starts at
-//! its jobs.
+//! A new project starts blank. Setting it up saves its design (the
+//! proposal), designs its agents, has the scaffolder set up its toolchain
+//! and at most a hello-world skeleton, then works out the jobs that recur
+//! in it, plans panels for those jobs and reviews what they leave
+//! uncovered. No content is made: the user's own requests make that later.
+//! A project that already exists goes the same way from its jobs.
 //!
 //! The record lives in `.polywright/local/creation.json`, which is git
 //! ignored (it belongs to this machine). Every field is optional on disk, so
@@ -21,9 +22,26 @@ use serde::{Deserialize, Serialize};
 use crate::conversation::CreatorMode;
 use crate::{ConversationId, QuestionId, TaskId};
 
+/// The guided first step a blank project offers once it is set up: the
+/// user describes what they are making, the Project Agent proposes a
+/// structure, and nothing is created until they approve it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstStep {
+    /// The offer is posted, as this question, and waits for an answer.
+    Offered {
+        /// The question in the Project Agent's conversation.
+        question: QuestionId,
+    },
+    /// The user described what they are making; a proposal is on its way
+    /// or waits for their approval.
+    Described,
+    /// The user approved a structure, or the step is otherwise over.
+    Done,
+}
+
 /// One step of setting a project up after the user accepts the Project
-/// Creator's proposal, in the order they run (slice first, as the module
-/// says).
+/// Creator's proposal, in the order they run (as the module says).
 ///
 /// Version control is not one of them: the Project Creator asks about it
 /// during the interview, and only when the evidence says it is needed.
@@ -42,13 +60,14 @@ pub enum CreationStep {
     /// Reviewing the model against the request and the contracts, sending
     /// it back to be designed again until it is approved.
     ReviewModel,
-    /// The scaffolder creating a new project's first files.
+    /// The scaffolder setting up a new project's toolchain and, at most,
+    /// its hello-world skeleton.
     Scaffold,
-    /// Planning a new project's smallest working slice, and its cost.
+    /// Legacy: a record written before 2026-11 may hold it; never emitted.
     SlicePlan,
-    /// The user approving the slice's spending, as their autonomy says.
+    /// Legacy: a record written before 2026-11 may hold it; never emitted.
     ApproveSlice,
-    /// Building the slice: items, code, cheap media, wiring, a smoke run.
+    /// Legacy: a record written before 2026-11 may hold it; never emitted.
     SliceBuild,
     /// Working out the jobs that recur in the project.
     Jobs,
@@ -98,16 +117,8 @@ pub const PANELS_TASK: &str = "panels";
 /// The model designer's part, in [`CreationRecord::tasks`].
 pub const MODEL_TASK: &str = "model";
 
-/// The slice planner's part, in [`CreationRecord::tasks`].
-pub const SLICE_PLAN_TASK: &str = "slice_plan";
-
 /// The job deriver's part, in [`CreationRecord::tasks`].
 pub const JOBS_TASK: &str = "jobs";
-
-/// How the parts of building the slice start, in [`CreationRecord::tasks`]:
-/// `slice_code`, `slice_media_1`, and, with no code, `slice_wire` and
-/// `slice_smoke`.
-pub const SLICE_PART: &str = "slice_";
 
 /// The second panel designer's part, which the gap review sends back with
 /// what the first left uncovered.
@@ -148,29 +159,16 @@ pub struct CreationRecord {
     pub panels: Vec<String>,
     /// Whether setting up is over.
     pub finished: bool,
-    /// Whether it is set up slice first: a slice, its jobs, then panels
-    /// for those jobs and a gap review. Kept so a restart goes on the same
-    /// way.
-    pub slice_first: bool,
-    /// The slice its planner planned, as it answered.
-    pub slice: Option<serde_json::Value>,
-    /// What building the slice would cost, in words, as PolyWright worked
-    /// it out from the models' prices.
-    pub slice_cost: Option<String>,
-    /// What the user asked to change about the slice's plan, for its
-    /// planner's next run.
-    pub slice_notes: Option<String>,
-    /// The question asking the user to approve building the slice, while it
-    /// waits for an answer.
-    pub approval: Option<QuestionId>,
-    /// Whether the user (or their autonomy) approved building the slice.
-    pub approved: bool,
-    /// Each piece of building the slice that is over, by its part, with
-    /// how it went in a few words.
-    pub slice_done: BTreeMap<String, String>,
+    /// Whether it is set up through its jobs: the jobs that recur, then
+    /// panels for those jobs and a gap review. Kept so a restart goes on
+    /// the same way. Written as `slice_first` by versions before 2026-11.
+    #[serde(alias = "slice_first")]
+    pub jobs_first: bool,
     /// How many times the panels went back to their planner with what the
     /// gap review found.
     pub gap_rounds: u32,
+    /// The guided first step a new project offers once it is set up.
+    pub first_step: Option<FirstStep>,
 }
 
 impl CreationRecord {
@@ -294,20 +292,32 @@ mod tests {
             serde_json::from_str(r#"{"name": "x", "builder": {"left": 2}}"#).unwrap();
         assert_eq!(later.name, "x");
         assert!(later.steps.is_empty());
-        assert!(!later.slice_first, "a record from before slices");
-        let mut sliced = CreationRecord {
-            slice_first: true,
-            slice: Some(serde_json::json!({"summary": "one level"})),
-            approval: Some(QuestionId("q_1".to_string())),
+        assert!(!later.jobs_first, "a record from before jobs");
+        // A record a version before 2026-11 wrote, mid-slice: its slice
+        // fields are ignored, its slice steps still read, and `slice_first`
+        // still says the jobs flow.
+        let old: CreationRecord = serde_json::from_str(
+            r#"{"name": "x", "slice_first": true,
+                "slice": {"summary": "one level"}, "slice_cost": "$1",
+                "approval": "q_1", "approved": true,
+                "slice_done": {"slice_wire": "done"},
+                "steps": [{"step": "slice_plan", "state": "done", "detail": null},
+                          {"step": "slice_build", "state": "skipped", "detail": null}]}"#,
+        )
+        .unwrap();
+        assert!(old.jobs_first);
+        assert_eq!(old.steps.len(), 2);
+        assert!(old.settled(CreationStep::SlicePlan));
+        let offered = CreationRecord {
+            first_step: Some(FirstStep::Offered {
+                question: QuestionId("q_2".to_string()),
+            }),
             ..CreationRecord::default()
         };
-        sliced
-            .slice_done
-            .insert(format!("{SLICE_PART}wire"), "done".to_string());
-        let json = serde_json::to_string(&sliced).unwrap();
+        let json = serde_json::to_string(&offered).unwrap();
         assert_eq!(
             serde_json::from_str::<CreationRecord>(&json).unwrap(),
-            sliced
+            offered
         );
     }
 }

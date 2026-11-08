@@ -1337,7 +1337,6 @@ fn expected_stage_model(id: &str, name: &str) -> Value {
         PROJECT_EXPLORER_ID => name == "explore",
         PROVIDER_SCOUT_ID => name == "research",
         SCAFFOLDER_ID => ["plan", "verify", "error_recovery"].contains(&name),
-        SLICE_PLANNER_ID => name == "survey",
         MODEL_DESIGNER_ID => ["design", "review"].contains(&name),
         _ => false,
     };
@@ -2196,18 +2195,6 @@ fn the_creator_s_agents_gather_without_working_and_never_copy_a_field_or_paint_a
     ] {
         assert!(design.contains(phrase), "says {phrase:?}");
     }
-    // The slice planner names no pickup a tile, and gives a deep surface
-    // a body tile.
-    let planner: String = stages(&catalog.slice_planner.graph)
-        .iter()
-        .filter_map(|stage| stage["system_prompt"].as_str())
-        .collect();
-    for phrase in [
-        "(a pickup, an enemy) is never a tile",
-        "(\"water-top\" and \"water\")",
-    ] {
-        assert!(planner.contains(phrase), "says {phrase:?}");
-    }
 }
 
 #[test]
@@ -2216,8 +2203,7 @@ fn the_creator_s_checks_read_the_part_s_contract_in_the_task_and_send_failures_b
     // (`null` for an empty cell) while its task said a legend gives an
     // empty cell "empty". Its validate stage checked the map against its
     // brief alone and passed; its report stage, which cannot send work
-    // back, read the task, said FAIL, and the level never got a map. The
-    // slice planner had written "every cell as tile name or empty".
+    // back, read the task, said FAIL, and the level never got a map.
     let catalog = catalog();
     let design = stages(&catalog.agent_creator.graph)
         .iter()
@@ -2232,16 +2218,6 @@ fn the_creator_s_checks_read_the_part_s_contract_in_the_task_and_send_failures_b
         "judges nothing anew",
     ] {
         assert!(design.contains(phrase), "says {phrase:?}");
-    }
-    let planner: String = stages(&catalog.slice_planner.graph)
-        .iter()
-        .filter_map(|stage| stage["system_prompt"].as_str())
-        .collect();
-    for phrase in [
-        "an empty cell is\n   `null`",
-        "never a word of your own such as \"empty\"",
-    ] {
-        assert!(planner.contains(phrase), "says {phrase:?}");
     }
 }
 
@@ -2998,7 +2974,6 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
         &catalog.provider_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
-        &catalog.slice_planner,
         &catalog.job_deriver,
         &catalog.model_designer,
     ]);
@@ -3241,7 +3216,6 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
         &catalog.bug_filer,
         &catalog.project_explorer,
         &catalog.conflict_resolver,
-        &catalog.slice_planner,
         &catalog.job_deriver,
         &catalog.model_designer,
     ] {

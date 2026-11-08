@@ -16,9 +16,6 @@
 //!   (or bound item) is the command item that runs it, found by what it
 //!   runs ([`crate::seed_commands::command_for`]); a command no item runs
 //!   can have none, and is said so ([`command_gaps`]);
-//! - every file the slice made is editable somewhere: a text file in
-//!   PolyWright's editor, any other in a panel whose spec names it as a
-//!   value (not inside a longer one, nor in a title or a description);
 //! - every job that needs a panel is covered by one that landed, as the
 //!   designer said ([`Jobs::covers`]), for a panel that is there;
 //! - every part of a kind of the project's own is shown somewhere: a
@@ -75,13 +72,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError};
 
-use leviath_core::mime::MimeRegistry;
 use panel_spec::catalog::Catalog;
 use panel_spec::shape::{Shape, matches};
 use panel_spec::slice::MutationKind;
 use panel_spec::spec::{ComponentInstance, PanelSpec};
 use panel_spec::{Binding, ItemRef, Source};
-use polywright_backend::tools::SlicePlanned;
 use polywright_core::conversation::{
     Answer, ConversationKind, MessageContent, NoticeTone, Question, QuestionOption, Role,
 };
@@ -98,11 +93,8 @@ use serde_json::Value;
 use crate::generate::{Designer, Generation};
 use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
-use crate::slice::{JOBS_TASK_TEXT, answer, panels_request, setup_args};
+use crate::setup_flow::{JOBS_TASK_TEXT, answer, panels_request, setup_args};
 use crate::turn::conversation;
-
-/// The part the job deriver plays when the panels are updated.
-pub(crate) const REFRESH_JOBS: &str = "refresh_jobs";
 
 /// The application types PolyWright's editor edits as text.
 pub(crate) const TEXT_TYPES: [&str; 6] = [
@@ -113,6 +105,9 @@ pub(crate) const TEXT_TYPES: [&str; 6] = [
     "application/x-yaml",
     "application/javascript",
 ];
+
+/// The part the job deriver plays when the panels are updated.
+pub(crate) const REFRESH_JOBS: &str = "refresh_jobs";
 
 /// The changes that make a pack an editing one: a component carrying it
 /// edits the items it is bound to. Creating, annotating and the model's
@@ -167,9 +162,6 @@ pub(crate) struct Subjects {
     pub(crate) kinds: Vec<String>,
     /// The agents that make items, by id.
     pub(crate) agents: Vec<String>,
-    /// The files the slice made that only a panel edits, by path
-    /// ([`needing_a_panel`]).
-    pub(crate) files: Vec<String>,
     /// The jobs that need a panel, with the agents each starts.
     pub(crate) jobs: Vec<(String, Vec<String>)>,
     /// The kind each link of a kind points at, by kind and link name.
@@ -448,23 +440,6 @@ pub(crate) fn bound_kind(
     }
 }
 
-/// Whether the panel file `text` names `file` as a value of its own: a
-/// whole string, anywhere but a title or a description.
-fn names_file(text: &str, file: &str) -> bool {
-    fn walk(value: &Value, file: &str) -> bool {
-        match value {
-            Value::String(text) => text == file,
-            Value::Array(values) => values.iter().any(|value| walk(value, file)),
-            Value::Object(map) => map
-                .iter()
-                .filter(|(key, _)| !matches!(key.as_str(), "title" | "description"))
-                .any(|(_, value)| walk(value, file)),
-            _ => false,
-        }
-    }
-    panel_spec::yaml::from_yaml::<Value>(text).is_ok_and(|value| walk(&value, file))
-}
-
 /// Whether `instance` carries a pack that edits what it is bound to
 /// ([`EDITS`]).
 pub(crate) fn editing(catalog: &Catalog, instance: &ComponentInstance) -> bool {
@@ -553,15 +528,6 @@ pub(crate) fn gaps(
         lines.extend(agent_gap(agent, subjects, &reaches, &dispatched));
     }
     lines.extend(command_gaps(subjects, &reaches));
-    let registry = MimeRegistry::builtin();
-    let texts: Vec<&str> = specs.iter().map(|(_, text)| text.as_str()).collect();
-    let mut listed = BTreeSet::new();
-    for file in &subjects.files {
-        let shown = texts.iter().any(|text| names_file(text, file));
-        if listed.insert(file.as_str()) && !shown && !is_text(file, &registry) {
-            lines.push(format!("The file {file} is editable in no panel."));
-        }
-    }
     lines.extend(unshown);
     lines.extend(empty_parts(subjects, specs));
     lines.extend(subjects.stubs.iter().map(|stub| format!("{stub}.")));
@@ -662,40 +628,6 @@ pub(crate) fn unplanned(
         .collect()
 }
 
-/// Whether PolyWright's editor edits the file at `path` as text.
-pub(crate) fn is_text(path: &str, registry: &MimeRegistry) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    registry.from_name(name).is_some_and(|mime| {
-        let mime = mime.as_str();
-        mime.starts_with("text/") || TEXT_TYPES.contains(&mime)
-    })
-}
-
-/// The files of `planned` (the slice's code pieces' files, a file in as
-/// many pieces as changed it) that a panel must show, in the project at
-/// `root`: each once, and none PolyWright's editor edits as text, by its
-/// name or, for a name the registry doesn't know (`src/main.cpp`), by
-/// what the file holds.
-pub(crate) fn needing_a_panel(root: &std::path::Path, planned: Vec<String>) -> Vec<String> {
-    let registry = MimeRegistry::builtin();
-    let mut seen = BTreeSet::new();
-    let text = |path: &str| {
-        if is_text(path, &registry) {
-            return true;
-        }
-        let Ok(bytes) = std::fs::read(root.join(path)) else {
-            return false;
-        };
-        let mime = registry.resolve(None, Some(path), &bytes);
-        let mime = mime.as_str();
-        mime.starts_with("text/") || TEXT_TYPES.contains(&mime)
-    };
-    planned
-        .into_iter()
-        .filter(|path| seen.insert(path.clone()) && !text(path))
-        .collect()
-}
-
 /// The question offering to update the panels for `added`.
 pub(crate) fn offer_question(added: &[String]) -> Question {
     Question {
@@ -726,16 +658,9 @@ pub(crate) fn offer_question(added: &[String]) -> Question {
 }
 
 impl Service {
-    /// What the review checks in this project, with the slice `record`
-    /// built.
-    pub(crate) fn subjects(&self, record: Option<&CreationRecord>) -> Subjects {
+    /// What the review checks in this project.
+    pub(crate) fn subjects(&self) -> Subjects {
         let jobs = self.store.load_jobs().ok().flatten().unwrap_or_default();
-        let files = record
-            .and_then(|record| record.slice.clone())
-            .and_then(|slice| serde_json::from_value::<SlicePlanned>(slice).ok())
-            .map(|plan| plan.code.into_iter().flat_map(|code| code.files).collect())
-            .unwrap_or_default();
-        let files = needing_a_panel(&self.project.root, files);
         let kinds = self.seen().kinds;
         let mut subjects = Subjects::default();
         let ceilings = self.ceilings();
@@ -805,7 +730,6 @@ impl Service {
                 })
                 .collect(),
             commands: commands.collect(),
-            files,
             jobs: jobs
                 .jobs
                 .iter()
@@ -818,14 +742,14 @@ impl Service {
 
     /// What the project's panels leave uncovered, with `covers` the jobs
     /// each covers.
-    pub(crate) fn panel_gaps(&self, record: Option<&CreationRecord>) -> Vec<String> {
-        self.reviewed(record).0
+    pub(crate) fn panel_gaps(&self) -> Vec<String> {
+        self.reviewed().0
     }
 
     /// What the project's panels leave uncovered, and of that what goes
     /// back to the designer: the jobs no panel was planned for
     /// ([`unplanned`]).
-    fn reviewed(&self, record: Option<&CreationRecord>) -> (Vec<String>, Vec<String>) {
+    fn reviewed(&self) -> (Vec<String>, Vec<String>) {
         let covers = self
             .store
             .load_jobs()
@@ -844,7 +768,7 @@ impl Service {
                 })
             })
             .collect();
-        let subjects = self.subjects(record);
+        let subjects = self.subjects();
         (
             gaps(&subjects, &specs, &covers),
             unplanned(&subjects, &covers),
@@ -878,7 +802,7 @@ impl Service {
             self.progress(CreationStep::GapReview, StepState::Skipped, None);
             return self.spawn(Box::new(|service| service.advance_setup()));
         }
-        let (found, back) = self.reviewed(Some(record));
+        let (found, back) = self.reviewed();
         if found.is_empty() {
             let detail = Some(NO_GAPS.to_string());
             self.progress(CreationStep::GapReview, StepState::Done, detail);
@@ -1040,7 +964,6 @@ impl Service {
             JOBS_TASK_TEXT.to_string(),
         );
         let context = vec![
-            ("slice".to_string(), String::new()),
             ("kinds".to_string(), self.kinds_input()),
             ("workflow".to_string(), self.workflow_input()),
         ];
@@ -1105,7 +1028,7 @@ impl Service {
         }
         offer.designer = None;
         drop(offer);
-        let found = self.panel_gaps(None);
+        let found = self.panel_gaps();
         if let (false, Some(home)) = (found.is_empty(), record.conversation.as_ref()) {
             self.gap_notice(home, &found);
         }

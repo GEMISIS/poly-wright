@@ -862,84 +862,6 @@ pub struct ModelFinding {
     pub fix: String,
 }
 
-/// What the slice planner hands back: the smallest working version of a
-/// new project, end to end, which PolyWright builds in small pieces once
-/// the user approves its cost.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SlicePlanned {
-    /// What the slice is, in a sentence or two.
-    pub summary: String,
-    /// The items it makes, in order (an item links only to items before
-    /// it): each saved as `save_item` saves one.
-    #[serde(default)]
-    pub items: Vec<SaveItemArgs>,
-    /// The media it makes, each at its part's spec, by the agent that makes
-    /// that kind.
-    #[serde(default)]
-    pub media: Vec<SliceMedia>,
-    /// The code and files that make it run, each a small task of its own.
-    #[serde(default)]
-    pub code: Vec<SliceCode>,
-    /// How the pieces are joined up once they are made, in a sentence or
-    /// two; empty when nothing needs joining.
-    #[serde(default)]
-    pub wire: String,
-    /// The commands that show it runs, beyond the build, run and test
-    /// commands the project map knows, exactly as the project gives them.
-    #[serde(default)]
-    pub checks: Vec<String>,
-    /// What the user should know about it, in a sentence or two.
-    #[serde(default)]
-    pub notes: String,
-    /// What the user's request names that the slice leaves for later, each
-    /// with why: live run 9's request named hop, collect and hit sound
-    /// effects, and its slice planned two and said nothing of the third.
-    #[serde(default)]
-    pub deferred: Vec<SliceDeferred>,
-}
-
-/// Something the user's request names that a slice leaves for later.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SliceDeferred {
-    /// What it is, as the request names it.
-    pub what: String,
-    /// Why the slice leaves it.
-    pub why: String,
-}
-
-/// One piece of media a slice makes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SliceMedia {
-    /// The item it fills, as `kind/id`: one of the slice's items.
-    pub item: String,
-    /// The item's part it fills.
-    #[serde(default)]
-    pub slot: String,
-    /// The agent that makes it, by id.
-    pub agent: String,
-    /// What to make, in a sentence.
-    pub what: String,
-    /// The states it draws, by the names its kind declares, when it fills
-    /// an animated part: the item's own (a frog's idle and hop of a kind
-    /// whose beetles walk); every state declared when empty.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub states: Vec<String>,
-}
-
-/// One piece of code or files a slice makes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SliceCode {
-    /// What it makes, as a task a coder can take on alone.
-    pub what: String,
-    /// The files it makes or changes, by path.
-    #[serde(default)]
-    pub files: Vec<String>,
-}
-
 /// What the panel designer hands back once its writers are done: what it
 /// says was written and what was not. PolyWright reads the panels
 /// themselves from the run's copy of the project.
@@ -1540,33 +1462,6 @@ mod tests {
             serde_json::from_value(json!({"issue_url": "https://github.com/o/r/issues/1"}))
                 .unwrap();
         assert_eq!(filed.gist_url, None);
-    }
-
-    #[test]
-    fn a_slice_plan_reads_its_media_with_no_count_of_its_own() {
-        let planned: SlicePlanned = serde_json::from_value(json!({
-            "summary": "One level.",
-            "items": [{"kind": "enemy", "item": "slime", "fields": {"hp": 3}}],
-            "media": [
-                {"item": "enemy/slime", "slot": "sprite", "agent": "artist", "what": "A slime."},
-                {"item": "enemy/slime", "agent": "artist", "what": "Its walk.",
-                 "states": ["walk"]}
-            ],
-            "code": [{"what": "The level scene.", "files": ["level.json"]}],
-        }))
-        .unwrap();
-        assert_eq!(planned.items[0].kind, "enemy");
-        // Its states are said outright, none when it says none.
-        assert!(planned.media[0].states.is_empty());
-        assert_eq!(planned.media[1].states, ["walk"]);
-        assert_eq!(planned.code[0].files, ["level.json"]);
-        assert_eq!(planned.wire, "");
-        assert!(serde_json::from_value::<SlicePlanned>(json!({"summary": "x", "y": 1})).is_err());
-        // How many pictures, frames or seconds a piece takes is its part's
-        // spec's to say, never the plan's.
-        let counted = json!({"summary": "x", "media": [
-            {"item": "enemy/slime", "agent": "artist", "what": "A slime.", "units": 4}]});
-        assert!(serde_json::from_value::<SlicePlanned>(counted).is_err());
     }
 
     #[test]

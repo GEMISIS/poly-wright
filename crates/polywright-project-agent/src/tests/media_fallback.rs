@@ -465,7 +465,7 @@ fn gone_models_of_a_task_in_no_conversation_cant_start_again_and_say_why() {
     let mut record = super::records::task(1, TaskStatus::Running { stage: None }, &[]);
     record.specialist = "campaign-video-maker".to_string();
     record.conversation = None;
-    let args = crate::slice::setup_args(
+    let args = crate::setup_flow::setup_args(
         "campaign-video-maker",
         "Video",
         "Make the post's video".to_string(),
@@ -516,7 +516,7 @@ fn gone_models_whose_agent_cant_be_made_ready_wait_for_a_model() {
     let mut record = super::records::task(1, TaskStatus::Running { stage: None }, &[]);
     record.specialist = "campaign-video-maker".to_string();
     record.conversation = None;
-    let args = crate::slice::setup_args(
+    let args = crate::setup_flow::setup_args(
         "campaign-video-maker",
         "Video",
         "Make the post's video".to_string(),

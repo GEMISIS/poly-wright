@@ -171,8 +171,7 @@ impl Service {
         answer: &Answer,
     ) {
         let subject = Subject::Question(question.clone());
-        // Setting up waits on these, with no tool call behind them.
-        let approval = self.asks_approval(question);
+        // Setting up waits on this, with no tool call behind it.
         let offer = self.offers_panels(question);
         let duplicate = self.duplicates().asks(question);
         let mut state = self.state();
@@ -198,12 +197,9 @@ impl Service {
                 answer: answer.clone(),
             },
         );
-        if approval || offer {
+        if offer {
             drop(state);
-            return match approval {
-                true => self.approval_answered(id, &asked, answer, &choice),
-                false => self.panel_offer_answered(id, &asked, answer, &choice),
-            };
+            return self.panel_offer_answered(id, &asked, answer, &choice);
         }
         // A duplicate's card is placement's, with no tool call behind it.
         if let (true, Answer::Option(index)) = (duplicate, answer) {

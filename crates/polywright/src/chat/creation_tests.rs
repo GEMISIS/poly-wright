@@ -47,26 +47,26 @@ fn a_step_prints_each_time_it_changes_and_never_twice_alike() {
 #[test]
 fn what_a_step_is_doing_prints_only_when_it_changes() {
     let mut creation = Creation::default();
-    let step = CreationStep::SliceBuild;
+    let step = CreationStep::Jobs;
     let building = doing(Some("build"), Some("write_file"));
     assert_eq!(
         creation.doing(step, &building),
-        "  Build the slice: Building, writing files\n"
+        "  Jobs: Building, writing files\n"
     );
     assert_eq!(creation.doing(step, &building), "");
     assert_eq!(creation.doing(step, &doing(None, None)), "");
     assert_eq!(
         creation.doing(step, &doing(Some("verify"), None)),
-        "  Build the slice: Checking\n"
+        "  Jobs: Checking\n"
     );
     // Once the step is over, the same words are news again.
     creation.progressed(progress(step, StepState::Done, None));
     assert_eq!(
         creation.doing(step, &doing(Some("verify"), None)),
-        "  Build the slice: Checking\n"
+        "  Jobs: Checking\n"
     );
     // A step still running keeps what it was doing.
-    creation.progressed(progress(step, StepState::Running, Some("smoke run")));
+    creation.progressed(progress(step, StepState::Running, Some("reading")));
     assert_eq!(creation.doing(step, &doing(Some("verify"), None)), "");
 }
 

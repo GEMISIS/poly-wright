@@ -1,0 +1,97 @@
+use polywright_core::conversation::CreatorMode;
+use polywright_core::creation::CreationRecord;
+use polywright_core::task::TaskResult;
+use polywright_core::worker::CreationProgress;
+
+use super::*;
+
+/// A record of setting up in `mode`, through its jobs, with `done` over.
+fn record(mode: CreatorMode, done: &[CreationStep]) -> CreationRecord {
+    let mut record = CreationRecord {
+        mode,
+        jobs_first: true,
+        ..CreationRecord::default()
+    };
+    for step in done {
+        record.progressed(CreationProgress {
+            step: *step,
+            state: StepState::Done,
+            detail: None,
+        });
+    }
+    record
+}
+
+#[test]
+fn a_project_goes_jobs_then_panels_then_review_whether_new_or_not() {
+    use CreationStep::*;
+    for mode in [CreatorMode::NewProject, CreatorMode::ExistingProject] {
+        let mut steps: Vec<CreationStep> = Vec::new();
+        let mut seen = Vec::new();
+        for step in [Jobs, Panels, GapReview] {
+            seen.push(next(&record(mode, &steps)));
+            steps.push(step);
+        }
+        seen.push(next(&record(mode, &steps)));
+        assert_eq!(
+            seen,
+            [Next::DeriveJobs, Next::Panels, Next::Review, Next::Finish],
+            "{mode:?}"
+        );
+    }
+    // A legacy record's slice steps, done or not, change nothing.
+    let legacy = record(CreatorMode::NewProject, &[SlicePlan, SliceBuild]);
+    assert_eq!(next(&legacy), Next::DeriveJobs);
+    assert_eq!(shown_steps(), [Jobs, GapReview]);
+}
+
+#[test]
+fn a_running_deriver_is_waited_for() {
+    let mut deriving = record(CreatorMode::ExistingProject, &[]);
+    deriving
+        .tasks
+        .insert(JOBS_TASK.to_string(), TaskId("t".to_string()));
+    assert_eq!(next(&deriving), Next::Wait);
+}
+
+#[test]
+fn a_task_s_answer_is_read_only_when_it_succeeded() {
+    let mut task = TaskRecord {
+        id: TaskId("t".to_string()),
+        conversation: None,
+        specialist: "job-deriver".to_string(),
+        title: String::new(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: std::path::PathBuf::new(),
+        branch: None,
+        base: None,
+        created_at: chrono::Utc::now(),
+        status: TaskStatus::Succeeded,
+        run_id: None,
+        result: Some(TaskResult {
+            summary: r#"{"jobs": []}"#.to_string(),
+            ..TaskResult::default()
+        }),
+        disposition: polywright_core::task::TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+    };
+    assert_eq!(answer::<JobsDerived>(&task), Some(JobsDerived::default()));
+    task.status = TaskStatus::Cancelled;
+    assert_eq!(answer::<JobsDerived>(&task), None);
+    let request = panels_request(&CreationRecord::default());
+    assert_eq!(request, FROM_JOBS);
+}
+
+#[test]
+fn each_part_of_setting_up_runs_its_step() {
+    use crate::record::step_of;
+    assert_eq!(step_of(JOBS_TASK), Some(CreationStep::Jobs));
+    assert_eq!(step_of("slice_plan"), None, "a legacy record's part");
+    assert_eq!(step_of("slice_media_2"), None);
+    assert_eq!(step_of("refresh_jobs"), None);
+}

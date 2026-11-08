@@ -1,10 +1,9 @@
 //! Setup's `command` items: what the project runs, made items before the
 //! panel designer starts, so its panels' Run buttons have commands to name.
 //!
-//! The commands come from three places, in this order: the project map's
-//! workflows (each with its stage), the slice plan's checks (stage
-//! `check`), and the commands the project's jobs run (each named after its
-//! job). Each is read without a shell ([`workflow::from_text`]); one that
+//! The commands come from two places, in this order: the project map's
+//! workflows (each with its stage), and the commands the project's jobs
+//! run (each named after its job). Each is read without a shell ([`workflow::from_text`]); one that
 //! needs a shell is left out. The same command (folder and argv) is one
 //! item, however many places give it, and an item there is already (the
 //! same command, or the same id) is left as it is: seeding never changes a
@@ -15,7 +14,6 @@
 //! and the gap review finds a job's command's item by its text
 //! ([`command_for`]).
 
-use polywright_backend::tools::SlicePlanned;
 use polywright_context::store::OnDuplicate;
 use polywright_context::{Actor, Envelope, Mutation, Origin};
 use polywright_core::command::{CommandCategory, CommandSpec, workflow};
@@ -36,20 +34,14 @@ fn runs(spec: &CommandSpec) -> (Option<&str>, &[String]) {
     (spec.cwd.as_deref(), spec.argv.as_slice())
 }
 
-/// The commands to seed, as `(stage, text)`: the map's workflows, the
-/// slice's checks, then the jobs' commands named after their jobs.
-pub(crate) fn sources(
-    map: &ProjectMap,
-    plan: Option<&SlicePlanned>,
-    jobs: &[(String, Vec<String>)],
-) -> Vec<(String, String)> {
+/// The commands to seed, as `(stage, text)`: the map's workflows, then the
+/// jobs' commands named after their jobs.
+pub(crate) fn sources(map: &ProjectMap, jobs: &[(String, Vec<String>)]) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = map
         .workflows
         .iter()
         .map(|workflow| (workflow.stage.clone(), workflow.command.clone()))
         .collect();
-    let checks = plan.into_iter().flat_map(|plan| &plan.checks);
-    out.extend(checks.map(|check| ("check".to_owned(), check.clone())));
     for (job, commands) in jobs {
         out.extend(commands.iter().map(|text| (job.clone(), text.clone())));
     }
@@ -226,20 +218,16 @@ impl Service {
             .collect()
     }
 
-    /// Make the command items the project's workflows, its slice's checks
-    /// and its jobs name that aren't items yet: the keys made.
+    /// Make the command items the project's workflows and its jobs name
+    /// that aren't items yet: the keys made.
     pub(crate) fn seed_commands(&self) -> Vec<String> {
-        let plan = self
-            .creation_record()
-            .and_then(|record| record.slice)
-            .and_then(|slice| serde_json::from_value::<SlicePlanned>(slice).ok());
         let jobs = self.store.load_jobs().ok().flatten().unwrap_or_default();
         let jobs: Vec<(String, Vec<String>)> = jobs
             .jobs
             .into_iter()
             .map(|job| (job.title, job.commands))
             .collect();
-        let sources = sources(&self.project_map(), plan.as_ref(), &jobs);
+        let sources = sources(&self.project_map(), &jobs);
         let creates = planned(&sources, &self.command_items())
             .into_iter()
             .map(|(id, spec)| {

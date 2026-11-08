@@ -3,8 +3,8 @@
 //!
 //! For a new project, the panel designer makes them, as one task
 //! ([`crate::designer`]), once the Project Agent's conversation opens, with
-//! the proposal the user accepted; set up slice first, from the project's
-//! jobs instead ([`crate::slice`]). Its [`CreationStep::Panels`] reads
+//! the proposal the user accepted; set up through its jobs, from those
+//! jobs instead ([`crate::setup_flow`]). Its [`CreationStep::Panels`] reads
 //! "Planning panels" while it plans, then "Writing panels" while its
 //! writers write and check, then "Checking" while it reports. Its task
 //! lands like every task ([`crate::land`]).
@@ -31,7 +31,7 @@ use polywright_backend::tools::{DispatchArgs, ProposeProjectArgs};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
 use polywright_core::panel::PanelStorage;
 use polywright_core::task::{TaskRecord, TaskStatus};
-use polywright_core::worker::{CreationStep, Event, StepState};
+use polywright_core::worker::{CreationStep, StepState};
 use polywright_core::{ConversationId, TaskId};
 
 use crate::context;
@@ -100,7 +100,7 @@ pub(crate) enum Designer {
     /// has no request to start from: this is why.
     Ended(String),
     /// It waits for the project's jobs, which it plans from, while the
-    /// project is set up slice first ([`crate::slice`]).
+    /// project is set up through its jobs ([`crate::setup_flow`]).
     Held,
 }
 
@@ -131,25 +131,21 @@ impl Service {
         detail: Option<String>,
     ) {
         self.progress(CreationStep::Panels, state, detail);
-        // Set up slice first, the panels' gap review comes next.
+        // Set up through its jobs, the panels' gap review comes next.
         if self
             .creation_record()
-            .is_some_and(|record| record.slice_first && !record.finished)
+            .is_some_and(|record| record.jobs_first && !record.finished)
         {
             return self.advance_setup();
         }
-        self.change_record(&mut |record| record.finished = true);
-        self.emit(Event::CreationFinished {
-            conversation: id.clone(),
-            made: self.setup_made(),
-        });
+        self.finish_creation(id.clone());
     }
 
     /// Whether the panel designer is in the gap review's round: setting up
-    /// slice first, its gaps sent back.
+    /// through its jobs, its gaps sent back.
     fn gap_round(&self) -> bool {
         self.creation_record()
-            .is_some_and(|record| record.slice_first && !record.finished && record.gap_rounds > 0)
+            .is_some_and(|record| record.jobs_first && !record.finished && record.gap_rounds > 0)
     }
 
     /// The panel designer could not make the starting panels, for `problem`:

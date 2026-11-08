@@ -8,8 +8,8 @@ use polywright_core::progress::Doing;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 
 /// The steps every setup shows, in the order they run. A project set up
-/// slice first reports its other steps as it starts, and they show too
-/// ([`Creation::shown`]).
+/// through its jobs reports its other steps as it starts, and they show
+/// too ([`Creation::shown`]).
 pub(crate) const STEPS: [CreationStep; 3] = [
     CreationStep::SaveConfig,
     CreationStep::Scaffold,
@@ -67,20 +67,18 @@ pub(crate) fn step_now(step: CreationStep) -> &'static str {
     }
 }
 
-/// The three stretches setting a project up falls into, as the creator
+/// The two stretches setting a project up falls into, as the creator
 /// flow shows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
     /// Saving what the interview settled, and scaffolding the project.
     Design,
-    /// Planning, approving and building the smallest working version.
-    FirstSlice,
     /// The recurring jobs, the panels, and the check that they cover it.
     Workspace,
 }
 
 /// Every phase, in the order they run.
-pub(crate) const PHASES: [Phase; 3] = [Phase::Design, Phase::FirstSlice, Phase::Workspace];
+pub(crate) const PHASES: [Phase; 2] = [Phase::Design, Phase::Workspace];
 
 /// The phase `step` belongs to.
 pub(crate) fn phase_of(step: CreationStep) -> Phase {
@@ -90,10 +88,14 @@ pub(crate) fn phase_of(step: CreationStep) -> Phase {
         | CreationStep::DesignModel
         | CreationStep::ReviewModel
         | CreationStep::Scaffold => Phase::Design,
-        CreationStep::SlicePlan | CreationStep::ApproveSlice | CreationStep::SliceBuild => {
-            Phase::FirstSlice
-        }
-        CreationStep::Jobs | CreationStep::Panels | CreationStep::GapReview => Phase::Workspace,
+        // The slice steps are legacy: a record written before 2026-11 may
+        // still report them.
+        CreationStep::SlicePlan
+        | CreationStep::ApproveSlice
+        | CreationStep::SliceBuild
+        | CreationStep::Jobs
+        | CreationStep::Panels
+        | CreationStep::GapReview => Phase::Workspace,
     }
 }
 
@@ -101,7 +103,6 @@ pub(crate) fn phase_of(step: CreationStep) -> Phase {
 pub(crate) fn phase_label(phase: Phase) -> &'static str {
     match phase {
         Phase::Design => "Design",
-        Phase::FirstSlice => "First slice",
         Phase::Workspace => "Workspace",
     }
 }
@@ -120,8 +121,7 @@ pub(crate) enum PhaseState {
 }
 
 impl Creation {
-    /// The phases to show, in order: those with a step shown. A setup that
-    /// is not slice first has no first slice.
+    /// The phases to show, in order: those with a step shown.
     pub(crate) fn phases(&self) -> Vec<Phase> {
         let shown = self.shown();
         let has = |phase| shown.iter().any(|step| phase_of(*step) == phase);
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn the_slice_first_steps_have_labels_and_words_for_now_and_show_once_reported() {
+    fn the_later_steps_have_labels_and_words_for_now_and_show_once_reported() {
         let slice = [
             CreationStep::SlicePlan,
             CreationStep::ApproveSlice,
@@ -395,10 +395,10 @@ mod tests {
             GapReview,
         ];
         let phases: Vec<Phase> = steps.into_iter().map(phase_of).collect();
-        let (d, f, w) = (Phase::Design, Phase::FirstSlice, Phase::Workspace);
-        assert_eq!(phases, [d, d, f, f, f, w, w, w]);
+        let (d, w) = (Phase::Design, Phase::Workspace);
+        assert_eq!(phases, [d, d, w, w, w, w, w, w]);
         let labels: Vec<&str> = PHASES.into_iter().map(phase_label).collect();
-        assert_eq!(labels, ["Design", "First slice", "Workspace"]);
+        assert_eq!(labels, ["Design", "Workspace"]);
     }
 
     #[test]
@@ -406,26 +406,23 @@ mod tests {
         let mut creation = Creation::default();
         assert_eq!(creation.phases(), [Phase::Design, Phase::Workspace]);
         assert_eq!(creation.phase_state(Phase::Design), PhaseState::Waiting);
-        assert_eq!(creation.phase_state(Phase::FirstSlice), PhaseState::Waiting);
+        assert_eq!(creation.phase_state(Phase::Workspace), PhaseState::Waiting);
         creation.progressed(progress(CreationStep::SaveConfig, StepState::Done));
         assert_eq!(creation.phase_state(Phase::Design), PhaseState::Waiting);
         creation.progressed(progress(CreationStep::Scaffold, StepState::Running));
         assert_eq!(creation.phase_state(Phase::Design), PhaseState::Running);
         creation.progressed(progress(CreationStep::Scaffold, StepState::Skipped));
         assert_eq!(creation.phase_state(Phase::Design), PhaseState::Done);
-        creation.progressed(progress(CreationStep::SlicePlan, StepState::Done));
-        creation.progressed(progress(CreationStep::SliceBuild, StepState::Pending));
-        assert_eq!(
-            creation.phases(),
-            [Phase::Design, Phase::FirstSlice, Phase::Workspace]
-        );
-        assert_eq!(creation.phase_state(Phase::FirstSlice), PhaseState::Waiting);
+        creation.progressed(progress(CreationStep::Jobs, StepState::Pending));
+        creation.progressed(progress(CreationStep::GapReview, StepState::Pending));
+        assert_eq!(creation.phases(), [Phase::Design, Phase::Workspace]);
+        assert_eq!(creation.phase_state(Phase::Workspace), PhaseState::Waiting);
         creation.progressed(progress(
-            CreationStep::SliceBuild,
+            CreationStep::Jobs,
             StepState::Failed("no".to_string()),
         ));
-        creation.progressed(progress(CreationStep::ApproveSlice, StepState::Running));
-        assert_eq!(creation.phase_state(Phase::FirstSlice), PhaseState::Failed);
+        creation.progressed(progress(CreationStep::Panels, StepState::Running));
+        assert_eq!(creation.phase_state(Phase::Workspace), PhaseState::Failed);
     }
 
     #[test]

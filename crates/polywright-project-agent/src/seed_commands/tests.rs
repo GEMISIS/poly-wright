@@ -1,8 +1,7 @@
-//! Setup's command items: read from the map, the slice and the jobs, one
-//! per command, never over one there is.
+//! Setup's command items: read from the map and the jobs, one per command,
+//! never over one there is.
 
 use polywright_core::command::CommandCategory;
-use polywright_core::creation::CreationRecord;
 use polywright_core::jobs::{Job, Jobs};
 use polywright_core::project_map::WorkflowCommand;
 use polywright_core::store::StateStore;
@@ -28,23 +27,18 @@ fn every_place_gives_its_commands_in_order() {
         workflows: vec![workflow("test", "cargo test")],
         ..ProjectMap::default()
     };
-    let plan = SlicePlanned {
-        checks: vec!["cargo run --example smoke".to_owned()],
-        ..SlicePlanned::default()
-    };
     let jobs = [(
         "Playtest feel".to_owned(),
         vec!["godot --path .".to_owned()],
     )];
     assert_eq!(
-        sources(&map, Some(&plan), &jobs),
+        sources(&map, &jobs),
         [
             ("test".to_owned(), "cargo test".to_owned()),
-            ("check".to_owned(), "cargo run --example smoke".to_owned()),
             ("Playtest feel".to_owned(), "godot --path .".to_owned()),
         ]
     );
-    assert!(sources(&ProjectMap::default(), None, &[]).is_empty());
+    assert!(sources(&ProjectMap::default(), &[]).is_empty());
 }
 
 #[test]
@@ -90,7 +84,7 @@ fn one_item_per_command_none_for_one_there_is_each_id_new() {
 }
 
 #[test]
-fn two_checks_of_a_slice_get_titles_that_say_what_each_runs() {
+fn two_checks_get_titles_that_say_what_each_runs() {
     // Live run 13: two cards both titled "Check", their buttons "Run
     // check" and "Run check 2".
     let sources: Vec<(String, String)> = [
@@ -202,25 +196,14 @@ fn setup_makes_the_projects_commands_items_once() {
     };
     rig.store.save_jobs(&jobs).unwrap();
     let unit = rig.unit();
-    let plan = SlicePlanned {
-        checks: vec!["cargo check".to_owned()],
-        ..SlicePlanned::default()
-    };
-    unit.service.begin_record(CreationRecord {
-        slice: Some(serde_json::to_value(&plan).unwrap()),
-        ..CreationRecord::default()
-    });
     unit.service.state().project_map = Some(ProjectMap {
         workflows: vec![workflow("test", "cargo test")],
         ..ProjectMap::default()
     });
     let made = unit.service.seed_commands();
-    assert_eq!(
-        made,
-        ["command/test", "command/check", "command/playtest-feel"]
-    );
+    assert_eq!(made, ["command/test", "command/playtest-feel"]);
     let items = unit.service.command_items();
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 2);
     let test = items.iter().find(|(key, _)| key == "command/test").unwrap();
     assert_eq!(test.1.title, "Run tests");
     assert_eq!(test.1.argv, ["cargo", "test"]);

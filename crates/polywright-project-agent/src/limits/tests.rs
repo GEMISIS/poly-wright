@@ -131,7 +131,7 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     assert!(refused.is_some());
     // The gap review says so of the unmade part, as it says a part that
     // breaks its contract.
-    let stubs = unit.service.subjects(None).stubs;
+    let stubs = unit.service.subjects().stubs;
     assert_eq!(stubs, vec![finding(60)]);
     // A clip is held to what the video model was seen to make the same.
     let clips = project(60, vec![muse(), veo()], {
@@ -165,7 +165,7 @@ fn music_within_the_limit_and_media_with_no_length_pass() {
         unit.service.length_refusal("level/pond-hop", Some("music")),
         None
     );
-    assert!(unit.service.subjects(None).stubs.is_empty());
+    assert!(unit.service.subjects().stubs.is_empty());
     // A part that is no sound or clip, or an item nobody can parse, has
     // nothing to refuse.
     assert_eq!(
@@ -192,7 +192,7 @@ fn a_spec_passes_while_a_model_that_could_make_it_has_no_record() {
         unit.service.length_refusal("level/pond-hop", Some("music")),
         None
     );
-    assert!(unit.service.subjects(None).stubs.is_empty());
+    assert!(unit.service.subjects().stubs.is_empty());
     assert!(
         unit.service
             .ceilings()
@@ -220,7 +220,7 @@ fn a_spec_passes_while_a_model_that_could_make_it_has_no_record() {
         &bytes,
     ));
     made.rig.store.inner.save_item(&pond).unwrap();
-    let stubs = made.service.subjects(None).stubs;
+    let stubs = made.service.subjects().stubs;
     assert_eq!(stubs.len(), 1, "{stubs:?}");
     assert!(stubs[0].contains("found one of 30.8 s"), "{stubs:?}");
 }
@@ -235,7 +235,7 @@ fn nothing_seen_short_means_no_ceilings_and_no_model_read() {
         matches!(call, polywright_backend::fake::FakeBackendCall::Models)
     };
     assert!(!unit.rig.backend.calls().iter().any(read), "no model read");
-    assert!(unit.service.subjects(None).stubs.is_empty());
+    assert!(unit.service.subjects().stubs.is_empty());
     // Models that can't be read: nothing is known to be short either.
     let blind = project(60, vec![muse(), lyria()], seen_short());
     blind

@@ -60,7 +60,6 @@ use serde_json::{Map, Value, json};
 
 use crate::capabilities::{Snapshot, stage_status};
 use crate::service::{Service, State};
-use crate::slice::{Next, next};
 use crate::specialists::{creator_task, describe_kinds, describe_needs};
 use crate::tasks::{After, Caller};
 
@@ -439,18 +438,6 @@ impl Service {
             self.post(&id, conversation, Role::System, notice);
         }
         drop(state);
-        // Media that waited for this agent can start, or say it has none.
-        let building = self
-            .creation_record()
-            .is_some_and(|record| next(&record, self.slices()) == Next::Build);
-        if building {
-            self.spawn(Box::new(|service| service.advance_setup()));
-        }
-    }
-
-    /// Whether the agent `id` is still being designed.
-    pub(crate) fn agent_starting(&self, id: &str) -> bool {
-        self.state().starting_agents.contains_key(id)
     }
 
     /// Why the agent `agent` can't start yet, when it is one the project is

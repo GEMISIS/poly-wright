@@ -147,9 +147,8 @@ pub(crate) enum After {
     /// ([`crate::starting`]): checked, routed and proposed like
     /// [`After::Design`], under the proposal's id, with no call waiting.
     Starting(Box<ProposedAgent>),
-    /// A piece of setting a project up slice first, playing this part in
-    /// it ([`crate::slice`]): its end carries setting up on, with no call
-    /// waiting.
+    /// A part of setting a project up ([`crate::setup_flow`]): its end
+    /// carries setting up on, with no call waiting.
     Setup(String),
 }
 
@@ -834,9 +833,7 @@ impl Service {
         }
         self.settle(&mut record);
         // A part that breaks its contract is sent for repair once what it
-        // made is in the project, before setting up hears it ended: a
-        // repair of a slice's piece plays its part, so setting up waits
-        // for it.
+        // made is in the project.
         self.mend(&mut record, checked);
         // Landing keeps only what reached the project among its changed
         // files.
@@ -960,10 +957,8 @@ impl Service {
         self.read_report(&record, &mut result);
         // What its agents made only to check their work never lands.
         self.clear_scratch(&record);
-        // What its run handed back joins the workspace's changes as items,
-        // and so do the files the starting setup made in a kind's folder.
+        // What its run handed back joins the workspace's changes as items.
         let kept = self.keep_outputs(&record, &status, &mut result);
-        self.keep_scaffold_items(&record, &status, &mut result);
         // And a file any task wrote where an item keeps a slot's.
         self.keep_code_files(&record, &status, &mut result);
         // A run that ended is not a task that did its job: a project agent

@@ -117,13 +117,13 @@ fn landed_record() -> CreationRecord {
 }
 
 /// The run's record of setting up and its jobs read back through the
-/// store's own schemas: setting up finished, slice first, every step
+/// store's own schemas: setting up finished, through its jobs, every step
 /// done, and the eight jobs the deriver found.
 #[test]
 fn the_landed_project_s_setup_record_and_jobs_read_back() {
     let record = landed_record();
     assert!(record.finished);
-    assert!(record.slice_first);
+    assert!(record.jobs_first);
     assert!(!record.under_way());
     assert_eq!(record.name, "Hop");
     assert_eq!(record.steps.len(), 10);
@@ -142,7 +142,7 @@ fn the_landed_project_s_setup_record_and_jobs_read_back() {
 /// The run's record, rewound to its jobs step (the steps after it and
 /// their tasks forgotten) with the job deriver's task ended while
 /// PolyWright was away and the run's own jobs as its result, resumes as a
-/// slice-first setup does: the jobs are kept and the panel designer starts
+/// jobs-first setup does: the jobs are kept and the panel designer starts
 /// with them.
 #[test]
 fn the_landed_project_s_record_resumes_from_its_jobs_step_with_its_jobs() {
@@ -184,7 +184,7 @@ fn the_landed_project_s_record_resumes_from_its_jobs_step_with_its_jobs() {
         ..TaskResult::default()
     });
     let mut rig = resumable(&record, &[ended], Vec::new());
-    rig.catalog = slice_catalog();
+    rig.catalog = jobs_catalog();
     rig.catalog.specialists.push(super::designer::designer());
     let mut h = rig.start();
     let (_, steps) = reopen(&mut h);

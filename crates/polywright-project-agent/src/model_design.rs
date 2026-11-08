@@ -39,7 +39,7 @@ use polywright_core::worker::{CreationStep, StepState};
 use crate::creator::Proposal;
 use crate::generate::starting_request;
 use crate::service::Service;
-use crate::slice::{answer, setup_args};
+use crate::setup_flow::{answer, setup_args};
 use crate::starting::model_problems;
 
 /// What the model designer is asked.
@@ -213,7 +213,7 @@ impl Service {
         if step == CreationStep::DesignModel {
             self.progress(CreationStep::ReviewModel, StepState::Skipped, None);
         }
-        self.change_record(&mut |record| record.slice_first = false);
+        self.change_record(&mut |record| record.jobs_first = false);
         self.state().starting_panels = None;
         let name = &pending.proposal.args.name;
         let notice = format!(

@@ -1,7 +1,7 @@
 use super::*;
 
 /// What a game's review checks: an enemy and a level, an artist that makes
-/// enemies, a level file and a sprite sheet, and two jobs that need panels.
+/// enemies, and two jobs that need panels.
 fn subjects() -> Subjects {
     Subjects {
         kinds: vec![
@@ -10,12 +10,6 @@ fn subjects() -> Subjects {
             "spell".to_string(),
         ],
         agents: vec!["artist".to_string()],
-        files: vec![
-            "src/level.js".to_string(),
-            "art/sheet.png".to_string(),
-            "art/other.png".to_string(),
-            "art/other.png".to_string(),
-        ],
         jobs: vec![
             ("tune-enemy".to_string(), vec!["artist".to_string()]),
             ("lay-out-level".to_string(), vec!["mapper".to_string()]),
@@ -105,7 +99,7 @@ fn specs(texts: &[&str]) -> Vec<(PanelSpec, String)> {
 }
 
 #[test]
-fn every_kind_agent_file_and_job_without_a_place_is_a_gap() {
+fn every_kind_agent_and_job_without_a_place_is_a_gap() {
     let covers = BTreeMap::from([
         ("enemies".to_string(), vec!["tune-enemy".to_string()]),
         ("gone".to_string(), vec!["lay-out-level".to_string()]),
@@ -115,7 +109,6 @@ fn every_kind_agent_file_and_job_without_a_place_is_a_gap() {
         [
             "The kind spell is edited in no panel.",
             "The agent mapper can be started from no panel.",
-            "The file art/other.png is editable in no panel.",
             "The job lay-out-level has no panel: gone was planned for it, but not added.",
         ]
     );
@@ -163,49 +156,6 @@ fn only_a_job_no_panel_was_planned_for_goes_back_to_the_designer() {
     assert!(
         gaps(&subjects(), &specs(&[ENEMIES]), &covers)
             .contains(&"The job lay-out-level needs a panel and has none.".to_string())
-    );
-}
-
-#[test]
-fn the_editor_edits_text_and_the_data_formats_as_text() {
-    let registry = MimeRegistry::builtin();
-    for path in [
-        "src/main.rs",
-        "README.md",
-        "data/enemies.json",
-        "Cargo.toml",
-    ] {
-        assert!(is_text(path, &registry), "{path}");
-    }
-    for path in ["art/sheet.png", "music/loop.ogg", "LICENSE"] {
-        assert!(!is_text(path, &registry), "{path}");
-    }
-}
-
-#[test]
-fn a_file_the_slice_changed_in_several_pieces_and_a_source_file_need_no_panel() {
-    // The live run's gap review said src/main.cpp was editable in no panel
-    // three times: three code pieces changed it, and the registry knows no
-    // .cpp, though the file is text PolyWright's editor edits.
-    let root = tempfile::tempdir().unwrap();
-    let put = |path: &str, bytes: &[u8]| {
-        let file = root.path().join(path);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, bytes).unwrap();
-    };
-    put("src/main.cpp", b"int main() { return 0; }\n");
-    put("art/blob.bin", &[0xff, 0xfe, 0x00, 0x81]);
-    let planned = [
-        "src/main.cpp",
-        "art/blob.bin",
-        "src/main.cpp",
-        "art/gone.png",
-        "README.md",
-        "art/blob.bin",
-    ];
-    assert_eq!(
-        needing_a_panel(root.path(), planned.map(str::to_string).to_vec()),
-        ["art/blob.bin", "art/gone.png"]
     );
 }
 
@@ -273,19 +223,6 @@ fn a_part_bound_to_nothing_known_edits_no_kind() {
     // A link no kind declares edits no kind.
     let reached = reach(&Catalog::builtin(), &spec, &BTreeMap::new());
     assert!(reached.edited.is_empty());
-}
-
-#[test]
-fn a_file_is_named_only_as_a_whole_value_outside_titles_and_descriptions() {
-    let text = "panel_id: p\ntitle: art/a.png\ndescription: art/a.png\nlayout: main\n\
-        components:\n  - slot: main\n    component: view.table\n    \
-        props: { files: [metadata/art/a.png, art/b.png], n: 3 }\n";
-    assert!(
-        !names_file(text, "art/a.png"),
-        "a title, a description, a longer path"
-    );
-    assert!(names_file(text, "art/b.png"));
-    assert!(!names_file("- [not: a panel", "art/b.png"));
 }
 
 /// The hop game's level editor as its writer wrote it: a tile map bound to
@@ -580,7 +517,7 @@ fn a_projects_subjects_name_what_its_agents_make_and_its_jobs_run() {
         ..Default::default()
     });
     unit.service.seed_commands();
-    let subjects = unit.service.subjects(None);
+    let subjects = unit.service.subjects();
     assert_eq!(subjects.agents, ["sprite-animator"]);
     assert_eq!(subjects.makes["sprite-animator"], ["sprite"]);
     assert_eq!(
@@ -601,7 +538,7 @@ fn a_projects_items_with_a_part_that_holds_no_file_are_its_gaps() {
     let rig = crate::tests::support::Rig::new(Vec::new());
     crate::tests::kinds::with_story(&rig);
     let unit = rig.unit();
-    let empty = unit.service.subjects(None).empty;
+    let empty = unit.service.subjects().empty;
     assert!(
         empty.contains(&("shot/opening".to_string(), "frame".to_string())),
         "{empty:?}"
@@ -648,7 +585,7 @@ fn an_animated_part_short_of_a_frame_or_a_state_is_a_gap_with_the_check_s_findin
     ]}]);
     animated("squire", walk);
     let unit = rig.unit();
-    let stubs = unit.service.subjects(None).stubs;
+    let stubs = unit.service.subjects().stubs;
     let knight = stubs
         .iter()
         .find(|line| line.starts_with("hero/knight's sprite"))
@@ -807,7 +744,7 @@ fn a_file_the_project_s_code_names_that_isn_t_there_is_a_gap() {
     .unwrap();
     std::fs::write(root.join("art/frog-sprite.png"), "png").unwrap();
     let unit = rig.unit();
-    let subjects = unit.service.subjects(None);
+    let subjects = unit.service.subjects();
     let line = "scripts/player.src:1 names asset://art/frog.png, which isn't in the project: \
                 art/frog-sprite.png is the file like it that is; ask the coder to load that one.";
     assert_eq!(subjects.missing, [line]);
@@ -845,7 +782,7 @@ fn the_same_wrong_file_in_the_project_is_a_gap_with_the_one_check_s_error() {
         rig.store.inner.save_item(&item).unwrap();
     }
     let unit = rig.unit();
-    let stubs = unit.service.subjects(None).stubs;
+    let stubs = unit.service.subjects().stubs;
     for line in expected {
         assert!(stubs.contains(&line), "{line} not in {stubs:?}");
     }

@@ -2,8 +2,9 @@
 //! how often, and whether it needs a panel or only a request.
 //!
 //! Panels are built for jobs, not guessed from a description. While a
-//! project is set up, the job deriver reads the slice it built (or, for a
-//! project that already exists, the project as it is) and lists its jobs;
+//! project is set up, the job deriver reads the project as it is (its
+//! kinds, workflow, agents and files; a new project is blank) and lists
+//! its jobs;
 //! the panel planner plans from them and says which jobs each panel covers;
 //! the gap review checks every job that needs eyes or hands has one.
 //!

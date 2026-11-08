@@ -277,7 +277,7 @@ fn the_gap_review_flags_code_reading_polywright_and_values_that_drifted() {
     )
     .unwrap();
     let unit = rig.unit();
-    let gaps = unit.service.subjects(None).bindings;
+    let gaps = unit.service.subjects().bindings;
     assert_eq!(
         gaps,
         [

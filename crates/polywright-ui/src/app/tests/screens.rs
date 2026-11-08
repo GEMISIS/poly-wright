@@ -267,7 +267,6 @@ fn a_new_project_generates_then_opens() {
     assert!(rig.has_label("Step 3: Generate workspace (current)"));
     assert!(rig.has_label("Design: running"));
     assert!(rig.has_label("Workspace: pending"));
-    assert!(!rig.has_label("First slice: pending"), "not slice first");
     assert!(
         !rig.has_label("Save project configuration: done"),
         "behind All steps"
@@ -707,8 +706,8 @@ fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
     let mut over = creation.clone();
     over.finished = true;
     assert!(!open_early(&over));
-    // Set up slice first, the project opens while its jobs are worked out,
-    // and not while a later step only waits its turn.
+    // Set up through its jobs, the project opens while its jobs are worked
+    // out, and not while a later step only waits its turn.
     let mut sliced = crate::model::creation::Creation::default();
     for (step, state) in [
         (CreationStep::Scaffold, StepState::Done),
@@ -730,38 +729,37 @@ fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
 }
 
 #[test]
-fn a_slice_first_setup_shows_three_phases_one_line_and_the_failed_step_at_once() {
+fn a_jobs_first_setup_shows_two_phases_one_line_and_the_failed_step_at_once() {
     let _trace = tracing_guard();
     let mut rig = creating();
     rig.emit(progress(CreationStep::SaveConfig, StepState::Done, None));
     rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
     rig.emit(progress(
-        CreationStep::SlicePlan,
+        CreationStep::Jobs,
         StepState::Running,
-        Some("Sketching the slice"),
+        Some("Reading the kinds"),
     ));
     rig.emit(progress(CreationStep::Panels, StepState::Pending, None));
     rig.harness.run();
     assert!(rig.has_label("Design: done"));
-    assert!(rig.has_label("First slice: running"));
-    assert!(rig.has_label("Workspace: pending"));
+    assert!(rig.has_label("Workspace: running"));
     assert!(rig.has_label_containing("Setting up: "), "the bar");
-    assert!(rig.has_label("Sketching the slice"), "the line for now");
-    assert!(!rig.has_label("Plan a working slice: running"));
+    assert!(rig.has_label("Reading the kinds"), "the line for now");
+    assert!(!rig.has_label("Work out the recurring jobs: running"));
 
     rig.emit(progress(
-        CreationStep::SlicePlan,
-        StepState::Failed("The plan didn't come together.".to_string()),
+        CreationStep::Jobs,
+        StepState::Failed("The jobs didn't come together.".to_string()),
         None,
     ));
     rig.harness.run();
-    assert!(rig.has_label("First slice: failed"));
-    assert!(rig.has_label("Plan a working slice: failed"));
-    assert!(rig.has_label("The plan didn't come together."));
-    assert!(!rig.has_label("Sketching the slice"));
+    assert!(rig.has_label("Workspace: failed"));
+    assert!(rig.has_label("Work out the recurring jobs: failed"));
+    assert!(rig.has_label("The jobs didn't come together."));
+    assert!(!rig.has_label("Reading the kinds"));
     rig.click(crate::screens::creator::generation::DETAILS);
     assert_eq!(
-        rig.label_count("Plan a working slice: failed"),
+        rig.label_count("Work out the recurring jobs: failed"),
         1,
         "shown once, not again behind All steps"
     );

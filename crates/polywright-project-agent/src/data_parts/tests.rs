@@ -1,10 +1,8 @@
 //! Data parts: a JSON part holds to its contract, wherever it shows.
 
-use polywright_backend::tools::{ItemText, ProposedAgent};
+use polywright_backend::tools::{ItemText, SaveItemArgs};
 use polywright_context::testing::Seed;
-use polywright_core::creation::CreationRecord;
 use polywright_core::kind::KindDef;
-use polywright_core::store::StateStore;
 use serde_json::json;
 
 use super::*;
@@ -115,8 +113,6 @@ fn a_map_is_checked_by_its_contract_its_spec_and_its_tile_set() {
     // Media, and a slot the kind hasn't, are not checked here.
     assert_eq!(at("music", REAL), None);
     assert_eq!(at("nothing", REAL), None);
-    assert!(is_json(&["application/vnd.level+json".to_owned()]));
-    assert!(!is_json(&["text/plain".to_owned()]));
 }
 
 #[test]
@@ -148,38 +144,6 @@ fn a_values_file_holds_only_its_items_fields_and_a_spec_not_complete_is_its_prob
     assert_eq!(unit.service.check_part(&loose, &set, "tiles", b"x"), None);
 }
 
-#[test]
-fn a_writer_is_told_the_part_s_contract_spec_and_tiles_as_json() {
-    let rig = rig();
-    let unit = rig.unit();
-    let context = unit.service.part_context(&level_item(), "tilemap").unwrap();
-    assert_eq!(context["contract"], "tile_map@1");
-    assert_eq!(context["spec"]["width"], 3);
-    assert_eq!(context["tileset"]["item"], "meadow");
-    assert_eq!(context["tileset"]["tiles"], json!(["grass", "flower"]));
-    assert!(context["file_schema"]["properties"]["grid"].is_object());
-    let words = unit.service.layout_words(&level_item(), "tilemap");
-    assert!(
-        words.starts_with(" It holds to its contract, exactly: {"),
-        "{words}"
-    );
-    // A map that links no set says so; a part with no contract says nothing.
-    let alone = unit
-        .service
-        .part_context(&item("level/alone"), "tilemap")
-        .unwrap();
-    assert!(alone["tileset"].is_null());
-    assert_eq!(unit.service.layout_words(&level_item(), "nothing"), "");
-}
-
-fn proposed(id: &str, produces: &str) -> ProposedAgent {
-    serde_json::from_value(json!({
-        "id": id, "name": id, "purpose": "p", "why": "w",
-        "produces": [{"kind": "level", "slot": produces}]
-    }))
-    .unwrap()
-}
-
 fn planned(content: &str) -> SaveItemArgs {
     SaveItemArgs {
         kind: "level".to_owned(),
@@ -193,95 +157,6 @@ fn planned(content: &str) -> SaveItemArgs {
     }
 }
 
-fn plan(items: Vec<SaveItemArgs>) -> SlicePlanned {
-    SlicePlanned {
-        summary: "s".to_owned(),
-        items,
-        ..SlicePlanned::default()
-    }
-}
-
-#[test]
-fn a_stub_in_the_plan_goes_to_the_agent_that_makes_it_and_a_real_one_stays() {
-    let rig = rig();
-    let unit = rig.unit();
-    // The agent still being set up makes the map; another only its music.
-    {
-        let starting = &mut unit.service.state().starting_agents;
-        starting.insert("composer".to_owned(), proposed("composer", "music"));
-        starting.insert(
-            "level-designer".to_owned(),
-            proposed("level-designer", "tilemap"),
-        );
-    }
-    let mut other = planned(REAL);
-    other.item = "meadow".to_owned();
-    let routed = unit.service.real_data(plan(vec![planned(STUB), other]));
-    assert_eq!(routed.items[0].text, None);
-    assert_eq!(routed.items[1].text.as_ref().unwrap().content, REAL);
-    assert_eq!(routed.media.len(), 1, "{:?}", routed.media);
-    let piece = &routed.media[0];
-    assert_eq!(
-        (
-            piece.item.as_str(),
-            piece.slot.as_str(),
-            piece.agent.as_str()
-        ),
-        ("level/pond-hop", "tilemap", "level-designer")
-    );
-    assert!(
-        piece.what.contains("as its contract and spec say"),
-        "{}",
-        piece.what
-    );
-    assert!(piece.what.contains("expected"), "{}", piece.what);
-}
-
-#[test]
-fn a_stub_no_agent_makes_is_left_for_the_slice_s_code() {
-    let rig = rig();
-    let mut saved = crate::tests::routing::mine("composer", Vec::new(), false);
-    saved.produces = vec![KindRef {
-        kind: kind("level"),
-        slot: Some("music".to_owned()),
-    }];
-    rig.store.inner.save_specialist(&saved).unwrap();
-    let unit = rig.unit();
-    let routed = unit.service.real_data(plan(vec![planned(STUB)]));
-    assert_eq!(routed.items[0].text, None);
-    assert!(routed.media.is_empty());
-    // So the coder is told where it goes.
-    assert!(
-        unit.service.laid_out_parts(&routed)[0]
-            .starts_with("- level/pond-hop's tilemap: levels/pond-hop-tilemap.json"),
-        "{:?}",
-        unit.service.laid_out_parts(&routed)
-    );
-    // A plan kept from before the check saves no stub.
-    let mut music = planned(STUB);
-    music.text.as_mut().unwrap().slot = "music".to_owned();
-    let mut odd = planned(STUB);
-    odd.item = "Not An Id".to_owned();
-    let kept = unit
-        .service
-        .without_stubs(&[planned(STUB), planned(REAL), music, odd]);
-    assert_eq!(kept[0].text, None);
-    assert!(kept[1].text.is_some());
-    assert!(kept[2].text.is_some(), "no JSON part, nothing to check");
-    assert!(kept[3].text.is_some(), "no item, nothing to check");
-    // Without the kinds, a plan stays as it was.
-    unit.rig.store.fail.set("load_kinds");
-    let as_it_was = unit.service.real_data(plan(vec![planned(STUB)]));
-    assert!(as_it_was.items[0].text.is_some());
-    assert!(!unit.service.data_slot("level", "tilemap"));
-    assert!(unit.service.layout_gaps().is_empty());
-    assert!(
-        unit.service
-            .part_context(&level_item(), "tilemap")
-            .is_none()
-    );
-}
-
 #[test]
 fn save_item_refuses_a_part_that_breaks_its_contract() {
     let rig = rig();
@@ -292,8 +167,6 @@ fn save_item_refuses_a_part_that_breaks_its_contract() {
         "{refused}"
     );
     assert!(refused.contains("expected"), "{refused}");
-    assert!(unit.service.data_slot("level", "tilemap"));
-    assert!(!unit.service.data_slot("level", "music"));
 }
 
 /// The level pond-hop, its tile map `content`, saved in `unit`'s project,
@@ -327,7 +200,7 @@ fn saved(unit: &Unit, content: &str) -> ItemRecord {
 }
 
 #[test]
-fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() {
+fn the_gap_review_says_a_part_that_breaks_its_contract() {
     let rig = rig();
     let unit = rig.unit();
     let record = saved(&unit, STUB);
@@ -344,39 +217,14 @@ fn the_gap_review_and_the_setup_s_summary_say_a_part_that_breaks_its_contract() 
         problems[1].contains("music at the whole: expected a file audio@1 takes"),
         "{problems:?}"
     );
-    let subjects = unit.service.subjects(None);
+    let subjects = unit.service.subjects();
     assert_eq!(subjects.stubs, problems);
-    let mut unsaved = planned(STUB);
-    unsaved.item = "ghost".to_owned();
-    let slice = serde_json::to_value(plan(vec![planned(STUB), unsaved])).unwrap();
-    unit.service.begin_record(CreationRecord {
-        slice: Some(slice),
-        ..CreationRecord::default()
-    });
-    let made = unit.service.setup_made();
-    assert!(
-        made.iter()
-            .any(|line| line.starts_with("Data parts held: level/pond-hop's tilemap at")),
-        "{made:?}"
-    );
-    // Once it is laid out, it is said with its cells.
+    // Once it is laid out, the gap is gone.
     saved(&unit, REAL);
-    let made = unit.service.setup_made();
-    assert!(
-        made.contains(&"Data parts: level/pond-hop tilemap (3x2 cells, 1 placed)".to_owned()),
-        "{made:?}"
-    );
-    let stubs = unit.service.subjects(None).stubs;
+    let stubs = unit.service.subjects().stubs;
     assert!(
         !stubs.iter().any(|stub| stub.contains("tilemap")),
         "{stubs:?}"
-    );
-    // Without the kinds, nothing is said.
-    unit.rig.store.fail.set("load_kinds");
-    let made = unit.service.setup_made();
-    assert!(
-        !made.iter().any(|line| line.starts_with("Data")),
-        "{made:?}"
     );
 }
 
