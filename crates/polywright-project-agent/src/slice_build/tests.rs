@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use polywright_backend::tools::{SaveItemArgs, SliceCode};
 use polywright_core::TaskId;
 use polywright_core::capability::{ModelPricing, UnitPrice};
@@ -21,14 +23,36 @@ fn parts(pieces: &[Piece]) -> Vec<&str> {
     pieces.iter().map(|piece| piece.part.as_str()).collect()
 }
 
+/// The parts each of `pieces` waits for.
+fn afters(pieces: &[Piece]) -> Vec<Vec<&str>> {
+    pieces
+        .iter()
+        .map(|piece| piece.after.iter().map(String::as_str).collect())
+        .collect()
+}
+
+/// The parts `step` starts; none when it waits, or is done.
+fn starts(step: Step) -> Vec<String> {
+    match step {
+        Step::Start(pieces) => pieces.into_iter().map(|piece| piece.part).collect(),
+        Step::Wait | Step::Done => Vec::new(),
+    }
+}
+
 #[test]
-fn a_slice_is_built_in_waves_of_small_pieces() {
+fn a_slice_is_built_in_small_pieces_each_after_what_it_reads() {
     let all = pieces(&plan(), true);
     // All of its code, with its wiring and smoke run, is one piece, after
-    // the media it loads.
+    // the media it loads; the media, after the items.
     assert_eq!(parts(&all), ["slice_items", "slice_media_0", "slice_code"]);
-    let waves: Vec<usize> = all.iter().map(|piece| piece.wave).collect();
-    assert_eq!(waves, [0, 1, 2]);
+    assert_eq!(
+        afters(&all),
+        [
+            vec![],
+            vec!["slice_items"],
+            vec!["slice_items", "slice_media_0"]
+        ]
+    );
     assert_eq!(all[1].work, Work::Media(0));
     assert_eq!(all[2].work, Work::Code);
     let bare = pieces(&SlicePlanned::default(), false);
@@ -43,9 +67,23 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
         parts(&all),
         ["slice_items", "slice_media_0", "slice_wire", "slice_smoke"]
     );
-    let waves: Vec<usize> = all.iter().map(|piece| piece.wave).collect();
-    assert_eq!(waves, [0, 1, 2, 3]);
+    // The wiring after the media, the smoke run after the wiring.
+    assert_eq!(
+        afters(&all)[2..],
+        [vec!["slice_items", "slice_media_0"], vec!["slice_wire"]]
+    );
     assert_eq!(all[3].work, Work::Smoke);
+    // With nothing to wire either, the smoke run follows the media.
+    let unwired = SlicePlanned {
+        wire: String::new(),
+        ..media_only
+    };
+    let smoke_only = pieces(&unwired, true);
+    assert_eq!(
+        parts(&smoke_only),
+        ["slice_items", "slice_media_0", "slice_smoke"]
+    );
+    assert_eq!(afters(&smoke_only)[2], ["slice_items", "slice_media_0"]);
 
     let mut record = CreationRecord::default();
     let Step::Start(first) = step(&all, &record, &|_: &Piece| false) else {
@@ -78,6 +116,14 @@ fn a_slice_is_built_in_waves_of_small_pieces() {
         .insert("slice_smoke".to_string(), DONE.to_string());
     assert_eq!(built_words(&all, &record), "4 pieces");
     assert!(done_lines(&record).starts_with("- slice_items: made 1 of 1 items\n"));
+    // A piece that never ran for want of its input is counted apart.
+    record
+        .slice_done
+        .insert("slice_smoke".to_string(), format!("{BLOCKED}no wire"));
+    assert_eq!(
+        built_words(&all, &record),
+        "4 pieces, 1 didn't finish (1 blocked)"
+    );
 }
 
 #[test]
@@ -359,13 +405,8 @@ fn linked(media: &[(&str, &[&str])]) -> SlicePlanned {
     }
 }
 
-/// `pieces`' waves.
-fn waves(pieces: &[Piece]) -> Vec<usize> {
-    pieces.iter().map(|piece| piece.wave).collect()
-}
-
 #[test]
-fn a_media_piece_whose_item_links_to_another_slice_media_item_waits_for_it() {
+fn a_media_piece_whose_item_links_to_another_slice_media_item_waits_for_it_alone() {
     // A level map drawn by its own agent links the tile set the slice also
     // draws: it waits for the tiles, and the code waits for both.
     let plan = linked(&[("level/one", &["tile-set/pond"]), ("tile-set/pond", &[])]);
@@ -379,7 +420,15 @@ fn a_media_piece_whose_item_links_to_another_slice_media_item_waits_for_it() {
             "slice_code"
         ]
     );
-    assert_eq!(waves(&all), [0, 2, 1, 3]);
+    assert_eq!(
+        afters(&all),
+        [
+            vec![],
+            vec!["slice_items", "slice_media_1"],
+            vec!["slice_items"],
+            vec!["slice_items", "slice_media_0", "slice_media_1"]
+        ]
+    );
     assert_eq!(waited_for(&plan), [vec![1], vec![]]);
     // A chain waits link by link; a link to an item no media piece makes,
     // or to its own item, waits for nothing.
@@ -388,17 +437,235 @@ fn a_media_piece_whose_item_links_to_another_slice_media_item_waits_for_it() {
         ("level/b", &["tile-set/c"]),
         ("tile-set/c", &[]),
     ]);
-    assert_eq!(waves(&pieces(&chain, false)), [0, 3, 2, 1, 4]);
+    assert_eq!(media_depths(&chain), [2, 1, 0]);
+    assert_eq!(
+        afters(&pieces(&chain, false))[1..4],
+        [
+            vec!["slice_items", "slice_media_1"],
+            vec!["slice_items", "slice_media_2"],
+            vec!["slice_items"]
+        ]
+    );
     // A cycle is broken where it closes: the first piece met waits for the
     // other, never the other way round, and neither waits forever.
     let cycle = linked(&[("level/a", &["level/b"]), ("level/b", &["level/a"])]);
-    assert_eq!(waves(&pieces(&cycle, false)), [0, 2, 1, 3]);
+    assert_eq!(media_depths(&cycle), [1, 0]);
     assert_eq!(waited_for(&cycle), [vec![1], vec![]]);
-    // With no code, the wiring and smoke run come after the last wave.
+    // With no code, the wiring waits for every media piece, and the smoke
+    // run for the wiring.
     let wired = SlicePlanned {
         code: Vec::new(),
         wire: "Join.".to_string(),
         ..plan
     };
-    assert_eq!(waves(&pieces(&wired, true)), [0, 2, 1, 3, 4]);
+    let all = pieces(&wired, true);
+    assert_eq!(parts(&all)[3..], ["slice_wire", "slice_smoke"]);
+    assert_eq!(
+        afters(&all)[3..],
+        [
+            vec!["slice_items", "slice_media_0", "slice_media_1"],
+            vec!["slice_wire"]
+        ]
+    );
+}
+
+/// Live run 18's slice (the magic demo, 2026-10-31): six media pieces that
+/// read nothing but their items, a level map that links its tile set, and
+/// one code task.
+fn demo() -> SlicePlanned {
+    linked(&[
+        ("character/lyra", &[]),
+        ("character/lyra-portrait", &[]),
+        ("character/slime", &[]),
+        ("spell/ember-icon", &[]),
+        ("spell/ember-effect", &[]),
+        ("tileset/forest", &[]),
+        ("level/shrine", &["tileset/forest"]),
+    ])
+}
+
+/// A record whose items are saved.
+fn items_saved() -> CreationRecord {
+    let mut record = CreationRecord::default();
+    record
+        .slice_done
+        .insert(ITEMS_PIECE.to_string(), "made 7 of 7 items".to_string());
+    record
+}
+
+#[test]
+fn each_piece_waits_only_for_what_it_reads() {
+    let all = pieces(&demo(), false);
+    let mut record = items_saved();
+    let none = |_: &Piece| false;
+    // Every piece whose inputs are in starts at once: the six that read
+    // nothing but the items.
+    let six: Vec<String> = (0..6).map(media_part).collect();
+    assert_eq!(starts(step(&all, &record, &none)), six);
+    for at in 0..6 {
+        record
+            .tasks
+            .insert(media_part(at), TaskId(format!("t{at}")));
+    }
+    assert_eq!(step(&all, &record, &none), Step::Wait);
+    // The tile set lands: the level starts while the other five still run.
+    record.slice_done.insert(media_part(5), DONE.to_string());
+    assert_eq!(starts(step(&all, &record, &none)), [media_part(6)]);
+    record.tasks.insert(media_part(6), TaskId("t6".to_string()));
+    // The code loads everything: it waits for the last of them.
+    for at in 0..5 {
+        record.slice_done.insert(media_part(at), DONE.to_string());
+    }
+    assert_eq!(step(&all, &record, &none), Step::Wait);
+    record.slice_done.insert(media_part(6), DONE.to_string());
+    assert_eq!(starts(step(&all, &record, &none)), ["slice_code"]);
+    record
+        .slice_done
+        .insert("slice_code".to_string(), DONE.to_string());
+    assert_eq!(step(&all, &record, &none), Step::Done);
+    // A held piece holds up only what reads it: with the tile set held,
+    // the level waits and the five others start.
+    let tiles_held = |piece: &Piece| piece.work == Work::Media(5);
+    let five: Vec<String> = (0..5).map(media_part).collect();
+    assert_eq!(starts(step(&all, &items_saved(), &tiles_held)), five);
+}
+
+#[test]
+fn a_media_piece_whose_input_was_not_made_is_blocked_with_the_reason() {
+    let plan = demo();
+    let mut record = items_saved();
+    // Nothing over yet, or the tile set made: the level is not blocked.
+    assert_eq!(blocked_by(&plan, &record, 6), None);
+    record.slice_done.insert(media_part(5), DONE.to_string());
+    assert_eq!(blocked_by(&plan, &record, 6), None);
+    // The tile set failed: the level is blocked, and says by what. A piece
+    // that reads nothing never is.
+    record
+        .slice_done
+        .insert(media_part(5), "failed: no model".to_string());
+    assert_eq!(
+        blocked_by(&plan, &record, 6).as_deref(),
+        Some("blocked: tileset/forest wasn't made: failed: no model")
+    );
+    assert_eq!(blocked_by(&plan, &record, 0), None);
+    // A slot is named, and every input unmade is said.
+    let mut two = linked(&[
+        ("level/a", &["tile-set/t", "character/c"]),
+        ("tile-set/t", &[]),
+        ("character/c", &[]),
+    ]);
+    two.media[1].slot = "tiles".to_string();
+    let mut record = CreationRecord::default();
+    record
+        .slice_done
+        .insert(media_part(1), "failed: x".to_string());
+    record
+        .slice_done
+        .insert(media_part(2), "waiting for a model".to_string());
+    assert_eq!(
+        blocked_by(&two, &record, 0).as_deref(),
+        Some(
+            "blocked: tile-set/t's tiles wasn't made: failed: x; character/c wasn't made: \
+             waiting for a model"
+        )
+    );
+}
+
+/// When each of `pieces` ends, by `took` (a part's minutes), each starting
+/// the moment every piece it waits for is over: the slice as it is built
+/// now.
+fn ends(pieces: &[Piece], took: &dyn Fn(&str) -> f64) -> BTreeMap<String, f64> {
+    fn end(
+        part: &str,
+        pieces: &[Piece],
+        took: &dyn Fn(&str) -> f64,
+        ends: &mut BTreeMap<String, f64>,
+    ) -> f64 {
+        if let Some(end) = ends.get(part) {
+            return *end;
+        }
+        let piece = pieces.iter().find(|piece| piece.part == part).unwrap();
+        let start = piece
+            .after
+            .iter()
+            .map(|input| end(input, pieces, took, ends))
+            .fold(0.0, f64::max);
+        let end = start + took(part);
+        ends.insert(part.to_string(), end);
+        end
+    }
+    let mut ends = BTreeMap::new();
+    for piece in pieces {
+        end(&piece.part, pieces, took, &mut ends);
+    }
+    ends
+}
+
+/// When each piece of `plan` (with code) ends, by `took`, as the slice was
+/// built before: in waves, the items first, each media piece in the wave
+/// after the deepest it links to, the code after the last, every piece of
+/// a wave waiting for every piece of the waves before it.
+fn wave_ends(plan: &SlicePlanned, took: &dyn Fn(&str) -> f64) -> BTreeMap<String, f64> {
+    let depths = media_depths(plan);
+    let deepest = depths.iter().max().copied().unwrap_or_default();
+    let mut waves = vec![(ITEMS_PIECE.to_string(), 0)];
+    waves.extend(
+        depths
+            .iter()
+            .enumerate()
+            .map(|(at, depth)| (media_part(at), 1 + depth)),
+    );
+    waves.push((format!("{SLICE_PART}code"), 2 + deepest));
+    let mut ends = BTreeMap::new();
+    let mut before = 0.0_f64;
+    for wave in 0..=2 + deepest {
+        let mut latest = before;
+        for (part, _) in waves.iter().filter(|(_, in_wave)| *in_wave == wave) {
+            let end = before + took(part);
+            latest = latest.max(end);
+            ends.insert(part.clone(), end);
+        }
+        before = latest;
+    }
+    ends
+}
+
+/// How long each part of the demo takes: `media` minutes for its seven
+/// media pieces, 26.29 for its code, nothing for its items.
+fn minutes(media: [f64; 7]) -> impl Fn(&str) -> f64 {
+    move |part: &str| match part {
+        "slice_code" => 26.29,
+        part => (0..7)
+            .find(|at| media_part(*at) == part)
+            .map_or(0.0, |at| media[at]),
+    }
+}
+
+/// `minutes`, to two places.
+fn rounded(minutes: f64) -> f64 {
+    (minutes * 100.0).round() / 100.0
+}
+
+#[test]
+fn the_demo_s_slice_ends_with_its_chain_whether_in_waves_or_by_what_each_piece_reads() {
+    // Live run 18's pieces, in minutes, from its task records and landing
+    // log: the tile set took 7.17, longest of the six that read nothing;
+    // its level map 3.11; the code 26.29.
+    let all = pieces(&demo(), false);
+    let recorded = minutes([4.35, 1.04, 4.67, 1.24, 4.48, 7.17, 3.11]);
+    let total = |ends: &BTreeMap<String, f64>| rounded(ends["slice_code"]);
+    // The tile set was the slowest of its wave, so the level started the
+    // moment it could either way: 36.6 min, as the run took.
+    let (waves, graph) = (wave_ends(&demo(), &recorded), ends(&all, &recorded));
+    assert_eq!((total(&waves), total(&graph)), (36.57, 36.57));
+    assert_eq!(rounded(graph[&media_part(6)]), 10.28);
+    // Had a character taken the tile set's 7.17 and the tile set the
+    // character's 4.35 (a what-if, not a run): in waves the level waits
+    // for the character; by what it reads it starts 2.8 min sooner, and so
+    // does the code.
+    let swapped = minutes([7.17, 1.04, 4.67, 1.24, 4.48, 4.35, 3.11]);
+    let (waves, graph) = (wave_ends(&demo(), &swapped), ends(&all, &swapped));
+    assert_eq!((total(&waves), total(&graph)), (36.57, 33.75));
+    assert_eq!(rounded(graph[&media_part(6)]), 7.46);
+    assert_eq!(rounded(waves[&media_part(6)]), 10.28);
 }

@@ -1,9 +1,10 @@
 //! What the slice's code task is told of the media that landed before it.
 //!
-//! The slice's code runs after its media ([`crate::slice_build::pieces`]),
-//! never beside it: code that loads a sprite sheet or a track has to name
-//! the file its agent landed, and cut a sheet as its index says, and
-//! neither is known before the media agent is done. A media agent picks
+//! The slice's code runs after all of its media
+//! ([`crate::slice_build::pieces`]), never beside it: code that loads a
+//! sprite sheet or a track has to name the file its agent landed, and cut a
+//! sheet as its index says, and neither is known before the media agent is
+//! done. A media agent picks
 //! its file's name and its sheet's layout as it goes (the kind's layout and
 //! animation say what it should be, the run decides what it is), so paths
 //! fixed up front would bind the agents to names they can still miss.
@@ -297,7 +298,7 @@ impl Service {
 /// How the media piece at `at` in the plan went, by `record`: its outcome
 /// when that says something other than done, else that it made nothing.
 fn how_it_went(record: &CreationRecord, at: usize) -> String {
-    let part = format!("{}media_{at}", polywright_core::creation::SLICE_PART);
+    let part = crate::slice_build::media_part(at);
     let failed = record
         .slice_done
         .get(&part)
