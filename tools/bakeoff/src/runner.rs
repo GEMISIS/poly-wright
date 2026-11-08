@@ -492,11 +492,23 @@ pub async fn run(
     plan: Plan,
     key: String,
 ) -> Result<()> {
+    let client = Client::new(key, Duration::from_secs(options.timeout_secs))?;
+    run_with(root, out, options, plan, client).await.map(|_| ())
+}
+
+/// Run `plan` through `client` and write the report into `out`.
+pub async fn run_with(
+    root: &Path,
+    out: &Path,
+    options: &Options,
+    plan: Plan,
+    client: Client,
+) -> Result<Report> {
     for skipped in &plan.skipped {
         eprintln!("skipped: {skipped}");
     }
     let ctx = Arc::new(Ctx {
-        client: Client::new(key, Duration::from_secs(options.timeout_secs))?,
+        client,
         cache: Cache::new(&root.join("target/bakeoff/cache"), !options.no_cache),
         budget: Budget::new(options.max_spend),
         root: root.to_owned(),
@@ -530,7 +542,7 @@ pub async fn run(
     if let Some(why) = &report.aborted {
         println!("Stopped early: {why}");
     }
-    Ok(())
+    Ok(report)
 }
 
 /// The report from every unit's runs.
@@ -589,6 +601,139 @@ pub fn assemble(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+
+    /// The fake judge's verdict.
+    const VERDICT: &str = r#"{"criteria": {"answer": 8, "concise": 9}, "matched": [], "invented": 0, "notes": "fine"}"#;
+
+    /// One request's JSON body, read off `stream`.
+    fn read_body(stream: &std::net::TcpStream) -> Value {
+        let mut reader = BufReader::new(stream);
+        let mut length = 0usize;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                break;
+            }
+            if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap_or(0);
+            }
+        }
+        let mut body = vec![0u8; length];
+        reader.read_exact(&mut body).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    /// A stand-in OpenRouter on localhost: the judge (`anthropic/judge`)
+    /// returns [`VERDICT`]; the candidate calls `read_file` until the tool
+    /// has answered, then answers. Every reply costs $0.001.
+    fn fake_openrouter() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let request = read_body(&stream);
+                let last_role = request["messages"]
+                    .as_array()
+                    .and_then(|m| m.last())
+                    .map(|m| m["role"].clone());
+                let message = if request["model"] == "anthropic/judge" {
+                    json!({"content": VERDICT})
+                } else if last_role == Some(json!("tool")) {
+                    json!({"content": "#b42318; hover only underlines it."})
+                } else {
+                    json!({"content": null, "tool_calls": [{"id": "c1", "type": "function",
+                        "function": {"name": "read_file",
+                                     "arguments": r#"{"path": "samples/todo-web/styles.css"}"#}}]})
+                };
+                let reply = json!({
+                    "choices": [{"finish_reason": "stop", "message": message}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 20, "cost": 0.001}
+                })
+                .to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// A plan of the shipped `chat/delete-colour` task on one fake model.
+    fn chat_plan() -> Plan {
+        let task = tasks::load_role(&tool_dir().join("tasks"), "chat")
+            .unwrap()
+            .into_iter()
+            .find(|t| t.id == "chat/delete-colour")
+            .unwrap();
+        Plan {
+            units: vec![Unit {
+                role: "chat".into(),
+                model: "openai/fake".into(),
+                judge: Some("anthropic/judge".into()),
+                tasks: vec![task],
+            }],
+            skipped: vec![],
+            runs: 1,
+        }
+    }
+
+    /// Run [`chat_plan`] against a fresh fake with `flags`.
+    fn run_fake(flags: &[&str], out: &Path) -> Report {
+        let mut args = vec!["--roles", "chat", "--no-cache"];
+        args.extend_from_slice(flags);
+        let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+        let options = Options::parse(&args).unwrap();
+        let client =
+            Client::with_base("k".into(), Duration::from_secs(10), &fake_openrouter()).unwrap();
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(run_with(
+                &crate::repo_root(),
+                out,
+                &options,
+                chat_plan(),
+                client,
+            ))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_whole_run_converses_judges_and_reports() {
+        let out = tempfile::tempdir().unwrap();
+        let report = run_fake(&[], out.path());
+        assert_eq!(report.aborted, None);
+        assert!((report.spent - 0.003).abs() < 1e-9, "{}", report.spent);
+        let role = &report.roles[0];
+        let run = &role.runs["openai/fake"][0];
+        assert_eq!(run.failure, None, "{}", run.detail);
+        assert_eq!(run.judge_error, None);
+        assert_eq!(run.objective, Some(1.0));
+        assert_eq!(run.rubric, Some(8.5));
+        // 0.6 x 1.0 + 0.4 x 0.85
+        assert!((role.scores[0].quality - 94.0).abs() < 1e-9);
+        assert!(
+            run.answer.contains("assistant calls read_file"),
+            "{}",
+            run.answer
+        );
+        assert!(out.path().join("roles.proposed.toml").is_file());
+    }
+
+    #[test]
+    fn the_spend_cap_stops_a_run_with_a_partial_report() {
+        let out = tempfile::tempdir().unwrap();
+        let report = run_fake(&["--max-spend", "0.0015"], out.path());
+        let why = report.aborted.unwrap();
+        assert!(why.contains("after 0 of 1 task runs"), "{why}");
+        assert!((report.spent - 0.002).abs() < 1e-9, "{}", report.spent);
+        assert!(out.path().join("report.md").is_file());
+    }
 
     #[test]
     fn the_budget_stops_at_the_cap() {

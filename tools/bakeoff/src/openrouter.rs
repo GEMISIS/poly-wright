@@ -305,13 +305,25 @@ pub struct Client {
     key: String,
     /// The per-request timeout.
     timeout: Duration,
+    /// The API's base URL ([`BASE`], or a stand-in under test).
+    base: String,
 }
 
 impl Client {
     /// A client with `key` and a per-request `timeout`.
     pub fn new(key: String, timeout: Duration) -> Result<Self> {
+        Self::with_base(key, timeout, BASE)
+    }
+
+    /// A client of the API at `base` instead of OpenRouter's.
+    pub fn with_base(key: String, timeout: Duration, base: &str) -> Result<Self> {
         let http = reqwest::Client::builder().build()?;
-        Ok(Self { http, key, timeout })
+        Ok(Self {
+            http,
+            key,
+            timeout,
+            base: base.trim_end_matches('/').to_owned(),
+        })
     }
 
     /// Send `request` and wait for the whole answer.
@@ -319,7 +331,7 @@ impl Client {
         let started = Instant::now();
         let sent = self
             .http
-            .post(format!("{BASE}/chat/completions"))
+            .post(format!("{}/chat/completions", self.base))
             .bearer_auth(&self.key)
             .header("HTTP-Referer", REFERER)
             .header("X-Title", TITLE)

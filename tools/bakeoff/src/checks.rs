@@ -155,8 +155,22 @@ pub fn normalize_test_output(text: &str) -> String {
             line.split_once("; finished in")
                 .map_or(line, |(head, _)| head)
         })
-        .map(|line| format!("{line}\n"))
+        .map(|line| format!("{}\n", without_thread_id(line)))
         .collect()
+}
+
+/// A panic line without its thread's numeric id, which changes every run:
+/// `thread 'x' (123) panicked` as `thread 'x' panicked`.
+pub fn without_thread_id(line: &str) -> String {
+    let Some((head, tail)) = line.split_once("' (") else {
+        return line.to_owned();
+    };
+    match tail.split_once(") panicked") {
+        Some((id, rest)) if id.chars().all(|c| c.is_ascii_digit()) => {
+            format!("{head}' panicked{rest}")
+        }
+        _ => line.to_owned(),
+    }
 }
 
 /// The failing test output of the pristine fixture at `fixture`.
@@ -452,6 +466,14 @@ mod tests {
             normalize_test_output("test result: FAILED. 0 passed; 1 failed; finished in 0.01s\nok"),
             "test result: FAILED. 0 passed; 1 failed\nok\n"
         );
+        assert_eq!(
+            without_thread_id("thread 'm' (404942250) panicked at tests/check.rs:7:5:"),
+            "thread 'm' panicked at tests/check.rs:7:5:"
+        );
+        assert_eq!(
+            without_thread_id("f('a' (b) panicked"),
+            "f('a' (b) panicked"
+        );
     }
 
     #[test]
@@ -585,6 +607,8 @@ components:
             let dir = fixtures.join(name);
             let output = fixture_failure(&dir);
             assert!(output.contains("FAILED"), "{name}: {output}");
+            // The same every time, so the prompt's cache key is stable.
+            assert_eq!(output, fixture_failure(&dir), "{name}");
             let listing = fixture_listing(&dir);
             assert!(listing.contains("=== src/lib.rs ==="), "{listing}");
             assert!(!listing.contains("FIX.md"));
