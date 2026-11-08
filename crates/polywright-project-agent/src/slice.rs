@@ -20,7 +20,8 @@
 //!    Autonomous goes ahead and is told what it costs. The user can also
 //!    skip the slice, or say what to change, which plans it again.
 //! 3. **Slice build** ([`CreationStep::SliceBuild`], defined work): small
-//!    pieces, in waves ([`crate::slice_build`]).
+//!    pieces, each started as soon as what it reads is over
+//!    ([`crate::slice_build`]).
 //! 4. **Jobs** ([`CreationStep::Jobs`]): the job deriver, on open work,
 //!    lists the jobs that recur, saved as the project's [`Jobs`].
 //! 5. **Panels** ([`CreationStep::Panels`]): the panel designer, planning

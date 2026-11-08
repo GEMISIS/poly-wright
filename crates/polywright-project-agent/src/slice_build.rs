@@ -1,5 +1,5 @@
-//! Building a project's slice: small, well-defined pieces, in waves
-//! ([`pieces`], [`step`]).
+//! Building a project's slice: small, well-defined pieces, each started
+//! the moment the pieces it reads are over ([`pieces`], [`step`]).
 //!
 //! 1. Its items, saved by PolyWright itself as `save_item` saves one: no
 //!    model, no cost.
@@ -7,10 +7,12 @@
 //!    with its target item, in one take at what its part's spec says
 //!    ([`ONE_TAKE`]): its sizes, frames and lengths are the spec's, never
 //!    the plan's, and media is never made as code. They start at once, but
-//!    for a piece whose item links to
-//!    another item the slice makes media for: it waits for that piece
-//!    ([`media_depths`]), and is told what it landed, as the code is (a
-//!    level's map drawn by its own agent names its tile set's tiles).
+//!    for a piece whose item links to another item the slice makes media
+//!    for: it waits for that piece alone ([`waited_for`]), never for the
+//!    rest, and is told what it landed, as the code is (a level's map drawn
+//!    by its own agent names its tile set's tiles). One whose input wasn't
+//!    made is blocked ([`blocked_by`]): drawn from nothing, it could only
+//!    guess, so it never runs, and the record says what it waited for.
 //! 3. Once the media is in: all of its code and files, with the wiring that
 //!    joins them up, as one coder task ([`code_brief`]): each piece of code
 //!    is a goal of its own with its own acceptance, and the smoke commands
@@ -31,7 +33,8 @@
 //! Each piece plays a part of its own in the creation record
 //! ([`SLICE_PART`]), and is marked over in [`CreationRecord::slice_done`]
 //! with how it went, so a restart starts only what never started. A piece
-//! that fails is reported, and the rest go on.
+//! that fails is reported, and the rest go on: the code runs with what
+//! landed, told what didn't.
 //!
 //! What it would cost is worked out before the user is asked
 //! ([`cost`]): each piece of media at its agent's model's price per unit,
@@ -97,6 +100,16 @@ pub(crate) const DONE: &str = "done";
 /// The items piece's part.
 pub(crate) const ITEMS_PIECE: &str = "slice_items";
 
+/// How a media piece went that never ran because a piece it waited for
+/// wasn't made: what follows says which.
+pub(crate) const BLOCKED: &str = "blocked: ";
+
+/// The part the media piece at `at` of the plan plays in the creation
+/// record.
+pub(crate) fn media_part(at: usize) -> String {
+    format!("{SLICE_PART}media_{at}")
+}
+
 /// What a piece of the slice does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Work {
@@ -117,9 +130,9 @@ pub(crate) enum Work {
 pub(crate) struct Piece {
     /// Its part in the creation record.
     pub(crate) part: String,
-    /// The wave it runs in: every piece of a wave waits for the waves
-    /// before it.
-    pub(crate) wave: usize,
+    /// The pieces it reads, by their parts: it starts once every one of
+    /// them is over, and waits for no other.
+    pub(crate) after: Vec<String>,
     /// What it does.
     pub(crate) work: Work,
 }
@@ -222,34 +235,83 @@ pub(crate) fn waited_for(plan: &SlicePlanned) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// The pieces of building `plan`, with a smoke run when `smoke`. A media
+/// The pieces of building `plan`, with a smoke run when `smoke`, each
+/// with the pieces it waits for. Every piece waits for the items. A media
 /// piece waits for the media of the slice's items its item links to
-/// ([`media_depths`]): a level's map drawn by its own agent, after the
-/// tile set it is drawn from.
+/// ([`waited_for`]), and for nothing else: a level's map drawn by its own
+/// agent, after the tile set it is drawn from, while the characters are
+/// still being drawn. The code (or the wiring) loads what every media
+/// agent landed, so it waits for all of them; the smoke run, for the
+/// wiring.
 pub(crate) fn pieces(plan: &SlicePlanned, smoke: bool) -> Vec<Piece> {
-    let piece = |part: String, wave: usize, work: Work| Piece { part, wave, work };
+    let piece = |part: String, after: Vec<String>, work: Work| Piece { part, after, work };
     let mut pieces = Vec::new();
+    let mut items = Vec::new();
     if !plan.items.is_empty() {
-        pieces.push(piece(ITEMS_PIECE.to_string(), 0, Work::Items));
+        pieces.push(piece(ITEMS_PIECE.to_string(), Vec::new(), Work::Items));
+        items.push(ITEMS_PIECE.to_string());
     }
-    let depths = media_depths(plan);
-    for (at, depth) in depths.iter().enumerate() {
-        let part = format!("{SLICE_PART}media_{at}");
-        pieces.push(piece(part, 1 + depth, Work::Media(at)));
+    for (at, waited) in waited_for(plan).into_iter().enumerate() {
+        let mut after = items.clone();
+        after.extend(waited.into_iter().map(media_part));
+        pieces.push(piece(media_part(at), after, Work::Media(at)));
     }
-    // The code loads what the media agents landed, so it waits for them.
-    let after = 2 + depths.into_iter().max().unwrap_or_default();
+    let mut media = items;
+    media.extend((0..plan.media.len()).map(media_part));
     let code = !plan.code.is_empty();
     if code {
-        pieces.push(piece(format!("{SLICE_PART}code"), after, Work::Code));
+        pieces.push(piece(
+            format!("{SLICE_PART}code"),
+            media.clone(),
+            Work::Code,
+        ));
     }
-    if !code && !plan.wire.trim().is_empty() {
-        pieces.push(piece(format!("{SLICE_PART}wire"), after, Work::Wire));
+    let wire = !code && !plan.wire.trim().is_empty();
+    if wire {
+        pieces.push(piece(
+            format!("{SLICE_PART}wire"),
+            media.clone(),
+            Work::Wire,
+        ));
     }
     if !code && smoke {
-        pieces.push(piece(format!("{SLICE_PART}smoke"), after + 1, Work::Smoke));
+        let after = match wire {
+            true => vec![format!("{SLICE_PART}wire")],
+            false => media,
+        };
+        pieces.push(piece(format!("{SLICE_PART}smoke"), after, Work::Smoke));
     }
     pieces
+}
+
+/// Why the media piece at `at` of `plan` is blocked, by `record`: a media
+/// piece it waited for ([`waited_for`]) is over without being made, so what
+/// it is drawn from isn't there. `None` while every piece it waited for was
+/// made, or is still to come.
+pub(crate) fn blocked_by(
+    plan: &SlicePlanned,
+    record: &CreationRecord,
+    at: usize,
+) -> Option<String> {
+    let unmade = |input: usize| {
+        let over = record.slice_done.get(&media_part(input));
+        let how = over.filter(|how| how.as_str() != DONE)?;
+        let media = &plan.media[input];
+        let slot = media.slot.trim();
+        Some(match slot.is_empty() {
+            true => format!("{} wasn't made: {how}", media.item),
+            false => format!("{}'s {slot} wasn't made: {how}", media.item),
+        })
+    };
+    let unmade: Vec<String> = waited_for(plan)
+        .swap_remove(at)
+        .into_iter()
+        .filter_map(unmade)
+        .collect();
+    match unmade.is_empty() {
+        true => None,
+        false => Some(format!("{BLOCKED}{}", unmade.join("; "))),
+    }
 }
 
 /// What the slice's code task is held to when media landed before it.
@@ -351,25 +413,25 @@ pub(crate) fn code_brief(
     (task, acceptance)
 }
 
-/// What building the slice does next, by `record`: the first wave with a
-/// piece not over starts its pieces not yet started, or waits. A piece
-/// `held` is not started yet, such as media whose agent is still being
-/// designed.
+/// What building the slice does next, by `record`: every piece not over
+/// whose pieces waited for are all over starts, unless it has started
+/// already; with none to start, it waits for those running. A piece `held`
+/// is not started yet, such as media whose agent is still being designed,
+/// and holds up only the pieces that wait for it.
 pub(crate) fn step(
     pieces: &[Piece],
     record: &CreationRecord,
     held: &dyn Fn(&Piece) -> bool,
 ) -> Step {
-    let open: Vec<&Piece> = pieces
-        .iter()
-        .filter(|piece| !record.slice_done.contains_key(&piece.part))
-        .collect();
-    let Some(wave) = open.iter().map(|piece| piece.wave).min() else {
+    let over = |part: &String| record.slice_done.contains_key(part);
+    let open: Vec<&Piece> = pieces.iter().filter(|piece| !over(&piece.part)).collect();
+    if open.is_empty() {
         return Step::Done;
-    };
+    }
     let start: Vec<Piece> = open
         .into_iter()
-        .filter(|piece| piece.wave == wave && record.task(&piece.part).is_none() && !held(piece))
+        .filter(|piece| piece.after.iter().all(over))
+        .filter(|piece| record.task(&piece.part).is_none() && !held(piece))
         .cloned()
         .collect();
     match start.is_empty() {
@@ -741,7 +803,8 @@ impl Service {
     }
 
     /// Start `piece` of `plan`. Says whether it is over already: the items
-    /// are saved at once, and a piece that cannot start is over.
+    /// are saved at once, and a piece that cannot start is over, a media
+    /// piece whose input wasn't made among them ([`blocked_by`]).
     fn start_piece(
         self: &Arc<Self>,
         piece: &Piece,
@@ -757,7 +820,10 @@ impl Service {
                 let part = (piece.part.as_str(), true);
                 self.start_coder(part, "Slice: code", brief, &landed.attached, plan)
             }
-            Work::Media(at) => self.start_media(&piece.part, (plan, at), record),
+            Work::Media(at) => match blocked_by(plan, record, at) {
+                Some(why) => Err(why),
+                None => self.start_media(&piece.part, (plan, at), record),
+            },
             Work::Wire => {
                 let task = format!(
                     "Wire the project's slice together: {}\n\nWhat the slice made:\n{}",
@@ -773,10 +839,13 @@ impl Service {
                 self.start_coder(part, "Slice: smoke run", (task, Vec::new()), &[], plan)
             }
         };
+        let part = piece.part.clone();
         let Err(outcome) = started else {
+            let after = piece.after.join(", ");
+            tracing::info!(part, after, "a slice piece started");
             return false;
         };
-        let part = piece.part.clone();
+        tracing::info!(part, outcome, "a slice piece is over before it ran");
         self.change_record(&mut |record| {
             record.slice_done.insert(part.clone(), outcome.clone());
         });
@@ -1087,21 +1156,30 @@ pub(crate) fn left_words(pieces: &[Piece], record: &CreationRecord) -> String {
     format!("{done} of {} pieces done", pieces.len())
 }
 
-/// What the SliceBuild step says once it is over: "5 pieces".
+/// What the SliceBuild step says once it is over: "5 pieces", or "5
+/// pieces, 2 didn't finish (1 blocked)" when some never ran for want of
+/// their input.
 pub(crate) fn built_words(pieces: &[Piece], record: &CreationRecord) -> String {
-    let failed = pieces
+    let outcomes = pieces
         .iter()
-        .filter(|piece| {
-            record
-                .slice_done
-                .get(&piece.part)
-                .is_some_and(|how| how != DONE && !how.starts_with("made"))
-        })
-        .count();
-    match failed {
+        .filter_map(|piece| record.slice_done.get(&piece.part));
+    let (mut failed, mut blocked) = (0, 0);
+    for how in outcomes {
+        if how != DONE && !how.starts_with("made") {
+            failed += 1;
+        }
+        if how.starts_with(BLOCKED) {
+            blocked += 1;
+        }
+    }
+    let mut words = match failed {
         0 => format!("{} pieces", pieces.len()),
         failed => format!("{} pieces, {failed} didn't finish", pieces.len()),
+    };
+    if blocked > 0 {
+        words.push_str(&format!(" ({blocked} blocked)"));
     }
+    words
 }
 
 /// What a media task is told of the part `slot` it fills.

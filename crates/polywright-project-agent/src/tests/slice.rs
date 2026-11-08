@@ -4,14 +4,15 @@
 //! a project that already exists starts at its jobs, and what its panels
 //! leave uncovered goes back to the designer once, then is reported.
 
-use polywright_backend::TaskRequest;
+use chrono::{DateTime, Utc};
 use polywright_backend::tools::PROPOSE_PROJECT;
+use polywright_backend::{TaskEvent, TaskRequest};
 use polywright_core::conversation::{Answer, CreatorMode, MessageContent, NoticeTone};
 use polywright_core::item::ItemKey;
 use polywright_core::jobs::Need;
 use polywright_core::settings::UserSettings;
-use polywright_core::store::{ItemStore, StateStore};
-use polywright_core::task::TaskStatus;
+use polywright_core::store::{ItemStore, StateStore, TranscriptRecord};
+use polywright_core::task::{RunOutput, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{Command, ConversationId, Event, TaskId};
 use serde_json::{Value, json};
@@ -1114,6 +1115,315 @@ fn a_panel_update_declined_is_not_offered_again() {
     });
     let _ = conversation;
     assert_eq!(h.rig.backend.started().len(), 1, "only the coder ran");
+    h.stop();
+}
+
+/// A project agent `id` that paints `kind`'s `slot` in one picture,
+/// planning on Muse and drawing on a brush.
+fn painter(id: &str, kind: &str, slot: &str) -> polywright_core::specialist::ProjectSpecialist {
+    let mut painter = super::routing::mine(id, Vec::new(), false);
+    painter.graph = crate::slice_build::tests::one_picture(|graph| {
+        graph["stages"][0]["model"] = json!({"models": [{"model": "muse-spark-1.3"}]});
+    });
+    painter.produces = vec![polywright_core::kind::KindRef {
+        kind: polywright_core::kind::KindId::new(kind).unwrap(),
+        slot: Some(slot.to_owned()),
+    }];
+    painter
+}
+
+/// The media task `task` hands back the one 64 by 64 picture its part
+/// specifies, which lands on its item.
+fn paint(h: &Harness, task: &TaskId) {
+    let mut png = Vec::new();
+    image::RgbaImage::new(64, 64)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    h.rig.backend.inner.on_run_file(Ok(png));
+    running_in(h, task, "run", "sprite");
+    h.rig.backend.emit(
+        task,
+        TaskEvent::Finished {
+            task: task.clone(),
+            status: TaskStatus::Succeeded,
+            result: Some(TaskResult {
+                summary: passed_report("Painted it."),
+                outputs: vec![RunOutput {
+                    name: "image-1.png".to_string(),
+                    path: "image-1.png".to_string(),
+                    mime: "image/png".to_string(),
+                    sha256: None,
+                    size: None,
+                    part: true,
+                }],
+                ..TaskResult::default()
+            }),
+        },
+    );
+}
+
+/// When `task`'s start and end were posted in `home`'s transcript, the
+/// run log a reader checks the order of pieces by; the end is `None`
+/// while it runs.
+fn posted(
+    h: &Harness,
+    home: &ConversationId,
+    task: &TaskId,
+) -> (DateTime<Utc>, Option<DateTime<Utc>>) {
+    let (mut started, mut finished) = (None, None);
+    for record in h.rig.store.transcript(home) {
+        let TranscriptRecord::Message { message } = record else {
+            continue;
+        };
+        match &message.content {
+            MessageContent::TaskStarted { task: posted, .. } if posted == task => {
+                started = Some(message.at);
+            }
+            MessageContent::TaskFinished { task: posted, .. } if posted == task => {
+                finished = Some(message.at);
+            }
+            _ => {}
+        }
+    }
+    (started.expect("it started"), finished)
+}
+
+/// A new game whose slice has two sprites and a tile set that read only
+/// their items, a level backdrop that links the tile set, and one code
+/// task, approved and planned: the harness, the Project Agent's
+/// conversation, and the three media tasks that start at once, by title.
+fn pond_slice() -> (
+    Harness,
+    ConversationId,
+    std::collections::BTreeMap<String, TaskId>,
+) {
+    let (mut h, home, planner) = planning("autonomous");
+    let tiles: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"tile-set\"\nname = \"Tile set\"\n[[parts]]\nname = \"tiles\"\n\
+         accepts = [\"image/png\"]\ncontract = \"image@1\"\nspec = { width = 64, height = 64 }\n\
+         [layout]\nfolder = \"art/tiles\"\n",
+    )
+    .unwrap();
+    let level: polywright_core::kind::KindDef = toml::from_str(
+        "id = \"level\"\nname = \"Level\"\n[[parts]]\nname = \"backdrop\"\n\
+         accepts = [\"image/png\"]\ncontract = \"image@1\"\nspec = { width = 64, height = 64 }\n\
+         [[refs]]\nname = \"tileset\"\nkind = \"tile-set\"\n[layout]\nfolder = \"art/levels\"\n",
+    )
+    .unwrap();
+    h.rig.store.inner.save_kind(&tiles).unwrap();
+    h.rig.store.inner.save_kind(&level).unwrap();
+    for agent in [
+        painter("artist", "enemy", "sprite"),
+        painter("tiler", "tile-set", "tiles"),
+        painter("scenic", "level", "backdrop"),
+    ] {
+        h.rig.store.inner.save_specialist(&agent).unwrap();
+    }
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    h.rig.backend.inner.on_models(Ok(models));
+    let plan = json!({
+        "summary": "One pond level with a hero and a slime.",
+        "items": [
+            {"kind": "enemy", "item": "hero", "fields": {"hp": 3}},
+            {"kind": "enemy", "item": "slime", "fields": {"hp": 3}},
+            {"kind": "tile-set", "item": "pond"},
+            {"kind": "level", "item": "one",
+             "links": [{"name": "tileset", "items": ["tile-set/pond"]}]}
+        ],
+        "media": [
+            {"item": "enemy/hero", "slot": "sprite", "agent": "artist", "what": "A hero."},
+            {"item": "enemy/slime", "slot": "sprite", "agent": "artist", "what": "A slime."},
+            {"item": "tile-set/pond", "slot": "tiles", "agent": "tiler", "what": "Pond tiles."},
+            {"item": "level/one", "slot": "backdrop", "agent": "scenic", "what": "The pond."}
+        ],
+        "code": [{"what": "Load the level.", "files": ["src/level.js"]}],
+        "wire": "", "checks": [], "notes": ""
+    });
+    finish(&h, &planner, TaskStatus::Succeeded, &plan.to_string());
+    // The items are saved at once; the three pieces that read nothing
+    // else start together, the level's backdrop among them not.
+    let mut first = std::collections::BTreeMap::new();
+    for _ in 0..3 {
+        let task = h.task_started();
+        first.insert(started(&h, &task).title, task);
+    }
+    let titles: Vec<&String> = first.keys().collect();
+    assert_eq!(
+        titles,
+        [
+            "Slice: enemy/hero",
+            "Slice: enemy/slime",
+            "Slice: tile-set/pond"
+        ]
+    );
+    (h, home, first)
+}
+
+#[test]
+fn a_slice_piece_starts_the_moment_what_it_reads_has_landed_while_the_rest_still_run() {
+    // Live run 18's shape: characters and a tile set drawn at once, the
+    // level drawn from the tile set, the code from all of it. The level
+    // waits for the tile set alone, never for the characters.
+    let (mut h, home, first) = pond_slice();
+    let (hero, slime, tiles) = (
+        &first["Slice: enemy/hero"],
+        &first["Slice: enemy/slime"],
+        &first["Slice: tile-set/pond"],
+    );
+    // The tiles land: the level starts at once, told what landed, while
+    // both sprites are still being drawn and no code has started.
+    paint(&h, tiles);
+    let level = h.task_started();
+    let request = started(&h, &level);
+    assert_eq!(request.title, "Slice: level/one");
+    assert!(
+        request.instructions.contains(crate::slice_landed::LANDED),
+        "{}",
+        request.instructions
+    );
+    assert!(
+        request
+            .instructions
+            .contains("- tile-set/pond's tiles: art/tiles/pond-tiles.png (image/png, 64x64)"),
+        "{}",
+        request.instructions
+    );
+    let titles = |h: &Harness| -> Vec<String> {
+        h.rig
+            .backend
+            .started()
+            .into_iter()
+            .map(|request| request.title)
+            .collect()
+    };
+    assert!(
+        !titles(&h).contains(&"Slice: code".to_string()),
+        "{:?}",
+        titles(&h)
+    );
+    for sprite in [hero, slime] {
+        assert_eq!(posted(&h, &home, sprite).1, None, "a sprite still runs");
+    }
+    // The sprites land, then the level: the code starts last, told of all
+    // four.
+    paint(&h, hero);
+    paint(&h, slime);
+    paint(&h, &level);
+    let code = h.task_started();
+    let coder = started(&h, &code);
+    assert_eq!(coder.title, "Slice: code");
+    for landed in [
+        "- enemy/hero's sprite: enemies/hero-sprite.png",
+        "- enemy/slime's sprite: enemies/slime-sprite.png",
+        "- tile-set/pond's tiles: art/tiles/pond-tiles.png",
+        "- level/one's backdrop: art/levels/one-backdrop.png",
+    ] {
+        assert!(
+            coder.instructions.contains(landed),
+            "{landed}\n{}",
+            coder.instructions
+        );
+    }
+    assert!(!coder.instructions.contains(crate::slice_landed::MISSING));
+    // The run log says so in its timestamps: the level started after the
+    // tiles ended and before either sprite did; the code, after every
+    // piece it reads.
+    let (hero_at, slime_at, tiles_at) = (
+        posted(&h, &home, hero),
+        posted(&h, &home, slime),
+        posted(&h, &home, tiles),
+    );
+    let (level_at, code_at) = (posted(&h, &home, &level), posted(&h, &home, &code));
+    let log = format!(
+        "hero {hero_at:?}\nslime {slime_at:?}\ntiles {tiles_at:?}\nlevel {level_at:?}\ncode \
+         {code_at:?}"
+    );
+    println!("{log}");
+    assert!(level_at.0 >= tiles_at.1.unwrap(), "{log}");
+    assert!(level_at.0 <= hero_at.1.unwrap(), "{log}");
+    assert!(level_at.0 <= slime_at.1.unwrap(), "{log}");
+    let last = [hero_at, slime_at, tiles_at, level_at]
+        .into_iter()
+        .map(|(_, ended)| ended.unwrap())
+        .max()
+        .unwrap();
+    assert!(code_at.0 >= last, "{log}");
+    assert_eq!(code_at.1, None);
+    let creation = h.rig.store.inner.load_creation().unwrap().unwrap();
+    for at in 0..4 {
+        let part = crate::slice_build::media_part(at);
+        assert_eq!(
+            creation.slice_done[&part],
+            crate::slice_build::DONE,
+            "{part}"
+        );
+    }
+    h.stop();
+}
+
+#[test]
+fn a_slice_piece_whose_input_was_not_made_is_blocked_and_the_code_runs_with_what_landed() {
+    let (mut h, _home, first) = pond_slice();
+    let (hero, slime, tiles) = (
+        &first["Slice: enemy/hero"],
+        &first["Slice: enemy/slime"],
+        &first["Slice: tile-set/pond"],
+    );
+    // The tiles fail: the level, drawn from them, never starts. The
+    // sprites land and the code starts, told what is missing and why.
+    finish(
+        &h,
+        tiles,
+        TaskStatus::Failed {
+            message: "the brush broke".to_string(),
+        },
+        "",
+    );
+    paint(&h, hero);
+    paint(&h, slime);
+    let code = h.task_started();
+    let coder = started(&h, &code);
+    assert_eq!(coder.title, "Slice: code");
+    let titles: Vec<String> = h
+        .rig
+        .backend
+        .started()
+        .into_iter()
+        .map(|request| request.title)
+        .collect();
+    assert!(
+        !titles.contains(&"Slice: level/one".to_string()),
+        "{titles:?}"
+    );
+    let blocked = "blocked: tile-set/pond's tiles wasn't made: failed: the brush broke";
+    let missing = format!(
+        "{}\n- tile-set/pond's tiles: failed: the brush broke\n- level/one's backdrop: {blocked}",
+        crate::slice_landed::MISSING
+    );
+    assert!(
+        coder.instructions.contains(&missing),
+        "{}",
+        coder.instructions
+    );
+    let creation = h.rig.store.inner.load_creation().unwrap().unwrap();
+    assert_eq!(
+        creation.slice_done[&crate::slice_build::media_part(3)],
+        blocked
+    );
+    // The slice says how many never ran for want of their input.
+    finish(
+        &h,
+        &code,
+        TaskStatus::Failed {
+            message: "it crashed".to_string(),
+        },
+        "",
+    );
+    let built = reached(&mut h, CreationStep::SliceBuild, StepState::Done);
+    assert_eq!(
+        built.detail.as_deref(),
+        Some("6 pieces, 3 didn't finish (1 blocked)")
+    );
     h.stop();
 }
 

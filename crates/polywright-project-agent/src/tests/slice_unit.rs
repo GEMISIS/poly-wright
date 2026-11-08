@@ -19,7 +19,7 @@ use super::kinds::{artist, with_story};
 use super::routing::{acme, mine};
 use super::support::*;
 use crate::slice::NO_HOME;
-use crate::slice_build::{Piece, Step, Work, pieces, step};
+use crate::slice_build::{Piece, Step, Work, media_part, pieces, step};
 use polywright_backend::tools::SlicePlanned;
 
 #[test]
@@ -852,7 +852,7 @@ fn media_whose_agent_failed_to_be_designed_says_no_agent() {
 }
 
 #[test]
-fn a_held_piece_is_not_started_and_the_rest_of_its_wave_is() {
+fn a_held_piece_is_not_started_and_the_rest_are() {
     let plan: SlicePlanned = serde_json::from_value(json!({
         "summary": "s",
         "code": [{"what": "c"}],
@@ -1847,9 +1847,10 @@ fn a_level_map_drawn_by_its_own_agent_waits_for_its_tile_set_and_is_told_its_til
 }
 
 #[test]
-fn a_media_piece_whose_linked_media_landed_nothing_is_told_so() {
-    // The tile set's piece failed: the map is told no file is there, and
-    // isn't held to using one.
+fn a_media_piece_whose_linked_media_ended_done_but_left_no_file_is_told_so() {
+    // The tile set's piece ended done (a redraw's does), yet its item holds
+    // no file: the map runs, told no file is there, and isn't held to
+    // using one.
     let (rig, _) = pond();
     let mut designer = artist();
     designer.id = "level-designer".to_string();
@@ -1871,10 +1872,9 @@ fn a_media_piece_whose_linked_media_landed_nothing_is_told_so() {
     record
         .slice_done
         .insert("slice_items".to_string(), "made 2 of 2 items".to_string());
-    record.slice_done.insert(
-        format!("{SLICE_PART}media_1"),
-        "failed: no model".to_string(),
-    );
+    record
+        .slice_done
+        .insert(media_part(1), crate::slice_build::DONE.to_string());
     let unit = unit(rig, Some(record.clone()));
     built(&unit, &record);
     let backend = &unit.rig.backend;
@@ -1882,10 +1882,68 @@ fn a_media_piece_whose_linked_media_landed_nothing_is_told_so() {
     let map = backend.started()[0].clone();
     assert_eq!(map.title, "Slice: level/one");
     let missing = format!(
-        "{}\n- tile-set/none's tiles: failed: no model",
+        "{}\n- tile-set/none's tiles: its agent landed no file",
         crate::slice_landed::MISSING
     );
     assert!(map.instructions.contains(&missing), "{}", map.instructions);
     let uses = crate::slice_build::USES_LANDED.to_string();
     assert!(!map.acceptance.contains(&uses), "{:?}", map.acceptance);
+}
+
+#[test]
+fn a_media_piece_whose_linked_media_was_not_made_is_blocked_and_the_code_is_told() {
+    // The tile set's piece failed: the map, drawn from it, is blocked with
+    // the reason and never runs; the code runs with what landed, told that
+    // neither is there.
+    let (rig, _) = pond();
+    let mut designer = artist();
+    designer.id = "level-designer".to_string();
+    rig.store.inner.save_specialist(&designer).unwrap();
+    let models = vec![super::kinds::muse(), super::kinds::brush()];
+    rig.backend.inner.on_models(Ok(models));
+    let mut record = approved(json!({
+        "summary": "s",
+        "items": [
+            {"kind": "tile-set", "item": "none"},
+            {"kind": "level", "item": "one",
+             "links": [{"name": "tileset", "items": ["tile-set/none"]}]}
+        ],
+        "media": [
+            {"item": "level/one", "slot": "map", "agent": "level-designer", "what": "A map."},
+            {"item": "tile-set/none", "slot": "tiles", "agent": "nobody", "what": "Tiles."}
+        ],
+        "code": [{"what": "Load the level."}]
+    }));
+    record
+        .slice_done
+        .insert("slice_items".to_string(), "made 2 of 2 items".to_string());
+    record
+        .slice_done
+        .insert(media_part(1), "failed: no model".to_string());
+    let unit = unit(rig, Some(record.clone()));
+    let done = built(&unit, &record);
+    let blocked = "blocked: tile-set/none's tiles wasn't made: failed: no model";
+    assert!(
+        done.contains(&(media_part(0), blocked.to_string())),
+        "{done:?}"
+    );
+    // With the map over, the code starts on its own: the only task.
+    let backend = &unit.rig.backend;
+    polywright_testkit::wait_until("the code to start", &mut || !backend.started().is_empty());
+    let titles: Vec<String> = backend
+        .started()
+        .into_iter()
+        .map(|request| request.title)
+        .collect();
+    assert_eq!(titles, ["Slice: code"]);
+    let code = backend.started()[0].clone();
+    let missing = format!(
+        "{}\n- level/one's map: {blocked}\n- tile-set/none's tiles: failed: no model",
+        crate::slice_landed::MISSING
+    );
+    assert!(
+        code.instructions.contains(&missing),
+        "{}",
+        code.instructions
+    );
 }

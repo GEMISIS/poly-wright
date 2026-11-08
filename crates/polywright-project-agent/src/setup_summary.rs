@@ -101,7 +101,7 @@ impl Service {
                     .count()
             });
             let what = format!("{} {slot}", media.item).trim_end().to_string();
-            let part = format!("{SLICE_PART}media_{at}");
+            let part = crate::slice_build::media_part(at);
             let said = record.slice_done.get(&part);
             let failed = said.filter(|said| *said != DONE);
             // A piece started again because its models were gone says so.
