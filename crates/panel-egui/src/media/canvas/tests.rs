@@ -661,3 +661,37 @@ fn a_slot_of_several_pictures_picks_which_one_it_shows() {
             .is_some()
     );
 }
+
+#[test]
+fn the_row_of_a_slots_pictures_draws_each_at_its_own_shape() {
+    // A wide picture's thumb is a strip across its square, not stretched
+    // to fill it.
+    let mut one = item("art", "tiles", json!({"title": "Tiles"}));
+    for name in ["a", "b"] {
+        one.parts.push(SlicePart::made(
+            "tiles",
+            &format!("art/{name}.png"),
+            "image/png",
+        ));
+    }
+    let mut bench = ViewBench::new(ModelSlice::Asset {
+        item: one,
+        slot: "tiles".into(),
+    });
+    let wide = egui::TextureId::Managed(5);
+    let mut host = FakeHost::default();
+    host.images.insert("art/tiles@tiles#2".into(), wide);
+    host.sizes.insert("art/tiles@tiles#2".into(), [64, 32]);
+    bench.host = host;
+    let harness = harness(bench);
+    let thumbs: Vec<Rect> = crate::tests::pictured(&harness.output().shapes, wide)
+        .into_iter()
+        .filter(|rect| rect.width() <= FILE_THUMB + 0.5)
+        .collect();
+    assert_eq!(thumbs.len(), 1, "{thumbs:?}");
+    assert!((thumbs[0].width() - FILE_THUMB).abs() < 0.5, "{thumbs:?}");
+    assert!(
+        (thumbs[0].height() - FILE_THUMB / 2.0).abs() < 0.5,
+        "{thumbs:?}"
+    );
+}

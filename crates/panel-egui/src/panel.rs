@@ -14,12 +14,12 @@
 //! host does the rest.
 
 mod draw;
+pub mod held;
+mod need;
 mod scope;
 
-pub use draw::{
-    LAYOUT_STATE, LEAST_VIEW, MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights, pane_least,
-    set_tab,
-};
+pub use draw::{LAYOUT_STATE, MIN_HALF_HEIGHT, MIN_SQUEEZED_HEIGHT, pane_heights, set_tab};
+pub use need::{LEAST_VIEW, MIN_PINNED_VIEW, pane_least};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -121,6 +121,9 @@ pub struct PanelView {
     /// alone in it needs (a table's columns); negative when it has slack,
     /// `None` when it says nothing (see `draw::pane_in`).
     pane_short: Option<f32>,
+    /// What each view alone in a pane drew, held for the split to size
+    /// its pane by ([`held`]): a new view of the spec starts with none.
+    held: BTreeMap<String, held::Held>,
     theme: Arc<Theme>,
     resolves: usize,
 }
@@ -189,6 +192,7 @@ impl PanelView {
             refreshing: BTreeSet::new(),
             pane_least: 0.0,
             pane_short: None,
+            held: BTreeMap::new(),
             theme: Arc::new(Theme::default()),
             resolves: 0,
         }

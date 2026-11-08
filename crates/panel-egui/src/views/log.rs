@@ -29,6 +29,18 @@ pub const NO_ENTRIES: &str = "No changes yet";
 /// `view.log`.
 pub struct Log;
 
+/// How tall the log's list is: alone in a pane with an end (`fill`), the
+/// `room` the pane leaves it, so entries that arrive scroll in it and
+/// never grow it (a list sized by its count grew a row per entry inside
+/// its pane); else as tall as its `entries`, up to [`MAX_HEIGHT`].
+pub fn log_height(fill: bool, room: f32, entries: usize) -> f32 {
+    let natural = (entries as f32 * ROW).min(MAX_HEIGHT);
+    match fill && room.is_finite() {
+        true => room.max(ROW),
+        false => natural,
+    }
+}
+
 /// Who made a change, in a word.
 pub fn actor_name(actor: &Actor) -> String {
     match actor {
@@ -175,10 +187,11 @@ impl ViewComponent for Log {
         let mut newest: Vec<_> = entries.iter().collect();
         newest.sort_by_key(|entry| std::cmp::Reverse(entry.seq));
         let mut out = ViewResponse::default();
+        let height = log_height(cx.fill, ui.available_height(), newest.len());
         egui::ScrollArea::vertical()
             .id_salt(cx.id.with("entries"))
-            .max_height(MAX_HEIGHT)
-            .min_scrolled_height((newest.len() as f32 * ROW).min(MAX_HEIGHT))
+            .max_height(height)
+            .min_scrolled_height(height)
             .auto_shrink([false, true])
             .show_rows(ui, ROW, newest.len(), |ui, shown| {
                 for at in shown {

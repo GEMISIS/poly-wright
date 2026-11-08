@@ -275,3 +275,112 @@ fn a_piece_has_a_role_only_in_an_animated_part() {
     ));
     assert_eq!(piece_role(&tiles, "tiles", &tiles.parts[0]), None);
 }
+
+/// The one rect `texture` was painted into.
+fn painted(
+    harness: &egui_kittest::Harness<'static, ViewBench>,
+    texture: egui::TextureId,
+) -> egui::Rect {
+    let rects = crate::tests::pictured(&harness.output().shapes, texture);
+    assert_eq!(rects.len(), 1, "{rects:?}");
+    rects[0]
+}
+
+#[test]
+fn a_wide_picture_is_drawn_at_its_shape_in_its_square_card() {
+    // Live run 14's tile set was a 4646 x 468 strip, not its spec's
+    // grid, so the gallery showed the whole sheet as one card, stretched
+    // into the square; the canvas's Fit and zoom beside it never
+    // touched it.
+    let texture = egui::TextureId::Managed(7);
+    let mut bench = ViewBench::new(ModelSlice::Collection {
+        items: vec![crate::tests::contracts::tile_set()],
+    })
+    .props(json!({"asset": "sheet"}));
+    let key = format!(
+        "{}@{}",
+        crate::tests::contracts::SET,
+        crate::tests::contracts::SHEET
+    );
+    bench.host.images.insert(key.clone(), texture);
+    bench.host.sizes.insert(key, [4646, 468]);
+    let harness = view_harness(Gallery, bench, size());
+    let card = harness.get_by_role_and_label(Role::Button, "Pond").rect();
+    assert!((card.width() - card.height()).abs() < 0.5, "{card:?}");
+    let drawn = painted(&harness, texture);
+    assert!(
+        (drawn.width() - card.width()).abs() < 0.5,
+        "{drawn:?} in {card:?}"
+    );
+    // Its shape, within the pixel rounding of a 12 point strip.
+    let shape = drawn.width() / drawn.height();
+    assert!((shape - 4646.0 / 468.0).abs() < 0.2, "{drawn:?}");
+    assert!((drawn.center() - card.center()).length() < 0.5);
+}
+
+#[test]
+fn a_picture_of_unknown_size_fills_its_card() {
+    // A texture nothing knows the size of (no size, no raster, not in the
+    // texture manager) is drawn as before: the whole square.
+    let texture = egui::TextureId::Managed(99);
+    let mut bench = ViewBench::new(brand_collection()).props(json!({"asset": "content"}));
+    bench
+        .host
+        .images
+        .insert("brand_asset/honolulu".into(), texture);
+    let harness = view_harness(Gallery, bench, size());
+    let card = harness
+        .get_by_role_and_label(Role::Button, "Honolulu shoreline reference")
+        .rect();
+    let drawn = painted(&harness, texture);
+    assert!((drawn.min - card.min).length() < 0.5 && (drawn.max - card.max).length() < 0.5);
+}
+
+#[test]
+fn each_of_a_slots_pictures_is_drawn_at_its_own_shape() {
+    // Two pictures in one slot, so each is a card of its own; the first is
+    // twice as wide as tall, the second square.
+    let mut loose = crate::tests::item("tileset", "loose", json!({"title": "Loose"}));
+    for name in ["wide", "square"] {
+        loose.parts.push(SlicePart::made(
+            "tiles",
+            &format!("art/{name}.png"),
+            "image/png",
+        ));
+    }
+    let wide = egui::TextureId::Managed(8);
+    let square = egui::TextureId::Managed(9);
+    let mut bench = ViewBench::new(ModelSlice::Collection { items: vec![loose] })
+        .props(json!({"asset": "tiles"}));
+    bench.host.images.insert("tileset/loose@tiles".into(), wide);
+    bench
+        .host
+        .sizes
+        .insert("tileset/loose@tiles".into(), [200, 100]);
+    bench
+        .host
+        .images
+        .insert("tileset/loose@tiles#2".into(), square);
+    bench
+        .host
+        .sizes
+        .insert("tileset/loose@tiles#2".into(), [64, 64]);
+    let harness = view_harness(Gallery, bench, size());
+    let card = harness
+        .get_by_role_and_label(Role::Button, "Loose 1")
+        .rect();
+    let drawn = painted(&harness, wide);
+    assert!((drawn.width() - card.width()).abs() < 0.5, "{drawn:?}");
+    assert!(
+        (drawn.height() - card.width() / 2.0).abs() < 0.5,
+        "{drawn:?}"
+    );
+    let drawn = painted(&harness, square);
+    assert!((drawn.width() - drawn.height()).abs() < 0.5, "{drawn:?}");
+    assert!((drawn.width() - card.width()).abs() < 0.5, "{drawn:?}");
+    // A cut sheet's tile is square whatever the sheet's shape; an unknown
+    // size is taken as square.
+    let cell = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(0.125, 1.0));
+    assert!((tile_shape(cell, Some([128, 16])) - 1.0).abs() < 0.001);
+    assert_eq!(tile_shape(cell, None), 1.0);
+}

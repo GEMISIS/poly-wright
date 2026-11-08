@@ -12,8 +12,8 @@ pub mod flow;
 mod form;
 mod gallery;
 mod graph;
-mod log;
-mod status;
+pub(crate) mod log;
+pub(crate) mod status;
 mod table;
 mod text_doc;
 mod tree;
@@ -22,6 +22,7 @@ use egui::{Margin, Response, Sense, Stroke, Ui, vec2};
 use panel_spec::slice::{PartStatus, SliceItem, SlicePart};
 use serde_json::Value;
 
+use crate::media::{aspect, contained, picture_size};
 use crate::theme::Theme;
 use crate::view::{
     ComponentState, FrameRequest, Props, Reorder, SurfaceKind, ViewComponent, ViewCx, ViewResponse,
@@ -181,10 +182,12 @@ pub fn part_status_text(status: PartStatus) -> &'static str {
 /// second in, past a fade from black (a shorter video shows its last).
 pub const POSTER_MS: u64 = 1_000;
 
-/// A picture of an item, `side` points square: the texture the host gave
-/// for `slot` (or, with no slot named, the item's first image part, else
-/// its first video part), a video's as its frame at [`POSTER_MS`]; else a
-/// quiet placeholder with the item's initial. Never blocks.
+/// A picture of an item in a `side` points square: the texture the host
+/// gave for `slot` (or, with no slot named, the item's first image part,
+/// else its first video part), a video's as its frame at [`POSTER_MS`],
+/// drawn at its own shape in the square ([`crate::media::contained`]: a
+/// wide tile sheet is a strip across it, never stretched to fill it); else
+/// a quiet placeholder with the item's initial. Never blocks.
 pub fn thumbnail(
     ui: &mut Ui,
     cx: &ViewCx<'_>,
@@ -209,9 +212,19 @@ pub fn thumbnail(
     let theme = cx.theme;
     match texture {
         Some(id) => {
-            egui::Image::new(egui::load::SizedTexture::new(id, vec2(side, side)))
+            // The picture's true size, when known: the texture's is the
+            // same shape, only ever scaled down whole.
+            let shape = part
+                .and_then(|(part, _)| picture_size(ui, cx, &item.key, &part.slot, Some(id)))
+                .map(|[w, h]| aspect(vec2(w as f32, h as f32)));
+            let at = shape.map_or(rect, |shape| contained(shape, rect));
+            if at != rect {
+                ui.painter()
+                    .rect_filled(rect, theme.radius / 2, theme.inset);
+            }
+            egui::Image::new(egui::load::SizedTexture::new(id, at.size()))
                 .corner_radius(theme.radius / 2)
-                .paint_at(ui, rect);
+                .paint_at(ui, at);
         }
         None => {
             ui.painter()

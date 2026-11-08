@@ -14,6 +14,7 @@ use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
 use panel_spec::{Source, Where};
 use serde_json::{Map, Value, json};
 
+use super::need::{CARD_CHROME, LEAST_VIEW, pane_least, pinned_room};
 use super::{Instance, PanelView};
 use crate::controls;
 use crate::enforce::{Bound, apply_write, enforce};
@@ -87,13 +88,6 @@ pub fn pane_heights(room: f32, gap: f32, ratio: f32, least: [f32; 2]) -> Option<
 /// The least the first half of a vertical split keeps when the second
 /// needs more than [`MIN_HALF_HEIGHT`] leaves it.
 pub const MIN_SQUEEZED_HEIGHT: f32 = 120.0;
-
-/// The least height a view keeps in a pane over its pinned controls when
-/// the pane is sized: a row over its picture, the least picture and the
-/// row under it.
-pub const LEAST_VIEW: f32 = 200.0;
-/// What a pane's card takes around what it holds.
-pub const CARD_CHROME: f32 = 40.0;
 
 /// The widths of a horizontal split's two panes in `total` with `gap`
 /// between, `ratio` going to the first: a pane short of
@@ -1028,8 +1022,16 @@ impl PanelView {
                     controls_height = Some(height);
                 }
             }
-            if alone && let Some(least) = pane_least(said, drawn, controls_height) {
-                self.pane_least = self.pane_least.max(least + CARD_CHROME);
+            // What it drew counts once per subject and width (`held`):
+            // output that arrives for the same item scrolls in the pane
+            // instead of re-sizing the split around it.
+            if alone {
+                let subject = super::held::subject(&slice);
+                let width = ui.available_width();
+                let drawn = super::held::drawn(&mut self.held, &instance.id, subject, width, drawn);
+                if let Some(least) = pane_least(said, drawn, controls_height) {
+                    self.pane_least = self.pane_least.max(least + CARD_CHROME);
+                }
             }
             let bound = Bound {
                 slice: &slice,
@@ -1113,42 +1115,6 @@ impl PanelView {
     }
 }
 
-/// The agent a header entry shows the status of (`view.agent_status`
-/// bound to `agent/<id>`), by id.
-/// The least height a view keeps over its pinned controls: in less, the
-/// view takes its natural height and the pane scrolls.
-pub const MIN_PINNED_VIEW: f32 = 64.0;
-
-/// The height a view alone in a pane gets over its packs' controls, when
-/// it has `controls` and the room has an end: the room less what the
-/// controls took last frame (kept at `under`), when that leaves at least
-/// [`MIN_PINNED_VIEW`].
-fn pinned_room(ui: &Ui, theme: &Theme, controls: bool, under: Id) -> Option<f32> {
-    let room = ui.available_height();
-    if !controls || !room.is_finite() {
-        return None;
-    }
-    let below: f32 = ui.data(|data| data.get_temp(under)).unwrap_or(0.0);
-    let left = room - below - theme.gap;
-    (left >= MIN_PINNED_VIEW).then_some(left)
-}
-
-/// What a view alone in a pane needs of it, under its card: its packs'
-/// controls (`controls`, when it has any) and the view's own least: what
-/// it says it needs (`said`, at least [`LEAST_VIEW`]: a canvas with a row
-/// of pictures over it, a code editor's rows), else, under controls, what
-/// it drew (`drawn`, up to [`LEAST_VIEW`]: a command's card is a few
-/// lines, not a canvas). `None` when it says nothing and has no controls:
-/// it takes what the split shares out.
-pub fn pane_least(said: Option<f32>, drawn: f32, controls: Option<f32>) -> Option<f32> {
-    let view = match (said, controls) {
-        (Some(least), _) => least.max(LEAST_VIEW),
-        (None, Some(_)) => drawn.min(LEAST_VIEW),
-        (None, None) => return None,
-    };
-    Some(controls.unwrap_or(0.0) + view)
-}
-
 /// The height each of `rows` rows of a grid gets in `room` with `gap`
 /// between: an equal share, when that is at least [`MIN_HALF_HEIGHT`];
 /// none in a room with no end or too short.
@@ -1176,6 +1142,8 @@ fn remember(ui: &Ui, id: Id, least: f32) {
     }
 }
 
+/// The agent a header entry shows the status of (`view.agent_status`
+/// bound to `agent/<id>`), by id.
 fn status_of(entry: &panel_spec::ComponentInstance) -> Option<&str> {
     if entry.component.as_deref() != Some(STATUS) {
         return None;

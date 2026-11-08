@@ -33,6 +33,7 @@ mod master_detail;
 pub(crate) mod media_panels;
 mod overflow;
 mod run13_layouts;
+mod stable_layout;
 mod tile_maps;
 mod tile_names;
 mod tile_sets;
@@ -644,6 +645,27 @@ impl<S> Inputs for Harness<'static, S> {
             )
         })
     }
+}
+
+/// Where the texture `texture` was painted among `shapes`: each rect a
+/// picture was drawn into, whether as a textured rectangle
+/// (`egui::Image::paint_at`) or a mesh (`Painter::image`).
+pub(crate) fn pictured(
+    shapes: &[egui::epaint::ClippedShape],
+    texture: TextureId,
+) -> Vec<egui::Rect> {
+    shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) => rect
+                .brush
+                .as_ref()
+                .filter(|brush| brush.fill_texture_id == texture)
+                .map(|_| rect.rect),
+            egui::Shape::Mesh(mesh) if mesh.texture_id == texture => Some(mesh.calc_bounds()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A log entry by the user.
