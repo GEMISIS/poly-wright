@@ -286,3 +286,78 @@ fn a_turn_that_ended_without_a_proposal_says_so_once_and_lifts_the_fence() {
         .collect();
     assert_eq!(said, [NOT_PROPOSED.to_string()]);
 }
+
+#[test]
+fn accepting_a_structure_of_tasks_alone_lists_them_and_makes_nothing() {
+    let unit = setting_up(CreatorMode::NewProject);
+    let proposal = StructureProposal {
+        args: ProposeStructureArgs {
+            summary: "Later.".into(),
+            tasks: vec![task("Plan a level", None)],
+            ..ProposeStructureArgs::default()
+        },
+    };
+    let question = structure_question(&proposal, "Story");
+    unit.service
+        .structure_accepted(&home(), "s", &question, proposal, "Create it");
+    let said: Vec<String> = unit
+        .events()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::MessageAdded { message, .. } => match message.content {
+                MessageContent::Notice { text, .. } => Some(text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    // The card comes first; the turn that follows has no scripted reply,
+    // which the unit says in a notice of its own.
+    assert_eq!(
+        said[0],
+        format!("{FIRST_TASKS}\n1. Plan a level: does it\n{START_ONE}")
+    );
+    let result = crate::context::history(&unit.rig.store.transcript(&home()))
+        .into_iter()
+        .find_map(|item| match item {
+            polywright_backend::TurnItem::ToolResult { id, output, .. } if id == "s" => {
+                Some(output)
+            }
+            _ => None,
+        })
+        .expect("the call's result");
+    assert!(result.starts_with("The first tasks are listed"), "{result}");
+    assert!(
+        result.ends_with("Nothing else was created or started."),
+        "{result}"
+    );
+    assert!(
+        !result.contains("Items saved") && !result.contains("panel designer"),
+        "{result}"
+    );
+    assert_eq!(
+        unit.service.creation_record().unwrap().first_step,
+        Some(FirstStep::Done)
+    );
+}
+
+#[test]
+fn the_question_names_the_project_by_its_folder_before_it_has_a_manifest() {
+    let unit = Rig::new(Vec::new()).without_state().unit();
+    let fresh = unit.service.fresh(&home(), ConversationKind::ProjectAgent);
+    unit.service.state().conversations.insert(home(), fresh);
+    let args = ProposeStructureArgs {
+        summary: "s".into(),
+        panels: vec![panel("board")],
+        ..ProposeStructureArgs::default()
+    };
+    assert_eq!(unit.service.propose_structure(&home(), "s", args), Ok(None));
+    let asked = questions(&unit.events());
+    assert!(
+        asked[0]
+            .prompt
+            .starts_with("Create this structure for demo?"),
+        "{}",
+        asked[0].prompt
+    );
+}

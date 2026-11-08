@@ -15,10 +15,10 @@ use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{ConversationId, Event, TaskId};
 use serde_json::json;
 
-use super::kinds::with_story;
+use super::kinds::{artist, with_story};
 use super::routing::mine;
 use super::support::*;
-use crate::setup_flow::NO_HOME;
+use crate::setup_flow::{NO_HOME, NO_JOBS};
 
 #[test]
 fn setup_graphs_pass_the_pinned_leviath_validator() {
@@ -512,4 +512,98 @@ fn a_layout_naming_tiles_its_set_hasnt_or_wider_than_planned_is_a_gap() {
     assert!(unit.service.layout_gaps()[0].contains("found it isn't JSON"));
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.layout_gaps().is_empty());
+}
+
+#[test]
+fn a_running_deriver_is_waited_for_and_an_answer_that_is_no_jobs_fails_the_step() {
+    let mut deriving = record(
+        CreatorMode::NewProject,
+        &[CreationStep::SaveConfig, CreationStep::Scaffold],
+    );
+    deriving
+        .tasks
+        .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
+    let unit = unit(Rig::new(Vec::new()), Some(deriving));
+    unit.service.advance_setup();
+    assert!(steps(&unit.events()).is_empty(), "it waits");
+    unit.service
+        .setup_part_ended(JOBS_TASK, &ended("j", TaskStatus::Succeeded, "no"));
+    let news = steps(&unit.events());
+    assert!(
+        news.iter().any(|(step, state)| {
+            *step == CreationStep::Jobs && matches!(state, StepState::Failed(why) if why == NO_JOBS)
+        }),
+        "{news:?}"
+    );
+}
+
+#[test]
+fn setting_up_ends_saying_what_it_made() {
+    // Before anything is made, each says none.
+    let empty = unit(Rig::new(Vec::new()), None);
+    assert_eq!(
+        empty.service.setup_made(),
+        ["Agents: none", "Panels: none", "Open requests: none"]
+    );
+    let rig = Rig::new(Vec::new());
+    with_story(&rig);
+    rig.store.inner.save_specialist(&artist()).unwrap();
+    let board = polywright_core::panel::PanelFile {
+        id: "board".to_string(),
+        title: "Board".to_string(),
+        description: String::new(),
+        doc: json!({"pipeui": {}}),
+    };
+    let committed = polywright_core::panel::PanelStorage::Committed;
+    polywright_core::panel::write_panel(&rig.project.root, committed, &board).unwrap();
+    let unit = unit(rig, None);
+    unit.service.state().failed_agents.insert(
+        "drafter".to_string(),
+        ("Drafter".to_string(), "its design failed".to_string()),
+    );
+    unit.service.state().capabilities.insert(
+        polywright_core::CapabilityRequestId("cap_1".to_string()),
+        crate::capabilities::Request {
+            for_what: "Composer".to_string(),
+            needs: vec![polywright_core::capability::ContentNeed {
+                mime: "audio/wav".to_string(),
+                direction: polywright_core::capability::Direction::Write,
+                why: String::new(),
+                purpose: Some("music".to_string()),
+            }],
+            status: polywright_core::capability::CapabilityStatus::Unknown,
+            conversation: home(),
+            held: None,
+            script: None,
+            approved: None,
+            signing_in: false,
+            found: None,
+        },
+    );
+    let made = unit.service.setup_made();
+    assert_eq!(made.len(), 4, "{made:?}");
+    assert_eq!(made[0], "Agents: Storyboard artist");
+    assert_eq!(made[1], "Agents not set up: Drafter (its design failed)");
+    assert_eq!(made[2], "Panels: Board");
+    assert!(
+        made[3].starts_with("Open requests: Composer needs a model that can write audio/wav"),
+        "{made:?}"
+    );
+}
+
+#[test]
+fn a_proposal_s_timed_parts_are_held_to_the_models_ceilings() {
+    // A track of a minute, with no model measured: the kind's spec is
+    // checked against the ceilings the models were seen to make.
+    let unit = unit(Rig::new(Vec::new()), None);
+    let args: polywright_backend::tools::ProposeProjectArgs = serde_json::from_value(json!({
+        "name": "Slimes", "description": "A game.", "kind": "game", "rationale": "r",
+        "kinds": [{"id": "track", "name": "Track",
+                   "parts": [{"name": "music", "accepts": "audio/*", "contract": "audio@1",
+                              "spec": {"seconds": 60, "loop": true}}],
+                   "folder": "music"}]
+    }))
+    .unwrap();
+    let problems = unit.service.proposal_problems(&args);
+    assert!(problems.is_empty(), "{problems:?}");
 }

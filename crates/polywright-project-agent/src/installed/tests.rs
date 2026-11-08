@@ -91,3 +91,38 @@ fn a_project_that_names_no_program_adds_nothing_to_the_project_input() {
     let unit = rig.unit();
     assert_eq!(unit.service.programs_words(), "");
 }
+
+#[test]
+fn a_program_on_path_is_called_by_name_and_one_nothing_installs_is_said_only_when_a_command_runs_it()
+ {
+    let manifest = ProjectManifest {
+        tools: vec!["yak".into()],
+        ..ProjectManifest::named("demo")
+    };
+    let rig = Rig::new(Vec::new()).manifest(manifest);
+    let unit = rig.unit();
+    unit.service.state().project_map = Some(polywright_core::project_map::ProjectMap {
+        workflows: vec![
+            polywright_core::project_map::WorkflowCommand {
+                stage: "test".into(),
+                command: "make test".into(),
+                source: "README.md:3".into(),
+            },
+            polywright_core::project_map::WorkflowCommand {
+                stage: "run".into(),
+                command: "moose run".into(),
+                source: "README.md:4".into(),
+            },
+        ],
+        ..Default::default()
+    });
+    // A program on PATH is called by its name.
+    program(&unit.rig.surroundings().path[0].join("make"));
+    assert_eq!(
+        unit.service.programs_words(),
+        format!(
+            "{}\n- make: make\n- moose: not installed here",
+            crate::installed::PROGRAMS_LEAD
+        )
+    );
+}

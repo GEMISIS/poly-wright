@@ -3,7 +3,7 @@
 
 use polywright_core::TaskId;
 use polywright_core::conversation::CreatorMode;
-use polywright_core::creation::{CreationRecord, JOBS_TASK, PANELS_TASK};
+use polywright_core::creation::{CreationRecord, JOBS_TASK, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
@@ -44,12 +44,17 @@ fn jobs_that_came_back_while_away_are_kept_and_the_panels_start() {
     record
         .tasks
         .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
+    record
+        .tasks
+        .insert(SCAFFOLD_TASK.to_string(), TaskId("s".to_string()));
     let mut ended = task("j", "job-deriver", TaskStatus::Succeeded, Some("run-j"));
     ended.result = Some(TaskResult {
         summary: super::jobs_first::jobs(),
         ..TaskResult::default()
     });
-    let mut h = jobs_first(resumable(&record, &[ended], Vec::new())).start();
+    // The scaffold that ended while away was handled when it landed.
+    let scaffold = task("s", "scaffolder", TaskStatus::Succeeded, Some("run-s"));
+    let mut h = jobs_first(resumable(&record, &[ended, scaffold], Vec::new())).start();
     reopen(&mut h);
     let designer = h.task_started();
     let request = h.rig.backend.started_task(&designer);

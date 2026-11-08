@@ -202,9 +202,10 @@ impl Service {
         }
         conversation(&mut self.state(), id).first_step_turn = false;
         let proposal = StructureProposal { args };
-        let name = self
-            .manifest()
-            .map_or_else(|| self.project.name.clone(), |manifest| manifest.name);
+        let name = match self.manifest() {
+            Some(manifest) => manifest.name,
+            None => self.project.name.clone(),
+        };
         let question = structure_question(&proposal, &name);
         self.pose(id, call, question, Purpose::Structure(proposal));
         Ok(None)
