@@ -12,7 +12,7 @@
 use egui::{Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem, SlicePart};
 
-use crate::media::{Tile, tiles_of};
+use crate::media::{Tile, aspect, contained, picture_size, tiles_of};
 use crate::view::{pick, picked};
 use serde_json::Value;
 
@@ -238,17 +238,30 @@ impl ViewComponent for Gallery {
 }
 
 /// One tile of an item's set as a card's picture, `side` points square:
-/// its file, or its cell of the tile sheet; a quiet well until the host
-/// has the picture.
+/// its file, or its cell of the tile sheet, drawn at its own shape in the
+/// square ([`tile_shape`]); a quiet well until the host has the picture.
 fn tile_card(ui: &mut Ui, cx: &ViewCx<'_>, tile: &Tile, side: f32) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
     let rounding = cx.theme.radius / 2;
     ui.painter().rect_filled(rect, rounding, cx.theme.inset);
     if let Some(texture) = cx.host.image(&tile.item, &tile.slot, (side * 2.0) as u32) {
+        let size = picture_size(ui, cx, &tile.item, &tile.slot, Some(texture));
+        let at = contained(tile_shape(tile.uv, size), rect);
         ui.painter()
-            .image(texture, rect, tile.uv, egui::Color32::WHITE);
+            .image(texture, at, tile.uv, egui::Color32::WHITE);
     }
     response
+}
+
+/// The shape (width over height) of the part `uv` of a picture `size`
+/// pixels big: a cut sheet's tile is square, a whole picture its own
+/// shape (live run 14's 4646 x 468 strip, not its spec's grid, was
+/// stretched into each square card); square when the size isn't known.
+pub fn tile_shape(uv: egui::Rect, size: Option<[u32; 2]>) -> f32 {
+    let Some([w, h]) = size else {
+        return 1.0;
+    };
+    aspect(vec2(uv.width() * w as f32, uv.height() * h as f32))
 }
 
 #[cfg(test)]

@@ -589,7 +589,11 @@ fn files(
             ui.painter().rect_filled(rect, 4.0, cx.theme.inset);
             if let Some(texture) = cx.host.image(&item.key, address, FILE_THUMB as u32 * 2) {
                 let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                ui.painter().image(texture, rect, full, Color32::WHITE);
+                // At its own shape in the square, never stretched to it.
+                let shape = picture_size(ui, cx, &item.key, address, Some(texture))
+                    .map_or(1.0, |[w, h]| aspect(vec2(w as f32, h as f32)));
+                ui.painter()
+                    .image(texture, contained(shape, rect), full, Color32::WHITE);
             }
             let on = *address == shown.slot;
             let stroke = match on {
