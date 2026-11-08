@@ -49,11 +49,14 @@ pub enum ErrorCode {
     LayoutSlotMismatch,
     /// The YAML or JSON does not parse into a spec.
     ParseError,
+    /// An agent button's prompt template does not parse, or names
+    /// something the panel hasn't (at check time, or when it is pressed).
+    TemplateError,
 }
 
 impl ErrorCode {
     /// Every code, in declaration order.
-    pub const ALL: [ErrorCode; 15] = [
+    pub const ALL: [ErrorCode; 16] = [
         ErrorCode::ShapeMismatch,
         ErrorCode::UnknownComponent,
         ErrorCode::UnknownPack,
@@ -69,6 +72,7 @@ impl ErrorCode {
         ErrorCode::UnknownSelection,
         ErrorCode::LayoutSlotMismatch,
         ErrorCode::ParseError,
+        ErrorCode::TemplateError,
     ];
 
     /// The code's name, as serialized.
@@ -89,6 +93,7 @@ impl ErrorCode {
             ErrorCode::UnknownSelection => "UnknownSelection",
             ErrorCode::LayoutSlotMismatch => "LayoutSlotMismatch",
             ErrorCode::ParseError => "ParseError",
+            ErrorCode::TemplateError => "TemplateError",
         }
     }
 }

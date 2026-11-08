@@ -7,6 +7,7 @@ mod display;
 mod fade;
 mod menus;
 mod overflow;
+mod template;
 
 use eframe::egui;
 use egui::accesskit::{Role, Toggled};

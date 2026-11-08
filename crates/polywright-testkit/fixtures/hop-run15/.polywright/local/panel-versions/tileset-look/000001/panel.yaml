@@ -30,14 +30,14 @@ header:
         agent: sprite-artist
         item: tileset/meadow-tiles
         label: Regenerate sheet
-        prompt: Redraw the meadow tiles sheet so ground, dirt, stone and platform tile seamlessly at 16x16 and leaf and goal read cleanly, matching the frog and beetle style. Keep the same tile names and order.
+        prompt: "Redraw {{item.title}}'s sheet so ground, dirt, stone and platform tile seamlessly at 16x16 and leaf and goal read cleanly, matching the frog and beetle style. Keep the same tile names and order.{{#item.description}} The look: {{item.description}}.{{/item.description}}"
         slot: sheet
   - controllers:
       - pack: ctl.invoke
         agent: level-designer
         item: tileset/meadow-tiles
         label: Check levels against revised sheet
-        prompt: Check and re-lay level maps against the revised meadow sheet so edges stay seamless.
+        prompt: "Check and re-lay level maps against the revised {{item.title}} sheet so edges stay seamless."
 components:
   - slot: tiles
     component: view.gallery

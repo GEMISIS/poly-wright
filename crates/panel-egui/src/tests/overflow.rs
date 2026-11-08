@@ -229,8 +229,8 @@ layout:
 header:
   - component: view.agent_status
     bind: { item: agent/brand-asset-maker }
-  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Remake }]
-  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Add one }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Remake, prompt: Go }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Add one, prompt: Go }]
 selections:
   asset: { kind: brand_asset, cardinality: one, default: first }
 components:
@@ -247,7 +247,7 @@ components:
     bind: { linked: ["sprite/hero", frames] }
     controllers:
       - ctl.transport
-      - { pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: "Change it" }
+      - { pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: "Change it", prompt: Go }
   - slot: strip
     component: view.sprite_sheet
     bind: { linked: ["sprite/hero", frames] }
@@ -345,8 +345,8 @@ layout:
 header:
   - component: view.agent_status
     bind: { item: agent/brand-asset-maker }
-  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Remake }]
-  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Add one }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Remake, prompt: Go }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Add one, prompt: Go }]
 selections:
   asset: { kind: brand_asset, cardinality: one, default: first }
 components:

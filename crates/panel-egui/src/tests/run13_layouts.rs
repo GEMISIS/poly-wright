@@ -23,7 +23,7 @@ layout:
   side: [status]
   bottom: [check, checklog, check2, check2log]
 header:
-  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Ask developer }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Ask developer, prompt: Go }]
 selections:
   asset: { kind: brand_asset, cardinality: one, default: first }
 components:
@@ -136,8 +136,8 @@ title: "Playtest"
 header:
   - component: view.agent_status
     bind: { item: agent/brand-asset-maker }
-  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Tune hero code }]
-  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Tune enemy code }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Tune hero code, prompt: Go }]
+  - controllers: [{ pack: ctl.invoke, agent: brand-asset-maker, item: $asset, label: Tune enemy code, prompt: Go }]
 layout:
   split:
     direction: horizontal

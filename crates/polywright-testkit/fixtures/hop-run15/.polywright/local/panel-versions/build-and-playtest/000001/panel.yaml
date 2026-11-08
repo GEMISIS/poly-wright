@@ -64,15 +64,15 @@ header:
   - controllers:
       - pack: ctl.invoke
         agent: godot-developer
-        hint: Fix the jumps in scripts/player.gd
         item: level/level-1-meadow-hop
         label: Ask godot-developer
-        prompt: Build or fix gameplay code such as scripts/player.gd, scripts/main.gd and scenes/main.tscn
+        prompt: "Build or fix gameplay code for {{item.title}} such as scripts/player.gd, scripts/main.gd and scenes/main.tscn"
   - controllers:
       - pack: ctl.invoke
         agent: level-designer
         item: level/level-1-meadow-hop
         label: Fix level map
+        prompt: "Make {{item.title}}'s map part again with frog start, goal, beetles and flies placed.{{#item.description}} It plays like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current layout.{{/item.description}}"
         slot: map
 components:
   - slot: tasks
@@ -130,6 +130,7 @@ components:
         agent: level-designer
         item: level/level-1-meadow-hop
         label: Fix level map
+        prompt: "Make {{item.title}}'s map part again with frog start, goal, beetles and flies placed.{{#item.description}} It plays like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current layout.{{/item.description}}"
         slot: map
   - slot: cmd1
     component: view.command

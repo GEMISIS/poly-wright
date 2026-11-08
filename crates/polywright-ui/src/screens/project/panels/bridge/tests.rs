@@ -28,6 +28,7 @@ fn run(bridge: &WebBridge, instance: &str, slice: &ModelSlice) -> PackOutput {
         binding: None,
         props: &serde_json::Map::new(),
         playback: Default::default(),
+        scope: &panel_egui::NoScope,
     };
     let mut state = ViewState::default();
     bridge.handle_input(&cx, &mut state, slice, &ViewResponse::default())

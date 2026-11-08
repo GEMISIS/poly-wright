@@ -46,7 +46,7 @@ pub fn scenes() -> Vec<Scene> {
         }),
         Scene::script("state-disabled", |stage| {
             let model = studio::model();
-            let yaml = "panel_id: digest\ntitle: \"Weekly digest\"\nlayout: { split: { direction: horizontal, a: text, b: fields } }\ncomponents:\n  - slot: text\n    component: view.text_doc\n    bind: { item: report/weekly }\n    props: { field: body }\n    controllers: [ctl.text_edit]\n  - slot: fields\n    component: view.field_grid\n    bind: { item: report/weekly }\n    controllers: [ctl.field_edit, { pack: ctl.invoke, agent: brand-asset-maker, prompt: \"What to change\", label: \"Ask for a rewrite\" }]\n";
+            let yaml = "panel_id: digest\ntitle: \"Weekly digest\"\nlayout: { split: { direction: horizontal, a: text, b: fields } }\ncomponents:\n  - slot: text\n    component: view.text_doc\n    bind: { item: report/weekly }\n    props: { field: body }\n    controllers: [ctl.text_edit]\n  - slot: fields\n    component: view.field_grid\n    bind: { item: report/weekly }\n    controllers: [ctl.field_edit, { pack: ctl.invoke, agent: brand-asset-maker, prompt: \"Rewrite {{item.title}}\", label: \"Ask for a rewrite\" }]\n";
             kit::open(stage, model, &[yaml]);
         }),
         Scene::script("state-refused", |stage| {

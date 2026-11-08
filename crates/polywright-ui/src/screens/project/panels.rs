@@ -27,21 +27,24 @@ use std::sync::Arc;
 
 use eframe::egui::{Context, Ui};
 use panel_egui::view::SurfaceKind;
-use panel_egui::{FrameOutput, InvokeRequest, PanelView, RefreshRequest, Registry, Theme};
+use panel_egui::{
+    FrameOutput, InvokeRequest, PanelHost, PanelView, RefreshRequest, Registry, Theme,
+};
 use panel_spec::presets::PresetLayers;
 use panel_spec::spec::PanelSpec;
-use panel_spec::{Catalog, PanelError};
+use panel_spec::{Catalog, PanelError, template};
 use polywright_core::Command;
 use polywright_core::kind::pieces::PiecesAsk;
 use polywright_core::worker::{
     ConflictCard, HostedPanel, InvokeAsk, PanelCommand, RunAsk, RunVerdict, SliceRequest,
     selections_for, slice_key,
 };
+use serde_json::Value;
 
 use super::Ctx;
 use crate::model::panels::{MediaArrival, Panels, SliceNews};
 use crate::theme::{Text, Tone, colors, space};
-use crate::widgets::{Banner, Button, Size, banner, disclosure};
+use crate::widgets::{Banner, Button, Size, TemplateEditor, banner, disclosure};
 use bridge::{BridgeState, WebBridge};
 use frames::VideoFrames;
 use host::{Pictures, SliceCache, UiHost};
@@ -58,6 +61,21 @@ pub(crate) const ASK_FIX: &str = "Ask to fix";
 
 /// The Spec drawer's title.
 pub(crate) const SPEC: &str = "Spec";
+
+/// The Spec drawer's heading over an agent button's prompt template.
+pub(crate) const PROMPT: &str = "Prompt";
+
+/// The button that opens an agent button's prompt template for editing.
+pub(crate) const EDIT_PROMPT: &str = "Edit prompt";
+
+/// The button that saves an edited prompt template into the panel's spec.
+pub(crate) const SAVE_PROMPT: &str = "Save prompt";
+
+/// The button that puts an edited prompt template away unsaved.
+pub(crate) const CANCEL_PROMPT: &str = "Cancel";
+
+/// The name of the prompt template editor's field.
+pub(crate) const PROMPT_FIELD: &str = "Prompt template";
 
 /// What a web view says where its page would be, in a window with no web
 /// host.
@@ -99,6 +117,60 @@ pub(crate) struct PanelPage {
     pub(crate) bridge: Arc<BridgeState>,
     /// Whether it was last themed dark.
     dark: Option<bool>,
+    /// Each agent button's prompt template with what it renders to now,
+    /// worked out as the view draws, for the Spec drawer.
+    pub(crate) prompts: Vec<PromptPreview>,
+}
+
+/// An agent button's prompt template and what it renders to against the
+/// panel's context right now.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct PromptPreview {
+    /// The button's component instance: its slot, or `header[0]`.
+    pub(crate) instance: String,
+    /// Which of the instance's controllers it is.
+    pub(crate) pack: usize,
+    /// What the button says.
+    pub(crate) label: String,
+    /// Its template, as the spec wrote it.
+    pub(crate) template: String,
+    /// What it renders against now.
+    pub(crate) context: Value,
+    /// What it renders to, or why it can't.
+    pub(crate) rendered: Result<String, String>,
+}
+
+/// Every agent button of `spec` with its template rendered against `view`
+/// now.
+fn prompt_previews(spec: &PanelSpec, view: &PanelView, host: &dyn PanelHost) -> Vec<PromptPreview> {
+    let mut previews = Vec::new();
+    for (label, instance) in spec.instances() {
+        for (pack, attached) in instance.controllers.iter().enumerate() {
+            if attached.id != "ctl.invoke" {
+                continue;
+            }
+            // Every `ctl.invoke` the spec has is a button the view has, so
+            // the context is always there; against nothing, every name
+            // would be undefined.
+            let context = view
+                .prompt_context(host, &label, pack)
+                .unwrap_or(Value::Null);
+            let template = attached.param_str("prompt").unwrap_or_default().to_owned();
+            let rendered = template::render(&template, &context).map_err(|error| error.to_string());
+            previews.push(PromptPreview {
+                instance: label.clone(),
+                pack,
+                label: attached.param_str("label").map_or_else(
+                    || format!("Ask {}", attached.param_str("agent").unwrap_or_default()),
+                    str::to_owned,
+                ),
+                template,
+                context,
+                rendered,
+            });
+        }
+    }
+    previews
 }
 
 /// Every panel's view.
@@ -244,6 +316,7 @@ impl PanelViews {
                 frames: VideoFrames::default(),
                 bridge,
                 dark: None,
+                prompts: Vec::new(),
             };
             self.pages.insert(panel.id.clone(), page);
         }
@@ -389,6 +462,7 @@ fn view_body(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel) {
             tasks: &ctx.model.tasks.records,
         };
         let mut out = page.view.show(ui, &host);
+        page.prompts = prompt_previews(&page.spec, &page.view, &host);
         ctx.panels.live.presented();
         out.errors.extend(page.bridge.take_problems());
         ctx.outbox
@@ -535,6 +609,7 @@ pub(crate) fn ask(request: InvokeRequest) -> InvokeAsk {
     InvokeAsk {
         agent: request.agent,
         prompt: request.prompt,
+        template: request.template,
         items: request.items,
         slot: request.slot,
         only: request.only,
@@ -850,6 +925,13 @@ fn approval(ui: &mut Ui, ask: &RunAsk, answering: bool) -> Option<RunVerdict> {
 /// that.
 fn spec_drawer(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel, most: f32) -> bool {
     let mut asked = false;
+    let mut edits = Vec::new();
+    let prompts = ctx
+        .panels
+        .pages
+        .get(&panel.id)
+        .map(|page| page.prompts.clone())
+        .unwrap_or_default();
     let toggle = disclosure(ui, SPEC, |ui| {
         eframe::egui::ScrollArea::vertical()
             .id_salt(("spec-drawer", &panel.id))
@@ -858,8 +940,11 @@ fn spec_drawer(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel, most: f32) -
             // scrolls to it instead.
             .min_scrolled_height(most)
             .auto_shrink([false, true])
-            .show(ui, |ui| asked = spec_contents(ui, panel));
+            .show(ui, |ui| {
+                asked = spec_contents(ui, panel, &prompts, &mut edits)
+            });
     });
+    ctx.outbox.extend(edits.into_iter().map(Command::Panel));
     if asked {
         ctx.outbox.push(Command::Panel(PanelCommand::AskFix {
             panel: panel.id.clone(),
@@ -870,8 +955,15 @@ fn spec_drawer(ui: &mut Ui, ctx: &mut Ctx<'_>, panel: &HostedPanel, most: f32) -
     toggle.clicked()
 }
 
-/// What the open Spec drawer lists; `true` when Ask to fix was pressed.
-fn spec_contents(ui: &mut Ui, panel: &HostedPanel) -> bool {
+/// What the open Spec drawer lists, with each agent button's prompt
+/// ([`prompt_block`]); `true` when Ask to fix was pressed. Prompt edits
+/// saved go onto `edits`.
+fn spec_contents(
+    ui: &mut Ui,
+    panel: &HostedPanel,
+    prompts: &[PromptPreview],
+    edits: &mut Vec<PanelCommand>,
+) -> bool {
     let p = colors(ui);
     let Some(spec) = &panel.spec else {
         ui.label(Text::Caption.color(BROKEN, p.text_tertiary));
@@ -894,6 +986,16 @@ fn spec_contents(ui: &mut Ui, panel: &HostedPanel) -> bool {
             false => packs.join(", "),
         };
         ui.label(Text::Caption.color(packs, p.text_tertiary));
+        for preview in prompts.iter().filter(|preview| preview.instance == label) {
+            if let Some(template) = prompt_block(ui, &panel.id, preview) {
+                edits.push(PanelCommand::EditPrompt {
+                    panel: panel.id.clone(),
+                    instance: preview.instance.clone(),
+                    pack: preview.pack,
+                    template,
+                });
+            }
+        }
         ui.add_space(space::S4);
     }
     for (name, selection) in &spec.selections {
@@ -910,6 +1012,85 @@ fn spec_contents(ui: &mut Ui, panel: &HostedPanel) -> bool {
         .name(format!("{ASK_FIX} (Spec)"))
         .show(ui)
         .clicked()
+}
+
+/// An agent button's prompt in the Spec drawer: its template with its tags
+/// lit and what it renders to now, with Edit prompt; editing, the template
+/// editor with its live preview, Save prompt and Cancel. The template to
+/// save when Save prompt was pressed.
+fn prompt_block(ui: &mut Ui, panel: &str, preview: &PromptPreview) -> Option<String> {
+    let p = colors(ui);
+    let id = eframe::egui::Id::unique(("prompt", panel, &preview.instance, preview.pack));
+    let draft_id = id.with("draft");
+    let mut draft: Option<String> = ui.data(|data| data.get_temp(draft_id));
+    let mut saved = None;
+    ui.add_space(space::S4);
+    ui.horizontal(|ui| {
+        ui.label(Text::Caption.color(format!("{PROMPT} · {}", preview.label), p.text_secondary));
+        if draft.is_none()
+            && Button::ghost(EDIT_PROMPT)
+                .size(Size::Small)
+                .name(format!("{EDIT_PROMPT} ({})", preview.label))
+                .show(ui)
+                .clicked()
+        {
+            draft = Some(preview.template.clone());
+        }
+    });
+    match &mut draft {
+        None => {
+            let job = crate::widgets::template::highlight(&preview.template, p.text, p.accent_text);
+            ui.add(eframe::egui::Label::new(job).wrap());
+            preview_line(ui, &preview.rendered);
+        }
+        Some(text) => {
+            let out = TemplateEditor::new(text, id.with("editor"), PROMPT_FIELD, &preview.context)
+                .show(ui);
+            preview_line(ui, &out.preview);
+            let mut cancelled = false;
+            ui.horizontal(|ui| {
+                let ready = out.preview.is_ok() && !text.trim().is_empty();
+                if Button::primary(SAVE_PROMPT)
+                    .size(Size::Small)
+                    .enabled(ready)
+                    .show(ui)
+                    .clicked()
+                {
+                    saved = Some(text.trim().to_owned());
+                }
+                cancelled = Button::secondary(CANCEL_PROMPT)
+                    .size(Size::Small)
+                    .name(format!("{CANCEL_PROMPT} ({})", preview.label))
+                    .show(ui)
+                    .clicked();
+            });
+            if cancelled || saved.is_some() {
+                draft = None;
+            }
+        }
+    }
+    ui.data_mut(|data| match draft {
+        Some(text) => {
+            data.insert_temp(draft_id, text);
+        }
+        None => {
+            data.remove_temp::<String>(draft_id);
+        }
+    });
+    saved
+}
+
+/// What a template renders to now, or why it can't, in a line.
+fn preview_line(ui: &mut Ui, rendered: &Result<String, String>) {
+    let p = colors(ui);
+    let (text, color) = match rendered {
+        Ok(text) => (
+            format!("{}: {text}", crate::widgets::PREVIEW),
+            p.text_tertiary,
+        ),
+        Err(why) => (why.clone(), p.warning),
+    };
+    ui.add(eframe::egui::Label::new(Text::Caption.color(text, color)).wrap());
 }
 
 #[cfg(test)]

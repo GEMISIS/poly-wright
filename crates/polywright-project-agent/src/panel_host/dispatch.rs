@@ -273,7 +273,16 @@ impl Service {
             resolving: None,
         })
         .map(|task| (task, task_title))
-        .inspect(|_| tracing::debug!(%panel, agent = %ask.agent, "a panel started an agent"))
+        .inspect(|(task, _)| {
+            tracing::info!(
+                %panel,
+                agent = %ask.agent,
+                task = %task.0,
+                template = %ask.template,
+                prompt = %ask.prompt,
+                "a panel started an agent with its rendered prompt"
+            );
+        })
     }
 
     /// The agent `agent` as a task runs it: a built-in one, or the

@@ -61,6 +61,7 @@ fn an_agent_button_asks_with_everything_it_was_given() {
     let request = InvokeRequest {
         agent: "painter".to_owned(),
         prompt: "Bluer".to_owned(),
+        template: "{{item.title}} bluer".to_owned(),
         items: vec!["art/a".to_owned()],
         region: Some(Region::Rect {
             x: 0.0,
@@ -75,6 +76,8 @@ fn an_agent_button_asks_with_everything_it_was_given() {
     };
     let asked = ask(request.clone());
     assert_eq!(asked.agent, "painter");
+    assert_eq!(asked.prompt, "Bluer");
+    assert_eq!(asked.template, "{{item.title}} bluer");
     assert_eq!(asked.items, ["art/a"]);
     assert!(asked.region.is_some());
     assert_eq!(asked.halo, Some(0.2));

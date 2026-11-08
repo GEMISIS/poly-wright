@@ -1,9 +1,9 @@
 //! `ctl.invoke` and `ctl.run`: asking an agent, and running a command.
 //!
 //! Both only ask. `ctl.invoke` returns an [`InvokeRequest`] (the agent,
-//! the prompt, its items and slot, and the region) and `ctl.run` a
-//! [`RunRequest`]; neither mutates, and neither starts anything: the host
-//! does, from this one user gesture, behind its own approvals.
+//! the rendered prompt, its items and slot, and the region) and `ctl.run`
+//! a [`RunRequest`]; neither mutates, and neither starts anything: the
+//! host does, from this one user gesture, behind its own approvals.
 //!
 //! - **Context.** An agent button with an `item` param has a fixed
 //!   context: that key, or what the `$selection` it names holds
@@ -18,9 +18,12 @@
 //!   items; with none of those (a header button, an empty list), it asks
 //!   with no item, and the agent works from the request (makes new ones,
 //!   or works on the project).
-//! - **Prompt.** A preset `prompt` starts in one click. Without one, the
-//!   click asks for it first: a field (its placeholder the `hint`) with
-//!   Start and Cancel.
+//! - **Prompt.** The `prompt` param is a template ([`panel_spec::template`])
+//!   rendered at the press against the button's context
+//!   ([`crate::prompt`]): the item's fields, the selections, the other
+//!   components. One click starts the agent; the button never asks the
+//!   user anything. A template that names what the panel hasn't is an
+//!   error at the press, in [`PackOutput::errors`], and nothing starts.
 //! - **Live state.** Each button reads its work's state from the host
 //!   ([`crate::ViewHost::actions`], by its [`ActionKey`]): while it is
 //!   waiting or going the button is off, with a spinner or a caption and a
@@ -37,15 +40,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use egui::Ui;
 use panel_spec::action::{self, ActionKey, ActionState};
 use panel_spec::slice::{ModelSlice, ViewState};
-use panel_spec::{ItemRef, Source};
+use panel_spec::{ErrorCode, ItemRef, PanelError, Where, template};
 use serde_json::{Value, json};
 
 use crate::controls::{self, ButtonStyle};
 use crate::fields::humanize;
-use crate::pack::{
-    ControllerPack, InvokeRequest, PackCx, PackOutput, RunRequest, bound_items, single_item,
-};
+use crate::pack::{ControllerPack, InvokeRequest, PackCx, PackOutput, RunRequest, single_item};
 use crate::packs::{pack_state, reason};
+use crate::prompt::{self, Subject};
 
 /// What the ask button says when the pack names no label: `Ask Brand Asset Maker`, say.
 pub const ASK: &str = "Ask";
@@ -61,12 +63,9 @@ pub const CANT_RUN: &str = "Can't run";
 pub const CHECK_AGAIN: &str = "Check again";
 /// Why a disabled run button is off.
 pub const NOTHING_TO_RUN: &str = "No command to run";
-/// The asked-for prompt's placeholder when the pack names no `hint`.
-pub const WHAT: &str = "What should it do?";
-/// The button that sends the asked-for prompt.
-pub const START: &str = "Start";
-/// The button that puts the asked-for prompt away.
-pub const CANCEL: &str = "Cancel";
+/// Why an agent button with no prompt template is off (a spec the check
+/// never saw).
+pub const NO_PROMPT: &str = "This button has no prompt";
 /// The button beside a running one that stops its work.
 pub const STOP: &str = "Stop";
 /// What a button whose work is going says.
@@ -220,51 +219,12 @@ fn live_button(
     drawn
 }
 
-/// The one item `cx`'s component is bound to, when it is bound to one (by
-/// key or by a selection): its key, or the selection's name as `$name`.
-fn bound_one<'a>(cx: &'a PackCx<'_>) -> Option<&'a ItemRef> {
-    match &cx.binding?.source {
-        Source::Item(item) => Some(item),
-        _ => None,
-    }
-}
-
-/// The items an agent button works on, and whether its context is fixed:
-/// its `item` (a key, or what its `$selection` holds); else, on a
-/// component bound to one item, that item, so a button in the view and
-/// one in the header naming the same item and `slot` do the same work;
-/// else what its component is bound to and its `slice` selection's items.
-fn subject(cx: &PackCx<'_>, state: &ViewState, slice: &ModelSlice) -> (Vec<String>, bool) {
-    if let Some(item) = cx.attached.param_str("item") {
-        let items = match item.strip_prefix('$') {
-            Some(name) => state.selected(name).to_vec(),
-            None => vec![item.to_owned()],
-        };
-        return (items, true);
-    }
-    if bound_one(cx).is_some() {
-        return (bound_items(slice), true);
-    }
-    let named = cx
-        .attached
-        .param_str("slice")
-        .and_then(|name| name.strip_prefix('$'));
-    // A header button has no binding of its own, only the selection.
-    let mut items = bound_items(slice);
-    for key in named.map_or(&[][..], |name| state.selected(name)) {
-        if !items.contains(key) {
-            items.push(key.clone());
-        }
-    }
-    (items, false)
-}
-
 /// Why a fixed-context button with no item is off: its selection (its
 /// own `item`'s, or its component's binding's) names a kind ("Select a
 /// sprite first") or doesn't.
 fn select_first(cx: &PackCx<'_>) -> String {
-    let bound = match bound_one(cx) {
-        Some(ItemRef::Selection(name)) => Some(name.as_str()),
+    let bound = match cx.binding.map(|binding| &binding.source) {
+        Some(panel_spec::Source::Item(ItemRef::Selection(name))) => Some(name.as_str()),
         _ => None,
     };
     let kind = cx
@@ -278,6 +238,34 @@ fn select_first(cx: &PackCx<'_>) -> String {
         Some(kind) => format!("Select a {} first", humanize(kind).to_lowercase()),
         None => SELECT_ONE.to_owned(),
     }
+}
+
+/// The prompt `template` rendered for a button working on `items`, or
+/// why it couldn't be, as the panel's banner says it.
+fn render_prompt(
+    cx: &PackCx<'_>,
+    state: &ViewState,
+    slice: &ModelSlice,
+    template: &str,
+    items: &[String],
+) -> Result<String, PanelError> {
+    let subject = Subject {
+        host: cx.host,
+        scope: cx.scope,
+        decls: cx.decls,
+        state,
+        slice,
+    };
+    let context = subject.context(items);
+    template::render(template, &context).map_err(|error| {
+        PanelError::new(ErrorCode::TemplateError, format!("prompt: {error}"))
+            .at(Where::new().component(cx.instance).pack("ctl.invoke"))
+            .expected(
+                "a name the button has: item.<field>, items, selection.<name>.<field> or \
+                 slot.<name>.<field>",
+            )
+            .actual(template.to_owned())
+    })
 }
 
 impl ControllerPack for Invoke {
@@ -307,15 +295,16 @@ impl ControllerPack for Invoke {
             .param_str("slice")
             .and_then(|name| name.strip_prefix('$'))
             .and_then(|name| state.region(name).cloned());
-        let (items, only) = subject(cx, state, slice);
-        let preset = cx.attached.param_str("prompt");
+        let (items, only) = prompt::subject(cx.attached, cx.binding, state, slice);
+        let template = cx.attached.param_str("prompt").map(str::to_owned);
         let label = cx
             .attached
             .param_str("label")
             .map_or_else(|| format!("{ASK} {}", humanize(&agent)), str::to_owned);
         let request = InvokeRequest {
             agent: agent.clone(),
-            prompt: preset.unwrap_or_default().to_owned(),
+            prompt: String::new(),
+            template: template.clone().unwrap_or_default(),
             items,
             slot: cx.attached.param_str("slot").map(str::to_owned),
             only,
@@ -328,6 +317,8 @@ impl ControllerPack for Invoke {
         let unavailable = cx.host.agent_unavailable(&agent);
         let missing = if agent.is_empty() {
             Some("This button names no agent".to_owned())
+        } else if template.is_none() {
+            Some(NO_PROMPT.to_owned())
         } else if let Some(why) = &unavailable {
             Some(format!("{CANT_RUN}: {why}"))
         } else if request.items.is_empty() && only {
@@ -335,69 +326,32 @@ impl ControllerPack for Invoke {
         } else {
             None
         };
-        let draft = pack_state(state, cx);
-        let asking = draft.get("asking").and_then(Value::as_bool) == Some(true);
-        let mut typed = draft
-            .get("prompt")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let mut send = None;
-        let mut asking_now = asking;
-        // The question opens where the button was, in a pane that may
-        // scroll on its own: the frame it opens, it is scrolled into view.
-        let reveal = draft.get("reveal").and_then(Value::as_bool) == Some(true);
-        let mut reveal_now = false;
-        if asking && missing.is_none() {
-            let block = ui.vertical(|ui| {
-                let hint = cx.attached.param_str("hint").unwrap_or(WHAT);
-                controls::text_field(ui, cx.id.with("prompt"), "", hint, true, &mut typed);
-                ui.horizontal(|ui| {
-                    let ready = !typed.trim().is_empty();
-                    if controls::button(ui, START, ButtonStyle::Primary, ready).clicked() && ready {
-                        send = Some(typed.trim().to_owned());
-                        asking_now = false;
-                        typed.clear();
-                    }
-                    if controls::button(ui, CANCEL, ButtonStyle::Plain, true).clicked() {
-                        asking_now = false;
-                    }
-                });
-            });
-            if reveal {
-                block.response.scroll_to_me(None);
-            }
-        } else {
-            let shown = (label.as_str(), missing.as_deref());
-            let drawn = live_button(ui, cx, shown, live.as_ref(), Whose::Agent);
-            if drawn.pressed {
-                match preset {
-                    Some(prompt) => send = Some(prompt.to_owned()),
-                    None => {
-                        asking_now = true;
-                        reveal_now = true;
-                    }
+        let shown = (label.as_str(), missing.as_deref());
+        let drawn = live_button(ui, cx, shown, live.as_ref(), Whose::Agent);
+        if drawn.pressed
+            && let Some(template) = &template
+        {
+            match render_prompt(cx, state, slice, template, &request.items) {
+                Ok(prompt) => {
+                    pressed(cx, state, &key);
+                    out.invoke = Some(InvokeRequest { prompt, ..request });
+                }
+                Err(error) => {
+                    reason(ui, cx, &error.message);
+                    out.errors.push(error);
                 }
             }
-            if drawn.stop {
-                out.stop = Some(key.clone());
-            }
-            // Once a model is connected, a press asks again; nothing starts.
-            // One Check again an agent, however many of its buttons can't.
-            let check = unavailable.is_some()
-                && first_this_pass(ui, &agent)
-                && controls::button(ui, CHECK_AGAIN, ButtonStyle::Secondary, true).clicked();
-            if check {
-                out.recheck = Some(agent.clone());
-            }
         }
-        let draft = pack_state(state, cx);
-        draft["prompt"] = json!(typed);
-        draft["asking"] = json!(asking_now);
-        draft["reveal"] = json!(reveal_now);
-        if let Some(prompt) = send {
-            pressed(cx, state, &key);
-            out.invoke = Some(InvokeRequest { prompt, ..request });
+        if drawn.stop {
+            out.stop = Some(key.clone());
+        }
+        // Once a model is connected, a press asks again; nothing starts.
+        // One Check again an agent, however many of its buttons can't.
+        let check = unavailable.is_some()
+            && first_this_pass(ui, &agent)
+            && controls::button(ui, CHECK_AGAIN, ButtonStyle::Secondary, true).clicked();
+        if check {
+            out.recheck = Some(agent.clone());
         }
         out
     }

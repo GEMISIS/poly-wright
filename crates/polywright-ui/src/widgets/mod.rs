@@ -32,6 +32,7 @@
 //! | [`menu_bar`](mod@menu_bar) | [`menu_bar()`], [`menu_title`], [`menu_entry`], [`submenu`] |
 //! | [`close`] | [`dialog_close`], [`CloseStyle`] |
 //! | [`split`] | [`SplitButton`], [`warning_link`] |
+//! | [`template`] | [`TemplateEditor`]: a prompt template with its tags lit, a live preview and name completion |
 //! | [`toast`](mod@toast) | [`toast()`] |
 //! | [`progress`] | [`progress_bar`], [`progress_dots`] |
 //! | [`file_tree`] | a file browser's row: [`file_tree::paint`], [`file_tree::Glyph`] |
@@ -57,6 +58,7 @@ pub mod picture;
 pub mod progress;
 pub mod sidebar;
 pub mod split;
+pub mod template;
 pub mod toast;
 pub mod tree;
 
@@ -98,6 +100,7 @@ pub use picture::{Picture, picture_choice};
 pub use progress::{progress_bar, progress_dots};
 pub use sidebar::{FILE_ROW, FileRow, SECTION_HEADER, file_row, section_header, splitter};
 pub use split::{SplitButton, SplitOutput, warning_link};
+pub use template::{PREVIEW, TemplateEditor, TemplateOutput};
 pub use toast::toast;
 pub use tree::{TreeRow, tree_row};
 

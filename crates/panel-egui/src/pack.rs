@@ -13,9 +13,9 @@ use std::collections::BTreeMap;
 
 use egui::{Id, Ui};
 use panel_spec::slice::{
-    ModelSlice, Mutation, MutationKind, Playback, Region, SelectionValue, ViewState,
+    ModelSlice, Mutation, MutationKind, Playback, Region, SelectionValue, SliceItem, ViewState,
 };
-use panel_spec::{ActionKey, Binding, EditPolicy, PackRef, SelectionDecl};
+use panel_spec::{ActionKey, Binding, EditPolicy, PackRef, PanelError, SelectionDecl};
 use serde_json::{Map, Value};
 
 use crate::theme::Theme;
@@ -28,8 +28,10 @@ use crate::view::{ViewHost, ViewNeeds, ViewResponse};
 pub struct InvokeRequest {
     /// The agent to ask.
     pub agent: String,
-    /// What the user typed (or the pack's preset prompt).
+    /// The prompt, rendered from the pack's template at the press.
     pub prompt: String,
+    /// The template it was rendered from, as the spec wrote it.
+    pub template: String,
     /// The keys of the items it works on: the pack's fixed `item` (a key,
     /// or what a `$selection` holds), else the items the component is
     /// bound to.
@@ -108,6 +110,9 @@ pub struct PackOutput {
     /// Ask whether this agent (by id) or command item (by key) can run
     /// now: Check again beside a button that can't.
     pub recheck: Option<String>,
+    /// What the pack refused to do itself, for the host's banner: a
+    /// prompt template that names something the panel hasn't.
+    pub errors: Vec<PanelError>,
 }
 
 impl PackOutput {
@@ -143,6 +148,42 @@ pub struct PackCx<'a> {
     /// The items the component's binding's item links to, as its view
     /// has them ([`crate::ViewCx::linked`]).
     pub linked: Option<&'a ModelSlice>,
+    /// The rest of the panel, for a pack that reads beyond its component
+    /// when pressed (an agent button's prompt names a selection or a
+    /// sibling).
+    pub scope: &'a dyn Scope,
+}
+
+/// What a pack may look up across the whole panel, lazily, at a press.
+pub trait Scope {
+    /// The item `key`, as some slice of the panel holds it, or as the host
+    /// resolves it now.
+    fn item(&self, key: &str) -> Option<SliceItem>;
+
+    /// The slice the component in `slot` last resolved to.
+    fn slot(&self, slot: &str) -> Option<ModelSlice>;
+
+    /// Every component slot of the spec, in spec order (header entries
+    /// have none).
+    fn slots(&self) -> Vec<String>;
+}
+
+/// The scope of a pack drawn outside a panel (a test): nothing beyond its
+/// own slice.
+pub struct NoScope;
+
+impl Scope for NoScope {
+    fn item(&self, _key: &str) -> Option<SliceItem> {
+        None
+    }
+
+    fn slot(&self, _slot: &str) -> Option<ModelSlice> {
+        None
+    }
+
+    fn slots(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 impl PackCx<'_> {

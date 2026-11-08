@@ -20,14 +20,14 @@ header:
         agent: sprite-artist
         item: hero/hop-the-frog
         label: Regenerate
-        prompt: Regenerate the sprite with muse-image-1.0
+        prompt: "Regenerate {{item.title}}'s sprite with muse-image-1.0.{{#item.description}} They look like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current look.{{/item.description}}"
         slot: sprite
   - controllers:
       - pack: ctl.invoke
         agent: godot-developer
         item: hero/hop-the-frog
         label: Ask developer
-        prompt: Wire hop feel in scripts/player/ and scenes/player/ for hero/hop-the-frog
+        prompt: "Wire hop feel in scripts/player/ and scenes/player/ for {{item.title}}.{{#item.hop_speed}} Hop speed: {{item.hop_speed}} px/s.{{/item.hop_speed}}{{#item.hop_height}} Hop height: {{item.hop_height}} px.{{/item.hop_height}}"
   - controllers:
       - pack: ctl.run
         command: command/tune-frog-hero-feel

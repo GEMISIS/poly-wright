@@ -42,6 +42,7 @@ pub mod pack;
 pub mod packs;
 pub mod panel;
 pub mod playback;
+pub mod prompt;
 pub mod registry;
 pub mod selection;
 pub mod states;
@@ -52,7 +53,8 @@ pub mod views;
 
 pub use host::{FrameOutput, PanelHost, RefreshRequest, Submission};
 pub use pack::{
-    ControllerPack, InvokeRequest, PackCx, PackOutput, PendingCreate, RunRequest, SelectionWrite,
+    ControllerPack, InvokeRequest, NoScope, PackCx, PackOutput, PendingCreate, RunRequest, Scope,
+    SelectionWrite,
 };
 pub use panel::PanelView;
 pub use registry::Registry;

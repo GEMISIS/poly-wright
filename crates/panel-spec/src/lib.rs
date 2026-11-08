@@ -35,6 +35,7 @@ pub mod shape;
 pub mod slice;
 pub mod spec;
 pub mod suggest;
+pub mod template;
 pub mod validate;
 pub mod yaml;
 
@@ -49,5 +50,6 @@ pub use model::{AgentKinds, EditPolicy, KindInfo, ModelInfo};
 pub use shape::Shape;
 pub use slice::{Actor, ModelSlice, Mutation, MutationKind, Origin, ViewState};
 pub use spec::{ComponentInstance, Layout, PackRef, PanelSpec, SelectionDecl};
+pub use template::{Template, TemplateError};
 pub use validate::{ValidateOptions, validate, validate_all, validate_with};
 pub use yaml::{from_yaml, parse_panel, to_canonical_yaml};

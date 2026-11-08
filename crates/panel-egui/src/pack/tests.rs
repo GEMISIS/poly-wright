@@ -134,6 +134,7 @@ fn a_pack_that_does_nothing_draws_nothing_and_emits_nothing() {
                 binding: None,
                 props: crate::tests::no_props(),
                 playback: Default::default(),
+                scope: &crate::pack::NoScope,
             };
             let slice = ModelSlice::Pending;
             assert!(!pack.has_affordances(&cx, &slice));

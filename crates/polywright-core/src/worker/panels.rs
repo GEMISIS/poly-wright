@@ -130,6 +130,19 @@ pub enum PanelCommand {
         /// The problems, as the panel shows them.
         errors: Vec<PanelError>,
     },
+    /// The user edited an agent button's prompt template in the Spec
+    /// drawer: checked, and saved into the panel's spec as a new version.
+    /// Problems come back as [`PanelEvent::Refused`].
+    EditPrompt {
+        /// The panel.
+        panel: String,
+        /// The button's component instance: its slot, or `header[0]`.
+        instance: String,
+        /// Which of the instance's controllers the button is.
+        pack: usize,
+        /// The template, as the user wrote it.
+        template: String,
+    },
     /// The panel's view state changed: kept on this machine, written once
     /// changes settle.
     SaveViewState {
@@ -270,8 +283,10 @@ pub struct SliceRequest {
 pub struct InvokeAsk {
     /// The agent, by id.
     pub agent: String,
-    /// What the user typed (or the pack's preset prompt).
+    /// The prompt, rendered from the button's template at the press.
     pub prompt: String,
+    /// The template it was rendered from, as the panel's spec wrote it.
+    pub template: String,
     /// The keys of the items it works on: the button's fixed `item`, or
     /// what the component is bound to.
     pub items: Vec<String>,

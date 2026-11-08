@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 
 use super::{Rig, Setup};
 use crate::screens::project::panels::{
-    ALWAYS_ALLOW, ASK_FIX, BROKEN, DENY, PROBLEMS, RUN_ONCE, SPEC, STALE_BADGE, STOP,
+    ALWAYS_ALLOW, ASK_FIX, BROKEN, CANCEL_PROMPT, DENY, EDIT_PROMPT, PROBLEMS, PROMPT,
+    PROMPT_FIELD, RUN_ONCE, SAVE_PROMPT, SPEC, STALE_BADGE, STOP,
 };
 use crate::tests::fixtures::view;
 
@@ -640,6 +641,8 @@ selections:
 header:
   - controllers: [{ pack: ctl.create, kind: brand_asset, select: asset, label: New asset }]
   - controllers: [{ pack: ctl.run, command: command/tests, label: Run tests }]
+  - controllers: [{ pack: ctl.invoke, agent: writer }]
+  - controllers: [{ pack: ctl.invoke, agent: writer, label: Broken, prompt: \"{{item.nope}}\" }]
 components:
   - slot: assets
     component: view.table
@@ -1418,4 +1421,90 @@ fn a_pending_heavy_binding_sends_refresh_with_its_request_only_on_a_click() {
     };
     assert_eq!(panel, "brand");
     assert_eq!(requests, asked);
+}
+
+#[test]
+fn the_spec_drawer_shows_each_buttons_prompt_with_its_preview_and_edits_it_in_place() {
+    let _trace = tracing_guard();
+    let spec = panel_spec::parse_panel(GESTURES).unwrap();
+    let panel = HostedPanel {
+        spec: Some(Arc::new(spec)),
+        ..hosted(Vec::new())
+    };
+    let mut rig = rig_in(false, panel, GESTURES);
+    for _ in 0..3 {
+        let asked = panel_commands(&rig);
+        answer(&mut rig, &asked, &brand_slices);
+    }
+    rig.reveal_and_click(SPEC);
+    // The button's template and what it renders to now; a button with no
+    // label or template yet is listed by its agent, rendering nothing.
+    assert!(rig.has_label_containing(&format!("{PROMPT} · Ask painter")));
+    assert!(rig.has_label_containing(&format!("{PROMPT} · Ask writer")));
+    // One whose template names what the panel hasn't shows why instead.
+    assert!(rig.has_label_containing("{{item.nope}} names nothing this panel has"));
+    assert!(rig.has_label_containing("Bluer"));
+    assert!(rig.has_label_containing(&format!("{}: Bluer", crate::widgets::PREVIEW)));
+    // Edit: the editor opens on the template; the preview follows what
+    // is typed, from the table's items; Cancel puts it away unsaved.
+    rig.reveal_and_click(&format!("{EDIT_PROMPT} (Ask painter)"));
+    rig.type_into(
+        egui::accesskit::Role::MultilineTextInput,
+        PROMPT_FIELD,
+        ": {{#items}}{{title}}; {{/items}}",
+    );
+    settle(&mut rig);
+    assert!(
+        rig.has_label_containing("Bluer: Honolulu shoreline; Logo;"),
+        "the preview renders from the items"
+    );
+    rig.reveal_and_click(&format!("{CANCEL_PROMPT} (Ask painter)"));
+    assert!(!rig.has_label(PROMPT_FIELD));
+    assert!(
+        !panel_commands(&rig)
+            .iter()
+            .any(|command| matches!(command, PanelCommand::EditPrompt { .. }))
+    );
+    // Edit again: a template naming what the panel hasn't can't be saved;
+    // a good one goes to the worker with the button's place.
+    rig.reveal_and_click(&format!("{EDIT_PROMPT} (Ask painter)"));
+    rig.type_into(
+        egui::accesskit::Role::MultilineTextInput,
+        PROMPT_FIELD,
+        " {{item.nope}}",
+    );
+    settle(&mut rig);
+    assert!(rig.has_label_containing("{{item.nope}}"));
+    assert!(rig.control(SAVE_PROMPT).accesskit_node().is_disabled());
+    for _ in 0.." {{item.nope}}".len() {
+        rig.harness.key_press(egui::Key::Backspace);
+    }
+    rig.type_into(
+        egui::accesskit::Role::MultilineTextInput,
+        PROMPT_FIELD,
+        " {{#items}}{{title}}{{/items}}",
+    );
+    settle(&mut rig);
+    rig.reveal_and_click(SAVE_PROMPT);
+    let sent = panel_commands(&rig);
+    let edit = sent.iter().find_map(|command| match command {
+        PanelCommand::EditPrompt {
+            panel,
+            instance,
+            pack,
+            template,
+        } => Some((panel.clone(), instance.clone(), *pack, template.clone())),
+        _ => None,
+    });
+    assert_eq!(
+        edit,
+        Some((
+            "brand".to_owned(),
+            "assets".to_owned(),
+            1,
+            "Bluer {{#items}}{{title}}{{/items}}".to_owned()
+        )),
+        "{sent:?}"
+    );
+    assert!(!rig.has_label(PROMPT_FIELD), "saved, the editor closes");
 }

@@ -43,7 +43,7 @@ header:
         agent: composer
         item: $level
         label: Regenerate track
-        prompt: Regenerate a 60s seamless music loop with lyria-3-clip-preview
+        prompt: "Regenerate a 60s seamless music loop for {{item.title}} with lyria-3-clip-preview.{{#item.description}} The level plays like: {{item.description}}.{{/item.description}}"
         slot: music
   - component: view.agent_status
     bind:
@@ -53,7 +53,7 @@ header:
         agent: sound-designer
         item: $sfx
         label: Regenerate effect
-        prompt: Regenerate this sound effect to fit its trigger
+        prompt: "Regenerate {{item.title}}{{#item.trigger}} to fit its {{item.trigger}} trigger{{/item.trigger}}.{{#item.description}} It should sound like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current sound.{{/item.description}}"
         slot: audio
   - controllers:
       - pack: ctl.create
@@ -64,7 +64,7 @@ header:
         agent: godot-developer
         item: $sfx
         label: Wire trigger in code
-        prompt: Wire this sound effect trigger in code
+        prompt: "Wire the {{item.title}} sound effect's{{#item.trigger}} {{item.trigger}}{{/item.trigger}} trigger in code"
 components:
   - slot: music_list
     component: view.table

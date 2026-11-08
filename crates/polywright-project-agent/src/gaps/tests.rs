@@ -39,7 +39,7 @@ selections:
 bindings:
   lv: { item: \"level/one\" }
 header:
-  - controllers: [{ pack: ctl.invoke, agent: artist }]
+  - controllers: [{ pack: ctl.invoke, agent: artist, prompt: Go }]
 components:
   - slot: list
     component: view.table
@@ -472,7 +472,7 @@ const DASHBOARD: &str = "panel_id: dash
 title: Dash
 layout: main
 header:
-  - controllers: [{ pack: ctl.invoke, agent: artist }, { pack: ctl.run, command: command/test }]
+  - controllers: [{ pack: ctl.invoke, agent: artist, prompt: Go }, { pack: ctl.run, command: command/test }]
   - controllers: [ctl.run]
 components:
   - slot: main
@@ -504,7 +504,7 @@ fn an_agent_that_makes_items_needs_a_button_where_they_are_edited() {
     // A button where sprites are edited closes it.
     let with_button = SPRITES.replace(
         "controllers: [ctl.field_edit]",
-        "controllers: [ctl.field_edit, { pack: ctl.invoke, agent: artist }]",
+        "controllers: [ctl.field_edit, { pack: ctl.invoke, agent: artist, prompt: Go }]",
     );
     let found = gaps(&subjects, &specs(&[&with_button]), &BTreeMap::new());
     assert_eq!(found, ["The agent idle can be started from no panel."]);
@@ -683,10 +683,10 @@ selections:
   sfx: { kind: sound-effect, default: first }
 header:
   - controllers:
-      - { pack: ctl.invoke, agent: sound-designer, item: $sfx, label: Remake, slot: audio }
-      - { pack: ctl.invoke, agent: composer, item: $level, label: Recompose, slot: music }
-      - { pack: ctl.invoke, agent: mapper, item: level/two }
-      - { pack: ctl.invoke, agent: composer, item: $nothing, slot: music }
+      - { pack: ctl.invoke, agent: sound-designer, item: $sfx, label: Remake, slot: audio, prompt: Go }
+      - { pack: ctl.invoke, agent: composer, item: $level, label: Recompose, slot: music, prompt: Go }
+      - { pack: ctl.invoke, agent: mapper, item: level/two, prompt: Go }
+      - { pack: ctl.invoke, agent: composer, item: $nothing, slot: music, prompt: Go }
 components:
   - slot: table
     component: view.table

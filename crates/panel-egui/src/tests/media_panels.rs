@@ -41,7 +41,7 @@ components:
       - ctl.pixel_edit
       - { pack: ctl.select_region, into: region }
       - { pack: ctl.invoke, agent: brand-asset-maker, slice: $region,
-          hint: "What to change in the selected area", label: "Generate content" }
+          prompt: "Change {{item.title}}{{#selection.region}} in the selected area{{/selection.region}}", label: "Generate content" }
   - slot: details
     component: view.field_grid
     bind: { item: $asset }
@@ -140,21 +140,10 @@ fn dragging_on_the_canvas_selects_a_region_and_the_agent_gets_it() {
     };
     assert!(w >= 1.0 && h >= 1.0);
     assert!(harness.query_by_label(&describe(&picked)).is_some());
-    // Generate content asks for the prompt, then carries the item and
-    // the region.
+    // Generate content renders its prompt from the item and the region,
+    // and carries both, in one click.
     harness
         .get_by_role_and_label(Role::Button, "Generate content")
-        .click();
-    harness.run_ok();
-    let prompt = "What to change in the selected area";
-    harness.get_by_label(prompt).focus();
-    harness.run_ok();
-    harness
-        .get_by_label(prompt)
-        .type_text("Make the sky warmer");
-    harness.run_ok();
-    harness
-        .get_by_role_and_label(Role::Button, crate::packs::invoke::START)
         .click();
     harness.run_ok();
     let taken = harness.state_mut().taken();
@@ -162,7 +151,11 @@ fn dragging_on_the_canvas_selects_a_region_and_the_agent_gets_it() {
     assert_eq!(ask.agent, "brand-asset-maker");
     assert_eq!(ask.items, [HONOLULU]);
     assert_eq!(ask.region, Some(picked));
-    assert_eq!(ask.prompt, "Make the sky warmer");
+    assert_eq!(
+        ask.prompt,
+        "Change Honolulu shoreline reference in the selected area"
+    );
+    assert!(ask.template.starts_with("Change {{item.title}}"));
     // Selecting is never a mutation.
     assert!(taken.submissions.is_empty());
     // Clear selection clears it, and says the whole image applies.

@@ -3708,7 +3708,12 @@ fn the_panel_guides_buttons_pass_the_check() {
     let guide = guide::panel_guide();
     for said in [
         "{pack: ctl.run, command: command/test, label: Run tests}",
-        "{pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: \"Redraw the sheet\", label: Regenerate}",
+        "{pack: ctl.invoke, agent: sprite-artist, item: sprite/frog, slot: sheet, prompt: \"Redraw {{item.title}}'s sheet\", label: Regenerate}",
+        "`prompt` is required: a Mustache template rendered at the press",
+        "`{{#name}}...{{/name}}` renders when it is set",
+        "`{{^name}}...{{/name}}` renders when it is empty",
+        "Inside `{ }` flow YAML a template must be quoted",
+        "{{#item.description}} They look like: {{item.description}}.{{/item.description}}{{^item.description}} Keep the current look.{{/item.description}}",
         "add no status line",
         "never ctl.create",
         "a job that runs a command gets its Run button",
@@ -3721,7 +3726,11 @@ fn the_panel_guides_buttons_pass_the_check() {
     let model = MemoryModel::new()
         .with_kind(
             "sprite",
-            KindInfo::new(Shape::record([("name", Shape::Text)])).part("sheet", "image/png"),
+            KindInfo::new(Shape::record([
+                ("title", Shape::Text),
+                ("description", Shape::Text),
+            ]))
+            .part("sheet", "image/png"),
         )
         .with_kind("command", KindInfo::new(Shape::any_record()))
         .with_item("sprite/frog")
@@ -3774,8 +3783,9 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // Small: the catalog in brief, never the old 53 KB guide. A kilobyte
     // more for the tileset-editor preset (live run 11: a tile set's tiles
     // had nothing to paint them in), and a line for the New button a kind
-    // of several items gets (live run 12).
-    assert!(guide.len() < 18_100, "{} bytes", guide.len());
+    // of several items gets (live run 12). A paragraph more for the agent
+    // button's required prompt template: its tags, roots and fallback idiom.
+    assert!(guide.len() < 19_400, "{} bytes", guide.len());
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)

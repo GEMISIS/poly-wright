@@ -594,10 +594,10 @@ selections:
 header:
   - component: view.agent_status
     bind: { item: agent/composer }
-  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose }]
+  - controllers: [{ pack: ctl.invoke, agent: composer, item: $track, slot: content, label: Compose, prompt: Go }]
   - component: view.agent_status
     bind: { item: agent/designer }
-  - controllers: [{ pack: ctl.invoke, agent: designer, item: $sfx, slot: content, label: Design }]
+  - controllers: [{ pack: ctl.invoke, agent: designer, item: $sfx, slot: content, label: Design, prompt: Go }]
   - component: view.agent_status
     bind: { item: agent/helper }
   - component: view.agent_status
