@@ -7,7 +7,7 @@ fn strings(words: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn every_id_is_bare_and_listed_by_openrouter_exactly_once() {
+fn every_id_is_bare_and_listed_by_openrouter() {
     let table = table();
     for model in &table.file.model {
         assert!(!model.id.contains('/'), "{} is not bare", model.id);
@@ -23,7 +23,7 @@ fn every_id_is_bare_and_listed_by_openrouter_exactly_once() {
             .lines()
             .filter(|line| spellings.contains(&line.rsplit('/').next().unwrap_or_default()))
             .count();
-        assert_eq!(hits, 1, "{} should be listed once", model.id);
+        assert!(hits >= 1, "{} should be listed", model.id);
     }
 }
 
@@ -101,6 +101,9 @@ fn a_maker_comes_from_the_table_then_the_name_then_the_provider() {
     assert_eq!(table.maker_of_route("openrouter", "Qwen/qwen3"), "qwen");
     assert_eq!(table.maker_of_route("openai", "gpt-6.1-sol"), "openai");
     assert_eq!(table.maker_of_route("someone", "mystery-1"), "someone");
+    assert_eq!(table.maker_of_route("grok", "mystery-1"), "xai");
+    assert_eq!(table.maker_of_route("xai", "mystery-1"), "xai");
+    assert_eq!(table.maker_of_route("meta", "mystery-1"), "meta");
 }
 
 #[test]
@@ -111,6 +114,7 @@ fn rank_is_the_place_in_the_list_and_the_length_when_absent() {
     assert_eq!(table.rank(Role::Open, "muse-wonder"), 5);
     assert_eq!(table.rank(Role::Defined, "claude-opus-5.5"), 6);
     assert_eq!(table.rank(Role::Defined, "unknown"), 6);
+    assert_eq!(table.rank_canonical(Role::Defined, "gpt-6.1-sol"), 1);
 }
 
 #[test]

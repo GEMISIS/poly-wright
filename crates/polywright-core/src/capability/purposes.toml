@@ -6,7 +6,10 @@
 # pattern  glob (`*` only) on the lowercase model id, without a gateway's vendor
 # serves   purposes it is made for (verified for these)
 # avoid    purposes it is known not to do, though its types overlap
-# provider the Leviath provider that serves the family
+# exclude  globs of ids the row does not cover though `pattern` does
+# provider the Leviath provider that serves the family (Leviath's provider id:
+#          `grok` for xAI's sign-in, where roles.toml families use maker names
+#          such as `xai`)
 # family   what to call it when offering to connect the provider
 # key_url  where the user makes a key for it
 
@@ -153,54 +156,63 @@ keywords = ["illustration", "concept art", "portrait", "painting", "artwork", "p
 [[family]]
 pattern = "claude*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "anthropic"
 family = "Claude"
 
 [[family]]
 pattern = "gpt-5*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "openai"
 family = "GPT"
 
 [[family]]
 pattern = "gpt-6*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "openai"
 family = "GPT"
 
 [[family]]
 pattern = "gemini*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "google"
 family = "Gemini"
 
 [[family]]
 pattern = "kimi*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "moonshot"
 family = "Kimi"
 
 [[family]]
 pattern = "grok-4*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "grok"
 family = "Grok"
 
 [[family]]
 pattern = "deepseek*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "deepseek"
 family = "DeepSeek"
 
 [[family]]
 pattern = "glm*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "zhipu"
 family = "GLM"
 
 [[family]]
 pattern = "qwen*"
 serves = ["code", "prose"]
+exclude = ["*image*", "*omni*", "*audio*", "*realtime*", "*banana*", "*transcribe*", "*tts*", "*lyria*", "*veo*", "*imagen*"]
 provider = "qwen"
 family = "Qwen"
 

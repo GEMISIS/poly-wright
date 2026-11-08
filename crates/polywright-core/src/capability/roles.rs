@@ -175,6 +175,17 @@ const PREFIXES: [(&str, &str); 16] = [
     ("llama", "meta"),
 ];
 
+/// A provider's id (Leviath's: `grok` is xAI's sign-in, `xai` its keyed
+/// provider) and the maker it is, where it is a maker's own.
+const PROVIDERS: [(&str, &str); 6] = [
+    ("grok", "xai"),
+    ("xai", "xai"),
+    ("meta", "meta"),
+    ("anthropic", "anthropic"),
+    ("openai", "openai"),
+    ("google", "google"),
+];
+
 /// A gateway's vendor prefix and the maker it names, where they differ.
 const VENDORS: [(&str, &str); 4] = [
     ("moonshotai", "moonshot"),
@@ -235,7 +246,9 @@ impl Roles {
     }
 
     /// The maker of a route: a gateway's `vendor/` prefix wins, then the
-    /// maker the model's name says, then the provider itself.
+    /// maker the model's name says, then the maker the provider is
+    /// (`grok` and `xai` are both xAI). A gateway route with no vendor prefix
+    /// and a name no maker is known by yields the provider's id.
     pub fn maker_of_route(&self, provider: &str, model: &str) -> String {
         if let Some((vendor, _)) = model.split_once('/') {
             let vendor = vendor.to_ascii_lowercase();
@@ -244,13 +257,21 @@ impl Roles {
                 .find(|(spelling, _)| *spelling == vendor)
                 .map_or(vendor, |(_, family)| (*family).to_string());
         }
-        self.family_of(model).unwrap_or(provider).to_string()
+        let own = PROVIDERS
+            .iter()
+            .find(|(id, _)| *id == provider)
+            .map_or(provider, |(_, family)| *family);
+        self.family_of(model).unwrap_or(own).to_string()
     }
 
     /// Where `bare` stands in `role`'s list; the list's length when absent.
     pub fn rank(&self, role: Role, bare: &str) -> usize {
+        self.rank_canonical(role, self.canonical(bare))
+    }
+
+    /// [`Roles::rank`] for an id already folded by [`Roles::canonical`].
+    pub fn rank_canonical(&self, role: Role, id: &str) -> usize {
         let list = &self.file.roles[&role];
-        let id = self.canonical(bare);
         list.iter()
             .position(|named| named == id)
             .unwrap_or(list.len())

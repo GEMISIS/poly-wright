@@ -9,9 +9,10 @@
 //!   the route the user's provider order gives it. A stage whose work is
 //!   open ([`Clarity::Open`]) runs on Muse Wonder ([`MUSE_WONDER`]) instead
 //!   when it is set up and fits, Muse Spark when it isn't.
-//! - **Anything else**: the configured model that covers every type, a Muse
-//!   model first (such as `muse-image-1.0` for pictures), then the user's
-//!   provider order, then the lowest price.
+//! - **Anything else**: the configured model that covers every type, ranked
+//!   by its place in the stage's role list ([`roles`]), then the user's
+//!   provider order, then the lowest price. (The Muse text pre-pass above is
+//!   scheduled for removal in a later slice.)
 //! - **Only some of what it reads**: an agent's stage still runs on the
 //!   model that makes what it makes, or, when it makes nothing, the text
 //!   model that reads the most. What it doesn't take reaches it as text
@@ -38,7 +39,9 @@ use super::{
     can_browse, connect_how, handles, make_purpose, purposes, suits_all,
 };
 
-/// Meta's text model, which every stage that reads and writes text runs on.
+/// Meta's text model, the last resort of the defined and fast role lists.
+/// The Muse text pre-pass in [`resolve`] still runs stages on it first; that
+/// is scheduled for removal in a later slice.
 pub const MUSE_SPARK: &str = "muse-spark-1.3";
 
 /// Meta's deeper text model, for a stage whose work is open: investigating
@@ -361,8 +364,9 @@ pub fn stand_ins(need: &StageNeed, pick: &StagePick, catalog: &Catalog<'_>) -> V
 
 /// How good a fitting model is: lower is better. One made for the purpose
 /// of what the stage writes (media, or text for `code` or `prose`) comes
-/// before one nothing is known of, then Meta's Muse models (a model
-/// choice, on whichever provider serves them), then the user's order,
+/// before one nothing is known of, then its place in the role list of the
+/// stage's clarity ([`roles::Roles::rank_canonical`]; a model in no list comes
+/// after every one in it), then the user's order,
 /// then the lowest price, with an unpriced model last. Prices compare within
 /// one basis (per million tokens, per image, per second of video): models
 /// charged on different bases, which cannot be converted into one another,
@@ -381,7 +385,7 @@ pub(crate) fn key<'a>(
     });
     (
         suits_all(model, needs).max(text),
-        roles::table().rank(role, bare_id(&model.model)),
+        roles::table().rank_canonical(role, bare_id(&model.model)),
         place(order, &model.provider),
         rate.is_none(),
         basis,

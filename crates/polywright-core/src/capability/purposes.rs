@@ -50,6 +50,9 @@ struct Family {
     serves: Vec<String>,
     #[serde(default)]
     avoid: Vec<String>,
+    /// Globs of ids the row does not cover, though `pattern` does.
+    #[serde(default)]
+    exclude: Vec<String>,
     provider: String,
     family: String,
     #[serde(default)]
@@ -152,7 +155,9 @@ pub fn fitness(model: &str, purpose: &str) -> Fitness {
     let kin: Vec<&Family> = PURPOSES
         .family
         .iter()
-        .filter(|family| glob(&family.pattern, &id))
+        .filter(|family| {
+            glob(&family.pattern, &id) && !family.exclude.iter().any(|skip| glob(skip, &id))
+        })
         .collect();
     let listed = |words: &[String]| words.iter().any(|word| normalize(word) == purpose);
     if kin.iter().any(|family| listed(&family.serves)) {

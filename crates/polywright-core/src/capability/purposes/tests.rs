@@ -313,3 +313,32 @@ fn the_text_makers_of_the_role_lists_are_verified_for_code_and_prose() {
         assert!(providers.contains(&provider.to_string()), "{provider}");
     }
 }
+
+#[test]
+fn no_media_model_of_the_snapshot_is_verified_for_code_or_prose() {
+    let ids = include_str!("../roles/openrouter_ids.txt");
+    let media = [
+        "image",
+        "omni",
+        "audio",
+        "realtime",
+        "banana",
+        "transcribe",
+        "tts",
+        "lyria",
+        "veo",
+        "imagen",
+    ];
+    let mut seen = 0;
+    for id in ids.lines() {
+        let bare = id.rsplit('/').next().unwrap_or(id);
+        if media.iter().any(|word| bare.contains(word)) {
+            seen += 1;
+            for purpose in ["code", "prose"] {
+                assert_ne!(fitness(bare, purpose), Fitness::Verified, "{bare}");
+            }
+        }
+    }
+    assert!(seen > 10);
+    assert_eq!(fitness("gemini-3.1-pro-preview", "code"), Fitness::Verified);
+}
