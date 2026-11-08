@@ -1,0 +1,242 @@
+//! The outputs: `report.md`, `report.json` and `roles.proposed.toml`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+
+use crate::candidates::bare;
+use crate::score::{Choice, ModelScore, TaskRun};
+
+/// One role's results.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoleReport {
+    /// The role.
+    pub role: String,
+    /// Each model's numbers, best quality first.
+    pub scores: Vec<ModelScore>,
+    /// The proposed order.
+    pub choice: Choice,
+    /// Model → its judge.
+    pub judges: BTreeMap<String, String>,
+    /// Every run, by model.
+    pub runs: BTreeMap<String, Vec<TaskRun>>,
+}
+
+/// The whole bake-off.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    /// When it started (local time).
+    pub started: String,
+    /// Repeats per task.
+    pub runs_per_task: u32,
+    /// The spend cap, in USD.
+    pub max_spend: f64,
+    /// What was spent, in USD (fresh requests only; cached ones are free).
+    pub spent: f64,
+    /// Why it stopped early, when it did.
+    pub aborted: Option<String>,
+    /// Each role.
+    pub roles: Vec<RoleReport>,
+}
+
+/// Seconds, from milliseconds, to one decimal.
+fn secs(ms: f64) -> String {
+    format!("{:.1}s", ms / 1000.0)
+}
+
+/// The Markdown report.
+pub fn markdown(report: &Report) -> String {
+    let mut md = format!(
+        "# Model bake-off, {}\n\n{} run(s) per task. Spent ${:.4} of a ${:.2} cap.\n",
+        report.started, report.runs_per_task, report.spent, report.max_spend
+    );
+    if let Some(why) = &report.aborted {
+        md.push_str(&format!(
+            "\n**Stopped early: {why}.** The numbers below cover only the runs that finished.\n"
+        ));
+    }
+    md.push_str(
+        "\nQuality is 0-100 (objective checks blended with the judge's rubric). The order puts \
+         quality first; a model less than 1 point behind the best that is at least 1.5x faster \
+         takes its place. Fallbacks alternate family, carry two OpenAI ids, and end with one \
+         Meta id.\n",
+    );
+    for role in &report.roles {
+        md.push_str(&format!("\n## {}\n\n", role.role));
+        md.push_str(
+            "| Model | Quality | p50 latency | Tokens/s | Cost (USD) | Failures | Judge |\n",
+        );
+        md.push_str("|---|---:|---:|---:|---:|---:|---|\n");
+        for s in &role.scores {
+            let judge = role.judges.get(&s.model).map_or("-", |j| bare(j));
+            let ungraded = match s.ungraded {
+                0 => String::new(),
+                n => format!(" ({n} ungraded)"),
+            };
+            md.push_str(&format!(
+                "| {} | {:.1} | {} | {:.0} | {:.4} | {}/{}{ungraded} | {judge} |\n",
+                bare(&s.model),
+                s.quality,
+                secs(s.p50_latency_ms),
+                s.tokens_per_sec,
+                s.cost,
+                s.failures,
+                s.runs,
+            ));
+        }
+        md.push_str(&format!(
+            "\n**Proposed order:** `{}`\n",
+            role.choice.bare_order().join("`, `")
+        ));
+        for swap in &role.choice.swaps {
+            md.push_str(&format!("\n- Swap: {swap}"));
+        }
+        for warning in &role.choice.warnings {
+            md.push_str(&format!("\n- Warning: {warning}"));
+        }
+        if !role.choice.swaps.is_empty() || !role.choice.warnings.is_empty() {
+            md.push('\n');
+        }
+        let failures: Vec<String> =
+            role.runs
+                .iter()
+                .flat_map(|(model, runs)| {
+                    runs.iter().filter_map(move |r| {
+                        r.failure.as_ref().or(r.judge_error.as_ref()).map(|why| {
+                            format!("- {} {} run {}: {why}", bare(model), r.task, r.run + 1)
+                        })
+                    })
+                })
+                .collect();
+        if !failures.is_empty() {
+            md.push_str(&format!("\nFailures:\n{}\n", failures.join("\n")));
+        }
+    }
+    md
+}
+
+/// The proposed roles table, as TOML (`[roles] defined = [...]`).
+pub fn roles_toml(report: &Report) -> String {
+    let mut text = format!(
+        "# Proposed by the bake-off of {}; approve by hand before copying into the roles table.\n\n[roles]\n",
+        report.started
+    );
+    for role in &report.roles {
+        let ids: Vec<String> = role
+            .choice
+            .bare_order()
+            .iter()
+            .map(|id| format!("\"{id}\""))
+            .collect();
+        text.push_str(&format!("{} = [{}]\n", role.role, ids.join(", ")));
+    }
+    text
+}
+
+/// Write the three outputs into `out`.
+pub fn write(out: &Path, report: &Report) -> Result<()> {
+    std::fs::create_dir_all(out)?;
+    std::fs::write(out.join("report.md"), markdown(report))?;
+    std::fs::write(
+        out.join("report.json"),
+        serde_json::to_string_pretty(report)?,
+    )?;
+    std::fs::write(out.join("roles.proposed.toml"), roles_toml(report))?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report() -> Report {
+        let scores = vec![
+            ModelScore {
+                model: "openai/gpt-6.1-sol".into(),
+                quality: 91.5,
+                p50_latency_ms: 6000.0,
+                tokens_per_sec: 80.0,
+                cost: 0.01,
+                failures: 0,
+                ungraded: 1,
+                runs: 2,
+            },
+            ModelScore {
+                model: "meta/muse-spark-1.3".into(),
+                quality: 70.0,
+                p50_latency_ms: 2000.0,
+                ..ModelScore::default()
+            },
+        ];
+        let mut runs = BTreeMap::new();
+        runs.insert(
+            "meta/muse-spark-1.3".to_owned(),
+            vec![TaskRun {
+                task: "fast/a".into(),
+                failure: Some("timed out".into()),
+                ..TaskRun::default()
+            }],
+        );
+        Report {
+            started: "2026-11-08 14:00".into(),
+            runs_per_task: 1,
+            max_spend: 5.0,
+            spent: 1.25,
+            aborted: Some("the spend cap was reached".into()),
+            roles: vec![RoleReport {
+                role: "fast".into(),
+                choice: crate::score::choose(&scores),
+                scores,
+                judges: BTreeMap::from([(
+                    "openai/gpt-6.1-sol".to_owned(),
+                    "anthropic/claude-opus-5.5".to_owned(),
+                )]),
+                runs,
+            }],
+        }
+    }
+
+    #[test]
+    fn the_markdown_has_a_table_order_reasons_and_failures() {
+        let md = markdown(&report());
+        for said in [
+            "Spent $1.2500 of a $5.00 cap",
+            "Stopped early: the spend cap was reached",
+            "## fast",
+            "| gpt-6.1-sol | 91.5 | 6.0s | 80 | 0.0100 | 0/2 (1 ungraded) | claude-opus-5.5 |",
+            "| muse-spark-1.3 | 70.0 | 2.0s |",
+            "**Proposed order:** `gpt-6.1-sol`, `muse-spark-1.3`",
+            "- Warning: only 1 OpenAI id(s)",
+            "- muse-spark-1.3 fast/a run 1: timed out",
+        ] {
+            assert!(md.contains(said), "{said}\n{md}");
+        }
+    }
+
+    #[test]
+    fn the_roles_file_is_bare_ids_and_parses() {
+        let text = roles_toml(&report());
+        assert!(
+            text.contains("fast = [\"gpt-6.1-sol\", \"muse-spark-1.3\"]"),
+            "{text}"
+        );
+        let parsed: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(parsed["roles"]["fast"][1].as_str(), Some("muse-spark-1.3"));
+    }
+
+    #[test]
+    fn writing_puts_three_files_and_the_json_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("nested/out");
+        write(&out, &report()).unwrap();
+        for file in ["report.md", "report.json", "roles.proposed.toml"] {
+            assert!(out.join(file).is_file(), "{file}");
+        }
+        let back: Report =
+            serde_json::from_str(&std::fs::read_to_string(out.join("report.json")).unwrap())
+                .unwrap();
+        assert_eq!(back, report());
+    }
+}

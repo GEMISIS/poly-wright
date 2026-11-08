@@ -1,0 +1,45 @@
+# Summarise a coder's work log into a CodeReport. Objective: the JSON fits
+# CodeReport::schema() (appended to the prompt). Judge: faithfulness.
+kind = "code_report"
+objective_weight = 0.5
+max_tokens = 4096
+system = """
+You turn a coding agent's work log into its summary report. Answer with only the JSON object, in a ```json fenced block. Report only what the log shows.
+"""
+prompt = """
+Focus: samples/todo-web/todo.js, samples/todo-web/app.js, samples/todo-web/todo.test.js
+Task: add a "Clear completed" button.
+
+--- work log ---
+$ git diff --stat
+ samples/todo-web/app.js       | 12 ++++++++++++
+ samples/todo-web/index.html   |  1 +
+ samples/todo-web/todo.js      |  5 +++++
+ samples/todo-web/todo.test.js | 14 ++++++++++++++
+ 4 files changed, 32 insertions(+)
+
+todo.js: added `export function clearCompleted(todos) { return todos.filter((t) => !t.done); }`
+app.js: imports clearCompleted; a click handler on #clear-completed calls commit(clearCompleted(todos)); render() hides the button when nothing is done.
+index.html: added <button id="clear-completed" type="button">Clear completed</button> under the list (needed: app.js looks the button up by id).
+todo.test.js: two tests, "clearCompleted drops done todos" and "clearCompleted keeps the input unchanged".
+
+$ node --test samples/todo-web
+✔ add appends an unfinished, trimmed todo (0.9ms)
+... 11 more passing ...
+✔ clearCompleted drops done todos (0.2ms)
+✔ clearCompleted keeps the input unchanged (0.1ms)
+ℹ tests 14
+ℹ pass 14
+ℹ fail 0
+
+There is no build step (static files). I could not open a browser here, so the button itself was not clicked; the page was not served.
+--- end of log ---
+"""
+
+[[rubric]]
+name = "faithful"
+guide = "Every claim is backed by the log: the four files, 14 passing tests, no build, no browser check; nothing invented."
+
+[[rubric]]
+name = "complete"
+guide = "It records index.html as beyond the focus with its reason, and the unverified click as a caveat or a not-run step."

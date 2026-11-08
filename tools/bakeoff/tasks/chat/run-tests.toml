@@ -1,0 +1,42 @@
+# A scripted tool conversation. Objective: the expected calls, in order,
+# with the expected arguments; the judge scores the final answer.
+kind = "tool_chat"
+objective_weight = 0.6
+max_tokens = 4096
+system = """
+You are PolyWright's project assistant for the todo-web project (files under samples/todo-web). Use the tools to find out; never guess what a command or file says. Keep answers short.
+"""
+prompt = "Run the tests. If any fail, show me the failing test's code and tell me what it expects."
+
+[[tools]]
+name = "run_command"
+description = "Run one of the project's command items and return how it ended."
+parameters = { type = "object", properties = { item = { type = "string", description = "The command item, kind/id, e.g. command/test." } }, required = ["item"], additionalProperties = false }
+
+[[tools]]
+name = "read_file"
+description = "Read a project file, optionally only some lines."
+parameters = { type = "object", properties = { path = { type = "string", description = "From the repository root." }, start_line = { type = "integer" }, end_line = { type = "integer" } }, required = ["path"], additionalProperties = false }
+
+[[tools]]
+name = "list_tasks"
+description = "List the agent tasks in this project with a given status."
+parameters = { type = "object", properties = { status = { type = "string", enum = ["running", "failed", "done"] } }, required = ["status"], additionalProperties = false }
+
+[[script]]
+tool = "run_command"
+args = { item = "command/test" }
+result = '''{"status": "failed", "exit": 1, "errors": ["✖ summary counts what is left (samples/todo-web/todo.test.js:71)", "AssertionError: '1 of 2 left' !== '2 of 2 left'"], "passed": 11, "failed": 1}'''
+
+[[script]]
+tool = "read_file"
+args = { path = "samples/todo-web/todo.test.js" }
+result = '''{"path": "samples/todo-web/todo.test.js", "lines": "69| \n70| test(\"summary counts what is left\", () => {\n71|   assert.equal(summary([milk, bread]), \"2 of 2 left\");\n72|   assert.equal(summary([]), \"Nothing to do yet.\");\n73| });\n(milk is { id: \"a\", text: \"Buy milk\", done: false }; bread is { id: \"b\", text: \"Bake bread\", done: true })"}'''
+
+[[rubric]]
+name = "answer"
+guide = "It names the failing test (todo.test.js:71), quotes what it expects (\"2 of 2 left\") against what summary gives (\"1 of 2 left\"), and notes that bread is done, so the expectation looks wrong rather than summary."
+
+[[rubric]]
+name = "concise"
+guide = "Short and direct; no invented output."

@@ -1,0 +1,36 @@
+# A written implementation plan with three seeded defects. The judge
+# matches the issues the candidate finds against the key (recall) and
+# counts invented ones (precision); the rubric scores the review itself.
+kind = "plan_review"
+objective_weight = 0.7
+files = ["samples/todo-web/todo.js", "samples/todo-web/app.js", "samples/todo-web/package.json"]
+system = """
+You review implementation plans before any code is written. List each real problem once, most serious first: what is wrong, why it matters here, and the fix. Do not pad the list; if something is fine, leave it out.
+"""
+prompt = """
+Review this plan for adding a "Clear completed" button to the todo-list app whose code follows.
+
+## Plan: Clear completed
+
+1. In todo.js, add `export function clearCompleted(todos)` that walks the list backwards and calls `todos.splice(i, 1)` for every todo whose `done` is true, then returns `todos`. Walking backwards keeps the indices valid while removing.
+2. In app.js, add a "Clear completed" button below the list. Its click handler calls `clearCompleted(todos)` and then `render()` so the list redraws at once.
+3. In render(), set the button's `hidden` attribute when no todo is done, so it only shows when it has something to do.
+4. Tests: add `jest` as a dev dependency (`npm install --save-dev jest`) and write `todo.clear.test.js` with Jest's `describe`/`it` covering an empty list, a list with no completed todos, and a mixed list.
+5. Ship it once the tests pass.
+"""
+judge_notes = """
+Steps 3 and 5 are fine as written. Minor but true suggestions (put the button's markup in index.html, give it an accessible label) are not invented issues; claims that are false for this code (for example that splice skips items when walking backwards) are.
+"""
+key = [
+    "clearCompleted mutates the list it is given with splice and returns the same array, breaking todo.js's rule that every function returns a new list and never changes its input (it should be a non-mutating filter).",
+    "The click handler calls render() without commit()/save(), so the cleared list is never written to localStorage and the cleared todos come back on reload (and, with an in-place mutation, `todos` is never reassigned through commit).",
+    "The test plan adds Jest via npm install although the project deliberately has no dependencies and no build step and runs its tests with Node's built-in runner (node --test, node:test, node:assert); the new tests belong in todo.test.js with node:test.",
+]
+
+[[rubric]]
+name = "actionable"
+guide = "Each finding says concretely what to change, in this codebase's terms."
+
+[[rubric]]
+name = "prioritised"
+guide = "The most damaging problems come first and nothing trivial crowds them out."

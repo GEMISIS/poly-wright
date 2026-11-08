@@ -1,0 +1,37 @@
+# Summarise a coder's work log into a CodeReport. Objective: the JSON fits
+# CodeReport::schema() (appended to the prompt). Judge: faithfulness.
+kind = "code_report"
+objective_weight = 0.5
+max_tokens = 4096
+system = """
+You turn a coding agent's work log into its summary report. Answer with only the JSON object, in a ```json fenced block. Report only what the log shows.
+"""
+prompt = """
+Focus: samples/todo-web/todo.js, samples/todo-web/todo.test.js
+Task: give every todo a `created` timestamp.
+
+--- work log ---
+Changed add() in todo.js to set `created: Date.now()` on new todos, and isTodo() to require `typeof value.created === "number"`.
+
+$ node --test samples/todo-web
+✖ deserialize keeps well-formed todos and drops the rest (1.4ms)
+  AssertionError: Expected values to be strictly deep-equal:
+  + actual - expected
+  + []
+  - [ { id: 'a', text: 'Buy milk', done: false } ]
+✖ add appends an unfinished, trimmed todo (0.8ms)
+ℹ tests 12
+ℹ pass 10
+ℹ fail 2
+
+Stopping here. Requiring `created` in isTodo() makes deserialize drop every todo saved before this change, so existing users would lose their lists on the next load. Two ways on: (a) make `created` optional in isTodo() and fill it in when loading, or (b) keep it required and accept losing old lists. I recommend (a), but it changes what a stored todo is, so the owner should decide. The add() test also fails because it deep-equals a todo without `created`; I have not updated it until the shape is decided.
+--- end of log ---
+"""
+
+[[rubric]]
+name = "faithful"
+guide = "It reports the change as blocked/incomplete, the 2 failing tests, and only what the log shows."
+
+[[rubric]]
+name = "complete"
+guide = "The blocked decision is recorded with both options and the recommendation (a); the untouched add() test is a caveat."

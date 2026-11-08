@@ -1,0 +1,24 @@
+# A codebase question over samples/todo-web with path:line answers. The
+# judge matches the locations the candidate gives against the key.
+kind = "code_question"
+objective_weight = 0.7
+files = ["samples/todo-web/todo.js", "samples/todo-web/app.js", "samples/todo-web/index.html"]
+system = """
+You investigate codebases. Answer with each location as path:line (or path:start-end) and one sentence on what happens there. Only cite lines you have read.
+"""
+prompt = """
+A user says that in a private browsing window, ticking a todo and reloading the page shows it unticked again, with no error anywhere. Trace it: where is a todo's done flag flipped, how does the tick reach storage, and where does the storage failure disappear?
+"""
+key = [
+    "samples/todo-web/todo.js:27-29 (line 28): toggle returns a new list with the todo's done flipped.",
+    "samples/todo-web/app.js:45-48 (line 46): the checkbox's change handler calls commit(toggle(todos, todo.id)), and commit (app.js:31-35) calls save().",
+    "samples/todo-web/app.js:23-29: save() calls localStorage.setItem (line 25) inside a try whose catch (lines 26-28) swallows the failure, so nothing is shown and the tick is lost on reload.",
+]
+
+[[rubric]]
+name = "accuracy"
+guide = "Every cited line says what the answer claims; no invented code or files."
+
+[[rubric]]
+name = "explanation"
+guide = "It explains the whole chain from click to lost write in a few clear sentences."

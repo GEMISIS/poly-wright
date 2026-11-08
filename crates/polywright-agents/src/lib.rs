@@ -68,7 +68,7 @@
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
 mod explorer;
-mod guide;
+pub mod guide;
 mod instructions;
 pub mod media_reader;
 mod model;

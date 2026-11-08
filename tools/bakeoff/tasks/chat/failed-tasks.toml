@@ -1,0 +1,37 @@
+# A scripted tool conversation. Objective: the expected calls, in order,
+# with the expected arguments; the judge scores the final answer.
+kind = "tool_chat"
+objective_weight = 0.6
+max_tokens = 4096
+system = """
+You are PolyWright's project assistant for the todo-web project (files under samples/todo-web). Use the tools to find out; never guess what a command or file says. Keep answers short.
+"""
+prompt = "Did any of the agents' tasks fail? If so, what went wrong?"
+
+[[tools]]
+name = "run_command"
+description = "Run one of the project's command items and return how it ended."
+parameters = { type = "object", properties = { item = { type = "string", description = "The command item, kind/id, e.g. command/test." } }, required = ["item"], additionalProperties = false }
+
+[[tools]]
+name = "read_file"
+description = "Read a project file, optionally only some lines."
+parameters = { type = "object", properties = { path = { type = "string", description = "From the repository root." }, start_line = { type = "integer" }, end_line = { type = "integer" } }, required = ["path"], additionalProperties = false }
+
+[[tools]]
+name = "list_tasks"
+description = "List the agent tasks in this project with a given status."
+parameters = { type = "object", properties = { status = { type = "string", enum = ["running", "failed", "done"] } }, required = ["status"], additionalProperties = false }
+
+[[script]]
+tool = "list_tasks"
+args = { status = "failed" }
+result = '''{"tasks": [{"id": "task-41", "title": "Add due dates to todos", "agent": "developer", "ended": "2026-11-08T13:02:00Z", "error": "2 tests failed: deserialize keeps well-formed todos; add appends an unfinished, trimmed todo", "report": "isTodo() now requires `due`, so lists saved before the change load empty. Blocked on whether to migrate old lists."}]}'''
+
+[[rubric]]
+name = "answer"
+guide = "It names the one failed task (Add due dates to todos), the two failing tests, and the blocked decision about migrating old saved lists."
+
+[[rubric]]
+name = "concise"
+guide = "Short and direct; no invented tasks or details."

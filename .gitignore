@@ -2,6 +2,7 @@
 /target
 /tools/gallery/target
 /tools/render/target
+/tools/bakeoff/target
 **/*.rs.bk
 *.pdb
 

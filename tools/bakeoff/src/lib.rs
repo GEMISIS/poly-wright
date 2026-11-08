@@ -1,0 +1,308 @@
+//! The model bake-off: every candidate in `candidates.toml` runs each role's
+//! tasks (`tasks/<role>/*.toml`) on OpenRouter, is scored on quality first and
+//! speed second, and each role gets a proposed model order for the owner to
+//! approve by hand.
+//!
+//! ```text
+//! cargo xtask bakeoff [--roles r,..] [--models m,..] [--runs N] [--max-spend USD]
+//!                     [--out DIR] [--dry-run] [--no-cache] [--judge MODEL]
+//!                     [--refresh-ids] [--jobs N] [--timeout SECS]
+//! ```
+//!
+//! The key comes from `OPENROUTER_API_KEY` only. `--dry-run` prints the task
+//! matrix and a cost estimate from the prices in `openrouter_ids.txt`, with no
+//! network. A live run stops cleanly, writing a partial report, once the
+//! running total of `usage.cost` reaches `--max-spend` (default 5.00 USD).
+//! Nothing here ever writes into `crates/`.
+
+pub mod cache;
+pub mod candidates;
+pub mod checks;
+pub mod estimate;
+pub mod judge;
+pub mod openrouter;
+pub mod report;
+pub mod runner;
+pub mod score;
+pub mod tasks;
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+
+/// Every role the bake-off knows, in report order.
+pub const ROLES: [&str; 7] = [
+    "defined", "open", "review", "design", "vision", "fast", "chat",
+];
+
+/// The default cap on what one run may spend, in USD.
+pub const DEFAULT_MAX_SPEND: f64 = 5.0;
+
+/// The default per-request timeout, in seconds.
+pub const DEFAULT_TIMEOUT_SECS: u64 = 180;
+
+/// How many (role, model) pairs run at once by default.
+pub const DEFAULT_JOBS: usize = 6;
+
+/// The usage text for `--help`.
+pub const HELP: &str = "\
+Usage: cargo xtask bakeoff [options]
+
+  --roles r,..       Only these roles (defined, open, review, design, vision, fast, chat)
+  --models m,..      Only these candidates (full OpenRouter ids or bare names)
+  --runs N           Repeat every task N times (default 1)
+  --max-spend USD    Stop once usage.cost totals this much (default 5.00)
+  --out DIR          Where the report goes (default target/bakeoff/<YYYY-MM-DD-HHMM>/)
+  --dry-run          Print the task matrix and a cost estimate; no network
+  --no-cache         Ignore and do not write target/bakeoff/cache
+  --judge MODEL      Judge every candidate with MODEL instead of judge_order
+  --refresh-ids      Rewrite tools/bakeoff/openrouter_ids.txt from OpenRouter and exit
+  --jobs N           (role, model) pairs run at once (default 6)
+  --timeout SECS     Per-request timeout; a timeout is a failure (default 180)
+
+The key is read from OPENROUTER_API_KEY only.
+";
+
+/// What one invocation was asked to do.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Options {
+    /// The roles to run; every role when empty.
+    pub roles: Vec<String>,
+    /// The candidates to run; every listed candidate when empty.
+    pub models: Vec<String>,
+    /// How many times each task runs.
+    pub runs: u32,
+    /// The spend cap, in USD.
+    pub max_spend: f64,
+    /// Where the report goes, or `None` for a dated folder under
+    /// `target/bakeoff/`.
+    pub out: Option<PathBuf>,
+    /// Print the matrix and estimate only.
+    pub dry_run: bool,
+    /// Bypass the response cache.
+    pub no_cache: bool,
+    /// The judge for every candidate, overriding `judge_order`.
+    pub judge: Option<String>,
+    /// Rewrite `openrouter_ids.txt` and exit.
+    pub refresh_ids: bool,
+    /// Concurrent (role, model) pairs.
+    pub jobs: usize,
+    /// Per-request timeout, in seconds.
+    pub timeout_secs: u64,
+    /// Print the usage and exit.
+    pub help: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            roles: Vec::new(),
+            models: Vec::new(),
+            runs: 1,
+            max_spend: DEFAULT_MAX_SPEND,
+            out: None,
+            dry_run: false,
+            no_cache: false,
+            judge: None,
+            refresh_ids: false,
+            jobs: DEFAULT_JOBS,
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
+            help: false,
+        }
+    }
+}
+
+impl Options {
+    /// Parse the arguments after the binary's name.
+    pub fn parse(args: &[String]) -> Result<Self> {
+        let mut options = Self::default();
+        let mut rest = args.iter();
+        while let Some(flag) = rest.next() {
+            match flag.as_str() {
+                "--dry-run" => options.dry_run = true,
+                "--no-cache" => options.no_cache = true,
+                "--refresh-ids" => options.refresh_ids = true,
+                "--help" | "-h" => options.help = true,
+                "--roles" | "--models" | "--runs" | "--max-spend" | "--out" | "--judge"
+                | "--jobs" | "--timeout" => {
+                    let Some(value) = rest.next() else {
+                        bail!("`{flag}` needs a value");
+                    };
+                    options.set(flag, value)?;
+                }
+                other => bail!("unknown argument `{other}`\n\n{HELP}"),
+            }
+        }
+        Ok(options)
+    }
+
+    /// Set the value flag `flag` to `value`.
+    fn set(&mut self, flag: &str, value: &str) -> Result<()> {
+        match flag {
+            "--roles" => {
+                self.roles = list(value);
+                for role in &self.roles {
+                    if !ROLES.contains(&role.as_str()) {
+                        bail!(
+                            "unknown role `{role}` (expected one of {})",
+                            ROLES.join(", ")
+                        );
+                    }
+                }
+            }
+            "--models" => self.models = list(value),
+            "--runs" => {
+                self.runs = value.parse().context("`--runs` takes a whole number")?;
+                if self.runs == 0 {
+                    bail!("`--runs` must be at least 1");
+                }
+            }
+            "--max-spend" => {
+                self.max_spend = value
+                    .parse()
+                    .context("`--max-spend` takes a number of USD")?;
+                if self.max_spend.is_nan() || self.max_spend <= 0.0 {
+                    bail!("`--max-spend` must be above 0");
+                }
+            }
+            "--out" => self.out = Some(PathBuf::from(value)),
+            "--judge" => self.judge = Some(value.to_owned()),
+            "--jobs" => {
+                self.jobs = value.parse().context("`--jobs` takes a whole number")?;
+                self.jobs = self.jobs.max(1);
+            }
+            _ => {
+                self.timeout_secs = value.parse().context("`--timeout` takes seconds")?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The roles to run, in report order.
+    pub fn selected_roles(&self) -> Vec<String> {
+        ROLES
+            .iter()
+            .filter(|role| self.roles.is_empty() || self.roles.iter().any(|r| r == *role))
+            .map(|role| (*role).to_owned())
+            .collect()
+    }
+
+    /// Whether the candidate `id` was asked for (by full id or bare name).
+    pub fn wants_model(&self, id: &str) -> bool {
+        self.models.is_empty()
+            || self
+                .models
+                .iter()
+                .any(|m| m == id || m == candidates::bare(id))
+    }
+}
+
+/// `a,b , c` as `[a, b, c]`.
+fn list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The repository root: two folders above this crate's manifest.
+pub fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+}
+
+/// This tool's own folder (`tools/bakeoff`).
+pub fn tool_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// Do what `options` asks.
+pub fn run(options: Options) -> Result<()> {
+    if options.help {
+        print!("{HELP}");
+        return Ok(());
+    }
+    let tokio = tokio::runtime::Runtime::new()?;
+    if options.refresh_ids {
+        return tokio.block_on(openrouter::refresh_ids(&tool_dir()));
+    }
+    let root = repo_root();
+    let candidates = candidates::Candidates::load(&tool_dir().join("candidates.toml"))?;
+    let models = openrouter::load_ids_file(&tool_dir().join(openrouter::IDS_FILE))?;
+    let plan = runner::Plan::build(&options, &candidates, &models)?;
+    if options.dry_run {
+        print!("{}", estimate::render(&plan, &models, &options));
+        return Ok(());
+    }
+    let Ok(key) = std::env::var("OPENROUTER_API_KEY") else {
+        bail!("set OPENROUTER_API_KEY to run the bake-off (or pass --dry-run)");
+    };
+    let out = options.out.clone().unwrap_or_else(|| {
+        root.join("target/bakeoff")
+            .join(chrono::Local::now().format("%Y-%m-%d-%H%M").to_string())
+    });
+    tokio.block_on(runner::run(&root, &out, &options, plan, key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn defaults_and_every_flag_parse() {
+        assert_eq!(Options::parse(&[]).unwrap(), Options::default());
+        let options = Options::parse(&args(&[
+            "--roles",
+            "fast, chat",
+            "--models",
+            "claude-opus-5.5,openai/gpt-6.1-sol",
+            "--runs",
+            "3",
+            "--max-spend",
+            "2.5",
+            "--out",
+            "x",
+            "--dry-run",
+            "--no-cache",
+            "--judge",
+            "openai/gpt-6.1-sol",
+            "--jobs",
+            "0",
+            "--timeout",
+            "30",
+        ]))
+        .unwrap();
+        assert_eq!(options.roles, ["fast", "chat"]);
+        assert_eq!(options.selected_roles(), ["fast", "chat"]);
+        assert_eq!(options.runs, 3);
+        assert!((options.max_spend - 2.5).abs() < 1e-9);
+        assert_eq!(options.out, Some(PathBuf::from("x")));
+        assert!(options.dry_run && options.no_cache);
+        assert_eq!(options.jobs, 1);
+        assert_eq!(options.timeout_secs, 30);
+        assert!(options.wants_model("anthropic/claude-opus-5.5"));
+        assert!(options.wants_model("openai/gpt-6.1-sol"));
+        assert!(!options.wants_model("openai/gpt-6-luna"));
+    }
+
+    #[test]
+    fn bad_arguments_are_named() {
+        for bad in [
+            &["--bogus"][..],
+            &["--runs"],
+            &["--runs", "0"],
+            &["--roles", "poetry"],
+            &["--max-spend", "-1"],
+        ] {
+            assert!(Options::parse(&args(bad)).is_err(), "{bad:?}");
+        }
+    }
+}
