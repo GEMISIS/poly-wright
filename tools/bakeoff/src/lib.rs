@@ -7,6 +7,7 @@
 //! cargo xtask bakeoff [--roles r,..] [--models m,..] [--runs N] [--max-spend USD]
 //!                     [--out DIR] [--dry-run] [--no-cache] [--judge MODEL]
 //!                     [--refresh-ids] [--jobs N] [--timeout SECS]
+//!                     [--check-timeout SECS]
 //! ```
 //!
 //! The key comes from `OPENROUTER_API_KEY` only. `--dry-run` prints the task
@@ -41,6 +42,9 @@ pub const DEFAULT_MAX_SPEND: f64 = 5.0;
 /// The default per-request timeout, in seconds.
 pub const DEFAULT_TIMEOUT_SECS: u64 = 180;
 
+/// The default limit on one `cargo test` of candidate code, in seconds.
+pub const DEFAULT_CHECK_TIMEOUT_SECS: u64 = 120;
+
 /// How many (role, model) pairs run at once by default.
 pub const DEFAULT_JOBS: usize = 6;
 
@@ -59,6 +63,8 @@ Usage: cargo xtask bakeoff [options]
   --refresh-ids      Rewrite tools/bakeoff/openrouter_ids.txt from OpenRouter and exit
   --jobs N           (role, model) pairs run at once (default 6)
   --timeout SECS     Per-request timeout; a timeout is a failure (default 180)
+  --check-timeout S  Wall-clock limit on one cargo test of candidate code; the
+                     process group is killed and the run fails (default 120)
 
 The key is read from OPENROUTER_API_KEY only.
 ";
@@ -89,6 +95,9 @@ pub struct Options {
     pub jobs: usize,
     /// Per-request timeout, in seconds.
     pub timeout_secs: u64,
+    /// The wall-clock limit on one `cargo test` of a candidate's code, in
+    /// seconds.
+    pub check_timeout_secs: u64,
     /// Print the usage and exit.
     pub help: bool,
 }
@@ -107,6 +116,7 @@ impl Default for Options {
             refresh_ids: false,
             jobs: DEFAULT_JOBS,
             timeout_secs: DEFAULT_TIMEOUT_SECS,
+            check_timeout_secs: DEFAULT_CHECK_TIMEOUT_SECS,
             help: false,
         }
     }
@@ -124,7 +134,7 @@ impl Options {
                 "--refresh-ids" => options.refresh_ids = true,
                 "--help" | "-h" => options.help = true,
                 "--roles" | "--models" | "--runs" | "--max-spend" | "--out" | "--judge"
-                | "--jobs" | "--timeout" => {
+                | "--jobs" | "--timeout" | "--check-timeout" => {
                     let Some(value) = rest.next() else {
                         bail!("`{flag}` needs a value");
                     };
@@ -171,9 +181,8 @@ impl Options {
                 self.jobs = value.parse().context("`--jobs` takes a whole number")?;
                 self.jobs = self.jobs.max(1);
             }
-            _ => {
-                self.timeout_secs = value.parse().context("`--timeout` takes seconds")?;
-            }
+            "--timeout" => self.timeout_secs = seconds(flag, value)?,
+            _ => self.check_timeout_secs = seconds(flag, value)?,
         }
         Ok(())
     }
@@ -195,6 +204,17 @@ impl Options {
                 .iter()
                 .any(|m| m == id || m == candidates::bare(id))
     }
+}
+
+/// `value` as a whole number of seconds above 0, for `flag`.
+fn seconds(flag: &str, value: &str) -> Result<u64> {
+    let secs: u64 = value
+        .parse()
+        .with_context(|| format!("`{flag}` takes whole seconds"))?;
+    if secs == 0 {
+        bail!("`{flag}` must be at least 1 second");
+    }
+    Ok(secs)
 }
 
 /// `a,b , c` as `[a, b, c]`.
@@ -245,7 +265,7 @@ pub fn run(options: Options) -> Result<()> {
         root.join("target/bakeoff")
             .join(chrono::Local::now().format("%Y-%m-%d-%H%M").to_string())
     });
-    tokio.block_on(runner::run(&root, &out, &options, plan, key))
+    tokio.block_on(runner::run(&root, &out, &options, plan, models, key))
 }
 
 #[cfg(test)]
@@ -278,8 +298,13 @@ mod tests {
             "0",
             "--timeout",
             "30",
+            "--check-timeout",
+            "45",
+            "-h",
         ]))
         .unwrap();
+        assert_eq!(options.check_timeout_secs, 45);
+        assert!(options.help);
         assert_eq!(options.roles, ["fast", "chat"]);
         assert_eq!(options.selected_roles(), ["fast", "chat"]);
         assert_eq!(options.runs, 3);
@@ -301,6 +326,9 @@ mod tests {
             &["--runs", "0"],
             &["--roles", "poetry"],
             &["--max-spend", "-1"],
+            &["--timeout", "0"],
+            &["--check-timeout", "0"],
+            &["--timeout", "soon"],
         ] {
             assert!(Options::parse(&args(bad)).is_err(), "{bad:?}");
         }

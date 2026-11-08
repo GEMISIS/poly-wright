@@ -56,17 +56,11 @@ impl Candidates {
     }
 }
 
-/// The family (vendor) of an OpenRouter id: its prefix, with OpenRouter's
-/// vendor names mapped to the family's own (`moonshotai` → `moonshot`,
-/// `x-ai` → `xai`, `z-ai` → `zhipu`).
-pub fn family(id: &str) -> &str {
-    let vendor = id.split_once('/').map_or(id, |(vendor, _)| vendor);
-    match vendor {
-        "moonshotai" => "moonshot",
-        "x-ai" => "xai",
-        "z-ai" => "zhipu",
-        other => other,
-    }
+/// The family (maker) of an OpenRouter id, as the core roles table names
+/// it from the vendor prefix (`moonshotai` → `moonshot`, `x-ai` → `xai`,
+/// `z-ai` → `zhipu`, `meta-llama` → `meta`), so this tool and the app agree.
+pub fn family(id: &str) -> String {
+    polywright_core::capability::roles::table().maker_of_route("openrouter", id)
 }
 
 /// The bare name of an id: its last path segment (`claude-opus-5.5`).
@@ -84,7 +78,8 @@ mod tests {
         assert_eq!(family("x-ai/grok-4.7"), "xai");
         assert_eq!(family("z-ai/glm-5.3-prime"), "zhipu");
         assert_eq!(family("openai/gpt-6.1-sol"), "openai");
-        assert_eq!(family("plain"), "plain");
+        assert_eq!(family("meta-llama/llama-5"), "meta");
+        assert_eq!(family("meta/muse-wonder"), "meta");
         assert_eq!(bare("anthropic/claude-opus-5.5"), "claude-opus-5.5");
         assert_eq!(bare("plain"), "plain");
     }

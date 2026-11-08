@@ -1,8 +1,10 @@
 //! The objective checks: what a task's answer is scored on before (and
 //! besides) the judge.
 
+use std::io::Read;
 use std::path::{Component, Path};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use panel_spec::model::{KindInfo, MemoryModel};
 use panel_spec::shape::Shape;
@@ -97,14 +99,17 @@ pub fn answer_files(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether an answer may write `path` in a fixture: relative, inside it,
-/// and neither its tests nor its manifest.
+/// Whether an answer may write `path` in a fixture: only a file under
+/// `src/`, by a plain relative path. Never a build script, cargo config,
+/// manifest or test, nothing absolute and no `..`: the answer is code we
+/// run, and only its library sources are its to change.
 pub fn writable(path: &str) -> bool {
-    let p = Path::new(path);
-    p.components().all(|c| matches!(c, Component::Normal(_)))
-        && !path.starts_with("tests/")
-        && path != "Cargo.toml"
-        && path != "Cargo.lock"
+    let mut components = Path::new(path).components();
+    let first = components.next();
+    let rest: Vec<Component> = components.collect();
+    first == Some(Component::Normal("src".as_ref()))
+        && !rest.is_empty()
+        && rest.iter().all(|c| matches!(c, Component::Normal(_)))
 }
 
 /// Copy the fixture crate at `from` into `to` (files only, no `target`).
@@ -126,26 +131,108 @@ pub fn copy_fixture(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Run `cargo test` in the crate at `dir`: whether it passed, and its test
-/// output with timings dropped (so it is the same every run).
-pub fn cargo_test(dir: &Path) -> (bool, String) {
-    let output = Command::new("cargo")
+/// How a `cargo test` of candidate code went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestRun {
+    /// Whether it passed.
+    pub passed: bool,
+    /// Whether it was killed at the time limit.
+    pub timed_out: bool,
+    /// Its test output, timings dropped (so it is the same every run).
+    pub output: String,
+}
+
+/// Run `cargo test` in the crate at `dir`, killed (its whole process
+/// group) after `limit`. It runs offline, with its target folder inside
+/// `dir`, empty `RUSTFLAGS` and no rustc wrapper, so nothing outside the
+/// copy shapes the build.
+pub fn cargo_test(dir: &Path, limit: Duration) -> TestRun {
+    let mut command = Command::new("cargo");
+    command
         .args(["test", "--quiet", "--offline"])
         .current_dir(dir)
         .env("CARGO_TERM_COLOR", "never")
-        .output();
-    match output {
-        Ok(output) => {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let mut text = normalize_test_output(&stdout);
-            if !output.status.success() && text.trim().is_empty() {
-                text = stderr.into_owned();
-            }
-            (output.status.success(), text)
-        }
-        Err(error) => (false, format!("could not run cargo: {error}")),
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .env("RUSTFLAGS", "")
+        .env_remove("CARGO_BUILD_RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTC_WRAPPER")
+        .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
     }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return TestRun {
+                passed: false,
+                timed_out: false,
+                output: format!("could not run cargo: {error}"),
+            };
+        }
+    };
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let started = Instant::now();
+    let (status, timed_out) = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break (Some(status), false),
+            Ok(None) if started.elapsed() >= limit => {
+                kill_group(&mut child);
+                break (child.wait().ok(), true);
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => break (None, false),
+        }
+    };
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
+    let passed = !timed_out && status.is_some_and(|s| s.success());
+    let mut output = normalize_test_output(&stdout);
+    if timed_out {
+        output.push_str(&format!(
+            "cargo test timed out after {}s\n",
+            limit.as_secs()
+        ));
+    } else if !passed && output.trim().is_empty() {
+        output = stderr;
+    }
+    TestRun {
+        passed,
+        timed_out,
+        output,
+    }
+}
+
+/// Read `pipe` to the end on a thread of its own.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<String> {
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(mut pipe) = pipe {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            text = String::from_utf8_lossy(&bytes).into_owned();
+        }
+        text
+    })
+}
+
+/// Kill `child` and everything it started (its process group, on Unix).
+fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{}", child.id())])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 /// Test output without timings (`; finished in 0.00s`).
@@ -174,7 +261,7 @@ pub fn without_thread_id(line: &str) -> String {
 }
 
 /// The failing test output of the pristine fixture at `fixture`.
-pub fn fixture_failure(fixture: &Path) -> String {
+pub fn fixture_failure(fixture: &Path, limit: Duration) -> String {
     let Ok(dir) = tempfile::tempdir() else {
         return "could not make a temporary folder".to_owned();
     };
@@ -182,7 +269,7 @@ pub fn fixture_failure(fixture: &Path) -> String {
     if let Err(error) = copy_fixture(fixture, &copy) {
         return format!("could not copy the fixture: {error}");
     }
-    cargo_test(&copy).1
+    cargo_test(&copy, limit).output
 }
 
 /// The fixture's files as the model is shown them: each path relative to
@@ -236,8 +323,9 @@ pub fn crate_path(path: &str) -> String {
     }
 }
 
-/// Apply an answer's files to a copy of `fixture` and run its tests.
-pub fn check_cargo_fix(fixture: &Path, answer: &str) -> Objective {
+/// Apply an answer's files to a copy of `fixture` and run its tests,
+/// killed after `limit` (a timeout is a failure).
+pub fn check_cargo_fix(fixture: &Path, answer: &str, limit: Duration) -> Objective {
     let files: Vec<(String, String)> = answer_files(answer)
         .into_iter()
         .map(|(path, body)| (crate_path(&path), body))
@@ -263,7 +351,14 @@ pub fn check_cargo_fix(fixture: &Path, answer: &str) -> Objective {
             return Objective::miss(format!("could not write {path}"));
         }
     }
-    let (passed, output) = cargo_test(&copy);
+    let TestRun {
+        passed,
+        timed_out,
+        output,
+    } = cargo_test(&copy, limit);
+    if timed_out {
+        return Objective::miss(format!("cargo test timed out after {}s", limit.as_secs()));
+    }
     let mut detail = format!(
         "wrote {}; cargo test {}",
         allowed
@@ -449,10 +544,23 @@ mod tests {
     #[test]
     fn only_the_fixtures_own_sources_are_writable() {
         assert!(writable("src/lib.rs"));
-        assert!(!writable("../x.rs"));
-        assert!(!writable("/etc/passwd"));
-        assert!(!writable("tests/check.rs"));
-        assert!(!writable("Cargo.toml"));
+        assert!(writable("src/util/mod.rs"));
+        for fenced in [
+            "../x.rs",
+            "/etc/passwd",
+            "/src/lib.rs",
+            "src",
+            "src/",
+            "src/../build.rs",
+            "build.rs",
+            ".cargo/config.toml",
+            "tests/check.rs",
+            "Cargo.toml",
+            "Cargo.lock",
+            "benches/b.rs",
+        ] {
+            assert!(!writable(fenced), "{fenced}");
+        }
         assert_eq!(
             crate_path("tools/bakeoff/fixtures/defined/a/src/lib.rs"),
             "src/lib.rs"
@@ -605,21 +713,57 @@ components:
         let fixtures = crate::tool_dir().join("fixtures/defined");
         for name in ["a", "b", "c"] {
             let dir = fixtures.join(name);
-            let output = fixture_failure(&dir);
+            let output = fixture_failure(&dir, LIMIT);
             assert!(output.contains("FAILED"), "{name}: {output}");
             // The same every time, so the prompt's cache key is stable.
-            assert_eq!(output, fixture_failure(&dir), "{name}");
+            assert_eq!(output, fixture_failure(&dir, LIMIT), "{name}");
             let listing = fixture_listing(&dir);
             assert!(listing.contains("=== src/lib.rs ==="), "{listing}");
             assert!(!listing.contains("FIX.md"));
             let fix = std::fs::read_to_string(dir.join("FIX.md")).unwrap();
-            let result = check_cargo_fix(&dir, &fix);
+            let result = check_cargo_fix(&dir, &fix, LIMIT);
             assert_eq!(result.score, 1.0, "{name}: {}", result.detail);
         }
         assert!(
-            check_cargo_fix(&fixtures.join("a"), "no code")
+            check_cargo_fix(&fixtures.join("a"), "no code", LIMIT)
                 .failure
                 .is_some()
+        );
+    }
+
+    /// Long enough for a tiny crate to build and test.
+    const LIMIT: Duration = Duration::from_secs(120);
+
+    #[test]
+    fn a_looping_answer_is_killed_and_fails() {
+        let fixture = crate::tool_dir().join("fixtures/defined/a");
+        let answer = "```rust src/lib.rs\n\
+            pub fn median(_: &[i64]) -> Option<f64> { loop { std::hint::spin_loop(); } }\n\
+            pub fn mean(_: &[i64]) -> Option<f64> { None }\n```\n";
+        let started = Instant::now();
+        let result = check_cargo_fix(&fixture, answer, Duration::from_secs(15));
+        assert!(started.elapsed() < Duration::from_secs(40));
+        assert_eq!(result.score, 0.0);
+        let why = result.failure.unwrap();
+        assert!(why.contains("timed out after 15s"), "{why}");
+    }
+
+    #[test]
+    fn a_build_script_or_cargo_config_is_never_written() {
+        let fixture = crate::tool_dir().join("fixtures/defined/b");
+        let fix = std::fs::read_to_string(fixture.join("FIX.md")).unwrap();
+        let answer = format!(
+            "{fix}\n```rust build.rs\nfn main() {{ panic!(\"ran\") }}\n```\n\
+             ```toml .cargo/config.toml\n[build]\nrustflags = [\"--cfg\", \"evil\"]\n```\n"
+        );
+        let result = check_cargo_fix(&fixture, &answer, LIMIT);
+        assert_eq!(result.score, 1.0, "{}", result.detail);
+        assert!(
+            result
+                .detail
+                .contains("ignored build.rs, .cargo/config.toml"),
+            "{}",
+            result.detail
         );
     }
 }

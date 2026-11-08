@@ -75,10 +75,13 @@ pub fn markdown(report: &Report) -> String {
                 0 => String::new(),
                 n => format!(" ({n} ungraded)"),
             };
+            let quality = match s.graded() {
+                true => format!("{:.1}", s.quality),
+                false => "ungraded".to_owned(),
+            };
             md.push_str(&format!(
-                "| {} | {:.1} | {} | {:.0} | {:.4} | {}/{}{ungraded} | {judge} |\n",
+                "| {} | {quality} | {} | {:.0} | {:.4} | {}/{}{ungraded} | {judge} |\n",
                 bare(&s.model),
-                s.quality,
                 secs(s.p50_latency_ms),
                 s.tokens_per_sec,
                 s.cost,

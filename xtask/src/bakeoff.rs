@@ -33,10 +33,11 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--judge",
     "--jobs",
     "--timeout",
+    "--check-timeout",
 ];
 
 /// The flags the bake-off takes alone.
-pub const SWITCHES: &[&str] = &["--dry-run", "--no-cache", "--refresh-ids", "--help"];
+pub const SWITCHES: &[&str] = &["--dry-run", "--no-cache", "--refresh-ids", "--help", "-h"];
 
 /// What `cargo xtask bakeoff` was asked to do: its flags, checked and
 /// passed through in order.
@@ -142,6 +143,9 @@ mod tests {
             "--out",
             "x",
             "--refresh-ids",
+            "--check-timeout",
+            "60",
+            "-h",
         ]);
         let mode = BakeoffMode::parse(&given).unwrap();
         assert_eq!(mode.flags, given);

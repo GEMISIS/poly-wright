@@ -55,13 +55,21 @@ pub struct TaskRun {
     pub detail: String,
     /// The candidate's answer (the last turn's, for a conversation).
     pub answer: String,
+    /// Whether its task needs the judge (a rubric or an answer key).
+    #[serde(default)]
+    pub judged: bool,
 }
 
 impl TaskRun {
-    /// Its score, 0..=1, or `None` when nothing graded it.
+    /// Its score, 0..=1, or `None` when nothing graded it. A run whose
+    /// task needs the judge and whose judge failed is ungraded, never
+    /// scored on its objective alone.
     pub fn score(&self) -> Option<f64> {
         if self.failure.is_some() && self.objective.is_none_or(|o| o == 0.0) {
             return Some(0.0);
+        }
+        if self.judged && self.judge_error.is_some() {
+            return None;
         }
         match (self.objective, self.rubric) {
             (Some(o), Some(r)) => {
@@ -93,6 +101,14 @@ pub struct ModelScore {
     pub ungraded: u32,
     /// Runs in all.
     pub runs: u32,
+}
+
+impl ModelScore {
+    /// Whether any of its runs was graded; a model with none has no
+    /// quality to rank by.
+    pub fn graded(&self) -> bool {
+        !(self.runs > 0 && self.ungraded == self.runs)
+    }
 }
 
 /// The median of `values`, or 0 when empty.
@@ -167,7 +183,18 @@ fn is_meta(id: &str) -> bool {
 /// The order for one role's `scores`.
 pub fn choose(scores: &[ModelScore]) -> Choice {
     let mut choice = Choice::default();
-    let mut ranked: Vec<&ModelScore> = scores.iter().filter(|s| !is_meta(&s.model)).collect();
+    for s in scores.iter().filter(|s| !s.graded()) {
+        choice.warnings.push(format!(
+            "{} has no graded run (its judge failed every time); left out",
+            bare(&s.model)
+        ));
+    }
+    let scores: Vec<&ModelScore> = scores.iter().filter(|s| s.graded()).collect();
+    let mut ranked: Vec<&ModelScore> = scores
+        .iter()
+        .copied()
+        .filter(|s| !is_meta(&s.model))
+        .collect();
     ranked.sort_by(|a, b| {
         b.quality
             .total_cmp(&a.quality)
@@ -175,7 +202,11 @@ pub fn choose(scores: &[ModelScore]) -> Choice {
             .then_with(|| a.model.cmp(&b.model))
     });
     let metas = {
-        let mut metas: Vec<&ModelScore> = scores.iter().filter(|s| is_meta(&s.model)).collect();
+        let mut metas: Vec<&ModelScore> = scores
+            .iter()
+            .copied()
+            .filter(|s| is_meta(&s.model))
+            .collect();
         metas.sort_by(|a, b| b.quality.total_cmp(&a.quality));
         metas
     };
@@ -250,14 +281,14 @@ fn fixed_point_best<'a>(
 /// other than the previous one's when there is one.
 fn alternate(first: &ModelScore, mut rest: Vec<&ModelScore>) -> Vec<String> {
     let mut order = Vec::new();
-    let mut previous = family(&first.model).to_owned();
+    let mut previous = family(&first.model);
     while !rest.is_empty() {
         let at = rest
             .iter()
             .position(|s| family(&s.model) != previous)
             .unwrap_or(0);
         let next = rest.remove(at);
-        previous = family(&next.model).to_owned();
+        previous = family(&next.model);
         order.push(next.model.clone());
     }
     order
@@ -316,6 +347,35 @@ mod tests {
         assert!((run.score().unwrap() - 0.7).abs() < 1e-9);
         run.failure = Some("timed out".into());
         assert_eq!(run.score(), Some(0.0));
+    }
+
+    #[test]
+    fn a_failed_judge_leaves_a_run_ungraded_not_objective_only() {
+        let run = TaskRun {
+            objective: Some(1.0),
+            objective_weight: 0.6,
+            judged: true,
+            judge_error: Some("judge x: no JSON".into()),
+            ..TaskRun::default()
+        };
+        assert_eq!(run.score(), None);
+        let s = summarize("openai/a", &[run.clone(), run]);
+        assert_eq!((s.ungraded, s.runs), (2, 2));
+        assert!(!s.graded());
+        let choice = choose(&[
+            s,
+            score("openai/b", 50.0, 1.0),
+            score("openai/c", 40.0, 1.0),
+        ]);
+        assert_eq!(choice.bare_order(), ["b", "c"]);
+        assert!(
+            choice
+                .warnings
+                .iter()
+                .any(|w| w.contains("a has no graded run")),
+            "{:?}",
+            choice.warnings
+        );
     }
 
     #[test]

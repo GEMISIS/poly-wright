@@ -183,6 +183,9 @@ pub struct Request {
     pub tools: Vec<Value>,
     /// The completion's token cap.
     pub max_tokens: u32,
+    /// Which repeat (`--runs`) this is. Never sent; it only keys the
+    /// cache, so each repeat is a fresh sample rather than a cached copy.
+    pub sample: u32,
 }
 
 impl Request {
@@ -203,7 +206,7 @@ impl Request {
 
     /// The parameters besides model and messages, for the cache key.
     pub fn params(&self) -> Value {
-        json!({"tools": self.tools, "max_tokens": self.max_tokens})
+        json!({"tools": self.tools, "max_tokens": self.max_tokens, "sample": self.sample})
     }
 }
 
@@ -404,6 +407,7 @@ mod tests {
             messages: vec![json!({"role": "user", "content": "hi"})],
             tools: vec![],
             max_tokens: 10,
+            sample: 0,
         };
         assert_eq!(request.body()["usage"]["include"], true);
         assert!(request.body().get("tools").is_none());

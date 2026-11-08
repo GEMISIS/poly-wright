@@ -199,6 +199,11 @@ impl Task {
         }
     }
 
+    /// Whether its answers need the judge: it has a rubric or an answer key.
+    pub fn judged(&self) -> bool {
+        self.kind.keyed() || !self.rubric.is_empty()
+    }
+
     /// The rubric's total weight.
     pub fn rubric_weight(&self) -> f64 {
         self.rubric.iter().map(|c| c.weight).sum()

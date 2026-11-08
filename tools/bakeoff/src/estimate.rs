@@ -5,7 +5,7 @@
 //! at `openrouter_ids.txt`'s rates. Reasoning tokens are not counted, so a
 //! real run of thinking models can cost several times the estimate.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::candidates::bare;
@@ -105,6 +105,14 @@ pub fn render(plan: &Plan, models: &BTreeMap<String, ModelInfo>, options: &Optio
     let mut unknown = Vec::new();
     let mut role = String::new();
     let mut role_cost = 0.0;
+    // Each task's tokens once: building a design prompt renders the whole
+    // panel guide, and every candidate of a role shares the same tasks.
+    let mut tokens: HashMap<String, (u64, u64, usize)> = HashMap::new();
+    let mut tokens_of = |task: &Task| {
+        *tokens
+            .entry(task.id.clone())
+            .or_insert_with(|| task_tokens(&root, task))
+    };
     for unit in &plan.units {
         if unit.role != role {
             if !role.is_empty() {
@@ -114,7 +122,7 @@ pub fn render(plan: &Plan, models: &BTreeMap<String, ModelInfo>, options: &Optio
             role_cost = 0.0;
             text.push_str(&format!("\n[{role}] tasks:\n"));
             for task in &unit.tasks {
-                let (p, o, _) = task_tokens(&root, task);
+                let (p, o, _) = tokens_of(task);
                 text.push_str(&format!(
                     "  {} ({:?}): ~{p} prompt + ~{o} output tokens per run\n",
                     task.id, task.kind
@@ -123,13 +131,12 @@ pub fn render(plan: &Plan, models: &BTreeMap<String, ModelInfo>, options: &Optio
         }
         let mut cost = 0.0;
         for task in &unit.tasks {
-            let (p, o, chars) = task_tokens(&root, task);
+            let (p, o, chars) = tokens_of(task);
             match price(models, &unit.model, p, o) {
                 Some(c) => cost += c,
                 None => unknown.push(unit.model.clone()),
             }
-            let judged = task.kind.keyed() || !task.rubric.is_empty();
-            if let (true, Some(judge_id)) = (judged, &unit.judge) {
+            if let (true, Some(judge_id)) = (task.judged(), &unit.judge) {
                 let shown = chars.min(judge::PROMPT_LIMIT) as u64 / 4 + o + 600;
                 let out = JUDGE_OUTPUT_TOKENS.min(u64::from(JUDGE_MAX_TOKENS));
                 match price(models, judge_id, shown, out) {

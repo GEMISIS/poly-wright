@@ -13,12 +13,12 @@ use tokio::sync::Semaphore;
 use crate::cache::Cache;
 use crate::candidates::{Candidates, bare};
 use crate::checks::{self, Objective};
-use crate::judge;
 use crate::openrouter::{Client, ModelInfo, Reply, Request};
 use crate::report::{self, Report, RoleReport};
 use crate::score::{self, TaskRun};
 use crate::tasks::{self, Kind, Task};
 use crate::{Options, tool_dir};
+use crate::{estimate, judge};
 
 /// The judge's completion cap: room to think, then a short JSON object.
 pub const JUDGE_MAX_TOKENS: u32 = 4096;
@@ -66,7 +66,7 @@ impl Plan {
                 plan.skipped.push(format!("{role}: no tasks"));
                 continue;
             }
-            let needs_judge = tasks.iter().any(|t| t.kind.keyed() || !t.rubric.is_empty());
+            let needs_judge = tasks.iter().any(Task::judged);
             for model in candidates.roles.get(&role).into_iter().flatten() {
                 if !options.wants_model(model) {
                     continue;
@@ -96,13 +96,17 @@ impl Plan {
     }
 }
 
-/// The spend so far against the cap.
+/// The spend against the cap. Each request reserves its estimated cost
+/// before it is sent, while spent plus reserved is still under the cap, and
+/// settles to its real `usage.cost` when it returns. However many units run
+/// at once, what they commit can pass the cap by at most one request's
+/// estimate (plus however far real costs exceed the estimates).
 #[derive(Debug)]
 pub struct Budget {
     /// The cap, in USD.
     cap: f64,
-    /// Spent so far, in USD.
-    spent: Mutex<f64>,
+    /// Spent, reserved (USD), and whether a request was ever refused.
+    state: Mutex<(f64, f64, bool)>,
 }
 
 impl Budget {
@@ -110,25 +114,41 @@ impl Budget {
     pub fn new(cap: f64) -> Self {
         Self {
             cap,
-            spent: Mutex::new(0.0),
+            state: Mutex::new((0.0, 0.0, false)),
         }
     }
 
-    /// Record `cost`.
-    pub fn add(&self, cost: f64) {
-        if let Ok(mut spent) = self.spent.lock() {
-            *spent += cost;
+    /// Reserve `estimate` USD for a request, or `false` (and remember the
+    /// refusal) when spent plus reserved has reached the cap.
+    pub fn reserve(&self, estimate: f64) -> bool {
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        if state.0 + state.1 >= self.cap {
+            state.2 = true;
+            return false;
+        }
+        state.1 += estimate;
+        true
+    }
+
+    /// Settle a request that reserved `estimate`: release it and record
+    /// what it really cost.
+    pub fn settle(&self, estimate: f64, cost: f64) {
+        if let Ok(mut state) = self.state.lock() {
+            state.1 = (state.1 - estimate).max(0.0);
+            state.0 += cost;
         }
     }
 
     /// What has been spent.
     pub fn spent(&self) -> f64 {
-        self.spent.lock().map_or(0.0, |s| *s)
+        self.state.lock().map_or(0.0, |s| s.0)
     }
 
-    /// Whether the cap is reached.
-    pub fn exhausted(&self) -> bool {
-        self.spent() >= self.cap
+    /// Whether any request was refused for the cap.
+    pub fn stopped(&self) -> bool {
+        self.state.lock().map_or(true, |s| s.2)
     }
 }
 
@@ -142,45 +162,66 @@ struct Ctx {
     budget: Budget,
     /// The repository root.
     root: PathBuf,
-    /// Each fixture's failing test output, computed once.
-    failures: Mutex<HashMap<String, String>>,
+    /// Prices, for each request's reservation.
+    models: BTreeMap<String, ModelInfo>,
+    /// Each fixture's failing test output, computed before any unit starts.
+    failures: HashMap<String, String>,
+    /// The limit on one `cargo test` of a candidate's code.
+    check_limit: Duration,
+}
+
+/// What `request` may cost at most: its prompt (characters ÷ 4, plus a flat
+/// amount per image) and its whole completion cap, at `info`'s prices; 0
+/// when the model's prices are unknown.
+pub fn reservation(request: &Request, info: Option<&ModelInfo>) -> f64 {
+    let Some(info) = info else {
+        return 0.0;
+    };
+    let text = serde_json::to_string(&request.messages).unwrap_or_default();
+    let images = text.matches("data:image/").count() as u64;
+    let tools: usize = request.tools.iter().map(|t| t.to_string().len()).sum();
+    let prompt = ((text.len() + tools) / 4) as u64 + estimate::IMAGE_TOKENS * images;
+    prompt as f64 * info.prompt_price + f64::from(request.max_tokens) * info.completion_price
 }
 
 impl Ctx {
-    /// Send `request` (or answer from the cache), or `None` once the cap is
-    /// reached.
+    /// Send `request` (or answer from the cache), or `None` when the cap
+    /// leaves no room for it.
     async fn call(&self, request: &Request) -> Option<Reply> {
         if let Some(reply) = self.cache.get(request) {
             return Some(reply);
         }
-        if self.budget.exhausted() {
+        let estimate = reservation(request, self.models.get(&request.model));
+        if !self.budget.reserve(estimate) {
             return None;
         }
         let reply = self.client.chat(request).await;
-        self.budget.add(reply.cost);
+        self.budget.settle(estimate, reply.cost);
         self.cache.put(request, &reply);
         Some(reply)
     }
+}
 
-    /// The failing test output of the fixture at `fixture`.
-    async fn fixture_failure(&self, fixture: &str) -> String {
-        if let Some(known) = self
-            .failures
-            .lock()
-            .ok()
-            .and_then(|f| f.get(fixture).cloned())
-        {
-            return known;
-        }
-        let dir = self.root.join(fixture);
-        let output = tokio::task::spawn_blocking(move || checks::fixture_failure(&dir))
+/// The failing test output of every fixture `plan` uses, each built once,
+/// before any unit starts.
+async fn fixture_failures(root: &Path, plan: &Plan, limit: Duration) -> HashMap<String, String> {
+    let mut fixtures: Vec<String> = plan
+        .units
+        .iter()
+        .flat_map(|u| &u.tasks)
+        .filter_map(|t| t.fixture.clone())
+        .collect();
+    fixtures.sort();
+    fixtures.dedup();
+    let mut failures = HashMap::new();
+    for fixture in fixtures {
+        let dir = root.join(&fixture);
+        let output = tokio::task::spawn_blocking(move || checks::fixture_failure(&dir, limit))
             .await
             .unwrap_or_default();
-        if let Ok(mut failures) = self.failures.lock() {
-            failures.insert(fixture.to_owned(), output.clone());
-        }
-        output
+        failures.insert(fixture, output);
     }
+    failures
 }
 
 /// What a candidate did on one task, before judging.
@@ -200,6 +241,8 @@ struct Attempt {
     objective: Option<Objective>,
     /// Why the requests failed, when they did.
     failure: Option<String>,
+    /// Whether the cap stopped it partway, after some of it was paid for.
+    capped: bool,
 }
 
 impl Attempt {
@@ -232,7 +275,7 @@ async fn extra(ctx: &Ctx, task: &Task) -> String {
     match task.kind {
         Kind::CargoFix => {
             let fixture = task.fixture.as_deref().unwrap_or_default();
-            let failure = ctx.fixture_failure(fixture).await;
+            let failure = ctx.failures.get(fixture).cloned().unwrap_or_default();
             format!(
                 "{}\n=== cargo test output ===\n{failure}",
                 checks::fixture_listing(&ctx.root.join(fixture))
@@ -252,14 +295,15 @@ async fn extra(ctx: &Ctx, task: &Task) -> String {
     }
 }
 
-/// Run `task` once on `model`; `None` once the cap is reached.
-async fn attempt(ctx: &Ctx, task: &Task, model: &str) -> Option<Result<Attempt>> {
+/// Run `task` once on `model` as repeat `sample`; `None` when the cap left
+/// no room before anything was paid for.
+async fn attempt(ctx: &Ctx, task: &Task, model: &str, sample: u32) -> Option<Result<Attempt>> {
     let messages = match task.messages(&ctx.root, &extra(ctx, task).await) {
         Ok(messages) => messages,
         Err(error) => return Some(Err(error)),
     };
     if task.kind == Kind::ToolChat {
-        return converse(ctx, task, model, messages).await.map(Ok);
+        return converse(ctx, task, model, sample, messages).await.map(Ok);
     }
     let mut done = Attempt {
         asked: user_text(&messages),
@@ -270,6 +314,7 @@ async fn attempt(ctx: &Ctx, task: &Task, model: &str) -> Option<Result<Attempt>>
         messages,
         tools: Vec::new(),
         max_tokens: task.max_tokens,
+        sample,
     };
     let reply = ctx.call(&request).await?;
     done.absorb(&reply);
@@ -282,7 +327,8 @@ async fn attempt(ctx: &Ctx, task: &Task, model: &str) -> Option<Result<Attempt>>
         Kind::CargoFix => {
             let dir = ctx.root.join(task.fixture.as_deref().unwrap_or_default());
             let answer = done.answer.clone();
-            tokio::task::spawn_blocking(move || checks::check_cargo_fix(&dir, &answer))
+            let limit = ctx.check_limit;
+            tokio::task::spawn_blocking(move || checks::check_cargo_fix(&dir, &answer, limit))
                 .await
                 .ok()
         }
@@ -293,11 +339,14 @@ async fn attempt(ctx: &Ctx, task: &Task, model: &str) -> Option<Result<Attempt>>
     Some(Ok(done))
 }
 
-/// Hold `task`'s scripted tool conversation with `model`.
+/// Hold `task`'s scripted tool conversation with `model`; `None` when the
+/// cap left no room for its first turn, and `capped` when it stopped a
+/// later one.
 async fn converse(
     ctx: &Ctx,
     task: &Task,
     model: &str,
+    sample: u32,
     mut messages: Vec<Value>,
 ) -> Option<Attempt> {
     let mut done = Attempt {
@@ -311,14 +360,22 @@ async fn converse(
     let (mut step, mut correct, mut calls) = (0usize, 0usize, 0usize);
     let mut transcript = String::new();
     let mut last = None;
-    for _ in 0..task.script.len() + 3 {
+    for turn in 0..task.script.len() + 3 {
         let request = Request {
             model: model.to_owned(),
             messages: messages.clone(),
             tools: task.openai_tools(),
             max_tokens: task.max_tokens,
+            sample,
         };
-        let reply = ctx.call(&request).await?;
+        let Some(reply) = ctx.call(&request).await else {
+            if turn == 0 {
+                return None;
+            }
+            done.capped = true;
+            done.answer = transcript;
+            return Some(done);
+        };
         done.absorb(&reply);
         if let Some(why) = reply.failure() {
             done.failure = Some(why);
@@ -390,6 +447,7 @@ async fn grade(
         messages: judge::messages(task, &done.asked, &done.answer, detail),
         tools: Vec::new(),
         max_tokens: JUDGE_MAX_TOKENS,
+        sample: run.run,
     };
     let reply = ctx.call(&request).await?;
     run.judge_cost = reply.cost;
@@ -418,13 +476,23 @@ async fn grade(
     Some(())
 }
 
+/// Mark `run` as stopped by the spend cap: ungraded, and no failure of the
+/// candidate's.
+fn stop_ungraded(run: &mut TaskRun) {
+    run.judged = true;
+    run.failure = None;
+    run.objective = None;
+    run.rubric = None;
+    run.judge_error = Some("stopped at the spend cap before it was graded".to_owned());
+}
+
 /// Run every task of `unit`, `runs` times; stops early once the cap is
 /// reached.
 async fn run_unit(ctx: Arc<Ctx>, unit: Unit, runs: u32) -> Vec<TaskRun> {
     let mut out = Vec::new();
     for task in &unit.tasks {
         for run_index in 0..runs {
-            let Some(done) = attempt(&ctx, task, &unit.model).await else {
+            let Some(done) = attempt(&ctx, task, &unit.model, run_index).await else {
                 return out;
             };
             let done = match done {
@@ -456,12 +524,21 @@ async fn run_unit(ctx: Arc<Ctx>, unit: Unit, runs: u32) -> Vec<TaskRun> {
                     .map(|o| o.detail.clone())
                     .unwrap_or_default(),
                 answer: done.answer.clone(),
+                judged: task.judged(),
                 ..TaskRun::default()
             };
-            let judged = task.kind.keyed() || !task.rubric.is_empty();
-            if let (true, None, Some(judge_id)) = (judged, &done.failure, &unit.judge)
+            // A paid attempt is always kept: one the cap cut short, or whose
+            // judging the cap refused, goes in ungraded before stopping.
+            if done.capped {
+                stop_ungraded(&mut run);
+                out.push(run);
+                return out;
+            }
+            if let (true, None, Some(judge_id)) = (task.judged(), &done.failure, &unit.judge)
                 && grade(&ctx, task, judge_id, &done, &mut run).await.is_none()
             {
+                stop_ungraded(&mut run);
+                out.push(run);
                 return out;
             }
             eprintln!(
@@ -490,29 +567,37 @@ pub async fn run(
     out: &Path,
     options: &Options,
     plan: Plan,
+    models: BTreeMap<String, ModelInfo>,
     key: String,
 ) -> Result<()> {
     let client = Client::new(key, Duration::from_secs(options.timeout_secs))?;
-    run_with(root, out, options, plan, client).await.map(|_| ())
+    run_with(root, out, options, plan, models, client)
+        .await
+        .map(|_| ())
 }
 
-/// Run `plan` through `client` and write the report into `out`.
+/// Run `plan` through `client`, reserving spend at `models`' prices, and
+/// write the report into `out`.
 pub async fn run_with(
     root: &Path,
     out: &Path,
     options: &Options,
     plan: Plan,
+    models: BTreeMap<String, ModelInfo>,
     client: Client,
 ) -> Result<Report> {
     for skipped in &plan.skipped {
         eprintln!("skipped: {skipped}");
     }
+    let check_limit = Duration::from_secs(options.check_timeout_secs);
     let ctx = Arc::new(Ctx {
         client,
         cache: Cache::new(&root.join("target/bakeoff/cache"), !options.no_cache),
         budget: Budget::new(options.max_spend),
         root: root.to_owned(),
-        failures: Mutex::new(HashMap::new()),
+        models,
+        failures: fixture_failures(root, &plan, check_limit).await,
+        check_limit,
     });
     let started = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
     let semaphore = Arc::new(Semaphore::new(options.jobs));
@@ -532,7 +617,14 @@ pub async fn run_with(
     for handle in handles {
         results.push(handle.await?);
     }
-    let report = assemble(&plan, results, &started, options, ctx.budget.spent());
+    let report = assemble(
+        &plan,
+        results,
+        &started,
+        options,
+        ctx.budget.spent(),
+        ctx.budget.stopped(),
+    );
     report::write(out, &report)?;
     println!(
         "Spent ${:.4}. Report: {}",
@@ -552,6 +644,7 @@ pub fn assemble(
     started: &str,
     options: &Options,
     spent: f64,
+    stopped: bool,
 ) -> Report {
     let mut roles: Vec<RoleReport> = Vec::new();
     for role in options.selected_roles() {
@@ -582,15 +675,20 @@ pub fn assemble(
     }
     let expected: usize =
         plan.units.iter().map(|u| u.tasks.len()).sum::<usize>() * plan.runs as usize;
-    let finished: usize = results.iter().map(|(_, _, runs)| runs.len()).sum();
+    let finished: usize = results
+        .iter()
+        .flat_map(|(_, _, runs)| runs)
+        .filter(|run| run.score().is_some())
+        .count();
     Report {
         started: started.to_owned(),
         runs_per_task: plan.runs,
         max_spend: options.max_spend,
         spent,
-        aborted: (finished < expected).then(|| {
+        aborted: stopped.then(|| {
             format!(
-                "the ${:.2} spend cap was reached after {finished} of {expected} task runs",
+                "the ${:.2} spend cap was reached after {finished} of {expected} task runs \
+                 were graded",
                 options.max_spend
             )
         }),
@@ -698,6 +796,7 @@ mod tests {
                 out,
                 &options,
                 chat_plan(),
+                BTreeMap::new(),
                 client,
             ))
             .unwrap()
@@ -730,20 +829,56 @@ mod tests {
         let out = tempfile::tempdir().unwrap();
         let report = run_fake(&["--max-spend", "0.0015"], out.path());
         let why = report.aborted.unwrap();
-        assert!(why.contains("after 0 of 1 task runs"), "{why}");
+        assert!(why.contains("after 0 of 1 task runs were graded"), "{why}");
         assert!((report.spent - 0.002).abs() < 1e-9, "{}", report.spent);
+        // The paid conversation is kept, ungraded, with its cost.
+        let role = &report.roles[0];
+        let run = &role.runs["openai/fake"][0];
+        assert!(run.judge_error.as_deref().unwrap().contains("spend cap"));
+        assert_eq!(run.score(), None);
+        assert!((run.cost - 0.002).abs() < 1e-9);
+        assert!(role.choice.order.is_empty());
         assert!(out.path().join("report.md").is_file());
     }
 
     #[test]
-    fn the_budget_stops_at_the_cap() {
+    fn the_budget_reserves_before_sending_and_settles_after() {
         let budget = Budget::new(1.0);
-        assert!(!budget.exhausted());
-        budget.add(0.6);
-        assert!(!budget.exhausted());
-        budget.add(0.4);
-        assert!(budget.exhausted());
+        // Two concurrent requests: the second still fits under the cap.
+        assert!(budget.reserve(0.6));
+        assert!(budget.reserve(0.6));
+        // A third would start with 1.2 committed: refused.
+        assert!(!budget.reserve(0.1));
+        assert!(budget.stopped());
+        budget.settle(0.6, 0.5);
+        assert!(!budget.reserve(0.1), "0.5 spent + 0.6 reserved");
+        budget.settle(0.6, 0.5);
         assert!((budget.spent() - 1.0).abs() < 1e-9);
+        assert!(!budget.reserve(0.0));
+        let fresh = Budget::new(1.0);
+        assert!(!fresh.stopped());
+    }
+
+    #[test]
+    fn a_reservation_is_the_prompt_and_the_whole_completion_cap() {
+        let request = Request {
+            model: "a/b".into(),
+            messages: vec![json!({"role": "user", "content": "x".repeat(4000)})],
+            tools: vec![],
+            max_tokens: 1000,
+            sample: 0,
+        };
+        assert_eq!(reservation(&request, None), 0.0);
+        let info = ModelInfo {
+            id: "a/b".into(),
+            prompt_price: 1e-6,
+            completion_price: 1e-5,
+            context: 0,
+            input_modalities: vec![],
+        };
+        let usd = reservation(&request, Some(&info));
+        // ~1000 prompt tokens at $1/M and 1000 completion tokens at $10/M.
+        assert!((usd - 0.011).abs() < 0.0002, "{usd}");
     }
 
     #[test]
@@ -838,8 +973,17 @@ mod tests {
             ("fast".to_owned(), "openai/a".to_owned(), vec![run]),
             ("fast".to_owned(), "openai/b".to_owned(), vec![]),
         ];
-        let report = assemble(&plan, results, "now", &options, 5.0);
-        assert!(report.aborted.unwrap().contains("after 1 of 2 task runs"));
+        let report = assemble(&plan, results.clone(), "now", &options, 5.0, true);
+        assert!(
+            report
+                .aborted
+                .unwrap()
+                .contains("after 1 of 2 task runs were graded")
+        );
+        assert_eq!(
+            assemble(&plan, results, "now", &options, 5.0, false).aborted,
+            None
+        );
         assert_eq!(report.roles.len(), 1);
         assert_eq!(report.roles[0].scores.len(), 1);
         assert_eq!(report.roles[0].judges["openai/a"], "anthropic/j");

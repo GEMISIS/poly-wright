@@ -1,6 +1,10 @@
 //! The response cache: `target/bakeoff/cache/<sha256(model, messages,
 //! params)>.json`, so a rerun (a new judge, a tweaked score) costs nothing
 //! for the answers it already has. Only successful replies are kept.
+//!
+//! The params include the repeat's index (`--runs`), so the cache only
+//! dedups an identical (model, prompt, params, run): repeats within a run
+//! are fresh samples, and rerunning with the same `--runs` reuses them.
 
 use std::path::{Path, PathBuf};
 
@@ -76,7 +80,25 @@ mod tests {
             messages: vec![json!({"role": "user", "content": text})],
             tools: vec![],
             max_tokens: 100,
+            sample: 0,
         }
+    }
+
+    #[test]
+    fn each_repeat_is_its_own_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::new(dir.path(), true);
+        let ok = Reply {
+            content: "first".into(),
+            ..Reply::default()
+        };
+        cache.put(&request("x"), &ok);
+        let second = Request {
+            sample: 1,
+            ..request("x")
+        };
+        assert!(cache.get(&second).is_none());
+        assert_eq!(cache.get(&request("x")).unwrap().content, "first");
     }
 
     #[test]
