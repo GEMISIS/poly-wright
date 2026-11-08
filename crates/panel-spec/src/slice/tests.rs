@@ -255,6 +255,7 @@ fn slices() {
     assert_eq!(derived.parts[0].status, PartStatus::Missing);
     assert_eq!(json!(PartStatus::Pending), json!("pending"));
     assert_eq!(json!(PartStatus::Stale), json!("stale"));
+    assert_eq!(json!(PartStatus::Invalid), json!("invalid"));
 }
 
 #[test]

@@ -1080,16 +1080,10 @@ impl Service {
         if playing.is_some_and(|playing| playing != task.id) {
             return;
         }
-        let plan = task
-            .landing
-            .as_ref()
-            .and_then(|landing| landing.items.as_ref());
-        let redraw = plan
-            .and_then(|plan| plan.animation.as_ref())
-            .is_some_and(|job| job.redraw.is_some());
+        let repair = self.repairs().is_repair(&task.id);
         let words = match task.status {
             TaskStatus::Succeeded => DONE.to_string(),
-            _ if redraw => DONE.to_string(),
+            _ if repair => DONE.to_string(),
             _ => crate::context::status_label(&task.status),
         };
         let part = part.to_string();

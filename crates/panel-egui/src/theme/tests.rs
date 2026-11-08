@@ -11,7 +11,15 @@ fn status_words_have_their_colors() {
     for word in ["working", "running", "pending", "queued", "busy"] {
         assert_eq!(theme.status(word), theme.pending, "{word}");
     }
-    for word in ["waiting", "waiting_on_you", "stale", "warn", "needs_review"] {
+    for word in [
+        "waiting",
+        "waiting_on_you",
+        "stale",
+        "warn",
+        "needs_review",
+        "invalid",
+        "breaks its contract",
+    ] {
         assert_eq!(theme.status(word), theme.warn, "{word}");
     }
     for word in ["failed", "error", "broken", "blocked"] {

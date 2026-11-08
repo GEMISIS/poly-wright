@@ -74,7 +74,7 @@ use polywright_core::task::{ItemPlan, RunOutput, TaskRecord, TaskResult, TaskSta
 use polywright_core::{ItemId, files};
 use serde_json::Value;
 
-use crate::redraw::Undrawn;
+use crate::mend::{Checked, Finding};
 use crate::service::Service;
 
 mod animation;
@@ -157,8 +157,9 @@ impl Service {
     /// it landed: such a task did not do its job, whatever its run said,
     /// and fails with this. A line for each item its files were kept as,
     /// which the task's summary says only once the task has succeeded
-    /// ([`Kept::say`]). And an animation's planned states that got no frame:
-    /// what was drawn lands, and those are redrawn ([`crate::redraw`]).
+    /// ([`Kept::say`]). And which parts broke their contract, and which
+    /// hold: a part that breaks it is repaired by its agent
+    /// ([`crate::mend`]).
     pub(crate) fn keep_outputs(
         &self,
         record: &TaskRecord,
@@ -215,8 +216,12 @@ impl Service {
         };
         let outputs = result.outputs.clone();
         let mut misnamed = Vec::new();
-        let (mut kept, mut landed, aimed) =
-            self.land_outputs(&landing, &outputs, (&mut result.notes, &mut misnamed));
+        let mut checked = Checked::default();
+        let (mut kept, mut landed, aimed) = self.land_outputs(
+            &landing,
+            &outputs,
+            (&mut result.notes, &mut misnamed, &mut checked),
+        );
         result.summary = restated(&result.summary, &misnamed);
         retyped(&mut result.outputs, &misnamed);
         // Fewer files than were asked for is said, never taken as done.
@@ -224,24 +229,9 @@ impl Service {
             result.notes.push(short.clone());
             kept.push(short);
         }
-        let mut undrawn = None;
         if let Some(job) = &plan.animation {
-            let drawn = self.land_animation(&landing, job, &mut result.notes);
+            let drawn = self.land_animation(&landing, job, &mut result.notes, &mut checked);
             landed += usize::from(drawn.is_some());
-            // A state with no frame is left out and redrawn on its own; an
-            // animation none of whose frames landed left out every state.
-            undrawn = Some(match &drawn {
-                Some(drawn) => Undrawn {
-                    item: Some(drawn.key.clone()),
-                    states: drawn.undrawn.clone(),
-                    short: drawn.short.clone(),
-                },
-                None => Undrawn {
-                    item: plan.target.clone(),
-                    states: job.states.iter().map(|plan| plan.name.clone()).collect(),
-                    short: Vec::new(),
-                },
-            });
             kept.extend(drawn.map(|drawn| drawn.line));
         }
         let pieces = plan.pieces.as_ref().zip(plan.target.as_ref());
@@ -251,15 +241,12 @@ impl Service {
             landed += drawn.placed;
             kept.push(drawn.line);
         }
-        let redraw = plan.animation.as_ref().filter(|job| job.redraw.is_some());
-        let missing = (landed == 0 && !plan.makes.is_empty()).then(|| match redraw {
-            Some(job) => crate::redraw::stays_missing(job, plan.target.as_ref()),
-            None => nothing_landed(plan, &outputs),
-        });
+        let missing =
+            (landed == 0 && !plan.makes.is_empty()).then(|| nothing_landed(plan, &outputs));
         Kept {
             missing,
             lines: kept,
-            undrawn,
+            checked,
         }
     }
 
@@ -268,12 +255,13 @@ impl Service {
     /// many files landed, and how many of them landed in the slot of the
     /// target the plan aims at. A file kept as another type than the run
     /// said it was (not a picture, which is redrawn to it) is listed in
-    /// `misnamed`, as the type said and the type it is.
+    /// `misnamed`, as the type said and the type it is. Each part a file
+    /// was held to is in `checked`: breaking its contract, or holding.
     fn land_outputs(
         &self,
         landing: &Landing<'_>,
         outputs: &[RunOutput],
-        (notes, misnamed): (&mut Vec<String>, &mut Vec<Misnamed>),
+        (notes, misnamed, checked): (&mut Vec<String>, &mut Vec<Misnamed>, &mut Checked),
     ) -> (Vec<String>, usize, u32) {
         let mut landed = 0;
         let mut aimed = 0;
@@ -346,7 +334,8 @@ impl Service {
                 true => None,
                 false => Some(item.parts.as_slice()),
             };
-            match self.land_output(landing, output, (&key, &slot, held), mime) {
+            let landed_as = self.land_output(landing, output, (&key, &slot, held), mime, checked);
+            match landed_as {
                 Ok(part) => {
                     let real = part.blob.mime_type.to_string();
                     if real != output.mime && !real.starts_with("image/") {
@@ -392,13 +381,16 @@ impl Service {
     /// Fetch `output`'s bytes and write them where `key`'s kind keeps
     /// `slot`'s file: for a slot that holds many, whose parts so far are
     /// `held`, at the first of its paths free ([`Service::free_path`]).
-    /// A file the run added elsewhere moves there. The part it makes.
+    /// A file the run added elsewhere moves there. The part it makes. A
+    /// part with a contract is in `checked` either way: holding, or
+    /// breaking it, with what the check found.
     fn land_output(
         &self,
         landing: &Landing<'_>,
         output: &RunOutput,
         (key, slot, held): (&ItemKey, &str, Option<&[PartRef]>),
         mime: MimeType,
+        checked: &mut Checked,
     ) -> Result<PartRef, String> {
         // A part the run holds is fetched by its hash; a file it handed
         // back, by its name.
@@ -458,17 +450,28 @@ impl Service {
         // its spec, the one check every path shares. A sound or clip
         // refused short teaches what its model makes ([`crate::limits`]).
         let load = |key: &ItemKey| landing.load(key).ok().flatten();
-        let checked = contract::holds(
+        let holding = contract::holds(
             &landing.catalog,
             &record,
             slot,
             (&bytes, mime.as_str()),
             &load,
         );
-        if let Err(problem) = checked {
-            let part = (&landing.catalog, &record, slot);
-            self.note_shortfall(landing.record, part, (&bytes, mime.as_str()));
-            return Err(problem);
+        match holding {
+            Ok(Some(_)) => checked.sound.push((key.clone(), slot.to_owned())),
+            Ok(None) => {}
+            Err(errors) => {
+                let part = (&landing.catalog, &record, slot);
+                self.note_shortfall(landing.record, part, (&bytes, mime.as_str()));
+                let problem = contract::broken(&landing.catalog, &record, slot, &errors);
+                checked.findings.push(Finding {
+                    item: key.clone(),
+                    slot: slot.to_owned(),
+                    errors,
+                    sha256: None,
+                });
+                return Err(problem);
+            }
         }
         let info = landing.registry.info(&mime);
         let ext = info.extensions.first().map_or(NO_EXTENSION, String::as_str);
@@ -547,9 +550,9 @@ pub(crate) struct Kept {
     pub(crate) missing: Option<String>,
     /// A line for each item its files were kept as.
     pub(crate) lines: Vec<String>,
-    /// For an animation: the planned states that got no frame, which are
-    /// redrawn on their own ([`crate::redraw`]).
-    pub(crate) undrawn: Option<Undrawn>,
+    /// The parts it held to their contracts: those that break them, which
+    /// their agents repair ([`crate::mend`]), and those that hold.
+    pub(crate) checked: Checked,
 }
 
 impl Kept {

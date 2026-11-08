@@ -32,6 +32,9 @@ pub enum PartStatus {
     Pending,
     /// Its file changed under a working copy.
     Stale,
+    /// Its file is there but breaks its contract, and its agent could not
+    /// repair it: what was asked needs a look.
+    Invalid,
 }
 
 /// One layer of a part's working copy, as a slice shows it.

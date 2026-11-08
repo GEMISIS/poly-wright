@@ -134,6 +134,9 @@ pub(crate) struct PanelHost {
     pub(crate) actions: actions::Actions,
     /// The duplicate decision cards placement asked, waiting on the user.
     pub(crate) duplicates: crate::place::Duplicates,
+    /// The parts being repaired for breaking their contract, and those
+    /// that could not be ([`crate::mend`]).
+    pub(crate) repairs: crate::mend::Repairs,
     /// The transforms bindings are resolved with, once made.
     transforms: OnceLock<polywright_context::transforms::Transforms>,
     /// Live previews, open while their runs go.
@@ -193,6 +196,7 @@ impl PanelHost {
             going: Going::default(),
             actions: actions::Actions::new(root),
             duplicates: crate::place::Duplicates::new(root),
+            repairs: crate::mend::Repairs::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
             texts: texts::Texts::new(root),

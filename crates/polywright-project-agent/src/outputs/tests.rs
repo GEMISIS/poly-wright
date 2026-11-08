@@ -307,7 +307,7 @@ fn the_summary_says_what_the_project_keeps_after_what_the_run_made() {
     Kept {
         missing: None,
         lines: kept.lines.clone(),
-        undrawn: None,
+        checked: Checked::default(),
     }
     .say(&lost, &mut failed);
     assert_eq!(failed.summary, said.summary);

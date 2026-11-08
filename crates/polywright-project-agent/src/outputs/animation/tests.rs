@@ -167,9 +167,8 @@ fn a_run_s_planned_frames_land_as_the_target_s_sheet_and_index() {
     // index listed 4, two of them blank. A frame not drawn is no frame.
     assert_eq!(
         result.summary,
-        "Kept as hero/knight: 4 of the 5 frames planned, with the index. Only what came \
-         back is indexed: walk has 2 of 3 frames; the frames missing are being drawn on \
-         their own, once."
+        "Kept as hero/knight: 4 of the 5 frames planned, with the index. It doesn't hold to \
+         its contract yet, so its agent is repairing it."
     );
     assert!(!dir.join(STAGING).exists(), "the staging folder is gone");
     let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
@@ -262,21 +261,33 @@ fn a_planned_state_a_worker_drew_none_of_lands_the_rest_and_is_owed() {
         .service
         .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
     // The task did its job with what was drawn: idle lands, the index
-    // leaves walk out, and walk is owed a redraw.
+    // leaves walk out, and the part is found breaking its contract, for
+    // its agent to repair.
     assert_eq!(kept.missing, None);
+    assert_eq!(kept.checked.sound, Vec::<(ItemKey, String)>::new());
+    assert_eq!(kept.checked.findings.len(), 1, "{:?}", kept.checked);
+    let finding = &kept.checked.findings[0];
     assert_eq!(
-        kept.undrawn,
-        Some(crate::redraw::Undrawn {
-            item: Some(key("hero/knight")),
-            states: vec!["walk".to_string()],
-            short: Vec::new(),
-        })
+        (&finding.item, finding.slot.as_str()),
+        (&key("hero/knight"), "sprite")
+    );
+    assert_eq!(finding.errors[0].pointer, "/states");
+    assert_eq!(finding.errors[0].expected, "the states idle, walk");
+    assert_eq!(finding.errors[0].actual, "idle");
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let index = knight
+        .parts
+        .iter()
+        .find(|p| p.slot == "sprite" && p.path.as_str().ends_with(".json"));
+    assert_eq!(
+        finding.sha256.as_deref(),
+        Some(index.unwrap().blob.sha256.as_str())
     );
     assert_eq!(
         kept.lines,
         [
-            "Kept as hero/knight: 2 of the 5 frames planned, with the index. No frame of walk \
-          came back, so the index leaves it out; it is being redrawn on its own, once."
+            "Kept as hero/knight: 2 of the 5 frames planned, with the index. It doesn't hold \
+             to its contract yet, so its agent is repairing it."
         ]
     );
     let index = std::fs::read_to_string(dir.join("art/heroes/knight/sprite.json")).unwrap();
@@ -304,7 +315,11 @@ fn a_planned_state_a_worker_drew_none_of_lands_the_rest_and_is_owed() {
         .service
         .keep_outputs(&record, &TaskStatus::Succeeded, &mut result);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
-    assert_eq!(kept.undrawn.unwrap().states, Vec::<String>::new());
+    assert_eq!(kept.checked.findings, Vec::new());
+    assert_eq!(
+        kept.checked.sound,
+        [(key("hero/knight"), "sprite".to_string())]
+    );
 }
 
 #[test]
@@ -339,9 +354,14 @@ fn a_frame_that_is_the_one_before_saved_again_is_no_frame_and_the_state_is_owed_
         "{:?}",
         result.notes
     );
+    let errors = &kept.checked.findings[0].errors;
+    let short = errors
+        .iter()
+        .find(|e| e.pointer == "/states/0/frames")
+        .unwrap();
     assert_eq!(
-        kept.undrawn.unwrap().short,
-        [("idle".to_string(), "1 of 2 frames".to_string())]
+        (short.expected.as_str(), short.actual.as_str()),
+        ("2 frames", "1 frames")
     );
     let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
     let read = files::read(&dir, &knight, "sprite", &spec("hero"));
@@ -432,20 +452,17 @@ fn frames_that_didn_t_come_back_keep_what_the_part_had() {
     let second = frames();
     assert_eq!(second.states[0].frames[1], first.states[0].frames[1]);
     assert_eq!(second.key, first.key);
-    // Nothing of the state came back: it keeps every frame, and is owed a
-    // redraw.
+    // Nothing of the state came back: it keeps every frame, which hold to
+    // the contract, so nothing is owed.
     stage(&dir, &[("key.png", drawn(8))]);
     let landed = land(&unit, job("slime", &AnimationAsk::default()));
     assert_eq!(
         landed.notes,
         ["No wiggle frame was drawn, so the state keeps the frames it had."]
     );
-    assert!(
-        landed
-            .summary
-            .ends_with("it is being redrawn on its own, once."),
-        "{}",
-        landed.summary
+    assert_eq!(
+        landed.summary,
+        "Kept as slime/blob: 0 of the 2 frames planned, with the index."
     );
     assert_eq!(frames().states, second.states);
     // One frame redrawn on its kept key pose: the key PolyWright staged is
@@ -546,28 +563,6 @@ fn what_can_t_land_is_said_and_staging_never_lands() {
 }
 
 #[test]
-fn what_is_left_out_is_said_for_one_state_and_for_many() {
-    assert_eq!(left_out(&[]), "");
-    let many = left_out(&["walk".to_string(), "jump".to_string()]);
-    assert!(
-        many.contains("leaves them out; each is being redrawn on their own"),
-        "{many}"
-    );
-    let one = left_out(&["walk".to_string()]);
-    assert!(
-        one.contains("leaves it out; it is being redrawn on its own"),
-        "{one}"
-    );
-    let short = [("walk".to_string(), "1 of 3 frames".to_string())];
-    assert_eq!(
-        fewer(&short),
-        " Only what came back is indexed: walk has 1 of 3 frames; the frames missing are \
-         being drawn on their own, once."
-    );
-    assert_eq!(fewer(&[]), "");
-}
-
-#[test]
 fn a_frame_s_rules_are_its_spec_s_size_and_none_without_one() {
     let spec = spec("hero");
     let rules = frame_rules(&spec, None).unwrap();
@@ -582,7 +577,7 @@ fn a_frame_s_rules_are_its_spec_s_size_and_none_without_one() {
 }
 
 #[test]
-fn a_redraw_that_still_leaves_a_state_short_is_refused_whole() {
+fn a_repair_that_still_leaves_a_state_short_keeps_what_came_back_and_is_found_again() {
     let (unit, dir) = rig();
     let land = |unit: &Unit, job: AnimationJob| keep(unit, &record(job, Some("hero/knight")));
     stage(
@@ -600,34 +595,39 @@ fn a_redraw_that_still_leaves_a_state_short_is_refused_whole() {
     let slot = catalog.get("hero").unwrap().parts[0].clone();
     let index = files::load_index(&dir, &knight, "sprite").map(|(_, index)| index);
     let ask = AnimationAsk {
-        state: Some("walk".to_string()),
+        states: vec!["walk".to_string()],
         missing: true,
-        redraw: Some(polywright_context::kind::animation::job::Redraw {
-            of: task(),
-            then: Vec::new(),
-        }),
         ..whole()
     };
-    let redraw = AnimationJob::plan(
+    let repair = AnimationJob::plan(
         (&kind("hero"), "sprite"),
         &slot.animation().unwrap(),
         &ask,
         index.as_ref(),
     )
     .unwrap();
-    assert!(redraw.redraw.is_some());
-    // Its one redraw hands back one of the two frames walk lacks: the part
-    // still breaks its contract, and nothing of the redraw is kept.
+    assert_eq!(repair.states[0].frames, [2, 3]);
+    // The repair hands back one of the two frames walk lacks: it is kept,
+    // so the next repair builds on it, and the part is found short again.
     stage(&dir, &[("walk-2.png", drawn(16))]);
-    let result = land(&unit, redraw);
-    let refused = result
+    let result = land(&unit, repair);
+    let found = result
         .notes
         .iter()
-        .find(|note| note.contains("on their one redraw the part still breaks its contract"))
+        .find(|note| note.contains("doesn't hold to its contract yet"))
         .unwrap();
     assert!(
-        refused.contains("at /states/1/frames: expected 3 frames, found 2 frames"),
-        "{refused}"
+        found.contains("at /states/1/frames: expected 3 frames, found 2 frames"),
+        "{found}"
     );
-    assert_eq!(result.summary, "", "nothing was kept");
+    assert!(
+        result
+            .summary
+            .starts_with("Kept as hero/knight: 1 of the 2 frames planned"),
+        "{}",
+        result.summary
+    );
+    let knight = made(&dir).load_item(&key("hero/knight")).unwrap().unwrap();
+    let read = files::read(&dir, &knight, "sprite", &spec("hero"));
+    assert_eq!(counts(&read), [("idle", 2), ("walk", 2)]);
 }

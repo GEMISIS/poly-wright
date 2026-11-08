@@ -149,7 +149,13 @@ impl Theme {
         match word.to_ascii_lowercase().as_str() {
             "ready" | "ok" | "done" | "passed" | "made" | "idle" => self.ok,
             "working" | "running" | "pending" | "queued" | "busy" => self.pending,
-            "waiting" | "waiting_on_you" | "stale" | "warn" | "needs_review" => self.warn,
+            "waiting"
+            | "waiting_on_you"
+            | "stale"
+            | "warn"
+            | "needs_review"
+            | "invalid"
+            | "breaks its contract" => self.warn,
             "failed" | "error" | "broken" | "blocked" | "can't run" => self.error,
             "info" => self.info,
             _ => self.text_tertiary,

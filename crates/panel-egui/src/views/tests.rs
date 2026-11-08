@@ -56,6 +56,7 @@ fn part_statuses_read_in_words() {
     assert_eq!(part_status_text(PartStatus::Missing), "not made yet");
     assert_eq!(part_status_text(PartStatus::Pending), "being made");
     assert_eq!(part_status_text(PartStatus::Stale), "out of date");
+    assert_eq!(part_status_text(PartStatus::Invalid), "breaks its contract");
 }
 
 #[test]
