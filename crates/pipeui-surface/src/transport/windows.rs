@@ -1,11 +1,12 @@
 //! Named pipes, through `interprocess`'s safe local sockets: the pipe is
 //! named after the view's private folder, `\\.\pipe\pw-<id>`.
 
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::Arc;
 
 use interprocess::local_socket::prelude::*;
-use interprocess::local_socket::{GenericFilePath, ListenerOptions, RecvHalf, SendHalf, Stream};
+use interprocess::local_socket::{GenericFilePath, ListenerOptions, Stream};
 
 use super::{Conn, Listener, Reader, Writer};
 
@@ -57,9 +58,23 @@ impl Listener for PipeListener {
 struct Pipe(Stream);
 
 impl Conn for Pipe {
+    /// The halves share the one stream: `&Stream` reads and writes, so
+    /// the reader thread and the writer each hold it (what `split` did,
+    /// before `interprocess` 2.4.7 deprecated it).
     fn split(self: Box<Self>) -> io::Result<(Reader, Box<dyn Writer>)> {
-        let (recv, send): (RecvHalf, SendHalf) = self.0.split();
-        Ok((Box::new(recv), Box::new(PipeWriter(send))))
+        let stream = Arc::new(self.0);
+        let reader = PipeReader(Arc::clone(&stream));
+        Ok((Box::new(reader), Box::new(PipeWriter(stream))))
+    }
+}
+
+/// The reading half.
+#[derive(Debug)]
+struct PipeReader(Arc<Stream>);
+
+impl Read for PipeReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        (&*self.0).read(buf)
     }
 }
 
@@ -67,15 +82,15 @@ impl Conn for Pipe {
 /// after [`Writer::shutdown`]; named pipes can't wake a blocked reader
 /// sooner.
 #[derive(Debug)]
-struct PipeWriter(SendHalf);
+struct PipeWriter(Arc<Stream>);
 
 impl Write for PipeWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
+        (&*self.0).write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
+        (&*self.0).flush()
     }
 }
 
