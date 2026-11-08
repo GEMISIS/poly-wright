@@ -111,6 +111,14 @@ fn model_failures_say_what_to_do() {
             "check for a PolyWright update",
         ),
         (
+            ReasonerError::Unavailable("none".to_string()),
+            "Connect one in Settings",
+        ),
+        (
+            ReasonerError::NoModel("none".to_string()),
+            "has no model to run this on",
+        ),
+        (
             ReasonerError::Bug("unwrap on None".to_string()),
             "Help > Report a Bug… can include it",
         ),

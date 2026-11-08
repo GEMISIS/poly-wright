@@ -438,6 +438,12 @@ impl Service {
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),
             Command::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
+            Command::StoreProviderKey { .. }
+            | Command::ForgetKey(_)
+            | Command::SignIn(_)
+            | Command::SignOut(_)
+            | Command::SetDefaultProvider(_)
+            | Command::LetSpecialistsUse(_) => self.provider_not_wired(),
             Command::SetCredentialSource(source) => {
                 self.change_settings(&mut |settings| settings.credentials = source);
             }

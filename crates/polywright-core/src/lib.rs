@@ -39,6 +39,7 @@ pub mod project;
 pub mod project_dir;
 pub mod project_file;
 pub mod project_map;
+pub mod providers;
 pub mod recents;
 pub mod report;
 pub mod secret;

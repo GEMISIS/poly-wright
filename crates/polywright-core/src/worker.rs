@@ -81,6 +81,30 @@ pub enum Command {
     /// to the end of Leviath's provider preference (a one-way door that
     /// changes their Leviath setup), then answer with [`Event::Setup`].
     LetSpecialistsUseMeta,
+    /// Store `key` for `provider` where Leviath reads it, then answer with
+    /// [`Event::Setup`]. Replaces `StoreApiKey`.
+    StoreProviderKey {
+        /// The provider's id.
+        provider: String,
+        /// The key, which is never logged.
+        key: Secret,
+    },
+    /// Forget the key or sign-in stored for the provider, then answer with
+    /// [`Event::Setup`].
+    ForgetKey(String),
+    /// Sign in to the provider in the browser, then answer with
+    /// [`Event::Setup`].
+    SignIn(String),
+    /// Sign out of the provider, then answer with [`Event::Setup`].
+    SignOut(String),
+    /// Make the provider the one the Project Agent runs on, then answer
+    /// with [`Event::Setup`].
+    SetDefaultProvider(String),
+    /// The user confirmed letting specialists use the provider: add it to
+    /// the end of Leviath's provider preference (a one-way door that changes
+    /// their Leviath setup), then answer with [`Event::Setup`]. Replaces
+    /// `LetSpecialistsUseMeta`.
+    LetSpecialistsUse(String),
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
     /// Let specialists run commands without asking, or stop them: a user

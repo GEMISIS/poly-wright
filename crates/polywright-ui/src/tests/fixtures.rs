@@ -239,6 +239,9 @@ pub(crate) fn ready_report() -> SetupReport {
         },
         panel_storage: PanelStorage::Committed,
         commit_landed: false,
+        providers: Vec::new(),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 
@@ -253,6 +256,9 @@ pub(crate) fn ready_user() -> UserSetup {
         run_without_asking: false,
         onboarding: Some(ONBOARDING_VERSION),
         meta_preference: report.meta_preference,
+        providers: Vec::new(),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 
@@ -297,6 +303,9 @@ pub(crate) fn missing_report() -> SetupReport {
         meta_preference: ProviderPreference::Unknown,
         panel_storage: PanelStorage::Committed,
         commit_landed: false,
+        providers: Vec::new(),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 

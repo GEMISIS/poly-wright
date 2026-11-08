@@ -580,3 +580,16 @@ fn announcing_survives_a_poisoned_lock() {
     creds.announce_slow_reads(announce);
     assert!(creds.key(CredentialSource::PolyWright).is_err());
 }
+
+#[test]
+fn a_key_in_leviaths_own_file_is_described_by_that_file() {
+    let creds = creds(&store(), &[]);
+    assert_eq!(
+        creds.describe(
+            CredentialSource::Leviath,
+            Some(&KeyOrigin::LeviathFile),
+            None
+        ),
+        "Using the key in Leviath's own credentials file."
+    );
+}

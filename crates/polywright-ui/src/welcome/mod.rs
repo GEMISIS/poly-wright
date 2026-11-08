@@ -165,7 +165,7 @@ impl Welcome {
                 None
             }
             LauncherEvent::Refused {
-                about: LauncherSubject::ApiKey,
+                about: LauncherSubject::ApiKey | LauncherSubject::SignIn,
                 message,
             } => {
                 self.connect.refused(message);
@@ -179,7 +179,7 @@ impl Welcome {
                 None
             }
             LauncherEvent::Refused {
-                about: LauncherSubject::MetaPreference,
+                about: LauncherSubject::MetaPreference | LauncherSubject::Preference(_),
                 message,
             } => {
                 self.connect.prefer_refused(message);

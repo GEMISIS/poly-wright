@@ -183,6 +183,31 @@ fn refusals_about_the_key_and_settings_are_the_welcome_s() {
 }
 
 #[test]
+fn sign_in_and_preference_refusals_are_the_welcome_s_too() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    welcome.connect.saving = true;
+    let sign_in = LauncherEvent::Refused {
+        about: LauncherSubject::SignIn,
+        message: "Not wired.".to_string(),
+    };
+    assert_eq!(welcome.apply(sign_in, &mut prefs), None);
+    assert!(!welcome.connect.saving);
+    assert_eq!(welcome.connect.refusal.as_deref(), Some("Not wired."));
+    welcome.connect.preferring = true;
+    let prefer = LauncherEvent::Refused {
+        about: LauncherSubject::Preference("codex".to_string()),
+        message: "Not wired either.".to_string(),
+    };
+    assert_eq!(welcome.apply(prefer, &mut prefs), None);
+    assert!(!welcome.connect.preferring);
+    assert_eq!(
+        welcome.connect.prefer_refusal.as_deref(),
+        Some("Not wired either.")
+    );
+}
+
+#[test]
 fn a_stored_key_is_connected_once_it_is_found() {
     let mut ui = ConnectUi {
         saving: true,

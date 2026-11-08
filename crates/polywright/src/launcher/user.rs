@@ -72,6 +72,9 @@ pub const KEY_NOT_SHARED: &str = "Your key is saved for PolyWright, but Leviath 
 /// Why specialists still can't use the Meta key after the user asked.
 pub const NOT_PREFERRED: &str = "Leviath didn’t take the change, so specialists still can’t use your Meta key. Check Leviath, then try again.";
 
+/// What a provider command says until it is wired to Leviath.
+pub const PROVIDER_NOT_WIRED: &str = polywright_core::providers::NOT_WIRED;
+
 /// Why a saved key still is not found.
 pub const KEY_NOT_FOUND: &str =
     "Your key was saved, but PolyWright couldn’t find it afterwards. Try again, or open Details.";
@@ -109,6 +112,9 @@ impl Launcher {
             run_without_asking: settings.run_without_asking,
             onboarding: settings.onboarding,
             meta_preference,
+            providers: Vec::new(),
+            default_provider: settings.default_provider,
+            specialists: Vec::new(),
         }
     }
 
@@ -152,6 +158,12 @@ impl Launcher {
                 ]
             }
         }
+    }
+
+    /// A provider command is accepted but not wired to Leviath yet: refuse
+    /// it about `subject`, so the window's pending state clears, and say so.
+    pub(super) fn provider_not_wired(&self, subject: LauncherSubject) -> Vec<LauncherEvent> {
+        vec![refused(subject, PROVIDER_NOT_WIRED)]
     }
 
     /// Store `key` as PolyWright's own, give it to Leviath for specialists

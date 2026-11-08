@@ -249,6 +249,12 @@ fn history_item(item: &TurnItem, outcomes: &mut impl Iterator<Item = Outcome>) -
             "output": tool_output(output, *is_error),
         }),
         TurnItem::Opaque { item } => item.clone(),
+        // Nothing on this path makes a sealed blob yet; replay one as the
+        // Responses reasoning item it stands for.
+        TurnItem::Reasoning { blob } => json!({
+            "type": "reasoning",
+            "encrypted_content": blob,
+        }),
     }
 }
 

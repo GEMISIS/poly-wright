@@ -115,6 +115,9 @@ fn the_json_report_has_the_documented_fields() {
             "meta_preference": { "state": "unknown" },
             "panel_storage": "committed",
             "commit_landed": false,
+            "providers": [],
+            "default_provider": "openrouter",
+            "specialists": [],
             "polywright_version": env!("CARGO_PKG_VERSION"),
         })
     );
@@ -354,6 +357,10 @@ fn running_commands_without_asking_is_flagged_only_when_on() {
 
 #[test]
 fn every_key_origin_source_and_backend_state_has_words() {
+    assert_eq!(
+        origin_text(&KeyOrigin::LeviathFile),
+        "Leviath's credentials file"
+    );
     assert_eq!(
         origin_text(&KeyOrigin::PolyWrightKeychain),
         "PolyWright's keychain item"

@@ -205,6 +205,30 @@ fn letting_specialists_use_meta_asks_leviath_then_reports() {
 }
 
 #[test]
+fn provider_commands_say_they_are_not_wired_yet() {
+    let mut h = Rig::new(Vec::new()).start();
+    let commands = [
+        Command::StoreProviderKey {
+            provider: "openrouter".to_string(),
+            key: Secret::new("sk-new".to_string()),
+        },
+        Command::ForgetKey("openrouter".to_string()),
+        Command::SignIn("codex".to_string()),
+        Command::SignOut("codex".to_string()),
+        Command::SetDefaultProvider("codex".to_string()),
+        Command::LetSpecialistsUse("codex".to_string()),
+    ];
+    for command in commands {
+        h.send(command);
+        assert_eq!(
+            h.refused(&Subject::Settings),
+            "Connecting providers is not wired up yet."
+        );
+    }
+    h.stop();
+}
+
+#[test]
 fn a_change_leviath_refuses_is_said_and_the_setup_reported() {
     let mut h = Rig::new(Vec::new()).start();
     h.rig

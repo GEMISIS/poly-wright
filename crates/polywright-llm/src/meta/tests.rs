@@ -243,6 +243,7 @@ fn request() -> TurnRequest {
         history: vec![TurnItem::user("hi")],
         tools: Vec::new(),
         model: "muse-spark-1.3".to_string(),
+        models: Vec::new(),
         input_types: Vec::new(),
         blobs: BlobSource::default(),
         effort: Some("low".to_string()),
@@ -1050,12 +1051,14 @@ fn every_error_is_scrubbed_of_the_key() {
     let leaked = "saw k3y twice: k3y".to_string();
     let scrubbed = "saw [redacted] twice: [redacted]".to_string();
     type Variant = fn(String) -> ReasonerError;
-    let variants: [Variant; 6] = [
+    let variants: [Variant; 8] = [
         ReasonerError::NoCredentials,
         ReasonerError::Unauthorized,
         ReasonerError::RateLimited,
         ReasonerError::Transport,
         ReasonerError::Protocol,
+        ReasonerError::Unavailable,
+        ReasonerError::NoModel,
         ReasonerError::Bug,
     ];
     for variant in variants {

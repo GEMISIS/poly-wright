@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::capability::ProviderInfo;
+use crate::capability::{ProviderAuth, ProviderInfo};
 use crate::decision::AutonomyLevel;
 use crate::panel::PanelStorage;
 use crate::settings::CredentialSource;
@@ -11,6 +11,8 @@ use crate::settings::CredentialSource;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyOrigin {
+    /// Leviath's own credentials file.
+    LeviathFile,
     /// Leviath's item in the OS credential store.
     LeviathKeychain,
     /// PolyWright's own item in the OS credential store.
@@ -19,6 +21,65 @@ pub enum KeyOrigin {
     Environment(String),
 }
 
+/// What PolyWright found for one provider's credential. Lives here, in the
+/// lower crate, so the report and the backend's credential provider share it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum ProviderCredential {
+    /// Nothing is set up for the provider.
+    Missing {
+        /// What the user can do about it.
+        detail: String,
+    },
+    /// An API key is available.
+    Key {
+        /// Where it was found.
+        origin: KeyOrigin,
+    },
+    /// A browser sign-in is granted.
+    Grant {
+        /// The signed-in account, when Leviath knows it.
+        account: Option<String>,
+        /// The subscription plan, when Leviath knows it.
+        plan: Option<String>,
+    },
+    /// The credential store refused or is locked.
+    StoreUnavailable {
+        /// What the store said.
+        detail: String,
+    },
+}
+
+/// One provider as the Setup panel shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProviderReport {
+    /// Leviath's id for the provider.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// How it proves who the user is.
+    pub auth: ProviderAuth,
+    /// Whether it is connected.
+    pub state: ProviderCredential,
+    /// Whether it is the provider the Project Agent runs on.
+    pub is_default: bool,
+    /// Whether it is connected and in Leviath's provider preference, so
+    /// specialists can run on it.
+    pub is_ready_for_specialists: bool,
+}
+
+/// Where one provider stands in Leviath's preference for specialists.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpecialistStanding {
+    /// Leviath's id for the provider.
+    pub provider: String,
+    /// The name to show.
+    pub name: String,
+    /// Where it stands.
+    pub standing: ProviderPreference,
+}
+
+/// What a report from before the provider catalog says is the default.
 /// Whether the model API key is available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialStatus {
@@ -170,6 +231,16 @@ pub struct SetupReport {
     /// [`UserSettings::commit_landed`](crate::settings::UserSettings::commit_landed)).
     #[serde(default)]
     pub commit_landed: bool,
+    /// Every provider PolyWright shows, with what was found for each. The
+    /// provider catalog's replacement for `credentials` and `meta_preference`.
+    #[serde(default)]
+    pub providers: Vec<ProviderReport>,
+    /// The provider the Project Agent runs on.
+    #[serde(default = "crate::settings::default_provider")]
+    pub default_provider: String,
+    /// Where each shown provider stands for specialists.
+    #[serde(default)]
+    pub specialists: Vec<SpecialistStanding>,
 }
 
 /// What a report from before a field was known says: show it.
@@ -205,6 +276,25 @@ mod tests {
             },
             panel_storage: PanelStorage::Local,
             commit_landed: true,
+            providers: vec![ProviderReport {
+                id: "codex".to_string(),
+                name: "ChatGPT (OpenAI)".to_string(),
+                auth: ProviderAuth::SignIn,
+                state: ProviderCredential::Grant {
+                    account: Some("me@example.com".to_string()),
+                    plan: None,
+                },
+                is_default: false,
+                is_ready_for_specialists: true,
+            }],
+            default_provider: "codex".to_string(),
+            specialists: vec![SpecialistStanding {
+                provider: "codex".to_string(),
+                name: "ChatGPT (OpenAI)".to_string(),
+                standing: ProviderPreference::Preferred {
+                    made_default: false,
+                },
+            }],
         }
     }
 
@@ -242,6 +332,9 @@ mod tests {
             "panel_storage",
             "commit_landed",
             "show_version_control",
+            "providers",
+            "default_provider",
+            "specialists",
         ] {
             fields.remove(field);
         }
@@ -256,8 +349,42 @@ mod tests {
                 meta_preference: ProviderPreference::Unknown,
                 panel_storage: PanelStorage::Committed,
                 commit_landed: false,
+                providers: Vec::new(),
+                default_provider: "openrouter".to_string(),
+                specialists: Vec::new(),
                 ..report()
             }
+        );
+    }
+
+    #[test]
+    fn every_credential_state_reads_as_its_state() {
+        let all = [
+            ProviderCredential::Missing {
+                detail: "add a key".to_string(),
+            },
+            ProviderCredential::Key {
+                origin: KeyOrigin::LeviathFile,
+            },
+            ProviderCredential::Grant {
+                account: None,
+                plan: Some("plus".to_string()),
+            },
+            ProviderCredential::StoreUnavailable {
+                detail: "locked".to_string(),
+            },
+        ];
+        for state in all {
+            let json = serde_json::to_value(&state).unwrap();
+            assert!(json["state"].is_string());
+            assert_eq!(
+                serde_json::from_value::<ProviderCredential>(json).unwrap(),
+                state
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(KeyOrigin::LeviathFile).unwrap(),
+            "leviath_file"
         );
     }
 

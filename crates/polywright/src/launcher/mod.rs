@@ -150,6 +150,18 @@ impl Launcher {
             LauncherCommand::SetRunWithoutAsking(on) => self.set_run_without_asking(on),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
             LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
+            LauncherCommand::StoreProviderKey { .. } => {
+                self.provider_not_wired(LauncherSubject::ApiKey)
+            }
+            LauncherCommand::ForgetKey(_) | LauncherCommand::SetDefaultProvider(_) => {
+                self.provider_not_wired(LauncherSubject::UserSetup)
+            }
+            LauncherCommand::SignIn(_) | LauncherCommand::SignOut(_) => {
+                self.provider_not_wired(LauncherSubject::SignIn)
+            }
+            LauncherCommand::LetSpecialistsUse(provider) => {
+                self.provider_not_wired(LauncherSubject::Preference(provider))
+            }
             LauncherCommand::ListBundleItems { project } => {
                 let items = report::list_items(&self.parts.report, project.as_deref());
                 vec![LauncherEvent::BundleItems(items)]
@@ -438,8 +450,13 @@ fn bug_subject(command: &LauncherCommand) -> Option<LauncherSubject> {
         C::SetProjectsFolder(_) => S::Settings,
         C::StoreApiKey { .. } => S::ApiKey,
         C::LetSpecialistsUseMeta => S::MetaPreference,
+        C::StoreProviderKey { .. } => S::ApiKey,
+        C::SignIn(_) | C::SignOut(_) => S::SignIn,
+        C::LetSpecialistsUse(provider) => S::Preference(provider.clone()),
         C::LoadUserSetup
         | C::CheckTaskRunner
+        | C::ForgetKey(_)
+        | C::SetDefaultProvider(_)
         | C::SetAutonomy(_)
         | C::SetRunWithoutAsking(_)
         | C::SetOnboarding(_) => S::UserSetup,

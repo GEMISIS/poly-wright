@@ -195,6 +195,9 @@ pub(crate) fn ready_report() -> SetupReport {
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
         commit_landed: false,
+        providers: Vec::new(),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 
@@ -221,6 +224,9 @@ pub(crate) fn bare_report() -> SetupReport {
         meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
         commit_landed: false,
+        providers: Vec::new(),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 

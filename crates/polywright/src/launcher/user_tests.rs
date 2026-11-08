@@ -376,6 +376,63 @@ fn a_change_leviath_refuses_is_said_and_the_preference_kept() {
 }
 
 #[test]
+fn provider_commands_are_refused_until_they_are_wired() {
+    let launcher = launcher(
+        Arc::new(Keys::default()),
+        Arc::new(MemorySettingsStore::default()),
+    );
+    let provider = || "codex".to_string();
+    let cases = [
+        (
+            LauncherCommand::StoreProviderKey {
+                provider: provider(),
+                key: Secret::new("sk-test-key-1234".to_string()),
+            },
+            LauncherSubject::ApiKey,
+        ),
+        (
+            LauncherCommand::ForgetKey(provider()),
+            LauncherSubject::UserSetup,
+        ),
+        (
+            LauncherCommand::SetDefaultProvider(provider()),
+            LauncherSubject::UserSetup,
+        ),
+        (LauncherCommand::SignIn(provider()), LauncherSubject::SignIn),
+        (
+            LauncherCommand::SignOut(provider()),
+            LauncherSubject::SignIn,
+        ),
+        (
+            LauncherCommand::LetSpecialistsUse(provider()),
+            LauncherSubject::Preference(provider()),
+        ),
+    ];
+    for (command, about) in cases {
+        assert_eq!(
+            launcher.handle(command.clone()),
+            vec![LauncherEvent::Refused {
+                about,
+                message: PROVIDER_NOT_WIRED.to_string(),
+            }],
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn the_setup_carries_the_default_provider_and_no_reports_yet() {
+    let launcher = launcher(
+        Arc::new(Keys::default()),
+        Arc::new(MemorySettingsStore::default()),
+    );
+    let events = launcher.handle(LauncherCommand::LoadUserSetup);
+    let setup = setup_of(&events);
+    assert_eq!(setup.default_provider, "openrouter");
+    assert!(setup.providers.is_empty() && setup.specialists.is_empty());
+}
+
+#[test]
 fn a_key_that_is_not_a_key_is_refused_and_not_stored() {
     let keys = Arc::new(Keys::default());
     let launcher = launcher(Arc::clone(&keys), Arc::new(MemorySettingsStore::default()));

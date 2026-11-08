@@ -11,6 +11,7 @@ use crate::capability::routing::Retired;
 use crate::decision::AutonomyLevel;
 use crate::files;
 use crate::panel::PanelStorage;
+use crate::providers;
 
 /// Where the API key comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -93,6 +94,27 @@ pub struct UserSettings {
     /// this machine. Only landing writes it, only on such a shortfall.
     #[serde(default, skip_serializing_if = "Limits::is_empty")]
     pub limits: Limits,
+    /// The provider the Project Agent runs on when more than one is
+    /// connected (see [`crate::providers`]).
+    #[serde(
+        default = "default_provider",
+        skip_serializing_if = "is_default_provider"
+    )]
+    pub default_provider: String,
+    /// The providers PolyWright itself put in Leviath's provider preference,
+    /// so it can take back only what it added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preferred_by_polywright: Vec<String>,
+}
+
+pub(crate) fn default_provider() -> String {
+    providers::DEFAULT_PROVIDER.to_string()
+}
+
+/// Whether `provider` is the built-in default, which is then not written, so
+/// an untouched setting is never kept as an explicit choice.
+fn is_default_provider(provider: &String) -> bool {
+    provider == providers::DEFAULT_PROVIDER
 }
 
 fn default_model() -> String {
@@ -118,6 +140,8 @@ impl Default for UserSettings {
             routing: Retired::default(),
             purposes: Vec::new(),
             limits: Limits::new(),
+            default_provider: default_provider(),
+            preferred_by_polywright: Vec::new(),
         }
     }
 }
@@ -127,6 +151,14 @@ impl UserSettings {
     /// `default` (the sandbox's own `Projects` folder, say).
     pub fn projects_folder_or(&self, default: PathBuf) -> PathBuf {
         self.projects_folder.clone().unwrap_or(default)
+    }
+
+    /// The model the user picked to override the ranked defaults, or `None`
+    /// when [`UserSettings::model`] is empty or still the legacy
+    /// [`DEFAULT_MODEL`] every older install carries.
+    pub fn model_override(&self) -> Option<&str> {
+        let model = self.model.trim();
+        (!model.is_empty() && model != DEFAULT_MODEL).then_some(model)
     }
 
     /// Look for the key where it was just stored: PolyWright's own item,

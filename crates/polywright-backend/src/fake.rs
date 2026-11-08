@@ -666,6 +666,7 @@ pub struct FakeCredentials {
     key: Mutex<Option<Secret>>,
     stored: Mutex<Vec<Secret>>,
     announce: Mutex<Option<crate::SlowRead>>,
+    by_provider: Mutex<std::collections::BTreeMap<String, Secret>>,
 }
 
 impl FakeCredentials {
@@ -675,7 +676,14 @@ impl FakeCredentials {
             key: Mutex::new(key),
             stored: Mutex::new(Vec::new()),
             announce: Mutex::new(None),
+            by_provider: Mutex::new(std::collections::BTreeMap::new()),
         }
+    }
+
+    fn per_provider(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Secret>> {
+        self.by_provider.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Play a slow read from the OS credential store: tell whoever asked
@@ -734,6 +742,39 @@ impl CredentialProvider for FakeCredentials {
             .push(key.clone());
         *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
         Ok(())
+    }
+
+    fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
+        use polywright_core::setup::ProviderCredential;
+        match self.per_provider().contains_key(provider) {
+            true => ProviderCredential::Key {
+                origin: KeyOrigin::PolyWrightKeychain,
+            },
+            false => ProviderCredential::Missing {
+                detail: format!("no fake key for {provider}"),
+            },
+        }
+    }
+
+    fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+        self.per_provider()
+            .get(provider)
+            .cloned()
+            .ok_or_else(|| CredentialError::Missing(format!("no fake key for {provider}")))
+    }
+
+    fn store_for(&self, provider: &str, key: &Secret) -> Result<KeyOrigin, CredentialError> {
+        self.per_provider()
+            .insert(provider.to_string(), key.clone());
+        Ok(KeyOrigin::PolyWrightKeychain)
+    }
+
+    fn forget(&self, provider: &str) -> Result<bool, CredentialError> {
+        Ok(self.per_provider().remove(provider).is_some())
+    }
+
+    fn all_keys(&self) -> Vec<Secret> {
+        self.per_provider().values().cloned().collect()
     }
 
     fn announce_slow_reads(&self, announce: crate::SlowRead) {

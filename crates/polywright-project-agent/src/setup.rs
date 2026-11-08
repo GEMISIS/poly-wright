@@ -178,6 +178,9 @@ impl Service {
             meta_preference: self.last_meta(),
             panel_storage: settings.panel_storage,
             commit_landed: settings.commit_landed,
+            providers: Vec::new(),
+            default_provider: settings.default_provider,
+            specialists: Vec::new(),
         }
     }
 
@@ -289,6 +292,16 @@ impl Service {
             }
             service.report_setup();
         }));
+    }
+
+    /// The provider commands are accepted but not wired to Leviath yet: say
+    /// so, which also clears the pending state the UI showed for them.
+    pub(crate) fn provider_not_wired(&self) {
+        self.refuse_with(
+            NoticeLevel::Info,
+            Subject::Settings,
+            polywright_core::providers::NOT_WIRED.to_string(),
+        );
     }
 
     /// Every stored key is PolyWright's own item, so read that item from now

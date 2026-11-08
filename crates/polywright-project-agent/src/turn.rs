@@ -764,6 +764,14 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
             "The model API answered with something PolyWright did not understand ({detail}). \
              Try again; if it keeps happening, check for a PolyWright update."
         ),
+        ReasonerError::Unavailable(detail) => format!(
+            "No model provider is ready ({detail}). Connect one in Settings, then send your \
+             message again."
+        ),
+        ReasonerError::NoModel(detail) => format!(
+            "The connected provider has no model to run this on ({detail}). Pick another \
+             provider or model in Settings."
+        ),
         ReasonerError::Bug(detail) => format!(
             "PolyWright hit a bug while calling the model ({detail}). Try again; a crash report \
              was saved, and Help > Report a Bug… can include it."

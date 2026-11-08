@@ -58,6 +58,8 @@ fn custom() -> UserSettings {
             ),
         ]
         .into(),
+        default_provider: "codex".to_string(),
+        preferred_by_polywright: vec!["codex".to_string()],
     }
 }
 
@@ -79,8 +81,42 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             routing: Retired::default(),
             purposes: Vec::new(),
             limits: Limits::new(),
+            default_provider: "openrouter".to_string(),
+            preferred_by_polywright: Vec::new(),
         }
     );
+}
+
+#[test]
+fn a_legacy_default_model_is_no_override() {
+    let legacy: UserSettings = toml::from_str("model = \"muse-spark-1.3\"").unwrap();
+    assert_eq!(legacy.model_override(), None);
+    let blank = UserSettings {
+        model: "  ".to_string(),
+        ..UserSettings::default()
+    };
+    assert_eq!(blank.model_override(), None);
+    assert_eq!(
+        custom().model_override(),
+        Some("muse-spark-1.3-contributor")
+    );
+}
+
+#[test]
+fn the_provider_fields_default_and_round_trip() {
+    let old: UserSettings = toml::from_str("autonomy = \"guide_me\"").unwrap();
+    assert_eq!(old.default_provider, "openrouter");
+    assert!(old.preferred_by_polywright.is_empty());
+    let text = toml::to_string(&old).unwrap();
+    assert!(!text.contains("preferred_by_polywright"), "{text}");
+    assert!(!text.contains("default_provider"), "{text}");
+    assert!(
+        toml::to_string(&custom())
+            .unwrap()
+            .contains("default_provider = \"codex\"")
+    );
+    let back: UserSettings = toml::from_str(&toml::to_string(&custom()).unwrap()).unwrap();
+    assert_eq!(back, custom());
 }
 
 #[test]
@@ -185,7 +221,10 @@ fn an_observed_limit_is_kept_by_the_bare_model_and_none_is_not_written() {
         text.contains("[limits.lyria-002.probe]\nasked = 2.0\nmade = 32.5\n"),
         "{text}"
     );
-    assert!(!text.contains("provider"), "{text}");
+    assert!(
+        !text.lines().any(|line| line.starts_with("provider")),
+        "{text}"
+    );
     let text = toml::to_string(&UserSettings::default()).unwrap();
     assert!(!text.contains("limits"), "{text}");
 }

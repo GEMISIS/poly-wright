@@ -27,6 +27,9 @@
 //!   "meta_preference": { "state": "left_out", "preference": ["anthropic"] },
 //!   "panel_storage": "committed",
 //!   "commit_landed": false,
+//!   "providers": [],
+//!   "default_provider": "openrouter",
+//!   "specialists": [],
 //!   "polywright_version": "0.1.0"
 //! }
 //! ```
@@ -288,6 +291,7 @@ fn key_line(status: &CredentialStatus) -> String {
 pub fn origin_text(origin: &KeyOrigin) -> String {
     match origin {
         KeyOrigin::LeviathKeychain => "Leviath's keychain item".to_string(),
+        KeyOrigin::LeviathFile => "Leviath's credentials file".to_string(),
         KeyOrigin::PolyWrightKeychain => "PolyWright's keychain item".to_string(),
         KeyOrigin::Environment(name) => format!("the environment variable {name}"),
     }

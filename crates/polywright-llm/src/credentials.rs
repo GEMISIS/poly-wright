@@ -262,6 +262,9 @@ impl KeyringCredentials {
                 "Using Leviath's key from the OS credential store ({LEVIATH_SERVICE}, \
                  {META_ACCOUNT}). {LEVIATH_READS_KEYCHAIN}"
             ),
+            (Some(KeyOrigin::LeviathFile), _) => {
+                "Using the key in Leviath's own credentials file.".to_string()
+            }
             (Some(KeyOrigin::PolyWrightKeychain), _) => format!(
                 "Using PolyWright's own key from the OS credential store ({own}, {META_ACCOUNT})."
             ),
