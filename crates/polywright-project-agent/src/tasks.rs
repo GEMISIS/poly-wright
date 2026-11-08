@@ -43,9 +43,9 @@ use crate::calls::NO_STATE;
 use crate::conversation::{Outstanding, Purpose};
 use crate::designing::Ready;
 use crate::land::landing_outcome;
+use crate::mend::Checked;
 use crate::model_hint::with_model_hint;
 use crate::record::part_of;
-use crate::redraw::Undrawn;
 use crate::resolve::Resolving;
 use crate::retired::Retry;
 use crate::service::{Service, Target};
@@ -824,7 +824,7 @@ impl Service {
             }
         };
         let result = crate::retired::note_retry(result, &live.retry);
-        let (mut record, result, undrawn) = self.collect(live.record, status, result);
+        let (mut record, result, checked) = self.collect(live.record, status, result);
         if record.resolves.is_some() {
             self.emit(Event::ActivityFinished {
                 id: live.activity,
@@ -833,10 +833,11 @@ impl Service {
             return self.resolver_finished(record, &result);
         }
         self.settle(&mut record);
-        // The states its animation left out are redrawn once what it drew
-        // is in the project, before setting up hears it ended: a redraw of
-        // a slice's piece plays its part, so setting up waits for it.
-        self.redraw_left_out(&mut record, undrawn);
+        // A part that breaks its contract is sent for repair once what it
+        // made is in the project, before setting up hears it ended: a
+        // repair of a slice's piece plays its part, so setting up waits
+        // for it.
+        self.mend(&mut record, checked);
         // Landing keeps only what reached the project among its changed
         // files.
         let result = record.result.clone().unwrap_or(result);
@@ -940,13 +941,14 @@ impl Service {
 
     /// Gather the task's result, with the files its workspace changed as
     /// the lander sees them, not as the specialist says. Saves and shows the
-    /// record. And the states its animation left out, to redraw.
+    /// record. And the parts its landing checked, to repair those that
+    /// break their contract.
     fn collect(
         &self,
         mut record: TaskRecord,
         status: TaskStatus,
         result: Option<TaskResult>,
-    ) -> (TaskRecord, TaskResult, Option<Undrawn>) {
+    ) -> (TaskRecord, TaskResult, Checked) {
         // The panel designer's panels are in its workspace already, and it
         // is fenced.
         let panels = self.gather_panels(&record, result.as_ref());
@@ -982,7 +984,7 @@ impl Service {
             None => status,
         };
         // What its files were kept as is said only of a task that succeeded.
-        let undrawn = kept.undrawn.clone();
+        let checked = kept.checked.clone();
         kept.say(&status, &mut result);
         match changed {
             Ok(changed) => result.changed_files = changed.iter().map(changed_file).collect(),
@@ -997,7 +999,7 @@ impl Service {
         record.result = Some(result.clone());
         self.save_task(&record);
         self.emit(Event::TaskUpdated(Box::new(record.clone())));
-        (record, result, undrawn)
+        (record, result, checked)
     }
 
     /// StopTask, CancelTask, or Cancel of a task's activity (`subject` says

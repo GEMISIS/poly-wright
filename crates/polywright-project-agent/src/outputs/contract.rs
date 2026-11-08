@@ -3,7 +3,7 @@
 //! ([`files::check_file`]), so a file landing refuses is the one a
 //! proposal and the gap review refuse, with the same words.
 
-use panel_spec::contract::{Contract, FileFacts};
+use panel_spec::contract::{Contract, ContractError, FileFacts};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::contracts::files;
 use polywright_core::kind::{KindCatalog, PartSlot, PartSpec};
@@ -25,30 +25,40 @@ pub(super) fn sheet_refused(slot: &PartSlot) -> Result<(), String> {
 
 /// What `bytes`, of the type `mime`, is once it holds to the contract of
 /// `record`'s part `slot` ([`files::check_file`]); `None` for a part with
-/// no contract; `Err` with every problem, a line each, when it breaks it:
-/// the file is not kept, and the task's notes say why.
+/// no contract; `Err` with every problem when it breaks it: the file is
+/// not kept, the task's notes say why ([`broken`]), and the part's agent
+/// is sent them to repair ([`crate::mend`]).
 pub(super) fn holds(
     catalog: &KindCatalog,
     record: &ItemRecord,
     slot: &str,
     (bytes, mime): (&[u8], &str),
     load: &dyn Fn(&ItemKey) -> Option<ItemRecord>,
-) -> Result<Option<FileFacts>, String> {
+) -> Result<Option<FileFacts>, Vec<ContractError>> {
     match files::check_file(catalog, record, slot, (bytes, mime), None, load) {
         None => Ok(None),
         Some(Ok(facts)) => Ok(Some(facts)),
-        Some(Err(errors)) => {
-            let contract = catalog
-                .slot(record.kind.as_str(), slot)
-                .and_then(|slot| slot.contract)
-                .map(|contract| contract.to_string())
-                .unwrap_or_default();
-            Err(format!(
-                "it breaks its contract {contract}:\n{}",
-                panel_spec::contract::lines(&errors)
-            ))
-        }
+        Some(Err(errors)) => Err(errors),
     }
+}
+
+/// Why a file of `record`'s part `slot` was not kept: it breaks the
+/// part's contract, with `errors`, a line each.
+pub(super) fn broken(
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    slot: &str,
+    errors: &[ContractError],
+) -> String {
+    let contract = catalog
+        .slot(record.kind.as_str(), slot)
+        .and_then(|slot| slot.contract)
+        .map(|contract| contract.to_string())
+        .unwrap_or_default();
+    format!(
+        "it breaks its contract {contract}:\n{}",
+        panel_spec::contract::lines(errors)
+    )
 }
 
 /// What a sound just landed can't be held to by measure: its spec says

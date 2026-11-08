@@ -734,12 +734,38 @@ fn a_slice_s_music_that_lands_short_is_held_with_the_finding_and_the_limit_is_le
     );
     assert!(!h.rig.project.root.join("music/theme-music.wav").exists());
     assert_eq!(seen_limit(&h, "lyria-3-clip-preview"), Some((60.0, 30.8)));
-    // The slice goes on to its jobs, saying how the piece went.
+    // The shortfall would go back to the composer to repair, but the one
+    // model that makes music was just seen to make 30.8 s of 60: a repair
+    // would come back the same, so none is sent, and the piece is held
+    // with why for the setup's summary and the gap review.
     let deriver = h.task_started();
     assert_eq!(started(&h, &deriver).specialist, "job-deriver");
+    let saved = h.rig.store.inner.load_tasks().unwrap();
+    let saved = saved.into_iter().find(|saved| saved.id == media).unwrap();
+    let notes = saved.result.unwrap().notes.join("\n");
+    assert!(
+        notes.contains(
+            "track/theme's music could not be made to its contract by composer: no repair \
+             could be sent, and repairing stopped: Not started, so nothing was spent"
+        ),
+        "{notes}"
+    );
+    // The slice goes on to its jobs, saying how the piece went.
     let creation = h.rig.store.inner.load_creation().unwrap().unwrap();
-    let piece = &creation.slice_done[&format!("{}media_0", polywright_core::creation::SLICE_PART)];
+    let part = format!("{}media_0", polywright_core::creation::SLICE_PART);
+    let piece = &creation.slice_done[&part];
     assert!(piece.starts_with("failed: Nothing landed"), "{piece}");
+    let held = &creation.slice_done[&format!("{part}/music")];
+    assert!(
+        held.starts_with("track/theme's music could not be made to its contract"),
+        "{held}"
+    );
+    let ledger: Value = serde_json::from_slice(
+        &std::fs::read(h.rig.project.root.join(".polywright/local/repairs.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(ledger["track/theme#music"]["exhausted"], json!(true));
+    assert_eq!(ledger["track/theme#music"]["repairs"], json!([]));
     h.stop();
 }
 

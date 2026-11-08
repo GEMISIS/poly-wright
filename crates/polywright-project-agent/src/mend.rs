@@ -1,0 +1,922 @@
+//! Mending a part whose output breaks its contract, so a failed check
+//! closes a loop instead of ending in a panel.
+//!
+//! Landing holds every file a run hands back to its part's contract
+//! ([`crate::outputs`]). One that breaks it is a [`Finding`]: the item,
+//! the slot and every [`ContractError`] the check found. A finding is kept
+//! in the repairs ledger ([`Repairs`], `.polywright/local/repairs.json`)
+//! and sent back to the agent that made the part as a repair task carrying
+//! the exact shortfall, a [`RepairDiff`] per problem (`check`, `expected`,
+//! `found`, `repair_hint`). A sprite's index short of states is told which
+//! states and how many frames each has ([`diffs`]). The repair's output
+//! lands through the same path and is checked the same way; one that still
+//! breaks the contract is sent again with the new diff, up to
+//! [`MAX_REPAIRS`] times.
+//!
+//! ```mermaid
+//! flowchart LR
+//!   run["run ends"] --> check["landing checks the part"]
+//!   check -->|holds| made["made; ledger entry released"]
+//!   check -->|breaks| ledger["ledger: failures, repairs sent"]
+//!   ledger -->|under the cap| repair["repair task: the diff, to the same agent"]
+//!   repair --> run
+//!   ledger -->|at the cap| report["report to whoever asked"]
+//! ```
+//!
+//! While an item's part is being repaired it reads as being made, never
+//! as made; once repairing has stopped it reads as breaking its contract
+//! ([`Service::with_holds`]). A repeated failure says the request is
+//! wrong, not the run: so the loop ends with a report to whoever asked
+//! ([`Service::report`]), never a fourth try. In a conversation, the report
+//! is posted and the Project Agent is given a turn on it, so it can change
+//! the spec, the agent or the ask, or put it to the user. For a piece of
+//! setting a project up slice first, the report is held in the creation
+//! record ([`held_key`]), where the setup summary and the gap review read
+//! it. A fresh task on the same part (one that is no repair) starts a fresh
+//! loop.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use panel_spec::contract::{Contract, ContractError, ContractRef};
+use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
+use polywright_context::bus::Changed;
+use polywright_core::conversation::{MessageContent, NoticeTone, Role};
+use polywright_core::files::write_atomic;
+use polywright_core::item::{ItemKey, ItemRecord};
+use polywright_core::kind::AnimationSpec;
+use polywright_core::kind::animation::files as animation;
+use polywright_core::kind::animation::job::AnimationAsk;
+use polywright_core::task::{ItemPlan, TaskRecord, TaskStatus};
+use polywright_core::{ConversationId, MARKER_DIR, TaskId};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::conversation::Queued;
+use crate::designing::Ready;
+use crate::service::Service;
+use crate::slice::setup_args;
+use crate::tasks::Launch;
+use crate::turn::conversation;
+
+/// The most repair tasks one part is sent before whoever asked for it
+/// hears that it can't be made as asked.
+pub(crate) const MAX_REPAIRS: u32 = 3;
+
+/// Where the repairs ledger is kept, relative to `.polywright/`.
+pub(crate) const REPAIRS_FILE: &str = "local/repairs.json";
+
+/// How a repair task's instructions begin.
+pub(crate) const REPAIR_LEAD: &str = "Repair";
+
+/// How the report the Project Agent is given a turn on begins.
+pub(crate) const REPORT_LEAD: &str =
+    "[PolyWright] A part could not be made to its contract, and repairing it has stopped.";
+
+/// Why repairing stopped when the user stopped the repair.
+pub(crate) const STOPPED: &str = "its repair was stopped";
+
+/// What a repair is told when a problem says nothing of its own fix.
+const MAKE_AS_EXPECTED: &str = "make it exactly as expected";
+
+/// One problem a part's repair is told, in the one shape every repair
+/// reads: which check, what it expected, what it found, and how to fix it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RepairDiff {
+    /// The contract and where in the part: `sprite_animation@1 /states`.
+    pub(crate) check: String,
+    /// What the contract expects there.
+    pub(crate) expected: String,
+    /// What was there.
+    pub(crate) found: String,
+    /// How to fix it, in a sentence.
+    pub(crate) repair_hint: String,
+}
+
+/// A part landing found breaking its contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Finding {
+    /// The item.
+    pub(crate) item: ItemKey,
+    /// The slot.
+    pub(crate) slot: String,
+    /// Every problem the check found.
+    pub(crate) errors: Vec<ContractError>,
+    /// The fingerprint of the file kept despite them (a sprite's index),
+    /// `None` when the file was not kept.
+    pub(crate) sha256: Option<String>,
+}
+
+/// One task whose output broke the part's contract, with what it was
+/// found to lack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Failure {
+    /// The task.
+    pub(crate) task: TaskId,
+    /// The problems, as the repair after it was told them.
+    pub(crate) diffs: Vec<RepairDiff>,
+}
+
+/// One part being repaired, or that could not be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Repair {
+    /// The item.
+    pub(crate) item: ItemKey,
+    /// The slot.
+    pub(crate) slot: String,
+    /// The agent that makes the part, which every repair goes to.
+    pub(crate) agent: String,
+    /// What the part was asked for, by the task that first made it.
+    pub(crate) asked: String,
+    /// Each task whose output broke the contract, oldest first: the first
+    /// task, then each repair.
+    pub(crate) failures: Vec<Failure>,
+    /// The repair tasks sent, oldest first.
+    pub(crate) repairs: Vec<TaskId>,
+    /// Whether the last repair sent is still running.
+    #[serde(default)]
+    pub(crate) running: bool,
+    /// The fingerprint of the part's file as it was kept breaking its
+    /// contract; `None` when nothing was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sha256: Option<String>,
+    /// Whether repairing has stopped and whoever asked was told.
+    #[serde(default)]
+    pub(crate) exhausted: bool,
+    /// The piece of setting up the part plays, when it plays one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) part: Option<String>,
+    /// The conversation the part was asked in, when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) conversation: Option<ConversationId>,
+}
+
+impl Repair {
+    /// Its key in the ledger.
+    fn key(&self) -> String {
+        ledger_key(&self.item, &self.slot)
+    }
+
+    /// Whether `task` is one of the repairs it sent.
+    fn sent(&self, task: &TaskId) -> bool {
+        self.repairs.contains(task)
+    }
+
+    /// The problems its last failure found.
+    fn last_diffs(&self) -> Vec<RepairDiff> {
+        self.failures
+            .last()
+            .map(|failure| failure.diffs.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// The ledger's key for `item`'s part `slot`.
+pub(crate) fn ledger_key(item: &ItemKey, slot: &str) -> String {
+    format!("{item}#{slot}")
+}
+
+/// The parts being repaired or that could not be, by item and slot: kept
+/// in memory, and in [`REPAIRS_FILE`] so a repair under way outlives a
+/// restart and a cap is never reset by one.
+#[derive(Debug)]
+pub(crate) struct Repairs {
+    /// The file.
+    path: PathBuf,
+    /// The entries, read from the file when the project opened.
+    held: Mutex<BTreeMap<String, Repair>>,
+}
+
+impl Repairs {
+    /// The ledger of the project at `root`; empty when the file is missing
+    /// or can't be read.
+    pub(crate) fn new(root: &Path) -> Self {
+        let path = root.join(MARKER_DIR).join(REPAIRS_FILE);
+        let held = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            held: Mutex::new(held),
+        }
+    }
+
+    /// The entries, locked.
+    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Repair>> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keep `held` in the file. One that can't be written is said in the
+    /// log: the entries still hold in memory until the app closes.
+    fn save(&self, held: &BTreeMap<String, Repair>) {
+        let saved = serde_json::to_vec_pretty(held)
+            .map_err(std::io::Error::other)
+            .and_then(|text| write_atomic(&self.path, &text));
+        if let Err(error) = saved {
+            tracing::warn!(%error, "the repairs ledger couldn't be kept for a restart");
+        }
+    }
+
+    /// The entry for `item`'s part `slot`.
+    pub(crate) fn get(&self, item: &ItemKey, slot: &str) -> Option<Repair> {
+        self.lock().get(&ledger_key(item, slot)).cloned()
+    }
+
+    /// Every entry of `item`, by slot.
+    pub(crate) fn of_item(&self, item: &ItemKey) -> Vec<Repair> {
+        let prefix = format!("{item}#");
+        self.lock()
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .map(|(_, repair)| repair.clone())
+            .collect()
+    }
+
+    /// The entry whose running repair is `task`.
+    pub(crate) fn repairing(&self, task: &TaskId) -> Option<Repair> {
+        self.lock()
+            .values()
+            .find(|repair| repair.running && repair.repairs.last() == Some(task))
+            .cloned()
+    }
+
+    /// Whether `task` is a repair this ledger sent.
+    pub(crate) fn is_repair(&self, task: &TaskId) -> bool {
+        self.lock().values().any(|repair| repair.sent(task))
+    }
+
+    /// Keep `repair`, over the entry it replaces.
+    pub(crate) fn put(&self, repair: Repair) {
+        let mut held = self.lock();
+        held.insert(repair.key(), repair);
+        self.save(&held);
+    }
+
+    /// Take the entry for `item`'s part `slot` out: the part holds now.
+    pub(crate) fn release(&self, item: &ItemKey, slot: &str) -> Option<Repair> {
+        let mut held = self.lock();
+        let taken = held.remove(&ledger_key(item, slot))?;
+        self.save(&held);
+        Some(taken)
+    }
+
+    /// Forget every entry the task `run` made or repaired, its task undone.
+    pub(crate) fn forget_run(&self, run: &str) {
+        let mut held = self.lock();
+        let before = held.len();
+        let task = TaskId(run.to_owned());
+        held.retain(|_, repair| {
+            !repair.sent(&task) && !repair.failures.iter().any(|f| f.task == task)
+        });
+        if held.len() != before {
+            self.save(&held);
+        }
+    }
+}
+
+/// The key a state (or the slot) of the slice's piece `part` that could
+/// not be made is held under in the creation record's `slice_done`, with
+/// why.
+pub(crate) fn held_key(part: &str, state: &str) -> String {
+    format!("{part}/{state}")
+}
+
+/// `errors`, found checking `record`'s part `slot` (of `contract`), as the
+/// repair is told them. A sprite's index short of states is told which
+/// states its spec lists that it lacks, with their frame counts, and a
+/// state short of frames which frames it lacks, from `index` when the
+/// index could be read; any other problem is told its own fix, or to make
+/// it as expected.
+pub(crate) fn diffs(
+    contract: Option<ContractRef>,
+    spec: Option<&AnimationSpec>,
+    index: Option<&animation::Index>,
+    errors: &[ContractError],
+) -> Vec<RepairDiff> {
+    let named = contract.map(|contract| contract.to_string());
+    errors
+        .iter()
+        .map(|error| {
+            let at = match error.pointer.is_empty() {
+                true => "the whole file".to_owned(),
+                false => error.pointer.clone(),
+            };
+            let check = match &named {
+                Some(contract) => format!("{contract} {at}"),
+                None => at,
+            };
+            let sprite = contract.is_some_and(|c| c.contract == Contract::SpriteAnimation);
+            let hint = sprite
+                .then(|| sprite_hint(spec, index, error))
+                .flatten()
+                .or_else(|| (!error.fix.is_empty()).then(|| error.fix.clone()))
+                .unwrap_or_else(|| MAKE_AS_EXPECTED.to_owned());
+            RepairDiff {
+                check,
+                expected: error.expected.clone(),
+                found: error.actual.clone(),
+                repair_hint: hint,
+            }
+        })
+        .collect()
+}
+
+/// What a sprite's repair is told of `error`, when the problem is its
+/// states: the states missing with their frame counts (and any the spec
+/// doesn't list, to drop), or the frames a state lacks. `None` for any
+/// other problem, or when the spec can't say.
+fn sprite_hint(
+    spec: Option<&AnimationSpec>,
+    index: Option<&animation::Index>,
+    error: &ContractError,
+) -> Option<String> {
+    let spec = spec?;
+    if error.pointer == "/states" {
+        let found: Vec<&str> = error
+            .actual
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .collect();
+        let missing: Vec<String> = spec
+            .states
+            .iter()
+            .filter(|state| !found.contains(&state.name.as_str()))
+            .map(|state| format!("{} ({} frames)", state.name, state.frames))
+            .collect();
+        let extra: Vec<&str> = found
+            .iter()
+            .copied()
+            .filter(|name| spec.state(name).is_none())
+            .collect();
+        let mut hint = String::new();
+        if !missing.is_empty() {
+            hint.push_str(&format!("draw the missing states {}", missing.join(", ")));
+        }
+        if !extra.is_empty() {
+            let drop = format!(
+                "drop the states {}, which the spec doesn't list",
+                extra.join(", ")
+            );
+            hint = match hint.is_empty() {
+                true => drop,
+                false => format!("{hint}; {drop}"),
+            };
+        }
+        let kept: Vec<&str> = found
+            .iter()
+            .copied()
+            .filter(|name| spec.state(name).is_some())
+            .collect();
+        if !kept.is_empty() {
+            hint.push_str(&format!("; keep {} as they are", kept.join(", ")));
+        }
+        hint.push_str("; the states in the spec's order, a row each");
+        return Some(hint.trim_start_matches("; ").to_owned());
+    }
+    let at = error
+        .pointer
+        .strip_prefix("/states/")?
+        .strip_suffix("/frames")?
+        .parse::<usize>()
+        .ok()?;
+    let state = index?.states.get(at)?;
+    let declared = spec.state(&state.name)?;
+    let has = state.frames.len();
+    Some(format!(
+        "draw {}'s frames {} to {}, keeping the {has} it has",
+        state.name,
+        has + 1,
+        declared.frames
+    ))
+}
+
+/// The instructions of the repair of `item`'s part `slot` (of
+/// `contract`), told `diffs` and what the part was first asked for
+/// (`asked`).
+pub(crate) fn repair_prompt(
+    item: &ItemKey,
+    slot: &str,
+    contract: Option<ContractRef>,
+    diffs: &[RepairDiff],
+    asked: &str,
+) -> String {
+    let contract = contract.map_or_else(String::new, |contract| format!(" {contract}"));
+    let diffs = serde_json::to_string_pretty(diffs).unwrap_or_default();
+    format!(
+        "{REPAIR_LEAD} {item}'s {slot}: what the last run made breaks its contract{contract}. \
+         Fix exactly what the checks below say, and nothing else; keep what already holds.\n\n\
+         {diffs}\n\nThe part was asked for as:\n{}",
+        asked.trim()
+    )
+}
+
+/// What `repair`'s failures say of each other: whether every attempt
+/// came back the same, whether later ones fixed part of it, whether the
+/// same checks fail each time with different findings, or whether each
+/// came back different. `None` with one failure.
+fn pattern(repair: &Repair) -> Option<String> {
+    let [first, .., last] = repair.failures.as_slice() else {
+        return None;
+    };
+    if repair.failures.iter().all(|f| f.diffs == first.diffs) {
+        return Some("Every attempt came back with the same shortfall.".to_owned());
+    }
+    fn checks(failure: &Failure) -> BTreeSet<&str> {
+        failure
+            .diffs
+            .iter()
+            .map(|diff| diff.check.as_str())
+            .collect()
+    }
+    let (before, after) = (checks(first), checks(last));
+    let fewer = last.diffs.len() < first.diffs.len()
+        && last.diffs.iter().all(|diff| first.diffs.contains(diff));
+    if fewer {
+        let left: Vec<&str> = after.into_iter().collect();
+        return Some(format!(
+            "Later attempts fixed part of it; {} remains.",
+            left.join(", ")
+        ));
+    }
+    if before == after {
+        let same: Vec<&str> = before.into_iter().collect();
+        return Some(format!(
+            "Every attempt fails the same checks ({}), each with a different finding.",
+            same.join(", ")
+        ));
+    }
+    Some("Each attempt came back with a different shortfall.".to_owned())
+}
+
+/// The report whoever asked for `repair`'s part is given when repairing
+/// it stops: what was asked, what it is held to (`context`, the part's
+/// contract and spec), what each attempt came back lacking, the pattern
+/// they make, and that nothing more is sent unless the ask changes. `why`
+/// says why it stopped short of the cap, when it did.
+pub(crate) fn report_text(repair: &Repair, context: Option<&Value>, why: Option<&str>) -> String {
+    let (item, slot, agent) = (&repair.item, &repair.slot, &repair.agent);
+    let tried = match repair.repairs.len() {
+        0 => "no repair could be sent".to_owned(),
+        1 => "one repair was sent".to_owned(),
+        n => format!("{n} repairs were sent"),
+    };
+    let stopped = match why {
+        Some(why) => format!("repairing stopped: {why}."),
+        None => "it still breaks it, so repairing stopped.".to_owned(),
+    };
+    let mut parts = vec![format!(
+        "{item}'s {slot} could not be made to its contract by {agent}: {tried}, and {stopped}"
+    )];
+    parts.push(format!("What was asked:\n{}", repair.asked.trim()));
+    if let Some(context) = context {
+        let context = serde_json::to_string_pretty(context).unwrap_or_default();
+        parts.push(format!("What it is held to:\n{context}"));
+    }
+    for (n, failure) in repair.failures.iter().enumerate() {
+        let what = match n {
+            0 => format!("The first task ({}) came back lacking:", failure.task.0),
+            n => format!("Repair {n} ({}) came back lacking:", failure.task.0),
+        };
+        let lines: Vec<String> = failure
+            .diffs
+            .iter()
+            .map(|diff| {
+                format!(
+                    "- {}: expected {}, found {}. {}",
+                    diff.check, diff.expected, diff.found, diff.repair_hint
+                )
+            })
+            .collect();
+        parts.push(format!("{what}\n{}", lines.join("\n")));
+    }
+    if let Some(pattern) = pattern(repair) {
+        parts.push(pattern);
+    }
+    parts.push(format!(
+        "The part now shows as breaking its contract, and nothing more is sent to {agent} for \
+         it. Sending the same request again would come back the same: the spec, the agent's \
+         design or what is asked for has to change, or the user decides."
+    ));
+    parts.join("\n\n")
+}
+
+/// The parts a task's landing checked: those it found breaking their
+/// contract, and those it kept that hold.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Checked {
+    /// The parts that break their contract.
+    pub(crate) findings: Vec<Finding>,
+    /// The parts kept that hold to it, by item and slot.
+    pub(crate) sound: Vec<(ItemKey, String)>,
+}
+
+impl Service {
+    /// The repairs ledger.
+    pub(crate) fn repairs(&self) -> &Repairs {
+        &self.panels.repairs
+    }
+
+    /// The slice's media piece `task` plays in setting up, while setting
+    /// up is under way.
+    fn media_part(&self, task: &TaskId) -> Option<String> {
+        let record = self.creation_record().filter(|record| !record.finished)?;
+        let media = format!("{}media_", polywright_core::creation::SLICE_PART);
+        record
+            .tasks
+            .iter()
+            .find(|(part, id)| *id == task && part.starts_with(&media))
+            .map(|(part, _)| part.clone())
+    }
+
+    /// Push the slices that show `item` again: its parts' status changed.
+    fn holds_changed(&self, item: &ItemKey) {
+        self.refresh_slices(&Changed {
+            keys: vec![item.to_string()],
+            kinds: vec![item.kind.to_string()],
+            seq: None,
+        });
+    }
+
+    /// `record` ended, its landing having `checked` its parts: release
+    /// what holds now, send each part that breaks its contract to its agent
+    /// for repair (or report it, at the cap), and, for a repair that ended
+    /// without landing its part, send it again with the last shortfall
+    /// (or report it, when the user stopped it).
+    pub(crate) fn mend(self: &Arc<Self>, record: &mut TaskRecord, checked: Checked) {
+        for (item, slot) in &checked.sound {
+            if self.repairs().release(item, slot).is_some() {
+                self.holds_changed(item);
+            }
+        }
+        let repairing = self.repairs().repairing(&record.id);
+        let mut seen = BTreeSet::new();
+        for finding in checked.findings {
+            seen.insert(ledger_key(&finding.item, &finding.slot));
+            self.found(record, finding);
+        }
+        // A repair whose part holds now was released above; one whose part
+        // was found again was handled with the finding.
+        let Some(mut repair) = repairing else {
+            return;
+        };
+        if seen.contains(&repair.key()) {
+            return;
+        }
+        // The repair landed nothing for its part: what it lacked, it
+        // still lacks.
+        repair.running = false;
+        let diffs = repair.last_diffs();
+        repair.failures.push(Failure {
+            task: record.id.clone(),
+            diffs,
+        });
+        match record.status {
+            TaskStatus::Cancelled => self.report(record, repair, Some(STOPPED.to_owned())),
+            _ => self.next(record, repair),
+        }
+    }
+
+    /// `finding`, found landing `record`: kept on its part's ledger entry
+    /// (a fresh one for a task that is no repair of it), and sent for
+    /// repair or reported.
+    fn found(self: &Arc<Self>, record: &mut TaskRecord, finding: Finding) {
+        let plan = record
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.items.clone());
+        let fresh = |plan: Option<&ItemPlan>| -> Result<Repair, String> {
+            let item = &finding.item;
+            let agent = plan
+                .map(|plan| plan.agent.clone())
+                .or_else(|| self.maker_of(item))
+                .ok_or_else(|| format!("no agent is known to make {item}'s {}", finding.slot))?;
+            Ok(Repair {
+                item: item.clone(),
+                slot: finding.slot.clone(),
+                agent,
+                asked: plan.map(|plan| plan.prompt.clone()).unwrap_or_default(),
+                failures: Vec::new(),
+                repairs: Vec::new(),
+                running: false,
+                sha256: None,
+                exhausted: false,
+                part: self.media_part(&record.id),
+                conversation: record.conversation.clone(),
+            })
+        };
+        let held = self.repairs().get(&finding.item, &finding.slot);
+        let repair = match held {
+            Some(repair) if repair.sent(&record.id) => Ok(repair),
+            // A task that is no repair of it asks afresh: a fresh loop.
+            _ => fresh(plan.as_ref()),
+        };
+        let mut repair = match repair {
+            Ok(repair) => repair,
+            Err(why) => {
+                let result = record.result.get_or_insert_with(Default::default);
+                result.notes.push(format!(
+                    "{}'s {} breaks its contract and can't be repaired: {why}.",
+                    finding.item, finding.slot
+                ));
+                self.save_and_show(record);
+                return;
+            }
+        };
+        let (contract, spec, index) = self.part_shape(&finding.item, &finding.slot);
+        let diffs = diffs(contract, spec.as_ref(), index.as_ref(), &finding.errors);
+        repair.running = false;
+        repair.sha256 = finding.sha256;
+        repair.failures.push(Failure {
+            task: record.id.clone(),
+            diffs,
+        });
+        self.next(record, repair);
+    }
+
+    /// Send `repair`'s part for repair once more, or report it when the
+    /// cap is reached or the repair can't start.
+    fn next(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair) {
+        if repair.repairs.len() as u32 >= MAX_REPAIRS {
+            return self.report(record, repair, None);
+        }
+        match self.start_repair(record, &repair) {
+            Ok(task) => {
+                repair.repairs.push(task);
+                repair.running = true;
+                let item = repair.item.clone();
+                self.repairs().put(repair);
+                self.holds_changed(&item);
+            }
+            Err(why) => self.report(record, repair, Some(why)),
+        }
+    }
+
+    /// The agent that made `item`, as its record says.
+    fn maker_of(&self, item: &ItemKey) -> Option<String> {
+        let record = self.store.load_item(item).ok().flatten()?;
+        record.provenance.and_then(|provenance| provenance.agent)
+    }
+
+    /// The contract `item`'s part `slot` holds to, its animation spec when
+    /// it is a sprite, and its index as it is in the project.
+    fn part_shape(
+        &self,
+        item: &ItemKey,
+        slot: &str,
+    ) -> (
+        Option<ContractRef>,
+        Option<AnimationSpec>,
+        Option<animation::Index>,
+    ) {
+        let Ok((catalog, _)) = self.kinds() else {
+            return (None, None, None);
+        };
+        let record = self
+            .store
+            .load_item(item)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| ItemRecord::new(item.kind.clone(), item.id.clone()));
+        let kind = item.kind.as_str();
+        let contract = catalog.slot(kind, slot).and_then(|part| part.contract);
+        let spec = catalog
+            .part_spec(kind, slot, &record.fields)
+            .and_then(Result::ok)
+            .and_then(|spec| spec.animation());
+        let index = spec
+            .as_ref()
+            .and_then(|_| animation::load_index(&self.project.root, &record, slot))
+            .map(|(_, index)| index);
+        (contract, spec, index)
+    }
+
+    /// What a sprite's repair asks of its frames: the states missing from
+    /// its index or short of frames, for the frames they lack; with none,
+    /// the whole part again.
+    fn sprite_ask(spec: &AnimationSpec, index: Option<&animation::Index>) -> AnimationAsk {
+        let owed: Vec<String> = spec
+            .states
+            .iter()
+            .filter(|state| {
+                let had = index
+                    .and_then(|index| index.states.iter().find(|s| s.name == state.name))
+                    .map(|s| s.frames.len());
+                had.is_none_or(|had| had < state.frames as usize)
+            })
+            .map(|state| state.name.clone())
+            .collect();
+        match owed.is_empty() {
+            true => AnimationAsk::default(),
+            false => AnimationAsk {
+                states: owed,
+                missing: true,
+                ..AnimationAsk::default()
+            },
+        }
+    }
+
+    /// Start the repair of `repair`'s part by its agent, told the last
+    /// shortfall, on the item and slot it fills; as the slice's piece when
+    /// the part plays one, else in the conversation `record` belongs to.
+    /// Err says why it couldn't start.
+    fn start_repair(
+        self: &Arc<Self>,
+        record: &TaskRecord,
+        repair: &Repair,
+    ) -> Result<TaskId, String> {
+        let agent = self
+            .project_specialist(&repair.agent)
+            .ok_or_else(|| format!("there is no agent {:?} any more", repair.agent))?;
+        let definition = match self.ready(&agent)? {
+            Ready::Run(definition) => *definition,
+            Ready::Hold(_) => return Err("it waits for a model that can make it".to_string()),
+        };
+        let (item, slot) = (&repair.item, repair.slot.as_str());
+        // A sound or clip no connected model was seen to make at the
+        // spec's length would be refused at landing again: nothing is
+        // spent on it.
+        if let Some(why) = self.length_refusal(&item.to_string(), Some(slot)) {
+            return Err(why);
+        }
+        let (contract, spec, index) = self.part_shape(item, slot);
+        let n = repair.repairs.len() + 1;
+        let title = format!("Repair {item}'s {slot} ({n} of {MAX_REPAIRS})");
+        let task = repair_prompt(item, slot, contract, &repair.last_diffs(), &repair.asked);
+        let mut args = setup_args(&agent.id, &title, task);
+        args.constraints = record.constraints.clone();
+        let plan = record
+            .landing
+            .as_ref()
+            .and_then(|landing| landing.items.as_ref());
+        args.items = plan
+            .map(|plan| plan.from.iter().map(ToString::to_string).collect())
+            .unwrap_or_default();
+        args.target = Some(item.to_string());
+        args.slot = Some(slot.to_owned());
+        args.animation = spec.map(|spec| Self::sprite_ask(&spec, index.as_ref()));
+        if let Some(part) = &repair.part {
+            return self.launch_part(part, args, definition, Vec::new());
+        }
+        let conversation: ConversationId = record
+            .conversation
+            .clone()
+            .or_else(|| repair.conversation.clone())
+            .ok_or_else(|| "its task belongs to no conversation".to_string())?;
+        let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
+        self.launch_task(Launch {
+            args,
+            definition,
+            conversation,
+            caller: None,
+            scout: None,
+            context: vec![("project".to_string(), project)],
+            allow: Vec::new(),
+            filing: false,
+            resolving: None,
+        })
+    }
+
+    /// Repairing `repair`'s part has stopped (`why`, or the cap): tell
+    /// whoever asked for it, in detail. In the conversation it was asked
+    /// in, the report is posted and the Project Agent takes a turn on it;
+    /// for a piece of setting up, it is held in the creation record. The
+    /// task's card says so too, and the part now reads as breaking its
+    /// contract.
+    fn report(self: &Arc<Self>, record: &mut TaskRecord, mut repair: Repair, why: Option<String>) {
+        repair.exhausted = true;
+        repair.running = false;
+        let context = self
+            .store
+            .load_item(&repair.item)
+            .ok()
+            .flatten()
+            .and_then(|item| self.part_context(&item, &repair.slot));
+        let text = report_text(&repair, context.as_ref(), why.as_deref());
+        let first = text.lines().next().unwrap_or_default().to_owned();
+        let result = record.result.get_or_insert_with(Default::default);
+        result.notes.push(first.clone());
+        // A piece of setting up is the setup's to hear of: its summary and
+        // the gap review read what is held. Anything else was asked in a
+        // conversation, where the Project Agent takes it up.
+        let posted = match &repair.part {
+            Some(part) => {
+                self.hold_piece(part, &repair, &first);
+                false
+            }
+            None => {
+                let home = record
+                    .conversation
+                    .clone()
+                    .or_else(|| repair.conversation.clone());
+                home.is_some_and(|id| self.post_report(&id, &text))
+            }
+        };
+        if !posted {
+            self.warn(first);
+        }
+        self.save_and_show(record);
+        let item = repair.item.clone();
+        self.repairs().put(repair);
+        self.holds_changed(&item);
+    }
+
+    /// Hold `repair`'s part in the creation record as the slice's piece
+    /// `part`: each state a sprite still lacks under its own key, else the
+    /// slot, with `why`.
+    fn hold_piece(&self, part: &str, repair: &Repair, why: &str) {
+        let (_, spec, index) = self.part_shape(&repair.item, &repair.slot);
+        let states: Vec<String> = spec
+            .map(|spec| Self::sprite_ask(&spec, index.as_ref()).states)
+            .unwrap_or_default();
+        let held = match states.is_empty() {
+            true => vec![repair.slot.clone()],
+            false => states,
+        };
+        self.change_record(&mut |record| {
+            for state in &held {
+                record
+                    .slice_done
+                    .insert(held_key(part, state), why.to_owned());
+            }
+        });
+    }
+
+    /// Post `text` in the conversation `id` and give the Project Agent a
+    /// turn on it; false when the conversation isn't open.
+    fn post_report(self: &Arc<Self>, id: &ConversationId, text: &str) -> bool {
+        let next = {
+            let mut state = self.state();
+            if !state.conversations.contains_key(id) {
+                return false;
+            }
+            let conversation = conversation(&mut state, id);
+            self.post(
+                id,
+                conversation,
+                Role::System,
+                MessageContent::Notice {
+                    text: text.to_owned(),
+                    tone: NoticeTone::Warning,
+                },
+            );
+            conversation
+                .queue
+                .push_back(Queued::from(format!("{REPORT_LEAD}\n\n{text}")));
+            self.decide(&mut state, id)
+        };
+        self.resume(id, next);
+        true
+    }
+
+    /// `slice`, each part of an item the ledger holds read as its repair
+    /// stands: being made while a repair runs (a part with no file yet is
+    /// listed so), breaking its contract once repairing stopped on the file
+    /// that is there. A file replaced since reads as it is.
+    pub(crate) fn with_holds(&self, mut slice: ModelSlice) -> ModelSlice {
+        match &mut slice {
+            ModelSlice::Item { item } | ModelSlice::Asset { item, .. } => self.hold_item(item),
+            ModelSlice::Collection { items } => {
+                items.iter_mut().for_each(|item| self.hold_item(item))
+            }
+            _ => {}
+        }
+        slice
+    }
+
+    /// [`Self::with_holds`] of one item.
+    pub(crate) fn hold_item(&self, item: &mut SliceItem) {
+        let Ok(key) = ItemKey::parse(&item.key) else {
+            return;
+        };
+        for repair in self.repairs().of_item(&key) {
+            let status = match (repair.running, repair.exhausted) {
+                (true, _) => PartStatus::Pending,
+                (false, true) => PartStatus::Invalid,
+                (false, false) => continue,
+            };
+            match item.parts.iter_mut().find(|part| part.slot == repair.slot) {
+                Some(part) => {
+                    // Once repairing stopped, only the file kept breaking
+                    // its contract reads so: one replaced since, or one the
+                    // repair never touched, reads as it is.
+                    let same = repair.sha256.is_some() && repair.sha256 == part.sha256;
+                    if status == PartStatus::Pending || same {
+                        part.status = status;
+                    }
+                }
+                None if status == PartStatus::Pending => item.parts.push(SlicePart {
+                    slot: repair.slot.clone(),
+                    status,
+                    ..SlicePart::default()
+                }),
+                None => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -80,8 +80,26 @@ pub(crate) fn problems_of(
     load: files::Lookup<'_>,
 ) -> Vec<String> {
     let key = record.key();
+    findings_of(root, catalog, record, only, load)
+        .iter()
+        .map(|(slot, errors)| said(&format!("{key}'s {slot}"), errors))
+        .collect()
+}
+
+/// [`problems_of`], with each problem as the check found it: each slot of
+/// `record` (those of `only`, or every slot) whose files break their
+/// contract, with its errors, in the order the parts are held (a set of
+/// pictures short of a piece after them, once per slot). What the repair
+/// of a part is told, exactly.
+pub(crate) fn findings_of(
+    root: &Path,
+    catalog: &KindCatalog,
+    record: &ItemRecord,
+    only: Option<&str>,
+    load: files::Lookup<'_>,
+) -> Vec<(String, Vec<ContractError>)> {
     let kind = record.kind.as_str();
-    let mut lines = Vec::new();
+    let mut found: Vec<(String, Vec<ContractError>)> = Vec::new();
     for part in &record.parts {
         if only.is_some_and(|slot| slot != part.slot) {
             continue;
@@ -115,11 +133,11 @@ pub(crate) fn problems_of(
         let mime = part.blob.mime_type.as_str();
         let checked = files::check_file(catalog, record, slot, (&bytes, mime), sheet, load);
         if let Some(Err(errors)) = checked {
-            lines.push(said(&format!("{key}'s {slot}"), &errors));
+            found.push((slot.clone(), errors));
         }
     }
     // A set of pictures is held to the pieces its spec names, once: a
-    // missing or extra piece is a line of the slot (a spec problem the
+    // missing or extra piece is a finding of the slot (a spec problem the
     // files said already is not said again).
     let slots: BTreeSet<&str> = record.parts.iter().map(|part| part.slot.as_str()).collect();
     for slot in slots
@@ -127,13 +145,13 @@ pub(crate) fn problems_of(
         .filter(|slot| only.is_none_or(|only| only == *slot))
     {
         if let Some(Err(errors)) = files::check_pieces(catalog, record, slot, &[]) {
-            let line = said(&format!("{key}'s {slot}"), &errors);
-            if !lines.contains(&line) {
-                lines.push(line);
+            let finding = (slot.to_owned(), errors);
+            if !found.contains(&finding) {
+                found.push(finding);
             }
         }
     }
-    lines
+    found
 }
 
 /// `errors` said after the part `named` (`level/a's tilemap`), a line each.

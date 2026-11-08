@@ -175,6 +175,7 @@ pub fn part_status_text(status: PartStatus) -> &'static str {
         PartStatus::Missing => "not made yet",
         PartStatus::Pending => "being made",
         PartStatus::Stale => "out of date",
+        PartStatus::Invalid => "breaks its contract",
     }
 }
 

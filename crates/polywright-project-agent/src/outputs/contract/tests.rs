@@ -54,7 +54,9 @@ fn a_wrong_file_is_refused_with_its_contract_and_the_check_s_findings() {
             .and_then(|slot| slot.contract)
             .unwrap();
         let file = (wrong.bytes.as_slice(), wrong.mime);
-        let refused = holds(&catalog, &record, wrong.slot, file, &load).unwrap_err();
+        let errors = holds(&catalog, &record, wrong.slot, file, &load).unwrap_err();
+        assert!(errors.contains(&wrong.error), "{errors:?}");
+        let refused = broken(&catalog, &record, wrong.slot, &errors);
         assert!(
             refused.starts_with(&format!("it breaks its contract {contract}:\n")),
             "{refused}"

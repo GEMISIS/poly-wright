@@ -667,6 +667,7 @@ impl Service {
         let forgotten = inbox::forget_run(root, run);
         crate::panel_host::logged("taking an undone task's outputs from the inbox", forgotten);
         self.duplicates().forget_run(run);
+        self.repairs().forget_run(run);
         self.forget_held(run);
         let placed = entries.iter().rev().filter_map(|entry| match entry {
             polywright_context::log::Entry::Mutation(entry) if !undone.contains(&entry.seq) => {
