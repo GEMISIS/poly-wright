@@ -529,3 +529,19 @@ fn a_waiting_request_stays_shown_while_a_sibling_is_allowed_or_the_task_moves_on
     );
     h.stop();
 }
+
+#[test]
+fn a_read_past_the_workspace_is_a_one_way_door_and_says_so() {
+    let (mut h, task) = coding(false);
+    ask(&h, &task, approval("r", Some("read_file: /etc/passwd")));
+    let shown = h.next(
+        "the request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "r"),
+    );
+    let Event::TaskNeedsInput { prompt, door, .. } = shown else {
+        unreachable!()
+    };
+    assert_eq!(door, polywright_core::decision::Door::OneWay);
+    assert!(prompt.contains(crate::policy::READS_OUTSIDE), "{prompt}");
+    h.stop();
+}

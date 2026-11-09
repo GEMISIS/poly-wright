@@ -1652,6 +1652,16 @@ fn a_request_settled_elsewhere_goes() {
         answered("task_abc123", "w1", TaskAnswer::Allow { note: None })
     );
     state.apply(approval("task_abc123", "w3", &[]));
+    // Still waiting on the user, it keeps its request.
+    let waiting = record(
+        "task_abc123",
+        TaskStatus::NeedsAttention {
+            reason: "shell: npm test".to_string(),
+        },
+        TaskDisposition::Pending,
+    );
+    state.apply(Event::TaskUpdated(Box::new(waiting)));
+    assert!(state.done(), "w3 still waits");
     state.apply(Event::TaskUpdated(Box::new(running("task_abc123"))));
     assert_eq!(
         state.plan(Input::Approve(None)),
