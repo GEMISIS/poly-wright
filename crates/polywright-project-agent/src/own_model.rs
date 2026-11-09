@@ -78,9 +78,16 @@ impl Service {
     /// the open role's models a configured provider serves, as Leviath was
     /// last read ([`role_models`]).
     pub(crate) fn chat_models(&self, settings: &UserSettings) -> Vec<String> {
+        self.turn_models(settings, Role::Open)
+    }
+
+    /// The models a turn of PolyWright's own on `role` runs on: the user's
+    /// pick, then the role's models a configured provider serves, as Leviath
+    /// was last read ([`role_models`]).
+    pub(crate) fn turn_models(&self, settings: &UserSettings, role: Role) -> Vec<String> {
         let snapshot = self.cached_snapshot();
         let models = snapshot.as_ref().map(|snapshot| snapshot.0.as_slice());
-        role_models(settings.model_override(), Role::Open, models, false)
+        role_models(settings.model_override(), role, models, false)
     }
 
     /// The models a media reader runs on, best first: `head`, the model the

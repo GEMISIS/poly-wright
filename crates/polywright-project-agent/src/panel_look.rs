@@ -401,13 +401,7 @@ impl Service {
         let Ok(spec) = panel_spec::yaml::parse_panel(&text) else {
             return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, UNREADABLE));
         };
-        let snapshot = self.cached_snapshot();
-        let models = crate::own_model::role_models(
-            self.user_settings().model_override(),
-            Role::Vision,
-            snapshot.as_ref().map(|snapshot| snapshot.0.as_slice()),
-            false,
-        );
+        let models = self.turn_models(&self.user_settings(), Role::Vision);
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
         let look = Look {
             service: Arc::clone(self),
