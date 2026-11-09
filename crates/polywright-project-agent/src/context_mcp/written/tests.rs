@@ -167,4 +167,7 @@ fn what_a_plan_stage_named_is_read_back_as_kind_ids() {
     std::fs::write(staged.dir().join("no_plan.json"), kept.to_string()).unwrap();
     let said = super::no_plan_of(root.path(), "r1").unwrap();
     assert_eq!(said.missing_kinds, ["enemy"]);
+    // A reason that doesn't read is none.
+    std::fs::write(staged.dir().join("no_plan.json"), "not json").unwrap();
+    assert_eq!(super::no_plan_of(root.path(), "r1"), None);
 }
