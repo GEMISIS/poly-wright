@@ -284,6 +284,8 @@
    "name": "discover",
    "description": "Map the codebase and synthesize a verification workflow",
    "model": {
+    "allow_user_default": false,
+    "effort": "medium",
     "models": [
      {
       "model": "claude-opus-5.5"
@@ -292,10 +294,13 @@
       "model": "gpt-6.1-sol"
      },
      {
+      "model": "claude-sonnet-5.5"
+     },
+     {
       "model": "gemini-4-argon"
      },
      {
-      "model": "kimi-k3.1-pro"
+      "model": "grok-4.7"
      },
      {
       "model": "gpt-6.1-terra"
@@ -303,9 +308,7 @@
      {
       "model": "muse-wonder-1.0"
      }
-    ],
-    "allow_user_default": false,
-    "effort": "medium"
+    ]
    },
    "tools": [
     "read_file",
@@ -333,18 +336,20 @@
    "name": "plan",
    "description": "Turn the task into a short, verifiable implementation plan",
    "model": {
+    "allow_user_default": false,
+    "effort": "low",
     "models": [
-     {
-      "model": "claude-sonnet-5.5"
-     },
      {
       "model": "gpt-6.1-sol"
      },
      {
-      "model": "gemini-4-argon"
+      "model": "claude-sonnet-5.5"
      },
      {
       "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gemini-4-argon"
      },
      {
       "model": "gpt-6.1-terra"
@@ -352,9 +357,7 @@
      {
       "model": "muse-spark-1.3"
      }
-    ],
-    "allow_user_default": false,
-    "effort": "low"
+    ]
    },
    "tools": [
     "read_file",
@@ -381,18 +384,20 @@
    "name": "implement",
    "description": "Make the planned change, with tests",
    "model": {
+    "allow_user_default": false,
+    "effort": "low",
     "models": [
-     {
-      "model": "claude-sonnet-5.5"
-     },
      {
       "model": "gpt-6.1-sol"
      },
      {
-      "model": "gemini-4-argon"
+      "model": "claude-sonnet-5.5"
      },
      {
       "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gemini-4-argon"
      },
      {
       "model": "gpt-6.1-terra"
@@ -400,9 +405,7 @@
      {
       "model": "muse-spark-1.3"
      }
-    ],
-    "allow_user_default": false,
-    "effort": "low"
+    ]
    },
    "tools": [
     "write_file",
@@ -435,31 +438,28 @@
    "name": "review",
    "description": "Review the change against the task and re-run the tests",
    "model": {
+    "allow_user_default": false,
+    "effort": "high",
     "models": [
      {
-      "model": "gpt-6.1-sol"
+      "model": "claude-opus-5.5"
      },
      {
       "model": "gemini-4-argon"
      },
      {
-      "model": "grok-4.7"
-     },
-     {
-      "model": "kimi-k3.1-pro"
-     },
-     {
-      "model": "gpt-6.1-terra"
+      "model": "claude-sonnet-5.5"
      },
      {
       "model": "muse-wonder-1.0"
      },
      {
-      "model": "claude-opus-5.5"
+      "model": "gpt-6.1-sol"
+     },
+     {
+      "model": "gpt-6.1-terra"
      }
-    ],
-    "allow_user_default": false,
-    "effort": "high"
+    ]
    },
    "tools": [
     "read_file",
@@ -490,6 +490,8 @@
    "name": "reassess",
    "description": "Step back after no progress: diagnose the dead end and re-plan",
    "model": {
+    "allow_user_default": false,
+    "effort": "medium",
     "models": [
      {
       "model": "claude-opus-5.5"
@@ -498,10 +500,13 @@
       "model": "gpt-6.1-sol"
      },
      {
+      "model": "claude-sonnet-5.5"
+     },
+     {
       "model": "gemini-4-argon"
      },
      {
-      "model": "kimi-k3.1-pro"
+      "model": "grok-4.7"
      },
      {
       "model": "gpt-6.1-terra"
@@ -509,9 +514,7 @@
      {
       "model": "muse-wonder-1.0"
      }
-    ],
-    "allow_user_default": false,
-    "effort": "medium"
+    ]
    },
    "tools": [
     "read_file",
@@ -543,6 +546,8 @@
    "name": "error_recovery",
    "description": "Diagnose an error that stopped a stage",
    "model": {
+    "allow_user_default": false,
+    "effort": "high",
     "models": [
      {
       "model": "claude-opus-5.5"
@@ -551,10 +556,13 @@
       "model": "gpt-6.1-sol"
      },
      {
+      "model": "claude-sonnet-5.5"
+     },
+     {
       "model": "gemini-4-argon"
      },
      {
-      "model": "kimi-k3.1-pro"
+      "model": "grok-4.7"
      },
      {
       "model": "gpt-6.1-terra"
@@ -562,9 +570,7 @@
      {
       "model": "muse-wonder-1.0"
      }
-    ],
-    "allow_user_default": false,
-    "effort": "high"
+    ]
    },
    "tools": [
     "read_file",
@@ -583,6 +589,8 @@
    "name": "summary",
    "description": "Report what changed",
    "model": {
+    "allow_user_default": false,
+    "effort": "low",
     "models": [
      {
       "model": "claude-haiku-5.5"
@@ -591,20 +599,18 @@
       "model": "gpt-6-luna"
      },
      {
-      "model": "gemini-4-argon"
-     },
-     {
-      "model": "kimi-k3"
+      "model": "deepseek-v4.1-flash"
      },
      {
       "model": "gpt-6.1-terra"
      },
      {
+      "model": "claude-sonnet-5.5"
+     },
+     {
       "model": "muse-spark-1.3"
      }
-    ],
-    "allow_user_default": false,
-    "effort": "low"
+    ]
    },
    "mode": "output",
    "tools": [

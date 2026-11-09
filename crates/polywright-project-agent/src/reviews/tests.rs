@@ -71,7 +71,7 @@ fn a_review_moves_off_the_family_its_author_runs_on() {
         "openrouter",
         vec![
             text("openrouter", "openai/gpt-6.1-sol"),
-            text("openrouter", "x-ai/grok-4.7"),
+            text("openrouter", "google/gemini-4-argon"),
         ],
     );
     let (mut graph, roles) = reviewed();

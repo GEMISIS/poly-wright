@@ -65,7 +65,10 @@ fn a_review_puts_the_authors_maker_last_whatever_the_stage_order() {
         .map(|model| model.id.clone())
         .collect();
     assert_eq!(bare(&graph["stages"][1]), expected);
-    assert_eq!(expected.last().map(String::as_str), Some("claude-opus-5.5"));
+    assert_eq!(
+        expected.last().map(String::as_str),
+        Some("claude-sonnet-5.5")
+    );
     let mut graph = json!({"stages": [
         {"name": "check", "model_role": "review", "reviews": "plan", "model": {}},
         {"name": "plan", "model_role": "open", "model": {}},

@@ -1182,17 +1182,17 @@ fn a_text_stage_walks_its_role_list_in_either_scope() {
         texter("openai", "gpt-6.1-sol"),
     ];
     let [defined, open] = text_picks(&models, &["anthropic", "openrouter", "openai", META]);
-    assert_eq!(defined.0, pick("anthropic", "claude-sonnet-5.5"));
+    assert_eq!(defined.0, pick("openai", "gpt-6.1-sol"));
     assert_eq!(defined.1, defined.0);
     assert_eq!(open.0, pick("openrouter", "anthropic/claude-opus-5.5"));
     assert_eq!(open.1, open.0);
     // A model of the list that can't run the stage (no tools to browse
     // with) is passed over for the next.
     let mut models = models;
-    models.retain(|model| !model.model.contains("claude"));
-    models.push(toolless(texter("anthropic", "claude-sonnet-5.5")));
+    models.retain(|model| !model.model.contains("sol"));
+    models.push(toolless(texter("openai", "gpt-6.1-sol")));
     let [defined, _] = text_picks(&models, &["anthropic", "openai", META]);
-    assert_eq!(defined.1, pick("openai", "gpt-6.1-sol"));
+    assert_eq!(defined.1, pick("anthropic", "claude-sonnet-5.5"));
 }
 
 #[test]
@@ -1206,7 +1206,7 @@ fn text_stages_degrade_with_what_is_connected() {
         texter("openrouter", "anthropic/claude-sonnet-5.5"),
     ];
     let [defined, open] = text_picks(&openrouter, &["openrouter"]);
-    assert_eq!(defined.1, pick("openrouter", "anthropic/claude-sonnet-5.5"));
+    assert_eq!(defined.1, pick("openrouter", "openai/gpt-6.1-sol"));
     assert_eq!(open.1, pick("openrouter", "anthropic/claude-opus-5.5"));
     // Only an OpenAI subscription: GPT for both.
     let codex = [

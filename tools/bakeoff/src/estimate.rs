@@ -78,14 +78,14 @@ pub fn task_tokens(root: &Path, task: &Task) -> (u64, u64, usize) {
 }
 
 /// USD for `prompt` and `output` tokens on `model`, or `None` when its
-/// prices are unknown.
+/// prices are unknown (absent, or a router's negative sentinel).
 pub fn price(
     models: &BTreeMap<String, ModelInfo>,
     model: &str,
     prompt: u64,
     output: u64,
 ) -> Option<f64> {
-    let info = models.get(model)?;
+    let info = models.get(model).filter(|info| info.priced())?;
     Some(prompt as f64 * info.prompt_price + output as f64 * info.completion_price)
 }
 
@@ -209,5 +209,17 @@ mod tests {
         );
         assert!((price(&models, "a/b", 1000, 1000).unwrap() - 0.003).abs() < 1e-12);
         assert_eq!(price(&models, "x/y", 1, 1), None);
+        // A router's negative sentinel price is unknown, never negative.
+        models.insert(
+            "r/router".into(),
+            ModelInfo {
+                id: "r/router".into(),
+                prompt_price: -1.0,
+                completion_price: -1.0,
+                context: 0,
+                input_modalities: vec![],
+            },
+        );
+        assert_eq!(price(&models, "r/router", 1000, 1000), None);
     }
 }

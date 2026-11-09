@@ -87,6 +87,9 @@ pub struct TaskRun {
     /// Whether its task needs the judge (a rubric or an answer key).
     #[serde(default)]
     pub judged: bool,
+    /// The model that answered, as the response names it, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
 }
 
 impl TaskRun {
@@ -290,7 +293,7 @@ fn demoted(s: &ModelScore, rules: &Rules) -> bool {
 
 /// What one completed run of `s` cost on average, or `None` when the
 /// provider reported no cost for any of them.
-fn unit_cost(s: &ModelScore) -> Option<f64> {
+pub fn unit_cost(s: &ModelScore) -> Option<f64> {
     let completed = s.runs.saturating_sub(s.failures);
     (completed > 0 && s.cost > 0.0).then(|| s.cost / f64::from(completed))
 }

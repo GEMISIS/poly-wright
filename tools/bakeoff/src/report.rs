@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::candidates::{Candidates, bare};
-use crate::score::{self, Choice, ModelScore, Rules, TaskRun};
+use crate::score::{self, Choice, ModelScore, Rules, TaskRun, unit_cost};
 
 /// One role's results.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -46,6 +46,40 @@ fn secs(ms: f64) -> String {
     format!("{:.1}s", ms / 1000.0)
 }
 
+/// What one completed run of `s` cost, or `unknown` when no cost was
+/// reported. The tie-bands order by the same number, so models run a
+/// different number of times compare.
+fn cost_per_run(s: &ModelScore) -> String {
+    unit_cost(s).map_or_else(|| "unknown".to_owned(), |cost| format!("{cost:.4}"))
+}
+
+/// The models that answered for a requested id when they differ from it (a
+/// router answers with the model it chose), one line per requested id, or
+/// nothing when every answer came from the model asked for.
+fn answered_by(role: &RoleReport) -> String {
+    let mut out = String::new();
+    for (requested, runs) in &role.runs {
+        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+        for answered in runs.iter().filter_map(|run| run.answered_by.as_deref()) {
+            if answered != requested {
+                *counts.entry(answered).or_default() += 1;
+            }
+        }
+        if !counts.is_empty() {
+            let list: Vec<String> = counts
+                .iter()
+                .map(|(model, n)| format!("{model} ({n})"))
+                .collect();
+            out.push_str(&format!(
+                "\nAnswered by, for {}: {}\n",
+                bare(requested),
+                list.join(", ")
+            ));
+        }
+    }
+    out
+}
+
 /// The Markdown report.
 pub fn markdown(report: &Report) -> String {
     let mut md = format!(
@@ -69,7 +103,7 @@ pub fn markdown(report: &Report) -> String {
     for role in &report.roles {
         md.push_str(&format!("\n## {}\n\n", role.role));
         md.push_str(
-            "| Model | Quality | p50 latency | Tokens/s | Cost (USD) | Failures | Judge |\n",
+            "| Model | Quality | p50 latency | Tokens/s | Cost per run (USD) | Failures | Judge |\n",
         );
         md.push_str("|---|---:|---:|---:|---:|---:|---|\n");
         for s in &role.scores {
@@ -83,15 +117,16 @@ pub fn markdown(report: &Report) -> String {
                 false => "ungraded".to_owned(),
             };
             md.push_str(&format!(
-                "| {} | {quality} | {} | {:.0} | {:.4} | {}/{}{ungraded} | {judge} |\n",
+                "| {} | {quality} | {} | {:.0} | {} | {}/{}{ungraded} | {judge} |\n",
                 bare(&s.model),
                 secs(s.p50_latency_ms),
                 s.tokens_per_sec,
-                s.cost,
+                cost_per_run(s),
                 s.failures,
                 s.runs,
             ));
         }
+        md.push_str(&answered_by(role));
         md.push_str(&format!(
             "\n**Proposed order:** `{}`\n",
             role.choice.bare_order().join("`, `")
@@ -279,7 +314,8 @@ mod tests {
             "Spent $1.2500 of a $5.00 cap",
             "Stopped early: the spend cap was reached",
             "## fast",
-            "| gpt-6.1-sol | 91.5 | 6.0s | 80 | 0.0100 | 0/2 (1 ungraded) | claude-opus-5.5 |",
+            "| gpt-6.1-sol | 91.5 | 6.0s | 80 | 0.0050 | 0/2 (1 ungraded) | claude-opus-5.5 |",
+            "Cost per run (USD)",
             "| muse-spark-1.3 | 70.0 | 2.0s |",
             "**Proposed order:** `gpt-6.1-sol`, `muse-spark-1.3`",
             "- Warning: only 1 OpenAI id(s)",
@@ -287,6 +323,37 @@ mod tests {
         ] {
             assert!(md.contains(said), "{said}\n{md}");
         }
+    }
+
+    #[test]
+    fn a_router_s_answers_are_named_when_they_differ_from_the_request() {
+        let mut report = report();
+        report.roles[0].runs.insert(
+            "openrouter/auto-code".to_owned(),
+            vec![
+                TaskRun {
+                    answered_by: Some("anthropic/claude-opus-5.5".into()),
+                    ..TaskRun::default()
+                },
+                TaskRun {
+                    answered_by: Some("openrouter/auto-code".into()),
+                    ..TaskRun::default()
+                },
+                TaskRun::default(),
+            ],
+        );
+        let md = markdown(&report);
+        assert!(
+            md.contains("Answered by, for auto-code: anthropic/claude-opus-5.5 (1)"),
+            "{md}"
+        );
+        // A model that answered as asked, or gave no name, adds nothing.
+        assert_eq!(md.matches("Answered by").count(), 1);
+        assert_eq!(
+            cost_per_run(&ModelScore::default()),
+            "unknown",
+            "no cost reported"
+        );
     }
 
     #[test]
