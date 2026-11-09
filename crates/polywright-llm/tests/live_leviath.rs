@@ -18,13 +18,22 @@
 //!
 //! `POLYWRIGHT_LIVE_PROVIDER` is `openrouter`, `codex` or `meta`, and
 //! `POLYWRIGHT_LIVE_MODEL` overrides its model (`claude-sonnet-5.5`,
-//! `gpt-6.1-sol` and `muse-spark-1.3` by default). The turns are pinned to
-//! that provider.
+//! `gpt-6.1-sol` and `muse-spark-1.3` by default). The turns name the model
+//! bare, as the app does, so the home should hold only that provider's key.
 //!
 //! Two small turns: the first must call a tool, and the second replays it
 //! (sealed reasoning included) with the tool's result, which is what proves
 //! the history round-trips. Then, for a model that takes pictures, one turn
 //! about a red square.
+//!
+//! Also: `POLYWRIGHT_LIVE_EFFORT` (`low` by default, the app's own default;
+//! `medium`, ...) is the reasoning effort the turns ask for, and each turn
+//! prints how many reasoning-summary deltas streamed, whether a sealed
+//! reasoning blob came back, and whether each tool call carries a thought
+//! signature. `POLYWRIGHT_LIVE_STRICT_PICTURES=1` turns a skipped picture
+//! turn into a failure, except for the models named in
+//! `POLYWRIGHT_LIVE_TEXT_ONLY` (comma separated bare names that really take
+//! no pictures).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -41,6 +50,12 @@ struct Live {
     provider: String,
     model: String,
     data_dir: PathBuf,
+    /// The reasoning effort the turns ask for.
+    effort: String,
+    /// Whether a skipped picture turn fails the run.
+    strict_pictures: bool,
+    /// Models that really take no pictures, and so may skip it.
+    text_only: Vec<String>,
 }
 
 /// What this run is to test, or why it is skipped.
@@ -81,6 +96,14 @@ fn live() -> Result<Live, String> {
         provider,
         model,
         data_dir: PathBuf::from(home).join(".leviath"),
+        effort: std::env::var("POLYWRIGHT_LIVE_EFFORT").unwrap_or_else(|_| "low".to_string()),
+        strict_pictures: std::env::var("POLYWRIGHT_LIVE_STRICT_PICTURES").as_deref() == Ok("1"),
+        text_only: std::env::var("POLYWRIGHT_LIVE_TEXT_ONLY")
+            .unwrap_or_default()
+            .split(',')
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect(),
     })
 }
 
@@ -112,9 +135,14 @@ fn turn(live: &Live, history: Vec<TurnItem>, blobs: BlobSource) -> TurnRequest {
             description: "The current time, as HH:MM.".to_string(),
             parameters: serde_json::json!({ "type": "object", "properties": {} }),
         }],
-        models: vec![format!("{}/{}", live.provider, live.model)],
+        // A bare name, as the app sends it: Leviath's resolver then names the
+        // provider's own id for it (OpenRouter's `anthropic/claude-sonnet-5.5`),
+        // which is what the model's capabilities and mime are filed under. A
+        // pinned `provider/model` keeps the bare name, and Leviath answers
+        // text-only for it. The throwaway home holds one provider's key.
+        models: vec![live.model.clone()],
         blobs,
-        effort: Some("low".to_string()),
+        effort: Some(live.effort.clone()),
         max_output_tokens: Some(2048),
         cancel: CancelToken::new(),
     }
@@ -132,8 +160,14 @@ fn red_square() -> Vec<u8> {
     bytes
 }
 
-/// Whether `live`'s model takes pictures, as its provider says.
-fn takes_pictures(live: &Live, credentials: &dyn CredentialProvider) -> bool {
+/// How long to wait for a provider's model list, generously: the product
+/// primes within seconds, a test can afford to wait for the answer.
+const PRIME: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether `live`'s model takes pictures, as its provider says once built
+/// the way the reasoner builds it: Leviath's capability cache loaded, and the
+/// provider's catalog primed before the model is asked about.
+async fn takes_pictures(live: &Live, credentials: &dyn CredentialProvider) -> bool {
     let secrets = credentials.secrets().expect("the credentials");
     let creds: Vec<leviath_runtime::ProviderCreds> = secrets
         .entries
@@ -149,11 +183,70 @@ fn takes_pictures(live: &Live, credentials: &dyn CredentialProvider) -> bool {
         })
         .collect();
     let registry = leviath_runtime::build_provider_registry(&creds).expect("a registry");
-    registry.get(&live.provider).is_some_and(|provider| {
-        provider
-            .mime(&live.model)
-            .accepts(&MimeType::parse("image/png").expect("a type"))
-    })
+    if let Some(cache) = &secrets.capability_cache {
+        registry.load_capability_cache(cache);
+    }
+    let primed = registry
+        .prime_named(PRIME, std::slice::from_ref(&live.provider))
+        .await;
+    eprintln!("catalog primed over the network: {primed:?}");
+    let Some(provider) = registry.get(&live.provider) else {
+        return false;
+    };
+    let png = MimeType::parse("image/png").expect("a type");
+    let bare = provider.mime(&live.model).accepts(&png);
+    let resolved = provider.serves_model(&live.model);
+    let listed = resolved
+        .as_deref()
+        .map(|id| provider.mime(id).accepts(&png));
+    eprintln!(
+        "mime by the bare name {}: {bare}; the catalog resolves it to {resolved:?}, whose mime takes pictures: {listed:?}",
+        live.model
+    );
+    // The turn names the model bare and the resolver hands the request the
+    // provider's own id, so that is the id to ask about.
+    let takes = listed.unwrap_or(bare);
+    if let Some(effort) = leviath_core::Effort::parse(&live.effort) {
+        let id = resolved.as_deref().unwrap_or(&live.model);
+        eprintln!(
+            "the effort {} goes to the wire as: {}",
+            live.effort,
+            provider.effort_extra(id, effort)
+        );
+    }
+    eprintln!("{}/{} takes pictures: {takes}", live.provider, live.model);
+    takes
+}
+
+/// A summary of what the events of one turn say about reasoning.
+fn reasoning_report(label: &str, items: &[TurnItem], deltas: usize) {
+    let blob = items
+        .iter()
+        .any(|item| matches!(item, TurnItem::Reasoning { .. }));
+    let signatures: Vec<usize> = items
+        .iter()
+        .filter_map(|item| match item {
+            TurnItem::ToolCall {
+                thought_signature, ..
+            } => Some(thought_signature.as_ref().map_or(0, String::len)),
+            _ => None,
+        })
+        .collect();
+    eprintln!(
+        "{label}: ThinkingDelta events {deltas}, reasoning blob {blob}, \
+         tool-call thought_signature present {:?} (lengths {signatures:?})",
+        signatures.iter().map(|len| *len > 0).collect::<Vec<_>>()
+    );
+}
+
+/// How many reasoning-summary deltas `events` holds.
+fn deltas(events: &Mutex<Vec<TurnEvent>>) -> usize {
+    events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e, TurnEvent::ThinkingDelta(_)))
+        .count()
 }
 
 #[tokio::test]
@@ -183,6 +276,18 @@ async fn a_real_tool_turn_its_replay_and_a_picture() {
         .await
         .expect("the first turn");
     eprintln!("first turn: {first:#?}");
+    let first_deltas = deltas(&events);
+    reasoning_report("first turn", &first.items, first_deltas);
+    let google = live.model.starts_with("gemini");
+    let signed = first.items.iter().any(|item| {
+        matches!(item, TurnItem::ToolCall { thought_signature: Some(sig), .. } if !sig.is_empty())
+    });
+    if google && !signed {
+        eprintln!(
+            "WARN: {} returned no thought signature on its tool call at effort {}",
+            live.model, live.effort
+        );
+    }
     assert_eq!(first.stop, StopReason::ToolUse);
     let call = first
         .items
@@ -214,6 +319,11 @@ async fn a_real_tool_turn_its_replay_and_a_picture() {
         .await
         .expect("the replayed turn");
     eprintln!("second turn: {second:#?}");
+    if google && signed {
+        // The history item the replay was built from carried the signature
+        // (request.rs puts it back on the call), and the provider accepted it.
+        eprintln!("signed replay accepted by {}", live.model);
+    }
     assert_eq!(second.stop, StopReason::EndTurn);
     assert!(
         second
@@ -222,17 +332,21 @@ async fn a_real_tool_turn_its_replay_and_a_picture() {
             .any(|item| matches!(item, TurnItem::Agent { text } if text.contains("12:34"))),
         "the reply uses the tool's result"
     );
-    let thinking = events
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|e| matches!(e, TurnEvent::ThinkingDelta(_)))
-        .count();
-    eprintln!("reasoning-summary deltas streamed: {thinking}");
+    reasoning_report("replay turn", &second.items, deltas(&events) - first_deltas);
+    eprintln!(
+        "reasoning-summary deltas streamed in all: {}",
+        deltas(&events)
+    );
 
-    if !takes_pictures(&live, credentials.as_ref()) {
+    if !takes_pictures(&live, credentials.as_ref()).await {
         eprintln!(
             "{} takes no pictures: the picture turn is skipped",
+            live.model
+        );
+        assert!(
+            !live.strict_pictures || live.text_only.contains(&live.model),
+            "STRICT: {} was skipped for pictures; name it in POLYWRIGHT_LIVE_TEXT_ONLY if it \
+             really takes none",
             live.model
         );
         return;
@@ -252,6 +366,7 @@ async fn a_real_tool_turn_its_replay_and_a_picture() {
         .await
         .expect("the picture turn");
     eprintln!("picture turn: {third:#?}");
+    reasoning_report("picture turn", &third.items, 0);
     assert!(
         third.items.iter().any(
             |item| matches!(item, TurnItem::Agent { text } if text.to_lowercase().contains("red"))
