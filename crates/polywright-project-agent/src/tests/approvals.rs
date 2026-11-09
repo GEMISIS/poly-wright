@@ -440,5 +440,30 @@ fn sub_agents_asking_at_once_are_shown_one_after_another_and_a_settled_one_goes(
         &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
     );
     assert_eq!(answers_to(&h, "w1"), 0);
+    // One settled while the task already runs again keeps its stage.
+    ask(&h, &task, approval("w3", Some("shell: npm i")));
+    h.next(
+        "the third request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "w3"),
+    );
+    let write = || TaskStatus::Running {
+        stage: Some("write".to_string()),
+    };
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Status {
+            task: task.clone(),
+            status: write(),
+        },
+    );
+    settle(&h, &task, "w3");
+    h.next(
+        "the task, still writing",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == write()),
+    );
+    h.next(
+        "the task, still writing after the settle",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == write()),
+    );
     h.stop();
 }
