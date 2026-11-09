@@ -154,7 +154,7 @@ regions = [
 name = "plan"
 description = "Check what exists and what is installed, then plan the starting setup"
 model_role = "open"
-model = { allow_user_default = false, effort = "high" }
+model = { allow_user_default = false, effort = "medium" }
 # No shell: a plan stage that can run commands can create the project in one
 # command line, and then build, whose edge needs recorded writes, writes every
 # file again.

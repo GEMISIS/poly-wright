@@ -372,7 +372,7 @@ edge.
 name = "design"
 description = "Design the specialist and hand back its definition"
 model_role = "defined"
-model = { allow_user_default = false, effort = "low" }
+model = { allow_user_default = false, effort = "medium" }
 mode = "output"
 tools = ["submit_output"]
 # The design reads the regions its prompt names, never the conversation:

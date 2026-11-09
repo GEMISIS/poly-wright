@@ -47,19 +47,29 @@ pub fn request(graph: Value) -> TaskRequest {
     }
 }
 
+/// The fixture is an older snapshot of the coder (its five inputs and its
+/// prompts are its own), but each stage's models and what its model is sent
+/// (`hide`, `reset`) are the shipped coder's, stage by stage.
 #[test]
-fn the_fixture_s_stage_models_are_the_shipped_coders() {
+fn the_fixture_s_stage_setups_are_the_shipped_coders() {
     let catalog = polywright_agents::catalog();
     let shipped = &catalog.specialist("coder").expect("the coder").graph;
-    let models = |graph: &Value| -> Vec<Value> {
+    let setups = |graph: &Value| -> Vec<Value> {
         graph["stages"]
             .as_array()
             .expect("stages")
             .iter()
-            .map(|stage| stage["model"].clone())
+            .map(|stage| {
+                json!({
+                    "name": stage["name"],
+                    "model": stage["model"],
+                    "hide": stage.get("hide"),
+                    "reset": stage.get("reset"),
+                })
+            })
             .collect()
     };
-    assert_eq!(models(&coder()), models(shipped));
+    assert_eq!(setups(&coder()), setups(shipped));
 }
 
 #[test]

@@ -337,8 +337,11 @@
    "description": "Turn the task into a short, verifiable implementation plan",
    "model": {
     "allow_user_default": false,
-    "effort": "low",
+    "effort": "medium",
     "models": [
+     {
+      "model": "claude-opus-5.5"
+     },
      {
       "model": "gpt-6.1-sol"
      },
@@ -346,16 +349,16 @@
       "model": "claude-sonnet-5.5"
      },
      {
-      "model": "kimi-k3.1-pro"
+      "model": "gemini-4-argon"
      },
      {
-      "model": "gemini-4-argon"
+      "model": "grok-4.7"
      },
      {
       "model": "gpt-6.1-terra"
      },
      {
-      "model": "muse-spark-1.3"
+      "model": "muse-wonder-1.0"
      }
     ]
    },
@@ -473,6 +476,9 @@
    "tool_permissions": {
     "shell": "ask"
    },
+   "hide": [
+    "scratch"
+   ],
    "tool_routing": {
     "default_region": "conversation",
     "tool_regions": {
@@ -491,7 +497,7 @@
    "description": "Step back after no progress: diagnose the dead end and re-plan",
    "model": {
     "allow_user_default": false,
-    "effort": "medium",
+    "effort": "high",
     "models": [
      {
       "model": "claude-opus-5.5"
@@ -593,19 +599,19 @@
     "effort": "low",
     "models": [
      {
-      "model": "claude-haiku-5.5"
-     },
-     {
-      "model": "gpt-6-luna"
-     },
-     {
-      "model": "deepseek-v4.1-flash"
-     },
-     {
-      "model": "gpt-6.1-terra"
+      "model": "gpt-6.1-sol"
      },
      {
       "model": "claude-sonnet-5.5"
+     },
+     {
+      "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gemini-4-argon"
+     },
+     {
+      "model": "gpt-6.1-terra"
      },
      {
       "model": "muse-spark-1.3"

@@ -321,8 +321,8 @@ plain line a person can read. Then end your turn without a tool call."""
 name = "review"
 description = "Check the workers' files, and record how each was settled"
 model_role = "review"
-reviews = "resolve"
-model = { allow_user_default = false, effort = "high" }
+reviews = "resolve_file"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
@@ -470,7 +470,7 @@ when = "dead_end"
 name = "error_recovery"
 description = "Note an error that stopped a stage"
 model_role = "open"
-model = { allow_user_default = false, effort = "high" }
+model = { allow_user_default = false, effort = "medium" }
 tools = ["context_append", "context_read"]
 max_iterations = 4
 system_prompt = """

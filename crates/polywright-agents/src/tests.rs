@@ -1329,59 +1329,94 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
 
 // ── Specialists ──────────────────────────────────────────────────────────────
 
-/// The role each stage of each built-in graph runs as, and the stage it
-/// reviews when it is a review.
-fn expected_role(id: &str, name: &str) -> (Role, Option<&'static str>) {
-    use Role::{Defined, Design, Fast, Open, Review};
-    match (id, name) {
-        (AGENT_CREATOR_ID, "study" | "plan") => (Open, None),
-        (AGENT_CREATOR_ID, "review") => (Review, Some("plan")),
-        (AGENT_CREATOR_ID, "design") => (Defined, None),
-        (BUG_FILER_ID, "file") => (Defined, None),
-        (CODER_ID, "discover" | "reassess" | "error_recovery") => (Open, None),
-        (CODER_ID, "plan" | "implement") => (Defined, None),
-        (CODER_ID, "review") => (Review, Some("implement")),
-        (
-            CONFLICT_RESOLVER_ID,
-            "resolve" | "resolve_file" | "resolve_stale" | "resolve_held" | "error_recovery",
-        ) => (Open, None),
-        (CONFLICT_RESOLVER_ID, "review") => (Review, Some("resolve")),
-        (CONFLICT_RESOLVER_ID, "triage" | "split") => (Defined, None),
-        (INVESTIGATOR_ID, "investigate") => (Open, None),
-        (JOB_DERIVER_ID, "study") => (Defined, None),
-        (MODEL_DESIGNER_ID, "design") => (Open, None),
-        (MODEL_DESIGNER_ID, "review") => (Review, Some("design")),
-        (PANEL_DESIGNER_ID, "plan" | "write_panel") => (Design, None),
-        (PANEL_DESIGNER_ID, "write") => (Defined, None),
-        (PROJECT_EXPLORER_ID, "explore") => (Open, None),
-        (PROJECT_EXPLORER_ID, "map") => (Defined, None),
-        (PROVIDER_SCOUT_ID, "research") => (Open, None),
-        (SCAFFOLDER_ID, "plan" | "error_recovery") => (Open, None),
-        (SCAFFOLDER_ID, "verify") => (Review, Some("build")),
-        (SCAFFOLDER_ID, "build") => (Defined, None),
-        (
-            BUG_FILER_ID | CODER_ID | CONFLICT_RESOLVER_ID | INVESTIGATOR_ID | JOB_DERIVER_ID
-            | MODEL_DESIGNER_ID | PANEL_DESIGNER_ID | PROVIDER_SCOUT_ID | SCAFFOLDER_ID,
-            "report" | "summary" | "jobs" | "done",
-        ) => (Fast, None),
-        _ => panic!("{id} {name}: no expected role"),
+/// How one stage of a built-in graph is set up: the role its models come
+/// from, the stage it reviews when it is a review, its effort, and the
+/// context settings that shape what its model is sent.
+struct StageSetup {
+    role: Role,
+    reviews: Option<&'static str>,
+    effort: &'static str,
+    hide: &'static [&'static str],
+    reset: &'static [&'static str],
+}
+
+/// A stage with no context settings.
+const fn setup(role: Role, reviews: Option<&'static str>, effort: &'static str) -> StageSetup {
+    StageSetup {
+        role,
+        reviews,
+        effort,
+        hide: &[],
+        reset: &[],
     }
 }
 
-/// The effort each stage runs at: high where the stage's work is hard and
-/// must hold up, medium for the rest of the open, review and design work,
-/// low for the rest.
-fn expected_effort(id: &str, name: &str, role: Role) -> &'static str {
-    let hard = match id {
-        CODER_ID => ["review", "error_recovery"].contains(&name),
-        CONFLICT_RESOLVER_ID => !["triage", "split", "report"].contains(&name),
-        SCAFFOLDER_ID => ["plan", "verify", "error_recovery"].contains(&name),
-        _ => false,
-    };
-    match (hard, role) {
-        (true, _) => "high",
-        (_, Role::Open | Role::Review | Role::Design) => "medium",
-        _ => "low",
+/// Every stage of every built-in graph, in one table: strong models and more
+/// effort where a stage's output decides the result or guards it, fast ones
+/// where a stage only copies structured regions into its answer.
+fn expected_stage(id: &str, name: &str) -> StageSetup {
+    use Role::{Defined, Design, Fast, Open, Review};
+    match (id, name) {
+        (AGENT_CREATOR_ID, "study" | "plan") => setup(Open, None, "medium"),
+        (AGENT_CREATOR_ID, "review") => setup(Review, Some("plan"), "medium"),
+        // One whole SpecialistDraft, read from regions alone.
+        (AGENT_CREATOR_ID, "design") => StageSetup {
+            reset: &["conversation"],
+            ..setup(Defined, None, "medium")
+        },
+        (BUG_FILER_ID, "file") => setup(Defined, None, "low"),
+        (BUG_FILER_ID, "report") => setup(Fast, None, "low"),
+        (CODER_ID, "discover" | "plan") => setup(Open, None, "medium"),
+        (CODER_ID, "implement") => setup(Defined, None, "low"),
+        // discover's probes are settled into `discovery` and `workflow`;
+        // `test_results` stays in view as the evidence implement's claims
+        // are checked against.
+        (CODER_ID, "review") => StageSetup {
+            hide: &["scratch"],
+            ..setup(Review, Some("implement"), "high")
+        },
+        (CODER_ID, "reassess" | "error_recovery") => setup(Open, None, "high"),
+        // Its bindings and verified fields are extracted, not summarised.
+        (CODER_ID, "summary") => setup(Defined, None, "low"),
+        (CONFLICT_RESOLVER_ID, "triage" | "split") => setup(Defined, None, "low"),
+        (CONFLICT_RESOLVER_ID, "resolve" | "resolve_file" | "resolve_stale" | "resolve_held") => {
+            setup(Open, None, "high")
+        }
+        // The one stage that reads each worker's merged file before it lands.
+        (CONFLICT_RESOLVER_ID, "review") => setup(Review, Some("resolve_file"), "medium"),
+        (CONFLICT_RESOLVER_ID, "error_recovery") => setup(Open, None, "medium"),
+        (CONFLICT_RESOLVER_ID, "report") => setup(Fast, None, "low"),
+        (INVESTIGATOR_ID, "investigate") => setup(Open, None, "medium"),
+        (INVESTIGATOR_ID, "report") => setup(Fast, None, "low"),
+        (JOB_DERIVER_ID, "study") => setup(Open, None, "medium"),
+        (JOB_DERIVER_ID, "jobs") => setup(Fast, None, "low"),
+        (MODEL_DESIGNER_ID, "design") => setup(Open, None, "medium"),
+        (MODEL_DESIGNER_ID, "review") => StageSetup {
+            reset: &["findings"],
+            ..setup(Review, Some("design"), "medium")
+        },
+        (MODEL_DESIGNER_ID, "done") => setup(Fast, None, "low"),
+        (PANEL_DESIGNER_ID, "plan" | "write_panel") => setup(Design, None, "medium"),
+        (PANEL_DESIGNER_ID, "write") => StageSetup {
+            hide: &["guide", "reading"],
+            ..setup(Defined, None, "low")
+        },
+        (PANEL_DESIGNER_ID, "summary") => StageSetup {
+            hide: &["guide", "reading"],
+            reset: &["conversation"],
+            ..setup(Fast, None, "low")
+        },
+        (PROJECT_EXPLORER_ID, "explore") => setup(Open, None, "medium"),
+        (PROJECT_EXPLORER_ID, "map") => setup(Defined, None, "low"),
+        (PROVIDER_SCOUT_ID, "research") => setup(Open, None, "medium"),
+        // Its report can carry a whole provider script the user then runs.
+        (PROVIDER_SCOUT_ID, "report") => setup(Defined, None, "medium"),
+        (SCAFFOLDER_ID, "plan") => setup(Open, None, "medium"),
+        (SCAFFOLDER_ID, "build") => setup(Defined, None, "low"),
+        (SCAFFOLDER_ID, "verify") => setup(Review, Some("build"), "high"),
+        (SCAFFOLDER_ID, "error_recovery") => setup(Open, None, "high"),
+        (SCAFFOLDER_ID, "summary") => setup(Fast, None, "low"),
+        _ => panic!("{id} {name}: no expected setup"),
     }
 }
 
@@ -1390,7 +1425,13 @@ fn expected_effort(id: &str, name: &str, role: Role) -> &'static str {
 fn assert_stage_model(definition: &SpecialistDefinition, stage: &Value) {
     let id = definition.id.as_str();
     let name = stage["name"].as_str().expect("a stage name");
-    let (role, reviews) = expected_role(id, name);
+    let StageSetup {
+        role,
+        reviews,
+        effort,
+        hide,
+        reset,
+    } = expected_stage(id, name);
     let at = format!("{id} {name}");
     let table = polywright_core::capability::roles::table();
     let expected: Vec<Value> = match reviews {
@@ -1425,11 +1466,16 @@ fn assert_stage_model(definition: &SpecialistDefinition, stage: &Value) {
         assert!(!model.contains("-contributor"), "{at}: {model}");
     }
     assert_eq!(stage["model"]["allow_user_default"], false, "{at}");
-    assert_eq!(
-        stage["model"]["effort"],
-        expected_effort(id, name, role),
-        "{at}"
-    );
+    assert_eq!(stage["model"]["effort"], effort, "{at}");
+    let listed = |key: &str| -> Vec<&str> {
+        stage
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(listed("hide"), hide, "{at}: hide");
+    assert_eq!(listed("reset"), reset, "{at}: reset");
     assert!(
         stage.get("role").is_none()
             && stage.get("model_role").is_none()
