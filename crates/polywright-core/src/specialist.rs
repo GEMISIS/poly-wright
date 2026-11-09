@@ -600,6 +600,22 @@ purpose = "music"
         };
         assert_eq!(summary.clone(), summary);
         assert!(format!("{summary:?}").contains("mesh-checker"));
+        assert_eq!(summary.origin(), Origin::Project);
+        let built_in = AgentSummary {
+            built_in: true,
+            ..summary.clone()
+        };
+        assert_eq!(built_in.origin(), Origin::BuiltIn);
+        let installed = AgentSummary {
+            installed: Some(LeviathCopy {
+                name: "mesh-checker".to_string(),
+                digest: "d".to_string(),
+                version: "1".to_string(),
+                saved: false,
+            }),
+            ..summary
+        };
+        assert_eq!(installed.origin(), Origin::Installed);
     }
 
     #[test]
