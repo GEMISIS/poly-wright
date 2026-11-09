@@ -106,6 +106,9 @@ pub const PANEL_TOOLS: [&str; 2] = ["check_panel_spec", "write_panel_spec"];
 /// The tool that has a written panel drawn and judged.
 pub const LOOK_TOOL: &str = "look_panel";
 
+/// The panel writer's validator: whether its answer names a panel written.
+pub const WRITTEN_TOOL: &str = "check_written";
+
 /// The slice run's one write.
 pub const REPLACE_TOOL: &str = "propose_replacement";
 
@@ -157,7 +160,7 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
         Access::Read => {}
         Access::Slice => names.extend([REPLACE_TOOL, "propose_annotate"]),
         Access::Propose => names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS)),
-        Access::Design => names.extend(PANEL_TOOLS.iter().chain([&LOOK_TOOL])),
+        Access::Design => names.extend(PANEL_TOOLS.iter().chain([&WRITTEN_TOOL, &LOOK_TOOL])),
     }
     names
 }
@@ -188,7 +191,6 @@ pub fn unmark(graph: &mut Value) {
 /// started as `program` for `site`, beside any it declares; each tool
 /// marked allowed (the desk is the fence, though Leviath lets a graph only
 /// tighten, so a launch allows the readers: [`allow_reads`]) and given to every
-
 /// stage that already calls tools, but an output stage and one marked to
 /// keep its own ([`OWN_TOOLS`], a mark taken off here). A stage given no
 /// tools (a media model's, which takes none) stays as it is. A stage that
@@ -424,6 +426,7 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
             answered(notes_next(answer))
         }),
         "write_panel_spec" => write_panel(&run, args),
+        WRITTEN_TOOL => Ok(answered(written::check_written(run.staged.dir(), args))),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
@@ -1039,13 +1042,15 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         return Err(refused);
     }
     if !errors.is_empty() {
+        // Nothing was written: an error, so no writer takes it for a panel.
         let mut answer = json!({"written": false, "errors": errors});
         with_notes(&mut answer, notes);
         let answer = Rounds::new(run.staged.dir()).answer(&file.id, answer, false);
-        return Ok(answered(notes_next(answer)));
+        return Ok(text(notes_next(answer).to_string(), true));
     }
     let path =
         polywright_core::panel::write_panel(root, storage(&run.desk), &file).map_err(failed)?;
+    written::mark(run.staged.dir(), &file.id);
     let shown = path
         .strip_prefix(root)
         .unwrap_or(&path)
@@ -1169,6 +1174,7 @@ mod args;
 mod model;
 mod parts;
 mod specs;
+mod written;
 pub use specs::{allow_reads, is_read_tool};
 
 #[cfg(test)]

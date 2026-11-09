@@ -1008,3 +1008,60 @@ fn the_task_s_own_settled_question_goes_and_is_never_asked_again() {
         ]
     );
 }
+
+fn reading_stage(stage: &str) -> RunState {
+    RunState {
+        current_stage: Some(StageName { name: stage.into() }),
+        ..record(RunStatus::Running)
+    }
+}
+
+#[test]
+fn a_re_read_that_lags_a_stage_change_never_replays_the_stage_before_it() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let moved = |from: &str, to: &str| Frame::StageTransitionedEvent {
+        run_id: "r1".into(),
+        from: from.into(),
+        to: to.into(),
+    };
+    let running = |stage: &str| TaskEvent::Status {
+        task: task(),
+        status: TaskStatus::Running {
+            stage: Some(stage.into()),
+        },
+    };
+    assert_eq!(
+        tracker.frame(&moved("plan", "discover"), &mut out),
+        Next::Reread
+    );
+    assert_eq!(
+        tracker.frame(&moved("discover", "plan"), &mut out),
+        Next::Reread
+    );
+    // The re-read the change asked for still names the stage before it.
+    tracker.snapshot(&reading_stage("discover"), None, &mut out);
+    let statuses: Vec<&TaskEvent> = out
+        .iter()
+        .filter(|event| matches!(event, TaskEvent::Status { .. }))
+        .collect();
+    assert_eq!(statuses, [&running("discover"), &running("plan")]);
+    // Once frames may have been missed, the read says the stage.
+    out.clear();
+    let dropped = Frame::EventsDroppedEvent { count: 1 };
+    assert_eq!(tracker.frame(&dropped, &mut out), Next::Reread);
+    tracker.snapshot(&reading_stage("write"), None, &mut out);
+    assert_eq!(out, [running("write")]);
+    // And a status frame's stage is a frame's too.
+    out.clear();
+    let status = status_frame("r1", RunStatus::Running, "summary");
+    assert_eq!(tracker.frame(&status, &mut out), Next::Continue);
+    tracker.snapshot(&reading_stage("write"), None, &mut out);
+    assert_eq!(out, [running("summary")]);
+    // A lost stream forgets it.
+    out.clear();
+    tracker.set_stream_lost(true);
+    tracker.set_stream_lost(false);
+    tracker.snapshot(&reading_stage("write"), None, &mut out);
+    assert_eq!(out, [running("write")]);
+}

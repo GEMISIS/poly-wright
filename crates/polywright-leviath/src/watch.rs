@@ -276,7 +276,6 @@ impl Watcher {
                 let mut askers = self.askers.lock().unwrap_or_else(PoisonError::into_inner);
                 askers.insert(id.clone(), run.to_string());
             }
-
             (self.sink)(event);
         }
     }

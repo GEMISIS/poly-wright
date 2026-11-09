@@ -499,3 +499,67 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
         assert!(summary.contains(&line), "{line:?} in {summary}");
     }
 }
+
+#[test]
+fn a_designer_whose_reported_panels_never_landed_fails_saying_what_is_missing() {
+    // Live run 17: the writer's every write was refused, it submitted the
+    // panel anyway, and the summary named it as written.
+    let unit = unit();
+    let lander = &unit.rig.lander;
+    let work = lander.open(&TaskId("task_e".to_string())).unwrap().dir;
+    let record = designer_task(&work, "levels");
+    let designed = PanelsDesigned {
+        panels: vec![PanelNamed {
+            id: "levels".to_string(),
+            title: "Levels".to_string(),
+            jobs: Vec::new(),
+        }],
+        failed: vec![PanelFailed {
+            id: "levels".to_string(),
+            why: "said twice".to_string(),
+        }],
+        notes: String::new(),
+    };
+    let mut result = TaskResult {
+        summary: serde_json::to_string(&designed).unwrap(),
+        ..TaskResult::default()
+    };
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    assert!(gathered.added.is_empty());
+    assert_eq!(
+        gathered.unlanded,
+        [("levels".to_string(), "said twice".to_string())]
+    );
+    gathered.report(&mut result);
+    assert!(
+        result
+            .summary
+            .contains(&format!("{FIX_THEM}\n- levels: said twice")),
+        "{}",
+        result.summary
+    );
+    // Never a success with nothing in it: it fails, saying what and why.
+    let status = gathered.outcome(TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        status,
+        TaskStatus::Failed {
+            message: format!("{NONE_ADDED} levels (said twice)."),
+        }
+    );
+    // One only reported written is missing for want of any write.
+    let claimed = PanelsDesigned {
+        failed: Vec::new(),
+        ..designed
+    };
+    let unlanded = unlanded(&Gathered::default(), &claimed);
+    assert_eq!(
+        unlanded,
+        [("levels".to_string(), NEVER_WRITTEN.to_string())]
+    );
+    // A designer that planned nothing and added nothing still succeeds.
+    let nothing = Gathered::default();
+    assert_eq!(
+        nothing.outcome(TaskStatus::Succeeded, &mut result),
+        TaskStatus::Succeeded
+    );
+}

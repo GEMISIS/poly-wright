@@ -271,6 +271,12 @@ pub struct Tracker {
     last: Option<TaskStatus>,
     asked: BTreeSet<String>,
     stream_lost: bool,
+    /// The stage the task's run's frames named last, while they can be
+    /// trusted: Leviath sends a frame before its step reaches the run's
+    /// file, so a re-read just after a stage change can still name the
+    /// stage before it, and would report it again ("plan, discover, plan").
+    /// Forgotten when frames may have been missed.
+    framed: Option<String>,
     /// The task's run and every run known to be below it.
     book: AgentBook,
     /// The sub-agent count reported last.
@@ -300,6 +306,7 @@ impl Tracker {
             last: None,
             asked: BTreeSet::new(),
             stream_lost: false,
+            framed: None,
             reported: 0,
             accepts: None,
             submitted: Vec::new(),
@@ -329,6 +336,9 @@ impl Tracker {
     /// run parked on a person keeps its own reason.
     pub fn set_stream_lost(&mut self, lost: bool) {
         self.stream_lost = lost;
+        if lost {
+            self.framed = None;
+        }
     }
 
     /// Report `status`, unless it is the one reported last.
@@ -522,6 +532,7 @@ impl Tracker {
             } => match status.is_terminal() {
                 true => Next::Complete,
                 false => {
+                    self.framed = Some(stage.clone());
                     let (run, wait) = (self.run_id.clone(), wait_reason.as_ref());
                     self.book
                         .status(&run, *status, stage, wait, title.as_deref());
@@ -535,6 +546,7 @@ impl Tracker {
             Frame::StageTransitionedEvent { to, .. } => {
                 let run = self.run_id.clone();
                 self.book.stage(&run, to);
+                self.framed = Some(to.clone());
                 let stage = Some(to.clone()).filter(|s| !s.is_empty());
                 self.status(TaskStatus::Running { stage }, out);
                 self.acted(1, out);
@@ -592,9 +604,12 @@ impl Tracker {
             }
             Frame::InteractionOpenedEvent {
                 interaction: None, ..
+            } => Next::Reread,
+            // Frames may have been missed: the next read says the stage.
+            Frame::DaemonLinkChangedEvent { .. } | Frame::EventsDroppedEvent { .. } => {
+                self.framed = None;
+                Next::Reread
             }
-            | Frame::DaemonLinkChangedEvent { .. }
-            | Frame::EventsDroppedEvent { .. } => Next::Reread,
             Frame::RunCompletedEvent { .. } => Next::Complete,
             // The task's own spawn says nothing its status frames do not.
             Frame::RunSpawnedEvent { .. }
@@ -615,7 +630,8 @@ impl Tracker {
         if run.status.is_terminal() {
             return Next::Complete;
         }
-        let stage = run.current_stage.as_ref().map(|stage| stage.name.as_str());
+        let read = run.current_stage.as_ref().map(|stage| stage.name.as_str());
+        let stage = self.framed.as_deref().or(read);
         let status = task_status(
             run.status,
             stage,

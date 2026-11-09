@@ -80,7 +80,6 @@ impl Service {
             interaction: interaction.id.clone(),
             prompt: format!("{asked}{}", answer_help(interaction)),
             door,
-
             options: interaction.answer_options.clone(),
         });
         self.update_task(task, &mut |live| {
@@ -243,7 +242,6 @@ impl Service {
 
     /// `asked` was not answered after all: it waits again, while its task
     /// runs.
-
     fn still_asking(&self, task: &TaskId, asked: Option<Interaction>) {
         if let (Some(asked), Some(live)) = (asked, self.state().tasks.get_mut(task)) {
             live.interactions.insert(asked.id.clone(), asked);

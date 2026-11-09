@@ -181,8 +181,14 @@ fn a_saved_sound_designer_s_music_stage_is_sent_with_no_tools_and_its_audio_aske
     // The store's readers go without asking (a graph's permissions can
     // only tighten Leviath's); its writers still ask.
     let allow = &request.allow;
-    assert!(allow.iter().any(|tool| tool == "items__read_item"), "{allow:?}");
-    assert!(!allow.iter().any(|tool| tool.starts_with("items__propose")), "{allow:?}");
+    assert!(
+        allow.iter().any(|tool| tool == "items__read_item"),
+        "{allow:?}"
+    );
+    assert!(
+        !allow.iter().any(|tool| tool.starts_with("items__propose")),
+        "{allow:?}"
+    );
     // And Leviath takes the graph as it is sent.
 
     let mut sent = request.graph.clone();

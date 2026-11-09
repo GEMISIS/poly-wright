@@ -94,6 +94,9 @@ fn the_tools_that_only_read_are_marked_so_and_a_launch_allows_just_those_a_stage
         {"mode": "output"},
     ]});
     let allow = allow_reads(&graph, vec!["write_file".into(), "items__read_item".into()]);
-    assert_eq!(allow, ["write_file", "items__read_item", "items__find_items"]);
+    assert_eq!(
+        allow,
+        ["write_file", "items__read_item", "items__find_items"]
+    );
     assert_eq!(allow_reads(&json!({}), Vec::new()), Vec::<String>::new());
 }

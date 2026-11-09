@@ -9,7 +9,9 @@
 
 use serde_json::{Value, json};
 
-use super::{ITEM_FORMS, LOOK_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL, tool_name};
+use super::{
+    ITEM_FORMS, LOOK_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL, WRITTEN_TOOL, tool_name,
+};
 
 /// What `find_items`'s `kind` names.
 const KIND_OR_ITEM: &str = "A kind (\"level\"), or with id one item";
@@ -135,7 +137,7 @@ pub(super) fn definition() -> Value {
 /// checks, and changes nothing, in the project or on the run's desk. A
 /// proposal, a panel write and a look (which draws and spends) do not.
 fn reads_only(name: &str) -> bool {
-    READ_TOOLS.contains(&name) || name == PANEL_TOOLS[0]
+    READ_TOOLS.contains(&name) || name == PANEL_TOOLS[0] || name == WRITTEN_TOOL
 }
 
 /// Whether `tool`, as a stage names it (`items__find_items`), is one of
@@ -212,6 +214,7 @@ fn every_spec() -> Vec<Value> {
         }), &[])}),
         json!({"name": "check_panel_spec", "description": "Check a panel spec (YAML) against the catalog and the model: every problem, structured.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
         json!({"name": "write_panel_spec", "description": "Check a panel spec (YAML) and, when it is clean, write it as its panel. Only the panels this run was given.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
+        json!({"name": WRITTEN_TOOL, "description": "Whether a panel writer's answer names a panel this run wrote: {\"ok\"}, or {\"ok\": false, \"reason\"} with what to do. The writer's stage runs it on its answer.", "inputSchema": object(json!({"submission": {"type": "string", "description": "The writer's answer, as JSON text."}}), &["submission"])}),
         json!({"name": LOOK_TOOL, "description": "Have PolyWright draw a panel you wrote, with the project's items and with none, and judge its screenshots: the verdict, with what blocks it and what would only polish it. Once per panel.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}, "brief": {"type": "string", "description": "What the panel is for, from your brief."}}), &["panel", "brief"])}),
     ]
 }

@@ -802,7 +802,10 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     assert_eq!(written["written"], true, "{written}");
     assert_eq!(written["notes"][0]["severity"], "note", "{written}");
     let both = unpicked.replace("view.field_grid", "view.nothing");
-    let (unwritten, _) = f.call("write_panel_spec", json!({"spec": both}));
+    // A write that wrote nothing is an error, so no writer takes it for a
+    // panel (live run 17's did).
+    let (unwritten, error) = f.call("write_panel_spec", json!({"spec": both}));
+    assert!(error, "{unwritten}");
     assert_eq!(unwritten["written"], false, "{unwritten}");
     assert_eq!(unwritten["notes"][0]["severity"], "note", "{unwritten}");
     // Every answer with notes says to apply them: after its own next step,
@@ -848,6 +851,13 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     let (written, error) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
     assert!(!error, "{written}");
     assert_eq!(written["path"], ".polywright/panels/shots.yaml");
+    // The writer's validator passes an answer naming the panel written,
+    // and refuses one naming a panel no write went through.
+    let answer = |id: &str| json!({"submission": json!({"id": id, "title": "S"}).to_string()});
+    let (passed, _) = f.call("check_written", answer("shots"));
+    assert_eq!(passed, json!({"ok": true}));
+    let (refused, _) = f.call("check_written", answer("never"));
+    assert_eq!(refused["ok"], false, "{refused}");
     assert!(
         f.workspace
             .path()

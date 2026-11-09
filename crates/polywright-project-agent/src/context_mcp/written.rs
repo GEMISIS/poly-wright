@@ -1,0 +1,67 @@
+//! `check_written`: whether a panel writer's answer names a panel this run
+//! actually wrote.
+//!
+//! `write_panel_spec` writes only a clean spec, and notes each panel it
+//! wrote in the run's staged folder ([`mark`]). The writer's stage hands
+//! its answer (`{"submission": "<json>"}`) to this tool as its validator, so
+//! an answer that says a panel is written when no write of it went through
+//! is refused with what to do instead: fix the spec and write it, or say it
+//! was not written (`"written": false`, with why). Live run 17's writer
+//! submitted `{id, title}` after every write was refused, and its task
+//! "succeeded" with no panel.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+/// The folder of the staged run that notes the panels written.
+const WRITTEN_DIR: &str = "written";
+
+/// Note that the run whose staged folder is `staged` wrote the panel `id`.
+/// A note that can't be kept is only logged: the writer's answer is then
+/// refused, and it writes again.
+pub(super) fn mark(staged: &Path, id: &str) {
+    let dir = staged.join(WRITTEN_DIR);
+    let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(id), ""));
+    if let Err(error) = kept {
+        tracing::warn!(%error, panel = id, "a written panel could not be noted");
+    }
+}
+
+/// The verdict on a writer's answer `args["submission"]`, for the run whose
+/// staged folder is `staged`: `{"ok": true}`, or `{"ok": false, "reason"}`.
+pub(super) fn check_written(staged: &Path, args: &Value) -> Value {
+    let text = args["submission"].as_str().unwrap_or_default();
+    let answer: Value = serde_json::from_str(text).unwrap_or_default();
+    let Some(id) = answer["id"].as_str().filter(|id| is_panel_id(id)) else {
+        return refused("the answer is one JSON object with the panel's id and title".into());
+    };
+    let why = answer["why"].as_str().unwrap_or_default().trim();
+    match (
+        answer["written"] == false,
+        staged.join(WRITTEN_DIR).join(id).is_file(),
+    ) {
+        (true, _) if why.is_empty() => refused(format!(
+            "say why the panel {id} was not written: add \"why\", the errors left, in a sentence"
+        )),
+        (true, _) | (false, true) => json!({"ok": true}),
+        (false, false) => refused(format!(
+            "the panel {id} was not written in this run: items__write_panel_spec never answered \
+             \"written\": true for it. Make the edits its errors suggest and write it again; if \
+             it still can't be written, submit {{\"id\", \"title\", \"written\": false, \"why\"}}"
+        )),
+    }
+}
+
+/// Whether `id` can name a panel's file: never a path.
+fn is_panel_id(id: &str) -> bool {
+    polywright_core::panel::valid_panel_id(id)
+}
+
+/// A refusal, saying `reason`.
+fn refused(reason: String) -> Value {
+    json!({"ok": false, "reason": reason})
+}
+
+#[cfg(test)]
+mod tests;

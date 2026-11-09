@@ -230,6 +230,14 @@ Then decide:
   `coder`) and check-runner, only for the command items `workflow`
   lists; a project that is not code (writing, notes, a channel) gets neither.
 
+A panel can only bind kinds the project keeps. When `task` or `request`
+needs a kind of item that items__describe_registry does not list (levels
+in a project with no level kind, say), do not plan a panel for it, and
+never invent the kind: making kinds is the model designer's work. If no
+panel can be planned without it, write no plan: end your turn with one
+sentence naming each missing kind and that the model designer must add it
+before these panels can be written.
+
 First settle what each panel shows, where its data comes from, and what its
 controls do. When `task` or `request` leaves one of these unclear in a way
 that changes the panel, that is a question for the user; so is anything
@@ -313,12 +321,16 @@ name = "write_panel"
 description = "Write one panel's spec, check it, look at it, then submit it"
 model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
-tools = ["context_read", "submit_output"]
+# Every store tool a designer run is granted, named, since Leviath calls
+# only a validator the stage is given (and naming one names them all).
+tools = ["context_read", "submit_output", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__read_asset", "items__describe_part", "items__check_made", "items__check_model", "items__check_panel_spec", "items__write_panel_spec", "items__look_panel", "items__check_written"]
 # Room for its check rounds and up to three looks, each a write and a look.
 max_iterations = 20
 allow_as_worker = true
 require_output = true
-output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them." }
+# The validator refuses an answer naming a panel no write went through
+# (live run 17 submitted one after every write was refused).
+output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them; with written false and why (the errors left, in a sentence) when no write of it went through.", validator_tool = { tool = "items__check_written", content_arg = "submission" } }
 system_prompt = """
 You write one panel's spec for PolyWright. `task` is its brief: id, title,
 what it is for, the preset it starts from and the items it binds. `guide`
@@ -333,7 +345,8 @@ is the format, the catalog in brief and the presets.
    answers with errors, each says where, and its `suggestions` hold the
    exact edit that fixes it. Make exactly those edits, all of them, and
    write again. `rounds_left` says how many rounds of fixes you have left
-   (three in all); at 0, write once more and then submit. `notes` are
+   (three in all); at 0, write once more and then submit. An answer with
+   errors wrote nothing. `notes` are
    suggestions on a spec that works (a selection nothing picks, a button
    with no label, say): apply each that fits the brief, with the edit its
    `suggestions` hold, in your next write, as `next` says; they never hold
@@ -348,9 +361,12 @@ is the format, the catalog in brief and the presets.
    when it still finds some, repair them and look once more, up to three
    looks in all. Polish never holds it back. A panel submitted with
    problems left is added flagged as unrepaired.
-4. Submit {"id", "title"} with submit_output, once. When it is accepted,
-   you are done: end your turn with a short reply and no tool call. Never
-   submit the same answer again."""
+4. Submit {"id", "title"} with submit_output, once, only after a write
+   answered "written": true. When no write of it went through, submit
+   {"id", "title", "written": false, "why"} instead, why being the errors
+   left in a sentence. When it is accepted, you are done: end your turn
+   with a short reply and no tool call. Never submit the same answer
+   again."""
 
 # ─── Final output ────────────────────────────────────────────────────────────
 [[graph.stages]]
@@ -368,9 +384,12 @@ reset = ["conversation"]
 output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Report what was written, from `panel_reports` and `plan`: each panel a
-writer submitted goes in panels, with the jobs its plan entry lists; each
-planned panel no writer submitted goes in failed, with why in a plain
-sentence. If `error_report` says a stage failed, say so in notes.
+writer submitted as written goes in panels, with the jobs its plan entry
+lists; each planned panel no writer submitted, or one submitted with
+written false, goes in failed, with why in a plain sentence. When there is
+no plan, the plan stage refused: put each panel `task` asks for in failed
+with the plan stage's reason (a kind the project lacks, say), and say it in
+notes. If `error_report` says a stage failed, say so in notes.
 
 Call submit_output once. When it is accepted, you are done: end your turn
 with a short reply and no tool call. Never submit the same answer again."""
