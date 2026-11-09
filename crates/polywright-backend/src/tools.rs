@@ -262,7 +262,7 @@ pub struct DispatchArgs {
     /// Whether the task itself is ambiguous: what is wanted, or how, still
     /// needs investigating and clarifying. Its planning and investigating
     /// stages (those marked [`by_task`](polywright_core::capability::clarity::Clarity::ByTask))
-    /// then run as open work, on Muse Wonder when the user allows it.
+    /// then run as open work, on the open role's models.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ambiguous: bool,
     /// For a specialist that makes an animated part: which state, or
@@ -592,7 +592,7 @@ pub struct ProposedAgent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<String>,
     /// Why it needs an agent of its own rather than the Project Agent, such
-    /// as a type of file Meta's models can't make.
+    /// as a type of file the connected models can't make.
     pub why: String,
 }
 
@@ -798,10 +798,10 @@ pub struct SpecialistDraft {
     /// The content types its model has to read or write.
     #[serde(default)]
     pub needs: Vec<ContentNeed>,
-    /// Why a stage names a model other than Meta's Muse Spark: the user
-    /// asked for it, or its content needs one. Empty when every stage runs
-    /// on Muse alone; PolyWright refuses a design that names another model
-    /// without one.
+    /// Why a stage runs on models other than PolyWright's role lists: the
+    /// user asked for it, or its content needs one. Empty when every stage
+    /// runs on the role lists; PolyWright refuses a design whose text stage
+    /// names another list without one.
     #[serde(default)]
     pub model_reason: String,
     /// The project's kinds it takes in.

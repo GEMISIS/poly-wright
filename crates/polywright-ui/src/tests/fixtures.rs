@@ -366,6 +366,7 @@ pub(crate) fn mesh_specialist() -> polywright_core::specialist::ProjectSpecialis
         }),
         graph: MESH_GRAPH.parse().expect("a JSON graph"),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: time(1_700_000_000).into(),
         consumes: Vec::new(),
         produces: Vec::new(),

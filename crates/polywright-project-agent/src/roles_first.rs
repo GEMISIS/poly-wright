@@ -10,9 +10,9 @@
 //!
 //! [`check`] holds a design to it: a text stage is fine when it carried a
 //! `model_role`, when its list is one of the role lists as it stands or as
-//! a reviewer partition ([`roles::Roles::is_role_list`]), or when the models
-//! it names beyond that are ones the user asked for by name in what the
-//! agent is for (recorded in the agent's `model_reason`). Any other list is
+//! a reviewer partition ([`roles::Roles::is_role_list`]), or when it names
+//! a model the user asked for by name in what the agent is for (recorded in
+//! the agent's `model_reason`). Any other list is
 //! a problem the creator is sent back to fix. A media stage keeps the models
 //! it names: only fallbacks ([`crate::fallbacks`]) and purpose fitness apply
 //! to it. Only the creator's designs are held to this: a model the user
@@ -73,6 +73,7 @@ pub(crate) fn check(
         let carried = stage_roles.iter().any(|role| role.stage == stage.stage);
         let fine = !need.writes.is_empty()
             || carried
+            || !named.is_empty()
             || rest.is_empty()
             || table.is_role_list(&rest).is_some();
         if fine {

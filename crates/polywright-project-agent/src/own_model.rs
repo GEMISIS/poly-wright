@@ -18,15 +18,18 @@ use crate::specialists::describe_needs;
 
 /// The models a turn of `role` runs on, best first: `asked` (the model the
 /// user picked) first, then the role's models that some configured model
-/// of `models` serves, and that can browse when `browse`. With no catalog
-/// read yet, or none of the role's models served, the role's whole list.
+/// of `models` serves, and that can browse when `browse`. With none of the
+/// role's models served, the other roles' models that are, in the table's
+/// order; with none of those either, or no catalog read yet, the role's
+/// whole list.
 pub(crate) fn role_models(
     asked: Option<&str>,
     role: Role,
     models: Option<&[ModelInfo]>,
     browse: bool,
 ) -> Vec<String> {
-    let listed = roles::table().names(role);
+    let table = roles::table();
+    let listed = table.names(role);
     let served = |id: &String| {
         models.is_none_or(|models| {
             models.iter().any(|model| {
@@ -35,6 +38,13 @@ pub(crate) fn role_models(
         })
     };
     let mut kept: Vec<String> = listed.iter().filter(|id| served(id)).cloned().collect();
+    if kept.is_empty() {
+        kept = Role::ALL
+            .into_iter()
+            .flat_map(|other| table.names(other))
+            .filter(|id| served(id))
+            .collect();
+    }
     if kept.is_empty() {
         kept = listed;
     }

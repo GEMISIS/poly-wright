@@ -277,8 +277,8 @@ pub(crate) fn kinds_phrase(kinds: &[KindRef]) -> String {
 }
 
 /// Each stage of `graph` with the models it names, such as
-/// `render: muse-image-1.0`; a stage that names none says so. A stage whose work is open says why it may run on
-/// Muse Wonder ([`deeper_note`]).
+/// `render: muse-image-1.0`; a stage that names none says so. A stage whose
+/// work is open says it runs on the open role's models ([`deeper_note`]).
 pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
     let stages = graph["stages"].as_array().cloned().unwrap_or_default();
     stage_models(graph)
@@ -294,13 +294,12 @@ pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
         .collect()
 }
 
-/// What a stage of `clarity` says about Muse Wonder: an open stage runs on
-/// it first, and one open by its task does when the task is ambiguous,
-/// both when Muse Wonder is available.
+/// What a stage of `clarity` says about the open role: an open stage runs
+/// on its models, and one open by its task does when the task is ambiguous.
 pub(crate) fn deeper_note(clarity: Option<Clarity>) -> &'static str {
     match clarity {
-        Some(Clarity::Open) => " (open work: Muse Wonder first when available)",
-        Some(Clarity::ByTask) => " (Muse Wonder first for an ambiguous task, when available)",
+        Some(Clarity::Open) => " (open work: the open role's models)",
+        Some(Clarity::ByTask) => " (the open role's models for an ambiguous task)",
         Some(Clarity::Defined) | None => "",
     }
 }

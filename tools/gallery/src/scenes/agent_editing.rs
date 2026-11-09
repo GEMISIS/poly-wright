@@ -67,13 +67,13 @@ fn page() -> AgentPage {
                 stage: "brief".to_string(),
                 needs: Vec::new(),
                 models: vec![
+                    candidate("openai", "gpt-5", true, &["connected", "takes tools"]),
                     candidate(
                         "meta",
                         "muse-spark-1.3",
                         true,
                         &["connected", "takes tools"],
                     ),
-                    candidate("openai", "gpt-5", true, &["connected", "takes tools"]),
                     candidate(
                         "anthropic",
                         "claude-sonnet-4.5",

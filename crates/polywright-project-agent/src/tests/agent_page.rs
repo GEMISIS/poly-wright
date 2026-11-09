@@ -357,7 +357,7 @@ fn a_change_that_lets_the_agent_change_things_is_a_high_impact_decision() {
     let (rig, tidy) = with_tidy();
     let mut h = rig.start();
     let mut writer = tidy;
-    writer.graph = super::routing::graph(&["write_file"]);
+    writer.graph = super::routing::saved_graph(&["write_file"]);
     h.send(save(writer, "Let it write"));
     let shown = saved(&mut h);
     assert!(!shown.specialist.read_only);

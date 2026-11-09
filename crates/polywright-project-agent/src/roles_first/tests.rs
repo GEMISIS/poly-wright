@@ -109,8 +109,8 @@ fn a_model_the_user_asked_for_is_kept_and_said() {
         verdict.reasons,
         ["PolyWright kept GPT-5.4 on the build stage: you asked for it."]
     );
-    // Asked for alone, it is the user's list.
-    let graph = json!({"stages": [stage("build", &["gpt-5.4"])]});
+    // Asked for with a backup of its own, it is the user's list.
+    let graph = json!({"stages": [stage("build", &["gpt-5.4", "muse-spark-1.3"])]});
     let verdict = check(&graph, &[need("build", &[])], &[], asked);
     assert!(verdict.problems.is_empty());
 }

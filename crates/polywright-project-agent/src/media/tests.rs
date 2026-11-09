@@ -1,7 +1,7 @@
 //! The models and media section, on the game project's kinds.
 
 use chrono::Utc;
-use polywright_core::capability::resolve::META;
+const META: &str = "meta";
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
 use polywright_core::kind::{KindCatalog, KindId};
