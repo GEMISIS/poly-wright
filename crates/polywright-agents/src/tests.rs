@@ -271,7 +271,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "animation": {"state": "walk", "frame": 2},
             "slot": "frame",
             "count": 6,
-            "missing": true
+            "missing": true,
+            "inputs": {"topic": "tidiness"}
         }),
     );
     // The panel designer's dispatch names its new panels and no items.

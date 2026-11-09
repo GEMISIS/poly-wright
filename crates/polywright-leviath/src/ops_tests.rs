@@ -42,6 +42,11 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("blueprints", crate::blueprints::BLUEPRINTS),
         ("create blueprint", crate::blueprints::CREATE_BLUEPRINT),
         ("update blueprint", crate::blueprints::UPDATE_BLUEPRINT),
+        ("installed agents", crate::blueprint_agents::AGENTS),
+        (
+            "delete blueprint",
+            crate::blueprint_agents::DELETE_BLUEPRINT,
+        ),
         ("region", crate::inspect::REGION),
         ("stage times", crate::inspect::STAGE_TIMES),
         ("send message", crate::messages::SEND),

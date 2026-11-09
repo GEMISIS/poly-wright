@@ -20,9 +20,9 @@ use std::time::Duration;
 
 use leviath_core::mime::registry::MimeRow;
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InstalledBlueprint, InteractionAnswer,
-    McpServer, MimeRows, Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest,
-    TaskSink, WorkerOutput,
+    Backend, BackendError, BackendStatus, BlueprintAgent, BoxFuture, InstalledBlueprint,
+    InteractionAnswer, McpServer, MimeRows, Providers, RunFile, StageTime, TaskAttachment,
+    TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
@@ -41,6 +41,7 @@ pub mod spawn;
 mod agent_reads;
 mod agents;
 mod askers;
+mod blueprint_agents;
 mod blueprints;
 mod capability;
 mod catalog;
@@ -935,6 +936,26 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             blueprints::update(&live.client, &name, &digest, &manifest, timeout).await
+        })
+    }
+
+    fn installed_agents(&self) -> BoxFuture<'_, Result<Vec<BlueprintAgent>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            blueprint_agents::list(&live.client, timeout).await
+        })
+    }
+
+    fn remove_blueprint(
+        &self,
+        name: String,
+        digest: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            blueprint_agents::delete(&live.client, &name, &digest, timeout).await
         })
     }
 }

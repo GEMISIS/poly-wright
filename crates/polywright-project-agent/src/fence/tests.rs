@@ -207,6 +207,7 @@ fn launch(specialist: &str) -> Launch {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         },
         definition: polywright_backend::SpecialistDefinition {
             roles: Vec::new(),

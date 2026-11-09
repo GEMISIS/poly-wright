@@ -53,7 +53,8 @@ fn lines(items: &[String]) -> String {
 
 /// The `inputs` of a spawn.
 ///
-/// `task` holds the title and the instructions. `constraints` and
+/// `task` holds the title and the instructions, for a graph that declares
+/// it or declares no inputs at all. `constraints` and
 /// `acceptance` hold one item per line, and each context block (`project`,
 /// `request`, `items`...) goes to the input of its own name. Every piece of
 /// context a specialist gets is a declared, named input: nothing is folded
@@ -77,7 +78,13 @@ pub fn spawn_inputs(request: &TaskRequest) -> Result<Vec<Value>, String> {
             .iter()
             .map(|(name, text)| (name.clone(), text.trim().to_string())),
     );
-    let mut inputs = vec![text_input("task", &task.join("\n\n"))];
+    // The task goes in `task`, unless the graph declares inputs and that
+    // is not one of them: an installed agent that takes its work otherwise.
+    let declares = request.graph.get("inputs").is_none() || declared.contains("task");
+    let mut inputs = match declares {
+        true => vec![text_input("task", &task.join("\n\n"))],
+        false => Vec::new(),
+    };
     for (name, text) in parts.into_iter().filter(|(_, text)| !text.is_empty()) {
         if name == "task" || !declared.contains(&name) {
             let graph = request.graph["title"]

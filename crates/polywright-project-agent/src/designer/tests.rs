@@ -79,6 +79,7 @@ fn launch(specialist: &str) -> Launch {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         },
         definition,
         conversation: ConversationId("c1".to_string()),

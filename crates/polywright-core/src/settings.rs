@@ -14,6 +14,7 @@ use crate::decision::AutonomyLevel;
 use crate::files;
 use crate::panel::PanelStorage;
 use crate::providers;
+use crate::saved_agents::SavedAgent;
 
 /// The model PolyWright's own agents use by default.
 pub const DEFAULT_MODEL: &str = "muse-spark-1.3";
@@ -102,6 +103,11 @@ pub struct UserSettings {
     /// with PolyWright's, by blueprint name, until either side changes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub kept_agents: BTreeMap<String, KeptAgent>,
+    /// The project agents the user saved into Leviath as blueprints, by
+    /// blueprint name: what PolyWright saved, so it offers to remove only
+    /// those ([`crate::saved_agents`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub saved_agents: BTreeMap<String, SavedAgent>,
 }
 
 pub(crate) fn default_provider() -> String {
@@ -140,6 +146,7 @@ impl Default for UserSettings {
             preferred_by_polywright: Vec::new(),
             installed_agents: BTreeMap::new(),
             kept_agents: BTreeMap::new(),
+            saved_agents: BTreeMap::new(),
         }
     }
 }

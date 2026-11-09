@@ -469,6 +469,9 @@ pub(crate) fn agent_page(
         summary,
         stages: Vec::new(),
         versions: Vec::new(),
+        installed: None,
+        can_save: false,
+        saved_as: None,
     }
 }
 
@@ -485,6 +488,7 @@ pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentS
         route: None,
         status: None,
         stages: Vec::new(),
+        installed: None,
     }
 }
 

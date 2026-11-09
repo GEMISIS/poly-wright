@@ -88,6 +88,7 @@ fn built_in() -> Vec<AgentSummary> {
         needs: Vec::new(),
         route: None,
         status: None,
+        installed: None,
     };
     vec![
         agent(
@@ -126,6 +127,7 @@ fn made() -> Vec<AgentSummary> {
             needs: vec![obj()],
             route: Some(route()),
             status: Some(CapabilityStatus::Available { route: route() }),
+            installed: None,
         },
         AgentSummary {
             stages: Vec::new(),
@@ -142,6 +144,7 @@ fn made() -> Vec<AgentSummary> {
             }],
             route: None,
             status: Some(CapabilityStatus::NeedsProvider { offer: offer() }),
+            installed: None,
         },
     ]
 }

@@ -224,6 +224,7 @@ impl Service {
         args: DispatchArgs,
     ) -> Result<Option<String>, String> {
         let problem = self.dispatch_problem(&args.specialist);
+        let problem = problem.or_else(|| self.inputs_problem(&args));
         if let Some(problem) = problem.or_else(|| self.items_problem(&args)) {
             return Err(problem);
         }
@@ -252,17 +253,8 @@ impl Service {
 
     /// Why `specialist` cannot run now, in words that say what to do.
     pub(crate) fn dispatch_problem(&self, specialist: &str) -> Option<String> {
-        if self.catalog.specialist(specialist).is_none()
-            && self.project_specialist(specialist).is_none()
-        {
-            let mut known: Vec<String> = self
-                .catalog
-                .specialists
-                .iter()
-                .map(|known| known.id.clone())
-                .collect();
-            known.extend(self.project_specialists().into_iter().map(|known| known.id));
-            let known = known.join(", ");
+        if !self.knows_agent(specialist) {
+            let known = self.known_agents().join(", ");
             return Some(format!(
                 "There is no specialist called \"{specialist}\". Choose one of: {known}."
             ));
@@ -297,12 +289,9 @@ impl Service {
         if let Some(definition) = self.catalog.specialist(&args.specialist).cloned() {
             return self.begin_call(id, call, args, after, definition).map(Some);
         }
-        let specialist = self.project_specialist(&args.specialist).ok_or_else(|| {
-            format!(
-                "There is no specialist called \"{}\" any more.",
-                args.specialist
-            )
-        })?;
+        let Some(specialist) = self.project_specialist(&args.specialist) else {
+            return self.begin_installed(id, call, args, after);
+        };
         match self.ready(&specialist)? {
             Ready::Run(definition) => self
                 .begin_call(id, call, args, after, *definition)

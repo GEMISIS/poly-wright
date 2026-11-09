@@ -3,9 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use polywright_core::blueprints::digest;
+use polywright_core::blueprints::{digest, read_manifest};
 
-use crate::{BackendError, InstalledBlueprint};
+use serde_json::Value;
+
+use crate::{BackendError, BlueprintAgent, InstalledBlueprint};
 
 /// What a fake backend has installed, and whether it keeps blueprints.
 #[derive(Debug, Default)]
@@ -14,6 +16,8 @@ pub(super) struct Store {
     pub(super) keeps: bool,
     /// What is installed, by name.
     pub(super) installed: BTreeMap<String, InstalledBlueprint>,
+    /// Each installed one's manifest, by name.
+    pub(super) manifests: BTreeMap<String, String>,
 }
 
 impl Store {
@@ -57,8 +61,51 @@ impl Store {
             digest: digest(manifest),
             version: version_of(manifest),
         };
-        self.installed.insert(name, installed.clone());
+        self.installed.insert(name.clone(), installed.clone());
+        self.manifests.insert(name, manifest.to_string());
         installed
+    }
+
+    /// Remove `name`, refusing one not installed or at another revision
+    /// than `pin`.
+    pub(super) fn remove(&mut self, name: &str, pin: &str) -> Result<(), BackendError> {
+        match self.installed.get(name) {
+            None => Err(BackendError::NotFound(format!(
+                "Blueprint '{name}' not found"
+            ))),
+            Some(installed) if installed.digest != pin => Err(BackendError::Rejected(format!(
+                "Blueprint '{name}' changed since revision {pin}"
+            ))),
+            Some(_) => {
+                self.installed.remove(name);
+                self.manifests.remove(name);
+                Ok(())
+            }
+        }
+    }
+
+    /// Every one installed, as an agent: its manifest's `[blueprint]`
+    /// description and its `[graph]` as JSON, titled by its name.
+    pub(super) fn agents(&self) -> Vec<BlueprintAgent> {
+        self.installed
+            .values()
+            .map(|installed| {
+                let manifest = self.manifests.get(&installed.name);
+                let (description, mut graph) = manifest
+                    .and_then(|text| read_manifest(text))
+                    .unwrap_or_else(|| (String::new(), serde_json::json!({})));
+                if graph.get("title").is_none() {
+                    graph["title"] = Value::String(installed.name.clone());
+                }
+                BlueprintAgent {
+                    name: installed.name.clone(),
+                    digest: installed.digest.clone(),
+                    version: installed.version.clone(),
+                    description,
+                    graph,
+                }
+            })
+            .collect()
     }
 }
 

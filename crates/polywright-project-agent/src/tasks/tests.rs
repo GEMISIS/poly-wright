@@ -338,6 +338,7 @@ fn guide_me_asks_before_running_a_specialist() {
         slot: None,
         count: None,
         missing: false,
+        inputs: Default::default(),
     };
     let question = dispatch_question(&args);
     assert_eq!(

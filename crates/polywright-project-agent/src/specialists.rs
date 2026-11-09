@@ -123,6 +123,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         };
         let after = After::Design(Box::new(args));
         self.begin_call(id, call, task, after, creator)
@@ -359,7 +360,8 @@ impl Service {
     }
 
     /// The built-in specialists, then the project's own, each with the model
-    /// it routes to and whether its needs are met now.
+    /// it routes to and whether its needs are met now, then those installed
+    /// in Leviath.
     pub(crate) fn agent_summaries(&self) -> Vec<AgentSummary> {
         let mut list: Vec<AgentSummary> = self
             .catalog
@@ -375,6 +377,7 @@ impl Service {
                 route: None,
                 status: None,
                 stages: Vec::new(),
+                installed: None,
             })
             .collect();
         // A specialist over kinds lists what its kinds need too. Each stage
@@ -426,6 +429,7 @@ impl Service {
                 route: None,
                 status: None,
                 stages,
+                installed: None,
             };
             summary.status = summary
                 .blocked()
@@ -437,6 +441,7 @@ impl Service {
             };
             summary
         }));
+        list.extend(self.installed_summaries());
         list
     }
 

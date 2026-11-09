@@ -250,6 +250,7 @@ impl Service {
             slot: scope.as_ref().and(ask.slot.clone()),
             count,
             missing,
+            inputs: Default::default(),
         };
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);

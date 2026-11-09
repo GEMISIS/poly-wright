@@ -3,7 +3,8 @@
 //! ([`polywright_core::agent_page`]); and the changes the user makes there.
 //!
 //! A project agent is read from its file; a built-in one from the catalog,
-//! in the same shape, so the page reads them alike. Where each stage stands
+//! and one installed in Leviath from there ([`crate::leviath_agents`]), in
+//! the same shape, so the page reads them alike. Where each stage stands
 //! is the Agents page's own summary of it, and the models each can run on
 //! come from the catalog through `find_models`
 //! ([`polywright_core::capability::choices`]).
@@ -67,12 +68,22 @@ impl Service {
                 let changed = service.restore_agent(&agent, seq);
                 service.answer_change(&agent, changed);
             }
+            AgentPageCommand::Install {
+                agent,
+                name,
+                replace,
+            } => service.install_agent(&agent, &name, replace.as_deref()),
+            AgentPageCommand::Uninstall {
+                agent,
+                name,
+                digest,
+            } => service.uninstall_agent(&agent, &name, &digest),
         }));
     }
 
     /// Show the agent `id`'s page, or say why it can't be shown.
     pub(crate) fn emit_page(&self, id: &str) {
-        let event = match self.page(id) {
+        let event = match self.agent_page_now(id) {
             Ok(page) => AgentPageEvent::Loaded(Box::new(page)),
             Err(problems) => AgentPageEvent::Refused {
                 agent: id.to_string(),
@@ -98,31 +109,37 @@ impl Service {
         self.emit(Event::AgentPage(event));
     }
 
-    /// The agent `id`'s page: a built-in agent's, else the project's own;
-    /// that there is no such agent otherwise.
-    fn page(&self, id: &str) -> Result<AgentPage, Vec<String>> {
+    /// The agent `id`'s page: a built-in agent's, else the project's own,
+    /// else one installed in Leviath; that there is no such agent
+    /// otherwise.
+    pub(crate) fn agent_page_now(&self, id: &str) -> Result<AgentPage, Vec<String>> {
         let missing = || vec![gone(id)];
         let summary = self
             .agent_summaries()
             .into_iter()
             .find(|summary| summary.id == id);
-        let page = match self.catalog.specialist(id) {
-            Some(definition) => summary.map(|summary| AgentPage {
+        let page = match (self.catalog.specialist(id), self.project_specialist(id)) {
+            (Some(definition), _) => summary.map(|summary| AgentPage {
                 specialist: built_in(definition),
                 built_in: true,
                 summary,
                 stages: Vec::new(),
                 versions: Vec::new(),
+                installed: None,
+                can_save: false,
+                saved_as: None,
             }),
-            None => summary
-                .zip(self.project_specialist(id))
-                .map(|(summary, specialist)| AgentPage {
-                    stages: self.stage_choices(&specialist),
-                    versions: agent_versions::list(&self.project.root, id),
-                    specialist,
-                    built_in: false,
-                    summary,
-                }),
+            (None, Some(specialist)) => summary.map(|summary| AgentPage {
+                stages: self.stage_choices(&specialist),
+                versions: agent_versions::list(&self.project.root, id),
+                specialist,
+                built_in: false,
+                summary,
+                installed: None,
+                can_save: self.backend.keeps_blueprints(),
+                saved_as: self.saved_as(id),
+            }),
+            (None, None) => self.installed_page(id),
         };
         page.ok_or_else(missing)
     }
@@ -226,7 +243,7 @@ impl Service {
             Some(UNDO_IT.to_string()),
         );
         self.record_decision(&mut self.state(), record);
-        self.page(&id)
+        self.agent_page_now(&id)
     }
 
     /// `agent` as the design check leaves it, or what it found wrong, in

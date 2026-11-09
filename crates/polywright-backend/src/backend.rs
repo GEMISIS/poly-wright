@@ -84,6 +84,26 @@ pub struct InstalledBlueprint {
     pub version: String,
 }
 
+/// A blueprint installed in the backend, read whole enough to list it as
+/// an agent, show how it works and start it by name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlueprintAgent {
+    /// The name it is installed under, which starts it.
+    pub name: String,
+    /// Its revision's digest, which a start, a replacement or a removal is
+    /// pinned to.
+    pub digest: String,
+    /// Its `[blueprint] version`.
+    pub version: String,
+    /// Its `[blueprint] description`.
+    pub description: String,
+    /// Its graph, in the form PolyWright writes graphs (`title`, `entry`,
+    /// `stages` with their `model`, `tools` and `mode`, `edges`, and the
+    /// `inputs` it declares), for showing it and checking what a start
+    /// names. Never sent: it starts by name, as installed.
+    pub graph: serde_json::Value,
+}
+
 /// One file handed to a task, for its agents to see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskAttachment {
@@ -631,6 +651,16 @@ pub trait Backend: Send + Sync {
         digest: String,
         manifest: String,
     ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>>;
+    /// Every blueprint installed in the backend, read as agents.
+    fn installed_agents(&self) -> BoxFuture<'_, Result<Vec<BlueprintAgent>, BackendError>>;
+    /// Remove the installed blueprint `name`, whose revision must still be
+    /// `digest` (the user confirmed it). Runs that used it keep their own
+    /// copy.
+    fn remove_blueprint(
+        &self,
+        name: String,
+        digest: String,
+    ) -> BoxFuture<'_, Result<(), BackendError>>;
 }
 
 #[cfg(test)]

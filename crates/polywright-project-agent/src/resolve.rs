@@ -199,6 +199,7 @@ impl Service {
                 slot: None,
                 count: None,
                 missing: false,
+                inputs: Default::default(),
             },
             definition: self.catalog.conflict_resolver.clone(),
             conversation: record

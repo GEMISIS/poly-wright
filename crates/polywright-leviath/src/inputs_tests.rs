@@ -113,6 +113,18 @@ fn empty_parts_are_left_out() {
 }
 
 #[test]
+fn a_graph_whose_inputs_leave_out_task_is_not_sent_one() {
+    let mut req = request(json!({ "inputs": [{ "name": "topic" }] }));
+    req.constraints.clear();
+    req.acceptance.clear();
+    req.context = vec![("topic".into(), "tidiness".into())];
+    assert_eq!(
+        spawn_inputs(&req).unwrap(),
+        vec![json!({ "name": "topic", "value": { "text": "tidiness" } })]
+    );
+}
+
+#[test]
 fn context_a_graph_does_not_declare_is_an_error_naming_graph_and_input() {
     let graph =
         json!({ "title": "Tiny", "inputs": [{ "name": "task" }, { "name": "constraints" }] });

@@ -282,6 +282,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         };
         let models = self.reader_models(model, &need);
         let definition = polywright_agents::media_reader::media_reader(&models, schema);

@@ -78,6 +78,15 @@ fn custom() -> UserSettings {
             },
         )]
         .into(),
+        saved_agents: [(
+            "tidy".to_string(),
+            crate::saved_agents::SavedAgent {
+                digest: "d9".to_string(),
+                project: "/work/game".to_string(),
+                agent: "tidy".to_string(),
+            },
+        )]
+        .into(),
     }
 }
 
@@ -102,6 +111,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             preferred_by_polywright: Vec::new(),
             installed_agents: BTreeMap::new(),
             kept_agents: BTreeMap::new(),
+            saved_agents: BTreeMap::new(),
         }
     );
 }

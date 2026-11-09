@@ -32,7 +32,9 @@ impl Service {
             Begin::Start(request) => {
                 // A built-in's blueprint first: installed, asked about or
                 // kept, which may name it on the request.
-                let resolved = self.resolve_blueprint(task, *request);
+                // An installed agent's, by its name.
+                let request = self.name_installed(task, *request);
+                let resolved = self.resolve_blueprint(task, request);
                 self.set_resolving(task, false);
                 match resolved {
                     Resolved::Go(request) => self.start(task, *request, sink),

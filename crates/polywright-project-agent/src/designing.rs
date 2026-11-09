@@ -227,6 +227,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         };
         let started = match self.run_problem() {
             Some(_) => false,

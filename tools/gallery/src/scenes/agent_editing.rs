@@ -117,6 +117,9 @@ fn page() -> AgentPage {
             version(2, AgentChange::You, "Renamed it", 40),
             version(1, AgentChange::Designed, "", 60 * 24),
         ],
+        installed: None,
+        can_save: false,
+        saved_as: None,
     }
 }
 

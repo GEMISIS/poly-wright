@@ -118,6 +118,7 @@ pub(crate) fn request(
         context.push(regions::specialists_region(
             &service.catalog.specialists,
             &mine,
+            &service.installed_agents(),
         ));
     }
     context.push(regions::preferences_region(&preferences));

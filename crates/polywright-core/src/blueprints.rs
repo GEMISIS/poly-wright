@@ -42,6 +42,10 @@ pub const NAME_PREFIX: &str = "polywright-";
 pub const MANIFEST_HEADER: &str = "# Installed by PolyWright, which keeps this agent up to \
     date. PolyWright asks before it\n# replaces a copy that was changed here.\n";
 
+/// The comment a manifest PolyWright saved from a project agent starts
+/// with ([`saved_manifest`]).
+pub const SAVED_HEADER: &str = "# Saved from a PolyWright project agent. PolyWright never changes it on its\n# own: it asks before replacing it, and removes it only when you ask.\n";
+
 /// How many characters of a digest are shown.
 pub const SHORT_DIGEST: usize = 12;
 
@@ -90,6 +94,31 @@ pub fn written(
     description: &str,
     graph: &Value,
 ) -> Result<(String, String), String> {
+    write_with(MANIFEST_HEADER, (name, version, description), graph)
+}
+
+/// The manifest of a project agent saved as the blueprint `name`, at
+/// `version`, described as `description`, running `graph`: as [`manifest`]
+/// writes a built-in's, under [`SAVED_HEADER`].
+///
+/// # Errors
+///
+/// A graph that TOML cannot hold, as [`manifest`] says.
+pub fn saved_manifest(
+    name: &str,
+    version: &str,
+    description: &str,
+    graph: &Value,
+) -> Result<String, String> {
+    write_with(SAVED_HEADER, (name, version, description), graph).map(|(manifest, _)| manifest)
+}
+
+/// A manifest under `header`, and its graph's digest, as [`written`] says.
+fn write_with(
+    header: &str,
+    (name, version, description): (&str, &str, &str),
+    graph: &Value,
+) -> Result<(String, String), String> {
     let mut head = toml::Table::new();
     head.insert("description".into(), description.trim().into());
     head.insert("name".into(), name.into());
@@ -104,7 +133,25 @@ pub fn written(
     let graph_text = toml::to_string(&graph).expect("a TOML table always serializes");
     file.insert("graph".into(), toml::Value::Table(graph));
     let text = toml::to_string_pretty(&file).expect("a TOML table always serializes");
-    Ok((format!("{MANIFEST_HEADER}{text}"), digest(&graph_text)))
+    Ok((format!("{header}{text}"), digest(&graph_text)))
+}
+
+/// What a manifest says of its agent: its `[blueprint] description`, and
+/// its `[graph]` as JSON; `None` for text that is no TOML.
+pub fn read_manifest(text: &str) -> Option<(String, Value)> {
+    let read: toml::Table = toml::from_str(text).ok()?;
+    let description = read
+        .get("blueprint")
+        .and_then(|head| head.get("description"))
+        .and_then(toml::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let graph = read
+        .get("graph")
+        .map_or(Value::Object(Default::default()), |graph| {
+            serde_json::to_value(graph).expect("TOML is always JSON")
+        });
+    Some((description, graph))
 }
 
 /// `value` as TOML, every table's keys sorted; `at` says where it is, for

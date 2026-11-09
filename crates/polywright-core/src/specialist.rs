@@ -17,6 +17,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::capability::{CapabilityStatus, ContentNeed, Direction, ModelRoute};
 use crate::kind::{KindCatalog, KindRef};
+use crate::saved_agents::{LeviathCopy, Origin};
 
 pub mod stages;
 
@@ -256,9 +257,21 @@ pub struct AgentSummary {
     /// Each stage that handles content beyond text, with where it stands;
     /// empty when they were not checked.
     pub stages: Vec<StageStatus>,
+    /// For an agent installed in Leviath rather than built in or made for
+    /// this project, the copy installed there; its id is its name.
+    pub installed: Option<LeviathCopy>,
 }
 
 impl AgentSummary {
+    /// Where it comes from.
+    pub fn origin(&self) -> Origin {
+        match (self.built_in, &self.installed) {
+            (true, _) => Origin::BuiltIn,
+            (false, Some(_)) => Origin::Installed,
+            (false, None) => Origin::Project,
+        }
+    }
+
     /// The stage that stands worst: the first that has nothing known to
     /// run on, else the first that waits for a provider; `None` when every
     /// stage can run now.
@@ -583,6 +596,7 @@ purpose = "music"
             route: specialist.route.clone(),
             status: Some(CapabilityStatus::Unknown),
             stages: Vec::new(),
+            installed: None,
         };
         assert_eq!(summary.clone(), summary);
         assert!(format!("{summary:?}").contains("mesh-checker"));
@@ -622,6 +636,7 @@ purpose = "music"
             route: None,
             status: None,
             stages: Vec::new(),
+            installed: None,
         };
         assert_eq!(summary.blocked(), None);
         summary.stages = vec![stage("plan", CapabilityStatus::Available { route })];

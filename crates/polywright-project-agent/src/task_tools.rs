@@ -142,6 +142,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         };
         self.dispatch(id, call, dispatch)
     }

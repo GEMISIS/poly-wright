@@ -62,6 +62,7 @@ fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
             mine("mesh-checker", vec![obj], true),
             mine("tidy", Vec::new(), false),
         ],
+        &[],
     );
     assert_eq!(region.name, SPECIALISTS);
     assert_eq!(region.kind, RegionKind::Pinned);

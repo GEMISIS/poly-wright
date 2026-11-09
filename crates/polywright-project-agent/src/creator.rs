@@ -291,6 +291,7 @@ impl Service {
                     slot: None,
                     count: None,
                     missing: false,
+                    inputs: Default::default(),
                 };
                 match self.begin_task(id, call, scaffold, Some(args.name.clone())) {
                     Ok(_) => return,

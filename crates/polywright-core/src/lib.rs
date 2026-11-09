@@ -45,6 +45,7 @@ pub mod provider_view;
 pub mod providers;
 pub mod recents;
 pub mod report;
+pub mod saved_agents;
 pub mod secret;
 pub mod settings;
 pub mod setup;
