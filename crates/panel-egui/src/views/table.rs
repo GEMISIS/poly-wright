@@ -200,13 +200,14 @@ pub fn human_size(bytes: u64) -> String {
 
 /// The columns for `items`: the prop's, else the schema's, else the
 /// values'. What each row is comes first: a `columns` prop that names
-/// no identity column (only statuses, say) gets the title in front.
+/// no column saying which item a row is ([`names_rows`]; only statuses,
+/// say) gets the title in front.
 pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
     let mut named = props.strings("columns");
     let specs: Vec<String> = if named.is_empty() {
         automatic(cx, items)
     } else {
-        if !named.iter().any(|spec| is_identity(spec)) {
+        if !named.iter().any(|spec| names_rows(spec, items)) {
             named.insert(0, "title".to_owned());
         }
         named
@@ -236,6 +237,14 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
 /// Whether the column `spec` says which item a row is.
 fn is_identity(spec: &str) -> bool {
     spec == "key" || TITLE_FIELDS.contains(&spec)
+}
+
+/// Whether the named column `spec` says which of `items` a row is: an
+/// identity column ([`is_identity`]), or, when every item is a file, its
+/// path, which names each one. Live run A's Files table, with path and
+/// size, got a title column in front repeating the path.
+fn names_rows(spec: &str, items: &[SliceItem]) -> bool {
+    is_identity(spec) || spec == "path" && items.iter().all(|item| item.kind == FILE_KIND)
 }
 
 /// The title (what each row is), then the first few short fields of the
