@@ -339,14 +339,13 @@ impl Service {
             .filter(|(asked, made)| asked != made)
             .cloned()
             .collect();
-        let mut missing: Vec<String> = Vec::new();
-        for (_, made) in pairs {
-            if !missing.contains(&made) {
-                missing.push(made);
-            }
-        }
-        // From here on the route carries the designed ids.
-        route.missing = missing;
+        // From here on the route carries the designed ids, each once.
+        let mut seen = std::collections::BTreeSet::new();
+        route.missing = pairs
+            .into_iter()
+            .map(|(_, made)| made)
+            .filter(|made| seen.insert(made.clone()))
+            .collect();
         let question = kinds_question(&route.args.title, &designed.kinds, &renamed);
         let home = route.conversation.clone();
         // Kept before it is asked, so its answer always finds it.
