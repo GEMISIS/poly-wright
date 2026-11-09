@@ -154,6 +154,20 @@ fn a_tracker_names_the_first_step_that_changed_the_graph() {
 }
 
 #[test]
+fn a_question_polywright_closes_on_is_left_unanswered() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    unit.service.close();
+    let choice = unit.service.ask_blueprint(
+        &TaskId("t1".to_string()),
+        &shipped(Vec::new()),
+        BlueprintState::Foreign,
+        &installed("1"),
+        None,
+    );
+    assert_eq!(choice, Choice::Closing);
+}
+
+#[test]
 fn the_notice_for_unread_blueprints_names_the_agent() {
     let text = unread_notice("Coder", &BackendError::Unavailable("down".to_string()));
     assert!(text.contains("the Coder task"), "{text}");

@@ -409,9 +409,11 @@ impl Service {
         });
         drop(reply);
         loop {
+            if self.is_closing() {
+                return Choice::Closing;
+            }
             match answers.recv_timeout(WAIT_POLL) {
                 Ok(choice) => return choice,
-                Err(RecvTimeoutError::Timeout) if self.is_closing() => return Choice::Closing,
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Choice::Cancel,
             }
@@ -447,25 +449,24 @@ impl Service {
     /// is refused, and the question waits on.
     pub(crate) fn answer_blueprint(&self, task: &TaskId, interaction: &str, answer: TaskAnswer) {
         let asking = {
-            let mut state = self.state();
-            let live = state.tasks.get_mut(task);
-            let asking = live.and_then(|live| live.asking.take());
+            let state = self.state();
+            let live = state.tasks.get(task);
+            let asking = live.and_then(|live| live.asking.clone());
             asking.filter(|asking| asking.id == interaction)
         };
         let Some(asking) = asking else {
             let subject = Subject::Task(task.clone());
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
         };
+        // A pick it does not offer leaves the question waiting.
         let Some(choice) = choice(&asking.choices, answer) else {
             let message = "That answer isn’t one this question offers; it may have changed. \
                            Try again."
                 .to_string();
-            if let Some(live) = self.state().tasks.get_mut(task) {
-                live.asking = Some(asking);
-            }
             return self.refuse_with(NoticeLevel::Warning, Subject::Task(task.clone()), message);
         };
         self.update_task(task, &mut |live| {
+            live.asking = None;
             live.record.status = TaskStatus::Starting;
             None
         });

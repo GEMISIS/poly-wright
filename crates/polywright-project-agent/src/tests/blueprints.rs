@@ -573,6 +573,17 @@ fn an_inline_start_that_fails_still_fails_its_task() {
     );
     assert_eq!(h.rig.backend.started().len(), 2);
     h.stop();
+    // A start by name that fails for any other reason fails the task, as
+    // an inline start would: it is not tried again inline.
+    let down = BackendError::Unavailable("the daemon stopped".into());
+    let (mut h, task) = started(dispatching(1, vec![FakeTaskScript::Refuse(down)]));
+    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
+    assert!(
+        matches!(ended.status, TaskStatus::Failed { .. }),
+        "{ended:?}"
+    );
+    assert_eq!(h.rig.backend.started().len(), 1);
+    h.stop();
     // A backend that keeps no blueprints is never asked about one.
     let rig = Rig::with(
         vec![

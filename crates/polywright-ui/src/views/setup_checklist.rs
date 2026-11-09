@@ -291,19 +291,17 @@ pub(crate) fn rows(setup: &SetupState) -> Vec<Row> {
 /// the user: optional, since a task asks about its own agent when it runs.
 fn agents_row(setup: &SetupState) -> Option<Row> {
     let waiting = setup.agents.attention();
-    let (first, rest) = waiting.split_first()?;
-    let lines: Vec<String> = std::iter::once(first)
-        .chain(rest)
+    if waiting.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = waiting
+        .iter()
         .map(|agent| format!("{}: {}.", agent.agent, agent.status()))
         .collect();
-    let value = match rest.len() {
-        0 => "1 to review".to_string(),
-        more => format!("{} to review", more + 1),
-    };
     Some(Row {
         item: Item::Agents,
         state: RowState::Optional,
-        value,
+        value: format!("{} to review", waiting.len()),
         details: lines.join(" "),
     })
 }

@@ -53,15 +53,6 @@ pub(crate) fn row_note(agent: &AgentBlueprint) -> String {
     words
 }
 
-/// The tone of an agent's row.
-fn tone(agent: &AgentBlueprint) -> Tone {
-    match (agent.state, agent.kept) {
-        (BlueprintState::Current, _) | (_, true) => Tone::Success,
-        (BlueprintState::Missing, _) => Tone::Neutral,
-        _ => Tone::Warning,
-    }
-}
-
 /// Draw the group, for the open project's service.
 pub(crate) fn show(ui: &mut Ui, project: Option<&mut ProjectCtx<'_, '_>>) {
     let p = colors(ui);
@@ -126,7 +117,7 @@ fn agent_row(ui: &mut Ui, agent: &AgentBlueprint, project: &mut ProjectCtx<'_, '
                 }
             }
             None => {
-                let text = Text::Callout.color(agent.state.words(), p.tone(tone(agent)));
+                let text = Text::Callout.color(agent.state.words(), p.tone(Tone::Success));
                 ui.label(text);
             }
         }
