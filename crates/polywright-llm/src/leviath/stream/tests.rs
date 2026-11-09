@@ -316,3 +316,56 @@ async fn drive_plays_the_providers_stream_into_the_turn() {
     assert!(matches!(failed, Err(ProviderError::InvalidResponse(_))));
     assert!(turn.started());
 }
+
+/// OpenRouter seals its reasoning on one last chunk, after the finish reason
+/// and the usage, so the blob must survive the chunks that came before it.
+#[tokio::test]
+async fn a_reasoning_only_chunk_after_the_finish_chunk_is_kept() {
+    let provider = FakeProvider::new("openrouter", &["model-a"]);
+    provider.script(Script::Chunks(vec![
+        Ok(text("Hel")),
+        Ok(text("lo")),
+        Ok(finish(FinishReason::Complete, 7, 2)),
+        Ok(finish(FinishReason::Stop, 0, 0)),
+        Ok(sealed("late-blob")),
+    ]));
+    let request = InferenceRequest {
+        system: Vec::new(),
+        messages: Vec::new(),
+        model: "model-a".to_string(),
+        max_tokens: 10,
+        temperature: 0.0,
+        tools: Vec::new(),
+        extra: Value::Null,
+        request_timeout_secs: None,
+    };
+    let (sink, _) = recording();
+    let mut turn = Turn::default();
+    drive(&provider, &request, &sink, &mut turn).await.unwrap();
+    let outcome = turn.finished().unwrap();
+    assert_eq!(
+        outcome.items,
+        [
+            TurnItem::Reasoning {
+                blob: "late-blob".to_string()
+            },
+            TurnItem::Agent {
+                text: "Hello".to_string()
+            },
+        ]
+    );
+    assert_eq!(outcome.stop, StopReason::EndTurn);
+}
+
+#[test]
+fn reasoning_deltas_become_thinking_deltas() {
+    let (_, events) = applied(vec![thinking("Let me "), thinking("think"), text("Ok")]);
+    assert_eq!(
+        events,
+        [
+            TurnEvent::ThinkingDelta("Let me ".to_string()),
+            TurnEvent::ThinkingDelta("think".to_string()),
+            TurnEvent::TextDelta("Ok".to_string()),
+        ]
+    );
+}
