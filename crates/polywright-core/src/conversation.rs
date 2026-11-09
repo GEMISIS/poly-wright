@@ -317,8 +317,32 @@ pub fn shown_summary(summary: &str) -> (String, Option<String>) {
     (one_line(&value), Some(details))
 }
 
-/// The line a JSON answer reads as: a design names its agent; otherwise its
-/// first summary, description, title or link.
+/// The line a model design (`{verdict, kinds}`, the model designer's
+/// answer) reads as: the kinds it designed, by name, and what its review
+/// said. `None` for any other answer. Live runs B1 and B3 printed the model
+/// designer's task as "Finished. See Details."
+fn kinds_line(value: &serde_json::Value) -> Option<String> {
+    let verdict = value["verdict"].as_str()?;
+    let kinds = value["kinds"].as_array()?;
+    let names: Vec<&str> = kinds
+        .iter()
+        .filter_map(|kind| kind["name"].as_str().or(kind["id"].as_str()))
+        .collect();
+    let named = match names.as_slice() {
+        [] => "no kind".to_string(),
+        [one] => format!("the {one} kind"),
+        [rest @ .., last] => format!("the {} and {last} kinds", rest.join(", ")),
+    };
+    let review = match verdict {
+        "approve" => "its review approved",
+        _ => "its review asked for changes",
+    };
+    Some(format!("Designed {named}; {review}."))
+}
+
+/// The line a JSON answer reads as: a design names its agent, and a model
+/// design its kinds ([`kinds_line`]); otherwise its first summary,
+/// description, title or link.
 fn one_line(value: &serde_json::Value) -> String {
     let text = |key: &str| {
         value[key]
@@ -326,8 +350,9 @@ fn one_line(value: &serde_json::Value) -> String {
             .map(str::trim)
             .filter(|text| !text.is_empty())
     };
-    let line = match (text("name"), value.get("graph")) {
-        (Some(name), Some(_)) => format!("Designed the {name} agent."),
+    let line = match (text("name"), value.get("graph"), kinds_line(value)) {
+        (Some(name), Some(_), _) => format!("Designed the {name} agent."),
+        (_, _, Some(kinds)) => kinds,
         _ => ["summary", "description", "title", "issue_url", "url"]
             .into_iter()
             .find_map(text)
@@ -695,6 +720,25 @@ mod tests {
         assert!(details.unwrap().contains("\"stages\": []"));
         let fenced = "{\"summary\": \"Done.\"}\n```\nThat is all.";
         assert_eq!(shown_summary(fenced).0, "Done.");
+        // Live runs B1 and B3: the model designer's answer says the kinds
+        // it designed.
+        let one = r#"{"verdict": "approve", "findings": [], "kinds": [{"id": "enemy", "name": "Enemy"}]}"#;
+        assert_eq!(
+            shown_summary(one).0,
+            "Designed the Enemy kind; its review approved."
+        );
+        let many = r#"{"verdict": "approve", "kinds": [{"name": "Level"}, {"id": "tile_set"}, {"name": "Song"}]}"#;
+        assert_eq!(
+            shown_summary(many).0,
+            "Designed the Level, tile_set and Song kinds; its review approved."
+        );
+        let revised = r#"{"verdict": "revise", "kinds": [{}]}"#;
+        assert_eq!(
+            shown_summary(revised).0,
+            "Designed no kind; its review asked for changes."
+        );
+        let unlisted = r#"{"verdict": "approve", "summary": "No kinds."}"#;
+        assert_eq!(shown_summary(unlisted).0, "No kinds.");
     }
 
     #[test]
