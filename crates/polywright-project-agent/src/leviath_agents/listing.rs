@@ -3,15 +3,21 @@
 //!
 //! A command (listing the agents, an agent's page, a dispatch, a save)
 //! reads Leviath once and works from that read: a read younger than
-//! [`COMMAND_AGE`] is the same command's. A turn never waits on Leviath:
-//! it takes the last list read, and when that is older than [`TURN_AGE`]
-//! (or there is none) it asks for a fresh one in the background, for the
-//! turn after. Saving, replacing or removing an agent, and installing or
+//! [`COMMAND_AGE`] is the same command's. The first read starts when the
+//! project's session opens, once its setup finds Leviath serving
+//! ([`Service::first_leviath_read`]): reading is never a change. The first
+//! turn that needs the list waits for that read, up to [`FIRST_WAIT`] and
+//! never longer, and a list still unread then is told to the Project Agent
+//! as not loaded yet, never as none (live run C's first turn said no
+//! installed agent existed). Every later turn never waits on Leviath: it
+//! takes the last list read, and when that is older than [`TURN_AGE`] (or
+//! there is none) it asks for a fresh one in the background, for the turn
+//! after. Saving, replacing or removing an agent, and installing or
 //! updating a built-in, make the next read a fresh one
 //! ([`Service::forget_leviath`]), so a change is seen at once; one made
 //! outside PolyWright shows within [`TURN_AGE`].
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use polywright_backend::BlueprintAgent;
@@ -25,6 +31,10 @@ pub(crate) const COMMAND_AGE: Duration = Duration::from_secs(2);
 /// How old a list a turn takes may be before it asks for a fresh one.
 pub(crate) const TURN_AGE: Duration = Duration::from_secs(30);
 
+/// The longest the first turn that needs the list waits for the first
+/// read.
+pub(crate) const FIRST_WAIT: Duration = Duration::from_millis(1_500);
+
 /// The last list of installed agents read.
 #[derive(Debug, Default)]
 pub(crate) struct Known {
@@ -34,14 +44,30 @@ pub(crate) struct Known {
     pub(crate) read_at: Option<Instant>,
     /// Whether a background read is on its way.
     pub(crate) refreshing: bool,
+    /// Whether a list was ever read: until then what is installed is not
+    /// known.
+    pub(crate) loaded: bool,
+    /// Whether a turn has waited for the first read already: only the
+    /// first does.
+    pub(crate) waited: bool,
 }
 
-/// The last list, shared with the background read that refreshes it.
-pub(crate) type Listing = Arc<Mutex<Known>>;
+/// The last list, shared with the background read that refreshes it, and
+/// the signal a read ending gives the turn waiting on it.
+#[derive(Debug, Default)]
+pub(crate) struct Shared {
+    /// The last list.
+    pub(crate) known: Mutex<Known>,
+    /// Signalled whenever a read ends, read or not.
+    ended: Condvar,
+}
 
-/// `listing`, locked.
+/// The last list, shared.
+pub(crate) type Listing = Arc<Shared>;
+
+/// `listing`'s list, locked.
 fn lock(listing: &Listing) -> std::sync::MutexGuard<'_, Known> {
-    listing.lock().unwrap_or_else(PoisonError::into_inner)
+    listing.known.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `agents` without PolyWright's own built-ins, kept in `listing` as read
@@ -54,6 +80,7 @@ fn keep(listing: &Listing, agents: Vec<BlueprintAgent>) -> Vec<BlueprintAgent> {
     let mut known = lock(listing);
     known.agents = agents.clone();
     known.read_at = Some(Instant::now());
+    known.loaded = true;
     agents
 }
 
@@ -81,26 +108,57 @@ impl Service {
         }
     }
 
-    /// The installed agents a turn is told of, without waiting: the last
-    /// list read, a fresh one asked for in the background when it is old.
-    pub(crate) fn turn_leviath_agents(&self) -> Vec<BlueprintAgent> {
+    /// Start the first read of what Leviath has installed, in the
+    /// background, when the project's session opens and Leviath keeps
+    /// blueprints; nothing when a list was read or a read is on its way.
+    pub(crate) fn first_leviath_read(&self) {
         if !self.backend.keeps_blueprints() {
-            return Vec::new();
+            return;
         }
         let mut known = lock(&self.leviath_listing);
-        let stale = known.read_at.is_none_or(|at| at.elapsed() >= TURN_AGE);
-        if stale && !known.refreshing {
-            known.refreshing = true;
-            let (backend, listing) = (Arc::clone(&self.backend), Arc::clone(&self.leviath_listing));
-            self.runtime.spawn(async move {
-                let read = backend.installed_agents().await;
-                if let Ok(listed) = read {
-                    keep(&listing, listed);
-                }
-                lock(&listing).refreshing = false;
-            });
+        if !known.loaded {
+            self.refresh(&mut known);
         }
-        known.agents.clone()
+    }
+
+    /// Ask for a fresh list in the background, unless a read is on its way
+    /// (`known` says).
+    fn refresh(&self, known: &mut Known) {
+        if known.refreshing {
+            return;
+        }
+        known.refreshing = true;
+        let (backend, listing) = (Arc::clone(&self.backend), Arc::clone(&self.leviath_listing));
+        self.runtime.spawn(async move {
+            let read = backend.installed_agents().await;
+            if let Ok(listed) = read {
+                keep(&listing, listed);
+            }
+            lock(&listing).refreshing = false;
+            listing.ended.notify_all();
+        });
+    }
+
+    /// The installed agents a turn is told of: the last list read, a fresh
+    /// one asked for in the background when it is old. Only the first turn
+    /// that asks before any list was read waits for the read, up to
+    /// [`FIRST_WAIT`]. `None` while no list was read: not loaded yet. Empty
+    /// for a backend that keeps no blueprints.
+    pub(crate) fn turn_leviath_agents(&self) -> Option<Vec<BlueprintAgent>> {
+        if !self.backend.keeps_blueprints() {
+            return Some(Vec::new());
+        }
+        let mut known = lock(&self.leviath_listing);
+        if known.read_at.is_none_or(|at| at.elapsed() >= TURN_AGE) {
+            self.refresh(&mut known);
+        }
+        if !known.loaded && !known.waited {
+            known.waited = true;
+            let ended = &self.leviath_listing.ended;
+            let waited = ended.wait_timeout_while(known, FIRST_WAIT, |known| known.refreshing);
+            known = waited.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        known.loaded.then(|| known.agents.clone())
     }
 
     /// Make the next read of what Leviath has installed a fresh one, after

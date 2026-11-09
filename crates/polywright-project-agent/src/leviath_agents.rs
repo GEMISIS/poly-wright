@@ -164,6 +164,13 @@ fn input_words(input: &DeclaredInput) -> String {
     }
 }
 
+/// The `specialists` region's line while what Leviath has installed hasn't
+/// been read yet.
+pub(crate) const NOT_LOADED: &str = "- (Agents installed in Leviath: not loaded yet. PolyWright \
+    is still reading them, so more agents may be installed than this list shows. Never say there \
+    are none or that this list is all of them: say the installed agents haven't loaded yet, and \
+    that asking again in a moment lists them.)";
+
 /// The `specialists` region's lines for `agents`: each by its name, what
 /// it does, and the text inputs to give it. One PolyWright can't start (it
 /// declares no inputs, or requires one that isn't text) says so instead.

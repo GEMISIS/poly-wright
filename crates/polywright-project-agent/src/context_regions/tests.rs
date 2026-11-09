@@ -62,7 +62,7 @@ fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
             mine("mesh-checker", vec![obj], true),
             mine("tidy", Vec::new(), false),
         ],
-        &[],
+        Some(&[]),
     );
     assert_eq!(region.name, SPECIALISTS);
     assert_eq!(region.kind, RegionKind::Pinned);
@@ -75,6 +75,12 @@ fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
          (designed for this project; its model must read model/stl (meshes))\n- tidy: does \
          tidy work (designed for this project)"
     );
+    // While what Leviath has installed isn't read yet, it says so, never
+    // that there are none.
+    let unread = specialists_region(&catalog.specialists, &[], None);
+    let text = region_text(&unread);
+    assert!(text.ends_with(crate::leviath_agents::NOT_LOADED), "{text}");
+    assert!(text.contains("not loaded yet"), "{text}");
 }
 
 #[test]
