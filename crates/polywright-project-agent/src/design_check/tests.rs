@@ -138,7 +138,9 @@ fn only_the_user_s_own_words_ask_for_a_model_never_the_request_s_purpose() {
         serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).unwrap();
     let stage = &mut design["graph"]["stages"][0];
     stage["model"] = json!({"models": [{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]});
-    stage.as_object_mut().map(|stage| stage.remove("model_role"));
+    stage
+        .as_object_mut()
+        .map(|stage| stage.remove("model_role"));
     let design = design.to_string();
     let mut asked = asked();
     asked.args.purpose = "Check the game's meshes for holes, on gpt-5.5".to_owned();

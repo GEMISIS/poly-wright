@@ -299,8 +299,11 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     assert_eq!(judged(&unit, work.path(), &again("a")).judged, Judged::Good);
     assert_eq!(
         judged(&unit, work.path(), &again("b")),
-        LookVerdict::unjudged("b", "The vision model's answer wasn't a critique: \"I can't tell.\"")
-            .answering(&again("b"))
+        LookVerdict::unjudged(
+            "b",
+            "The vision model's answer wasn't a critique: \"I can't tell.\""
+        )
+        .answering(&again("b"))
     );
     let down = judged(&unit, work.path(), &again("c"));
     assert_eq!(down.judged, Judged::Unjudged);
@@ -474,9 +477,9 @@ fn a_critique_that_breaks_its_fields_is_refused_with_why_and_asked_again() {
     let verdict = judged(&unit, work.path(), &request);
     assert_eq!(verdict.judged, Judged::Unjudged);
     assert!(
-        verdict
-            .summary
-            .contains("The vision model's critique didn't hold to its fields: unknown field `verdict`"),
+        verdict.summary.contains(
+            "The vision model's critique didn't hold to its fields: unknown field `verdict`"
+        ),
         "{}",
         verdict.summary
     );

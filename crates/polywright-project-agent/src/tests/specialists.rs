@@ -193,7 +193,9 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     // the same configured text capable model, which the user asked for.
     let report = &mut blueprint["graph"]["stages"][1];
     report["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
-    report.as_object_mut().map(|stage| stage.remove("model_role"));
+    report
+        .as_object_mut()
+        .map(|stage| stage.remove("model_role"));
     blueprint["graph"]["stages"][0]["tools"] = json!(["read_file", "write_file"]);
     let mut h = designed_saying(rig, "Fix my meshes with mesh-1", &blueprint.to_string());
     let (proposal, specialist, issues) = proposed(&mut h);
@@ -387,7 +389,9 @@ fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
         serde_json::from_str(&draft(id, true, &["read_file"])).unwrap();
     let stage = &mut design["graph"]["stages"][0];
     stage["model"] = json!({"models": models});
-    stage.as_object_mut().map(|stage| stage.remove("model_role"));
+    stage
+        .as_object_mut()
+        .map(|stage| stage.remove("model_role"));
     design["model_reason"] = json!(reason);
     design.to_string()
 }
@@ -416,8 +420,10 @@ fn a_created_specialist_keeps_the_ordered_model_choices_from_its_blueprint() {
         );
         assert_eq!(
             stages[1]["model"]["models"],
-            json!(polywright_core::capability::roles::table()
-                .entries(polywright_core::capability::roles::Role::Fast)),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Fast)
+            ),
             "output-stage choices are not copied from another stage"
         );
         assert_eq!(stages[0]["model"].get("allow_user_default"), None);

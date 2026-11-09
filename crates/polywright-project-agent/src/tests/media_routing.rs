@@ -236,10 +236,7 @@ fn the_gameplay_builder_gets_picture_regions_and_a_decline_is_said() {
     }
     // Every stage reads those pictures, on the defined role's models.
     for stage in 0..3 {
-        assert_eq!(
-            stage_model(&specialist, stage)["models"],
-            json!(defined())
-        );
+        assert_eq!(stage_model(&specialist, stage)["models"], json!(defined()));
     }
     assert_eq!(specialist.model_reason, "");
     h.send(Command::DeclineSpecialist(proposal));

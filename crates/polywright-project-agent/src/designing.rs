@@ -829,4 +829,6 @@ pub(crate) fn chosen_focus(drafted: Option<&str>, asked: Option<&str>) -> Option
 }
 
 #[cfg(test)]
+mod roles_tests;
+#[cfg(test)]
 mod tests;

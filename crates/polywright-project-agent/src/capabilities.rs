@@ -926,7 +926,7 @@ pub(crate) fn status_words(needs: &[ContentNeed], status: &CapabilityStatus) -> 
 }
 
 /// What the Project Agent is told to do when no project specialist handles
-/// what Muse can't.
+/// what its own model can't.
 pub(crate) const NO_SPECIALIST_CAN: &str = "No project specialist in your list can: create one \
     with create_specialist, naming the kinds it consumes and produces, as the user's autonomy \
     setting allows; its blueprint must declare the ordered model choices for every stage.";

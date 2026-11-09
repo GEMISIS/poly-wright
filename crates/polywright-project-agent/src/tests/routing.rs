@@ -127,7 +127,8 @@ pub(crate) fn roled(mut design: Value) -> Value {
             .flatten()
             .filter_map(|entry| entry["model"].as_str().map(String::from))
             .collect();
-        let text = |name: &String| name.starts_with("muse-spark") || name.starts_with("muse-wonder");
+        let text =
+            |name: &String| name.starts_with("muse-spark") || name.starts_with("muse-wonder");
         if names.is_empty() || !names.iter().all(text) {
             continue;
         }

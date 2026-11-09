@@ -646,10 +646,7 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         "blueprint order is unchanged"
     );
     // A media stage keeps the model it names, with nothing more to say.
-    assert_eq!(
-        specialist.model_reason,
-        "Its draw stage makes pictures."
-    );
+    assert_eq!(specialist.model_reason, "Its draw stage makes pictures.");
     h.stop();
 }
 

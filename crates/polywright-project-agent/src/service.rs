@@ -214,7 +214,7 @@ pub(crate) struct Service {
     /// How often a running panel designer's look desk is read, in
     /// milliseconds ([`crate::designer`]).
     pub(crate) looks_poll_ms: AtomicU64,
-    /// How long one look at a panel may take, drawing and asking Muse, in
+    /// How long one look at a panel may take, drawing and asking the vision model, in
     /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
     pub(crate) look_budget_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for
