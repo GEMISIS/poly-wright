@@ -81,3 +81,34 @@ fn a_plan_s_reason_for_planning_nothing_and_its_writes_are_read_back_by_run() {
     std::fs::write(&blocked, "").unwrap();
     assert_eq!(super::no_plan(&blocked, &said)["noted"], true);
 }
+
+#[test]
+fn what_a_panel_leaves_out_is_kept_on_the_desk_when_its_answer_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = polywright_context::stage::StagedRun::new(root, "task_1");
+    let staged = run.dir();
+    assert!(super::left_out_of(root, "task_1").is_empty());
+    mark(staged, "sprites");
+    let said = json!({
+        "id": "sprites",
+        "title": "Sprites",
+        "left_out": ["a type column: the sprite kind has no type field", " "],
+    });
+    assert_eq!(verdict(staged, said), json!({"ok": true}));
+    // Refused answers keep nothing; nor does an answer that says nothing.
+    let refused = json!({"id": "levels", "title": "Levels", "left_out": ["a map"]});
+    assert_eq!(verdict(staged, refused)["ok"], false);
+    mark(staged, "music");
+    let quiet = json!({"id": "music", "title": "Music", "left_out": "not a list"});
+    assert_eq!(verdict(staged, quiet), json!({"ok": true}));
+    assert_eq!(
+        super::left_out_of(root, "task_1"),
+        ["sprites: a type column: the sprite kind has no type field"]
+    );
+    // A desk the note can't be kept on: only logged, and the answer passes.
+    let blocked = root.join("file");
+    std::fs::write(&blocked, "").unwrap();
+    let honest = json!({"id": "maps", "written": false, "why": "no kind", "left_out": ["a map"]});
+    assert_eq!(verdict(&blocked, honest), json!({"ok": true}));
+}

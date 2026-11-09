@@ -211,6 +211,20 @@ impl PreferenceChange {
     }
 }
 
+/// What taking a provider out of Leviath's provider preference came to,
+/// decided from Leviath's state after its key or sign-in was taken away.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Withdrawal {
+    /// The provider is gone from Leviath (no key from any source, not
+    /// signed in), so it left the preference. `false` when Leviath can
+    /// still use it, such as a key an environment variable gives, and
+    /// nothing changed.
+    pub removed: bool,
+    /// The provider PolyWright made the default in its place, which the
+    /// caller records as PolyWright's.
+    pub promoted: Option<String>,
+}
+
 /// Everything the Setup panel shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupReport {

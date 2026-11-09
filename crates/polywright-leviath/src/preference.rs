@@ -11,9 +11,9 @@
 //!   provider is connected or chosen, in the same settings session: only
 //!   when nothing but PolyWright's own providers is set up, the order is
 //!   empty, and the default provider is not set up, does that provider
-//!   become the default, and the whole order (`[provider]`), so the order
-//!   PolyWright adds to later already names it. There is no preference to
-//!   override then.
+//!   become the default; the order stays empty, so Leviath follows the
+//!   default alone and a default the user later changes in Leviath still
+//!   leads. There is no preference to override then.
 //! - **Adding to a preference the user has** ([`prefer`]), only once the
 //!   user confirmed it. PolyWright never moves an entry it did not add: the
 //!   new order is every entry not in `preferred_by_polywright`, in its
@@ -22,8 +22,12 @@
 //!
 //! - **Taking a provider back out** ([`withdraw`]), after its key or
 //!   sign-in was taken away, and only for one PolyWright added (the caller
-//!   checks): it leaves the order, and when it was the default the default
-//!   moves to the best provider left ([`withdrawn`]).
+//!   checks), and only when Leviath can no longer use it: it leaves the
+//!   order, and when it was the default the default moves to the best
+//!   provider left, which the caller records ([`withdrawn`]).
+//!
+//! A browser sign-in provider that is signed out counts as not set up
+//! throughout, though Leviath keeps its config.
 //!
 //! The first two answer a [`PreferenceChange`] whose `added` the caller
 //! records in `preferred_by_polywright`, so the next change knows which
@@ -36,12 +40,13 @@ use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::ConnectHow;
 use polywright_core::providers::{self, Visibility};
-use polywright_core::setup::{PreferenceChange, ProviderPreference};
+use polywright_core::setup::{PreferenceChange, ProviderPreference, Withdrawal};
 use serde_json::json;
 
 use crate::catalog::{self, split};
-use crate::catalog_ops::ConfigShape;
+use crate::catalog_ops::{AuthKind, ConfigShape};
 use crate::gql::Client;
+use crate::sign_ins;
 
 /// Where `provider` stands in the preference, read through `client`.
 pub async fn read(
@@ -51,6 +56,31 @@ pub async fn read(
 ) -> Result<ProviderPreference, BackendError> {
     let config = catalog::config(client, timeout).await?;
     Ok(standing(config, provider))
+}
+
+/// The config, read through `client`, with each browser sign-in provider
+/// that is signed out taken as not turned on: Leviath keeps its config
+/// after a sign-out, but it serves nothing. When the sign-ins cannot be
+/// read, the config stands as it is.
+async fn usable(client: &Client, timeout: Duration) -> Result<ConfigShape, BackendError> {
+    let mut config = catalog::config(client, timeout).await?;
+    let out: Vec<String> = match sign_ins::states(client, timeout).await {
+        Ok(states) => states
+            .into_iter()
+            .filter(|state| !state.signed_in)
+            .map(|state| state.provider)
+            .collect(),
+        Err(error) => {
+            tracing::debug!(%error, "the sign-ins were not read");
+            Vec::new()
+        }
+    };
+    for row in &mut config.providers {
+        if row.auth == AuthKind::SignIn && out.contains(&row.id) {
+            row.is_enabled = false;
+        }
+    }
+    Ok(config)
 }
 
 /// Where `provider` stands in `config`'s preference.
@@ -132,19 +162,19 @@ pub async fn share(
 }
 
 /// After `provider` was connected or chosen through `admin`: make it the
-/// default and the whole provider order when [`fills_default`] says the
-/// preference is empty and it is turned on, and say where it stands and
-/// what was added.
+/// default when [`fills_default`] says the preference is empty and it is
+/// turned on, leaving the order empty, and say where it stands and what
+/// was added.
 pub async fn fill_default(
     admin: &Client,
     provider: &str,
     timeout: Duration,
 ) -> Result<PreferenceChange, BackendError> {
-    let config = catalog::config(admin, timeout).await?;
+    let config = usable(admin, timeout).await?;
     if fills_default(&config, Some(provider)).is_none() {
         return Ok(PreferenceChange::unchanged(standing(config, provider)));
     }
-    let set = json!({ "set": { "defaultProvider": provider, "providerOrder": [provider] } });
+    let set = json!({ "set": { "defaultProvider": provider } });
     catalog::update_config(admin, set, timeout).await?;
     Ok(PreferenceChange {
         standing: ProviderPreference::Preferred { made_default: true },
@@ -162,7 +192,7 @@ pub async fn prefer(
     by_polywright: &[String],
     timeout: Duration,
 ) -> Result<PreferenceChange, BackendError> {
-    let config = catalog::config(admin, timeout).await?;
+    let config = usable(admin, timeout).await?;
     let (known, current) = split(config);
     match ProviderPreference::of(provider, &known, &current) {
         ProviderPreference::NotSetUp => Err(BackendError::Rejected(format!(
@@ -192,28 +222,35 @@ pub async fn prefer(
     }
 }
 
-/// The change to `config` that takes `provider` out of the preference: out
-/// of the order, and, when it was the default, the default moved to the
-/// first turned-on provider left in the order, else to the best (lowest
-/// tier) shown provider still turned on. `None` when nothing would change.
-/// Nothing else moves.
-pub fn withdrawn(config: &ConfigShape, provider: &str) -> Option<serde_json::Value> {
+/// What taking `provider` out of `config`'s preference comes to, decided
+/// from Leviath's state after its key or sign-in was taken away: when it
+/// is still turned on (a key an environment variable gives, a copy Leviath
+/// kept), nothing changes. When it is gone, it leaves the order, and, when
+/// it was the default, the default moves to the first turned-on provider
+/// left in the order, else to the best (lowest tier) shown provider still
+/// turned on, which is the one promoted. The write, `None` when nothing
+/// would change. Nothing else moves.
+pub fn withdrawn(config: &ConfigShape, provider: &str) -> (Option<serde_json::Value>, Withdrawal) {
+    let enabled = |id: &str| {
+        config
+            .providers
+            .iter()
+            .any(|row| row.is_enabled && row.id == id)
+    };
+    if enabled(provider) {
+        return (None, Withdrawal::default());
+    }
     let routing = &config.routing;
     let order: Vec<&String> = routing
         .provider_order
         .iter()
         .filter(|name| *name != provider)
         .collect();
-    let enabled = |id: &str| {
-        config
-            .providers
-            .iter()
-            .any(|row| row.is_enabled && row.id == id && id != provider)
-    };
     let mut set = serde_json::Map::new();
     if order.len() != routing.provider_order.len() {
         set.insert("providerOrder".into(), json!(order));
     }
+    let mut promoted = None;
     if routing.default_provider == provider {
         let next = order
             .iter()
@@ -225,25 +262,33 @@ pub fn withdrawn(config: &ConfigShape, provider: &str) -> Option<serde_json::Val
                 .filter(|id| enabled(id))
                 .min_by_key(|id| providers::tier(id))
         };
-        if let Some(next) = next.or_else(best) {
+        promoted = next.or_else(best).map(str::to_string);
+        if let Some(next) = &promoted {
             set.insert("defaultProvider".into(), json!(next));
         }
     }
-    (!set.is_empty()).then(|| json!({ "set": set }))
+    let write = (!set.is_empty()).then(|| json!({ "set": set }));
+    let withdrawal = Withdrawal {
+        removed: true,
+        promoted,
+    };
+    (write, withdrawal)
 }
 
 /// Take `provider` out of the preference through `admin`, as [`withdrawn`]
-/// says; nothing is written when nothing would change.
+/// says from Leviath's state now; nothing is written when nothing would
+/// change.
 pub async fn withdraw(
     admin: &Client,
     provider: &str,
     timeout: Duration,
-) -> Result<(), BackendError> {
-    let config = catalog::config(admin, timeout).await?;
-    match withdrawn(&config, provider) {
-        Some(set) => catalog::update_config(admin, set, timeout).await,
-        None => Ok(()),
+) -> Result<Withdrawal, BackendError> {
+    let config = usable(admin, timeout).await?;
+    let (write, withdrawal) = withdrawn(&config, provider);
+    if let Some(set) = write {
+        catalog::update_config(admin, set, timeout).await?;
     }
+    Ok(withdrawal)
 }
 
 /// What to call `provider` in a sentence: its shown name, or "that

@@ -11,6 +11,7 @@ use crate::providers::{self, ProviderEntry};
 use crate::secret::Secret;
 use crate::setup::{
     BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange, ProviderPreference,
+    Withdrawal,
 };
 
 /// Why a provider command names a provider PolyWright does not offer.
@@ -226,9 +227,10 @@ pub trait ProviderOps {
         provider: &str,
         by_polywright: &[String],
     ) -> Result<PreferenceChange, LeviathError>;
-    /// Take `provider` out of Leviath's preference, the default moving to
-    /// the best provider left when it was the default.
-    fn withdraw(&self, provider: &str) -> Result<(), LeviathError>;
+    /// Take `provider` out of Leviath's preference when Leviath can no
+    /// longer use it, the default moving to the best provider left when it
+    /// was the default; what it came to.
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError>;
     /// Record that PolyWright took `provider` back out of the preference.
     fn dropped(&self, provider: &str);
     /// Remember `status` as Leviath's until it is checked again.
@@ -295,18 +297,34 @@ pub fn settle(ops: &dyn ProviderOps, provider: &str, change: PreferenceChange) -
     }
 }
 
-/// After `provider`'s key or sign-in was taken away from Leviath: when
-/// PolyWright put it in the preference, take it back out (the default
-/// moving to the best provider left) and record that, so bare model names
-/// never wait on a provider that is gone. One the user put there is left
-/// alone. A refusal is only logged (and remembered, when Leviath is too
-/// old).
+/// After an attempt to take `provider`'s key or sign-in away from
+/// Leviath, whether or not it reported success: when PolyWright put it in
+/// the preference and Leviath, read now, can no longer use it, take it
+/// back out (the default moving to the best provider left) and record
+/// that, the provider promoted to default as PolyWright's own; so bare
+/// model names never wait on a provider that is gone, and a later change
+/// may move what PolyWright wrote. One Leviath can still use (a key an
+/// environment variable gives, a copy Leviath kept) stays where it is, and
+/// one the user put there is left alone. A refusal is only logged (and
+/// remembered, when Leviath is too old).
 pub fn withdraw(ops: &dyn ProviderOps, provider: &str) {
     if !ops.by_polywright().iter().any(|name| name == provider) {
         return;
     }
     match ops.withdraw(provider) {
-        Ok(()) => ops.dropped(provider),
+        Ok(withdrawal) => {
+            if withdrawal.removed {
+                ops.dropped(provider);
+            }
+            if let Some(promoted) = withdrawal.promoted {
+                ops.took(&PreferenceChange {
+                    standing: ProviderPreference::Preferred {
+                        made_default: false,
+                    },
+                    added: vec![promoted],
+                });
+            }
+        }
         Err(error) => {
             tracing::warn!(provider, %error, "Leviath kept a provider in its preference");
             note_refusal(ops, &error);

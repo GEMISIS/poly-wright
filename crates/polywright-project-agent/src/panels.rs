@@ -131,6 +131,9 @@ pub(crate) struct Gathered {
     pub(crate) unchanged: Vec<String>,
     /// Why the plan stage planned no panel, when it said so.
     pub(crate) no_plan: Option<crate::context_mcp::NoPlan>,
+    /// What the request asked for that the panels leave out, each with
+    /// why, as their writers said it on the run's desk.
+    pub(crate) left_out: Vec<String>,
     /// The panels the run may own: those in its scope, and the new ones it
     /// had room for.
     pub(crate) owned: BTreeSet<String>,
@@ -225,6 +228,7 @@ impl Service {
         let wrote = |id: &str| crate::context_mcp::was_written(root, run, id);
         (gathered.unlanded, gathered.unchanged) = unlanded(&gathered, &designed, &wrote, unread);
         gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
+        gathered.left_out = crate::context_mcp::left_out_of(root, run);
         for panel in designed
             .panels
             .into_iter()
@@ -359,8 +363,16 @@ impl Gathered {
         if !self.unchanged.is_empty() {
             parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
         }
-        let left_out = designed.iter().flat_map(|designed| &designed.left_out);
-        let left_out: Vec<String> = left_out.map(|what| format!("- {}", what.trim())).collect();
+        // What the writers kept on the desk, then whatever else the summary
+        // adds, each once.
+        let summary_said = designed.iter().flat_map(|designed| &designed.left_out);
+        let mut left_out: Vec<String> = Vec::new();
+        for what in self.left_out.iter().chain(summary_said) {
+            let line = format!("- {}", what.trim());
+            if !left_out.contains(&line) {
+                left_out.push(line);
+            }
+        }
         if !left_out.is_empty() {
             parts.push(format!("{LEFT_OUT}\n{}", left_out.join("\n")));
         }

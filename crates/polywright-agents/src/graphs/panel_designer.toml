@@ -45,8 +45,8 @@ entry = "plan"
 
 # It writes no file of its own: panels are written by the context tools.
 # The store's writes this graph lets run unasked: staged on the run's desk
-# and reversible. Leviath lets a graph only tighten, so PolyWright allows
-# these at launch; the look (which draws and spends) still asks.
+# and reversible; and the look, which only draws and judges a preview.
+# Leviath lets a graph only tighten, so PolyWright allows these at launch.
 tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny", items__write_panel_spec = "allow", items__look_panel = "allow", items__no_plan = "allow" }
 
 [[graph.inputs]]
@@ -372,7 +372,8 @@ is the format, the catalog in brief and the presets.
    answered "written": true. When the brief asked for something the panel
    does not include (a column, a field, a control), never drop it
    silently: add "left_out", one short line each with why, such as "a
-   type column: the item kind has no type field". When no write of it went through, submit
+   type column: the item kind has no type field". It is kept on the run's
+   desk when the answer is accepted. When no write of it went through, submit
    {"id", "title", "written": false, "why"} instead, why being the errors
    left in a sentence. When it is accepted, you are done: end your turn
    with a short reply and no tool call. Never submit the same answer

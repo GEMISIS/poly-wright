@@ -276,7 +276,7 @@ impl launcher::ProviderSettings for LeviathSettings {
         polywright_leviath::connect_now(&self.parts(), &how, None, open).map_err(LeviathError::from)
     }
 
-    fn withdraw(&self, provider: &str) -> Result<(), LeviathError> {
+    fn withdraw(&self, provider: &str) -> Result<polywright_core::setup::Withdrawal, LeviathError> {
         polywright_leviath::withdraw_now(&self.parts(), provider).map_err(LeviathError::from)
     }
 

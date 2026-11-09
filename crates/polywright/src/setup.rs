@@ -88,6 +88,16 @@ pub fn await_setup(
     await_report(link, wait, err, false)
 }
 
+/// Wait for a setup report with Leviath checked, as [`await_setup`] does
+/// otherwise: what follows [`Command::LoadSetup`].
+pub fn await_checked(
+    link: &WorkerLink,
+    wait: &dyn Fn(),
+    err: &mut dyn Write,
+) -> anyhow::Result<SetupReport> {
+    await_report(link, wait, err, true)
+}
+
 /// Wait for a setup report, as [`await_setup`] does. When `checked`, a
 /// report whose Leviath status is still [`BackendStatus::Unknown`] is passed
 /// over for the next one, which the service sends once it has checked.

@@ -8,7 +8,9 @@ use leviath_core::mime::registry::MimeRow;
 use polywright_core::Secret;
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
-use polywright_core::setup::{BackendStatus, KeyOrigin, PreferenceChange, ProviderPreference};
+use polywright_core::setup::{
+    BackendStatus, KeyOrigin, PreferenceChange, ProviderPreference, Withdrawal,
+};
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
@@ -195,6 +197,8 @@ pub type AgentDetailReply = Result<AgentDetail, BackendError>;
 pub type MessageReply = Result<MessageDelivery, BackendError>;
 /// What `progress` answers.
 pub type ProgressReply = Result<String, BackendError>;
+/// What `withdraw_provider` answers.
+pub type WithdrawalReply = Result<Withdrawal, BackendError>;
 /// What `run_file` answers.
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
 /// What `blueprints` answers.
@@ -219,7 +223,7 @@ struct Replies {
     prefer: VecDeque<PreferenceReply>,
     fill: VecDeque<PreferenceReply>,
     forget: VecDeque<DoneReply>,
-    withdraw: VecDeque<DoneReply>,
+    withdraw: VecDeque<WithdrawalReply>,
     sign_out: VecDeque<DoneReply>,
     states: VecDeque<StatesReply>,
     install: VecDeque<DoneReply>,
@@ -335,7 +339,7 @@ impl FakeBackend {
     }
 
     /// Queue an answer to `withdraw_provider`.
-    pub fn on_withdraw_provider(&self, reply: DoneReply) -> &Self {
+    pub fn on_withdraw_provider(&self, reply: WithdrawalReply) -> &Self {
         self.replies().withdraw.push_back(reply);
         self
     }
@@ -659,9 +663,9 @@ impl Backend for FakeBackend {
         Box::pin(async move { reply })
     }
 
-    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, DoneReply> {
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, WithdrawalReply> {
         self.record(FakeBackendCall::WithdrawProvider(provider));
-        let reply = next(&mut self.replies().withdraw, Ok(()));
+        let reply = next(&mut self.replies().withdraw, Ok(Withdrawal::default()));
         Box::pin(async move { reply })
     }
 

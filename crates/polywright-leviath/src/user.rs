@@ -22,7 +22,7 @@ use polywright_backend::{BackendError, Providers};
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ProviderState};
 use polywright_core::provider_commands::SIGN_IN_UNFINISHED;
-use polywright_core::setup::{PreferenceChange, ProviderPreference};
+use polywright_core::setup::{PreferenceChange, ProviderPreference, Withdrawal};
 
 use crate::admin::{AdminSession, Need};
 use crate::catalog::Written;
@@ -92,7 +92,7 @@ pub async fn withdraw_provider(
     lev: Option<&Path>,
     parts: &LeviathParts,
     provider: &str,
-) -> Result<(), BackendError> {
+) -> Result<Withdrawal, BackendError> {
     let session = AdminSession::open(lev, parts, "withdraw").await?;
     let withdrawn = preference::withdraw(session.client(), provider, parts.timings.request).await;
     session.close().await;
@@ -100,7 +100,7 @@ pub async fn withdraw_provider(
 }
 
 /// [`withdraw_provider`], blocking.
-pub fn withdraw_now(parts: &LeviathParts, provider: &str) -> Result<(), BackendError> {
+pub fn withdraw_now(parts: &LeviathParts, provider: &str) -> Result<Withdrawal, BackendError> {
     runtime().block_on(withdraw_provider(None, parts, provider))
 }
 

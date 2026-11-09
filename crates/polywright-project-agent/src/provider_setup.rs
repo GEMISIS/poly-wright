@@ -35,7 +35,7 @@ use polywright_core::provider_commands::{
     SIGN_IN_NEEDS_LEVIATH, SIGN_IN_UNFINISHED,
 };
 use polywright_core::provider_view;
-use polywright_core::setup::{BackendStatus, PreferenceChange};
+use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{Secret, contain};
 
@@ -87,7 +87,7 @@ impl ProviderOps for WorkerOps<'_> {
         preferred.map_err(LeviathError::from)
     }
 
-    fn withdraw(&self, provider: &str) -> Result<(), LeviathError> {
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
         let withdrawn = self
             .0
             .runtime
@@ -280,9 +280,10 @@ impl Service {
                         let forgotten = service
                             .runtime
                             .block_on(service.backend.forget_key(provider.to_string()));
-                        if forgotten.is_ok() {
-                            commands::withdraw(&WorkerOps(service), provider);
-                        }
+                        // Decided from what Leviath holds now, not from
+                        // the answer: a key it removed before a refresh
+                        // failed is gone.
+                        commands::withdraw(&WorkerOps(service), provider);
                         forgotten.err().map(|error| {
                             tracing::info!(%error, "Leviath kept its copy of a key");
                             service.refusal_text(error, commands::leviath_keeps_key(entry))
@@ -428,9 +429,9 @@ impl Service {
                     .runtime
                     .block_on(service.backend.sign_out(provider.to_string()));
                 service.reasoner.forget_credentials();
+                commands::withdraw(&WorkerOps(service), provider);
                 match signed_out {
                     Ok(()) => {
-                        commands::withdraw(&WorkerOps(service), provider);
                         service.recheck_after_removal();
                         Ended::Done(None)
                     }

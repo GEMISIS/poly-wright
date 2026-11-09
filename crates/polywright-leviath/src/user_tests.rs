@@ -109,7 +109,7 @@ async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed()
         writes(&rig),
         vec![
             json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "openrouter", "providerOrder": ["openrouter"] } }),
+            json!({ "set": { "defaultProvider": "openrouter" } }),
         ]
     );
     assert!(admin.child.killed(), "the settings server is closed");
@@ -194,7 +194,9 @@ async fn withdrawing_a_provider_uses_a_settings_server_of_its_own() {
         )
         .on("PolywrightUpdateConfig", updated());
     let parts = rig.parts(fast());
-    assert_eq!(withdraw_provider(lev(), &parts, "openrouter").await, Ok(()));
+    let withdrawn = withdraw_provider(lev(), &parts, "openrouter").await;
+    let promoted = Some("codex".to_string());
+    assert_eq!(withdrawn.map(|w| w.promoted), Ok(promoted));
     assert!(admin.child.killed());
     assert!(serve(&rig).contains("--name pw-admin-withdraw "));
     assert_eq!(
@@ -343,7 +345,7 @@ async fn a_sign_in_opens_the_browser_then_waits_for_the_grant() {
     assert_eq!(*opened.lock().unwrap(), ["https://auth.example/x"]);
     assert_eq!(
         writes(&rig),
-        vec![json!({ "set": { "defaultProvider": "codex", "providerOrder": ["codex"] } })]
+        vec![json!({ "set": { "defaultProvider": "codex" } })]
     );
     assert!(admin.child.killed(), "closed once the grant is in");
     assert_eq!(

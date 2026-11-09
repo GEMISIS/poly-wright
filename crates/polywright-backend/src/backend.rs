@@ -9,7 +9,7 @@ use polywright_core::agents::{AgentDetail, AgentTree};
 use polywright_core::capability::{
     ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo, ProviderState,
 };
-use polywright_core::setup::{BackendStatus, PreferenceChange};
+use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
 
@@ -515,11 +515,15 @@ pub trait Backend: Send + Sync {
         by_polywright: Vec<String>,
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
     /// Take `provider`, whose key or sign-in was just taken away, out of
-    /// the user's provider preference: out of the order, and, when it was
-    /// the default, the default moved to the best provider left. Only for
-    /// a provider PolyWright added to the preference, which the caller
-    /// checks; nothing else moves.
-    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// the user's provider preference when the backend can no longer use
+    /// it: out of the order, and, when it was the default, the default
+    /// moved to the best provider left. Only for a provider PolyWright
+    /// added to the preference, which the caller checks; nothing else
+    /// moves. Answers what it came to.
+    fn withdraw_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<Withdrawal, BackendError>>;
     /// Take the key the backend holds for `provider` out of its settings.
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
     /// Forget the sign-in the backend holds for `provider`, leaving its

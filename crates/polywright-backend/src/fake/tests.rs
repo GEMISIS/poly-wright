@@ -470,7 +470,7 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
     );
     assert_eq!(
         backend.withdraw_provider("openrouter".to_string()).await,
-        Ok(())
+        Ok(Withdrawal::default())
     );
     assert_eq!(backend.forget_key("openrouter".to_string()).await, Ok(()));
     assert_eq!(backend.sign_out("codex".to_string()).await, Ok(()));
@@ -593,7 +593,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         .on_forget_key(Err(down.clone()))
         .on_forget_key(Ok(()))
         .on_withdraw_provider(Err(refused.clone()))
-        .on_withdraw_provider(Ok(()))
+        .on_withdraw_provider(Ok(Withdrawal::default()))
         .on_sign_out(Err(refused.clone()))
         .on_sign_out(Ok(()))
         .on_provider_states(Err(down.clone()))
@@ -668,7 +668,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(preferred, Ok(not_set_up()));
             assert_eq!(filled, Ok(made_default()));
             assert_eq!(forgot, Ok(()));
-            assert_eq!(withdrawn, Ok(()));
+            assert_eq!(withdrawn, Ok(Withdrawal::default()));
             assert_eq!(signed_out, Ok(()));
             assert_eq!(states, Ok(vec![codex_state()]));
             assert_eq!(installed, Ok(()));

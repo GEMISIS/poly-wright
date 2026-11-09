@@ -81,7 +81,7 @@ struct Ops {
     /// What PolyWright recorded as its own in the preference.
     ours: RefCell<Vec<String>>,
     prefer: Result<PreferenceChange, LeviathError>,
-    withdraw: Result<(), LeviathError>,
+    withdraw: Result<Withdrawal, LeviathError>,
 }
 
 impl Ops {
@@ -135,7 +135,7 @@ impl ProviderOps for Ops {
         ));
         self.prefer.clone()
     }
-    fn withdraw(&self, provider: &str) -> Result<(), LeviathError> {
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
         self.call(&format!("withdraw {provider}"));
         self.withdraw.clone()
     }
@@ -166,7 +166,10 @@ fn ops(ready: bool, share: Result<(), LeviathError>, store: Result<(), &str>) ->
             },
             added: vec!["codex".to_string()],
         }),
-        withdraw: Ok(()),
+        withdraw: Ok(Withdrawal {
+            removed: true,
+            promoted: None,
+        }),
     }
 }
 
@@ -249,10 +252,23 @@ fn a_provider_taken_away_leaves_the_preference_only_when_polywright_put_it_there
     withdraw(&ops, "openrouter");
     assert_eq!(ops.calls(), ["withdraw openrouter", "dropped openrouter"]);
     assert_eq!(*ops.ours.borrow(), ["codex"]);
-    // Refused: still recorded as PolyWright's, so it is tried again.
-    ops.withdraw = Err(outdated());
+    // Leviath can still use it (a key from the environment, a copy it
+    // kept): nothing is dropped.
+    ops.withdraw = Ok(Withdrawal::default());
     withdraw(&ops, "codex");
     assert_eq!(*ops.ours.borrow(), ["codex"]);
+    // The default moved to a provider PolyWright now set: recorded as its
+    // own, so a later removal of it is cleaned up too.
+    ops.withdraw = Ok(Withdrawal {
+        removed: true,
+        promoted: Some("openrouter".to_string()),
+    });
+    withdraw(&ops, "codex");
+    assert_eq!(*ops.ours.borrow(), ["openrouter"]);
+    // Refused: still recorded as PolyWright's, so it is tried again.
+    ops.withdraw = Err(outdated());
+    withdraw(&ops, "openrouter");
+    assert_eq!(*ops.ours.borrow(), ["openrouter"]);
     assert_eq!(*ops.remembered.borrow(), [outdated_status()]);
 }
 

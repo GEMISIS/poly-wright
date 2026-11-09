@@ -465,6 +465,21 @@ pub const ALLOW_STEP: &str = "allow-stage";
 pub const ALLOW_TASK: &str = "allow-run";
 /// The word of the answer that refuses a tool call.
 pub const DENY: &str = "deny";
+
+/// What a wider scope's label, as the backend words it, says the scope
+/// covers when that is narrower than every call of the tool: "npm test"
+/// from "Allow npm test for this run". `None` for a generic label ("Allow
+/// for this stage", "Allow for this run (nothing reusable - it will ask
+/// again)") or one in other words, which then say nothing more than the
+/// scope itself. The backend's own words for its scopes are never shown.
+pub fn scope_covers(label: &str) -> Option<&str> {
+    let rest = label.trim().strip_prefix("Allow ")?;
+    let (what, _) = [" for this stage", " for this run"]
+        .iter()
+        .find_map(|scope| rest.split_once(scope))?;
+    let what = what.trim();
+    (!what.is_empty()).then_some(what)
+}
 /// The word of the answer that refuses a tool call and tells the agent why.
 pub const DENY_WITH_NOTE: &str = "deny-feedback";
 
@@ -567,6 +582,28 @@ impl MessageDelivery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scope_covers_only_what_its_label_names() {
+        assert_eq!(
+            scope_covers("Allow npm test for this run"),
+            Some("npm test")
+        );
+        assert_eq!(
+            scope_covers(" Allow sed, cat for this stage"),
+            Some("sed, cat")
+        );
+        for generic in [
+            "Allow for this stage",
+            "Allow for this run (nothing reusable - it will ask again)",
+            "Allow  for this run",
+            "allow-run",
+            "Allow everything",
+            "",
+        ] {
+            assert_eq!(scope_covers(generic), None, "{generic}");
+        }
+    }
 
     #[test]
     fn a_message_s_delivery_reads_as_words() {

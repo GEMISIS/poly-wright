@@ -710,9 +710,20 @@ fn a_key_or_sign_in_joins_polywright_s_own_preference_by_tier_without_asking() {
 #[test]
 fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() {
     let mut h = ready(Rig::new(Vec::new()).settings(ours(&["openrouter", "codex"])));
+    let gone = polywright_core::setup::Withdrawal {
+        removed: true,
+        promoted: None,
+    };
+    h.rig.backend.inner.on_withdraw_provider(Ok(gone));
+    // Leviath removed the key, then could not list the models again: it
+    // answers an error, and the provider is gone all the same.
+    h.rig
+        .backend
+        .inner
+        .on_forget_key(Err(BackendError::Unavailable("no refresh".to_string())));
     h.send(Command::ForgetKey("openrouter".to_string()));
     h.setup();
-    assert_eq!(done(&mut h, "openrouter"), None);
+    assert!(done(&mut h, "openrouter").is_some(), "the error is said");
     h.send(Command::SignOut("codex".to_string()));
     h.setup();
     assert_eq!(done(&mut h, "codex"), None);

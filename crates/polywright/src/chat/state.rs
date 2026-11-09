@@ -43,7 +43,7 @@ use polywright_core::conversation::{
 };
 use polywright_core::decision::{DecisionRecord, Door};
 use polywright_core::setup::SetupReport;
-use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK};
+use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK, scope_covers};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{
@@ -138,8 +138,15 @@ const STATE_READY: &str = "PolyWright now keeps this project's state in .polywri
      (conversations and task records are git-ignored).\n";
 const KEEP_HINT: &str = "  Type /keep to keep this project's state in .polywright/; \
      specialist tasks need it.\n";
-const LAND_HINT: &str =
-    "  It didn't land: /land brings in what it changed; /discard throws it away.\n";
+
+/// How to land or discard task `id`, which didn't land: it names its
+/// task, so it reads alone too.
+fn land_hint(id: &TaskId) -> String {
+    format!(
+        "Task {} didn't land: /land brings in what it changed; /discard throws it away.\n",
+        render::short_id(&id.0)
+    )
+}
 
 /// A reply the session is waiting for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,12 +230,12 @@ impl PendingInput {
         self.options.iter().any(|option| option.id == id)
     }
 
-    /// What the backend says the answer with word `id` covers ("Allow npm
-    /// test for this run"), when its label says more than the word.
+    /// What the backend says the answer with word `id` covers, when that
+    /// is narrower than the scope: "npm test" from "Allow npm test for
+    /// this run" ([`scope_covers`]).
     fn reach(&self, id: &str) -> Option<&str> {
         let option = self.options.iter().find(|option| option.id == id);
-        let label = option.map(|option| option.label.trim());
-        label.filter(|label| !label.is_empty() && *label != id)
+        option.and_then(|option| scope_covers(&option.label))
     }
 }
 
@@ -747,6 +754,10 @@ impl ChatState {
         if !matches!(record.status, TaskStatus::NeedsAttention { .. }) {
             self.inputs.retain(|input| input.task != id);
         }
+        // Running again, it may end the same way again, and that is said.
+        if !record.status.is_terminal() {
+            self.finished.remove(&id);
+        }
         let changed = self.tasks.get(&id).is_none_or(|previous| {
             previous.status != record.status || previous.disposition != record.disposition
         });
@@ -763,7 +774,9 @@ impl ChatState {
                 text = render::task(&record);
             }
             if waits_to_land(&record) {
-                text.push_str(LAND_HINT);
+                // Under its task's line, or alone: it names its task.
+                let indent = if text.is_empty() { "" } else { "  " };
+                text.push_str(&format!("{indent}{}", land_hint(&id)));
             }
             if !text.is_empty() {
                 text = self.block(text);
@@ -808,7 +821,7 @@ impl ChatState {
             .iter()
             .filter(|(id, _)| pending.offers(id))
             .map(|(id, command)| match pending.reach(id) {
-                Some(reach) => format!("{command} ({reach})"),
+                Some(reach) => format!("{command} (covers: {reach})"),
                 None => (*command).to_string(),
             })
             .collect();
@@ -1116,14 +1129,15 @@ fn waits_to_land(record: &TaskRecord) -> bool {
         .landing
         .as_ref()
         .is_some_and(|landing| landing.problem.is_some());
-    // Only a task that changed something has anything to land or discard.
+    // A failed task has something to land or discard when it changed
+    // files, or when what it changed could not be read (no result, or one
+    // with problems collecting it): never when it surely changed nothing.
     let changed = record
         .result
         .as_ref()
-        .is_some_and(|result| !result.changed_files.is_empty());
-    record.disposition == TaskDisposition::Pending
-        && changed
-        && (matches!(record.status, TaskStatus::Failed { .. }) || problem)
+        .is_none_or(|result| !result.changed_files.is_empty() || !result.notes.is_empty());
+    let failed = matches!(record.status, TaskStatus::Failed { .. });
+    record.disposition == TaskDisposition::Pending && (problem || (failed && changed))
 }
 
 /// How a finished task ended with what its summary adds, or `None` when

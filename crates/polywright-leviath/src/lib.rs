@@ -26,7 +26,7 @@ use polywright_backend::{
 };
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
-use polywright_core::setup::PreferenceChange;
+use polywright_core::setup::{PreferenceChange, Withdrawal};
 use polywright_core::task::TaskStatus;
 use polywright_core::{MessageDelivery, Secret, TaskId};
 use serde_json::json;
@@ -751,7 +751,10 @@ impl Backend for LeviathBackend {
         Box::pin(async move { self.prefer(&provider, &by_polywright).await })
     }
 
-    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+    fn withdraw_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<Withdrawal, BackendError>> {
         Box::pin(async move { self.unprefer(&provider).await })
     }
 

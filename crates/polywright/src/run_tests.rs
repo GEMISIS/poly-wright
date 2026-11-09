@@ -973,6 +973,7 @@ fn key_forget_removes_the_key_through_the_service_reading_no_stdin() {
     let temp = TempProject::named("here");
     let forgetting = FakeService::new(
         |command| match command {
+            Command::LoadSetup => vec![Event::Setup(keyed_report())],
             Command::ForgetKey(provider) => vec![
                 Event::Setup(polywright_core::setup::SetupReport {
                     providers: Vec::new(),
@@ -996,7 +997,10 @@ fn key_forget_removes_the_key_through_the_service_reading_no_stdin() {
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(
         outcome.commands,
-        [Command::ForgetKey("openrouter".to_string())]
+        [
+            Command::LoadSetup,
+            Command::ForgetKey("openrouter".to_string())
+        ]
     );
     assert_eq!(
         outcome.out,

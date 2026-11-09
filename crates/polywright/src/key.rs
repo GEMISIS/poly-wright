@@ -19,11 +19,12 @@
 //! specialists too, or to PolyWright's own storage, and why Leviath did not
 //! take it. It fails when PolyWright finds no key.
 //!
-//! `--forget` sends [`Command::ForgetKey`], the command Settings sends:
-//! PolyWright's copy goes, and Leviath's when it can serve. It reads no
-//! stdin, waits for the provider's answer, and says what came of it:
-//! removed from both, still set by an environment variable, or what could
-//! not be removed.
+//! `--forget` reads no stdin. It reads where the key is found, with
+//! Leviath checked, then sends [`Command::ForgetKey`], the command Settings
+//! sends: PolyWright's copy goes, and Leviath's when it can serve. It says
+//! what came of it from the facts: removed from both, still set by an
+//! environment variable, or what still holds it; and it fails when nothing
+//! was removed (no key was stored, or Leviath kept its copy).
 
 use std::io::{BufRead, Write};
 
@@ -37,7 +38,7 @@ use polywright_core::{Command, Event, Secret, WorkerLink};
 
 use crate::UsageError;
 use crate::headless;
-use crate::setup::{await_setup, origin_text};
+use crate::setup::{await_checked, await_setup, origin_text};
 
 /// What `key` says when stdin is not one key.
 pub const KEY_USAGE: &str =
@@ -145,8 +146,11 @@ pub fn key_provider(id: &str) -> anyhow::Result<&'static ProviderEntry> {
 }
 
 /// Forget `entry`'s key through the service on `link`, the way Settings
-/// does, and write what came of it to `out`. Notes the service sends on the
-/// way go to `err`; a refusal is the error.
+/// does, and write what came of it to `out`. Where the key was found is
+/// read first, with Leviath checked; then it is forgotten. Notes the
+/// service sends on the way go to `err`; a refusal is the error, and so is
+/// a forget that removed nothing: no key was stored, or Leviath kept its
+/// copy.
 pub fn forget(
     entry: &ProviderEntry,
     link: &WorkerLink,
@@ -154,15 +158,39 @@ pub fn forget(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    headless::send(link, Command::ForgetKey(entry.id.to_string()))?;
+    headless::send(link, Command::LoadSetup)?;
+    let before = await_checked(link, wait, err)?;
+    if !matches!(
+        state_of(entry, Some(&before)),
+        Some(ProviderCredential::Key { .. })
+    ) {
+        anyhow::bail!(
+            "no {} key was stored in Leviath or PolyWright, so nothing was removed",
+            entry.name
+        );
+    }
+    // A service gone by now is found by the wait, which says so.
+    let _sent = link.send(Command::ForgetKey(entry.id.to_string()));
     let mut waiting = ForgetWait {
         entry,
         report: None,
-        said: None,
+        answer: None,
         err,
     };
     headless::pump(link, wait, &mut waiting)?;
-    headless::write_text(out, &waiting.said.unwrap_or_default())
+    let note = waiting.answer.unwrap_or_default();
+    let text = forgotten_text(entry, waiting.report.as_ref(), note.as_deref())?;
+    headless::write_text(out, &text)
+}
+
+/// `entry`'s row's state in `report`.
+fn state_of<'a>(
+    entry: &ProviderEntry,
+    report: Option<&'a SetupReport>,
+) -> Option<&'a ProviderCredential> {
+    let rows = report.into_iter().flat_map(|report| &report.providers);
+    let row = rows.into_iter().find(|row| row.id == entry.id);
+    row.map(|row| &row.state)
 }
 
 /// Waits for the provider's answer to a forget, keeping the last setup
@@ -170,8 +198,8 @@ pub fn forget(
 struct ForgetWait<'a> {
     entry: &'a ProviderEntry,
     report: Option<SetupReport>,
-    /// What to say, once the provider's answer came.
-    said: Option<String>,
+    /// The provider's answer: what the user should know about it.
+    answer: Option<Option<String>>,
     err: &'a mut dyn Write,
 }
 
@@ -180,8 +208,7 @@ impl headless::Listener for ForgetWait<'_> {
         match event {
             Event::Setup(report) => self.report = Some(report),
             Event::ProviderDone { provider, note } if provider == self.entry.id => {
-                let report = self.report.as_ref();
-                self.said = Some(forgotten_text(self.entry, report, note.as_deref()));
+                self.answer = Some(note);
             }
             Event::Refused {
                 subject: Subject::Settings | Subject::Provider(_),
@@ -210,41 +237,48 @@ impl headless::Listener for ForgetWait<'_> {
     }
 
     fn done(&self) -> bool {
-        self.said.is_some()
+        self.answer.is_some()
     }
 }
 
-/// What to say once `entry`'s key was forgotten, from the report that
-/// followed and the answer's `note`: removed from both; removed, but an
-/// environment variable still sets it; or what could not be removed.
+/// What came of forgetting `entry`'s key, from the facts: the report that
+/// followed (`after`) and the answer's `note`, which is set when Leviath
+/// kept its copy or could not be asked. Never claims Leviath let go of a
+/// key it kept: then it is an error, saying what still holds it. A key an
+/// environment variable still sets is said as such.
 pub fn forgotten_text(
     entry: &ProviderEntry,
-    report: Option<&SetupReport>,
+    after: Option<&SetupReport>,
     note: Option<&str>,
-) -> String {
-    let rows = report.into_iter().flat_map(|report| &report.providers);
-    let state = rows
-        .into_iter()
-        .find(|row| row.id == entry.id)
-        .map(|row| &row.state);
+) -> anyhow::Result<String> {
     let name = entry.name;
-    match (state, note) {
-        (
-            Some(ProviderCredential::Key {
-                origin: KeyOrigin::Environment(variable),
-            }),
-            _,
-        ) => format!(
-            "Removed the {name} key from Leviath and PolyWright, but it is still set by \
-             {variable}: unset it to stop using it.\n"
-        ),
-        (_, Some(note)) => format!("Removed PolyWright's copy of the {name} key. {note}\n"),
-        (Some(ProviderCredential::Key { origin }), None) => format!(
-            "Removed the {name} key from PolyWright, but it is still in {}.\n",
-            origin_text(origin)
-        ),
-        _ => format!("Removed the {name} key from Leviath and PolyWright.\n"),
+    let (in_leviath, variable) = match state_of(entry, after) {
+        Some(ProviderCredential::Key { origin }) => match origin {
+            KeyOrigin::LeviathFile | KeyOrigin::LeviathKeychain => {
+                (Some(origin_text(origin)), None)
+            }
+            KeyOrigin::Environment(variable) => (None, Some(variable.as_str())),
+            KeyOrigin::PolyWrightKeychain => (None, None),
+        },
+        _ => (None, None),
+    };
+    let still = match variable {
+        Some(variable) => format!(", and it is still set by {variable}: unset it to stop using it"),
+        None => String::new(),
+    };
+    if let Some(why) = note {
+        anyhow::bail!("PolyWright's storage no longer holds the {name} key{still}. {why}");
     }
+    if let Some(where_) = in_leviath {
+        anyhow::bail!(
+            "PolyWright's storage no longer holds the {name} key, but Leviath still does, in \
+             {where_}{still}"
+        );
+    }
+    Ok(match variable {
+        Some(_) => format!("Leviath and PolyWright no longer hold the {name} key{still}.\n"),
+        None => format!("Removed the {name} key from Leviath and PolyWright.\n"),
+    })
 }
 
 /// Why a key is in PolyWright's own storage rather than Leviath's, from

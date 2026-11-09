@@ -15,7 +15,7 @@ use leviath_core::mime::registry::MimeRow;
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ProviderState};
-use polywright_core::setup::PreferenceChange;
+use polywright_core::setup::{PreferenceChange, Withdrawal};
 
 use crate::admin::{AdminSession, Need};
 use crate::catalog::{self, Written};
@@ -122,7 +122,7 @@ impl LeviathBackend {
     }
 
     /// [`polywright_backend::Backend::withdraw_provider`].
-    pub(crate) async fn unprefer(&self, provider: &str) -> Result<(), BackendError> {
+    pub(crate) async fn unprefer(&self, provider: &str) -> Result<Withdrawal, BackendError> {
         let session = self.admin().await?;
         let withdrawn =
             preference::withdraw(session.client(), provider, self.parts.timings.request).await;

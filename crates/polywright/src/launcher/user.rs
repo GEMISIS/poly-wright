@@ -19,7 +19,7 @@ use polywright_core::decision::AutonomyLevel;
 use polywright_core::provider_commands::{self as commands, KeyStored, LeviathError, ProviderOps};
 use polywright_core::provider_view::{self, LeviathView};
 use polywright_core::settings::UserSettings;
-use polywright_core::setup::{BackendStatus, PreferenceChange};
+use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
 use polywright_core::{LauncherEvent, LauncherSubject, Secret, UserSetup};
 
 use super::{Launcher, refused};
@@ -60,9 +60,10 @@ pub trait ProviderSettings: Send + Sync {
         provider: &str,
         open: &dyn Fn(String),
     ) -> Result<PreferenceChange, LeviathError>;
-    /// Take `provider` out of the preference, the default moving to the
-    /// best provider left when it was the default.
-    fn withdraw(&self, provider: &str) -> Result<(), LeviathError>;
+    /// Take `provider` out of the preference when Leviath can no longer
+    /// use it, the default moving to the best provider left when it was
+    /// the default; what it came to.
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError>;
     /// Forget `provider`'s sign-in.
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError>;
     /// Take `provider`'s key out of Leviath's settings.
@@ -124,7 +125,7 @@ impl ProviderOps for LauncherOps<'_> {
         self.0.parts.providers.prefer(provider, by_polywright)
     }
 
-    fn withdraw(&self, provider: &str) -> Result<(), LeviathError> {
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
         self.0.parts.providers.withdraw(provider)
     }
 
@@ -342,9 +343,9 @@ impl Launcher {
         let note = match self.runner_serves() {
             true => {
                 let kept = self.parts.providers.forget_key(provider).err();
-                if kept.is_none() {
-                    commands::withdraw(&LauncherOps(self), provider);
-                }
+                // Decided from what Leviath holds now, not from the
+                // answer: a key it removed before a refresh failed is gone.
+                commands::withdraw(&LauncherOps(self), provider);
                 self.recheck();
                 kept.map(|error| {
                     tracing::info!(%error, "Leviath kept its copy of a key");
@@ -396,9 +397,10 @@ impl Launcher {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
-        match self.parts.providers.sign_out(provider) {
+        let signed_out = self.parts.providers.sign_out(provider);
+        commands::withdraw(&LauncherOps(self), provider);
+        match signed_out {
             Ok(()) => {
-                commands::withdraw(&LauncherOps(self), provider);
                 self.recheck();
                 self.done(provider, None)
             }
