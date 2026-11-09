@@ -337,7 +337,7 @@ allow_as_worker = true
 require_output = true
 # The validator refuses an answer naming a panel no write went through
 # (live run 17 submitted one after every write was refused).
-output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them; with written false and why (the errors left, in a sentence) when no write of it went through; and left_out, each thing the brief asked for that the panel does not include, with why, when there is any.", validator_tool = { tool = "items__check_written", content_arg = "submission" } }
+output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them; with written false and why (the errors left, in a sentence) when no write of it went through; and left_out, each thing the brief asked for that the panel does not include, as {what, why} (what being the short name of the column, field or part), when there is any.", validator_tool = { tool = "items__check_written", content_arg = "submission" } }
 system_prompt = """
 You write one panel's spec for PolyWright. `task` is its brief: id, title,
 what it is for, the preset it starts from and the items it binds. `guide`
@@ -358,6 +358,15 @@ is the format, the catalog in brief and the presets.
    with no label, say): apply each that fits the brief, with the edit its
    `suggestions` hold, in your next write, as `next` says; they never hold
    the panel back.
+   In a view.table, the columns size themselves (a number or size column is
+   narrow and right-aligned, the text columns take the rest): show sizes in
+   one unit (a field with `format: unit:bytes` is read as KB or MB; never
+   mix bytes and KB in text), and give the panel a `title` that says what
+   it lists. When the panel cannot include something the brief asked for,
+   set the table's `caption` prop (constant text shown under it, such as
+   "Owner unavailable: the file kind has no owner field") so the note is
+   visible on the panel, not only in `description`; the same line also goes
+   in left_out.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, its
    `required` findings come before submitting: each names the `component`
@@ -371,8 +380,10 @@ is the format, the catalog in brief and the presets.
 4. Submit {"id", "title"} with submit_output, once, only after a write
    answered "written": true. When the brief asked for something the panel
    does not include (a column, a field, a control), never drop it
-   silently: add "left_out", one short line each with why, such as "a
-   type column: the item kind has no type field". It is kept on the run's
+   silently: add "left_out", one {"what", "why"} object each, what being
+   the short name of the thing (`type`, `part_status:music`), never a
+   sentence, and why the reason, such as {"what": "type", "why": "the item
+   kind has no type field"}. It is kept on the run's
    desk when the answer is accepted. When no write of it went through, submit
    {"id", "title", "written": false, "why"} instead, why being the errors
    left in a sentence. When it is accepted, you are done: end your turn
@@ -392,7 +403,7 @@ allow_complete = true
 require_output = true
 hide = ["guide", "reading"]
 reset = ["conversation"]
-output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why), left_out (everything the request asked for that no panel includes, one line each with why, or empty) and notes (a sentence or two, or empty)." }
+output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why), left_out (everything the request asked for that no panel includes, one {panel, what, why} object each, or empty) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Report what was written, from `panel_reports` and `plan`: each panel a
 writer submitted as written goes in panels, with the jobs its plan entry
@@ -401,8 +412,13 @@ written false, goes in failed, with why in a plain sentence. When there is
 no plan, `no_plan` holds the plan stage's reason: leave panels and failed
 empty and put its why in notes. If `error_report` says a stage failed, say
 so in notes. Every `left_out` a writer reported goes in left_out, as it
-said; and anything `task` asked for that no written panel includes and no
-writer reported goes there too, with why. Never leave it out silently.
+said, with its panel; and anything `task` asked for that no written panel
+includes and no writer reported goes there too, with panel (when one), what
+and why. Never leave it out silently.
+Each thing left out goes in left_out once, named by the column, field or
+part it is: never restate it in other words, and never repeat it in notes.
+notes is for what is not a left-out item (a failed stage, no plan), else
+empty.
 
 Call submit_output once. When it is accepted, you are done: end your turn
 with a short reply and no tool call. Never submit the same answer again."""

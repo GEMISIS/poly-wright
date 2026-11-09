@@ -160,7 +160,11 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
             },
         ],
         notes: "The shots fill in as they are made.".to_string(),
-        left_out: vec!["a type column: the shot kind has no type field".to_string()],
+        left_out: vec![entry(
+            Some("shots"),
+            "type",
+            "the shot kind has no type field",
+        )],
     };
     let mut result = TaskResult {
         summary: serde_json::to_string(&designed).unwrap(),
@@ -209,7 +213,7 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
     let summary = &result.summary;
     for line in [
         "Added Shots.",
-        &format!("{LEFT_OUT}\n- a type column: the shot kind has no type field"),
+        &format!("{LEFT_OUT}\n- shots: type: the shot kind has no type field"),
         &format!("{POLISH}\n- shots: `main`: Say Shots, not Items. Fix: Fix it."),
         &format!("{FIX_THEM}\n- broken: refused: its spec doesn't check: "),
         "- cut: refused: ",
@@ -667,17 +671,18 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
     );
 }
 
-#[test]
-fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
-    let gathered = Gathered {
-        left_out: vec!["shots: a type column: the shot kind has no type field".to_string()],
-        ..Gathered::default()
-    };
+fn entry(panel: Option<&str>, what: &str, why: &str) -> LeftOut {
+    LeftOut::Entry {
+        panel: panel.map(str::to_string),
+        what: what.to_string(),
+        why: why.to_string(),
+    }
+}
+
+/// The summary `gathered` and `said` (the designer's own `left_out`) make.
+fn summarized(gathered: &Gathered, said: Vec<LeftOut>) -> String {
     let designed = PanelsDesigned {
-        left_out: vec![
-            "shots: a type column: the shot kind has no type field".to_string(),
-            "a size filter: no item has a size".to_string(),
-        ],
+        left_out: said,
         ..PanelsDesigned::default()
     };
     let mut result = TaskResult {
@@ -685,20 +690,147 @@ fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
         ..TaskResult::default()
     };
     gathered.report(&mut result);
+    result.summary
+}
+
+#[test]
+fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
+    let gathered = Gathered {
+        left_out: vec![entry(
+            Some("shots"),
+            "type",
+            "the shot kind has no type field",
+        )],
+        ..Gathered::default()
+    };
+    let summary = summarized(
+        &gathered,
+        vec![
+            entry(Some("shots"), "a type column", "no type field"),
+            entry(None, "size filter", "no item has a size"),
+        ],
+    );
     assert!(
-        result.summary.contains(&format!(
-            "{LEFT_OUT}\n- shots: a type column: the shot kind has no type field\n- a size \
-             filter: no item has a size"
+        summary.contains(&format!(
+            "{LEFT_OUT}\n- shots: type: the shot kind has no type field\n- size filter: no item \
+             has a size"
         )),
-        "{}",
-        result.summary
+        "{summary}"
     );
     // Without the summary's answer, what the writers kept is still said.
     let mut bare = TaskResult::default();
     gathered.report(&mut bare);
-    assert!(
-        bare.summary.contains("- shots: a type column"),
-        "{}",
-        bare.summary
+    assert!(bare.summary.contains("- shots: type: the shot"), "{bare:?}");
+}
+
+#[test]
+fn a_thing_left_out_is_said_once_and_polish_keeps_every_note() {
+    // A Files panel asked for name, size and owner: the `file` kind has no
+    // owner, and the item-board parts were dropped.
+    let gathered = Gathered {
+        left_out: vec![
+            entry(Some("files"), "owner", "the file kind has no owner field"),
+            entry(Some("files"), "field_grid", "not used here"),
+            entry(Some("files"), "create", "not used here"),
+            entry(Some("files"), "select", "not used here"),
+        ],
+        polish: BTreeMap::from([(
+            "files".to_string(),
+            vec![
+                "Size values are shown without a unit.".to_string(),
+                "The size column lacks a heading.".to_string(),
+            ],
+        )]),
+        ..Gathered::default()
+    };
+    let summary = summarized(
+        &gathered,
+        vec![
+            entry(None, "Owner column", "owner is unavailable"),
+            entry(Some("files"), "owner", "no owner field"),
+            entry(Some("files"), "field_grid", "dropped"),
+            entry(None, "create", "dropped"),
+            entry(None, "", "nothing"),
+            LeftOut::Plain("files:".to_string()),
+            LeftOut::Plain("  ".to_string()),
+        ],
+    );
+    for thing in ["owner", "field_grid", "create", "select"] {
+        let bullet = format!("- files: {thing}:");
+        assert_eq!(summary.matches(&bullet).count(), 1, "{thing}: {summary}");
+    }
+    assert!(!summary.contains("unavailable"), "{summary}");
+    // No bullet that says nothing.
+    assert!(!summary.contains("- files:\n") && !summary.ends_with("- files:"));
+    assert!(!summary.contains("- \n"), "{summary}");
+    // Every polish note stays, even one that says "without" or "lacks".
+    assert!(summary.contains("- files: Size values are shown without a unit."));
+    assert!(summary.contains("- files: The size column lacks a heading."));
+}
+
+#[test]
+fn a_summary_entry_is_dropped_only_for_the_same_panel_and_thing() {
+    // One kept summary entry never hides a later one of the same panel.
+    let said = left_out::merge(
+        &[],
+        &[
+            entry(Some("files"), "sort by date", "x"),
+            entry(Some("files"), "export button", "y"),
+            entry(Some("files"), "Sort by date", "again"),
+            entry(None, "export button", "no panel"),
+        ],
+    );
+    assert_eq!(said, ["files: sort by date: x", "files: export button: y"]);
+    // Two panels leaving out the same thing, or two part statuses, are
+    // each said, and nothing a writer recorded is dropped.
+    let recorded = [
+        entry(Some("files"), "owner column", "a"),
+        entry(Some("tasks"), "owner column", "b"),
+        entry(Some("files"), "part_status:music", "c"),
+        entry(Some("files"), "part_status:sound", "d"),
+        entry(Some("files"), "owner column", "a"),
+        entry(None, "", ""),
+    ];
+    assert_eq!(left_out::merge(&recorded, &[]).len(), 5);
+    // A summary entry for a panel not recorded is added.
+    let said = left_out::merge(&recorded, &[entry(Some("shots"), "owner", "z")]);
+    assert_eq!(said.len(), 6);
+    // A thing named but with no panel is the recorded one, for any panel.
+    assert_eq!(
+        left_out::merge(&recorded, &[entry(None, "Owner", "z")]).len(),
+        5
+    );
+    // Another thing that only mentions a recorded word is its own thing.
+    let recorded = [entry(Some("files"), "size", "no size")];
+    let said = left_out::merge(
+        &recorded,
+        &[entry(None, "a chart of file size distribution", "q")],
+    );
+    assert_eq!(said.len(), 2, "{said:?}");
+}
+
+#[test]
+fn a_plain_line_is_shown_as_it_is_and_dropped_only_when_exactly_repeated() {
+    let recorded = [LeftOut::Plain(" files: a type column ".to_string())];
+    let summary = [
+        LeftOut::Plain("files: a type column".to_string()),
+        LeftOut::Plain("a type column:".to_string()),
+        LeftOut::Plain("files:".to_string()),
+        LeftOut::Plain("owner column, too".to_string()),
+        entry(None, "owner", "no field"),
+    ];
+    assert_eq!(
+        left_out::merge(&recorded, &summary),
+        [
+            "files: a type column",
+            "a type column:",
+            "owner column, too",
+            "owner: no field"
+        ]
+    );
+    // An entry without a why or a panel is its name alone.
+    assert_eq!(
+        left_out::merge(&[entry(Some(" "), "owner", "")], &[]),
+        ["owner"]
     );
 }

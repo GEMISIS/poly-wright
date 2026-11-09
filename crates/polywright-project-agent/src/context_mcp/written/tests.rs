@@ -3,6 +3,8 @@
 
 use serde_json::json;
 
+use polywright_backend::tools::LeftOut;
+
 use super::{check_written, mark};
 
 fn verdict(staged: &std::path::Path, answer: serde_json::Value) -> serde_json::Value {
@@ -93,7 +95,13 @@ fn what_a_panel_leaves_out_is_kept_on_the_desk_when_its_answer_passes() {
     let said = json!({
         "id": "sprites",
         "title": "Sprites",
-        "left_out": ["a type column: the sprite kind has no type field", " "],
+        "left_out": [
+            {"what": " type ", "why": " the sprite kind has no type field "},
+            {"what": " ", "why": "blank"},
+            "a plain line",
+            " ",
+            {"panel": "elsewhere", "what": "mood", "why": "its panel is named by its file"},
+        ],
     });
     assert_eq!(verdict(staged, said), json!({"ok": true}));
     // Refused answers keep nothing; nor does an answer that says nothing.
@@ -104,7 +112,19 @@ fn what_a_panel_leaves_out_is_kept_on_the_desk_when_its_answer_passes() {
     assert_eq!(verdict(staged, quiet), json!({"ok": true}));
     assert_eq!(
         super::left_out_of(root, "task_1"),
-        ["sprites: a type column: the sprite kind has no type field"]
+        [
+            LeftOut::Entry {
+                panel: Some("sprites".to_string()),
+                what: "type".to_string(),
+                why: "the sprite kind has no type field".to_string(),
+            },
+            LeftOut::Plain("sprites: a plain line".to_string()),
+            LeftOut::Entry {
+                panel: Some("sprites".to_string()),
+                what: "mood".to_string(),
+                why: "its panel is named by its file".to_string(),
+            },
+        ]
     );
     // A desk the note can't be kept on: only logged, and the answer passes.
     let blocked = root.join("file");

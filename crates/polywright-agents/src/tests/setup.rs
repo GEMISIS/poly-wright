@@ -133,6 +133,13 @@ fn the_panel_designer_plans_from_the_jobs_and_says_which_each_panel_covers() {
     check(&schema, &full, "designed").expect("a full answer fits");
     let designed: PanelsDesigned = serde_json::from_value(full).unwrap();
     assert_eq!(designed.panels[0].jobs, ["tune-enemy"]);
+    let said = json!({"panel": "files", "what": "owner", "why": "no owner field"});
+    let with_left_out = json!({"panels": [], "failed": [], "left_out": [said]});
+    check(&schema, &with_left_out, "designed").expect("a left-out entry names its panel");
+    let designed: PanelsDesigned = serde_json::from_value(with_left_out).unwrap();
+    assert_eq!(designed.left_out.len(), 1);
+    let unnamed = json!({"panels": [], "failed": [], "left_out": [{"what": "owner", "why": "x"}]});
+    check(&schema, &unnamed, "designed").expect("the panel may be left out");
     let jobless = json!({"panels": [{"id": "a", "title": "A"}], "failed": []});
     check(&schema, &jobless, "designed").expect("jobs may be left out");
 }

@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use panel_spec::catalog::Catalog;
-use polywright_backend::tools::PanelsDesigned;
+use polywright_backend::tools::{LeftOut, PanelsDesigned};
 use polywright_core::landing::FileChange;
 use polywright_core::panel::{self, PanelStorage};
 use polywright_core::task::{TaskLanding, TaskRecord, TaskResult, TaskStatus};
@@ -133,7 +133,7 @@ pub(crate) struct Gathered {
     pub(crate) no_plan: Option<crate::context_mcp::NoPlan>,
     /// What the request asked for that the panels leave out, each with
     /// why, as their writers said it on the run's desk.
-    pub(crate) left_out: Vec<String>,
+    pub(crate) left_out: Vec<LeftOut>,
     /// The panels the run may own: those in its scope, and the new ones it
     /// had room for.
     pub(crate) owned: BTreeSet<String>,
@@ -365,16 +365,14 @@ impl Gathered {
         }
         // What the writers kept on the desk, then whatever else the summary
         // adds, each once.
-        let summary_said = designed.iter().flat_map(|designed| &designed.left_out);
-        let mut left_out: Vec<String> = Vec::new();
-        for what in self.left_out.iter().chain(summary_said) {
-            let line = format!("- {}", what.trim());
-            if !left_out.contains(&line) {
-                left_out.push(line);
-            }
-        }
-        if !left_out.is_empty() {
-            parts.push(format!("{LEFT_OUT}\n{}", left_out.join("\n")));
+        let summary_said: Vec<LeftOut> = designed
+            .iter()
+            .flat_map(|designed| designed.left_out.iter().cloned())
+            .collect();
+        let said = left_out::merge(&self.left_out, &summary_said);
+        if !said.is_empty() {
+            let lines: Vec<String> = said.iter().map(|line| format!("- {line}")).collect();
+            parts.push(format!("{LEFT_OUT}\n{}", lines.join("\n")));
         }
         let polish: Vec<String> = self
             .polish
@@ -541,6 +539,8 @@ pub(crate) fn join(items: &[&str]) -> String {
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
+
+mod left_out;
 
 #[cfg(test)]
 mod tests;

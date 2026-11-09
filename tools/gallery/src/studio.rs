@@ -136,6 +136,16 @@ fields:
     points: { type: integer, minimum: 0 }
 "#,
     r#"
+id: download
+name: Download
+identity: [name]
+fields:
+  type: object
+  properties:
+    name: { type: string }
+    size: { type: integer, format: "unit:bytes" }
+"#,
+    r#"
 id: metric
 name: Metric
 fields:
@@ -198,6 +208,7 @@ pub fn model() -> Model {
     sound(&m);
     misc(&m);
     issues(&m, 42);
+    downloads(&m);
     metrics(&m);
     cast(&m);
     pages(&m);
@@ -390,6 +401,20 @@ pub fn issues(m: &Model, count: usize) {
                 "points": (at * 7) % 8 + 1,
             }),
         );
+    }
+}
+
+/// A few files with their sizes, for a table with a size column.
+pub fn downloads(m: &Model) {
+    let files = [
+        ("northstar-setup.pkg", 48_234_496),
+        ("brand-guide.pdf", 2_752_000),
+        ("press-kit.zip", 18_874_368),
+        ("changelog.txt", 312_000),
+        ("roadmap.md", 96_000),
+    ];
+    for (name, size) in files {
+        m.create("download", &name.replace('.', "-"), json!({"name": name, "size": size}));
     }
 }
 

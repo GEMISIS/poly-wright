@@ -17,6 +17,7 @@
 
 use std::path::Path;
 
+use polywright_backend::tools::LeftOut;
 use polywright_context::stage::StagedRun;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -85,9 +86,10 @@ pub(super) fn mark(staged: &Path, id: &str) {
 }
 
 /// What the writers of the panel designer run `run` of the project at
-/// `root` said their panels leave out of what was asked, each as the
-/// panel's id, a colon and what it leaves out with why, in panel order.
-pub fn left_out_of(root: &Path, run: &str) -> Vec<String> {
+/// `root` said their panels leave out of what was asked, each naming its
+/// panel, in panel order. A plain line from a writer is kept as it is,
+/// after its panel's id.
+pub fn left_out_of(root: &Path, run: &str) -> Vec<LeftOut> {
     let dir = StagedRun::new(root, run).dir().join(LEFT_OUT_DIR);
     let mut files: Vec<_> = std::fs::read_dir(dir)
         .into_iter()
@@ -98,25 +100,40 @@ pub fn left_out_of(root: &Path, run: &str) -> Vec<String> {
     files.sort();
     let mut said = Vec::new();
     for path in files {
-        let id = path.file_stem().unwrap_or_default().to_string_lossy();
         let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let items: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
-        said.extend(items.iter().map(|what| format!("{id}: {}", what.trim())));
+        let items: Vec<LeftOut> = serde_json::from_str(&text).unwrap_or_default();
+        said.extend(items);
     }
     said
+}
+
+/// What a writer of the panel `id` said it leaves out, as an entry naming
+/// that panel; `None` when it names nothing.
+fn named(id: &str, said: LeftOut) -> Option<LeftOut> {
+    match said {
+        LeftOut::Entry { what, why, .. } if !what.trim().is_empty() => Some(LeftOut::Entry {
+            panel: Some(id.to_string()),
+            what: what.trim().to_string(),
+            why: why.trim().to_string(),
+        }),
+        LeftOut::Plain(text) if !text.trim().is_empty() => {
+            Some(LeftOut::Plain(format!("{id}: {}", text.trim())))
+        }
+        _ => None,
+    }
 }
 
 /// Keep what the writer of the panel `id` said it leaves out (`answer`'s
 /// `left_out`), on the desk at `staged`. Nothing is kept when it said
 /// nothing; a note that can't be kept is only logged.
 fn keep_left_out(staged: &Path, id: &str, answer: &Value) {
-    let said: Vec<String> = serde_json::from_value(answer["left_out"].clone()).unwrap_or_default();
-    let said: Vec<&String> = said.iter().filter(|what| !what.trim().is_empty()).collect();
+    let said: Vec<LeftOut> = serde_json::from_value(answer["left_out"].clone()).unwrap_or_default();
+    let said: Vec<LeftOut> = said.into_iter().filter_map(|one| named(id, one)).collect();
     if said.is_empty() {
         return;
     }
     let dir = staged.join(LEFT_OUT_DIR);
-    let text = serde_json::to_string(&said).expect("strings serialize");
+    let text = serde_json::to_string(&said).expect("entries serialize");
     let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(id), text));
     if let Err(error) = kept {
         tracing::warn!(%error, panel = id, "what a panel leaves out could not be kept");
