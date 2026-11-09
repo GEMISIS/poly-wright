@@ -1578,3 +1578,33 @@ fn a_sign_in_says_where_to_finish_it() {
         "{shown:?}"
     );
 }
+
+/// A task's approval arriving mid-reply is printed on a line of its own,
+/// but the wait goes on until the reply ends, so the rest of the reply is
+/// not cut up by prompts.
+#[test]
+fn an_approval_mid_reply_waits_for_the_reply_to_end() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            Event::TaskUpdated(Box::new(running("task_abc123"))),
+            delta("Working on "),
+            needs_input("task_abc123"),
+        ],
+    );
+    assert!(
+        printed.contains("Working on \ntask #abc123 needs your input"),
+        "{printed}"
+    );
+    assert!(!state.done(), "the reply is still streaming");
+    state.apply(delta("it."));
+    assert!(!state.done());
+    state.apply(finished());
+    assert!(
+        state.done(),
+        "the approval needs the user once the reply ends"
+    );
+}
