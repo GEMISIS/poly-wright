@@ -360,3 +360,21 @@ fn a_page_reads_leviath_once_and_a_turn_never_waits_on_it() {
     });
     assert_eq!(reads(&unit.rig), before + 1);
 }
+
+#[test]
+fn a_turn_s_background_read_that_fails_keeps_the_last_list() {
+    let (rig, _) = rig();
+    rig.backend
+        .inner
+        .on_installed_agents(Err(polywright_backend::BackendError::Unavailable(
+            "down".to_string(),
+        )));
+    let unit = rig.unit();
+    assert!(unit.service.turn_leviath_agents().is_empty());
+    let listing = std::sync::Arc::clone(&unit.service.leviath_listing);
+    wait_until("the background read to give up", &mut || {
+        !listing.lock().unwrap().refreshing
+    });
+    let known = listing.lock().unwrap();
+    assert!(known.agents.is_empty() && known.read_at.is_none());
+}
