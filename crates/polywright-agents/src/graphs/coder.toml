@@ -230,7 +230,7 @@ regions = [
 [[graph.stages]]
 name = "discover"
 description = "Map the codebase and synthesize a verification workflow"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "shell", "context_write", "context_read"]
 allow_blocking_tools = true
@@ -399,7 +399,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Turn the task into a short, verifiable implementation plan"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_read"]
 max_iterations = 15
@@ -504,7 +504,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "implement"
 description = "Make the planned change, with tests"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 tools = ["write_file", "read_file", "read_files", "edit_file", "list_dir", "shell", "context_write", "context_append", "context_read", "todo_add", "todo_done"]
 max_iterations = 60
@@ -778,7 +778,7 @@ gate = { require_regions = ["blockers"], message = "Stop before the one-way-door
 [[graph.stages]]
 name = "review"
 description = "Review the change against the task and re-run the tests"
-role = "review"
+model_role = "review"
 reviews = "implement"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read", "todo_add"]
@@ -912,7 +912,7 @@ compact_prompt = "Summarize the review findings as a numbered list of required f
 [[graph.stages]]
 name = "reassess"
 description = "Step back after no progress: diagnose the dead end and re-plan"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 8
@@ -974,7 +974,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "shell", "context_append", "context_read"]
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", shell = "test_results" }, keep_results = true }
@@ -1018,7 +1018,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what changed"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

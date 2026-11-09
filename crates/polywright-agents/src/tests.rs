@@ -1431,7 +1431,9 @@ fn assert_stage_model(definition: &SpecialistDefinition, stage: &Value) {
         "{at}"
     );
     assert!(
-        stage.get("role").is_none() && stage.get("reviews").is_none(),
+        stage.get("role").is_none()
+            && stage.get("model_role").is_none()
+            && stage.get("reviews").is_none(),
         "{at}"
     );
     let recorded = StageRole {
@@ -2447,7 +2449,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
     assert!(
         stages(&example)
             .iter()
-            .all(|stage| stage.get("role").is_some())
+            .all(|stage| stage.get("model_role").is_some())
     );
     let mut expanded = example;
     let roles = polywright_core::capability::roles::expand(&mut expanded).expect("expands");

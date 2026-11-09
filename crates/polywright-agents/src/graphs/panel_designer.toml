@@ -182,7 +182,7 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Decide which panels serve which jobs, and brief each one's writer"
-role = "design"
+model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
 # Planning only reads the items: it names the context tools it uses, so it
 # is given no others (never the writers' write_panel_spec or look_panel).
@@ -279,7 +279,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "write"
 description = "Hand each planned panel to a writer, all at once"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 hide = ["guide", "reading"]
 system_prompt = """
@@ -311,7 +311,7 @@ when = "error"
 [[graph.stages]]
 name = "write_panel"
 description = "Write one panel's spec, check it, look at it, then submit it"
-role = "design"
+model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["context_read", "submit_output"]
 # Room for its check rounds and up to three looks, each a write and a look.
@@ -356,7 +356,7 @@ is the format, the catalog in brief and the presets.
 [[graph.stages]]
 name = "summary"
 description = "Report which panels were written"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

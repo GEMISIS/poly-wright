@@ -112,7 +112,7 @@ regions = [
 [[graph.stages]]
 name = "triage"
 description = "Count the conflicted files and choose how to settle them"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 tools = ["context_read"]
 max_iterations = 4
@@ -171,7 +171,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "resolve"
 description = "Settle each conflicted file, and record how"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_append", "context_read"]
 max_iterations = 20
@@ -239,7 +239,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "split"
 description = "Hand each conflicted file to a worker, all at once"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 system_prompt = """
 Hand the files in `task` to the workers, one work item per file."""
@@ -276,7 +276,7 @@ when = "error"
 [[graph.stages]]
 name = "resolve_file"
 description = "Settle one conflicted file, then say how"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_read", "submit_output"]
 max_iterations = 12
@@ -320,7 +320,7 @@ plain line a person can read. Then end your turn without a tool call."""
 [[graph.stages]]
 name = "review"
 description = "Check the workers' files, and record how each was settled"
-role = "review"
+model_role = "review"
 reviews = "resolve"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
@@ -368,7 +368,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "resolve_stale"
 description = "Choose how to settle each working copy whose file changed under it"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
@@ -420,7 +420,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "resolve_held"
 description = "Choose how to settle each agent's change held because its item changed since"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
@@ -469,7 +469,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "error_recovery"
 description = "Note an error that stopped a stage"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 tools = ["context_append", "context_read"]
 max_iterations = 4
@@ -488,7 +488,7 @@ hint = "The error is noted"
 [[graph.stages]]
 name = "report"
 description = "Hand back how each conflicted file was settled"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

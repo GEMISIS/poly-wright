@@ -89,7 +89,7 @@ regions = [
 [[graph.stages]]
 name = "file"
 description = "Make the gist, if a gist tool is here, then the issue"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 tools = ["context_write", "context_append", "context_read"]
 max_iterations = 12
@@ -146,7 +146,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Hand back the issue's address"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

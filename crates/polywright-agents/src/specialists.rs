@@ -7,12 +7,12 @@
 //! `[blueprint]` header (`name`, `version`) and running `lev validate <dir>`
 //! against a throwaway `LEVIATH_HOME`.
 //!
-//! Each stage declares a role (`defined`, `open`, `review`, `design`,
+//! Each stage declares a `model_role` (`defined`, `open`, `review`, `design`,
 //! `fast`; a review stage also names the stage it reviews) and its effort.
 //! PolyWright fills each stage's `models` from its role at load time
 //! ([`polywright_core::capability::roles::expand`]): the role's ranked bare
 //! names, never a provider, and for a review the list with the reviewed
-//! stage's maker last. The graph that leaves PolyWright holds no `role` key,
+//! stage's maker last. The graph that leaves PolyWright holds no `model_role` key,
 //! which Leviath would refuse. Leviath routes each name by the user's
 //! provider order and handles any explicit `allow_user_default` policy.
 //! PolyWright never rewrites a project specialist's declared list except to

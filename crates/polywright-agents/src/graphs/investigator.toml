@@ -146,7 +146,7 @@ regions = [
 [[graph.stages]]
 name = "investigate"
 description = "Read the files that answer the question and record the evidence"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 30
@@ -210,7 +210,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Answer the question, with file references"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

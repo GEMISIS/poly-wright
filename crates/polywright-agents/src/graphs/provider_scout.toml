@@ -75,7 +75,7 @@ regions = [
 [[graph.stages]]
 name = "research"
 description = "Find a model that handles the content, and how this user can reach it"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["web_search", "web_fetch", "context_write", "context_append", "context_read"]
 max_iterations = 30
@@ -150,7 +150,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Hand back the one best way to connect a model"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

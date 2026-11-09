@@ -87,7 +87,7 @@ regions = [
 [[graph.stages]]
 name = "design"
 description = "Design the project's kinds, each part's contract and spec, and their links"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["items__check_model", "context_write", "context_read"]
 max_iterations = 16
@@ -144,7 +144,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "review"
 description = "Check the model against the request and the contracts"
-role = "review"
+model_role = "review"
 reviews = "design"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["items__check_model", "context_write", "context_read"]
@@ -195,7 +195,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "done"
 description = "Hand back the model and the review's verdict"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 # Leviath calls only a validator the stage is given.

@@ -20,7 +20,7 @@
 # built-in investigator's graph, as JSON), and the design stage's output
 # `schema` (from the `SpecialistDraft` type PolyWright parses the answer into).
 #
-# Each stage names a role (`role`, and `reviews` on a review stage) and its
+# Each stage names a role (`model_role`, and `reviews` on a review stage) and its
 # effort; PolyWright fills the stage's ranked, provider-free `models` list from
 # the role when it loads the graph. Study and plan are open work, review judges
 # the plan, and the final JSON assembly is defined work. Each specialist it
@@ -142,7 +142,7 @@ regions = [
     # PolyWright fills the literal when it embeds this graph.
     { name = "examples", kind = "pinned", budget = "8%", volatility = "stable", seed = { literal = "" } },
     # The model roles (what each is for and its models), for the stages'
-    # `role` words. PolyWright fills the literal when it embeds this graph.
+    # `model_role` words. PolyWright fills the literal when it embeds this graph.
     { name = "roles", kind = "pinned", budget = "2%", volatility = "stable", seed = { literal = "" } },
     # The specialist this run designs. Leviath sends the stable regions first,
     # as one head every agent creator run of the project shares: a setup
@@ -169,7 +169,7 @@ regions = [
 [[graph.stages]]
 name = "study"
 description = "Learn what the specialist will work with in this project"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "medium" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 12
@@ -305,7 +305,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Plan workflow inputs, outputs, panel actions and model fit"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "medium" }
 # Every tool the study offers but asking the user, so the study's calls in
 # the conversation are ones this stage has too. A call in the history to a
@@ -337,7 +337,7 @@ say so plainly: PolyWright offers the user to connect it.
 [[graph.stages]]
 name = "review"
 description = "Adversarially review and correct the workflow plan"
-role = "review"
+model_role = "review"
 reviews = "plan"
 model = { allow_user_default = false, effort = "medium" }
 # Every tool the study offers but asking the user, so the study's calls in
@@ -357,7 +357,7 @@ stage against what find_models already answered in `findings` (ask polywright__f
 only for a type and purpose it never answered): no model it marks unfit,
 exactly one purpose per stage that makes media (split sound effects and
 music into separate stages), and no model or need for a text format. Check
-every text stage carries a role (defined/open/review/design/fast) or names
+every text stage carries a `model_role` (defined/open/review/design/vision/fast) or names
 exactly one of the role lists given in `roles`; a review stage names the stage
 it reviews. Remove agent
 stages where deterministic panel actions suffice. Correct the plan in place
@@ -371,7 +371,7 @@ edge.
 [[graph.stages]]
 name = "design"
 description = "Design the specialist and hand back its definition"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
@@ -399,7 +399,7 @@ definition and model assignments must implement;
 reach; `roles` lists the model roles a stage can carry, each with what it is
 for and its models; `resolved_models` says which model PolyWright picked for each media
 type, read and made; `examples` holds PolyWright's built-in investigator as JSON, the
-format written out in full (its stages name a role where yours do).
+format written out in full (its stages name a `model_role` where yours do).
 
 # The definition
 - id: kebab-case (lowercase ASCII letters, digits and '-'), at most 40
@@ -489,16 +489,18 @@ The JSON form of a Leviath blueprint's [graph] table, shaped like `examples`:
   "model", "tools", "max_iterations", "max_revisits", a "tool_routing" (see
   below), and a "system_prompt".
 - "model": give each text stage a role and let PolyWright fill in its ranked
-  models: {"role": "open", "model": {"allow_user_default": false,
-  "effort": "medium"}}, or for a review stage {"role": "review",
+  models: {"model_role": "open", "model": {"allow_user_default": false,
+  "effort": "medium"}}, or for a review stage {"model_role": "review",
   "reviews": "plan", "model": {"allow_user_default": false, "effort":
   "high"}}, where "reviews" names the stage whose work it judges, so its
   models are of another maker than that stage's. The roles are given in
   `roles`: defined for set work (building, writing code, implementing a plan,
   verifying against a spec, any loop whose work is set), open for work that
   must investigate or clarify first, review for judging another stage's
-  work, design for designing structure, interfaces or look and feel, fast
-  for small quick steps such as reporting. Code is defined work. A stage
+  work, design for designing structure, interfaces or look and feel, vision for
+  reading images and other visual input, fast for small quick steps such as
+  reporting. (A stage's `model_role` is not the workflow plan's stage
+  "role" of plan, work, make, check or report.) Code is defined work. A stage
   that makes or reads media has no role: it names the one model that handles
   its types in {"models": [{"model": "<bare name>"}], ...} and, where
   find_models lists none for a type (sound effects, music, video), another
@@ -608,7 +610,7 @@ same. Build it as Leviath runs media:
   stage that draws sees the references that keep the look consistent: a
   character's sheet, a location's plate, the level it is for. What each item
   says (its fields and links) arrives in `task`.
-- A planning stage (role defined) first: it reads `task`, the
+- A planning stage (model_role open: planning for an open ask) first: it reads `task`, the
   references and `findings`, and writes the prompt for the file to a
   "pinned" region such as "brief" (context_write), naming what must stay
   consistent. Its edge on gates with {"require_region_updated": "brief"}.

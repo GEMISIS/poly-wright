@@ -85,7 +85,7 @@ regions = [
 [[graph.stages]]
 name = "study"
 description = "Work backwards from the real files, items and commands to the jobs that recur"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 16
@@ -143,7 +143,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "jobs"
 description = "Hand back the jobs"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

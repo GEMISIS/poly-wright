@@ -1,7 +1,7 @@
 //! Expanding a graph's stage roles into Leviath's model lists.
 //!
-//! A graph PolyWright writes names a `role` per stage (and `reviews` on a
-//! review stage) instead of a `models` list. [`expand`] fills each stage's
+//! A graph PolyWright writes names a `model_role` per stage (and `reviews` on
+//! a review stage) instead of a `models` list. [`expand`] fills each stage's
 //! `model.models` from the role table and removes the two keys, which
 //! Leviath's `ModelChoice` and stage reject.
 
@@ -26,6 +26,29 @@ pub enum ExpandError {
         stage: String,
         /// The stage it names.
         reviewed: String,
+    },
+    /// A stage uses `role`, the spelling before `model_role`; the creator's
+    /// workflow stages use `role` for something else.
+    #[error("stage `{0}` has a `role` key; a stage's model role is `model_role`")]
+    OldRoleKey(String),
+    /// A review stage reviews itself.
+    #[error("review stage `{0}` reviews itself; name the stage whose work it judges")]
+    SelfReview(String),
+    /// A stage's `model` is not an object.
+    #[error("stage `{stage}` has a `model` that is {found}, not an object")]
+    BadModelShape {
+        /// The stage.
+        stage: String,
+        /// What its `model` is.
+        found: String,
+    },
+    /// A stage's `reviews` is not a stage name.
+    #[error("stage `{stage}` has `reviews` {found}, not a stage name")]
+    BadReviews {
+        /// The stage.
+        stage: String,
+        /// What its `reviews` is.
+        found: String,
     },
     /// A stage names a role that does not exist.
     #[error("stage `{stage}` names the role `{role}`; the roles are {known}")]
@@ -52,7 +75,10 @@ fn head_of(stage: &Value) -> Option<&str> {
 /// `stage`'s role and the stage it reviews, when it names a role.
 fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError> {
     let name = name_of(stage);
-    let Some(word) = stage.get("role") else {
+    if stage.get("role").is_some() {
+        return Err(ExpandError::OldRoleKey(name));
+    }
+    let Some(word) = stage.get("model_role") else {
         return Ok(None);
     };
     let word = word
@@ -63,10 +89,29 @@ fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError
         role: word,
         known: Role::ALL.map(Role::word).join(", "),
     })?;
-    if stage["model"].get("models").is_some() {
+    let model = &stage["model"];
+    if !model.is_null() && !model.is_object() {
+        return Err(ExpandError::BadModelShape {
+            stage: name,
+            found: model.to_string(),
+        });
+    }
+    if model.get("models").is_some() {
         return Err(ExpandError::Both(name));
     }
-    let reviews = stage["reviews"].as_str().map(str::to_string);
+    let reviews = match stage.get("reviews") {
+        None => None,
+        Some(Value::String(reviewed)) if *reviewed == name => {
+            return Err(ExpandError::SelfReview(name));
+        }
+        Some(Value::String(reviewed)) => Some(reviewed.clone()),
+        Some(other) => {
+            return Err(ExpandError::BadReviews {
+                stage: name,
+                found: other.to_string(),
+            });
+        }
+    };
     Ok(Some((role, reviews)))
 }
 
@@ -94,7 +139,7 @@ fn reviewers(
         .collect())
 }
 
-/// Fill every stage of `graph` that names a `role` with its models, and
+/// Fill every stage of `graph` that names a `model_role` with its models, and
 /// say which role each one has.
 ///
 /// A stage's `models` become the role's bare names, best first; a review
@@ -102,12 +147,13 @@ fn reviewers(
 /// first model after the others. Reviews are filled after every other
 /// stage, so a review reads its author's list wherever the author stands;
 /// a review of a review reads that one as it stands. Stages without a
-/// `role` are left as they are.
+/// `model_role` are left as they are.
 ///
 /// # Errors
 ///
 /// A stage that names a role and lists models, a role word that is not one,
-/// a review that names no stage or one the graph does not have.
+/// the old `role` key, a `model` or `reviews` of the wrong shape, a review
+/// that names no stage, itself, or one the graph does not have.
 pub fn expand(graph: &mut Value) -> Result<Vec<StageRole>, ExpandError> {
     let Some(stages) = graph.get_mut("stages").and_then(Value::as_array_mut) else {
         return Ok(Vec::new());
@@ -132,7 +178,7 @@ pub fn expand(graph: &mut Value) -> Result<Vec<StageRole>, ExpandError> {
             let stage = &mut stages[index];
             stage["model"]["models"] = Value::Array(entries);
             stage.as_object_mut().into_iter().for_each(|object| {
-                object.remove("role");
+                object.remove("model_role");
                 object.remove("reviews");
             });
         }

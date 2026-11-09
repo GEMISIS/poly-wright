@@ -68,11 +68,18 @@ pub(crate) fn step_model() -> Value {
            "allow_user_default": false, "effort": "low"})
 }
 
-/// The model the plan step runs on: the open role's list, with the rest of
-/// what the design's text model declares (its effort) kept.
+/// The model the plan step runs on: the design's text model as declared (a
+/// project specialist's own choice, or the user's), and only when it lists
+/// no models the open role's list, with the rest of what it declares (its
+/// effort) kept.
 pub(crate) fn plan_model(text: Value) -> Value {
+    let declared = text["models"]
+        .as_array()
+        .is_some_and(|list| !list.is_empty());
     let mut model = text;
-    model["models"] = Value::Array(roles::table().entries(Role::Open));
+    if !declared {
+        model["models"] = Value::Array(roles::table().entries(Role::Open));
+    }
     model
 }
 

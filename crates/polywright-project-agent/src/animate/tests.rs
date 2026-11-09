@@ -277,7 +277,7 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
     );
     assert_eq!(
         stage(&graph, "plan")["model"]["models"][0]["model"],
-        "claude-opus-5.5"
+        "muse-spark-1.3"
     );
     // The design's references stay; its own working space is replaced.
     let regions: Vec<&str> = graph["layout"]["regions"]
@@ -582,7 +582,7 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
     let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
     assert_eq!(
         stage(&graph, "plan")["model"]["models"][0]["model"],
-        "claude-opus-5.5"
+        "muse-wonder-1.0"
     );
     // Every defined step runs on Spark, at low effort.
     for name in [
@@ -672,8 +672,8 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
     let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
     assert_eq!(
         stage(&graph, "plan")["model"]["models"][0]["model"],
-        "claude-opus-5.5",
-        "the one open step runs on the open role"
+        "muse-wonder-1.0",
+        "the one open step keeps the design's model"
     );
     for name in [
         "load_walk_left_1",
@@ -700,4 +700,18 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
     // reference frames, and nothing of the task's context.
     let draw = shown(&graph, "draw_walk_left_1");
     assert_eq!(draw, ["artwork", "brief", "reference"]);
+}
+
+#[test]
+fn a_design_that_declares_no_text_models_plans_on_the_open_role() {
+    use polywright_core::capability::roles::{Role, table};
+    let open = json!(table().entries(Role::Open));
+    let mut design = artist_graph();
+    design["stages"][0]["model"] = json!({"effort": "high"});
+    let planned = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(stage(&planned, "plan")["model"]["models"], open);
+    assert_eq!(stage(&planned, "plan")["model"]["effort"], "high");
+    design["stages"][0]["model"] = json!({"models": [], "effort": "low"});
+    let planned = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(stage(&planned, "plan")["model"]["models"], open);
 }

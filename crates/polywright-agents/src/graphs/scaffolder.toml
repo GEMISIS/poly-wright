@@ -153,7 +153,7 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Check what exists and what is installed, then plan the starting setup"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 # No shell: a plan stage that can run commands can create the project in one
 # command line, and then build, whose edge needs recorded writes, writes every
@@ -255,7 +255,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "build"
 description = "Create the starting setup, with its README when it helps"
-role = "defined"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
 max_iterations = 50
@@ -337,7 +337,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "verify"
 description = "Check the setup against the plan, and run its check command when it has one"
-role = "review"
+model_role = "review"
 reviews = "build"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
@@ -399,7 +399,7 @@ carry = { compact = { prompt = "Summarize the required fixes as a numbered list.
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-role = "open"
+model_role = "open"
 model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "list_dir", "context_append", "context_read"]
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
@@ -427,7 +427,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what was set up"
-role = "fast"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

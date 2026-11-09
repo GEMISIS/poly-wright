@@ -345,7 +345,7 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
         models("draw_2"),
         json!([{"model": "muse-image-1.0"}, {"model": "gpt-image-1-mini"}])
     );
-    assert_eq!(models("plan")[0]["model"], "claude-opus-5.5");
+    assert_eq!(models("plan")[0]["model"], "muse-spark-1.3");
     for name in ["keep_1", "report"] {
         assert_eq!(
             models(name),
