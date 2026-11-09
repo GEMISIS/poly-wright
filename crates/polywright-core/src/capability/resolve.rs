@@ -216,7 +216,7 @@ pub fn bare_id(model: &str) -> &str {
 
 /// Where `provider` stands in the user's order; one it leaves out comes
 /// after every one it names.
-fn place(order: &[String], provider: &str) -> usize {
+pub fn place(order: &[String], provider: &str) -> usize {
     order
         .iter()
         .position(|named| named == provider)
@@ -290,14 +290,38 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             return chosen(best);
         }
     }
-    if let Some(offer) = offer(need, &needs, catalog, scope) {
+    // PolyWright's own work runs only on its own lists: what they can't do
+    // goes to an agent, never to a provider to connect.
+    if scope == Scope::InApp {
+        let mime = first_unhandled(&needs, catalog.models);
+        return StagePick::Offload { mime };
+    }
+    if let Some(offer) = offer(need, &needs, catalog) {
         return StagePick::Connect { offer };
     }
-    let mime = first_unhandled(&needs, catalog.models);
-    match scope {
-        Scope::InApp => StagePick::Offload { mime },
-        Scope::Agent => StagePick::Unknown { mime },
+    StagePick::Unknown {
+        mime: first_unhandled(&needs, catalog.models),
     }
+}
+
+/// The models PolyWright's own work in the app ([`Scope::InApp`]) may run
+/// on: the configured models of `models` whose bare name is on the Project
+/// Agent's own lists (the open and vision roles') or is `asked`, the model
+/// the user picked. A caller resolving in the app passes these alone, so
+/// what none of them handles goes to an agent.
+pub fn in_app_pool(models: &[ModelInfo], asked: Option<&str>) -> Vec<ModelInfo> {
+    let table = roles::table();
+    let mut own = table.names(Role::Open);
+    own.extend(table.names(Role::Vision));
+    let asked = asked.map(bare_id);
+    models
+        .iter()
+        .filter(|model| {
+            let id = bare_id(&model.model);
+            model.configured && (own.iter().any(|named| named == id) || asked == Some(id))
+        })
+        .cloned()
+        .collect()
 }
 
 /// The first model of the role list of `need`'s clarity that one of
@@ -394,12 +418,7 @@ fn chosen(model: &ModelInfo) -> StagePick {
 /// The best provider to connect for `needs`, with every one of its models
 /// that fits, best first; `None` when no provider the user could connect
 /// has one.
-fn offer(
-    stage: &StageNeed,
-    needs: &[ContentNeed],
-    catalog: &Catalog<'_>,
-    scope: Scope,
-) -> Option<ProviderOffer> {
+fn offer(stage: &StageNeed, needs: &[ContentNeed], catalog: &Catalog<'_>) -> Option<ProviderOffer> {
     let fits = |needs: &[ContentNeed]| -> Vec<&ModelInfo> {
         let mut fitting: Vec<&ModelInfo> = catalog
             .models
@@ -422,7 +441,7 @@ fn offer(
         .cloned()
         .collect();
     let mut fitting = fits(needs);
-    let needs = match fitting.is_empty() && scope == Scope::Agent && !makes.is_empty() {
+    let needs = match fitting.is_empty() && !makes.is_empty() {
         true => {
             fitting = fits(&makes);
             &makes[..]
@@ -435,7 +454,7 @@ fn offer(
         .first()
         .is_some_and(|model| suits_all(model, needs) == Fitness::Verified);
     let table = make_purpose(needs)
-        .filter(|_| scope == Scope::Agent && !verified)
+        .filter(|_| !verified)
         .and_then(|purpose| purposes::offer_for(purpose, catalog.providers));
     if let Some((mut offer, _)) = table {
         offer.models = fitting

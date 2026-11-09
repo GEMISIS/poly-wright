@@ -62,6 +62,22 @@ pub enum ExpandError {
     },
 }
 
+impl ExpandError {
+    /// The stage it is about.
+    pub fn stage(&self) -> &str {
+        match self {
+            Self::Both(stage)
+            | Self::NoReviewed(stage)
+            | Self::OldRoleKey(stage)
+            | Self::SelfReview(stage)
+            | Self::UnknownReviewed { stage, .. }
+            | Self::BadModelShape { stage, .. }
+            | Self::BadReviews { stage, .. }
+            | Self::UnknownRole { stage, .. } => stage,
+        }
+    }
+}
+
 /// The name of `stage`.
 fn name_of(stage: &Value) -> String {
     stage["name"].as_str().unwrap_or_default().to_string()

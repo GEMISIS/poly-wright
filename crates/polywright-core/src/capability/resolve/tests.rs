@@ -590,56 +590,56 @@ fn a_provider_the_order_leaves_out_is_still_named_bare() {
 }
 
 #[test]
-fn polywright_itself_sees_every_provider() {
-    let models = models();
+fn polywright_itself_runs_only_on_its_own_lists() {
+    let mut all = models();
+    let mut gemini_video = texter("google", "gemini-3-pro");
+    gemini_video.input_types.push("video/*".to_string());
+    all.push(gemini_video);
+    let own = in_app_pool(&all, None);
+    // Off the Project Agent's lists, or not set up: not its to run.
+    let ids: Vec<&str> = own.iter().map(|model| model.model.as_str()).collect();
+    assert_eq!(ids, ["meta/muse-spark-1.3", MUSE_SPARK]);
     let providers = providers();
     let order = order();
     let catalog = Catalog {
-        models: &models,
+        models: &own,
         providers: &providers,
         order: &order,
     };
-    // Only Meta's own route reads video in the app.
+    // Muse Spark, on the vision list, reads video on Meta's own route.
     let watch = need("watch", &["video/*"], &[], true);
     assert_eq!(
         resolve(&watch, &catalog, Scope::InApp),
         pick(META, MUSE_SPARK)
     );
-    // Making pictures in the app runs on any provider's model, as an
-    // agent's stage does.
-    let draw = need("draw", &[], &["image/*"], false);
-    assert_eq!(
-        resolve(&draw, &catalog, Scope::InApp),
-        resolve(&draw, &catalog, Scope::Agent)
-    );
-    // Making video offers Google, which nothing set up stands in for.
-    let film = need("film", &[], &["video/*"], false);
-    let StagePick::Connect { offer } = resolve(&film, &catalog, Scope::InApp) else {
-        unreachable!("film should offer a provider")
+    // Gemini reads video for Google, but is on none of its lists: an agent
+    // does it, and nothing is offered to connect.
+    let without = in_app_pool(&all[3..], None);
+    let catalog = Catalog {
+        models: &without,
+        ..catalog
     };
-    assert_eq!(offer.provider.id, "google");
-    // What nothing PolyWright knows of makes goes to an agent.
-    let sculpt = need("sculpt", &[], &["model/*"], false);
     assert_eq!(
-        resolve(&sculpt, &catalog, Scope::InApp),
+        resolve(&watch, &catalog, Scope::InApp),
         StagePick::Offload {
-            mime: "model/*".to_string()
+            mime: "video/*".to_string()
         }
     );
-    // With Meta not set up, the app offers to connect it.
-    let unset: Vec<ModelInfo> = models.into_iter().map(off).collect();
-    let meta = provider(META, ProviderAuth::ApiKey, false);
+    // Gemini on its lists, set up, reads it in the app.
+    let mut argon = texter("google", "gemini-4-argon");
+    argon.input_types.push("video/*".to_string());
+    let listed = in_app_pool(&[argon], None);
     let catalog = Catalog {
-        models: &unset,
-        providers: std::slice::from_ref(&meta),
-        order: &order,
+        models: &listed,
+        ..catalog
     };
-    let offered = resolve(&need("plan", &[], &[], true), &catalog, Scope::InApp);
-    let StagePick::Connect { offer } = &offered else {
-        unreachable!("{offered:?}")
-    };
-    assert_eq!(offer.provider, meta);
-    assert_eq!(offered.name().as_deref(), Some("muse-spark-1.3"));
+    assert_eq!(
+        resolve(&watch, &catalog, Scope::InApp),
+        pick("google", "gemini-4-argon")
+    );
+    // The model the user picked is the Project Agent's too.
+    let picked = in_app_pool(&all, Some("google/gemini-3-pro"));
+    assert!(picked.iter().any(|model| model.model == "gemini-3-pro"));
 }
 
 #[test]

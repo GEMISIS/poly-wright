@@ -34,7 +34,7 @@ fn order() -> Vec<String> {
 }
 
 fn review(graph: &Value) -> Vec<String> {
-    listed(&graph["stages"][1])
+    listed(graph, "check").expect("the review stage")
 }
 
 fn run(models: &[ModelInfo]) -> (Value, Vec<SameFamily>) {
@@ -137,15 +137,8 @@ fn nothing_served_leaves_the_review_as_expanded() {
     assert!(same.is_empty());
 }
 
-#[test]
-fn a_model_the_user_asked_for_stays_at_the_head() {
-    let (mut graph, roles) = graph();
-    let mut models = graph["stages"][1]["model"]["models"]
-        .as_array()
-        .cloned()
-        .expect("models");
-    models.insert(0, json!("o3-pro"));
-    graph["stages"][1]["model"]["models"] = Value::Array(models);
+/// Only OpenAI's models served: a review on the role list moves off them.
+fn openai_only<T>(test: impl FnOnce(&Catalog<'_>) -> T) -> T {
     let order = order();
     let served = [text("openai", "gpt-6.1-sol"), text("openai", "o3-pro")];
     let catalog = Catalog {
@@ -153,9 +146,56 @@ fn a_model_the_user_asked_for_stays_at_the_head() {
         providers: &[],
         order: &order,
     };
-    let same = repartition(&mut graph, &roles, &[], &catalog);
-    assert_eq!(review(&graph)[0], "o3-pro");
-    assert_eq!(same.len(), 1);
+    test(&catalog)
+}
+
+/// `graph`'s review stage listing `names`.
+fn listing(graph: &mut Value, names: &[String]) {
+    let entries: Vec<Value> = names.iter().map(|name| json!({"model": name})).collect();
+    graph["stages"][1]["model"]["models"] = Value::Array(entries);
+}
+
+#[test]
+fn an_untouched_review_list_or_partition_is_re_partitioned() {
+    // As expanded.
+    let (mut graph, roles) = graph();
+    openai_only(|catalog| repartition(&mut graph, &roles, &[], catalog));
+    assert_eq!(review(&graph)[0], "claude-opus-5.5");
+    assert_eq!(
+        families(&review(&graph)).last().map(String::as_str),
+        Some("openai")
+    );
+    // As a partition saved earlier, by another maker.
+    let (mut graph, roles) = self::graph();
+    let partition: Vec<String> = table()
+        .reviewer_list(Some("google"))
+        .iter()
+        .map(|model| model.id.clone())
+        .collect();
+    listing(&mut graph, &partition);
+    openai_only(|catalog| repartition(&mut graph, &roles, &[], catalog));
+    assert_eq!(
+        families(&review(&graph)).last().map(String::as_str),
+        Some("openai")
+    );
+}
+
+#[test]
+fn a_review_list_the_user_trimmed_or_reordered_is_left_as_saved() {
+    let full = table().names(Role::Review);
+    let trimmed = full[..3].to_vec();
+    let mut reordered = full.clone();
+    reordered.swap(0, 1);
+    let mut asked = vec!["o3-pro".to_string()];
+    asked.extend(full);
+    for edited in [trimmed, reordered, asked] {
+        let (mut graph, roles) = graph();
+        listing(&mut graph, &edited);
+        let before = graph.clone();
+        let same = openai_only(|catalog| repartition(&mut graph, &roles, &[], catalog));
+        assert_eq!(graph, before, "{edited:?}");
+        assert!(same.is_empty());
+    }
 }
 
 #[test]
@@ -223,7 +263,8 @@ fn the_effective_head_honours_what_the_stage_reads() {
         reads: vec!["image/png".to_string()],
         ..StageNeed::default()
     };
-    let head = effective_head(&graph["stages"][0], &looks, &catalog).expect("served");
+    let plan = listed(&graph, "plan").expect("the plan stage");
+    let head = effective_head(&plan, &looks, &catalog).expect("served");
     assert_eq!(head.model, "gpt-6.1-sol");
     let mut moved = graph.clone();
     let roles = self::graph().1;
@@ -244,7 +285,8 @@ fn the_route_the_order_puts_first_is_the_one_judged() {
         providers: &[],
         order: &["meta".to_string(), "openrouter".to_string()],
     };
-    let stage = json!({"model": {"models": [{"model": "muse-spark"}]}});
-    let head = effective_head(&stage, &StageNeed::default(), &one).expect("served");
+    let names = ["muse-spark".to_string()];
+    let head = effective_head(&names, &StageNeed::default(), &one).expect("served");
     assert_eq!(head.provider, "meta");
+    assert!(effective_head(&[], &StageNeed::default(), &one).is_none());
 }

@@ -8,12 +8,15 @@
 //! [`repartition`] reads the catalog at dispatch: the author's **effective
 //! head** ([`effective_head`]) is the first model of its list a configured
 //! provider serves, and the review list is re-ordered by that model's maker.
+//! A review list the user changed (trimmed, reordered, replaced) is no
+//! review role list any more, and is left exactly as saved.
 
 use serde_json::{Value, json};
 
 use super::{Role, StageRole, table};
 use crate::capability::ModelInfo;
-use crate::capability::resolve::{Catalog, StageNeed, bare_id};
+use crate::capability::resolve::{Catalog, StageNeed, bare_id, place};
+use crate::specialist::stage_models;
 
 /// A review stage that still runs on its author's family once
 /// re-partitioned: only that family is connected.
@@ -38,36 +41,19 @@ impl SameFamily {
     }
 }
 
-/// The bare names of `stage`'s `model.models`, in order: an entry is
-/// `{"model": ...}` or a bare string.
-fn listed(stage: &Value) -> Vec<String> {
-    stage["model"]["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry["model"].as_str().or_else(|| entry.as_str()))
-        .map(|name| bare_id(name).to_string())
-        .collect()
-}
-
-/// Where `provider` stands in `order`; one it leaves out comes last.
-fn place(order: &[String], provider: &str) -> usize {
-    order
-        .iter()
-        .position(|named| named == provider)
-        .unwrap_or(order.len())
-}
-
-/// The first of `names` that a configured model in `catalog` serves and
-/// that runs `need`, as the catalog entry on the provider the user's order
-/// puts first.
-fn first_served<'a>(
+/// The model a list of `names` (bare, best first) effectively runs on: the
+/// first that a configured model in `catalog` serves and that runs `need`
+/// (what it reads, writes, and whether it browses), as the catalog entry on
+/// the provider the user's order puts first. `None` when none is served.
+pub fn effective_head<'a>(
     names: &[String],
     need: &StageNeed,
     catalog: &Catalog<'a>,
 ) -> Option<&'a ModelInfo> {
     let content = need.content();
+    let roles = table();
     names.iter().find_map(|name| {
+        let name = roles.canonical(name);
         catalog
             .models
             .iter()
@@ -77,29 +63,17 @@ fn first_served<'a>(
     })
 }
 
-/// The model `stage` effectively runs on: the first of its `model.models`
-/// that a configured provider serves, honouring what `need` reads, writes
-/// and whether it browses, on the provider the user's order puts first.
-/// `None` when no entry is served.
-pub fn effective_head<'a>(
-    stage: &Value,
-    need: &StageNeed,
-    catalog: &Catalog<'a>,
-) -> Option<&'a ModelInfo> {
-    first_served(&listed(stage), need, catalog)
-}
-
 /// The maker of the catalog entry `model`.
 fn family(model: &ModelInfo) -> String {
     table().maker_of_route(&model.provider, &model.model)
 }
 
-/// The stage of `graph` called `name`.
-fn stage<'a>(graph: &'a Value, name: &str) -> Option<&'a Value> {
-    graph["stages"]
-        .as_array()?
-        .iter()
-        .find(|stage| stage["name"] == name)
+/// The bare names the stage `name` of `graph` lists, when it has one.
+fn listed(graph: &Value, name: &str) -> Option<Vec<String>> {
+    stage_models(graph)
+        .into_iter()
+        .find(|stage| stage.stage == name)
+        .map(|stage| stage.models)
 }
 
 /// The need of the stage `name`: the one `needs` gives, else a text stage's.
@@ -117,13 +91,13 @@ fn need_of(needs: &[StageNeed], name: &str) -> StageNeed {
 /// Re-partition each review stage of `graph` that `roles` names by the
 /// maker its author effectively runs on in `catalog`.
 ///
-/// For each `StageRole { role: Review, reviews: Some(author) }`, the
-/// review's `model.models` become the review list with the maker of the
-/// author's [`effective_head`] last. Models the review lists that are no
-/// part of the review role (ones the user asked for) stay at its head; a
-/// review that lists no model of the review role is the user's choice and
-/// is left as it is, as is one whose author no configured provider serves.
-/// `needs` describe the stages (a stage they leave out works in text).
+/// For each `StageRole { role: Review, reviews: Some(author) }` whose
+/// review still lists the review role's models (as they stand, or as a
+/// partition of them: [`super::Roles::is_role_list`]), the review's
+/// `model.models` become the review list with the maker of the author's
+/// [`effective_head`] last. A review list the user changed is left as it
+/// is, as is a review whose author no configured provider serves. `needs`
+/// describe the stages (a stage they leave out works in text).
 ///
 /// Returns each review that still runs on its author's family, so the user
 /// can be told only that family is connected.
@@ -134,41 +108,31 @@ pub fn repartition(
     catalog: &Catalog<'_>,
 ) -> Vec<SameFamily> {
     let table = table();
-    let reviewers = table.names(Role::Review);
     let mut same = Vec::new();
     for role in roles.iter().filter(|role| role.role == Role::Review) {
         let Some(author) = role.reviews.as_deref() else {
             continue;
         };
-        let Some(written) = stage(graph, author) else {
+        let Some(written) = listed(graph, author) else {
             continue;
         };
-        let Some(head) = effective_head(written, &need_of(needs, author), catalog) else {
+        let Some(head) = effective_head(&written, &need_of(needs, author), catalog) else {
             continue;
         };
         let author_family = family(head);
-        let Some(review) = stage(graph, &role.stage) else {
+        let Some(current) = listed(graph, &role.stage) else {
             continue;
         };
-        let current = listed(review);
-        if !current.iter().any(|name| reviewers.contains(name)) {
+        if table.is_role_list(&current) != Some(Role::Review) {
             continue;
         }
-        let asked: Vec<String> = current
-            .into_iter()
-            .filter(|name| !reviewers.contains(name))
-            .collect();
-        let names: Vec<String> = asked
-            .into_iter()
-            .chain(
-                table
-                    .reviewer_list(Some(&author_family))
-                    .iter()
-                    .map(|model| model.id.clone()),
-            )
+        let names: Vec<String> = table
+            .reviewer_list(Some(&author_family))
+            .iter()
+            .map(|model| model.id.clone())
             .collect();
         let need = need_of(needs, &role.stage);
-        let runs = first_served(&names, &need, catalog).map(family);
+        let runs = effective_head(&names, &need, catalog).map(family);
         if runs.as_deref() == Some(author_family.as_str()) {
             same.push(SameFamily {
                 review: role.stage.clone(),
