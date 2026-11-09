@@ -1,7 +1,15 @@
 //! What PolyWright needs to be ready, as the worker last reported it, and
 //! the setup changes the user is waiting on.
 
+mod providers;
+
+use std::collections::BTreeMap;
+
 use polywright_core::setup::{BackendStatus, SetupReport};
+
+pub(crate) use providers::{
+    KEY_NOT_FOUND, NoteKind, ProviderNote, ProviderPending, SIGN_IN_NOT_SEEN, STOPPED_WAITING,
+};
 
 /// What the shell knows about setup.
 #[derive(Debug, Default)]
@@ -10,17 +18,20 @@ pub(crate) struct SetupState {
     pub(crate) report: Option<SetupReport>,
     /// Whether a report was asked for and has not arrived.
     pub(crate) loading: bool,
-    /// Whether a settings change (autonomy, model, credential source) waits
-    /// for the worker to report it saved.
+    /// Whether a settings change (autonomy, model) waits for the worker to
+    /// report it saved.
     pub(crate) saving: bool,
-    /// Whether an API key is being stored.
-    pub(crate) saving_key: bool,
+    /// What each provider waits on, by its id. Only that provider's
+    /// command ends it: its [`Event::ProviderDone`](polywright_core::Event::ProviderDone)
+    /// or a refusal about it, never another report.
+    pub(crate) providers: BTreeMap<String, ProviderPending>,
+    /// What to tell the user about each provider, by its id, until they
+    /// act on it again.
+    pub(crate) notes: BTreeMap<String, ProviderNote>,
     /// Whether `.polywright/` is being created.
     pub(crate) initializing_state: bool,
     /// Whether the project is being made a git repository.
     pub(crate) initializing_git: bool,
-    /// Whether Meta is being added to Leviath's provider preference.
-    pub(crate) preferring_meta: bool,
     /// Why the last settings or setup command was refused, until the user
     /// sends another.
     pub(crate) refusal: Option<String>,
@@ -39,11 +50,20 @@ pub(crate) struct Missing {
 }
 
 impl SetupState {
-    /// A report arrived: everything waiting on one is settled. A refusal
-    /// stays on show, since the worker sends a fresh report after one.
+    /// A report arrived: the settings changes waiting on one are settled.
+    /// What each provider waits on is not: only its own command ends it. A
+    /// note asking to check again goes once the report shows its provider
+    /// connected. A refusal stays on show, since the worker sends a fresh
+    /// report after one.
     pub(crate) fn loaded(&mut self, report: SetupReport) {
+        let mut notes = std::mem::take(&mut self.notes);
+        notes.retain(|id, note| {
+            note.kind != NoteKind::CheckAgain || !providers::connected_in(&report, id)
+        });
         *self = Self {
             report: Some(report),
+            providers: std::mem::take(&mut self.providers),
+            notes,
             refusal: self.refusal.take(),
             state_refused: self.state_refused,
             ..Self::default()
@@ -56,10 +76,8 @@ impl SetupState {
         self.state_refused = self.initializing_state;
         self.loading = false;
         self.saving = false;
-        self.saving_key = false;
         self.initializing_state = false;
         self.initializing_git = false;
-        self.preferring_meta = false;
         self.refusal = Some(message);
     }
 
@@ -90,10 +108,10 @@ impl SetupState {
 /// Everything `report` says is missing, in the order to fix it.
 pub(crate) fn missing(report: &SetupReport) -> Vec<Missing> {
     let mut missing = Vec::new();
-    if report.credentials.found.is_none() {
+    if !report.connected {
         missing.push(Missing {
             what: "Connect a model so the Project Agent can talk with you.",
-            detail: report.credentials.detail.clone(),
+            detail: polywright_core::providers::connect_sentence(),
         });
     }
     match &report.backend {

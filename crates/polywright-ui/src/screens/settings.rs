@@ -35,7 +35,7 @@ pub enum SettingsSection {
     General,
     /// Desktop notifications while PolyWright is in the background.
     Notifications,
-    /// The model and its key.
+    /// The providers PolyWright connects to, and the model override.
     Model,
     /// Finding a model for some content: a request the provider scout
     /// answers, connecting what it finds in Leviath.
@@ -81,7 +81,7 @@ impl SettingsSection {
         match self {
             Self::General => "General",
             Self::Notifications => "Notifications",
-            Self::Model => "Model",
+            Self::Model => "Providers & model",
             Self::Media => "Models & media",
             Self::Project => "This project",
             Self::Workspace => "Workspace",

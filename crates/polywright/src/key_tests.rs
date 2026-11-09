@@ -1,34 +1,46 @@
 use polywright_core::Event;
-use polywright_core::setup::{KeyOrigin, SetupReport};
+use polywright_core::capability::ProviderAuth;
+use polywright_core::providers;
+use polywright_core::setup::{KeyOrigin, ProviderReport, SetupReport};
 use polywright_core::worker::NoticeLevel;
 
 use super::*;
 use crate::fakes::{ClosedPipe, FakeService, Step, ready_report};
 
 fn secret() -> Secret {
-    Secret::new("sk-test".to_string())
+    Secret::new("sk-or-0123456789".to_string())
 }
 
-/// A report after storing, with the key found at `found`. Storing never
+fn openrouter() -> &'static ProviderEntry {
+    providers::entry("openrouter").unwrap()
+}
+
+/// A report after storing, with OpenRouter's row at `state`. Storing never
 /// checks Leviath, so its status is still unknown.
-fn report(found: Option<KeyOrigin>) -> SetupReport {
+fn report(state: ProviderCredential) -> SetupReport {
     let mut report = ready_report();
     report.backend = polywright_core::setup::BackendStatus::Unknown;
-    report.credentials.found = found;
-    report.credentials.detail = "Leviath reads keychain items only with credential_store = \
-                                 \"keychain\"."
-        .to_string();
+    report.providers = vec![ProviderReport {
+        id: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+        auth: ProviderAuth::ApiKey,
+        state,
+        is_default: true,
+        is_ready_for_specialists: false,
+    }];
     report
 }
 
-/// A service that answers every settings command with a Setup refresh in
-/// which the key is found at `found`.
-fn refreshing(found: Option<KeyOrigin>) -> FakeService {
+fn found(origin: KeyOrigin) -> ProviderCredential {
+    ProviderCredential::Key { origin }
+}
+
+/// A service that answers the store with a Setup refresh in which the key
+/// is at `state`.
+fn refreshing(state: ProviderCredential) -> FakeService {
     FakeService::new(
         move |command| match command {
-            Command::StoreApiKey { .. } | Command::SetCredentialSource(_) => {
-                vec![Event::Setup(report(found.clone()))]
-            }
+            Command::StoreProviderKey { .. } => vec![Event::Setup(report(state.clone()))],
             _ => Vec::new(),
         },
         Vec::new(),
@@ -40,12 +52,12 @@ struct Outcome {
     out: String,
 }
 
-fn store(service: &FakeService, share: bool) -> Outcome {
+fn store(service: &FakeService) -> Outcome {
     let link = service.link();
     let mut out = Vec::new();
     let result = run(
         secret(),
-        share,
+        openrouter(),
         &link,
         &|| service.wait(),
         &mut out,
@@ -66,7 +78,7 @@ fn usage(result: anyhow::Result<Secret>) -> UsageError {
 
 #[test]
 fn the_key_is_one_word_from_stdin() {
-    let key = read_key(&mut &b"  sk-test \n"[..], false).unwrap();
+    let key = read_key(&mut &b"  sk-or-0123456789 \n"[..], false).unwrap();
     assert_eq!(key, secret());
 }
 
@@ -95,60 +107,78 @@ fn unreadable_stdin_is_a_failure_not_a_usage_error() {
 }
 
 #[test]
-fn a_shared_key_is_stored_once_and_reported() {
-    let service = refreshing(Some(KeyOrigin::LeviathKeychain));
-    let outcome = store(&service, true);
+fn only_a_shown_provider_takes_a_key() {
+    assert_eq!(provider("openrouter").unwrap().id, "openrouter");
+    for hidden in ["meta", "nobody"] {
+        let err = provider(hidden).unwrap_err();
+        assert_eq!(
+            err.downcast::<UsageError>().unwrap(),
+            UsageError(provider_commands::UNKNOWN_PROVIDER.to_string())
+        );
+    }
+}
+
+#[test]
+fn a_key_is_stored_once_for_its_provider_and_reported() {
+    let service = refreshing(found(KeyOrigin::LeviathFile));
+    let outcome = store(&service);
     outcome.result.unwrap();
     assert_eq!(
         *service.commands.borrow(),
-        [Command::StoreApiKey {
+        [Command::StoreProviderKey {
+            provider: "openrouter".to_string(),
             key: secret(),
-            share_with_leviath: true,
         }]
     );
     assert_eq!(
         outcome.out,
-        "Stored the API key for PolyWright, and gave it to Leviath through its own settings so \
-         specialists can use it.\n\
-         PolyWright finds a key in Leviath's keychain item.\n\
-         Leviath reads keychain items only with credential_store = \"keychain\".\n"
+        "Stored the OpenRouter key.\nPolyWright finds it in Leviath's credentials file.\n"
     );
-}
-
-#[test]
-fn an_unshared_key_switches_polywright_to_its_own_key() {
-    let service = refreshing(Some(KeyOrigin::PolyWrightKeychain));
-    let outcome = store(&service, false);
-    outcome.result.unwrap();
-    assert_eq!(
-        *service.commands.borrow(),
-        [
-            Command::StoreApiKey {
-                key: secret(),
-                share_with_leviath: false,
-            },
-            Command::SetCredentialSource(CredentialSource::PolyWright),
-        ]
-    );
-    assert!(
-        outcome.out.starts_with(
-            "Stored the API key for PolyWright only, and switched PolyWright to reading its own \
-             key.\nPolyWright finds a key in PolyWright's keychain item.\n"
-        ),
-        "{}",
-        outcome.out
-    );
+    assert!(!outcome.out.contains("sk-or"), "the key is never printed");
 }
 
 #[test]
 fn a_key_that_is_still_not_found_fails() {
-    let outcome = store(&refreshing(None), true);
+    let missing = ProviderCredential::Missing {
+        detail: "nothing there".to_string(),
+    };
+    let outcome = store(&refreshing(missing));
     assert_eq!(
         outcome.result.unwrap_err().to_string(),
-        "the key was stored, but PolyWright still finds none: Leviath reads keychain items \
-         only with credential_store = \"keychain\"."
+        "the key was stored, but PolyWright still finds none: nothing there"
     );
     assert_eq!(outcome.out, "");
+    let locked = ProviderCredential::StoreUnavailable {
+        detail: "locked".to_string(),
+    };
+    assert!(
+        store(&refreshing(locked))
+            .result
+            .unwrap_err()
+            .to_string()
+            .ends_with(": locked")
+    );
+}
+
+#[test]
+fn a_report_without_the_providers_key_fails() {
+    let grant = ProviderCredential::Grant {
+        account: None,
+        plan: None,
+    };
+    let none = "the key was stored, but PolyWright still finds none";
+    assert_eq!(
+        stored_text(openrouter(), &report(grant))
+            .unwrap_err()
+            .to_string(),
+        none
+    );
+    assert_eq!(
+        stored_text(openrouter(), &ready_report())
+            .unwrap_err()
+            .to_string(),
+        none
+    );
 }
 
 #[test]
@@ -157,7 +187,7 @@ fn a_refused_store_fails_with_the_service_notice() {
         level: NoticeLevel::Error,
         text: "the OS credential store is unavailable: locked".to_string(),
     }])]);
-    let outcome = store(&service, true);
+    let outcome = store(&service);
     assert_eq!(
         outcome.result.unwrap_err().to_string(),
         "the OS credential store is unavailable: locked"
@@ -165,51 +195,15 @@ fn a_refused_store_fails_with_the_service_notice() {
 }
 
 #[test]
-fn a_refused_source_switch_fails_with_the_service_notice() {
-    let service = FakeService::new(
-        |command| match command {
-            Command::StoreApiKey { .. } => vec![Event::Setup(report(None))],
-            _ => vec![Event::Notice {
-                level: NoticeLevel::Error,
-                text: "settings.toml is read-only".to_string(),
-            }],
-        },
-        Vec::new(),
-    );
-    let outcome = store(&service, false);
-    assert_eq!(
-        outcome.result.unwrap_err().to_string(),
-        "settings.toml is read-only"
-    );
-}
-
-#[test]
-fn a_service_that_stops_fails_at_either_step() {
+fn a_service_that_stops_fails() {
     let service = FakeService::silent(Vec::new());
     let link = service.link();
     service.stop();
     let err = run(
         secret(),
-        true,
+        openrouter(),
         &link,
         &|| service.wait(),
-        &mut Vec::new(),
-        &mut Vec::new(),
-    );
-    assert_eq!(err.unwrap_err().to_string(), headless::SERVICE_STOPPED);
-
-    // Stops right after storing, before the source can be switched.
-    let service = FakeService::silent(Vec::new());
-    let link = service.link();
-    let wait = || {
-        service.emit(Event::Setup(report(None)));
-        service.stop();
-    };
-    let err = run(
-        secret(),
-        false,
-        &link,
-        &wait,
         &mut Vec::new(),
         &mut Vec::new(),
     );
@@ -218,11 +212,11 @@ fn a_service_that_stops_fails_at_either_step() {
 
 #[test]
 fn a_closed_stdout_fails_the_command() {
-    let service = refreshing(Some(KeyOrigin::LeviathKeychain));
+    let service = refreshing(found(KeyOrigin::LeviathKeychain));
     let link = service.link();
     let err = run(
         secret(),
-        true,
+        openrouter(),
         &link,
         &|| service.wait(),
         &mut ClosedPipe,
@@ -231,18 +225,5 @@ fn a_closed_stdout_fails_the_command() {
     assert_eq!(
         format!("{:#}", err.unwrap_err()),
         "could not write the output: broken pipe"
-    );
-}
-
-#[test]
-fn the_report_skips_an_empty_detail() {
-    let mut status =
-        report(Some(KeyOrigin::Environment("META_AI_API_KEY".to_string()))).credentials;
-    status.detail.clear();
-    assert_eq!(
-        stored_text(true, &status).unwrap(),
-        "Stored the API key for PolyWright, and gave it to Leviath through its own settings so \
-         specialists can use it.\n\
-         PolyWright finds a key in the environment variable META_AI_API_KEY.\n"
     );
 }

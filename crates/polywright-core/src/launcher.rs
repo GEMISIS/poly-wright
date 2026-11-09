@@ -10,7 +10,7 @@
 //! event. The service itself lives in the `polywright` crate.
 //!
 //! The launcher also keeps what PolyWright needs from the user before any
-//! project opens: the model's API key, the task runner specialists run on,
+//! project opens: the providers it connects to, the task runner specialists run on,
 //! the user's default autonomy level, and whether first-run setup is done.
 //! Each of those commands answers with the whole [`UserSetup`].
 
@@ -20,9 +20,7 @@ use std::time::SystemTime;
 
 use crate::decision::AutonomyLevel;
 use crate::diagnostics::{BundleFile, BundleItem, BundleRequest, BundleResult, CrashReport};
-use crate::setup::{
-    BackendStatus, CredentialStatus, ProviderPreference, ProviderReport, SpecialistStanding,
-};
+use crate::setup::{BackendStatus, ProviderReport, SpecialistStanding};
 use crate::{Project, Repaint, Secret};
 
 /// A request from the start page, a menu or a project window to the launcher.
@@ -67,19 +65,6 @@ pub enum LauncherCommand {
     /// Check the task runner again, off the launcher's command loop since it
     /// runs programs; answers with [`LauncherEvent::UserSetup`].
     CheckTaskRunner,
-    /// Store the model's API key, then look for it again; answers with
-    /// [`LauncherEvent::UserSetup`], or a refusal about
-    /// [`LauncherSubject::ApiKey`]. Shared, it goes to Leviath as
-    /// [`crate::providers::LEGACY_PROVIDER`]'s key.
-    ///
-    /// Deprecated: replaced by [`LauncherCommand::StoreProviderKey`], and
-    /// removed once the UI sends that instead.
-    StoreApiKey {
-        /// The key, which is never logged.
-        key: Secret,
-        /// Whether specialists use it too.
-        share: bool,
-    },
     /// Change the user's default autonomy level; answers with
     /// [`LauncherEvent::UserSetup`].
     SetAutonomy(AutonomyLevel),
@@ -89,19 +74,10 @@ pub enum LauncherCommand {
     /// Record that the user finished this version of first-run setup;
     /// answers with [`LauncherEvent::UserSetup`].
     SetOnboarding(u32),
-    /// The user confirmed letting specialists use their Meta key: add Meta
-    /// to the end of Leviath's provider preference, a one-way door that
-    /// changes their Leviath setup. Answers with [`LauncherEvent::UserSetup`],
-    /// and a refusal about [`LauncherSubject::MetaPreference`] when Leviath
-    /// did not take it.
-    ///
-    /// Deprecated: replaced by [`LauncherCommand::LetSpecialistsUse`]; it
-    /// acts on [`crate::providers::LEGACY_PROVIDER`] until the UI sends that
-    /// instead.
-    LetSpecialistsUseMeta,
-    /// Store `key` for `provider`; answers with [`LauncherEvent::UserSetup`],
-    /// or a refusal about [`LauncherSubject::ApiKey`]. Replaces
-    /// [`LauncherCommand::StoreApiKey`].
+    /// Store `key` for `provider`; answers with [`LauncherEvent::UserSetup`].
+    /// Like every provider command, it ends with
+    /// [`LauncherEvent::ProviderDone`] after that report, or a refusal about
+    /// [`LauncherSubject::Provider`] when nothing changed.
     StoreProviderKey {
         /// The provider's id.
         provider: String,
@@ -112,8 +88,7 @@ pub enum LauncherCommand {
     /// [`LauncherEvent::UserSetup`].
     ForgetKey(String),
     /// Sign in to the provider in the browser; answers with
-    /// [`LauncherEvent::UserSetup`], or a refusal about
-    /// [`LauncherSubject::SignIn`].
+    /// [`LauncherEvent::UserSetup`].
     SignIn(String),
     /// Sign out of the provider; answers with [`LauncherEvent::UserSetup`].
     SignOut(String),
@@ -121,9 +96,7 @@ pub enum LauncherCommand {
     /// [`LauncherEvent::UserSetup`].
     SetDefaultProvider(String),
     /// The user confirmed letting specialists use the provider; answers with
-    /// [`LauncherEvent::UserSetup`], and a refusal about
-    /// [`LauncherSubject::Preference`] when Leviath did not take it.
-    /// Replaces [`LauncherCommand::LetSpecialistsUseMeta`].
+    /// [`LauncherEvent::UserSetup`].
     LetSpecialistsUse(String),
     /// List what a bug report can hold, with sizes: the system info, the
     /// logs, each crash report, the settings, and, for a project, its
@@ -150,16 +123,13 @@ impl LauncherCommand {
     /// the commands queued behind it.
     ///
     /// The task runner's check runs programs, and so does every provider
-    /// command that reaches Leviath (storing a key shared with specialists,
-    /// forgetting one, signing in or out, choosing the default provider and
+    /// command that reaches Leviath (storing a key, forgetting one, signing in or out, choosing the default provider and
     /// letting specialists use one), and building a bug report, which asks
     /// the task runner for its diagnostics.
     pub fn is_slow(&self) -> bool {
         matches!(
             self,
             Self::CheckTaskRunner
-                | Self::StoreApiKey { share: true, .. }
-                | Self::LetSpecialistsUseMeta
                 | Self::StoreProviderKey { .. }
                 | Self::ForgetKey(_)
                 | Self::SignIn(_)
@@ -243,6 +213,15 @@ pub enum LauncherEvent {
         /// Where the user signs in.
         url: String,
     },
+    /// A provider command finished, after the [`LauncherEvent::UserSetup`]
+    /// that shows what it did.
+    ProviderDone {
+        /// The provider's id.
+        provider: String,
+        /// What the user should know although the change took, in plain
+        /// words.
+        note: Option<String>,
+    },
     /// The launcher could not do what was asked.
     Refused {
         /// What it was asked to do.
@@ -272,25 +251,19 @@ pub enum LauncherSubject {
     Reveal,
     /// The launcher's settings, such as the projects folder.
     Settings,
-    /// Storing the model's API key.
-    ApiKey,
     /// Saving what the user set up: their autonomy level, whether agents
     /// run commands without asking, or that first-run setup is done.
     UserSetup,
-    /// Letting specialists use the user's Meta key.
-    MetaPreference,
-    /// Letting specialists use the named provider.
-    Preference(String),
-    /// Signing in to a provider.
-    SignIn,
+    /// A provider command about the provider with this id: storing or
+    /// forgetting its key, signing in or out, making it the default, or
+    /// letting specialists use it. Nothing changed.
+    Provider(String),
 }
 
 /// What the user has set up, beyond any one project: what the start-up
 /// check and first-run setup look at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserSetup {
-    /// The model's API key: where PolyWright looks, and where it was found.
-    pub credentials: CredentialStatus,
     /// The task runner specialists run on; [`BackendStatus::Unknown`] until
     /// it is first checked.
     pub task_runner: BackendStatus,
@@ -300,10 +273,9 @@ pub struct UserSetup {
     pub run_without_asking: bool,
     /// The version of first-run setup the user finished, if any.
     pub onboarding: Option<u32>,
-    /// Where the user's Meta key stands in Leviath's provider preference,
-    /// which decides whether specialists can run on it;
-    /// [`ProviderPreference::Unknown`] until Leviath is asked.
-    pub meta_preference: ProviderPreference,
+    /// Whether any provider is connected, hidden ones included, so the
+    /// Project Agent can talk. It never says which.
+    pub connected: bool,
     /// Every provider PolyWright shows, with what was found for each.
     pub providers: Vec<ProviderReport>,
     /// The provider the Project Agent runs on.

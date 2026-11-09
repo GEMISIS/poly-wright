@@ -8,7 +8,7 @@
 //! |---|---|
 //! | General | appearance, the background chime, the projects folder |
 //! | Notifications | whether a desktop notification says when setup finishes or a task needs the user |
-//! | Model | the API key, where it is kept, the model |
+//! | Providers & model | each provider: connect it with a key or a sign-in, which one is the default; the model override |
 //! | Models & media | find a model for some content: the provider scout looks, and what it finds is connected in Leviath |
 //! | This project | name, description, kind, tools and the project's own autonomy |
 //! | Workspace | where panel files are kept: in the project, or on this Mac only; in a project that uses git, whether each landed task is committed |
@@ -22,11 +22,13 @@ pub(crate) mod advanced;
 pub(crate) mod autonomy;
 pub(crate) mod general;
 pub(crate) mod media;
-pub(crate) mod model;
+pub(crate) mod model_override;
 pub(crate) mod notifications;
 pub(crate) mod project;
+pub(crate) mod providers;
 pub(crate) mod workspace;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Margin, Ui, vec2};
@@ -38,7 +40,7 @@ use polywright_core::worker::split_details;
 use super::{Out, UiState, setup_checklist};
 use crate::frame_stats::FrameStats;
 use crate::icons::{self, Icon};
-use crate::model::setup::SetupState;
+use crate::model::setup::{NoteKind, SetupState};
 use crate::prefs::Prefs;
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, colors, space};
@@ -54,10 +56,6 @@ pub(crate) const SAVED_FOR: f64 = 3.0;
 /// pending and saved states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Field {
-    /// The API key.
-    Key,
-    /// Where the key is kept.
-    KeySource,
     /// The model.
     Model,
     /// The user's default autonomy level.
@@ -79,8 +77,14 @@ pub(crate) struct SettingsUi {
     pub(crate) pending: Option<Field>,
     /// The field saved last, and when.
     pub(crate) saved: Option<(Field, f64)>,
-    /// Whether the form for a new API key is open.
-    pub(crate) replacing_key: bool,
+    /// The provider, by its id, whose form for a new API key is open.
+    pub(crate) key_form: Option<String>,
+    /// The provider whose key was just sent, whose form closes once it is
+    /// stored and stays open when it is refused.
+    pub(crate) key_sent: Option<String>,
+    /// The key being pasted, by provider id: each form has its own, and it
+    /// is forgotten when its form closes. Sent as a `Secret`.
+    pub(crate) key_drafts: BTreeMap<String, String>,
 }
 
 impl SettingsUi {
@@ -90,11 +94,37 @@ impl SettingsUi {
         self.saved = None;
     }
 
+    /// Open `provider`'s key form, closing any other, whose draft is
+    /// forgotten.
+    pub(crate) fn open_key_form(&mut self, provider: &str) {
+        self.close_key_form();
+        self.key_form = Some(provider.to_string());
+    }
+
+    /// Close the open key form and forget its draft.
+    pub(crate) fn close_key_form(&mut self) {
+        if let Some(provider) = self.key_form.take() {
+            self.key_drafts.remove(&provider);
+        }
+    }
+
     /// Settle a pending field once the service has answered: saved, unless
-    /// it refused.
+    /// it refused. A key form whose key was stored closes, a caution about
+    /// it showing beside its row; one whose key was refused stays open,
+    /// with the key, to try again.
     pub(crate) fn settle(&mut self, setup: &SetupState, now: f64) {
-        let waiting = setup.saving || setup.saving_key;
-        if let Some(field) = self.pending.filter(|_| !waiting) {
+        if let Some(provider) = &self.key_sent
+            && setup.pending(provider).is_none()
+        {
+            let refused = setup
+                .note(provider)
+                .is_some_and(|note| note.kind == NoteKind::Refused);
+            if !refused {
+                self.close_key_form();
+            }
+            self.key_sent = None;
+        }
+        if let Some(field) = self.pending.filter(|_| !setup.saving) {
             self.pending = None;
             if setup.refusal.is_none() {
                 self.saved = Some((field, now));
@@ -260,7 +290,7 @@ pub(crate) fn project_section(
         SettingsSection::General => general::show(ui, user),
         SettingsSection::Notifications => notifications::show(ui, user),
         SettingsSection::Advanced => advanced::show(ui, user, Some(project)),
-        SettingsSection::Model => model::show(ui, project, now),
+        SettingsSection::Model => providers::show(ui, project, now),
         SettingsSection::Media => media::show(ui, project),
         SettingsSection::Project => project::show(ui, project, now),
         SettingsSection::Workspace => workspace::show(ui, project, now),

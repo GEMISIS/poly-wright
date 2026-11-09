@@ -3,8 +3,11 @@
 //! letting specialists use a provider.
 //!
 //! Each runs on its own task, starts only from the user's gesture, and ends
-//! with one setup report, after reading Leviath's side again when it was
-//! changed. The rules and the words are
+//! with exactly one of two answers about its provider: a refusal about
+//! [`Subject::Provider`] when nothing changed, or [`Event::ProviderDone`]
+//! after the setup report that shows what changed, read again from Leviath
+//! when it was changed. A bug in a command ends it with a refusal too, so
+//! the provider's row never waits forever. The rules and the words are
 //! [`polywright_core::provider_commands`]'s, shared with the launcher: only
 //! providers the catalog shows are taken, a hidden one is never named, and
 //! a key goes to Leviath's own store when Leviath is ready, to PolyWright's
@@ -17,15 +20,14 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use polywright_core::Secret;
 use polywright_core::capability::ConnectOutcome;
 use polywright_core::provider_commands::{
-    self as commands, KEY_NOT_SHARED, KeyStored, ProviderOps, SIGN_IN_INTERRUPTED,
-    SIGN_IN_NEEDS_LEVIATH, SIGN_IN_UNFINISHED,
+    self as commands, KeyStored, ProviderOps, SIGN_IN_INTERRUPTED, SIGN_IN_NEEDS_LEVIATH,
+    SIGN_IN_UNFINISHED,
 };
-use polywright_core::providers::LEGACY_PROVIDER;
 use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
+use polywright_core::{Secret, contain};
 
 use crate::service::Service;
 
@@ -51,12 +53,56 @@ impl ProviderOps for WorkerOps<'_> {
     }
 }
 
+/// How a provider command ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ended {
+    /// Nothing changed, for this reason, said in a notice at the level
+    /// given too.
+    Refused(Option<NoticeLevel>, String),
+    /// The change took, after its report, with what the user should know
+    /// about it.
+    Done(Option<String>),
+    /// A sign-in waits on the browser; its watcher ends it.
+    Waiting,
+}
+
+/// A provider command's job: the provider's id in, how it ended out.
+type ProviderJob = Box<dyn FnOnce(&Arc<Service>, &str) -> Ended + Send>;
+
 impl Service {
-    /// The value `checked` holds, or its refusal said and `None`.
-    fn or_refuse<T>(&self, checked: Result<T, String>) -> Option<T> {
-        checked
-            .map_err(|message| self.refuse(Subject::Settings, message))
-            .ok()
+    /// Run `job`, a command about `provider`, on its own task, and give its
+    /// ending: a bug in it is contained and ends it with a refusal.
+    fn spawn_provider(self: &Arc<Self>, provider: String, job: ProviderJob) {
+        self.spawn(Box::new(move |service| {
+            let ended = contain::catch(|| job(service, &provider)).unwrap_or_else(|panic| {
+                tracing::error!(%panic, "a bug in a provider command was contained");
+                let message = contain::bug("changing a provider", &panic);
+                Ended::Refused(Some(NoticeLevel::Error), message)
+            });
+            service.end(&provider, ended);
+        }));
+    }
+
+    /// Say how a command about `provider` ended.
+    pub(crate) fn end(&self, provider: &str, ended: Ended) {
+        let subject = Subject::Provider(provider.to_string());
+        match ended {
+            Ended::Refused(Some(level), message) => self.refuse_with(level, subject, message),
+            Ended::Refused(None, message) => self.refuse(subject, message),
+            Ended::Done(note) => {
+                if let Some(text) = &note {
+                    self.emit(Event::Notice {
+                        level: NoticeLevel::Warning,
+                        text: text.clone(),
+                    });
+                }
+                self.emit(Event::ProviderDone {
+                    provider: provider.to_string(),
+                    note,
+                });
+            }
+            Ended::Waiting => {}
+        }
     }
 
     /// Whether Leviath was ready at its last probe.
@@ -86,107 +132,101 @@ impl Service {
         }
     }
 
-    /// StoreApiKey with `share`, from before the provider catalog: give the
-    /// key PolyWright just kept to Leviath as the legacy provider's (the UI
-    /// that sends it collects that provider's key), saying so when Leviath
-    /// refuses. Deprecated with the command.
-    pub(crate) fn share_legacy_key(&self, key: &Secret) {
-        match WorkerOps(self).share_key(LEGACY_PROVIDER, key) {
-            Ok(change) => self.took(&change, true),
-            Err(error) => {
-                tracing::warn!(%error, "Leviath did not take the key");
-                self.refuse_with(
-                    NoticeLevel::Warning,
-                    Subject::Settings,
-                    KEY_NOT_SHARED.to_string(),
-                );
-            }
-        }
-    }
-
     /// StoreProviderKey: check the key, then store it where Leviath keeps
     /// keys when Leviath is ready, and in PolyWright's own item when it is
     /// not or refuses it; have the next turn read it, and report.
     pub(crate) fn store_provider_key(self: &Arc<Self>, provider: String, key: Secret) {
-        self.spawn(Box::new(move |service| {
-            let Some((entry, key)) = service.or_refuse(commands::key_command(&provider, &key))
-            else {
-                return;
-            };
-            let stored = commands::store_key(&WorkerOps(service), &provider, &key);
-            for error in stored.errors() {
-                tracing::warn!(%error, "a key did not go where it was meant to");
-            }
-            if let KeyStored::InLeviath(change) = &stored {
-                service.took(change, true);
-            }
-            if let Some(message) = stored.problem(entry) {
-                let level = match stored {
-                    KeyStored::Lost { .. } => NoticeLevel::Error,
-                    KeyStored::InLeviath(_) | KeyStored::Own { .. } => NoticeLevel::Warning,
+        self.spawn_provider(
+            provider,
+            Box::new(move |service, provider| {
+                let (entry, key) = match commands::key_command(provider, &key) {
+                    Ok(checked) => checked,
+                    Err(message) => return Ended::Refused(None, message),
                 };
-                service.refuse_with(level, Subject::Settings, message);
-            }
-            service.reasoner.forget_credentials();
-            service.reread_and_report();
-        }));
+                let stored = commands::store_key(&WorkerOps(service), provider, &key);
+                for error in stored.errors() {
+                    tracing::warn!(%error, "a key did not go where it was meant to");
+                }
+                if let KeyStored::InLeviath(change) = &stored {
+                    service.took(change, true);
+                }
+                let problem = stored.problem(entry);
+                if let (KeyStored::Lost { .. }, Some(message)) = (&stored, &problem) {
+                    return Ended::Refused(Some(NoticeLevel::Error), message.clone());
+                }
+                service.reasoner.forget_credentials();
+                service.reread_and_report();
+                Ended::Done(problem)
+            }),
+        );
     }
 
     /// ForgetKey: forget PolyWright's copy of `provider`'s key or sign-in,
     /// and Leviath's when it is ready; say when Leviath may still hold one.
     pub(crate) fn forget_provider(self: &Arc<Self>, provider: String) {
-        self.spawn(Box::new(move |service| {
-            let Some(entry) = service.or_refuse(commands::offered(&provider)) else {
-                return;
-            };
-            if let Err(error) = service.credentials.forget(&provider) {
-                tracing::warn!(%error, "a key could not be forgotten");
-                let message = commands::key_not_forgotten(entry);
-                return service.refuse_with(NoticeLevel::Error, Subject::Settings, message);
-            }
-            let kept = match service.leviath_ready() {
-                true => service
-                    .runtime
-                    .block_on(service.backend.forget_key(provider.clone()))
-                    .err()
-                    .map(|error| error.to_string()),
-                false => Some("Leviath is not ready".to_string()),
-            };
-            if let Some(error) = kept {
-                tracing::info!(%error, "Leviath kept its copy of a key");
-                let message = commands::leviath_keeps_key(entry);
-                service.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
-            }
-            service.reasoner.forget_credentials();
-            service.reread_and_report();
-        }));
+        self.spawn_provider(
+            provider,
+            Box::new(|service, provider| {
+                let entry = match commands::offered(provider) {
+                    Ok(entry) => entry,
+                    Err(message) => return Ended::Refused(None, message),
+                };
+                if let Err(error) = service.credentials.forget(provider) {
+                    tracing::warn!(%error, "a key could not be forgotten");
+                    let message = commands::key_not_forgotten(entry);
+                    return Ended::Refused(Some(NoticeLevel::Error), message);
+                }
+                let kept = match service.leviath_ready() {
+                    true => service
+                        .runtime
+                        .block_on(service.backend.forget_key(provider.to_string()))
+                        .err()
+                        .map(|error| error.to_string()),
+                    false => Some("Leviath is not ready".to_string()),
+                };
+                if let Some(error) = &kept {
+                    tracing::info!(%error, "Leviath kept its copy of a key");
+                }
+                service.reasoner.forget_credentials();
+                service.reread_and_report();
+                Ended::Done(kept.map(|_| commands::leviath_keeps_key(entry)))
+            }),
+        );
     }
 
     /// SignIn: start `provider`'s browser sign-in through Leviath, open its
     /// page, and watch for the grant.
     pub(crate) fn sign_in(self: &Arc<Self>, provider: String) {
-        self.spawn(Box::new(move |service| {
-            let Some(entry) = service.or_refuse(commands::sign_in_command(&provider)) else {
-                return;
-            };
-            if !service.leviath_ready() {
-                return service.refuse(Subject::Settings, SIGN_IN_NEEDS_LEVIATH.to_string());
-            }
-            let started = service
-                .runtime
-                .block_on(service.backend.connect(entry.connect_how(), None));
-            match started {
-                Err(error) => {
-                    tracing::warn!(%error, "the sign-in did not start");
-                    service.refuse(Subject::Settings, commands::sign_in_failed(entry));
+        self.spawn_provider(
+            provider,
+            Box::new(|service, provider| {
+                let entry = match commands::sign_in_command(provider) {
+                    Ok(entry) => entry,
+                    Err(message) => return Ended::Refused(None, message),
+                };
+                if !service.leviath_ready() {
+                    return Ended::Refused(None, SIGN_IN_NEEDS_LEVIATH.to_string());
                 }
-                Ok(ConnectOutcome::Done) => service.signed_in(&provider),
-                Ok(ConnectOutcome::OpenInBrowser { url }) => {
-                    service.emit(Event::OpenInBrowser { url });
-                    service.watch_provider_sign_in(provider);
+                let started = service
+                    .runtime
+                    .block_on(service.backend.connect(entry.connect_how(), None));
+                match started {
+                    Err(error) => {
+                        tracing::warn!(%error, "the sign-in did not start");
+                        Ended::Refused(None, commands::sign_in_failed(entry))
+                    }
+                    Ok(ConnectOutcome::Done) => {
+                        service.signed_in(provider);
+                        Ended::Done(None)
+                    }
+                    Ok(ConnectOutcome::OpenInBrowser { url }) => {
+                        service.emit(Event::OpenInBrowser { url });
+                        service.watch_provider_sign_in(provider.to_string());
+                        Ended::Waiting
+                    }
                 }
-            }
-        }));
+            }),
+        );
     }
 
     /// Check for `provider`'s grant every so often, as long as a sign-in is
@@ -199,20 +239,21 @@ impl Service {
             for _ in 0..tries {
                 let every = service.sign_in_every_ms.load(Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(every)).await;
-                let (checker, provider) = (Arc::clone(&service), provider.clone());
+                let (checker, asked) = (Arc::clone(&service), provider.clone());
                 let landed =
-                    tokio::task::spawn_blocking(move || checker.grant_landed(&provider)).await;
+                    tokio::task::spawn_blocking(move || checker.grant_landed(&asked)).await;
                 match landed {
-                    Ok(true) => return,
+                    Ok(true) => return service.end(&provider, Ended::Done(None)),
                     Ok(false) => {}
                     Err(error) => {
                         tracing::error!(%error, "a check for a sign-in did not finish");
                         let message = SIGN_IN_INTERRUPTED.to_string();
-                        return service.refuse(Subject::Settings, message);
+                        return service.end(&provider, Ended::Refused(None, message));
                     }
                 }
             }
-            service.refuse(Subject::Settings, SIGN_IN_UNFINISHED.to_string());
+            let message = SIGN_IN_UNFINISHED.to_string();
+            service.end(&provider, Ended::Refused(None, message));
         });
     }
 
@@ -251,43 +292,56 @@ impl Service {
 
     /// SignOut: forget `provider`'s sign-in in Leviath, and report.
     pub(crate) fn sign_out(self: &Arc<Self>, provider: String) {
-        self.spawn(Box::new(move |service| {
-            let Some(entry) = service.or_refuse(commands::offered(&provider)) else {
-                return;
-            };
-            if !service.leviath_ready() {
-                return service.refuse(Subject::Settings, SIGN_IN_NEEDS_LEVIATH.to_string());
-            }
-            if let Err(error) = service
-                .runtime
-                .block_on(service.backend.sign_out(provider.clone()))
-            {
-                tracing::warn!(%error, "the sign-out did not go through");
-                service.refuse(Subject::Settings, commands::sign_out_failed(entry));
-            }
-            service.reasoner.forget_credentials();
-            service.reread_and_report();
-        }));
+        self.spawn_provider(
+            provider,
+            Box::new(|service, provider| {
+                let entry = match commands::offered(provider) {
+                    Ok(entry) => entry,
+                    Err(message) => return Ended::Refused(None, message),
+                };
+                if !service.leviath_ready() {
+                    return Ended::Refused(None, SIGN_IN_NEEDS_LEVIATH.to_string());
+                }
+                let signed_out = service
+                    .runtime
+                    .block_on(service.backend.sign_out(provider.to_string()));
+                service.reasoner.forget_credentials();
+                service.reread_and_report();
+                match signed_out {
+                    Ok(()) => Ended::Done(None),
+                    Err(error) => {
+                        tracing::warn!(%error, "the sign-out did not go through");
+                        Ended::Refused(None, commands::sign_out_failed(entry))
+                    }
+                }
+            }),
+        );
     }
 
     /// SetDefaultProvider: run the Project Agent on `provider` from now on,
     /// and, when Leviath is ready, fill an empty preference with it.
     pub(crate) fn set_default_provider(self: &Arc<Self>, provider: String) {
-        self.spawn(Box::new(move |service| {
-            if service.or_refuse(commands::offered(&provider)).is_none() {
-                return;
-            }
-            let mut settings = service.user_settings();
-            settings.default_provider = provider.clone();
-            if !service.save_settings(&settings) {
-                return service.report_setup();
-            }
-            service.reasoner.forget_credentials();
-            if service.leviath_ready() {
-                service.fill(&provider);
-            }
-            service.reread_and_report();
-        }));
+        self.spawn_provider(
+            provider,
+            Box::new(|service, provider| {
+                if let Err(message) = commands::offered(provider) {
+                    return Ended::Refused(None, message);
+                }
+                let mut settings = service.user_settings();
+                settings.default_provider = provider.to_string();
+                if let Err(error) = service.settings.save(&settings) {
+                    let message = format!("Could not save your settings: {error}");
+                    service.report_setup();
+                    return Ended::Refused(Some(NoticeLevel::Error), message);
+                }
+                service.reasoner.forget_credentials();
+                if service.leviath_ready() {
+                    service.fill(provider);
+                }
+                service.reread_and_report();
+                Ended::Done(None)
+            }),
+        );
     }
 
     /// LetSpecialistsUse: the user confirmed adding `provider` to Leviath's
@@ -295,36 +349,36 @@ impl Service {
     /// setup): after every entry PolyWright did not add, with PolyWright's
     /// own best first.
     pub(crate) fn let_specialists_use(self: &Arc<Self>, provider: String) {
-        self.spawn(Box::new(move |service| {
-            if service.or_refuse(commands::offered(&provider)).is_none() {
-                return;
-            }
-            service.prefer(&provider);
-        }));
+        self.spawn_provider(
+            provider,
+            Box::new(|service, provider| {
+                if let Err(message) = commands::offered(provider) {
+                    return Ended::Refused(None, message);
+                }
+                service.prefer(provider)
+            }),
+        );
     }
 
-    /// LetSpecialistsUseMeta, from before the provider catalog: let
-    /// specialists use the legacy provider, which the UI that sends it asks
-    /// about by name. Deprecated with the command.
-    pub(crate) fn let_specialists_use_legacy(self: &Arc<Self>) {
-        self.spawn(Box::new(|service| service.prefer(LEGACY_PROVIDER)));
-    }
-
-    /// Add `provider` to Leviath's provider preference, and report either
-    /// way.
-    fn prefer(&self, provider: &str) {
+    /// Add `provider` to Leviath's provider preference, report either way,
+    /// and say how it ended.
+    fn prefer(&self, provider: &str) -> Ended {
         let ours = self.user_settings().preferred_by_polywright;
         let preferred = self
             .runtime
             .block_on(self.backend.prefer_provider(provider.to_string(), ours));
-        match preferred {
-            Ok(change) => self.took(&change, false),
+        let ended = match preferred {
+            Ok(change) => {
+                self.took(&change, false);
+                Ended::Done(None)
+            }
             Err(error) => {
                 tracing::warn!(%error, "Leviath did not take the change");
                 let message = commands::not_preferred(provider);
-                self.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
+                Ended::Refused(Some(NoticeLevel::Warning), message)
             }
-        }
+        };
         self.reread_and_report();
+        ended
     }
 }

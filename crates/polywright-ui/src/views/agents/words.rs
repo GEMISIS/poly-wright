@@ -14,6 +14,7 @@
 use polywright_core::capability::clarity::{Clarity, marked};
 use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
 use polywright_core::kind::KindRef;
+use polywright_core::providers;
 use polywright_core::specialist::{Continuation, RegionChoice, stage_models};
 use serde_json::Value;
 
@@ -225,25 +226,30 @@ pub(crate) fn abilities(graph: &Value) -> String {
     }
 }
 
-/// A service's name to show, from its id: `OpenAI` for `openai`, and the
-/// id in title case for one PolyWright does not know.
-pub(crate) fn service_name(id: &str) -> String {
+/// A service's name to show, from its id: the provider catalog's name for
+/// one PolyWright offers, `OpenAI` for `openai`, and the id in title case
+/// for one PolyWright does not know; `None` for a provider the UI never
+/// names.
+pub(crate) fn service_name(id: &str) -> Option<String> {
+    if let Some(entry) = providers::entry(id) {
+        return providers::display_name(entry.id).map(str::to_string);
+    }
     let known = [
         ("anthropic", "Anthropic"),
         ("openai", "OpenAI"),
         ("openrouter", "OpenRouter"),
         ("google", "Google"),
         ("gemini", "Google"),
-        ("meta", "Meta"),
         ("mistral", "Mistral"),
         ("ollama", "Ollama"),
         ("xai", "xAI"),
         ("deepseek", "DeepSeek"),
     ];
     if let Some((_, name)) = known.iter().find(|(known, _)| *known == id) {
-        return (*name).to_string();
+        return Some((*name).to_string());
     }
-    id.split(['-', '_'])
+    let words = id
+        .split(['-', '_'])
         .filter(|word| !word.is_empty())
         .map(|word| {
             let mut chars = word.chars();
@@ -252,12 +258,17 @@ pub(crate) fn service_name(id: &str) -> String {
             })
         })
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    Some(words)
 }
 
-/// The model a route names, and its service: `gpt-4o · OpenAI`.
+/// The model a route names, and its service: `gpt-4o · OpenAI`, or the
+/// model alone on a provider the UI never names.
 pub(crate) fn route_text(route: &ModelRoute) -> String {
-    format!("{} · {}", route.model, service_name(&route.provider))
+    match service_name(&route.provider) {
+        Some(service) => format!("{} · {service}", route.model),
+        None => route.model.clone(),
+    }
 }
 
 /// The kinds a specialist consumes or produces, such as `shot (its frame),

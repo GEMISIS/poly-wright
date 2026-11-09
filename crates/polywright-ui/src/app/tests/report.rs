@@ -449,7 +449,7 @@ fn the_crash_prompt_waits_for_other_dialogs() {
 
     // Over the setup sheet, it shows: it is about the last launch.
     let mut user = crate::tests::fixtures::ready_user();
-    user.credentials = crate::tests::fixtures::new_user().credentials;
+    user.connected = false;
     let mut rig = Setup {
         user: Some(user),
         ..Setup::default()

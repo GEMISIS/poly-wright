@@ -16,7 +16,7 @@ fn poison<T>(mutex: &Mutex<T>) {
 fn custom() -> UserSettings {
     UserSettings {
         autonomy: AutonomyLevel::Autonomous,
-        credentials: CredentialSource::PolyWright,
+        credentials: CredentialSource::Leviath,
         model: "muse-spark-1.3-contributor".to_string(),
         effort: "high".to_string(),
         projects_folder: Some(PathBuf::from("/work/projects")),
@@ -96,6 +96,8 @@ fn a_legacy_default_model_is_no_override() {
         ..UserSettings::default()
     };
     assert_eq!(blank.model_override(), None);
+    assert_eq!(override_of(" openai/gpt-4.1 "), Some("openai/gpt-4.1"));
+    assert_eq!(override_of(DEFAULT_MODEL), None);
     assert_eq!(
         custom().model_override(),
         Some("muse-spark-1.3-contributor")
@@ -127,12 +129,11 @@ fn first_run_setup_is_due_until_this_version_is_finished() {
 }
 
 #[test]
-fn a_stored_key_moves_the_source_to_polywright() {
-    let mut settings = UserSettings::default();
-    assert_eq!(settings.credentials, CredentialSource::Leviath);
-    assert!(settings.use_own_key());
+fn the_retired_key_source_is_read_but_never_written() {
+    let settings: UserSettings = toml::from_str("credentials = \"poly_wright\"").unwrap();
     assert_eq!(settings.credentials, CredentialSource::PolyWright);
-    assert!(!settings.use_own_key());
+    let text = toml::to_string(&settings).unwrap();
+    assert!(!text.contains("credentials"), "{text}");
 }
 
 #[test]
@@ -202,7 +203,6 @@ fn missing_fields_take_their_defaults() {
 fn settings_serialize_in_snake_case() {
     let text = toml::to_string(&custom()).unwrap();
     assert!(text.contains("autonomy = \"autonomous\""), "{text}");
-    assert!(text.contains("credentials = \"poly_wright\""), "{text}");
     assert!(text.contains("run_without_asking = true"), "{text}");
     assert!(text.contains("panel_storage = \"local\""), "{text}");
 }

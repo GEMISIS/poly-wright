@@ -437,20 +437,12 @@ impl Service {
             }
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),
-            Command::LetSpecialistsUseMeta => self.let_specialists_use_legacy(),
             Command::StoreProviderKey { provider, key } => self.store_provider_key(provider, key),
             Command::ForgetKey(provider) => self.forget_provider(provider),
             Command::SignIn(provider) => self.sign_in(provider),
             Command::SignOut(provider) => self.sign_out(provider),
             Command::SetDefaultProvider(provider) => self.set_default_provider(provider),
             Command::LetSpecialistsUse(provider) => self.let_specialists_use(provider),
-            Command::SetCredentialSource(source) => {
-                self.change_settings(&mut |settings| settings.credentials = source);
-            }
-            Command::StoreApiKey {
-                key,
-                share_with_leviath,
-            } => self.store_key(key, share_with_leviath),
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }

@@ -18,7 +18,6 @@
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::provider_commands::{self as commands, KeyStored, ProviderOps};
 use polywright_core::provider_view::{self, LeviathView};
-use polywright_core::providers::LEGACY_PROVIDER;
 use polywright_core::settings::UserSettings;
 use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::{LauncherEvent, LauncherSubject, Secret, UserSetup};
@@ -60,27 +59,20 @@ pub trait ProviderSettings: Send + Sync {
 
 pub use polywright_core::providers::{MIN_KEY_CHARS, key_problem};
 
-/// Why a key could not be saved, in plain words (`StoreApiKey`, deprecated).
-pub const KEY_NOT_SAVED: &str = "Couldn’t save your key — this computer’s password storage didn’t answer. Unlock it and try again.";
-
-pub use polywright_core::provider_commands::KEY_NOT_SHARED;
-
-/// Why a saved key still is not found.
-pub const KEY_NOT_FOUND: &str =
-    "Your key was saved, but PolyWright couldn’t find it afterwards. Try again, or open Details.";
-
 /// Why a user setting could not be saved.
 pub const NOT_SAVED: &str = "Couldn’t save that — your settings file couldn’t be written.";
 
 /// Why a user setting could not be changed at all.
 pub const NOT_READ: &str = "Couldn’t save that — your saved settings couldn’t be read.";
 
-/// `checked`'s value, or its refusal about `about`.
-fn or_refuse<T>(
-    checked: Result<T, String>,
-    about: LauncherSubject,
-) -> Result<T, Vec<LauncherEvent>> {
-    checked.map_err(|message| vec![refused(about, message)])
+/// `checked`'s value, or its refusal about `provider`.
+fn or_refuse<T>(checked: Result<T, String>, provider: &str) -> Result<T, Vec<LauncherEvent>> {
+    checked.map_err(|message| vec![refused(about(provider), message)])
+}
+
+/// What a refusal of a command about `provider` is about.
+fn about(provider: &str) -> LauncherSubject {
+    LauncherSubject::Provider(provider.to_string())
 }
 
 /// The launcher as the shared provider rules see it.
@@ -128,12 +120,11 @@ impl Launcher {
         let found = |provider: &str| credentials.provider_status(provider);
         let reports = provider_view::reports(&found, &settings.default_provider, &view);
         UserSetup {
-            credentials: reports.legacy_credentials(credentials.status(settings.credentials)),
             task_runner: self.runner(),
             autonomy: settings.autonomy,
             run_without_asking: settings.run_without_asking,
             onboarding: settings.onboarding,
-            meta_preference: reports.legacy_standing,
+            connected: reports.connected.is_some(),
             providers: reports.providers,
             default_provider: settings.default_provider,
             specialists: reports.specialists,
@@ -193,84 +184,48 @@ impl Launcher {
         std::iter::once(self.user_setup()).chain(refusals).collect()
     }
 
+    /// Read Leviath again, report, and say the command about `provider`
+    /// finished, with `note` when the user should know something about it.
+    fn done(&self, provider: &str, note: Option<String>) -> Vec<LauncherEvent> {
+        self.report_after(vec![LauncherEvent::ProviderDone {
+            provider: provider.to_string(),
+            note,
+        }])
+    }
+
     /// The user confirmed letting specialists use `provider`: add it to
     /// Leviath's provider preference after every entry PolyWright did not
     /// add, and report, with a refusal about the provider when Leviath did
     /// not take it.
     pub(super) fn let_specialists_use(&self, provider: &str) -> Vec<LauncherEvent> {
-        let about = LauncherSubject::Preference(provider.to_string());
-        if let Err(refusal) = or_refuse(commands::offered(provider), about.clone()) {
+        if let Err(refusal) = or_refuse(commands::offered(provider), provider) {
             return refusal;
         }
-        self.prefer(provider, about)
-    }
-
-    /// LetSpecialistsUseMeta, from before the provider catalog: let
-    /// specialists use the legacy provider, which the UI that sends it asks
-    /// about by name. Deprecated with the command.
-    pub(super) fn let_specialists_use_legacy(&self) -> Vec<LauncherEvent> {
-        self.prefer(LEGACY_PROVIDER, LauncherSubject::MetaPreference)
+        self.prefer(provider)
     }
 
     /// Add `provider` to Leviath's provider preference, and report, with a
-    /// refusal about `about` when Leviath did not take it.
-    fn prefer(&self, provider: &str, about: LauncherSubject) -> Vec<LauncherEvent> {
+    /// refusal about it when Leviath did not take it.
+    fn prefer(&self, provider: &str) -> Vec<LauncherEvent> {
         let ours = self.settings_or_default().preferred_by_polywright;
         match self.parts.providers.prefer(provider, &ours) {
             Ok(change) => {
                 self.took(&change);
-                self.report_after(Vec::new())
+                self.done(provider, None)
             }
             Err(error) => {
                 tracing::warn!(%error, "Leviath did not let specialists use a provider");
-                self.report_after(vec![refused(about, commands::not_preferred(provider))])
+                let message = commands::not_preferred(provider);
+                self.report_after(vec![refused(about(provider), message)])
             }
         }
-    }
-
-    /// StoreApiKey (deprecated, from before the provider catalog): store
-    /// `key` as PolyWright's own, give it to Leviath for specialists as the
-    /// legacy provider's with `share` (the UI that sends it collects that
-    /// provider's key), look for it where it was put, and report.
-    pub(super) fn store_key(&self, key: &Secret, share: bool) -> Vec<LauncherEvent> {
-        let text = key.expose().trim();
-        if let Some(problem) = key_problem(text) {
-            return vec![refused(LauncherSubject::ApiKey, problem)];
-        }
-        let key = Secret::new(text.to_string());
-        if let Err(error) = self.parts.credentials.store(&key) {
-            tracing::warn!(%error, "the API key could not be stored");
-            return vec![refused(LauncherSubject::ApiKey, KEY_NOT_SAVED)];
-        }
-        self.use_own_key();
-        let shared = match share {
-            true => self
-                .parts
-                .providers
-                .share_key(LEGACY_PROVIDER, &key)
-                .map(|change| self.took(&change)),
-            false => Ok(()),
-        };
-        let setup = self.setup();
-        let found = setup.credentials.found.is_some();
-        let mut events = vec![LauncherEvent::UserSetup(setup)];
-        if !found {
-            events.push(refused(LauncherSubject::ApiKey, KEY_NOT_FOUND));
-        } else if let Err(error) = shared {
-            tracing::warn!(%error, "the API key could not be given to Leviath");
-            events.push(refused(LauncherSubject::ApiKey, KEY_NOT_SHARED));
-        }
-        events
     }
 
     /// Store `key` for `provider` by the shared rules: in Leviath's own
     /// store when the task runner is ready, in PolyWright's own item when it
     /// is not or Leviath refuses it; and report.
     pub(super) fn store_provider_key(&self, provider: &str, key: &Secret) -> Vec<LauncherEvent> {
-        let (entry, key) = match or_refuse(
-            commands::key_command(provider, key),
-            LauncherSubject::ApiKey,
-        ) {
+        let (entry, key) = match or_refuse(commands::key_command(provider, key), provider) {
             Ok(checked) => checked,
             Err(refusal) => return refusal,
         };
@@ -281,40 +236,35 @@ impl Launcher {
         if let KeyStored::InLeviath(change) = &stored {
             self.took(change);
         }
-        let refusals = stored
-            .problem(entry)
-            .map(|message| refused(LauncherSubject::ApiKey, message))
-            .into_iter()
-            .collect();
-        self.report_after(refusals)
+        let problem = stored.problem(entry);
+        match (&stored, problem) {
+            (KeyStored::Lost { .. }, Some(message)) => vec![refused(about(provider), message)],
+            (_, note) => self.done(provider, note),
+        }
     }
 
     /// Forget PolyWright's copy of `provider`'s key or sign-in, and
     /// Leviath's when the task runner is ready; say when Leviath may still
     /// hold one.
     pub(super) fn forget_key(&self, provider: &str) -> Vec<LauncherEvent> {
-        let entry = match or_refuse(commands::offered(provider), LauncherSubject::UserSetup) {
+        let entry = match or_refuse(commands::offered(provider), provider) {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
         if let Err(error) = self.parts.credentials.forget(provider) {
             tracing::warn!(%error, "the key could not be forgotten");
             let message = commands::key_not_forgotten(entry);
-            return vec![refused(LauncherSubject::UserSetup, message)];
+            return vec![refused(about(provider), message)];
         }
         let kept = match self.runner_ready() {
             true => self.parts.providers.forget_key(provider).err(),
             false => Some("the task runner is not ready".to_string()),
         };
-        let refusals = match kept {
-            Some(error) => {
-                tracing::info!(%error, "Leviath kept its copy of a key");
-                let message = commands::leviath_keeps_key(entry);
-                vec![refused(LauncherSubject::UserSetup, message)]
-            }
-            None => Vec::new(),
-        };
-        self.report_after(refusals)
+        if let Some(error) = &kept {
+            tracing::info!(%error, "Leviath kept its copy of a key");
+        }
+        let note = kept.map(|_| commands::leviath_keeps_key(entry));
+        self.done(provider, note)
     }
 
     /// Sign in to `provider` in the browser: its page goes to `early` at
@@ -325,7 +275,7 @@ impl Launcher {
         provider: &str,
         early: &dyn Fn(LauncherEvent),
     ) -> Vec<LauncherEvent> {
-        let entry = match or_refuse(commands::sign_in_command(provider), LauncherSubject::SignIn) {
+        let entry = match or_refuse(commands::sign_in_command(provider), provider) {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
@@ -333,71 +283,49 @@ impl Launcher {
         match self.parts.providers.sign_in(provider, &open) {
             Ok(change) => {
                 self.took(&change);
-                self.report_after(Vec::new())
+                self.done(provider, None)
             }
             Err(error) => {
                 tracing::warn!(%error, "the sign-in did not finish");
-                vec![refused(
-                    LauncherSubject::SignIn,
-                    commands::sign_in_failed(entry),
-                )]
+                vec![refused(about(provider), commands::sign_in_failed(entry))]
             }
         }
     }
 
     /// Forget `provider`'s sign-in in Leviath, and report.
     pub(super) fn sign_out(&self, provider: &str) -> Vec<LauncherEvent> {
-        let entry = match or_refuse(commands::offered(provider), LauncherSubject::SignIn) {
+        let entry = match or_refuse(commands::offered(provider), provider) {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
-        let refusals = match self.parts.providers.sign_out(provider) {
-            Ok(()) => Vec::new(),
+        match self.parts.providers.sign_out(provider) {
+            Ok(()) => self.done(provider, None),
             Err(error) => {
                 tracing::warn!(%error, "the sign-out did not go through");
-                vec![refused(
-                    LauncherSubject::SignIn,
-                    commands::sign_out_failed(entry),
-                )]
+                let message = commands::sign_out_failed(entry);
+                self.report_after(vec![refused(about(provider), message)])
             }
-        };
-        self.report_after(refusals)
+        }
     }
 
     /// Run the Project Agent on `provider` from now on, and, when the task
     /// runner is ready, fill an empty preference with it.
     pub(super) fn set_default_provider(&self, provider: &str) -> Vec<LauncherEvent> {
-        if let Err(refusal) = or_refuse(commands::offered(provider), LauncherSubject::UserSetup) {
+        if let Err(refusal) = or_refuse(commands::offered(provider), provider) {
             return refusal;
         }
         let events =
             self.change_settings(&mut |settings| settings.default_provider = provider.to_string());
-        let saved = matches!(events.first(), Some(LauncherEvent::UserSetup(_)));
-        if !saved || !self.runner_ready() {
-            return events;
+        if let Some(LauncherEvent::Refused { message, .. }) = events.first() {
+            return vec![refused(about(provider), message.clone())];
         }
-        match self.parts.providers.fill_default(provider) {
-            Ok(change) => self.took(&change),
-            Err(error) => tracing::warn!(%error, "the preference was not filled"),
-        }
-        self.report_after(Vec::new())
-    }
-
-    /// Point the settings at PolyWright's own item, where the key just went.
-    /// A failure is logged; looking for the key afterwards tells the user.
-    fn use_own_key(&self) {
-        match self.parts.settings.load() {
-            Ok(mut settings) => {
-                if settings.use_own_key()
-                    && let Err(error) = self.parts.settings.save(&settings)
-                {
-                    tracing::warn!(%error, "the key's new source could not be saved");
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the settings could not be read after storing the key")
+        if self.runner_ready() {
+            match self.parts.providers.fill_default(provider) {
+                Ok(change) => self.took(&change),
+                Err(error) => tracing::warn!(%error, "the preference was not filled"),
             }
         }
+        self.done(provider, None)
     }
 
     /// Change the user's default autonomy level.

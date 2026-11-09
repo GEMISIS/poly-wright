@@ -28,36 +28,17 @@ fn stored_problem(stored: KeyStored) -> String {
 }
 use crate::launcher::{FolderPicker, LauncherParts, Spawner};
 
-/// Keys in memory: a stored key is PolyWright's own, found only where
-/// PolyWright looks for its own; Leviath's item may hold one of its own.
+/// Each provider's key, in memory. The launcher never reads the legacy
+/// single key, so that lookup finds none.
 #[derive(Default)]
 struct Keys {
-    /// PolyWright's own key.
-    stored: Mutex<Option<Secret>>,
     /// Each provider's key.
     by_provider: Mutex<BTreeMap<String, Secret>>,
-    /// Whether Leviath's item holds a key.
-    in_leviath: bool,
     /// Storing fails.
     broken: bool,
 }
 
 impl Keys {
-    /// Leviath's item holds a key.
-    fn in_leviath() -> Self {
-        Self {
-            in_leviath: true,
-            ..Self::default()
-        }
-    }
-
-    fn found(&self, source: CredentialSource) -> bool {
-        match source {
-            CredentialSource::Leviath => self.in_leviath,
-            CredentialSource::PolyWright => self.stored.lock().unwrap().is_some(),
-        }
-    }
-
     fn has(&self, provider: &str) -> bool {
         self.by_provider.lock().unwrap().contains_key(provider)
     }
@@ -65,27 +46,18 @@ impl Keys {
 
 impl CredentialProvider for Keys {
     fn status(&self, source: CredentialSource) -> CredentialStatus {
-        let found = self.found(source).then_some(KeyOrigin::LeviathKeychain);
         CredentialStatus {
             source,
-            found,
+            found: None,
             detail: String::new(),
         }
     }
 
-    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
-        let stored = self.stored.lock().unwrap().clone();
-        match stored {
-            Some(key) if self.found(source) => Ok(key),
-            _ => Err(CredentialError::Missing("none".to_string())),
-        }
+    fn key(&self, _: CredentialSource) -> Result<Secret, CredentialError> {
+        Err(CredentialError::Missing("none".to_string()))
     }
 
-    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
-        if self.broken {
-            return Err(CredentialError::StoreUnavailable("locked".to_string()));
-        }
-        *self.stored.lock().unwrap() = Some(key.clone());
+    fn store(&self, _: &Secret) -> Result<(), CredentialError> {
         Ok(())
     }
 
@@ -353,9 +325,18 @@ fn setup_of(events: &[LauncherEvent]) -> &UserSetup {
 }
 
 fn api_key_refusal(message: &str) -> LauncherEvent {
-    LauncherEvent::Refused {
-        about: LauncherSubject::ApiKey,
-        message: message.to_string(),
+    refusal(about("openrouter"), message)
+}
+
+fn about(provider: &str) -> LauncherSubject {
+    LauncherSubject::Provider(provider.to_string())
+}
+
+/// That the command about `provider` finished, with `note`.
+fn done(provider: &str, note: Option<&str>) -> LauncherEvent {
+    LauncherEvent::ProviderDone {
+        provider: provider.to_string(),
+        note: note.map(str::to_string),
     }
 }
 
@@ -378,6 +359,14 @@ fn store(provider: &str) -> LauncherCommand {
 }
 
 #[test]
+fn the_legacy_single_key_is_never_found() {
+    let keys = Keys::default();
+    assert_eq!(keys.status(CredentialSource::Leviath).found, None);
+    assert!(keys.key(CredentialSource::PolyWright).is_err());
+    assert!(keys.store(&key()).is_ok());
+}
+
+#[test]
 fn pasted_keys_are_checked_for_the_obvious_mistakes() {
     assert_eq!(key_problem(""), Some("Paste your API key first."));
     assert!(
@@ -396,10 +385,12 @@ fn the_user_s_setup_reports_the_key_the_settings_and_the_last_check() {
         onboarding: Some(1),
         ..UserSettings::default()
     }));
-    let launcher = launcher(Arc::new(Keys::in_leviath()), settings);
+    let keys = Arc::new(Keys::default());
+    keys.store_for("meta", &key()).unwrap();
+    let launcher = launcher(keys, settings);
     let events = launcher.handle(LauncherCommand::LoadUserSetup);
     let setup = setup_of(&events);
-    assert_eq!(setup.credentials.found, Some(KeyOrigin::LeviathKeychain));
+    assert!(setup.connected, "a hidden provider counts as connected");
     assert_eq!(setup.task_runner, BackendStatus::Unknown);
     assert_eq!(setup.autonomy, AutonomyLevel::Autonomous);
     assert_eq!(setup.onboarding, Some(1));
@@ -419,7 +410,7 @@ fn the_check_reads_leviath_and_every_report_keeps_it() {
         view: Ok(openrouter_left_out()),
         ..FakeLeviath::default()
     });
-    let keys = Arc::new(Keys::in_leviath());
+    let keys = Arc::new(Keys::default());
     keys.store_for("openrouter", &key()).unwrap();
     let launcher = sharing(
         keys,
@@ -427,15 +418,12 @@ fn the_check_reads_leviath_and_every_report_keeps_it() {
         Arc::clone(&leviath),
     );
     let before = launcher.handle(LauncherCommand::LoadUserSetup);
-    assert_eq!(
-        setup_of(&before).meta_preference,
-        ProviderPreference::Unknown
-    );
+    assert!(setup_of(&before).specialists.is_empty());
     let checked = launcher.handle(LauncherCommand::CheckTaskRunner);
-    assert_eq!(setup_of(&checked).meta_preference, left_out());
+    assert_eq!(setup_of(&checked).specialists[0].standing, left_out());
     assert_eq!(setup_of(&checked).specialists[0].provider, "openrouter");
     let later = launcher.handle(LauncherCommand::LoadUserSetup);
-    assert_eq!(setup_of(&later).meta_preference, left_out());
+    assert_eq!(setup_of(&later).specialists[0].standing, left_out());
     assert_eq!(*leviath.reads.lock().unwrap(), 1);
 }
 
@@ -453,16 +441,13 @@ fn nothing_is_read_from_a_task_runner_that_is_not_installed_or_that_fails() {
         ..FakeLeviath::default()
     });
     let launcher = checking(
-        Arc::new(Keys::in_leviath()),
+        Arc::new(Keys::default()),
         Arc::new(MemorySettingsStore::default()),
         Arc::clone(&leviath),
         not_installed,
     );
     let checked = launcher.handle(LauncherCommand::CheckTaskRunner);
-    assert_eq!(
-        setup_of(&checked).meta_preference,
-        ProviderPreference::Unknown
-    );
+    assert!(setup_of(&checked).specialists.is_empty());
     assert_eq!(*leviath.reads.lock().unwrap(), 0);
 
     let failing = Arc::new(FakeLeviath {
@@ -475,65 +460,7 @@ fn nothing_is_read_from_a_task_runner_that_is_not_installed_or_that_fails() {
         failing,
     );
     let checked = launcher.handle(LauncherCommand::CheckTaskRunner);
-    assert_eq!(
-        setup_of(&checked).meta_preference,
-        ProviderPreference::Unknown
-    );
-}
-
-#[test]
-fn a_shared_key_the_old_way_goes_to_the_default_provider_and_is_recorded() {
-    let leviath = Arc::new(FakeLeviath {
-        share: added("openrouter"),
-        ..FakeLeviath::default()
-    });
-    let settings = Arc::new(MemorySettingsStore::default());
-    let launcher = sharing(
-        Arc::new(Keys::default()),
-        settings.clone(),
-        Arc::clone(&leviath),
-    );
-    launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new("k".repeat(20)),
-        share: true,
-    });
-    assert_eq!(leviath.calls(), [format!("share meta {}", "k".repeat(20))]);
-    assert_eq!(
-        settings.load().unwrap().preferred_by_polywright,
-        ["openrouter"]
-    );
-}
-
-#[test]
-fn letting_specialists_use_the_old_way_asks_for_the_default_provider() {
-    let leviath = Arc::new(FakeLeviath::default());
-    let launcher = checked(
-        Arc::new(Keys::in_leviath()),
-        Arc::new(MemorySettingsStore::default()),
-        Arc::clone(&leviath),
-    );
-    let events = launcher.handle(LauncherCommand::LetSpecialistsUseMeta);
-    assert_eq!(events.len(), 1);
-    assert_eq!(leviath.calls(), ["prefer meta after []"]);
-
-    let refusing = Arc::new(FakeLeviath {
-        prefer: Err("lev is gone".to_string()),
-        ..FakeLeviath::default()
-    });
-    let _trace = tracing_guard();
-    let launcher = checked(
-        Arc::new(Keys::in_leviath()),
-        Arc::new(MemorySettingsStore::default()),
-        refusing,
-    );
-    let events = launcher.handle(LauncherCommand::LetSpecialistsUseMeta);
-    assert_eq!(
-        events[1],
-        refusal(
-            LauncherSubject::MetaPreference,
-            &commands::not_preferred("meta")
-        )
-    );
+    assert!(setup_of(&checked).specialists.is_empty());
 }
 
 #[test]
@@ -546,27 +473,18 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
     );
     for provider in ["meta", "anthropic"] {
         let name = || provider.to_string();
-        let cases = [
-            (store(provider), LauncherSubject::ApiKey),
-            (
-                LauncherCommand::ForgetKey(name()),
-                LauncherSubject::UserSetup,
-            ),
-            (
-                LauncherCommand::SetDefaultProvider(name()),
-                LauncherSubject::UserSetup,
-            ),
-            (LauncherCommand::SignIn(name()), LauncherSubject::SignIn),
-            (LauncherCommand::SignOut(name()), LauncherSubject::SignIn),
-            (
-                LauncherCommand::LetSpecialistsUse(name()),
-                LauncherSubject::Preference(name()),
-            ),
+        let commands = [
+            store(provider),
+            LauncherCommand::ForgetKey(name()),
+            LauncherCommand::SetDefaultProvider(name()),
+            LauncherCommand::SignIn(name()),
+            LauncherCommand::SignOut(name()),
+            LauncherCommand::LetSpecialistsUse(name()),
         ];
-        for (command, about) in cases {
+        for command in commands {
             assert_eq!(
                 launcher.handle(command.clone()),
-                [refusal(about, commands::UNKNOWN_PROVIDER)],
+                [refusal(about(provider), commands::UNKNOWN_PROVIDER)],
                 "{command:?}"
             );
         }
@@ -587,7 +505,8 @@ fn a_provider_key_goes_to_leviath_when_the_task_runner_is_ready() {
         provider: "openrouter".to_string(),
         key: Secret::new("  sk-or-v1-0123456789\n".to_string()),
     });
-    assert_eq!(events.len(), 1);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1], done("openrouter", None));
     assert_eq!(leviath.calls(), ["share openrouter sk-or-v1-0123456789"]);
     assert!(!keys.has("openrouter"), "Leviath keeps it");
     assert_eq!(
@@ -630,11 +549,13 @@ fn a_provider_key_leviath_refuses_is_kept_as_polywrights_own() {
         leviath,
     );
     let events = launcher.handle(store("openrouter"));
+    let note = stored_problem(KeyStored::Own {
+        refused: Some(String::new()),
+    });
     assert_eq!(
         events[1],
-        api_key_refusal(&stored_problem(KeyStored::Own {
-            refused: Some(String::new())
-        }))
+        done("openrouter", Some(&note)),
+        "it took, with a note"
     );
     assert!(keys.has("openrouter"));
 }
@@ -652,18 +573,23 @@ fn a_provider_key_that_cannot_be_kept_or_is_not_a_key_is_refused() {
         refused: None,
         store: String::new(),
     };
-    assert_eq!(events[1], api_key_refusal(&stored_problem(lost)));
+    assert_eq!(
+        events,
+        [api_key_refusal(&stored_problem(lost))],
+        "nothing changed"
+    );
     let short = LauncherCommand::StoreProviderKey {
         provider: "openrouter".to_string(),
         key: Secret::new("short".to_string()),
     };
     assert!(matches!(
         &launcher.handle(short)[0],
-        LauncherEvent::Refused { about: LauncherSubject::ApiKey, message } if message.contains("too short")
+        LauncherEvent::Refused { about: LauncherSubject::Provider(id), message } if id == "openrouter" && message.contains("too short")
     ));
     assert_eq!(
         launcher.handle(store("codex")),
-        [api_key_refusal(
+        [refusal(
+            about("codex"),
             "ChatGPT (OpenAI) connects with a sign-in, not a key."
         )]
     );
@@ -681,7 +607,7 @@ fn forgetting_a_key_takes_leviath_s_copy_too_when_it_can() {
         Arc::clone(&leviath),
     );
     let events = forgetting.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
-    assert_eq!(events.len(), 1);
+    assert_eq!(events[1..], [done("openrouter", None)]);
     assert!(!keys.has("openrouter"));
     assert_eq!(leviath.calls(), ["forget openrouter"]);
 
@@ -696,11 +622,11 @@ fn forgetting_a_key_takes_leviath_s_copy_too_when_it_can() {
         refusing,
     );
     let events = refused.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
-    assert_eq!(events[1], refusal(LauncherSubject::UserSetup, kept));
+    assert_eq!(events[1], done("openrouter", Some(kept)));
     // A task runner that is not ready keeps its copy too.
     let unchecked = launcher_not_checked();
     let events = unchecked.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
-    assert_eq!(events[1], refusal(LauncherSubject::UserSetup, kept));
+    assert_eq!(events[1], done("openrouter", Some(kept)));
 
     let broken = launcher(
         Arc::new(Keys {
@@ -712,7 +638,7 @@ fn forgetting_a_key_takes_leviath_s_copy_too_when_it_can() {
     assert_eq!(
         broken.handle(LauncherCommand::ForgetKey("openrouter".to_string())),
         [refusal(
-            LauncherSubject::UserSetup,
+            about("openrouter"),
             &commands::key_not_forgotten(entry("openrouter"))
         )]
     );
@@ -745,6 +671,7 @@ fn a_sign_in_sends_its_page_first_then_reports_once_the_grant_is_in() {
         }
     );
     assert!(matches!(events[1], LauncherEvent::UserSetup(_)));
+    assert_eq!(events[2], done("codex", None));
     assert_eq!(
         leviath.calls(),
         ["sign in codex"],
@@ -754,7 +681,7 @@ fn a_sign_in_sends_its_page_first_then_reports_once_the_grant_is_in() {
     assert_eq!(
         launcher.handle(LauncherCommand::SignIn("openrouter".to_string())),
         [refusal(
-            LauncherSubject::SignIn,
+            about("openrouter"),
             "OpenRouter connects with a key, not a sign-in."
         )]
     );
@@ -777,12 +704,12 @@ fn a_sign_in_or_out_that_does_not_go_through_is_refused() {
     let events = launcher.handle(LauncherCommand::SignIn("codex".to_string()));
     assert_eq!(
         events[1],
-        refusal(LauncherSubject::SignIn, &commands::sign_in_failed(codex))
+        refusal(about("codex"), &commands::sign_in_failed(codex))
     );
     let events = launcher.handle(LauncherCommand::SignOut("codex".to_string()));
     assert_eq!(
         events[1],
-        refusal(LauncherSubject::SignIn, &commands::sign_out_failed(codex))
+        refusal(about("codex"), &commands::sign_out_failed(codex))
     );
     let fine = Arc::new(FakeLeviath::default());
     let launcher = sharing(
@@ -791,7 +718,7 @@ fn a_sign_in_or_out_that_does_not_go_through_is_refused() {
         Arc::clone(&fine),
     );
     let events = launcher.handle(LauncherCommand::SignOut("codex".to_string()));
-    assert_eq!(events.len(), 1);
+    assert_eq!(events[1..], [done("codex", None)]);
     assert!(fine.calls().contains(&"sign out codex".to_string()));
 }
 
@@ -811,6 +738,7 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference_when_ready() {
     );
     let events = launcher.handle(LauncherCommand::SetDefaultProvider("codex".to_string()));
     assert_eq!(setup_of(&events).default_provider, "codex");
+    assert_eq!(events[1..], [done("codex", None)]);
     assert!(leviath.calls().is_empty());
     launcher.handle(LauncherCommand::CheckTaskRunner);
     let events = launcher.handle(LauncherCommand::SetDefaultProvider(
@@ -847,7 +775,7 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference_when_ready() {
     );
     assert_eq!(
         launcher.handle(LauncherCommand::SetDefaultProvider("codex".to_string())),
-        [refusal(LauncherSubject::UserSetup, NOT_SAVED)]
+        [refusal(about("codex"), NOT_SAVED)]
     );
     assert!(unsaved.calls().is_empty());
 }
@@ -871,7 +799,7 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
         Arc::clone(&leviath),
     );
     let events = launcher.handle(LauncherCommand::LetSpecialistsUse("codex".to_string()));
-    assert_eq!(events.len(), 1);
+    assert_eq!(events[1..], [done("codex", None)]);
     assert_eq!(leviath.calls(), ["prefer codex after [\"openrouter\"]"]);
     assert_eq!(
         settings.load().unwrap().preferred_by_polywright,
@@ -890,10 +818,7 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
     let events = launcher.handle(LauncherCommand::LetSpecialistsUse("codex".to_string()));
     assert_eq!(
         events[1],
-        refusal(
-            LauncherSubject::Preference("codex".to_string()),
-            &commands::not_preferred("codex")
-        )
+        refusal(about("codex"), &commands::not_preferred("codex"))
     );
 }
 
@@ -923,149 +848,16 @@ fn what_polywright_added_is_only_logged_when_the_settings_will_not_keep_it() {
 fn a_key_that_is_not_a_key_is_refused_and_not_stored() {
     let keys = Arc::new(Keys::default());
     let launcher = launcher(Arc::clone(&keys), Arc::new(MemorySettingsStore::default()));
-    let events = launcher.handle(LauncherCommand::StoreApiKey {
+    let events = launcher.handle(LauncherCommand::StoreProviderKey {
+        provider: "openrouter".to_string(),
         key: Secret::new("  not a key  ".to_string()),
-        share: true,
     });
     assert_eq!(events.len(), 1);
     assert!(matches!(
         &events[0],
-        LauncherEvent::Refused { about: LauncherSubject::ApiKey, message } if message.contains("spaces")
+        LauncherEvent::Refused { about: LauncherSubject::Provider(_), message } if message.contains("spaces")
     ));
-    assert!(keys.stored.lock().unwrap().is_none());
-    assert!(keys.key(CredentialSource::PolyWright).is_err());
-}
-
-#[test]
-fn a_shared_key_is_stored_trimmed_given_to_leviath_and_found_where_it_was() {
-    let keys = Arc::new(Keys::default());
-    let settings = Arc::new(MemorySettingsStore::default());
-    let leviath = Arc::new(FakeLeviath::default());
-    let launcher = sharing(Arc::clone(&keys), settings.clone(), Arc::clone(&leviath));
-    let pasted = format!("  {}\n", "k".repeat(20));
-    let events = launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new(pasted),
-        share: true,
-    });
-    assert_eq!(events.len(), 1);
-    assert!(setup_of(&events).credentials.found.is_some());
-    let key = keys.key(CredentialSource::PolyWright).unwrap();
-    assert_eq!(key.expose(), "k".repeat(20));
-    assert_eq!(leviath.calls().len(), 1);
-    assert_eq!(
-        settings.load().unwrap().credentials,
-        CredentialSource::PolyWright,
-        "Leviath keeps its copy where PolyWright does not read it"
-    );
-}
-
-#[test]
-fn a_key_leviath_will_not_take_is_still_polywrights() {
-    let _trace = tracing_guard();
-    let leviath = Arc::new(FakeLeviath {
-        share: Err("lev is gone".to_string()),
-        ..FakeLeviath::default()
-    });
-    let launcher = sharing(
-        Arc::new(Keys::default()),
-        Arc::new(MemorySettingsStore::default()),
-        leviath,
-    );
-    let events = launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new("k".repeat(20)),
-        share: true,
-    });
-    assert_eq!(events.len(), 2);
-    assert!(setup_of(&events).credentials.found.is_some());
-    assert_eq!(events[1], api_key_refusal(KEY_NOT_SHARED));
-}
-
-#[test]
-fn a_key_kept_for_polywright_is_never_given_to_leviath() {
-    let leviath = Arc::new(FakeLeviath::default());
-    let launcher = sharing(
-        Arc::new(Keys::default()),
-        Arc::new(MemorySettingsStore::default()),
-        Arc::clone(&leviath),
-    );
-    launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new("k".repeat(20)),
-        share: false,
-    });
-    assert!(leviath.calls().is_empty());
-}
-
-#[test]
-fn a_key_for_polywright_alone_switches_where_polywright_looks() {
-    let keys = Arc::new(Keys::default());
-    let settings = Arc::new(MemorySettingsStore::default());
-    let launcher = launcher(keys, settings.clone());
-    let events = launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new("k".repeat(20)),
-        share: false,
-    });
-    assert_eq!(events.len(), 1);
-    assert_eq!(
-        setup_of(&events).credentials.source,
-        CredentialSource::PolyWright
-    );
-    assert_eq!(
-        settings.load().unwrap().credentials,
-        CredentialSource::PolyWright
-    );
-}
-
-#[test]
-fn a_key_the_store_will_not_take_is_refused_in_plain_words() {
-    let _trace = tracing_guard();
-    let keys = Arc::new(Keys {
-        broken: true,
-        ..Keys::default()
-    });
-    let launcher = launcher(keys, Arc::new(MemorySettingsStore::default()));
-    let events = launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new("k".repeat(20)),
-        share: true,
-    });
-    assert_eq!(events, [api_key_refusal(KEY_NOT_SAVED)]);
-}
-
-#[test]
-fn a_key_stored_where_polywright_cannot_look_says_so() {
-    let _trace = tracing_guard();
-    // The settings cannot be saved, so PolyWright keeps looking in Leviath's
-    // item, and the key PolyWright just stored is not there.
-    let settings = Arc::new(Failing {
-        loads: true,
-        inner: MemorySettingsStore::default(),
-    });
-    let launcher = launcher(Arc::new(Keys::default()), settings);
-    let events = launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new("k".repeat(20)),
-        share: false,
-    });
-    assert_eq!(events.len(), 2);
-    assert_eq!(setup_of(&events).credentials.found, None);
-    assert_eq!(events[1], api_key_refusal(KEY_NOT_FOUND));
-}
-
-#[test]
-fn unreadable_settings_still_store_the_key() {
-    let _trace = tracing_guard();
-    let settings = Arc::new(Failing {
-        loads: false,
-        inner: MemorySettingsStore::default(),
-    });
-    let keys = Arc::new(Keys::default());
-    let launcher = launcher(Arc::clone(&keys), settings);
-    let events = launcher.handle(LauncherCommand::StoreApiKey {
-        key: Secret::new("k".repeat(20)),
-        share: true,
-    });
-    assert!(keys.key(CredentialSource::PolyWright).is_ok(), "stored");
-    // Still looking in Leviath's item, which the settings could not change.
-    assert_eq!(setup_of(&events).credentials.found, None);
-    assert_eq!(events[1], api_key_refusal(KEY_NOT_FOUND));
+    assert!(!keys.has("openrouter"));
 }
 
 #[test]

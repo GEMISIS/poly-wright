@@ -158,15 +158,6 @@ pub fn key_problem(key: &str) -> Option<&'static str> {
 /// What to say when no provider is shown.
 const CONNECT_FALLBACK: &str = "Connect a model provider in Settings.";
 
-/// The provider the commands from before the provider catalog act on
-/// (`StoreApiKey` with `share`, `LetSpecialistsUseMeta`) and the legacy
-/// `meta_preference` field reports: the UI that sends them still collects a
-/// key for it and asks about it by name.
-///
-/// Deprecated for removal with those commands, once the UI sends the
-/// per-provider ones instead. Never named in anything shown.
-pub const LEGACY_PROVIDER: &str = "meta";
-
 /// The sentence that tells the user how to connect, built from the shown
 /// providers: "Add an OpenRouter key or sign in with ChatGPT in Settings."
 pub fn connect_sentence() -> String {

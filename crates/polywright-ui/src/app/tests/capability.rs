@@ -457,6 +457,17 @@ fn a_finding_on_a_known_service_names_it() {
     assert!(rig.has_label("Sign in to Acme Ai"));
     rig.reveal_and_click("Details");
     assert!(rig.has_label("Browser sign-in to acme-ai"));
+    found(
+        &mut rig,
+        ConnectHow::SignIn {
+            provider: "meta".to_string(),
+        },
+        &[],
+    );
+    assert!(
+        rig.has_label("Sign in to this provider"),
+        "a hidden provider is never named"
+    );
 }
 
 fn script(needs_key: bool, base_url: Option<&str>, models: &[&str]) -> ConnectHow {

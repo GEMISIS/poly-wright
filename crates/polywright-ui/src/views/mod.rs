@@ -18,11 +18,13 @@ pub(crate) mod editor;
 pub(crate) mod graph;
 pub(crate) mod history;
 pub(crate) mod inbox;
+pub(crate) mod key_form;
 pub(crate) mod landing;
 pub(crate) mod messages;
 pub(crate) mod notices;
 pub(crate) mod panel_frame;
 pub(crate) mod project_start;
+pub(crate) mod provider_words;
 pub(crate) mod settings_view;
 pub(crate) mod setup_checklist;
 pub(crate) mod table;
@@ -156,8 +158,11 @@ pub(crate) enum Confirm {
     LandAnyway(TaskId, Asked),
     /// Make the project a git repository.
     InitGit,
-    /// Add Meta to the end of Leviath's provider preference.
-    PreferMeta,
+    /// Add this provider, by its id, to the end of Leviath's provider
+    /// preference.
+    Prefer(String),
+    /// Forget this provider's stored key, by its id.
+    Forget(String),
     /// Use this model, which trains on what the user sends it.
     ShareData(String),
 }
@@ -207,10 +212,9 @@ pub(crate) struct UiState {
     pub(crate) conflict: Option<conflict::Sheet>,
     /// The step waiting for its confirmation.
     pub(crate) confirm: Option<Confirm>,
-    /// The API key being entered. Sent as a `Secret` and cleared on save.
-    pub(crate) api_key: String,
-    /// Whether the key is also to be stored where the task runner reads it.
-    pub(crate) share_key: bool,
+    /// The provider sign-ins, by id, the user stopped waiting for this
+    /// frame; the window applies them to its model after the frame.
+    pub(crate) stop_waiting: Vec<String>,
     /// The model name being edited, once the user has changed it.
     pub(crate) model_draft: Option<String>,
     /// How many pages of earlier messages the user asked to see, beyond the

@@ -461,7 +461,8 @@ impl ChatState {
             | Event::FileOpened { .. }
             | Event::FileChanged { .. }
             | Event::FileSaved { .. }
-            | Event::FileCompared { .. } => String::new(),
+            | Event::FileCompared { .. }
+            | Event::ProviderDone { .. } => String::new(),
         }
     }
 
@@ -553,7 +554,8 @@ impl ChatState {
             | Subject::Activity(_)
             | Subject::Specialist(_)
             | Subject::BugReport
-            | Subject::File(_) => {}
+            | Subject::File(_)
+            | Subject::Provider(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {

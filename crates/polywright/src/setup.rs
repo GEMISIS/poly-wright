@@ -6,16 +6,16 @@
 //! learn, Leviath not checked yet, and again once it has checked Leviath;
 //! the command prints the checked report. The human form says what to do
 //! about each missing piece. `--json` prints one object, the report's fields
-//! between the project's and the version (`git_note` only when there is
-//! one):
+//! between the project's and the version (`git_note` and `model_override`
+//! only when there is one; without a `model_override`, PolyWright picks the
+//! model for each job):
 //!
 //! ```json
 //! {
 //!   "name": "todo-web",
 //!   "root": "/home/me/todo-web",
-//!   "credentials": { "source": "leviath", "found": null, "detail": "..." },
 //!   "backend": { "state": "ready", "version": "lev 0.6.4" },
-//!   "model": "muse-spark-1.3",
+//!   "model_override": "openai/gpt-4.1",
 //!   "project_state": false,
 //!   "git_repo": false,
 //!   "show_version_control": true,
@@ -24,9 +24,9 @@
 //!   "autonomy_from_project": false,
 //!   "default_autonomy": "balanced",
 //!   "run_without_asking": false,
-//!   "meta_preference": { "state": "left_out", "preference": ["anthropic"] },
 //!   "panel_storage": "committed",
 //!   "commit_landed": false,
+//!   "connected": false,
 //!   "providers": [],
 //!   "default_provider": "openrouter",
 //!   "specialists": [],
@@ -40,9 +40,9 @@ use std::io::Write;
 
 use anyhow::Context;
 use polywright_core::decision::AutonomyLevel;
-use polywright_core::settings::CredentialSource;
+use polywright_core::providers;
 use polywright_core::setup::{
-    BackendStatus, CredentialStatus, KeyOrigin, ProviderCredential, ProviderReport, SetupReport,
+    BackendStatus, KeyOrigin, ProviderCredential, ProviderReport, SetupReport,
 };
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event, Project, Subject, WorkerLink};
@@ -122,7 +122,7 @@ impl Listener for SetupWait<'_> {
                 self.reports += 1;
             }
             Event::Refused {
-                subject: Subject::Settings,
+                subject: Subject::Settings | Subject::Provider(_),
                 message,
             } => anyhow::bail!("{message}"),
             Event::Notice {
@@ -205,14 +205,23 @@ pub fn lines(report: &SetupReport) -> String {
     format!(
         "{key}  Leviath:  {backend}\n{providers}  Model:    {model}\n  Git:      {git}\n  State:    \
          {state}\n  Autonomy: {autonomy}\n{commands}",
-        key = key_line(&report.credentials),
+        key = connection_line(report.connected),
         backend = backend_text(&report.backend),
         providers = provider_lines(report),
-        model = report.model,
+        model = model_text(report),
         git = git_text(report),
         autonomy = autonomy_text(report),
         commands = commands_line(report),
     )
+}
+
+/// The model the Project Agent uses: the one the user chose, or PolyWright's
+/// pick.
+fn model_text(report: &SetupReport) -> &str {
+    report
+        .model_override
+        .as_deref()
+        .unwrap_or("chosen by PolyWright")
 }
 
 /// A line flagging that agents run commands without asking, when they do;
@@ -328,20 +337,17 @@ pub fn autonomy_name(level: AutonomyLevel) -> &'static str {
     }
 }
 
-/// The API key's line, and its detail on a second line when there is one.
-fn key_line(status: &CredentialStatus) -> String {
-    let found = match &status.found {
-        Some(origin) => format!("found in {}", origin_text(origin)),
-        None => format!(
-            "missing ({}); store one with `polywright key [--share] < FILE`",
-            source_text(status.source)
+/// Whether any model is connected, hidden providers included, without
+/// naming one; how to connect one when none is.
+fn connection_line(connected: bool) -> String {
+    match connected {
+        true => "  Models:   connected\n".to_string(),
+        false => format!(
+            "  Models:   not connected; {} Or store a key with `polywright key [--provider ID] \
+             < FILE`\n",
+            providers::connect_sentence()
         ),
-    };
-    let mut line = format!("  API key:  {found}\n");
-    if !status.detail.is_empty() {
-        line.push_str(&format!("            {}\n", status.detail));
     }
-    line
 }
 
 /// Where a key was found, in words.
@@ -351,14 +357,6 @@ pub fn origin_text(origin: &KeyOrigin) -> String {
         KeyOrigin::LeviathFile => "Leviath's credentials file".to_string(),
         KeyOrigin::PolyWrightKeychain => "PolyWright's keychain item".to_string(),
         KeyOrigin::Environment(name) => format!("the environment variable {name}"),
-    }
-}
-
-/// Where PolyWright looks for the key, in words.
-fn source_text(source: CredentialSource) -> &'static str {
-    match source {
-        CredentialSource::Leviath => "PolyWright shares Leviath's key",
-        CredentialSource::PolyWright => "PolyWright uses its own key",
     }
 }
 

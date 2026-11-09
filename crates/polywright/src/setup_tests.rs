@@ -56,8 +56,8 @@ fn the_human_report_says_what_is_ready() {
     assert_eq!(
         outcome.out,
         format!(
-            "todo-web\n  path:     {}\n  API key:  found in Leviath's keychain item\n  \
-             Leviath:  ready (lev 0.6.4)\n  Model:    muse-spark-1.3\n  Git:      a git \
+            "todo-web\n  path:     {}\n  Models:   connected\n  \
+             Leviath:  ready (lev 0.6.4)\n  Model:    openai/gpt-4.1\n  Git:      a git \
              repository\n  State:    kept in .polywright/\n  Autonomy: Balanced (your \
              default)\n",
             root.display()
@@ -170,13 +170,7 @@ fn the_json_report_has_the_documented_fields() {
         serde_json::json!({
             "name": "todo-web",
             "root": PathBuf::from("/work/todo-web").to_string_lossy(),
-            "credentials": {
-                "source": "leviath",
-                "found": null,
-                "detail": "Nothing is connected yet.",
-            },
             "backend": { "state": "not_installed", "hint": "install Leviath" },
-            "model": "muse-spark-1.3",
             "project_state": false,
             "git_repo": false,
             "show_version_control": true,
@@ -184,9 +178,9 @@ fn the_json_report_has_the_documented_fields() {
             "autonomy_from_project": false,
             "default_autonomy": "balanced",
             "run_without_asking": false,
-            "meta_preference": { "state": "unknown" },
             "panel_storage": "committed",
             "commit_landed": false,
+            "connected": false,
             "providers": [],
             "default_provider": "openrouter",
             "specialists": [],
@@ -371,9 +365,9 @@ fn every_missing_piece_says_what_to_do() {
     let text = lines(&bare_report());
     assert_eq!(
         text,
-        "  API key:  missing (PolyWright shares Leviath's key); store one with \
-         `polywright key [--share] < FILE`\n            Nothing is connected yet.\n  \
-         Leviath:  not installed; install Leviath\n  Model:    muse-spark-1.3\n  \
+        "  Models:   not connected; Add an OpenRouter key or sign in with ChatGPT in Settings. \
+         Or store a key with `polywright key [--provider ID] < FILE`\n  \
+         Leviath:  not installed; install Leviath\n  Model:    chosen by PolyWright\n  \
          Git:      not a git repository; optional: tasks land without it and History \
          undoes each (the window can create one)\n  State:    not kept yet; conversations stay in memory until you agree to \
          .polywright/\n  Autonomy: Balanced (your default)\n"
@@ -428,7 +422,7 @@ fn running_commands_without_asking_is_flagged_only_when_on() {
 }
 
 #[test]
-fn every_key_origin_source_and_backend_state_has_words() {
+fn every_key_origin_and_backend_state_has_words() {
     assert_eq!(
         origin_text(&KeyOrigin::LeviathFile),
         "Leviath's credentials file"
@@ -438,12 +432,8 @@ fn every_key_origin_source_and_backend_state_has_words() {
         "PolyWright's keychain item"
     );
     assert_eq!(
-        origin_text(&KeyOrigin::Environment("META_AI_API_KEY".to_string())),
-        "the environment variable META_AI_API_KEY"
-    );
-    assert_eq!(
-        source_text(CredentialSource::PolyWright),
-        "PolyWright uses its own key"
+        origin_text(&KeyOrigin::Environment("OPENROUTER_API_KEY".to_string())),
+        "the environment variable OPENROUTER_API_KEY"
     );
     assert_eq!(backend_text(&BackendStatus::Unknown), "checking...");
     assert_eq!(

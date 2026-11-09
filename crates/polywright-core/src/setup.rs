@@ -79,8 +79,8 @@ pub struct SpecialistStanding {
     pub standing: ProviderPreference,
 }
 
-/// What a report from before the provider catalog says is the default.
-/// Whether the model API key is available.
+/// Whether the single legacy key is available, as the credential
+/// provider's legacy lookup finds it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CredentialStatus {
     /// Where PolyWright looks for the key.
@@ -203,12 +203,13 @@ impl PreferenceChange {
 /// Everything the Setup panel shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupReport {
-    /// The model API key.
-    pub credentials: CredentialStatus,
     /// Leviath, which runs specialist tasks.
     pub backend: BackendStatus,
-    /// The model the Project Agent uses.
-    pub model: String,
+    /// The model the user chose for every job, or `None` when PolyWright
+    /// picks (see
+    /// [`UserSettings::model_override`](crate::settings::UserSettings::model_override)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<String>,
     /// Whether the project has a `.polywright/` directory yet.
     pub project_state: bool,
     /// Whether the project folder is the root of a git repository: optional,
@@ -241,10 +242,6 @@ pub struct SetupReport {
     /// [`UserSettings::run_without_asking`](crate::settings::UserSettings::run_without_asking)).
     #[serde(default)]
     pub run_without_asking: bool,
-    /// Where the user's Meta key stands in Leviath's provider preference,
-    /// which decides whether specialists can run on it.
-    #[serde(default)]
-    pub meta_preference: ProviderPreference,
     /// Where the user keeps new panels' files by default (see
     /// [`UserSettings::panel_storage`](crate::settings::UserSettings::panel_storage)).
     #[serde(default)]
@@ -253,8 +250,11 @@ pub struct SetupReport {
     /// [`UserSettings::commit_landed`](crate::settings::UserSettings::commit_landed)).
     #[serde(default)]
     pub commit_landed: bool,
-    /// Every provider PolyWright shows, with what was found for each. The
-    /// provider catalog's replacement for `credentials` and `meta_preference`.
+    /// Whether any provider is connected, hidden ones included, so the
+    /// Project Agent can talk. It never says which.
+    #[serde(default)]
+    pub connected: bool,
+    /// Every provider PolyWright shows, with what was found for each.
     #[serde(default)]
     pub providers: Vec<ProviderReport>,
     /// The provider the Project Agent runs on.
@@ -276,15 +276,10 @@ mod tests {
 
     fn report() -> SetupReport {
         SetupReport {
-            credentials: CredentialStatus {
-                source: CredentialSource::Leviath,
-                found: Some(KeyOrigin::Environment("META_AI_API_KEY".to_string())),
-                detail: "found in the environment".to_string(),
-            },
             backend: BackendStatus::Ready {
                 version: "lev 0.6.4".to_string(),
             },
-            model: "muse-spark-1.3".to_string(),
+            model_override: Some("openai/gpt-4.1".to_string()),
             project_state: true,
             git_repo: false,
             show_version_control: true,
@@ -293,11 +288,9 @@ mod tests {
             autonomy_from_project: true,
             default_autonomy: AutonomyLevel::Autonomous,
             run_without_asking: true,
-            meta_preference: ProviderPreference::LeftOut {
-                preference: vec!["anthropic".to_string()],
-            },
             panel_storage: PanelStorage::Local,
             commit_landed: true,
+            connected: true,
             providers: vec![ProviderReport {
                 id: "codex".to_string(),
                 name: "ChatGPT (OpenAI)".to_string(),
@@ -350,10 +343,11 @@ mod tests {
             "autonomy_from_project",
             "default_autonomy",
             "run_without_asking",
-            "meta_preference",
             "panel_storage",
             "commit_landed",
             "show_version_control",
+            "connected",
+            "model_override",
             "providers",
             "default_provider",
             "specialists",
@@ -368,9 +362,10 @@ mod tests {
                 autonomy_from_project: false,
                 default_autonomy: AutonomyLevel::Balanced,
                 run_without_asking: false,
-                meta_preference: ProviderPreference::Unknown,
                 panel_storage: PanelStorage::Committed,
                 commit_landed: false,
+                connected: false,
+                model_override: None,
                 providers: Vec::new(),
                 default_provider: "openrouter".to_string(),
                 specialists: Vec::new(),

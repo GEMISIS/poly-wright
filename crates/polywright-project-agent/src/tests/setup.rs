@@ -13,10 +13,8 @@ use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::settings::{CredentialSource, DEFAULT_MODEL, SettingsStore, UserSettings};
-use polywright_core::setup::{
-    BackendStatus, KeyOrigin, PreferenceChange, ProviderCredential, ProviderPreference,
-};
+use polywright_core::settings::{DEFAULT_MODEL, SettingsStore, UserSettings};
+use polywright_core::setup::{BackendStatus, ProviderCredential, ProviderPreference};
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::worker::{NoticeLevel, SCAN_CANCELLED};
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Command, Event, Secret, Subject};
@@ -46,12 +44,10 @@ fn the_setup_report_comes_at_once_then_again_once_the_backend_is_checked() {
     h.send(Command::LoadSetup);
     let first = h.setup();
     assert_eq!(first.backend, BackendStatus::Unknown);
-    assert_eq!(first.credentials.source, CredentialSource::Leviath);
     assert_eq!(
-        first.credentials.found,
-        Some(KeyOrigin::Environment("FAKE_KEY".to_string()))
+        first.model_override, None,
+        "the legacy default is no override"
     );
-    assert_eq!(first.model, DEFAULT_MODEL);
     assert!(first.project_state);
     assert!(first.git_repo);
     assert_eq!(
@@ -79,7 +75,6 @@ fn the_setup_report_comes_at_once_then_again_once_the_backend_is_checked() {
         second,
         polywright_core::setup::SetupReport {
             backend: second.backend.clone(),
-            meta_preference: ProviderPreference::NotSetUp,
             ..first
         }
     );
@@ -131,10 +126,10 @@ fn the_setup_report_says_where_each_provider_stands_once_leviath_is_ready() {
         }]));
     h.send(Command::LoadSetup);
     let first = h.setup();
-    assert_eq!(first.meta_preference, ProviderPreference::Unknown);
+    assert!(first.specialists.is_empty(), "nothing read yet");
     assert_eq!(first.default_provider, "openrouter");
     let report = h.setup();
-    assert_eq!(report.meta_preference, left_out(), "the legacy provider's");
+    assert!(report.connected);
     let ids: Vec<&str> = report.providers.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, ["openrouter", "codex"]);
     assert!(report.providers[0].is_default);
@@ -151,7 +146,7 @@ fn the_setup_report_says_where_each_provider_stands_once_leviath_is_ready() {
     assert_eq!(report.specialists[0].standing, left_out());
     // Later reports keep what was read, without asking again.
     h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
-    assert_eq!(h.setup().meta_preference, left_out());
+    assert_eq!(h.setup().specialists[0].standing, left_out());
     let reads = h.rig.backend.calls();
     assert_eq!(
         reads
@@ -175,18 +170,12 @@ fn a_report_with_only_a_hidden_provider_connected_never_names_it() {
     h.send(Command::LoadSetup);
     h.setup();
     let report = h.setup();
-    assert!(report.credentials.found.is_some(), "a model is connected");
-    let mut json = serde_json::to_value(&report).unwrap();
-    json.as_object_mut().unwrap().remove("meta_preference");
-    let text = json.to_string().to_lowercase();
+    assert!(report.connected, "a model is connected");
+    let text = serde_json::to_value(&report)
+        .unwrap()
+        .to_string()
+        .to_lowercase();
     assert!(!text.contains("meta"), "{text}");
-    assert_eq!(
-        report.meta_preference,
-        ProviderPreference::Preferred {
-            made_default: false
-        },
-        "the legacy field keeps its meaning"
-    );
     h.stop();
 }
 
@@ -200,7 +189,7 @@ fn a_preference_that_cannot_be_read_or_a_runner_not_ready_is_unknown() {
         .on_providers(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(Command::LoadSetup);
     h.setup();
-    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
+    assert!(h.setup().specialists.is_empty());
     h.stop();
 
     // The preference reads, but the sign-ins do not: they are left out.
@@ -211,7 +200,12 @@ fn a_preference_that_cannot_be_read_or_a_runner_not_ready_is_unknown() {
         .on_provider_states(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(Command::LoadSetup);
     h.setup();
-    assert_eq!(h.setup().meta_preference, ProviderPreference::NotSetUp);
+    let report = h.setup();
+    assert!(report.specialists.is_empty());
+    assert!(matches!(
+        report.providers[1].state,
+        ProviderCredential::Missing { .. }
+    ));
     h.stop();
 
     let missing = BackendStatus::NotInstalled {
@@ -220,77 +214,10 @@ fn a_preference_that_cannot_be_read_or_a_runner_not_ready_is_unknown() {
     let mut h = Rig::with(Vec::new(), Vec::new(), missing).start();
     h.send(Command::LoadSetup);
     h.setup();
-    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
+    assert!(h.setup().specialists.is_empty());
     assert!(
         !h.rig.backend.calls().contains(&FakeBackendCall::Providers),
         "nothing is asked of a task runner that is not ready"
-    );
-    h.stop();
-}
-
-fn made_default() -> PreferenceChange {
-    PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
-        added: vec!["meta".to_string()],
-    }
-}
-
-#[test]
-fn a_legacy_key_that_fills_an_empty_preference_is_recorded_but_never_named() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.rig.backend.inner.on_share_key(Ok(made_default()));
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk-new".to_string()),
-        share_with_leviath: true,
-    });
-    h.setup();
-    assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 0);
-    assert_eq!(
-        h.rig.settings.inner.load().unwrap().preferred_by_polywright,
-        ["meta"],
-        "what PolyWright added is recorded"
-    );
-    h.stop();
-}
-
-#[test]
-fn a_key_shared_beside_a_preference_the_user_has_says_nothing_more() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.rig
-        .backend
-        .inner
-        .on_share_key(Ok(PreferenceChange::unchanged(left_out())));
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk-new".to_string()),
-        share_with_leviath: true,
-    });
-    h.setup();
-    assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 0);
-    assert!(
-        h.rig
-            .settings
-            .inner
-            .load()
-            .unwrap()
-            .preferred_by_polywright
-            .is_empty()
-    );
-    h.stop();
-}
-
-#[test]
-fn letting_specialists_use_the_old_way_asks_for_the_legacy_provider() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.send(Command::LetSpecialistsUseMeta);
-    h.setup();
-    assert!(
-        h.rig
-            .backend
-            .calls()
-            .contains(&FakeBackendCall::PreferProvider {
-                provider: "meta".to_string(),
-                by_polywright: Vec::new(),
-            })
     );
     h.stop();
 }
@@ -302,12 +229,12 @@ fn a_change_leviath_refuses_is_said_and_the_setup_reported() {
         .backend
         .inner
         .on_prefer_provider(Err(BackendError::Rejected("no key".to_string())));
-    h.send(Command::LetSpecialistsUseMeta);
+    h.send(Command::LetSpecialistsUse("openrouter".to_string()));
+    assert!(h.setup().specialists.is_empty());
     assert_eq!(
-        h.refused(&Subject::Settings),
-        polywright_core::provider_commands::not_preferred("meta")
+        h.refused(&Subject::Provider("openrouter".to_string())),
+        polywright_core::provider_commands::not_preferred("openrouter")
     );
-    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
     h.stop();
 }
 
@@ -324,7 +251,7 @@ fn settings_changes_are_saved_and_refresh_setup_without_a_probe() {
         allow_data_sharing: false,
     });
     let report = h.setup();
-    assert_eq!(report.model, "muse-spark-2");
+    assert_eq!(report.model_override.as_deref(), Some("muse-spark-2"));
     // The status from the last probe, without probing again.
     assert_eq!(
         report.backend,
@@ -332,20 +259,46 @@ fn settings_changes_are_saved_and_refresh_setup_without_a_probe() {
             version: "lev 1.0".to_string()
         }
     );
-    h.send(Command::SetCredentialSource(CredentialSource::PolyWright));
-    assert_eq!(h.setup().credentials.source, CredentialSource::PolyWright);
     let saved = h.rig.settings.inner.load().unwrap();
     assert_eq!(
         saved,
         UserSettings {
             autonomy: AutonomyLevel::Autonomous,
-            credentials: CredentialSource::PolyWright,
             model: "muse-spark-2".to_string(),
             ..UserSettings::default()
         }
     );
     assert_eq!(probes(&h), 1);
     assert_eq!(h.count(&|e| matches!(e, Event::DecisionRecorded(_))), 0);
+    h.stop();
+}
+
+#[test]
+fn an_empty_model_clears_the_override() {
+    let mut h = Rig::new(Vec::new())
+        .settings(UserSettings {
+            model: "openai/gpt-4.1".to_string(),
+            ..UserSettings::default()
+        })
+        .start();
+    h.send(Command::LoadSetup);
+    assert_eq!(h.setup().model_override.as_deref(), Some("openai/gpt-4.1"));
+    h.setup();
+    h.send(Command::SetModel {
+        model: "   ".to_string(),
+        allow_data_sharing: false,
+    });
+    assert_eq!(h.setup().model_override, None);
+    assert_eq!(h.rig.settings.inner.load().unwrap().model, "");
+    h.send(Command::SetModel {
+        model: format!(" {DEFAULT_MODEL} "),
+        allow_data_sharing: false,
+    });
+    assert_eq!(
+        h.setup().model_override,
+        None,
+        "the legacy default clears it too"
+    );
     h.stop();
 }
 
@@ -393,7 +346,7 @@ fn a_data_sharing_model_needs_the_users_consent() {
     // The refresh runs on its own task: before or after the decision.
     h.until("the new model's report", &|seen| {
         seen.iter().any(
-            |e| matches!(e, Event::Setup(report) if report.model == "muse-spark-1.3-contributor"),
+            |e| matches!(e, Event::Setup(report) if report.model_override.as_deref() == Some("muse-spark-1.3-contributor")),
         )
     });
     assert_eq!(h.rig.store.inner.load_decisions().unwrap(), vec![decision]);
@@ -483,7 +436,7 @@ fn unreadable_settings_fall_back_to_defaults_with_one_warning() {
                 .to_string(),
         }
     );
-    assert_eq!(h.setup().model, DEFAULT_MODEL);
+    assert_eq!(h.setup().model_override, None);
     h.setup();
     h.send(Command::LoadSetup);
     h.setup();
@@ -505,124 +458,21 @@ fn unreadable_settings_fall_back_to_defaults_with_one_warning() {
 }
 
 #[test]
-fn a_key_or_source_change_refreshes_setup_exactly_once_without_a_probe() {
+fn a_key_or_settings_change_refreshes_setup_exactly_once_without_a_probe() {
     let mut h = Rig::new(vec![reply("Ready.")]).start();
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk-1".to_string()),
-        share_with_leviath: true,
+    h.send(Command::StoreProviderKey {
+        provider: "openrouter".to_string(),
+        key: Secret::new("sk-or-0123456789".to_string()),
     });
     // Nothing has probed the backend yet.
     assert_eq!(h.setup().backend, BackendStatus::Unknown);
-    h.send(Command::SetCredentialSource(CredentialSource::PolyWright));
+    h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
     h.setup();
     let conversation = h.open();
     h.say(&conversation, "Hi");
     h.turn_finished();
     assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 2);
     assert_eq!(probes(&h), 0);
-    h.stop();
-}
-
-#[test]
-fn a_shared_key_is_polywrights_own_and_goes_to_leviath_through_its_settings() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk-new".to_string()),
-        share_with_leviath: true,
-    });
-    h.setup();
-    assert_eq!(
-        h.rig.credentials.inner.stored(),
-        vec![Secret::new("sk-new".to_string())]
-    );
-    assert!(h.rig.backend.calls().contains(&FakeBackendCall::ShareKey {
-        provider: "meta".to_string(),
-        key: Secret::new("sk-new".to_string()),
-    }));
-    // The next turn reads the new key, not one kept from before.
-    assert_eq!(h.rig.reasoner.forgotten(), 1);
-    assert_eq!(
-        h.rig.settings.inner.load().unwrap().credentials,
-        CredentialSource::PolyWright,
-        "Leviath keeps its copy where PolyWright does not read it"
-    );
-    h.stop();
-}
-
-#[test]
-fn a_key_leviath_refuses_is_still_polywrights() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.rig
-        .backend
-        .inner
-        .on_share_key(Err(BackendError::Unavailable("lev is gone".to_string())));
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk-new".to_string()),
-        share_with_leviath: true,
-    });
-    h.setup();
-    let notice = polywright_core::provider_commands::KEY_NOT_SHARED;
-    assert_eq!(
-        h.count(&|e| *e
-            == Event::Notice {
-                level: NoticeLevel::Warning,
-                text: notice.to_string(),
-            }),
-        1
-    );
-    assert_eq!(
-        h.rig.credentials.inner.stored(),
-        vec![Secret::new("sk-new".to_string())]
-    );
-    h.stop();
-}
-
-#[test]
-fn a_key_for_polywright_only_switches_to_its_own_item() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk-own".to_string()),
-        share_with_leviath: false,
-    });
-    assert_eq!(h.setup().credentials.source, CredentialSource::PolyWright);
-    assert_eq!(
-        h.rig.settings.inner.load().unwrap().credentials,
-        CredentialSource::PolyWright
-    );
-    // Already on PolyWright's own item: nothing to switch.
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk-two".to_string()),
-        share_with_leviath: false,
-    });
-    assert_eq!(h.setup().credentials.source, CredentialSource::PolyWright);
-    assert_eq!(h.rig.credentials.inner.stored().len(), 2);
-    assert_eq!(h.rig.reasoner.forgotten(), 2);
-    h.stop();
-}
-
-#[test]
-fn a_key_that_cannot_be_stored_is_refused() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.rig.credentials.fail.set("store");
-    h.send(Command::StoreApiKey {
-        key: Secret::new("sk".to_string()),
-        share_with_leviath: false,
-    });
-    let text =
-        "Could not store the API key: the OS credential store is unavailable: locked".to_string();
-    assert_eq!(
-        h.next("the failure", &|e| matches!(e, Event::Notice { .. })),
-        Event::Notice {
-            level: NoticeLevel::Error,
-            text: text.clone(),
-        }
-    );
-    assert_eq!(h.refused(&Subject::Settings), text);
-    assert_eq!(h.setup().credentials.source, CredentialSource::Leviath);
-    // Nothing was stored, so the kept key still stands.
-    assert_eq!(h.rig.reasoner.forgotten(), 0);
-    h.sync();
-    assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 1);
     h.stop();
 }
 

@@ -20,7 +20,7 @@ use polywright_core::provider_view::{self, LeviathView};
 use polywright_core::settings::UserSettings;
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
-use polywright_core::{DecisionId, MARKER_DIR, Secret};
+use polywright_core::{DecisionId, MARKER_DIR};
 
 use crate::service::Service;
 
@@ -139,10 +139,8 @@ impl Service {
         let view = self.last_leviath();
         let providers = provider_view::reports(&found, &settings.default_provider, &view);
         SetupReport {
-            credentials: providers
-                .legacy_credentials(self.credentials.status(settings.credentials)),
             backend,
-            model: settings.model,
+            model_override: settings.model_override().map(str::to_string),
             project_state: self.store.exists(),
             git_repo: self.vcs.is_repo(),
             show_version_control: self.shows_version_control(),
@@ -151,9 +149,9 @@ impl Service {
             autonomy_from_project: project_level.is_some(),
             default_autonomy: settings.autonomy,
             run_without_asking: settings.run_without_asking,
-            meta_preference: providers.legacy_standing,
             panel_storage: settings.panel_storage,
             commit_landed: settings.commit_landed,
+            connected: providers.connected.is_some(),
             providers: providers.providers,
             default_provider: settings.default_provider,
             specialists: providers.specialists,
@@ -193,7 +191,9 @@ impl Service {
         if shares && !allow_data_sharing {
             return self.refuse(Subject::Settings, CONTRIBUTOR_REFUSED.to_string());
         }
-        let saved = self.change_settings(&mut |settings| settings.model = model.to_string());
+        // An empty model clears the override: PolyWright picks again.
+        let chosen = model.trim();
+        let saved = self.change_settings(&mut |settings| settings.model = chosen.to_string());
         if saved && shares {
             self.record_decision(&mut self.state(), data_sharing(model));
         }
@@ -246,39 +246,6 @@ impl Service {
         }
         self.emit(Event::ProjectConfig(Some(saved)));
         self.refresh_setup();
-    }
-
-    /// StoreApiKey (deprecated, from before the provider catalog): store it
-    /// as PolyWright's own, have the next turn read it instead of a key kept
-    /// from before, hand it to Leviath for specialists as the legacy
-    /// provider's key when `share` is set, then report the setup once.
-    pub(crate) fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
-        self.spawn(Box::new(move |service| {
-            match service.credentials.store(&key) {
-                Err(error) => {
-                    let message = format!("Could not store the API key: {error}");
-                    service.refuse_with(NoticeLevel::Error, Subject::Settings, message);
-                }
-                Ok(()) => {
-                    service.reasoner.forget_credentials();
-                    service.use_own_key();
-                    if share {
-                        service.share_legacy_key(&key);
-                        service.read_leviath(&service.last_backend());
-                    }
-                }
-            }
-            service.report_setup();
-        }));
-    }
-
-    /// Every stored key is PolyWright's own item, so read that item from now
-    /// on.
-    fn use_own_key(&self) {
-        let mut settings = self.user_settings();
-        if settings.use_own_key() {
-            self.save_settings(&settings);
-        }
     }
 
     /// InitGit: the user confirmed it; report the setup afterwards.

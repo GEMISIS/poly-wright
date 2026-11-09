@@ -26,10 +26,6 @@ pub const SIGN_IN_UNFINISHED: &str =
 /// Why PolyWright stopped waiting for a sign-in it could no longer check.
 pub const SIGN_IN_INTERRUPTED: &str = "PolyWright stopped checking whether the sign-in finished. Check Settings › Providers, and sign in again if it isn’t connected.";
 
-/// Why a key the user kept for PolyWright did not reach Leviath too
-/// (`StoreApiKey` with `share`, deprecated with it).
-pub const KEY_NOT_SHARED: &str = "Your key is saved for PolyWright, but Leviath didn’t take it, so specialists can’t use it yet. Check Leviath, then save the key again.";
-
 /// The shown provider `provider`, or why a command may not name it.
 pub fn offered(provider: &str) -> Result<&'static ProviderEntry, String> {
     provider_view::offered(provider).ok_or_else(|| UNKNOWN_PROVIDER.to_string())
@@ -108,6 +104,30 @@ pub fn not_preferred(provider: &str) -> String {
     let what = providers::display_name(provider).unwrap_or("your key");
     format!(
         "Leviath didn’t take the change, so specialists still can’t use {what}. Check Leviath, then try again."
+    )
+}
+
+/// The action that lets specialists use the provider called `name`, and
+/// the button that confirms it: "Let specialists use OpenRouter".
+pub fn let_specialists_use(name: &str) -> String {
+    format!("Let specialists use {name}")
+}
+
+/// What letting specialists use the provider called `name` asks first: it
+/// changes the user's Leviath setup, a one-way door.
+pub fn let_specialists_use_confirm(name: &str) -> String {
+    format!(
+        "This adds {name} to the end of your Leviath provider preference, so the providers you \
+         already put first still come first wherever they serve a model. It changes your \
+         Leviath setup, which PolyWright can’t undo for you."
+    )
+}
+
+/// Why specialists cannot use the connected provider called `name` yet.
+pub fn specialists_left_out(name: &str) -> String {
+    format!(
+        "Specialists can’t use {name} yet: Leviath only runs them on the providers it prefers, \
+         and {name} isn’t one of them."
     )
 }
 

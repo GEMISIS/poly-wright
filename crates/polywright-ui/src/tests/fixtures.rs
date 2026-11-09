@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use polywright_core::capability::ProviderAuth;
 use polywright_core::conversation::{Message, MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
@@ -11,9 +12,10 @@ use polywright_core::decision::{
 use polywright_core::landing::{FileChange, LandRecord};
 use polywright_core::launcher::UserSetup;
 use polywright_core::panel::PanelStorage;
-use polywright_core::settings::{CredentialSource, ONBOARDING_VERSION};
+use polywright_core::settings::ONBOARDING_VERSION;
 use polywright_core::setup::{
-    BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
+    BackendStatus, KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport, SetupReport,
+    SpecialistStanding,
 };
 use polywright_core::task::{OpenConflict, TaskDisposition, TaskLanding, TaskRecord, TaskResult};
 use polywright_core::workspace::ViewSpec;
@@ -214,18 +216,78 @@ pub(crate) fn decision(id: &str, summary: &str, secs: u64) -> DecisionRecord {
     }
 }
 
-/// A setup report with nothing missing.
+/// Nothing set up for a provider.
+pub(crate) fn not_connected() -> ProviderCredential {
+    ProviderCredential::Missing {
+        detail: "Add a key in Settings.".to_string(),
+    }
+}
+
+/// A key found in Leviath's own store.
+pub(crate) fn stored_key() -> ProviderCredential {
+    ProviderCredential::Key {
+        origin: KeyOrigin::LeviathKeychain,
+    }
+}
+
+/// A ChatGPT sign-in, with its account and plan.
+pub(crate) fn signed_in() -> ProviderCredential {
+    ProviderCredential::Grant {
+        account: Some("me@example.com".to_string()),
+        plan: Some("Plus".to_string()),
+    }
+}
+
+/// OpenRouter's row, in `state`, the default provider.
+pub(crate) fn openrouter_row(state: ProviderCredential) -> ProviderReport {
+    ProviderReport {
+        id: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+        auth: ProviderAuth::ApiKey,
+        state,
+        is_default: true,
+        is_ready_for_specialists: false,
+    }
+}
+
+/// ChatGPT's row, in `state`.
+pub(crate) fn codex_row(state: ProviderCredential) -> ProviderReport {
+    ProviderReport {
+        id: "codex".to_string(),
+        name: "ChatGPT (OpenAI)".to_string(),
+        auth: ProviderAuth::SignIn,
+        state,
+        is_default: false,
+        is_ready_for_specialists: false,
+    }
+}
+
+/// Both shown providers: OpenRouter in `openrouter`, ChatGPT in `codex`.
+pub(crate) fn provider_rows(
+    openrouter: ProviderCredential,
+    codex: ProviderCredential,
+) -> Vec<ProviderReport> {
+    vec![openrouter_row(openrouter), codex_row(codex)]
+}
+
+/// OpenRouter connected, while Leviath prefers Anthropic and leaves it out.
+pub(crate) fn openrouter_left_out() -> SpecialistStanding {
+    SpecialistStanding {
+        provider: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+        standing: ProviderPreference::LeftOut {
+            preference: vec!["anthropic".to_string()],
+        },
+    }
+}
+
+/// A setup report with nothing missing: an OpenRouter key from Leviath.
 pub(crate) fn ready_report() -> SetupReport {
     SetupReport {
-        credentials: CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: Some(KeyOrigin::LeviathKeychain),
-            detail: String::new(),
-        },
         backend: BackendStatus::Ready {
             version: "lev 0.6.4".to_string(),
         },
-        model: "muse-spark-1.3".to_string(),
+        model_override: None,
         project_state: true,
         git_repo: true,
         show_version_control: true,
@@ -234,12 +296,10 @@ pub(crate) fn ready_report() -> SetupReport {
         autonomy_from_project: false,
         default_autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
-        meta_preference: ProviderPreference::Preferred {
-            made_default: false,
-        },
         panel_storage: PanelStorage::Committed,
         commit_landed: false,
-        providers: Vec::new(),
+        connected: true,
+        providers: provider_rows(stored_key(), not_connected()),
         default_provider: "openrouter".to_string(),
         specialists: Vec::new(),
     }
@@ -250,30 +310,23 @@ pub(crate) fn ready_report() -> SetupReport {
 pub(crate) fn ready_user() -> UserSetup {
     let report = ready_report();
     UserSetup {
-        credentials: report.credentials,
         task_runner: report.backend,
         autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
         onboarding: Some(ONBOARDING_VERSION),
-        meta_preference: report.meta_preference,
-        providers: Vec::new(),
+        connected: true,
+        providers: report.providers,
         default_provider: "openrouter".to_string(),
         specialists: Vec::new(),
     }
 }
 
-/// Where Meta stands when Leviath prefers Anthropic and leaves Meta out.
-pub(crate) fn meta_left_out() -> ProviderPreference {
-    ProviderPreference::LeftOut {
-        preference: vec!["anthropic".to_string()],
-    }
-}
-
-/// What a new user has: no key, the task runner not checked, and first-run
-/// setup to do.
+/// What a new user has: nothing connected, the task runner not checked,
+/// and first-run setup to do.
 pub(crate) fn new_user() -> UserSetup {
     UserSetup {
-        credentials: missing_report().credentials,
+        connected: false,
+        providers: provider_rows(not_connected(), not_connected()),
         task_runner: BackendStatus::Unknown,
         onboarding: None,
         ..ready_user()
@@ -283,29 +336,14 @@ pub(crate) fn new_user() -> UserSetup {
 /// A setup report with everything missing.
 pub(crate) fn missing_report() -> SetupReport {
     SetupReport {
-        credentials: CredentialStatus {
-            source: CredentialSource::PolyWright,
-            found: None,
-            detail: "Store a key in Settings.".to_string(),
-        },
         backend: BackendStatus::NotInstalled {
             hint: "Install lev.".to_string(),
         },
-        model: "muse-spark-1.3".to_string(),
         project_state: false,
         git_repo: false,
-        show_version_control: true,
-        git_note: None,
-        autonomy: AutonomyLevel::Balanced,
-        autonomy_from_project: false,
-        default_autonomy: AutonomyLevel::Balanced,
-        run_without_asking: false,
-        meta_preference: ProviderPreference::Unknown,
-        panel_storage: PanelStorage::Committed,
-        commit_landed: false,
-        providers: Vec::new(),
-        default_provider: "openrouter".to_string(),
-        specialists: Vec::new(),
+        connected: false,
+        providers: provider_rows(not_connected(), not_connected()),
+        ..ready_report()
     }
 }
 

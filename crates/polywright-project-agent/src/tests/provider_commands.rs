@@ -62,6 +62,23 @@ fn made_default(provider: &str) -> PreferenceChange {
     }
 }
 
+/// The subject of a refusal about `provider`.
+fn about(provider: &str) -> Subject {
+    Subject::Provider(provider.to_string())
+}
+
+/// Wait for the next `ProviderDone` about `provider` and return its note.
+fn done(h: &mut Harness, provider: &str) -> Option<String> {
+    let event = h.next(
+        "a provider command to finish",
+        &|e| matches!(e, Event::ProviderDone { provider: id, .. } if id == provider),
+    );
+    match event {
+        Event::ProviderDone { note, .. } => note,
+        other => unreachable!("{other:?}"),
+    }
+}
+
 fn notices(h: &mut Harness, text: &str) -> usize {
     h.count(&|e| matches!(e, Event::Notice { text: said, .. } if said == text))
 }
@@ -80,7 +97,7 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
         ];
         for command in commands {
             h.send(command);
-            let refused = h.refused(&Subject::Settings);
+            let refused = h.refused(&about(provider));
             assert_eq!(refused, UNKNOWN_PROVIDER);
             assert!(!refused.contains("Meta"));
         }
@@ -106,6 +123,7 @@ fn a_key_goes_to_leviath_when_it_is_ready() {
         key: Secret::new("  sk-or-v1-0123456789\n".to_string()),
     });
     h.setup();
+    assert_eq!(done(&mut h, "openrouter"), None);
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::ShareKey {
         provider: "openrouter".to_string(),
         key: key(),
@@ -146,6 +164,7 @@ fn a_key_is_polywrights_own_while_leviath_is_not_ready() {
             origin: polywright_core::setup::KeyOrigin::PolyWrightKeychain
         }
     );
+    assert_eq!(done(&mut h, "openrouter"), None);
     assert_eq!(shares(&h), 0);
     assert_eq!(h.rig.reasoner.forgotten(), 1);
     h.stop();
@@ -159,13 +178,15 @@ fn a_key_leviath_refuses_is_kept_as_polywrights_own() {
         .inner
         .on_share_key(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(store("openrouter"));
-    let refused = h.refused(&Subject::Settings);
-    assert!(
-        refused.starts_with("Leviath didn’t take your OpenRouter key"),
-        "{refused}"
-    );
-    assert!(refused.contains("saved for the Project Agent"), "{refused}");
     h.setup();
+    let note = done(&mut h, "openrouter").expect("a note: the key took, with a caveat");
+    assert!(
+        note.starts_with("Leviath didn’t take your OpenRouter key"),
+        "{note}"
+    );
+    assert!(note.contains("saved for the Project Agent"), "{note}");
+    assert_eq!(notices(&mut h, &note), 1);
+    assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 0);
     assert!(matches!(
         h.rig.credentials.inner.provider_status("openrouter"),
         ProviderCredential::Key { .. }
@@ -179,11 +200,12 @@ fn a_key_that_cannot_be_kept_anywhere_is_refused() {
     h.rig.credentials.fail.set("store");
     h.send(store("openrouter"));
     assert_eq!(
-        h.refused(&Subject::Settings),
+        h.refused(&about("openrouter")),
         "Couldn’t save your OpenRouter key — this computer’s password storage didn’t answer. \
          Unlock it and try again."
     );
-    h.setup();
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::ProviderDone { .. })), 0);
     h.stop();
 }
 
@@ -196,13 +218,12 @@ fn a_key_leviath_refuses_and_the_store_too_never_claims_to_be_saved() {
         .on_share_key(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.rig.credentials.fail.set("store");
     h.send(store("openrouter"));
-    let refused = h.refused(&Subject::Settings);
+    let refused = h.refused(&about("openrouter"));
     assert!(
         refused.starts_with("Couldn’t save your OpenRouter key"),
         "{refused}"
     );
     assert!(!refused.contains("saved for"), "{refused}");
-    h.setup();
     h.stop();
 }
 
@@ -213,10 +234,10 @@ fn a_key_is_checked_and_a_sign_in_provider_takes_none() {
         provider: "openrouter".to_string(),
         key: Secret::new("short".to_string()),
     });
-    assert!(h.refused(&Subject::Settings).contains("too short"));
+    assert!(h.refused(&about("openrouter")).contains("too short"));
     h.send(store("codex"));
     assert_eq!(
-        h.refused(&Subject::Settings),
+        h.refused(&about("codex")),
         "ChatGPT (OpenAI) connects with a sign-in, not a key."
     );
     h.sync();
@@ -234,11 +255,11 @@ fn forgetting_a_key_while_leviath_is_not_ready_says_its_copy_stays() {
         .store_for("openrouter", &key())
         .unwrap();
     h.send(Command::ForgetKey("openrouter".to_string()));
-    assert_eq!(
-        h.refused(&Subject::Settings),
-        commands::leviath_keeps_key(entry("openrouter").unwrap())
-    );
     h.setup();
+    assert_eq!(
+        done(&mut h, "openrouter"),
+        Some(commands::leviath_keeps_key(entry("openrouter").unwrap()))
+    );
     assert!(matches!(
         h.rig.credentials.inner.provider_status("openrouter"),
         ProviderCredential::Missing { .. }
@@ -256,6 +277,7 @@ fn forgetting_a_key_takes_leviath_s_copy_too() {
     let mut h = ready(Rig::new(Vec::new()));
     h.send(Command::ForgetKey("openrouter".to_string()));
     h.setup();
+    assert_eq!(done(&mut h, "openrouter"), None);
     assert!(
         h.rig
             .backend
@@ -267,15 +289,15 @@ fn forgetting_a_key_takes_leviath_s_copy_too() {
         .inner
         .on_forget_key(Err(BackendError::Rejected("no such key".to_string())));
     h.send(Command::ForgetKey("openrouter".to_string()));
-    assert_eq!(
-        h.refused(&Subject::Settings),
-        commands::leviath_keeps_key(entry("openrouter").unwrap())
-    );
     h.setup();
+    assert_eq!(
+        done(&mut h, "openrouter"),
+        Some(commands::leviath_keeps_key(entry("openrouter").unwrap()))
+    );
     h.rig.credentials.fail.set("forget");
     h.send(Command::ForgetKey("openrouter".to_string()));
     assert_eq!(
-        h.refused(&Subject::Settings),
+        h.refused(&about("openrouter")),
         commands::key_not_forgotten(entry("openrouter").unwrap())
     );
     h.stop();
@@ -286,13 +308,13 @@ fn signing_in_needs_a_sign_in_provider_and_leviath() {
     let mut h = Rig::new(Vec::new()).start();
     h.send(Command::SignIn("openrouter".to_string()));
     assert_eq!(
-        h.refused(&Subject::Settings),
+        h.refused(&about("openrouter")),
         "OpenRouter connects with a key, not a sign-in."
     );
     h.send(Command::SignIn("codex".to_string()));
-    assert_eq!(h.refused(&Subject::Settings), SIGN_IN_NEEDS_LEVIATH);
+    assert_eq!(h.refused(&about("codex")), SIGN_IN_NEEDS_LEVIATH);
     h.send(Command::SignOut("codex".to_string()));
-    assert_eq!(h.refused(&Subject::Settings), SIGN_IN_NEEDS_LEVIATH);
+    assert_eq!(h.refused(&about("codex")), SIGN_IN_NEEDS_LEVIATH);
     assert_eq!(
         calls(&h, &|call| matches!(
             call,
@@ -312,7 +334,7 @@ fn a_sign_in_leviath_will_not_start_is_said() {
         .on_connect(Err(BackendError::Rejected("one at a time".to_string())));
     h.send(Command::SignIn("codex".to_string()));
     assert_eq!(
-        h.refused(&Subject::Settings),
+        h.refused(&about("codex")),
         commands::sign_in_failed(entry("codex").unwrap())
     );
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::Connect {
@@ -333,6 +355,7 @@ fn a_provider_already_signed_in_fills_the_preference_at_once() {
         .on_fill_default(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(Command::SignIn("codex".to_string()));
     h.setup();
+    assert_eq!(done(&mut h, "codex"), None);
     assert!(
         h.rig
             .backend
@@ -398,7 +421,17 @@ fn a_browser_sign_in_opens_its_page_and_reports_once_the_grant_lands() {
             url: "https://auth.example/codex".to_string()
         }
     );
-    assert!(events.iter().any(|e| matches!(e, Event::Setup(_))));
+    let report = events.iter().rposition(|e| matches!(e, Event::Setup(_)));
+    let finished = events.iter().position(|e| {
+        *e == Event::ProviderDone {
+            provider: "codex".to_string(),
+            note: None,
+        }
+    });
+    assert!(
+        report.is_some() && finished > report,
+        "done after its report"
+    );
     assert!(
         events.contains(&Event::Notice {
             level: NoticeLevel::Info,
@@ -420,7 +453,7 @@ fn a_browser_sign_in_that_never_lands_is_given_up_on() {
     watcher_stopped(&unit);
     let events = unit.events();
     assert!(events.contains(&Event::Refused {
-        subject: Subject::Settings,
+        subject: about("codex"),
         message: SIGN_IN_UNFINISHED.to_string(),
     }));
     assert!(!events.iter().any(|e| matches!(e, Event::Setup(_))));
@@ -436,7 +469,7 @@ fn a_sign_in_check_that_breaks_is_said_never_dropped() {
     });
     let events = unit.events();
     assert!(events.contains(&Event::Refused {
-        subject: Subject::Settings,
+        subject: about("codex"),
         message: SIGN_IN_INTERRUPTED.to_string(),
     }));
 }
@@ -446,6 +479,7 @@ fn signing_out_goes_through_leviath() {
     let mut h = ready(Rig::new(Vec::new()));
     h.send(Command::SignOut("codex".to_string()));
     h.setup();
+    assert_eq!(done(&mut h, "codex"), None);
     assert!(
         h.rig
             .backend
@@ -457,11 +491,11 @@ fn signing_out_goes_through_leviath() {
         .inner
         .on_sign_out(Err(BackendError::Rejected("not signed in".to_string())));
     h.send(Command::SignOut("codex".to_string()));
+    h.setup();
     assert_eq!(
-        h.refused(&Subject::Settings),
+        h.refused(&about("codex")),
         commands::sign_out_failed(entry("codex").unwrap())
     );
-    h.setup();
     h.stop();
 }
 
@@ -471,6 +505,7 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference() {
     let mut h = Rig::new(Vec::new()).start();
     h.send(Command::SetDefaultProvider("codex".to_string()));
     assert_eq!(h.setup().default_provider, "codex");
+    assert_eq!(done(&mut h, "codex"), None);
     assert_eq!(
         calls(&h, &|call| matches!(call, FakeBackendCall::FillDefault(_))),
         0
@@ -511,11 +546,12 @@ fn a_default_provider_that_cannot_be_saved_is_refused() {
     let mut h = Rig::new(Vec::new()).start();
     h.rig.settings.fail.set("save");
     h.send(Command::SetDefaultProvider("codex".to_string()));
+    assert_eq!(h.setup().default_provider, "openrouter");
     assert!(
-        h.refused(&Subject::Settings)
+        h.refused(&about("codex"))
             .starts_with("Could not save your settings: ")
     );
-    assert_eq!(h.setup().default_provider, "openrouter");
+    assert_eq!(h.count(&|e| matches!(e, Event::ProviderDone { .. })), 0);
     assert_eq!(h.rig.reasoner.forgotten(), 0);
     h.stop();
 }
@@ -535,6 +571,7 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
     }));
     h.send(Command::LetSpecialistsUse("codex".to_string()));
     h.setup();
+    assert_eq!(done(&mut h, "codex"), None);
     assert!(
         h.rig
             .backend
@@ -552,6 +589,38 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
         h.count(&|e| matches!(e, Event::Notice { .. })),
         0,
         "the user asked for it: nothing more to say"
+    );
+    h.stop();
+}
+
+#[test]
+fn letting_specialists_use_a_provider_leviath_refuses_is_refused_about_it() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig
+        .backend
+        .inner
+        .on_prefer_provider(Err(BackendError::Unavailable("lev is gone".to_string())));
+    h.send(Command::LetSpecialistsUse("codex".to_string()));
+    h.setup();
+    assert_eq!(h.refused(&about("codex")), commands::not_preferred("codex"));
+    assert_eq!(h.count(&|e| matches!(e, Event::ProviderDone { .. })), 0);
+    h.stop();
+}
+
+#[test]
+fn a_bug_in_a_provider_command_is_refused_about_its_provider() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig.credentials.fail.set("panic:forget");
+    polywright_testkit::with_silenced_panics(|| {
+        h.send(Command::ForgetKey("openrouter".to_string()));
+        let refused = h.refused(&about("openrouter"));
+        assert!(refused.contains("changing a provider"), "{refused}");
+    });
+    assert_eq!(
+        h.count(
+            &|e| matches!(e, Event::Notice { text, .. } if text.contains("changing a provider"))
+        ),
+        1
     );
     h.stop();
 }

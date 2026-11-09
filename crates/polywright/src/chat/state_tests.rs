@@ -111,7 +111,10 @@ fn the_setup_prints_when_asked_for_or_changed() {
     state.expect(Wait::Reply(Reply::Setup));
     assert!(!state.done());
     let first = state.apply(Event::Setup(ready_report()));
-    assert!(first.starts_with("Setup:\n  API key:  found"), "{first}");
+    assert!(
+        first.starts_with("Setup:\n  Models:   connected"),
+        "{first}"
+    );
     assert!(!first.contains("/keep"), "{first}");
     assert!(state.done());
 

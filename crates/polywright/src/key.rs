@@ -1,27 +1,24 @@
-//! `polywright key [--share] < FILE`: store the model API key.
+//! `polywright key [--provider ID] < FILE`: store a provider's API key.
 //!
 //! The key is read from stdin, which must be a pipe or a file: a key typed at
 //! the terminal would be echoed, so that is refused. It is wrapped in a
-//! [`Secret`] at once and stored by the service ([`Command::StoreApiKey`]),
-//! which always writes PolyWright's own keychain item and reads that item
-//! from then on. With `--share` (consent to change the user's Leviath setup)
-//! the service also gives the key to Leviath through Leviath's own settings,
-//! which works whichever credential store Leviath keeps its keys in.
-//!
-//! Without `--share` the key is PolyWright's alone, which it reads only when
-//! its credential source is [`CredentialSource::PolyWright`], so the command
-//! makes sure the source is switched. It then reports where PolyWright now
-//! finds a key, and fails if it still finds none.
+//! [`Secret`] at once and stored by the service
+//! ([`Command::StoreProviderKey`]) by the same rules the window follows: in
+//! Leviath's own store when Leviath is ready, so specialists can use it too,
+//! and in PolyWright's own item otherwise. The provider is OpenRouter unless
+//! `--provider` names another the catalog shows; one it does not show is a
+//! usage error.
 //!
 //! Storing a key never asks the service to check Leviath: the command waits
-//! for the one setup report that follows each settings command, and reads
-//! only its credentials.
+//! for the one setup report that follows, and reports where PolyWright now
+//! finds the provider's key, failing when it finds none.
 
 use std::io::{BufRead, Write};
 
 use anyhow::Context;
-use polywright_core::settings::CredentialSource;
-use polywright_core::setup::CredentialStatus;
+use polywright_core::provider_commands;
+use polywright_core::providers::ProviderEntry;
+use polywright_core::setup::{ProviderCredential, SetupReport};
 use polywright_core::{Command, Secret, WorkerLink};
 
 use crate::UsageError;
@@ -55,12 +52,18 @@ pub fn read_key(stdin: &mut dyn BufRead, is_terminal: bool) -> anyhow::Result<Se
     }
 }
 
-/// Store `key` through the service on `link`, shared with Leviath when
-/// `share` is set, and write where PolyWright now finds a key to `out`.
-/// Notices the service sends on the way go to `err`.
+/// The provider a key is for, by its id, or a [`UsageError`] when the
+/// catalog does not show it.
+pub fn provider(id: &str) -> anyhow::Result<&'static ProviderEntry> {
+    provider_commands::offered(id).map_err(|message| UsageError(message).into())
+}
+
+/// Store `key` for `entry` through the service on `link`, and write where
+/// PolyWright now finds it to `out`. Notices the service sends on the way go
+/// to `err`.
 pub fn run(
     key: Secret,
-    share: bool,
+    entry: &ProviderEntry,
     link: &WorkerLink,
     wait: &dyn Fn(),
     out: &mut dyn Write,
@@ -68,45 +71,37 @@ pub fn run(
 ) -> anyhow::Result<()> {
     headless::send(
         link,
-        Command::StoreApiKey {
+        Command::StoreProviderKey {
+            provider: entry.id.to_string(),
             key,
-            share_with_leviath: share,
         },
     )?;
-    let mut report = await_setup(link, wait, err)?;
-    if !share {
-        headless::send(
-            link,
-            Command::SetCredentialSource(CredentialSource::PolyWright),
-        )?;
-        report = await_setup(link, wait, err)?;
-    }
-    headless::write_text(out, &stored_text(share, &report.credentials)?)
+    let report = await_setup(link, wait, err)?;
+    headless::write_text(out, &stored_text(entry, &report)?)
 }
 
-/// What to say once the key is stored, given where PolyWright now looks.
-/// Fails when PolyWright still finds no key.
-pub fn stored_text(share: bool, status: &CredentialStatus) -> anyhow::Result<String> {
-    let Some(origin) = &status.found else {
-        anyhow::bail!(
-            "the key was stored, but PolyWright still finds none: {}",
-            status.detail
-        );
-    };
-    let stored = if share {
-        "Stored the API key for PolyWright, and gave it to Leviath through its own settings so \
-         specialists can use it."
-    } else {
-        "Stored the API key for PolyWright only, and switched PolyWright to reading its own key."
-    };
-    let mut text = format!(
-        "{stored}\nPolyWright finds a key in {}.\n",
-        origin_text(origin)
-    );
-    if !status.detail.is_empty() {
-        text.push_str(&format!("{}\n", status.detail));
+/// What to say once `entry`'s key is stored, from the report that followed.
+/// Fails when the report does not find the key.
+pub fn stored_text(entry: &ProviderEntry, report: &SetupReport) -> anyhow::Result<String> {
+    let state = report
+        .providers
+        .iter()
+        .find(|row| row.id == entry.id)
+        .map(|row| &row.state);
+    match state {
+        Some(ProviderCredential::Key { origin }) => Ok(format!(
+            "Stored the {} key.\nPolyWright finds it in {}.\n",
+            entry.name,
+            origin_text(origin)
+        )),
+        Some(
+            ProviderCredential::Missing { detail }
+            | ProviderCredential::StoreUnavailable { detail },
+        ) => anyhow::bail!("the key was stored, but PolyWright still finds none: {detail}"),
+        Some(ProviderCredential::Grant { .. }) | None => {
+            anyhow::bail!("the key was stored, but PolyWright still finds none")
+        }
     }
-    Ok(text)
 }
 
 #[cfg(test)]

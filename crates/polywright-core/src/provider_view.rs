@@ -9,8 +9,7 @@
 use crate::capability::{ProviderAuth, ProviderInfo, ProviderState};
 use crate::providers::{self, Visibility};
 use crate::setup::{
-    CredentialStatus, KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport,
-    SpecialistStanding,
+    KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport, SpecialistStanding,
 };
 
 /// What Leviath said about providers at its last read.
@@ -79,9 +78,6 @@ pub struct ProviderReports {
     pub providers: Vec<ProviderReport>,
     /// Each shown, connected provider the preference leaves out.
     pub specialists: Vec<SpecialistStanding>,
-    /// Where [`providers::LEGACY_PROVIDER`] stands, for the deprecated
-    /// `meta_preference` field.
-    pub legacy_standing: ProviderPreference,
     /// Where the first connected provider's credential is, hidden ones
     /// included, or `None` when nothing is connected.
     pub connected: Option<KeyOrigin>,
@@ -135,7 +131,6 @@ pub fn reports(
     ProviderReports {
         providers: rows,
         specialists,
-        legacy_standing: view.standing(providers::LEGACY_PROVIDER),
         connected,
         store_problem,
     }
@@ -148,33 +143,6 @@ fn origin(credential: &ProviderCredential) -> Option<KeyOrigin> {
         ProviderCredential::Key { origin } => Some(origin.clone()),
         ProviderCredential::Grant { .. } => Some(KeyOrigin::LeviathFile),
         ProviderCredential::Missing { .. } | ProviderCredential::StoreUnavailable { .. } => None,
-    }
-}
-
-impl ProviderReports {
-    /// The deprecated single-key `credentials` field, from `status` as the
-    /// credential provider found it: found when any provider is connected,
-    /// hidden included. Its detail is kept (where the key was found, or why
-    /// the store refused); a store's refusal for any provider is said when
-    /// the status has none; the connect sentence is used only when nothing
-    /// is connected and nothing went wrong; and a key found for another
-    /// provider leaves no detail about the one that is missing.
-    pub fn legacy_credentials(&self, status: CredentialStatus) -> CredentialStatus {
-        let found = status.found.clone().or_else(|| self.connected.clone());
-        let detail = match (&status.found, &found, status.detail.is_empty()) {
-            (Some(_), _, _) => status.detail,
-            (None, Some(_), _) => String::new(),
-            (None, None, false) => status.detail,
-            (None, None, true) => self
-                .store_problem
-                .clone()
-                .unwrap_or_else(providers::connect_sentence),
-        };
-        CredentialStatus {
-            source: status.source,
-            found,
-            detail,
-        }
     }
 }
 

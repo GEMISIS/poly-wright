@@ -441,8 +441,9 @@ fn run_key(
     err: &mut dyn Write,
 ) -> anyhow::Result<()> {
     let secret = key::read_key(&mut *stdin, stdin_is_terminal)?;
+    let entry = key::provider(&args.provider)?;
     let (_, link) = services.start(None, env)?;
-    key::run(secret, args.share, &link, services.wait, out, err)
+    key::run(secret, entry, &link, services.wait, out, err)
 }
 
 /// What opening a window needs: when the process started, how to open the

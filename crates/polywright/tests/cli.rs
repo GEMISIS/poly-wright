@@ -112,7 +112,7 @@ fn every_new_command_has_help() {
         ),
         (
             "key",
-            &["Usage: polywright key [OPTIONS]", "--share", "stdin"],
+            &["Usage: polywright key [OPTIONS]", "--provider", "stdin"],
         ),
         (
             "new",

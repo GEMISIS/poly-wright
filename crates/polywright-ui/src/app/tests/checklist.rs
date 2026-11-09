@@ -9,12 +9,13 @@ use polywright_testkit::tracing_guard;
 use super::Rig;
 use super::banners::set_up_but_missing;
 use super::settings::settings_with;
+use crate::model::setup::ProviderPending;
 use crate::model::setup::SetupState;
 use crate::screens::settings::SettingsSection;
-use crate::tests::fixtures::{meta_left_out, missing_report, ready_report};
+use crate::tests::fixtures::{missing_report, openrouter_left_out, ready_report};
 use crate::views::setup_checklist::{
-    ALL_SET, CHECKING, FULL_FROM, GIT_CONFIRM, Item, LET_SPECIALISTS_USE_META, META_CONFIRM,
-    RUNNER_URL, RowState, Variant, rows, show, summary,
+    ALL_SET, CHECKING, FULL_FROM, GIT_CONFIRM, Item, RUNNER_URL, RowState, SPECIALISTS_ACTION,
+    Variant, rows, show, summary,
 };
 use crate::views::{Confirm, Out, UiState};
 
@@ -46,12 +47,12 @@ fn the_full_checklist_leads_with_one_primary_action_and_keeps_details_folded() {
     assert!(
         rig.has_label("1 of 3 ready — connect a model to start talking with the Project Agent.")
     );
-    assert!(rig.has_label("The Project Agent needs an API key to talk with you."));
+    assert!(rig.has_label_containing("The Project Agent needs a model to talk with you."));
     assert!(rig.has_label("Saved with the project"));
     assert!(!rig.has_label_containing("Leviath"), "only in Details");
     rig.click("Details");
     rig.harness.run();
-    assert!(rig.has_label_containing("No key found"));
+    assert!(rig.has_label_containing("OpenRouter: Not connected."));
 
     rig.control("Learn how").click_accesskit();
     rig.harness.step();
@@ -65,18 +66,39 @@ fn the_full_checklist_leads_with_one_primary_action_and_keeps_details_folded() {
 }
 
 /// Settings' "Make it a repository" button, or with `popover` the one
-/// that confirms it, the lowest on screen.
+/// that confirms it, the one beside its words.
 fn make_it_a_repository(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> {
+    beside_words(rig, "Make it a repository", GIT_CONFIRM, popover)
+}
+
+/// The button `label`, or with `popover` the one that confirms it. The
+/// popover keeps inside Settings' sheet, so it opens below the row's button
+/// or above it: its button is the one beside the confirmation's `words`,
+/// and the row's is the other.
+fn beside_words<'a>(
+    rig: &'a Rig,
+    label: &'a str,
+    words: &'a str,
+    popover: bool,
+) -> egui_kittest::Node<'a> {
     let mut buttons: Vec<_> = rig
         .harness
-        .query_all_by_label("Make it a repository")
+        .query_all_by_label(label)
         .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
         .collect();
     buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    let Some(words) = rig.harness.query_all_by_label_contains(words).next() else {
+        return buttons.remove(0);
+    };
+    let words = words.rect().center().y;
+    buttons.sort_by(|a, b| {
+        let (a, b) = (a.rect().center().y - words, b.rect().center().y - words);
+        a.abs().total_cmp(&b.abs())
+    });
     if popover {
-        buttons.pop().expect("the popover's button")
-    } else {
         buttons.remove(0)
+    } else {
+        buttons.pop().expect("the row's button")
     }
 }
 
@@ -168,7 +190,8 @@ fn the_summary_counts_what_is_ready_and_names_the_next_step() {
         "3 of 4 ready — set up the task runner so specialists can make changes."
     );
     let missing = rows(&loaded(SetupReport {
-        credentials: ready_report().credentials,
+        connected: true,
+        providers: ready_report().providers,
         ..missing_report()
     }));
     assert_eq!(
@@ -267,8 +290,8 @@ fn the_compact_checklist_links_each_missing_item_to_its_action() {
     assert_eq!(harness.state().1.confirm, Some(Confirm::InitGit));
     assert!(harness.query_by_label(GIT_CONFIRM).is_some());
 
-    let mut busy = loaded(ready_report());
-    busy.saving_key = true;
+    let mut busy = loaded(missing_report());
+    busy.wait_on("openrouter", ProviderPending::SavingKey);
     let mut harness = compact(busy);
     harness.run();
     assert!(
@@ -282,113 +305,159 @@ fn the_compact_checklist_links_each_missing_item_to_its_action() {
     assert_eq!(rows(&SetupState::default())[0].state, RowState::Loading);
 }
 
-/// A ready project whose Leviath prefers Anthropic and leaves Meta out.
-fn meta_left_out_report() -> SetupReport {
+/// A ready project whose Leviath prefers Anthropic and leaves OpenRouter
+/// out.
+fn left_out_report() -> SetupReport {
     SetupReport {
-        meta_preference: meta_left_out(),
+        specialists: vec![openrouter_left_out()],
         ..ready_report()
     }
 }
 
-/// Settings' "Let specialists use Meta" button, or with `popover` the one
-/// that confirms it, the one beside its words.
-fn let_specialists_use_meta(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> {
-    let mut buttons: Vec<_> = rig
-        .harness
-        .query_all_by_label(LET_SPECIALISTS_USE_META)
-        .filter(|node| node.accesskit_node().role() == egui::accesskit::Role::Button)
-        .collect();
-    buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
-    // The popover keeps inside Settings' sheet, so it opens below the row's
-    // button or above it: its button is the one beside the confirmation's
-    // words, and the row's is the other.
-    let Some(words) = rig.harness.query_all_by_label(META_CONFIRM).next() else {
-        return buttons.remove(0);
+/// What letting specialists use OpenRouter asks first.
+const CONFIRM_WORDS: &str = "This adds OpenRouter to the end";
+
+/// The action that lets specialists use OpenRouter.
+const LET_USE: &str = "Let specialists use OpenRouter";
+
+/// Settings' "Let specialists use OpenRouter" button, or with `popover`
+/// the one that confirms it.
+fn let_specialists_use(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> {
+    let label = match popover {
+        true => LET_USE,
+        false => SPECIALISTS_ACTION,
     };
-    let words = words.rect().center().y;
-    buttons.sort_by(|a, b| {
-        let (a, b) = (a.rect().center().y - words, b.rect().center().y - words);
-        a.abs().total_cmp(&b.abs())
-    });
-    if popover {
-        buttons.remove(0)
-    } else {
-        buttons.pop().expect("the row's button")
-    }
+    beside_words(rig, label, CONFIRM_WORDS, popover)
 }
 
 #[test]
-fn specialists_are_let_use_meta_only_once_the_user_confirms() {
+fn specialists_are_let_use_a_provider_only_once_the_user_confirms() {
     let _trace = tracing_guard();
-    let mut rig = settings_with(meta_left_out_report(), SettingsSection::Setup);
-    assert!(rig.has_label("4 of 5 ready — let specialists use your Meta key."));
-    assert!(rig.has_label(Item::Specialists.why()));
-    assert!(rig.has_label("Can’t use Meta yet"));
+    let mut rig = settings_with(left_out_report(), SettingsSection::Setup);
+    assert!(rig.has_label("4 of 5 ready — let specialists use OpenRouter."));
+    assert!(rig.has_label(&Item::Specialists("openrouter").why()));
+    assert!(rig.has_label("Not allowed yet"));
     rig.click("Details");
     rig.harness.run();
-    assert!(rig.has_label_containing("that serves it: anthropic. Meta goes at the end"));
+    assert!(rig.has_label_containing("that serves it: Anthropic. OpenRouter goes at the end"));
 
-    let_specialists_use_meta(&rig, false).click_accesskit();
+    let_specialists_use(&rig, false).click_accesskit();
     rig.harness.run();
-    assert_eq!(rig.label_count(META_CONFIRM), 1);
+    assert!(rig.has_label_containing(CONFIRM_WORDS));
     assert!(rig.commands().is_empty(), "not before the confirmation");
     rig.reveal_and_click("Cancel");
     rig.harness.run();
-    assert!(!rig.has_label(META_CONFIRM));
+    assert!(!rig.has_label_containing(CONFIRM_WORDS));
     assert_eq!(rig.project_screen().ui_state.confirm, None);
 
-    let_specialists_use_meta(&rig, false).click_accesskit();
+    let_specialists_use(&rig, false).click_accesskit();
     rig.harness.run();
-    let_specialists_use_meta(&rig, true).click();
+    let_specialists_use(&rig, true).click();
     rig.harness.step();
     rig.harness.step();
-    assert_eq!(rig.commands(), [Command::LetSpecialistsUseMeta]);
+    assert_eq!(
+        rig.commands(),
+        [Command::LetSpecialistsUse("openrouter".to_string())]
+    );
     rig.harness.run();
-    assert!(rig.has_label("Adding Meta…"));
+    assert!(rig.has_label("Adding…"));
     rig.emit(Event::Refused {
-        subject: Subject::Settings,
+        subject: Subject::Provider("openrouter".to_string()),
         message: "Leviath didn’t take the change.".to_string(),
     });
     rig.harness.run();
     assert!(rig.has_label("Leviath didn’t take the change."));
-    assert!(rig.has_label("Can’t use Meta yet"));
+    assert!(rig.has_label("Not allowed yet"));
 }
 
 #[test]
-fn the_specialists_row_shows_only_while_meta_is_left_out() {
+fn a_sign_in_while_a_model_is_connected_leaves_the_row_ready() {
+    let mut setup = loaded(ready_report());
+    setup.wait_on("codex", ProviderPending::SigningIn);
+    let row = &rows(&setup)[0];
+    assert_eq!(row.state, RowState::Ready);
+    assert_eq!(row.value, "OpenRouter");
+}
+
+#[test]
+fn details_never_list_shown_providers_as_missing_under_a_hidden_connection() {
+    let hidden = SetupReport {
+        connected: true,
+        ..missing_report()
+    };
+    let row = &rows(&loaded(hidden))[0];
+    assert_eq!(row.value, "Connected");
+    assert_eq!(
+        row.details,
+        "Connected. You can add OpenRouter or ChatGPT (OpenAI) in Settings."
+    );
+    let locked = SetupReport {
+        providers: vec![crate::tests::fixtures::openrouter_row(
+            polywright_core::setup::ProviderCredential::StoreUnavailable {
+                detail: "Unlock your keychain.".to_string(),
+            },
+        )],
+        ..missing_report()
+    };
+    assert_eq!(
+        rows(&loaded(locked))[0].details,
+        "OpenRouter: Unlock your keychain.",
+        "never a doubled full stop"
+    );
+}
+
+#[test]
+fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
     let _trace = tracing_guard();
+    let hidden = SetupReport {
+        specialists: vec![polywright_core::setup::SpecialistStanding {
+            provider: "meta".to_string(),
+            ..openrouter_left_out()
+        }],
+        ..ready_report()
+    };
     for preference in [
         ProviderPreference::Unknown,
         ProviderPreference::NotSetUp,
         ProviderPreference::Preferred { made_default: true },
     ] {
+        let mut standing = openrouter_left_out();
+        standing.standing = preference;
         let setup = loaded(SetupReport {
-            meta_preference: preference,
+            specialists: vec![standing],
             ..ready_report()
         });
         assert_eq!(rows(&setup).len(), 4);
         assert_eq!(summary(&rows(&setup)), ALL_SET);
     }
-    let mut rig = settings_with(meta_left_out_report(), SettingsSection::Setup);
+    assert_eq!(
+        rows(&loaded(hidden)).len(),
+        4,
+        "a hidden provider gets no row"
+    );
+    let mut rig = settings_with(left_out_report(), SettingsSection::Setup);
     rig.emit(Event::Setup(ready_report()));
     rig.harness.run();
     assert!(rig.has_label(ALL_SET));
-    assert!(!rig.has_label(Item::Specialists.title()));
+    assert!(!rig.has_label(&Item::Specialists("openrouter").title()));
 }
 
 #[test]
-fn the_compact_checklist_asks_before_letting_specialists_use_meta() {
+fn the_compact_checklist_asks_before_letting_specialists_use_a_provider() {
     let _trace = tracing_guard();
-    let mut harness = compact(loaded(meta_left_out_report()));
+    let mut harness = compact(loaded(left_out_report()));
     harness.run();
     assert!(
         harness
-            .query_by_label("Specialist models: Can’t use Meta yet")
+            .query_by_label("Specialists on OpenRouter: Not allowed yet")
             .is_some()
     );
-    harness.get_by_label(LET_SPECIALISTS_USE_META).click();
+    harness.get_by_label(SPECIALISTS_ACTION).click();
     harness.run();
-    assert_eq!(harness.state().1.confirm, Some(Confirm::PreferMeta));
-    assert!(harness.query_by_label(META_CONFIRM).is_some());
+    assert_eq!(
+        harness.state().1.confirm,
+        Some(Confirm::Prefer("openrouter".to_string()))
+    );
+    assert!(harness.query_by_label_contains(CONFIRM_WORDS).is_some());
     assert!(harness.state().2.is_empty());
 }

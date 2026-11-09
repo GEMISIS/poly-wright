@@ -57,8 +57,7 @@ pub use system::{
 #[cfg(test)]
 pub(crate) use user::tests::FakeLeviath;
 pub use user::{
-    KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, MIN_KEY_CHARS, NOT_READ, NOT_SAVED,
-    ProviderSettings, TaskRunnerCheck, key_problem,
+    MIN_KEY_CHARS, NOT_READ, NOT_SAVED, ProviderSettings, TaskRunnerCheck, key_problem,
 };
 
 /// Shows the system's folder picker. A seam: the binary passes one backed by
@@ -154,11 +153,9 @@ impl Launcher {
             LauncherCommand::SetProjectsFolder(path) => vec![self.set_projects_folder(path)],
             LauncherCommand::LoadUserSetup => vec![self.user_setup()],
             LauncherCommand::CheckTaskRunner => self.check_task_runner(),
-            LauncherCommand::StoreApiKey { key, share } => self.store_key(&key, share),
             LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
             LauncherCommand::SetRunWithoutAsking(on) => self.set_run_without_asking(on),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
-            LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_legacy(),
             LauncherCommand::StoreProviderKey { provider, key } => {
                 self.store_provider_key(&provider, &key)
             }
@@ -483,15 +480,14 @@ fn bug_subject(command: &LauncherCommand) -> Option<LauncherSubject> {
         C::OpenWindow(_) => S::Window,
         C::Reveal(_) => S::Reveal,
         C::SetProjectsFolder(_) => S::Settings,
-        C::StoreApiKey { .. } => S::ApiKey,
-        C::LetSpecialistsUseMeta => S::MetaPreference,
-        C::StoreProviderKey { .. } => S::ApiKey,
-        C::SignIn(_) | C::SignOut(_) => S::SignIn,
-        C::LetSpecialistsUse(provider) => S::Preference(provider.clone()),
+        C::StoreProviderKey { provider, .. }
+        | C::SignIn(provider)
+        | C::SignOut(provider)
+        | C::ForgetKey(provider)
+        | C::SetDefaultProvider(provider)
+        | C::LetSpecialistsUse(provider) => S::Provider(provider.clone()),
         C::LoadUserSetup
         | C::CheckTaskRunner
-        | C::ForgetKey(_)
-        | C::SetDefaultProvider(_)
         | C::SetAutonomy(_)
         | C::SetRunWithoutAsking(_)
         | C::SetOnboarding(_) => S::UserSetup,

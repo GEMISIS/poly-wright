@@ -59,7 +59,7 @@ pub(crate) fn agent_status(model: &Model) -> AgentStatus {
         .setup
         .report
         .as_ref()
-        .is_some_and(|report| report.credentials.found.is_none() || !report.project_state);
+        .is_some_and(|report| !report.connected || !report.project_state);
     if needs_setup {
         AgentStatus::NeedsSetup
     } else {

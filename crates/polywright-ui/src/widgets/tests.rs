@@ -105,6 +105,7 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
             link(ui, "Quiet link");
             toggle(ui, &mut bench.quiet, "Quiet switch");
             checkbox(ui, &mut bench.quiet, "Quiet box");
+            radio(ui, true, "Quiet", "Quiet radio");
             chip(ui, "Quiet chip", false, "Quiet chip");
             slider(ui, &mut bench.volume, 0.0..=1.0, "Quiet slider");
         });
@@ -113,6 +114,11 @@ fn bench_ui(ui: &mut Ui, bench: &mut Bench) {
         toggle(ui, &mut bench.on, "Power");
         switch(ui, &mut bench.on, "Bare switch");
         checkbox(ui, &mut bench.ticked, "Tick");
+        for (index, name) in ["First radio", "Second radio"].into_iter().enumerate() {
+            if radio(ui, bench.tab == index, "Pick", name).clicked() {
+                bench.tab = index;
+            }
+        }
         segmented(ui, &mut bench.tab, &["Chat", "Tasks 2"], "Drawer tab");
         if chip(ui, "Electron", false, "Stack: Electron").clicked() {
             bench.clicks.push("Electron");
@@ -239,6 +245,17 @@ fn switches_and_checkboxes_flip_and_report_their_state() {
     assert_eq!(
         harness.get_by_label("Tick").accesskit_node().role(),
         Role::CheckBox
+    );
+    assert!(is_on(&harness, "First radio"));
+    harness.get_by_label("Second radio").hover();
+    harness.run();
+    harness.get_by_label("Second radio").click();
+    harness.run();
+    assert_eq!(harness.state().tab, 1);
+    assert!(is_on(&harness, "Second radio") && !is_on(&harness, "First radio"));
+    assert_eq!(
+        harness.get_by_label("First radio").accesskit_node().role(),
+        Role::RadioButton
     );
 }
 
