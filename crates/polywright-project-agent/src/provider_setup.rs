@@ -241,15 +241,21 @@ impl Service {
     /// `provider`'s grant is in: fill an empty preference with it, have the
     /// next turn read it, and report.
     fn signed_in(&self, provider: &str) {
+        self.fill(provider);
+        self.reasoner.forget_credentials();
+        self.reread_and_report();
+    }
+
+    /// Fill an empty preference, with `provider` asked about; a preference
+    /// Leviath will not fill is only logged.
+    fn fill(&self, provider: &str) {
         match self
             .runtime
             .block_on(self.backend.fill_default(provider.to_string()))
         {
             Ok(change) => self.took(&change, true),
-            Err(error) => tracing::warn!(%error, "signed in, but the preference was not filled"),
+            Err(error) => tracing::warn!(%error, "the preference was not filled"),
         }
-        self.reasoner.forget_credentials();
-        self.reread_and_report();
     }
 
     /// SignOut: forget `provider`'s sign-in in Leviath, and report.
@@ -291,13 +297,7 @@ impl Service {
             }
             service.reasoner.forget_credentials();
             if service.leviath_ready() {
-                match service
-                    .runtime
-                    .block_on(service.backend.fill_default(provider))
-                {
-                    Ok(change) => service.took(&change, true),
-                    Err(error) => tracing::warn!(%error, "the preference was not filled"),
-                }
+                service.fill(&provider);
             }
             service.reread_and_report();
         }));
