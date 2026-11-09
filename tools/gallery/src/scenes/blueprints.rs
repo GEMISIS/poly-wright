@@ -32,7 +32,7 @@ pub fn scenes() -> Vec<Scene> {
 /// The prompt a task shows for the installed copy of its agent, in
 /// `state`, with what changed, as the service words it.
 fn prompt(state: BlueprintState, changes: &[String]) -> String {
-    let choices = blueprints::choices(state);
+    let choices = blueprints::choices(state, 3);
     let options: Vec<String> = choices.iter().map(|c| format!("- {}", c.label)).collect();
     format!(
         "{}\nOptions:\n{}\nApprove chooses \"{}\"",
@@ -67,7 +67,7 @@ fn asking(stage: &mut Stage, state: BlueprintState, changes: &[String]) {
         interaction: blueprints::question_id("polywright-coder"),
         prompt: prompt(state, changes),
         door: Door::OneWay,
-        options: blueprints::choices(state),
+        options: blueprints::choices(state, 3),
     });
     stage.settle();
 }
@@ -126,7 +126,7 @@ fn rows() -> Vec<AgentBlueprint> {
         agent(
             "polywright-panel-designer",
             "Panel designer",
-            BlueprintState::Modified,
+            BlueprintState::Outdated,
             false,
         ),
         agent(
@@ -148,7 +148,10 @@ fn rows() -> Vec<AgentBlueprint> {
 fn advanced(stage: &mut Stage) {
     project(stage, fixtures::ready_report());
     open(stage, SettingsSection::Advanced);
-    stage.emit(Event::AgentBlueprints(Ok(rows())));
+    stage.emit(Event::AgentBlueprints {
+        rows: Ok(rows()),
+        installed: None,
+    });
     stage.settle();
     reveal(stage, "Update Coder");
 }
@@ -162,7 +165,10 @@ fn advanced_confirm(stage: &mut Stage) {
 /// The setup checklist, with the agents waiting on the user.
 fn checklist(stage: &mut Stage) {
     project(stage, fixtures::ready_report());
-    stage.emit(Event::AgentBlueprints(Ok(rows())));
+    stage.emit(Event::AgentBlueprints {
+        rows: Ok(rows()),
+        installed: None,
+    });
     stage.settle();
     open(stage, SettingsSection::Setup);
 }
