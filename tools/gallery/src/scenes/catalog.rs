@@ -7,6 +7,7 @@
 //! | `view-field-grid` | `view.field_grid` | `ctl.field_edit`, `ctl.annotate` |
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
 //! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
+//! | `view-table-caption` | `view.table` (a size column, a caption) | — |
 //! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
 //! | `view-image-canvas` | `view.image_canvas` | `ctl.navigate`, `ctl.pixel_edit` |
@@ -65,6 +66,10 @@ pub fn scenes() -> Vec<Scene> {
         scene(
             "view-table-long",
             "panel_id: issues\ntitle: \"Issues\"\nlayout: { single: list }\nselections:\n  issue: { kind: issue, cardinality: one, default: first }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [issue] }\n    props: { columns: [title, status, owner, points] }\n    controllers: [{ pack: ctl.select, into: issue }, ctl.arrange]\n".to_owned(),
+        ),
+        scene(
+            "view-table-caption",
+            "panel_id: downloads\ntitle: \"Downloads\"\nlayout: { single: list }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [download] }\n    props:\n      columns: [name, size]\n      caption: \"Owner unavailable: the download kind has no owner field\"\n".to_owned(),
         ),
         scene(
             "view-gallery",
