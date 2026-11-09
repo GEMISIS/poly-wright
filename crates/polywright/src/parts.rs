@@ -7,7 +7,7 @@
 //! hand it fakes. What is decided here is the wiring itself: every part works
 //! on the same project root, the project's workspaces live in its own landing
 //! folder and Leviath's sidecar allows exactly their folder, the reasoner
-//! shares the credentials and settings the service uses, settings fall back
+//! shares the credentials the service uses, settings fall back
 //! to memory when the OS has no config directory, and each project gets a
 //! stable Leviath window tag.
 
@@ -24,10 +24,8 @@ use polywright_core::vcs::Vcs;
 use polywright_leviath::LeviathConfig;
 use polywright_project_agent::ServiceParts;
 
-/// Makes the Project Agent's reasoner from the service's credentials and its
-/// settings.
-pub type MakeReasoner<'a> =
-    dyn Fn(Arc<dyn CredentialProvider>, Arc<dyn SettingsStore>) -> Arc<dyn Reasoner> + 'a;
+/// Makes the Project Agent's reasoner from the service's credentials.
+pub type MakeReasoner<'a> = dyn Fn(Arc<dyn CredentialProvider>) -> Arc<dyn Reasoner> + 'a;
 
 /// How the composition root makes each part.
 pub struct Makers<'a> {
@@ -90,7 +88,7 @@ pub fn build(project: Project, makers: Makers<'_>) -> ServiceParts {
         lev: None,
         window: window_tag(&project.root),
     });
-    let reasoner = (makers.reasoner)(Arc::clone(&credentials), Arc::clone(&settings));
+    let reasoner = (makers.reasoner)(Arc::clone(&credentials));
     ServiceParts {
         project,
         store,

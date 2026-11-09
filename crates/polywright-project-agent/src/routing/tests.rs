@@ -12,6 +12,7 @@ fn call(id: &str, name: &str, arguments: Value) -> TurnItem {
         id: id.to_string(),
         name: name.to_string(),
         arguments,
+        thought_signature: None,
     }
 }
 

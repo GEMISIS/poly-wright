@@ -91,11 +91,13 @@ fn the_history_becomes_messages_with_an_agent_turn_as_one_assistant_message() {
             id: "call_1".to_string(),
             name: "read_file".to_string(),
             arguments: json!({ "path": "README.md" }),
+            thought_signature: None,
         },
         TurnItem::ToolCall {
             id: "call_2".to_string(),
             name: "read_file".to_string(),
             arguments: json!({ "path": "../secret" }),
+            thought_signature: None,
         },
         TurnItem::ToolResult {
             id: "call_1".to_string(),
@@ -167,6 +169,7 @@ fn a_history_ending_on_tool_results_ends_on_them() {
             id: "call_1".to_string(),
             name: "read_file".to_string(),
             arguments: json!({}),
+            thought_signature: None,
         },
         TurnItem::ToolResult {
             id: "call_1".to_string(),
@@ -322,17 +325,65 @@ fn media_over_the_providers_documented_limit_becomes_its_stand_in() {
 }
 
 #[test]
-fn the_output_cap_is_clamped_to_the_models_and_defaults_to_it() {
+
+fn the_output_cap_is_clamped_to_a_known_models_limit_and_defaults_to_it() {
     let mut provider = FakeProvider::new("openrouter", &["model-a"]);
     provider.caps.max_output_tokens = 1000;
     let mut request = turn(vec![TurnItem::user("hi")]);
-    assert_eq!(inference_request(&request, &provider, "m").max_tokens, 1000);
+    let cap = |request: &TurnRequest, provider: &FakeProvider, model: &str| {
+        inference_request(request, provider, model).max_tokens
+    };
+    assert_eq!(cap(&request, &provider, "model-a"), 1000);
     request.max_output_tokens = Some(300);
-    assert_eq!(inference_request(&request, &provider, "m").max_tokens, 300);
+    assert_eq!(cap(&request, &provider, "model-a"), 300);
     request.max_output_tokens = None;
-    assert_eq!(inference_request(&request, &provider, "m").max_tokens, 1000);
+    assert_eq!(cap(&request, &provider, "model-a"), 1000);
     request.max_output_tokens = Some(0);
-    assert_eq!(inference_request(&request, &provider, "m").max_tokens, 1);
+    assert_eq!(cap(&request, &provider, "model-a"), 1);
+}
+
+#[test]
+fn an_unknown_models_placeholder_limit_never_cuts_the_cap() {
+    let provider = FakeProvider::new("openrouter", &["model-a"]);
+    let mut request = turn(vec![TurnItem::user("hi")]);
+    // Leviath's placeholder is 4096; the 8192 asked for goes as asked.
+    assert_eq!(
+        inference_request(&request, &provider, "unknown").max_tokens,
+        8192
+    );
+    request.max_output_tokens = None;
+    assert_eq!(
+        inference_request(&request, &provider, "unknown").max_tokens,
+        4096
+    );
+    // A limit read from the provider's listing is known, served or not.
+    let mut listed = FakeProvider::new("openrouter", &["model-a"]);
+    listed.caps.limits_source = leviath_providers::LimitsSource::Api;
+    listed.caps.max_output_tokens = 2000;
+    request.max_output_tokens = Some(8192);
+    assert_eq!(
+        inference_request(&request, &listed, "model-a").max_tokens,
+        2000
+    );
+}
+
+#[test]
+fn a_tool_calls_signature_replays_with_it() {
+    let provider = FakeProvider::new("openrouter", &["model-a"]);
+    let history = vec![
+        TurnItem::user("Go"),
+        TurnItem::ToolCall {
+            id: "call_1".to_string(),
+            name: "read_file".to_string(),
+            arguments: json!({}),
+            thought_signature: Some("sig-1".to_string()),
+        },
+    ];
+    let built = inference_request(&turn(history), &provider, "model-a");
+    assert!(matches!(
+        &blocks(&built.messages[1])[0],
+        ContentBlock::ToolUse { thought_signature: Some(sig), .. } if sig == "sig-1"
+    ));
 }
 
 #[test]
@@ -365,6 +416,7 @@ fn a_model_without_tools_gets_the_tool_history_as_prose_and_no_tools() {
             id: "call_1".to_string(),
             name: "read_file".to_string(),
             arguments: json!({}),
+            thought_signature: None,
         },
         TurnItem::ToolResult {
             id: "call_1".to_string(),

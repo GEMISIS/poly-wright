@@ -147,7 +147,6 @@ pub(crate) fn request(
     asked.saved = routed.saved.clone();
     let sent: BTreeSet<String> = attached(&history).map(|part| part.sha256.clone()).collect();
     let focus = service.focus(&asked, &sent);
-
     context.extend(focus.region);
     let (reads, read_pointers) = routed.regions();
     pointers.extend(read_pointers);

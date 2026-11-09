@@ -15,16 +15,26 @@ use crate::leviath::fake::FakeProvider;
 struct Scripted {
     secrets: Mutex<Result<ProviderSecrets, CredentialError>>,
     reads: AtomicUsize,
+    keys_read: AtomicUsize,
+    refreshed: AtomicUsize,
     panics: bool,
+    keys_panic: bool,
 }
 
 impl Scripted {
     fn new(secrets: Result<ProviderSecrets, CredentialError>) -> Arc<Self> {
-        Arc::new(Self {
+        Arc::new(Self::with(secrets, false))
+    }
+
+    fn with(secrets: Result<ProviderSecrets, CredentialError>, panics: bool) -> Self {
+        Self {
             secrets: Mutex::new(secrets),
             reads: AtomicUsize::new(0),
-            panics: false,
-        })
+            keys_read: AtomicUsize::new(0),
+            refreshed: AtomicUsize::new(0),
+            panics,
+            keys_panic: false,
+        }
     }
 
     fn set(&self, secrets: ProviderSecrets) {
@@ -44,8 +54,35 @@ impl CredentialProvider for Scripted {
     }
 
     fn all_keys(&self) -> Vec<Secret> {
+        self.keys_read.fetch_add(1, Ordering::SeqCst);
+        assert!(!self.keys_panic, "the key store exploded");
         vec![Secret::new("sk-secret".to_string())]
     }
+
+    fn refresh(&self) {
+        self.refreshed.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// Priming that gives up at once and asks again every time.
+const QUICK: Priming = Priming {
+    timeout: Duration::from_millis(10),
+    again_after: Duration::ZERO,
+};
+
+/// A builder over `credentials` whose registry always holds `provider`,
+/// the same one, under the name `openrouter`.
+fn live_on(credentials: Arc<Scripted>, provider: &Arc<FakeProvider>, priming: Priming) -> Live {
+    let provider = Arc::clone(provider);
+    let make: MakeRegistry = Box::new(move |_: &[ProviderCreds]| {
+        let mut registry = ProviderRegistry::new();
+        registry.register(
+            "openrouter".to_string(),
+            Arc::clone(&provider) as Arc<dyn leviath_providers::Provider>,
+        );
+        Ok(registry)
+    });
+    Live::with(credentials, make, priming)
 }
 
 fn entry(provider: &str, key: Option<&str>) -> ProviderSecret {
@@ -85,10 +122,7 @@ fn live(credentials: Arc<Scripted>) -> (Live, Arc<AtomicUsize>) {
         }
         Ok(registry)
     });
-    (
-        Live::with(credentials, make, Duration::from_millis(10)),
-        made,
-    )
+    (Live::with(credentials, make, QUICK), made)
 }
 
 #[tokio::test]
@@ -185,16 +219,30 @@ async fn credentials_that_cannot_be_read_fail_the_build() {
             "the OS credential store is unavailable: locked".to_string()
         ))
     );
-    let exploding = Scripted {
-        secrets: Mutex::new(Ok(ProviderSecrets::default())),
-        reads: AtomicUsize::new(0),
-        panics: true,
-    };
+    let exploding = Scripted::with(Ok(ProviderSecrets::default()), true);
     let (panicked, _) = live(Arc::new(exploding));
     assert!(matches!(
         panicked.built().await.err(),
         Some(ReasonerError::Bug(_))
     ));
+}
+
+#[tokio::test]
+async fn a_key_read_that_panics_is_a_bug() {
+    let exploding = Scripted {
+        keys_panic: true,
+        ..Scripted::with(
+            Ok(secrets(vec![entry("openrouter", Some("k"))], true)),
+            false,
+        )
+    };
+    let (live, _) = live(Arc::new(exploding));
+    assert!(matches!(
+        live.built().await.err(),
+        Some(ReasonerError::Bug(_))
+    ));
+    // Reading the keys for an error message survives it too.
+    assert!(live.keys().await.is_empty());
 }
 
 #[tokio::test]
@@ -244,4 +292,79 @@ async fn the_real_builder_runs_a_turn_on_leviaths_own_registry() {
         error,
         ReasonerError::NoCredentials(crate::leviath::NOT_CONNECTED.to_string())
     );
+}
+
+#[tokio::test]
+async fn the_keys_are_read_only_when_building_and_forgetting_refreshes_the_credentials() {
+    let credentials = Scripted::new(Ok(secrets(vec![entry("openrouter", Some("a"))], true)));
+    let (live, _) = live(Arc::clone(&credentials));
+    live.built().await.unwrap();
+    live.built().await.unwrap();
+    assert_eq!(credentials.keys_read.load(Ordering::SeqCst), 1);
+    assert_eq!(credentials.refreshed.load(Ordering::SeqCst), 0);
+    live.forget();
+    assert_eq!(credentials.refreshed.load(Ordering::SeqCst), 1);
+    assert_eq!(live.keys().await, [Secret::new("sk-secret".to_string())]);
+}
+
+#[tokio::test]
+async fn a_catalog_unread_at_first_is_asked_for_again_on_a_later_turn() {
+    let credentials = Scripted::new(Ok(secrets(vec![entry("openrouter", Some("a"))], true)));
+    let provider = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
+    provider.unread.store(true, Ordering::SeqCst);
+    provider.prime_delay_ms.store(500, Ordering::SeqCst);
+    let live = live_on(Arc::clone(&credentials), &provider, QUICK);
+    let first = live.built().await.unwrap();
+    // The first prime timed out: the catalog is unread, the model not served.
+    assert!(
+        first
+            .registry
+            .unread_catalogs()
+            .contains(&"openrouter".to_string())
+    );
+    let models = ["model-a".to_string()];
+    assert!(crate::leviath::route(&models, &[], &first).is_empty());
+    // Back online: the kept registry asks again, and the model resolves.
+    provider.prime_delay_ms.store(0, Ordering::SeqCst);
+    let second = live.built().await.unwrap();
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(crate::leviath::route(&models, &[], &second).len(), 1);
+    assert_eq!(provider.primes.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn an_unread_catalog_is_not_asked_for_again_before_the_backoff() {
+    let credentials = Scripted::new(Ok(secrets(vec![entry("openrouter", Some("a"))], true)));
+    let provider = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
+    provider.unread.store(true, Ordering::SeqCst);
+    provider.prime_delay_ms.store(500, Ordering::SeqCst);
+    let patient = Priming {
+        timeout: Duration::from_millis(10),
+        again_after: Duration::from_secs(3600),
+    };
+    let live = live_on(credentials, &provider, patient);
+    live.built().await.unwrap();
+    live.built().await.unwrap();
+    assert_eq!(provider.primes.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_build_forgotten_while_it_primed_runs_its_turn_but_is_not_kept() {
+    let credentials = Scripted::new(Ok(secrets(vec![entry("openrouter", Some("a"))], true)));
+    let provider = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
+    provider.unread.store(true, Ordering::SeqCst);
+    provider.prime_delay_ms.store(300, Ordering::SeqCst);
+    let slow = Priming {
+        timeout: Duration::from_secs(5),
+        again_after: Duration::from_secs(3600),
+    };
+    let live = Arc::new(live_on(Arc::clone(&credentials), &provider, slow));
+    let building = Arc::clone(&live);
+    let first = tokio::spawn(async move { building.built().await.is_ok() });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    live.forget();
+    assert!(first.await.unwrap(), "the turn still runs on what it built");
+    assert!(live.kept().is_none(), "but it is not kept");
+    live.built().await.unwrap();
+    assert!(live.kept().is_some());
 }

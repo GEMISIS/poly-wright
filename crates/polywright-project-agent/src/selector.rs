@@ -30,7 +30,6 @@ use leviath_core::region::{EntryContent, Region};
 use panel_spec::path::ProjectPath;
 use panel_spec::{PanelSpec, Source};
 use polywright_backend::{BlobSource, keyed_region};
-
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindCatalog, KindId};

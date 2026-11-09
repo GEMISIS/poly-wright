@@ -692,3 +692,56 @@ fn deleting_from_a_locked_store_says_so() {
     lock(&store, "openrouter");
     assert!(delete_password(store.as_ref(), OWN, "provider/openrouter").is_err());
 }
+
+#[test]
+fn polywrights_own_keys_are_read_from_the_store_once_until_refreshed() {
+    let home = home(None, None);
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    let held = Arc::clone(&store);
+    let creds = LayeredCredentials::new(
+        scope(&home, false),
+        Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::clone(&held))
+        }),
+        env(&[]),
+        None,
+    );
+    let first = creds.secrets().unwrap();
+    let reads = opens.load(Ordering::SeqCst);
+    assert_eq!(reads, 2, "openrouter and meta, once each");
+    assert_eq!(creds.secrets().unwrap(), first);
+    assert_eq!(opens.load(Ordering::SeqCst), reads, "nothing read again");
+    // Changed elsewhere: unseen until refreshed.
+    put(&store, "openrouter", "or-changed");
+    assert_eq!(creds.provider_key("openrouter").unwrap().expose(), "or-own");
+    creds.refresh();
+    assert_eq!(
+        creds.provider_key("openrouter").unwrap().expose(),
+        "or-changed"
+    );
+    // A store through these credentials is seen at once.
+    creds
+        .store_for("openrouter", &Secret::new("or-stored".to_string()))
+        .unwrap();
+    assert_eq!(
+        creds.provider_key("openrouter").unwrap().expose(),
+        "or-stored"
+    );
+    creds.forget("openrouter").unwrap();
+    assert!(creds.provider_key("openrouter").is_err());
+}
+
+#[test]
+fn the_kept_keys_survive_a_poisoned_lock() {
+    let home = home(None, None);
+    let creds = creds_without_keychain(&home);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = creds.own.lock().unwrap();
+        panic!("poison the lock");
+    }));
+    assert!(creds.provider_key("openrouter").is_err());
+}

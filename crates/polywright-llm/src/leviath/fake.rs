@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::Stream;
@@ -39,6 +40,12 @@ pub(crate) struct FakeProvider {
     pub(crate) limits: MediaLimits,
     /// Whether asking for its capabilities panics.
     pub(crate) panics: bool,
+    /// Whether its catalog is still unread.
+    pub(crate) unread: AtomicBool,
+    /// How long reading its catalog takes, in milliseconds.
+    pub(crate) prime_delay_ms: AtomicU64,
+    /// How often its catalog was asked for.
+    pub(crate) primes: AtomicUsize,
     /// The calls still to play.
     scripts: Mutex<VecDeque<Script>>,
     /// Every request it was sent.
@@ -59,6 +66,9 @@ impl FakeProvider {
             caps: ModelCapabilities::default(),
             limits: MediaLimits::NONE,
             panics: false,
+            unread: AtomicBool::new(false),
+            prime_delay_ms: AtomicU64::new(0),
+            primes: AtomicUsize::new(0),
             scripts: Mutex::new(VecDeque::new()),
             requests: Mutex::new(Vec::new()),
         }
@@ -129,9 +139,14 @@ impl Provider for FakeProvider {
         &self.name
     }
 
-    fn capabilities(&self, _model: &str) -> ModelCapabilities {
+    /// Its capabilities for a model it serves (by its own id), and Leviath's
+    /// placeholder for any other.
+    fn capabilities(&self, model: &str) -> ModelCapabilities {
         assert!(!self.panics, "asked for capabilities");
-        self.caps.clone()
+        match self.serves.iter().any(|(_, id)| id == model) {
+            true => self.caps.clone(),
+            false => ModelCapabilities::default(),
+        }
     }
 
     fn mime(&self, _model: &str) -> ModelMime {
@@ -139,11 +154,28 @@ impl Provider for FakeProvider {
         ModelMime::new(&input, &["text/*"])
     }
 
+    /// Nothing while its catalog is unread; its models once it is.
     fn serves_model(&self, model_key: &str) -> Option<String> {
+        if self.catalog_unread() {
+            return None;
+        }
         self.serves
             .iter()
             .find(|(asked, _)| asked == model_key)
             .map(|(_, id)| id.clone())
+    }
+
+    fn catalog_unread(&self) -> bool {
+        self.unread.load(Ordering::SeqCst)
+    }
+
+    /// Reads its catalog, taking as long as it was told to.
+    async fn prime_capabilities(&self) -> leviath_providers::Result<()> {
+        self.primes.fetch_add(1, Ordering::SeqCst);
+        let delay = self.prime_delay_ms.load(Ordering::SeqCst);
+        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+        self.unread.store(false, Ordering::SeqCst);
+        Ok(())
     }
 
     fn effort_extra(&self, model: &str, effort: leviath_core::Effort) -> serde_json::Value {

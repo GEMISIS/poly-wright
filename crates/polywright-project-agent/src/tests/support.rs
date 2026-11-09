@@ -1032,6 +1032,7 @@ pub(crate) fn call(id: &str, name: &str, arguments: Value) -> TurnItem {
         id: id.to_string(),
         name: name.to_string(),
         arguments,
+        thought_signature: None,
     }
 }
 
@@ -1769,6 +1770,7 @@ pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
             id,
             name,
             arguments,
+            ..
         } if id == call => crate::routing::route(name, arguments),
         _ => None,
     });

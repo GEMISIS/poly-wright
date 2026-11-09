@@ -94,9 +94,9 @@ struct Calls {
     landers: Vec<(PathBuf, PathBuf)>,
     settings_files: Vec<PathBuf>,
     backends: Vec<LeviathConfig>,
-    /// Whether the reasoner got the very credentials and settings the
-    /// service holds, read back through them.
-    reasoner_settings: Vec<UserSettings>,
+    /// How often the reasoner was made, each time from the very credentials
+    /// the service holds.
+    reasoners: usize,
 }
 
 /// Build with recording makers, and return the parts and the calls.
@@ -140,11 +140,9 @@ fn build_landing(
         calls.borrow_mut().backends.push(config);
         Arc::new(FakeBackend::new(BackendStatus::Unknown, Vec::new()))
     };
-    let reasoner = |creds: Arc<dyn CredentialProvider>,
-                    settings: Arc<dyn SettingsStore>|
-     -> Arc<dyn Reasoner> {
+    let reasoner = |creds: Arc<dyn CredentialProvider>| -> Arc<dyn Reasoner> {
         let mut calls = calls.borrow_mut();
-        calls.reasoner_settings.push(settings.load().unwrap());
+        calls.reasoners += 1;
         assert!(creds.provider_key("openrouter").is_ok());
         Arc::new(ScriptedReasoner::new(Vec::new()))
     };
@@ -204,7 +202,7 @@ fn every_part_is_made_for_the_project_root() {
             .find(&polywright_core::TaskId("t".to_string()))
             .is_none()
     );
-    assert_eq!(calls.reasoner_settings[0].model, "from-the-file");
+    assert_eq!(calls.reasoners, 1);
     assert_eq!(parts.catalog, catalog());
     assert!(parts.credentials.provider_key("openrouter").is_ok());
     assert!(!parts.vcs.is_repo());
@@ -230,7 +228,7 @@ fn without_a_config_dir_settings_live_in_memory() {
     let (parts, calls) = build_with(None);
     assert!(calls.settings_files.is_empty());
     assert_eq!(parts.settings.load().unwrap(), UserSettings::default());
-    assert_eq!(calls.reasoner_settings, [UserSettings::default()]);
+    assert_eq!(calls.reasoners, 1);
 }
 
 #[test]

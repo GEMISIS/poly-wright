@@ -131,11 +131,13 @@ fn tool_calls_are_assembled_from_their_fragments_and_announced_once() {
                 id: "call_a".to_string(),
                 name: "read_file".to_string(),
                 arguments: json!({ "path": "a" }),
+                thought_signature: None,
             },
             TurnItem::ToolCall {
                 id: "call_b".to_string(),
                 name: "list".to_string(),
                 arguments: json!({}),
+                thought_signature: None,
             },
         ]
     );
@@ -145,6 +147,7 @@ fn tool_calls_are_assembled_from_their_fragments_and_announced_once() {
             id: ids[2].0.clone(),
             name: "broken".to_string(),
             arguments: json!("{not json"),
+            thought_signature: None,
         }
     );
 }
@@ -192,9 +195,61 @@ fn finish_reasons_become_stop_reasons() {
         stop(FinishReason::Unknown("REFUSAL".to_string())),
         StopReason::Refusal
     );
+    // Exactly what Leviath's Responses stream is being taught to send.
+    for raw in ["refusal", "content_filter"] {
+        assert_eq!(
+            stop(FinishReason::Unknown(raw.to_string())),
+            StopReason::Refusal,
+            "{raw}"
+        );
+    }
     assert_eq!(
         stop(FinishReason::Unknown("gateway_stop".to_string())),
         StopReason::EndTurn
+    );
+}
+
+#[test]
+fn a_reply_cut_off_at_the_length_cap_keeps_its_calls_only_when_all_are_whole() {
+    let (cut, _) = applied(vec![
+        call(0, Some("call_a"), Some("read_file"), "{\"path\": \"a\"}"),
+        call(1, Some("call_b"), Some("read_file"), "{\"pa"),
+        finish(FinishReason::TokenLimit, 1, 1),
+    ]);
+    let outcome = cut.finished().unwrap();
+    assert_eq!(outcome.stop, StopReason::MaxTokens);
+    assert!(outcome.items.is_empty(), "{:?}", outcome.items);
+
+    let (empty, _) = applied(vec![
+        call(0, Some("call_a"), Some("list"), ""),
+        finish(FinishReason::TokenLimit, 1, 1),
+    ]);
+    assert!(empty.finished().unwrap().items.is_empty());
+
+    let (whole, _) = applied(vec![
+        call(0, Some("call_a"), Some("read_file"), "{\"path\": \"a\"}"),
+        finish(FinishReason::TokenLimit, 1, 1),
+    ]);
+    let outcome = whole.finished().unwrap();
+    assert_eq!(outcome.stop, StopReason::MaxTokens);
+    assert_eq!(outcome.items.len(), 1);
+}
+
+#[test]
+fn a_calls_signature_is_kept_from_the_fragment_that_brought_it() {
+    let mut opening = call(0, Some("call_a"), Some("read_file"), "{");
+    opening.tool_calls[0].thought_signature = Some("sig-1".to_string());
+    let mut later = call(0, None, None, "}");
+    later.tool_calls[0].thought_signature = Some("ignored".to_string());
+    let (turn, _) = applied(vec![opening, later, finish(FinishReason::ToolCall, 1, 1)]);
+    assert_eq!(
+        turn.finished().unwrap().items,
+        [TurnItem::ToolCall {
+            id: "call_a".to_string(),
+            name: "read_file".to_string(),
+            arguments: json!({}),
+            thought_signature: Some("sig-1".to_string()),
+        }]
     );
 }
 

@@ -167,7 +167,7 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
         file_settings: &|path| Arc::new(FileSettingsStore::at(path)),
         credentials: &|| Arc::new(credentials(profile)),
         backend: &|config| Arc::new(LeviathBackend::with_parts(config, leviath_parts(profile))),
-        reasoner: &|credentials, _settings| Arc::new(LeviathReasoner::new(credentials)),
+        reasoner: &|credentials| Arc::new(LeviathReasoner::new(credentials)),
         catalog: &polywright_agents::catalog,
         surroundings: Surroundings {
             apps: polywright_core::programs::install_folders(dirs::home_dir().as_deref()),

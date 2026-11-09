@@ -89,6 +89,9 @@ pub(crate) trait Build: Send + Sync {
 
     /// Drop whatever is kept between turns, so the next one builds afresh.
     fn forget(&self);
+
+    /// Every key and token the credentials hold now, to scrub from an error.
+    fn keys(&self) -> BoxFuture<'_, Vec<Secret>>;
 }
 
 /// A registry built once, by the caller.
@@ -101,6 +104,11 @@ impl Build for Fixed {
 
     /// Nothing is read, so there is nothing to read again.
     fn forget(&self) {}
+
+    /// The secrets it was given.
+    fn keys(&self) -> BoxFuture<'_, Vec<Secret>> {
+        Box::pin(std::future::ready(self.0.secrets.clone()))
+    }
 }
 
 /// The [`Reasoner`] on Leviath's providers.
@@ -175,12 +183,27 @@ impl LeviathReasoner {
         turn: &mut Turn,
     ) -> Result<TurnOutcome, ReasonerError> {
         let built = self.build.built().await?;
-        let ended = attempt(request, sink, turn, &built).await;
-        if matches!(ended, Err(ReasonerError::Unauthorized(_))) {
-            // Wrong, revoked or replaced: read again next turn.
+        let mut rejected = false;
+        let ended = attempt(request, sink, turn, &built, &mut rejected).await;
+        if rejected {
+            // A key or sign-in was rejected, even if another route answered:
+            // read the credentials again next turn, so a corrected key is
+            // picked up and the dead route weighed again.
+            tracing::warn!(
+                "a model provider rejected its key or sign-in; the credentials are read \
+                 again next turn"
+            );
             self.build.forget();
         }
-        ended.map_err(|error| redacted(error, &built.secrets))
+        match ended {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => {
+                // The keys as they are now: a sign-in's tokens refresh.
+                let mut keys = built.secrets.clone();
+                keys.extend(self.build.keys().await);
+                Err(redacted(error, &keys))
+            }
+        }
     }
 }
 
@@ -200,11 +223,14 @@ impl Reasoner for LeviathReasoner {
 
 /// Try the candidates for `request` on `built` in order, each into a fresh
 /// `turn`, until one finishes or one fails in a way the next would too.
+/// `rejected` is set when any candidate's provider rejected its key or
+/// sign-in.
 async fn attempt(
     request: &TurnRequest,
     sink: &TurnSink,
     turn: &mut Turn,
     built: &Built,
+    rejected: &mut bool,
 ) -> Result<TurnOutcome, ReasonerError> {
     if !built.connected {
         return Err(ReasonerError::NoCredentials(NOT_CONNECTED.to_string()));
@@ -240,6 +266,7 @@ async fn attempt(
             Ok(outcome) => return Ok(outcome),
             Err(error) => error,
         };
+        *rejected |= error.unavailable_reason() == Some(UnavailableReason::AuthFailed);
         let route = route_name(&candidate);
         match (moves_on(&error), started) {
             (true, false) => {
@@ -319,25 +346,21 @@ pub(crate) fn ordered(mut defaults: ModelDefaults, registry: &ProviderRegistry) 
     defaults
 }
 
-/// The types of every stored part the request carries: those in its context
-/// and those attached anywhere in its history.
+/// The types of what the user attached to the input being answered: the
+/// newest thing they said. Only these steer the turn to a model that can
+/// take them; a picture from earlier in the conversation goes to whichever
+/// model answers, as its bytes or as its stand-in text, and never moves a
+/// later text turn off the head of the list.
 fn needs(request: &TurnRequest) -> Vec<String> {
-    let context = request
-        .context
-        .iter()
-        .flat_map(|region| &region.content)
-        .flat_map(|entry| entry.content.stored());
-    let attached = request.history.iter().flat_map(|item| match item {
-        TurnItem::User { parts, .. } => parts.as_slice(),
-        _ => &[],
+    let newest = request.history.iter().rev().find_map(|item| match item {
+        TurnItem::User { parts, .. } => Some(parts.as_slice()),
+        _ => None,
     });
     let mut needs: Vec<String> = Vec::new();
-    for part in context.chain(attached) {
-        if let Some(blob) = part.blob() {
-            let mime = blob.mime_type.to_string();
-            if !needs.contains(&mime) {
-                needs.push(mime);
-            }
+    for blob in newest.into_iter().flatten().filter_map(|part| part.blob()) {
+        let mime = blob.mime_type.to_string();
+        if !needs.contains(&mime) {
+            needs.push(mime);
         }
     }
     needs

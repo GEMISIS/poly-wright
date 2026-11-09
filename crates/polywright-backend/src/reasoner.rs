@@ -201,6 +201,11 @@ pub enum TurnItem {
         name: String,
         /// Its arguments.
         arguments: serde_json::Value,
+        /// The provider's opaque signature for the call, to hand back with
+        /// it on the next turn: a Gemini model refuses a replayed call
+        /// without the one it issued. `None` for every other provider.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thought_signature: Option<String>,
     },
     /// A tool's result, sent back to the agent.
     ToolResult {
@@ -422,6 +427,25 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_calls_signature_round_trips_and_is_left_out_when_absent() {
+        let signed = TurnItem::ToolCall {
+            id: "call_1".to_string(),
+            name: "read_file".to_string(),
+            arguments: serde_json::json!({}),
+            thought_signature: Some("sig".to_string()),
+        };
+        let json = serde_json::to_value(&signed).unwrap();
+        assert_eq!(json["thought_signature"], "sig");
+        assert_eq!(serde_json::from_value::<TurnItem>(json).unwrap(), signed);
+        let older: TurnItem = serde_json::from_value(serde_json::json!({
+            "type": "tool_call", "id": "c", "name": "n", "arguments": {}
+        }))
+        .unwrap();
+        let unsigned = serde_json::to_value(&older).unwrap();
+        assert!(unsigned.get("thought_signature").is_none(), "{unsigned}");
+    }
+
+    #[test]
     fn turn_items_round_trip_with_a_type_tag() {
         let items = [
             TurnItem::user("Add a button"),
@@ -436,6 +460,7 @@ mod tests {
                 id: "call_1".to_string(),
                 name: "read_file".to_string(),
                 arguments: serde_json::json!({"path": "index.html"}),
+                thought_signature: None,
             },
             TurnItem::ToolResult {
                 id: "call_1".to_string(),

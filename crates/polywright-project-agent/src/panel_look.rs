@@ -725,6 +725,7 @@ fn answered(items: &[TurnItem]) -> (String, Option<(String, serde_json::Value)>)
                 id,
                 name,
                 arguments,
+                ..
             } if name == SUBMIT_CRITIQUE => call = Some((id.clone(), arguments.clone())),
             _ => {}
         }

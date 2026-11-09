@@ -155,6 +155,7 @@ fn dangling_calls_are_the_ones_without_a_result() {
         id: id.to_string(),
         name: "read_file".to_string(),
         arguments: json!({}),
+        thought_signature: None,
     };
     let result = |id: &str| TurnItem::ToolResult {
         id: id.to_string(),
@@ -229,6 +230,7 @@ fn tool_results_older_than_six_rounds_are_trimmed_in_the_request() {
             id: format!("c{round}"),
             name: "read_file".to_string(),
             arguments: json!({}),
+            thought_signature: None,
         });
         history.push(result(&format!("r{round}"), long.clone()));
     }

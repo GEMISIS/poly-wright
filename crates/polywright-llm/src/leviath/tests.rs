@@ -132,6 +132,7 @@ async fn a_tool_calling_turn_ends_in_tool_use() {
             id: "call_1".to_string(),
             name: "read_file".to_string(),
             arguments: serde_json::json!({ "path": "a" }),
+            thought_signature: None,
         }]
     );
     assert_eq!(
@@ -489,12 +490,53 @@ async fn an_attached_picture_routes_to_the_model_that_sees_it() {
             parts: vec![picture(), Part::text("a note"), picture()],
         },
     ];
+    let (sink, _) = recording();
+    reasoner.turn(asked, sink).await.unwrap();
+    assert_eq!(seeing.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn an_early_picture_never_moves_a_later_text_turn_off_the_head() {
+    let blind = Arc::new(FakeProvider::new("openrouter", &["blind"]));
+    let seeing = Arc::new(FakeProvider::new("codex", &["seeing"]).taking(&["text/*", "image/*"]));
+    blind.script(Script::Chunks(vec![
+        Ok(call(0, Some("call_1"), Some("read_file"), "{}")),
+        Ok(finish(FinishReason::ToolCall, 1, 1)),
+    ]));
+    let reasoner = reasoner(&[Arc::clone(&blind), Arc::clone(&seeing)], &[]);
+    let mut asked = request(&["blind", "seeing"]);
+    asked.history = vec![
+        TurnItem::User {
+            text: "Look".to_string(),
+            parts: vec![picture()],
+        },
+        TurnItem::Agent {
+            text: "A cat.".to_string(),
+        },
+        TurnItem::user("Now read the readme"),
+        TurnItem::ToolCall {
+            id: "call_0".to_string(),
+            name: "read_file".to_string(),
+            arguments: serde_json::json!({}),
+            thought_signature: None,
+        },
+        TurnItem::ToolResult {
+            id: "call_0".to_string(),
+            output: "# Todo".to_string(),
+            is_error: false,
+        },
+    ];
+    // A picture in the context does not steer the turn either.
     let mut art = keyed_region("art", "Art.", Volatility::Stable, 10_000, None);
     put(&mut art, "cat", EntryContent::from_parts(vec![picture()]));
     asked.context.push(art);
     let (sink, _) = recording();
     reasoner.turn(asked, sink).await.unwrap();
-    assert_eq!(seeing.requests().len(), 1);
+    assert!(seeing.requests().is_empty());
+    // The early picture still goes, as its stand-in, to the blind model.
+    let sent = &blind.requests()[0];
+    let first = format!("{:?}", sent.messages[1].content);
+    assert!(first.contains("image/png"), "{first}");
 }
 
 /// What a mapped error must be.
@@ -636,6 +678,55 @@ impl Build for Counting {
     fn forget(&self) {
         self.forgotten.fetch_add(1, Ordering::SeqCst);
     }
+
+    /// A token that refreshed since the build.
+    fn keys(&self) -> BoxFuture<'_, Vec<Secret>> {
+        Box::pin(std::future::ready(vec![Secret::new(
+            "tok-fresh".to_string(),
+        )]))
+    }
+}
+
+#[tokio::test]
+async fn a_key_that_refreshed_since_the_build_is_scrubbed_too() {
+    let openrouter = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
+    openrouter.script(Script::Refuse(ProviderError::InvalidResponse(
+        "echoed tok-fresh".to_string(),
+    )));
+    let reasoner = LeviathReasoner {
+        build: Arc::new(Counting {
+            registry: vec![openrouter],
+            ..Counting::default()
+        }),
+    };
+    let (sink, _) = recording();
+    let error = reasoner
+        .turn(request(&["model-a"]), sink)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("echoed [redacted]"), "{error}");
+}
+
+#[tokio::test]
+async fn a_rejected_key_forgets_the_build_even_when_another_route_answered() {
+    let openrouter = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
+    let codex = Arc::new(FakeProvider::new("codex", &["model-a"]));
+    openrouter.script(Script::Refuse(ProviderError::Unavailable {
+        reason: UnavailableReason::AuthFailed,
+        detail: "401".to_string(),
+    }));
+    codex.script(reply("from codex"));
+    let build = Arc::new(Counting {
+        registry: vec![openrouter, codex],
+        ..Counting::default()
+    });
+    let reasoner = LeviathReasoner {
+        build: Arc::clone(&build) as Arc<dyn Build>,
+    };
+    let (sink, _) = recording();
+    let outcome = reasoner.turn(request(&["model-a"]), sink).await.unwrap();
+    assert_eq!(outcome.items.len(), 1);
+    assert_eq!(build.forgotten.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

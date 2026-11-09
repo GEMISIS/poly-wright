@@ -34,7 +34,8 @@ use leviath_core::{CacheHint, Volatility};
 use leviath_providers::mime::{Hydration, hydrate_request};
 use leviath_providers::responses::reasoning;
 use leviath_providers::{
-    ContentBlock, InferenceRequest, Message, MessageContent, Provider, flatten_tool_turns,
+    ContentBlock, InferenceRequest, LimitsSource, Message, MessageContent, ModelCapabilities,
+    Provider, flatten_tool_turns,
 };
 use leviath_runtime::pipeline::with_effort;
 use polywright_backend::{ToolSpec, TurnItem, TurnRequest, region_text};
@@ -98,10 +99,17 @@ pub(crate) fn inference_request(
         tools.clear();
     }
 
+    // Clamped to the model's own limit only when that limit is known; for a
+    // model the provider knows nothing of, its limit is a placeholder, and
+    // the cap asked for goes as asked.
     let cap = caps.max_output_tokens.max(1);
+    let known = limits_known(provider, &caps);
     let max_tokens = request
         .max_output_tokens
-        .map_or(cap, |wanted| (wanted as usize).min(cap))
+        .map_or(cap, |wanted| match known {
+            true => (wanted as usize).min(cap),
+            false => wanted as usize,
+        })
         .max(1);
     let temperature = match caps.supports_temperature {
         true => STAGE_TEMPERATURE,
@@ -131,6 +139,18 @@ pub(crate) fn inference_request(
     };
     hydrate(&mut built, request, provider, model);
     built
+}
+
+/// A model name no provider serves, for asking a provider what it answers
+/// when it knows nothing of the model.
+const NO_SUCH_MODEL: &str = "\u{0}no-such-model\u{0}";
+
+/// Whether `caps` are what the provider knows of the model rather than its
+/// placeholder for one it does not know: read from its listing or set by the
+/// operator, or a table row that differs from its answer for no model at
+/// all (the test Leviath's own `serves_model` makes).
+fn limits_known(provider: &dyn Provider, caps: &ModelCapabilities) -> bool {
+    caps.limits_source != LimitsSource::Builtin || *caps != provider.capabilities(NO_SUCH_MODEL)
 }
 
 /// A region Leviath's assembly hands back rather than rendering itself (a
@@ -232,11 +252,12 @@ fn history(items: &[TurnItem]) -> Vec<Message> {
                 id,
                 name,
                 arguments,
+                thought_signature,
             } => turn.blocks.push(ContentBlock::ToolUse {
                 id: id.clone(),
                 name: name.clone(),
                 input: arguments.clone(),
-                thought_signature: None,
+                thought_signature: thought_signature.clone(),
             }),
         }
     }

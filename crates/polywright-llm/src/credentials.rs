@@ -33,7 +33,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use keyring_core::CredentialStore;
@@ -141,6 +141,9 @@ pub struct LayeredCredentials {
     leviath_keychain: Option<LeviathKeychain>,
     /// Who hears of a slow read, once someone asked to.
     announce: Mutex<Option<SlowRead>>,
+    /// PolyWright's own keys as last read, by provider: `None` for one known
+    /// to have none.
+    own: Mutex<BTreeMap<String, Option<Secret>>>,
     /// How long a read takes before it is announced.
     slow_after: Duration,
     /// The operating system, as [`std::env::consts::OS`] names it, for what
@@ -182,6 +185,7 @@ impl LayeredCredentials {
             env,
             leviath_keychain,
             announce: Mutex::new(None),
+            own: Mutex::new(BTreeMap::new()),
             slow_after: SLOW_READ,
             os: std::env::consts::OS,
         }
@@ -273,15 +277,29 @@ impl LayeredCredentials {
     }
 
     /// PolyWright's own key for `provider`, `None` when there is none, or
-    /// why the store could not be read.
+    /// why the store could not be read. Read from the OS store once and kept
+    /// until [`CredentialProvider::refresh`]; a store or forget through these
+    /// credentials keeps the kept copy right. A failed read is not kept.
     fn own(&self, provider: &str) -> Result<Option<Secret>, String> {
+        if let Some(kept) = self.own_kept().get(provider) {
+            return Ok(kept.clone());
+        }
         let service = self.scope.own_service();
         let account = provider_account(provider);
         let what = format!("{service}, {account}");
-        self.watch().read(&what, &|| {
+        let read = self.watch().read(&what, &|| {
             let store = (self.open)()?;
             get_password(store.as_ref(), service, &account)
-        })
+        });
+        if let Ok(found) = &read {
+            self.own_kept().insert(provider.to_string(), found.clone());
+        }
+        read
+    }
+
+    /// PolyWright's own keys as last read, locked.
+    fn own_kept(&self) -> MutexGuard<'_, BTreeMap<String, Option<Secret>>> {
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What is set up for `provider`, given layer A as `a`.
@@ -391,6 +409,8 @@ impl CredentialProvider for LayeredCredentials {
         let account = provider_account(provider);
         let saved =
             (self.open)().and_then(|store| set_password(store.as_ref(), service, &account, value));
+        // Whatever happened, the next read asks the store what it now holds.
+        self.own_kept().remove(provider);
         saved.map(|()| KeyOrigin::PolyWrightKeychain).map_err(|error| {
             CredentialError::StoreUnavailable(format!(
                 "could not save the key in the OS credential store ({service}, {account}): {error}"
@@ -404,12 +424,18 @@ impl CredentialProvider for LayeredCredentials {
         let account = provider_account(provider);
         let deleted =
             (self.open)().and_then(|store| delete_password(store.as_ref(), service, &account));
+        self.own_kept().remove(provider);
         deleted.map_err(|error| {
             CredentialError::StoreUnavailable(format!(
                 "could not delete the key in the OS credential store ({service}, {account}): \
                  {error}"
             ))
         })
+    }
+
+    /// Read PolyWright's own keys from the OS store again on the next read.
+    fn refresh(&self) {
+        self.own_kept().clear();
     }
 
     /// Layer A's providers (a sign-in only while signed in), with

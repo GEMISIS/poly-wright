@@ -56,6 +56,8 @@ struct Call {
     name: Option<String>,
     /// Argument JSON as text: each fragment is invalid on its own.
     arguments: String,
+    /// The provider's signature for the call, when it sent one.
+    thought_signature: Option<String>,
     /// Whether its opening was streamed.
     announced: bool,
 }
@@ -107,6 +109,9 @@ impl Turn {
         if call.name.is_none() {
             call.name = delta.name.filter(|name| !name.is_empty());
         }
+        if call.thought_signature.is_none() {
+            call.thought_signature = delta.thought_signature;
+        }
         call.arguments.push_str(&delta.arguments_delta);
         let Some(name) = call.name.clone().filter(|_| !call.announced) else {
             return;
@@ -152,13 +157,24 @@ impl Turn {
                 id: call.id.clone().unwrap_or_else(mint_id),
                 name,
                 arguments: arguments(&call.arguments),
+                thought_signature: call.thought_signature.clone(),
             });
         }
-        let stop = match (calls.is_empty(), &finish) {
-            (false, _) => StopReason::ToolUse,
-            (true, FinishReason::TokenLimit) => StopReason::MaxTokens,
-            (true, FinishReason::Unknown(raw)) if refused(raw) => StopReason::Refusal,
-            (true, _) => StopReason::EndTurn,
+        // Cut off at the length cap, a call may be cut off too: the calls
+        // stand only when every one of them arrived whole, so the loop never
+        // runs a truncated one.
+        let cut_short = matches!(finish, FinishReason::TokenLimit);
+        if cut_short && !self.calls.values().all(|call| complete(&call.arguments)) {
+            calls.clear();
+        }
+        // Leviath reports a declined answer as an unrecognised finish reason,
+        // `refusal` or `content_filter`; its Responses stream is being taught
+        // to send both (the Leviath change after 112d0fce).
+        let stop = match (cut_short, calls.is_empty(), &finish) {
+            (true, _, _) => StopReason::MaxTokens,
+            (false, false, _) => StopReason::ToolUse,
+            (false, true, FinishReason::Unknown(raw)) if refused(raw) => StopReason::Refusal,
+            (false, true, _) => StopReason::EndTurn,
         };
         Ok(self.outcome(calls, stop))
     }
@@ -217,6 +233,11 @@ fn arguments(raw: &str) -> Value {
         return Value::Object(serde_json::Map::new());
     }
     serde_json::from_str(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
+}
+
+/// Whether a call's argument text arrived whole: JSON, and not nothing.
+fn complete(raw: &str) -> bool {
+    !raw.trim().is_empty() && serde_json::from_str::<Value>(raw).is_ok()
 }
 
 /// An id for a call that arrived without one: unique in this process, and

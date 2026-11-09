@@ -103,6 +103,10 @@ pub trait CredentialProvider: Send + Sync {
     fn all_keys(&self) -> Vec<Secret> {
         Vec::new()
     }
+    /// Drop whatever is kept between reads, so the next read goes back to
+    /// the stores: the user may have changed a key elsewhere. A provider that
+    /// keeps nothing has nothing to drop, which is the default.
+    fn refresh(&self) {}
     /// From now on, tell `announce` whenever a read from the OS credential
     /// store is slow enough that the OS may be asking the user to allow it
     /// (macOS asks before PolyWright reads an item another app filed), so a
@@ -153,6 +157,7 @@ mod tests {
         assert_eq!(quiet.forget("openrouter"), Ok(false));
         assert_eq!(quiet.secrets(), Ok(ProviderSecrets::default()));
         assert!(quiet.all_keys().is_empty());
+        quiet.refresh();
         assert!(!ProviderSecrets::default().reread_cheaply);
         assert_eq!(RoutingDefaults::default().provider, None);
     }
