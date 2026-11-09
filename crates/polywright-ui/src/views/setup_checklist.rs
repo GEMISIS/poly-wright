@@ -265,12 +265,24 @@ fn specialists_row(report: &SetupReport, preferring: bool) -> Option<Row> {
         item: Item::Specialists,
         state,
         value,
-        details: format!(
+        details: preference_details(preference),
+    })
+}
+
+/// What Leviath's provider preference is, for the specialists' row: the
+/// providers it names, or a sentence naming none when every one it prefers
+/// is one PolyWright does not show.
+pub(crate) fn preference_details(preference: &[String]) -> String {
+    match preference {
+        [] => "Specialists use providers PolyWright does not offer. Meta goes at the end, so \
+               your own order still comes first."
+            .to_string(),
+        names => format!(
             "Leviath runs a specialist’s model on the first of these providers that serves it: \
              {}. Meta goes at the end, so your own order still comes first.",
-            preference.join(", ")
+            names.join(", ")
         ),
-    })
+    }
 }
 
 /// The model connection's row.
@@ -644,3 +656,6 @@ fn hairline(ui: &mut Ui, inset: f32) {
         egui::Stroke::new(1.0, p.hairline),
     );
 }
+
+#[cfg(test)]
+mod tests;

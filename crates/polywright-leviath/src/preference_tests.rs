@@ -110,7 +110,7 @@ fn shape(order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]) -> 
 #[test]
 fn only_an_empty_preference_is_filled_with_the_best_shown_provider() {
     let best = |order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]| {
-        fills_default(&shape(order, default, enabled, gateways))
+        fills_default(&shape(order, default, enabled, gateways), None)
     };
     // A fresh home: one of PolyWright's providers alone.
     assert_eq!(
@@ -141,6 +141,24 @@ fn only_an_empty_preference_is_filled_with_the_best_shown_provider() {
     assert_eq!(best(&["codex"], "anthropic", &["openrouter"], &[]), None);
     // The default provider is set up.
     assert_eq!(best(&[], "openrouter", &["openrouter"], &[]), None);
+}
+
+#[test]
+fn a_provider_named_is_chosen_when_it_is_turned_on() {
+    let named = |enabled: &[&str], name: &str| {
+        fills_default(&shape(&[], "anthropic", enabled, &[]), Some(name))
+    };
+    // The one just connected wins over a better tier.
+    assert_eq!(
+        named(&["openrouter", "codex"], "codex"),
+        Some("codex".into())
+    );
+    // Named, even a hidden one: the user's own gesture asked for it.
+    assert_eq!(named(&["meta"], "meta"), Some("meta".into()));
+    // Named but not turned on: nothing, never another one.
+    assert_eq!(named(&["openrouter"], "codex"), None);
+    // The guard still holds.
+    assert_eq!(named(&["codex", "openai"], "codex"), None);
 }
 
 #[test]
@@ -240,7 +258,7 @@ async fn a_fresh_home_gets_the_shared_provider_as_its_default() {
 }
 
 #[tokio::test]
-async fn filling_picks_the_best_provider_even_when_another_was_asked_about() {
+async fn filling_makes_the_provider_asked_about_the_default() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
@@ -249,11 +267,14 @@ async fn filling_picks_the_best_provider_even_when_another_was_asked_about() {
     .on("PolywrightUpdateConfig", updated());
     assert_eq!(
         fill_default(&client, "codex", T).await,
-        Ok(added(left_out(&["openrouter"]), &["openrouter"]))
+        Ok(added(
+            ProviderPreference::Preferred { made_default: true },
+            &["codex"]
+        ))
     );
     assert_eq!(
         writes(&mock),
-        vec![json!({ "set": { "defaultProvider": "openrouter" } })]
+        vec![json!({ "set": { "defaultProvider": "codex" } })]
     );
 }
 

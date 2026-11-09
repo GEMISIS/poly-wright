@@ -8,9 +8,9 @@
 //! PolyWright connected has specialists that find no usable provider.
 //!
 //! - **Filling an empty preference** ([`fill_default`]), right after a
-//!   provider is connected, in the same settings session: only when nothing
-//!   but PolyWright's own providers is set up, the order is empty, and the
-//!   default provider is not set up, does the best connected shown provider
+//!   provider is connected or chosen, in the same settings session: only
+//!   when nothing but PolyWright's own providers is set up, the order is
+//!   empty, and the default provider is not set up, does that provider
 //!   become the default. There is no preference to override then.
 //! - **Adding to a preference the user has** ([`prefer`]), only once the
 //!   user confirmed it. PolyWright never moves an entry it did not add: the
@@ -55,11 +55,12 @@ fn standing(config: ConfigShape, provider: &str) -> ProviderPreference {
 /// The provider to make the default when the preference is empty: nothing
 /// but providers from PolyWright's catalog is turned on, there is no
 /// gateway, the provider order is empty, and the default provider is not
-/// one that is set up. Then filling it overrides nothing, and the best
-/// (lowest tier) shown provider that is turned on is chosen; a hidden one
-/// never is. `None` when the preference is not empty, or no shown provider
-/// is turned on.
-pub fn fills_default(config: &ConfigShape) -> Option<String> {
+/// one that is set up. Then filling it overrides nothing. The provider
+/// `named` (just connected, or chosen by the user) is chosen when it is
+/// turned on; with none named, the best (lowest tier) shown provider that
+/// is turned on is, and a hidden one never is. `None` when the preference
+/// is not empty, or nothing fits.
+pub fn fills_default(config: &ConfigShape, named: Option<&str>) -> Option<String> {
     let enabled: Vec<&str> = config
         .providers
         .iter()
@@ -74,11 +75,14 @@ pub fn fills_default(config: &ConfigShape) -> Option<String> {
     if foreign || !empty {
         return None;
     }
-    enabled
-        .into_iter()
-        .filter(|id| providers::is_shown(id))
-        .min_by_key(|id| providers::tier(id))
-        .map(str::to_string)
+    let chosen = match named {
+        Some(named) => enabled.into_iter().find(|id| *id == named),
+        None => enabled
+            .into_iter()
+            .filter(|id| providers::is_shown(id))
+            .min_by_key(|id| providers::tier(id)),
+    };
+    chosen.map(str::to_string)
 }
 
 /// The provider order once PolyWright has added to it: every entry of
@@ -120,30 +124,23 @@ pub async fn share(
     fill_default(admin, provider, timeout).await
 }
 
-/// After `provider` was connected through `admin`: make the best connected
-/// provider the default when [`fills_default`] says the preference is
-/// empty, and say where `provider` stands and what was added.
+/// After `provider` was connected or chosen through `admin`: make it the
+/// default when [`fills_default`] says the preference is empty and it is
+/// turned on, and say where it stands and what was added.
 pub async fn fill_default(
     admin: &Client,
     provider: &str,
     timeout: Duration,
 ) -> Result<PreferenceChange, BackendError> {
     let config = catalog::config(admin, timeout).await?;
-    let Some(best) = fills_default(&config) else {
+    if fills_default(&config, Some(provider)).is_none() {
         return Ok(PreferenceChange::unchanged(standing(config, provider)));
-    };
-    let set = json!({ "set": { "defaultProvider": best } });
+    }
+    let set = json!({ "set": { "defaultProvider": provider } });
     catalog::update_config(admin, set, timeout).await?;
-    let standing = match best == provider {
-        true => ProviderPreference::Preferred { made_default: true },
-        false => {
-            let (known, _) = split(config);
-            ProviderPreference::of(provider, &known, std::slice::from_ref(&best))
-        }
-    };
     Ok(PreferenceChange {
-        standing,
-        added: vec![best],
+        standing: ProviderPreference::Preferred { made_default: true },
+        added: vec![provider.to_string()],
     })
 }
 

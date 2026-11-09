@@ -373,7 +373,7 @@ async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server
 }
 
 #[tokio::test]
-async fn filling_the_default_forgetting_and_signing_out_each_use_a_settings_server() {
+async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
     let rig = Rig::new(false).await;
     let filling = rig.serve();
     rig.mock
@@ -387,18 +387,12 @@ async fn filling_the_default_forgetting_and_signing_out_each_use_a_settings_serv
     let filled = backend.fill_default("codex".into()).await.expect("filled");
     assert_eq!(filled.added, names(&["codex"]));
     assert!(filling.child.killed());
-    let forgetting = rig.serve();
-    assert_eq!(backend.forget_key("openrouter".into()).await, Ok(()));
-    assert!(forgetting.child.killed());
     let signing_out = rig.serve();
     assert_eq!(backend.sign_out("codex".into()).await, Ok(()));
     assert!(signing_out.child.killed());
     assert_eq!(
         update_writes(&rig),
-        vec![
-            json!({ "set": { "defaultProvider": "codex" } }),
-            json!({ "providers": [{ "provider": "openrouter", "clearKey": true }] }),
-        ]
+        vec![json!({ "set": { "defaultProvider": "codex" } })]
     );
     assert_eq!(
         rig.mock.requests("PolywrightSignOut")[0].variables,
@@ -408,6 +402,77 @@ async fn filling_the_default_forgetting_and_signing_out_each_use_a_settings_serv
         serve_args(&rig)
             .iter()
             .all(|args| args.ends_with("--allow-admin"))
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_forgotten_key_is_taken_out_then_the_catalog_refreshed() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightRefreshModels", refreshed());
+    let backend = backend(&rig, fast());
+    assert_eq!(backend.forget_key("openrouter".into()).await, Ok(()));
+    assert!(admin.child.killed());
+    assert_eq!(
+        update_writes(&rig),
+        vec![json!({ "providers": [{ "provider": "openrouter", "clearKey": true }] })]
+    );
+    assert_eq!(
+        rig.mock.requests("PolywrightRefreshModels")[0].variables,
+        json!({ "request": { "provider": "openrouter" } })
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn forgetting_says_when_leviath_refused_or_the_catalog_lagged() {
+    // No settings server could start.
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.spawner
+        .spawn_next(SpawnScript::Fail(ErrorKind::PermissionDenied));
+    let unstarted = backend(&rig, fast());
+    let refused = unstarted.forget_key("openrouter".into()).await;
+    assert!(
+        matches!(refused, Err(BackendError::Unavailable(_))),
+        "{refused:?}"
+    );
+    unstarted.shutdown().await;
+
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let _admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightUpdateConfig",
+            gql_error("BAD_USER_INPUT", "no key"),
+        )
+        .on("PolywrightRefreshModels", refreshed());
+    let refusing = backend(&rig, fast());
+    assert_eq!(
+        refusing.forget_key("openrouter".into()).await,
+        Err(BackendError::Rejected("no key (BAD_USER_INPUT)".into()))
+    );
+    assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
+    refusing.shutdown().await;
+
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let _admin = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightRefreshModels", gql_error("INTERNAL", "busy"));
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.forget_key("meta".into()).await,
+        Err(BackendError::Unavailable(
+            "the key for that provider is gone, but Leviath could not list the models again yet"
+                .into()
+        ))
     );
     backend.shutdown().await;
 }

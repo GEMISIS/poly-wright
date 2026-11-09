@@ -93,12 +93,24 @@ impl LeviathBackend {
     }
 
     /// [`polywright_backend::Backend::forget_key`].
+    /// The key is taken out in one settings session, then the catalog is
+    /// refreshed on the window's own sidecar, as after sharing one, so the
+    /// provider's models stop being offered.
     pub(crate) async fn forget(&self, provider: &str) -> Result<(), BackendError> {
+        let live = self.live().await?;
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
         let forgotten = sign_ins::forget_key(session.client(), provider, timeout).await;
         session.close().await;
-        forgotten
+        forgotten?;
+        catalog::refresh(&live.client, provider, timeout)
+            .await
+            .map_err(|_| {
+                BackendError::Unavailable(format!(
+                    "the key for {} is gone, but Leviath could not list the models again yet",
+                    preference::named(provider)
+                ))
+            })
     }
 
     /// [`polywright_backend::Backend::sign_out`].

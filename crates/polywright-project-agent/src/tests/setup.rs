@@ -102,10 +102,6 @@ fn left_out() -> ProviderPreference {
     }
 }
 
-/// What PolyWright said when it filled an empty preference.
-const MADE_DEFAULT: &str =
-    "Specialists will use OpenRouter, since nothing else was set up for them.";
-
 #[test]
 fn the_setup_report_says_where_each_provider_stands_once_leviath_is_ready() {
     let mut h = Rig::new(Vec::new()).start();
@@ -116,7 +112,11 @@ fn the_setup_report_says_where_each_provider_stands_once_leviath_is_ready() {
         .store_for("openrouter", &key)
         .unwrap();
     h.rig.backend.inner.on_providers(Ok((
-        vec![provider("anthropic"), provider("openrouter")],
+        vec![
+            provider("anthropic"),
+            provider("openrouter"),
+            provider("meta"),
+        ],
         vec!["anthropic".to_string()],
     )));
     h.rig
@@ -134,7 +134,7 @@ fn the_setup_report_says_where_each_provider_stands_once_leviath_is_ready() {
     assert_eq!(first.meta_preference, ProviderPreference::Unknown);
     assert_eq!(first.default_provider, "openrouter");
     let report = h.setup();
-    assert_eq!(report.meta_preference, left_out(), "the default provider's");
+    assert_eq!(report.meta_preference, left_out(), "the legacy provider's");
     let ids: Vec<&str> = report.providers.iter().map(|row| row.id.as_str()).collect();
     assert_eq!(ids, ["openrouter", "codex"]);
     assert!(report.providers[0].is_default);
@@ -182,10 +182,10 @@ fn a_report_with_only_a_hidden_provider_connected_never_names_it() {
     assert!(!text.contains("meta"), "{text}");
     assert_eq!(
         report.meta_preference,
-        ProviderPreference::LeftOut {
-            preference: Vec::new()
+        ProviderPreference::Preferred {
+            made_default: false
         },
-        "the preference names no hidden provider"
+        "the legacy field keeps its meaning"
     );
     h.stop();
 }
@@ -231,12 +231,12 @@ fn a_preference_that_cannot_be_read_or_a_runner_not_ready_is_unknown() {
 fn made_default() -> PreferenceChange {
     PreferenceChange {
         standing: ProviderPreference::Preferred { made_default: true },
-        added: vec!["openrouter".to_string()],
+        added: vec!["meta".to_string()],
     }
 }
 
 #[test]
-fn a_key_that_fills_an_empty_preference_says_which_provider_specialists_will_use() {
+fn a_legacy_key_that_fills_an_empty_preference_is_recorded_but_never_named() {
     let mut h = Rig::new(Vec::new()).start();
     h.rig.backend.inner.on_share_key(Ok(made_default()));
     h.send(Command::StoreApiKey {
@@ -244,17 +244,10 @@ fn a_key_that_fills_an_empty_preference_says_which_provider_specialists_will_use
         share_with_leviath: true,
     });
     h.setup();
-    assert_eq!(
-        h.count(&|e| *e
-            == Event::Notice {
-                level: NoticeLevel::Info,
-                text: MADE_DEFAULT.to_string(),
-            }),
-        1
-    );
+    assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 0);
     assert_eq!(
         h.rig.settings.inner.load().unwrap().preferred_by_polywright,
-        ["openrouter"],
+        ["meta"],
         "what PolyWright added is recorded"
     );
     h.stop();
@@ -286,7 +279,7 @@ fn a_key_shared_beside_a_preference_the_user_has_says_nothing_more() {
 }
 
 #[test]
-fn letting_specialists_use_the_old_way_asks_for_the_default_provider() {
+fn letting_specialists_use_the_old_way_asks_for_the_legacy_provider() {
     let mut h = Rig::new(Vec::new()).start();
     h.send(Command::LetSpecialistsUseMeta);
     h.setup();
@@ -295,7 +288,7 @@ fn letting_specialists_use_the_old_way_asks_for_the_default_provider() {
             .backend
             .calls()
             .contains(&FakeBackendCall::PreferProvider {
-                provider: "openrouter".to_string(),
+                provider: "meta".to_string(),
                 by_polywright: Vec::new(),
             })
     );
@@ -312,7 +305,7 @@ fn a_change_leviath_refuses_is_said_and_the_setup_reported() {
     h.send(Command::LetSpecialistsUseMeta);
     assert_eq!(
         h.refused(&Subject::Settings),
-        "Leviath didn't take the change, so specialists still can't use OpenRouter: no key"
+        polywright_core::provider_commands::not_preferred("meta")
     );
     assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
     h.stop();
@@ -543,7 +536,7 @@ fn a_shared_key_is_polywrights_own_and_goes_to_leviath_through_its_settings() {
         vec![Secret::new("sk-new".to_string())]
     );
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::ShareKey {
-        provider: "openrouter".to_string(),
+        provider: "meta".to_string(),
         key: Secret::new("sk-new".to_string()),
     }));
     // The next turn reads the new key, not one kept from before.
@@ -568,8 +561,7 @@ fn a_key_leviath_refuses_is_still_polywrights() {
         share_with_leviath: true,
     });
     h.setup();
-    let notice = "Your key is saved for PolyWright, but Leviath didn't take it, so specialists \
-         can't use it yet: the backend is unavailable: lev is gone";
+    let notice = polywright_core::provider_commands::KEY_NOT_SHARED;
     assert_eq!(
         h.count(&|e| *e
             == Event::Notice {

@@ -16,7 +16,11 @@ use polywright_core::{Command, Event, Secret, Subject};
 use polywright_testkit::wait_until;
 
 use super::support::*;
-use crate::provider_setup::{SIGN_IN_NEEDS_LEVIATH, SIGN_IN_UNFINISHED, UNKNOWN_PROVIDER};
+use polywright_core::provider_commands::{
+    self as commands, SIGN_IN_INTERRUPTED, SIGN_IN_NEEDS_LEVIATH, SIGN_IN_UNFINISHED,
+    UNKNOWN_PROVIDER,
+};
+use polywright_core::providers::entry;
 
 fn key() -> Secret {
     Secret::new("sk-or-v1-0123456789".to_string())
@@ -116,7 +120,7 @@ fn a_key_goes_to_leviath_when_it_is_ready() {
     assert_eq!(
         notices(
             &mut h,
-            "Specialists will use OpenRouter, since nothing else was set up for them."
+            "Specialists will use OpenRouter, since Leviath had no provider preference yet."
         ),
         1
     );
@@ -155,10 +159,12 @@ fn a_key_leviath_refuses_is_kept_as_polywrights_own() {
         .inner
         .on_share_key(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(store("openrouter"));
+    let refused = h.refused(&Subject::Settings);
     assert!(
-        h.refused(&Subject::Settings)
-            .starts_with("Your key is saved for PolyWright, but Leviath didn't take it")
+        refused.starts_with("Leviath didn’t take your OpenRouter key"),
+        "{refused}"
     );
+    assert!(refused.contains("saved for the Project Agent"), "{refused}");
     h.setup();
     assert!(matches!(
         h.rig.credentials.inner.provider_status("openrouter"),
@@ -174,8 +180,28 @@ fn a_key_that_cannot_be_kept_anywhere_is_refused() {
     h.send(store("openrouter"));
     assert_eq!(
         h.refused(&Subject::Settings),
-        "Could not store the key for OpenRouter: the OS credential store is unavailable: locked"
+        "Couldn’t save your OpenRouter key — this computer’s password storage didn’t answer. \
+         Unlock it and try again."
     );
+    h.setup();
+    h.stop();
+}
+
+#[test]
+fn a_key_leviath_refuses_and_the_store_too_never_claims_to_be_saved() {
+    let mut h = ready(Rig::new(Vec::new()));
+    h.rig
+        .backend
+        .inner
+        .on_share_key(Err(BackendError::Unavailable("lev is gone".to_string())));
+    h.rig.credentials.fail.set("store");
+    h.send(store("openrouter"));
+    let refused = h.refused(&Subject::Settings);
+    assert!(
+        refused.starts_with("Couldn’t save your OpenRouter key"),
+        "{refused}"
+    );
+    assert!(!refused.contains("saved for"), "{refused}");
     h.setup();
     h.stop();
 }
@@ -208,9 +234,10 @@ fn forgetting_a_key_while_leviath_is_not_ready_says_its_copy_stays() {
         .store_for("openrouter", &key())
         .unwrap();
     h.send(Command::ForgetKey("openrouter".to_string()));
-    let notice = h.notice();
-    assert!(notice.contains("Leviath isn't ready"), "{notice}");
-    assert!(notice.contains("OpenRouter"), "{notice}");
+    assert_eq!(
+        h.refused(&Subject::Settings),
+        commands::leviath_keeps_key(entry("openrouter").unwrap())
+    );
     h.setup();
     assert!(matches!(
         h.rig.credentials.inner.provider_status("openrouter"),
@@ -242,14 +269,14 @@ fn forgetting_a_key_takes_leviath_s_copy_too() {
     h.send(Command::ForgetKey("openrouter".to_string()));
     assert_eq!(
         h.refused(&Subject::Settings),
-        "PolyWright forgot its copy, but Leviath still holds the key for OpenRouter: no such key"
+        commands::leviath_keeps_key(entry("openrouter").unwrap())
     );
     h.setup();
     h.rig.credentials.fail.set("forget");
     h.send(Command::ForgetKey("openrouter".to_string()));
-    assert!(
-        h.refused(&Subject::Settings)
-            .starts_with("Could not forget the key for OpenRouter: ")
+    assert_eq!(
+        h.refused(&Subject::Settings),
+        commands::key_not_forgotten(entry("openrouter").unwrap())
     );
     h.stop();
 }
@@ -286,7 +313,7 @@ fn a_sign_in_leviath_will_not_start_is_said() {
     h.send(Command::SignIn("codex".to_string()));
     assert_eq!(
         h.refused(&Subject::Settings),
-        "Couldn't start signing in to ChatGPT: one at a time"
+        commands::sign_in_failed(entry("codex").unwrap())
     );
     assert!(h.rig.backend.calls().contains(&FakeBackendCall::Connect {
         how: ConnectHow::SignIn {
@@ -375,7 +402,7 @@ fn a_browser_sign_in_opens_its_page_and_reports_once_the_grant_lands() {
     assert!(
         events.contains(&Event::Notice {
             level: NoticeLevel::Info,
-            text: "Specialists will use ChatGPT (OpenAI), since nothing else was set up for them."
+            text: "Specialists will use ChatGPT (OpenAI), since Leviath had no provider preference yet."
                 .to_string(),
         })
     );
@@ -400,6 +427,21 @@ fn a_browser_sign_in_that_never_lands_is_given_up_on() {
 }
 
 #[test]
+fn a_sign_in_check_that_breaks_is_said_never_dropped() {
+    let unit = signing_in(50);
+    unit.rig.backend.fail.set("states_panic");
+    polywright_testkit::with_silenced_panics(|| {
+        unit.service.handle(Command::SignIn("codex".to_string()));
+        watcher_stopped(&unit);
+    });
+    let events = unit.events();
+    assert!(events.contains(&Event::Refused {
+        subject: Subject::Settings,
+        message: SIGN_IN_INTERRUPTED.to_string(),
+    }));
+}
+
+#[test]
 fn signing_out_goes_through_leviath() {
     let mut h = ready(Rig::new(Vec::new()));
     h.send(Command::SignOut("codex".to_string()));
@@ -417,7 +459,7 @@ fn signing_out_goes_through_leviath() {
     h.send(Command::SignOut("codex".to_string()));
     assert_eq!(
         h.refused(&Subject::Settings),
-        "Couldn't sign out of ChatGPT: not signed in"
+        commands::sign_out_failed(entry("codex").unwrap())
     );
     h.setup();
     h.stop();

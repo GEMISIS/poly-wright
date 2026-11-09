@@ -70,16 +70,22 @@ pub enum Command {
     InitGit,
     /// Choose where the API key comes from.
     SetCredentialSource(CredentialSource),
-    /// Store an API key, for PolyWright only or shared with Leviath.
+    /// Store an API key, for PolyWright only or shared with Leviath as the
+    /// legacy provider's ([`crate::providers::LEGACY_PROVIDER`]).
+    /// Deprecated: replaced by [`Command::StoreProviderKey`], and removed
+    /// once the UI sends that instead.
     StoreApiKey {
         /// The key.
         key: Secret,
         /// Store it where Leviath reads it too.
         share_with_leviath: bool,
     },
-    /// The user confirmed letting specialists use their Meta key: add Meta
-    /// to the end of Leviath's provider preference (a one-way door that
-    /// changes their Leviath setup), then answer with [`Event::Setup`].
+    /// The user confirmed letting specialists use their Meta key: add the
+    /// legacy provider ([`crate::providers::LEGACY_PROVIDER`]) to Leviath's
+    /// provider preference (a one-way door that changes their Leviath
+    /// setup), then answer with [`Event::Setup`]. Deprecated: replaced by
+    /// [`Command::LetSpecialistsUse`], and removed once the UI sends that
+    /// instead.
     LetSpecialistsUseMeta,
     /// Store `key` for `provider` where Leviath reads it, then answer with
     /// [`Event::Setup`]. Replaces `StoreApiKey`.

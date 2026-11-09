@@ -20,17 +20,14 @@ use std::path::Path;
 
 use polywright_backend::{BackendError, Providers};
 use polywright_core::Secret;
-use polywright_core::capability::{ConnectHow, ConnectOutcome, ProviderState};
+use polywright_core::capability::{ConnectHow, ProviderState};
+use polywright_core::provider_commands::SIGN_IN_UNFINISHED;
 use polywright_core::setup::{PreferenceChange, ProviderPreference};
 
 use crate::admin::AdminSession;
 use crate::catalog::Written;
 use crate::preflight::{lev_command, tail};
 use crate::{LeviathParts, catalog, preference, resolve, sign_ins};
-
-/// Why a browser sign-in came to nothing.
-pub const SIGN_IN_UNFINISHED: &str =
-    "The sign-in wasn't finished in the browser in time, so nothing changed. Try again.";
 
 /// Give Leviath `key` for `provider` through a settings server, with `lev`
 /// (or the one found the way a window finds it) on `parts`, then fill an
@@ -145,8 +142,10 @@ pub async fn read_providers(
 ) -> Result<(Providers, Vec<ProviderState>), BackendError> {
     let session = AdminSession::open_reader(lev, parts, "providers").await?;
     let timeout = parts.timings.request;
-    let providers = catalog::providers(session.client(), timeout).await;
-    let states = sign_ins::states(session.client(), timeout).await;
+    let (providers, states) = tokio::join!(
+        catalog::providers(session.client(), timeout),
+        sign_ins::states(session.client(), timeout)
+    );
     session.close().await;
     Ok((providers?, states?))
 }
@@ -175,43 +174,50 @@ pub fn provider_states_now(parts: &LeviathParts) -> Result<Vec<ProviderState>, B
     runtime().block_on(provider_states(None, parts))
 }
 
-/// Connect a provider as `how` says, with `key` when it takes one, through
-/// a settings server. A browser sign-in hands its address to `open` as soon
-/// as there is one, then keeps the server up (the sign-in listens inside
-/// it) until the grant lands or the sign-in times out; it answers
-/// [`ConnectOutcome::Done`] once the grant is in, and refuses with
-/// [`SIGN_IN_UNFINISHED`] otherwise.
+/// Connect a provider as `how` says, with `key` when it takes one, then
+/// fill an empty preference with it, all in one settings server. A browser
+/// sign-in hands its address to `open` as soon as there is one, then keeps
+/// the server up (the sign-in listens inside it) until the grant lands, or
+/// refuses with [`SIGN_IN_UNFINISHED`] when it never does. Answers where
+/// the provider stands and what was added to the preference.
 pub async fn connect(
     lev: Option<&Path>,
     parts: &LeviathParts,
     how: &ConnectHow,
     key: Option<&Secret>,
     open: &dyn Fn(String),
-) -> Result<ConnectOutcome, BackendError> {
+) -> Result<PreferenceChange, BackendError> {
     let connected = async {
         catalog::check_key(how, key)?;
         let session = AdminSession::open(lev, parts, "connect").await?;
-        let timings = &parts.timings;
-        let written = catalog::write_provider(session.client(), how, key, timings.request).await;
-        let done = match written {
-            Ok(Written::SignIn { provider, url }) => {
-                open(url);
-                let client = session.client();
-                let (poll, within) = (timings.sign_in_poll, timings.sign_in);
-                match catalog::wait_for_sign_in(client, &provider, poll, within, timings.request)
-                    .await
-                {
-                    true => Ok(ConnectOutcome::Done),
-                    false => Err(BackendError::Unavailable(SIGN_IN_UNFINISHED.to_string())),
-                }
-            }
-            Ok(Written::Connected { .. }) => Ok(ConnectOutcome::Done),
-            Err(error) => Err(error),
-        };
+        let done = connect_in(session.client(), parts, how, key, open).await;
         session.close().await;
         done
     };
     connected.await.map_err(|error| catalog::mask(error, key))
+}
+
+/// [`connect`]'s work, in the settings server `admin`.
+async fn connect_in(
+    admin: &crate::gql::Client,
+    parts: &LeviathParts,
+    how: &ConnectHow,
+    key: Option<&Secret>,
+    open: &dyn Fn(String),
+) -> Result<PreferenceChange, BackendError> {
+    let timings = &parts.timings;
+    let provider = match catalog::write_provider(admin, how, key, timings.request).await? {
+        Written::SignIn { provider, url } => {
+            open(url);
+            let (poll, within) = (timings.sign_in_poll, timings.sign_in);
+            if !catalog::wait_for_sign_in(admin, &provider, poll, within, timings.request).await {
+                return Err(BackendError::Unavailable(SIGN_IN_UNFINISHED.to_string()));
+            }
+            provider
+        }
+        Written::Connected { provider } => provider,
+    };
+    preference::fill_default(admin, &provider, timings.request).await
 }
 
 /// [`connect`], blocking.
@@ -220,7 +226,7 @@ pub fn connect_now(
     how: &ConnectHow,
     key: Option<&Secret>,
     open: &dyn Fn(String),
-) -> Result<ConnectOutcome, BackendError> {
+) -> Result<PreferenceChange, BackendError> {
     runtime().block_on(connect(None, parts, how, key, open))
 }
 

@@ -437,7 +437,7 @@ impl Service {
             }
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),
-            Command::LetSpecialistsUseMeta => self.let_specialists_use_default(),
+            Command::LetSpecialistsUseMeta => self.let_specialists_use_legacy(),
             Command::StoreProviderKey { provider, key } => self.store_provider_key(provider, key),
             Command::ForgetKey(provider) => self.forget_provider(provider),
             Command::SignIn(provider) => self.sign_in(provider),

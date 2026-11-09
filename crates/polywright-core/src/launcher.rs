@@ -69,7 +69,11 @@ pub enum LauncherCommand {
     CheckTaskRunner,
     /// Store the model's API key, then look for it again; answers with
     /// [`LauncherEvent::UserSetup`], or a refusal about
-    /// [`LauncherSubject::ApiKey`].
+    /// [`LauncherSubject::ApiKey`]. Shared, it goes to Leviath as
+    /// [`crate::providers::LEGACY_PROVIDER`]'s key.
+    ///
+    /// Deprecated: replaced by [`LauncherCommand::StoreProviderKey`], and
+    /// removed once the UI sends that instead.
     StoreApiKey {
         /// The key, which is never logged.
         key: Secret,
@@ -90,6 +94,10 @@ pub enum LauncherCommand {
     /// changes their Leviath setup. Answers with [`LauncherEvent::UserSetup`],
     /// and a refusal about [`LauncherSubject::MetaPreference`] when Leviath
     /// did not take it.
+    ///
+    /// Deprecated: replaced by [`LauncherCommand::LetSpecialistsUse`]; it
+    /// acts on [`crate::providers::LEGACY_PROVIDER`] until the UI sends that
+    /// instead.
     LetSpecialistsUseMeta,
     /// Store `key` for `provider`; answers with [`LauncherEvent::UserSetup`],
     /// or a refusal about [`LauncherSubject::ApiKey`]. Replaces

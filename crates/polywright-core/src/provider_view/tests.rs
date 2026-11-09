@@ -39,7 +39,7 @@ fn a_view_never_read_knows_no_standing() {
     let view = LeviathView::default();
     assert_eq!(view.standing("openrouter"), ProviderPreference::Unknown);
     let reports = reports(&|_| missing(), "openrouter", &view);
-    assert_eq!(reports.default_standing, ProviderPreference::Unknown);
+    assert_eq!(reports.legacy_standing, ProviderPreference::Unknown);
     assert!(reports.specialists.is_empty());
     assert_eq!(reports.connected, None);
     let ids: Vec<&str> = reports
@@ -98,7 +98,7 @@ fn a_connected_provider_left_out_is_offered_to_specialists() {
         }]
     );
     assert_eq!(reports.connected, Some(KeyOrigin::LeviathKeychain));
-    assert_eq!(reports.default_standing, ProviderPreference::NotSetUp);
+    assert_eq!(reports.legacy_standing, ProviderPreference::NotSetUp);
     assert!(!reports.providers[0].is_ready_for_specialists);
 }
 
@@ -176,15 +176,61 @@ fn a_hidden_provider_counts_as_connected_but_is_never_named() {
     assert_eq!(legacy.source, CredentialSource::PolyWright);
 }
 
+fn status_with(found: Option<KeyOrigin>, detail: &str) -> CredentialStatus {
+    CredentialStatus {
+        source: CredentialSource::PolyWright,
+        found,
+        detail: detail.to_string(),
+    }
+}
+
 #[test]
-fn legacy_credentials_keep_a_found_key_and_say_how_to_connect_without_one() {
+fn legacy_credentials_keep_their_detail_and_say_how_to_connect_only_when_nothing_is_wrong() {
     let view = LeviathView::default();
     let reports = reports(&|_| missing(), "openrouter", &view);
-    let found = reports.legacy_credentials(status(Some(KeyOrigin::PolyWrightKeychain)));
+    let found = reports.legacy_credentials(status_with(
+        Some(KeyOrigin::PolyWrightKeychain),
+        "found in your keychain",
+    ));
     assert_eq!(found.found, Some(KeyOrigin::PolyWrightKeychain));
-    let none = reports.legacy_credentials(status(None));
+    assert_eq!(
+        found.detail, "found in your keychain",
+        "the origin hint stays"
+    );
+    let locked = reports.legacy_credentials(status_with(None, "the keychain is locked"));
+    assert_eq!(
+        locked.detail, "the keychain is locked",
+        "the store's error stays"
+    );
+    let none = reports.legacy_credentials(status_with(None, ""));
     assert_eq!(none.found, None);
     assert_eq!(none.detail, providers::connect_sentence());
+    // A store that refused for a provider is said when the status says
+    // nothing.
+    let refused = |_: &str| ProviderCredential::StoreUnavailable {
+        detail: "locked".to_string(),
+    };
+    let reports = super::reports(&refused, "openrouter", &view);
+    assert_eq!(reports.store_problem.as_deref(), Some("locked"));
+    assert_eq!(
+        reports.legacy_credentials(status_with(None, "")).detail,
+        "locked"
+    );
+}
+
+#[test]
+fn the_legacy_standing_is_the_legacy_provider_s() {
+    let view = LeviathView::of(
+        vec![info("meta", true), info("openrouter", true)],
+        names(&["openrouter"]),
+    );
+    let reports = reports(&|_| missing(), "openrouter", &view);
+    assert_eq!(
+        reports.legacy_standing,
+        ProviderPreference::LeftOut {
+            preference: names(&["openrouter"])
+        }
+    );
 }
 
 #[test]

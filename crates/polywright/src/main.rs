@@ -244,13 +244,11 @@ impl launcher::ProviderSettings for LeviathSettings {
             .map_err(|e| e.to_string())
     }
 
-    fn sign_in(&self, provider: &str, open: &dyn Fn(String)) -> Result<(), String> {
+    fn sign_in(&self, provider: &str, open: &dyn Fn(String)) -> Result<PreferenceChange, String> {
         let how = ConnectHow::SignIn {
             provider: provider.to_string(),
         };
-        polywright_leviath::connect_now(&self.parts(), &how, None, open)
-            .map(drop)
-            .map_err(|e| e.to_string())
+        polywright_leviath::connect_now(&self.parts(), &how, None, open).map_err(|e| e.to_string())
     }
 
     fn sign_out(&self, provider: &str) -> Result<(), String> {

@@ -79,12 +79,15 @@ pub struct ProviderReports {
     pub providers: Vec<ProviderReport>,
     /// Each shown, connected provider the preference leaves out.
     pub specialists: Vec<SpecialistStanding>,
-    /// Where the default provider stands, for the legacy
+    /// Where [`providers::LEGACY_PROVIDER`] stands, for the deprecated
     /// `meta_preference` field.
-    pub default_standing: ProviderPreference,
+    pub legacy_standing: ProviderPreference,
     /// Where the first connected provider's credential is, hidden ones
     /// included, or `None` when nothing is connected.
     pub connected: Option<KeyOrigin>,
+    /// What the credential store said when it refused, for the first
+    /// provider it refused for.
+    pub store_problem: Option<String>,
 }
 
 /// The reports for every provider: `found` says what is set up for each,
@@ -102,6 +105,12 @@ pub fn reports(
     let connected = providers::CATALOG
         .iter()
         .find_map(|entry| origin(&state(entry.id)));
+    let store_problem = providers::CATALOG
+        .iter()
+        .find_map(|entry| match state(entry.id) {
+            ProviderCredential::StoreUnavailable { detail } => Some(detail),
+            _ => None,
+        });
     let mut rows = Vec::new();
     let mut specialists = Vec::new();
     for entry in providers::shown() {
@@ -126,8 +135,9 @@ pub fn reports(
     ProviderReports {
         providers: rows,
         specialists,
-        default_standing: view.standing(default_provider),
+        legacy_standing: view.standing(providers::LEGACY_PROVIDER),
         connected,
+        store_problem,
     }
 }
 
@@ -142,16 +152,23 @@ fn origin(credential: &ProviderCredential) -> Option<KeyOrigin> {
 }
 
 impl ProviderReports {
-    /// The legacy single-key `credentials` field, from `status` as the
+    /// The deprecated single-key `credentials` field, from `status` as the
     /// credential provider found it: found when any provider is connected,
-    /// hidden included, and worded without naming a provider, so a report
-    /// with only a hidden provider connected reads "connected" and nothing
-    /// more.
+    /// hidden included. Its detail is kept (where the key was found, or why
+    /// the store refused); a store's refusal for any provider is said when
+    /// the status has none; the connect sentence is used only when nothing
+    /// is connected and nothing went wrong; and a key found for another
+    /// provider leaves no detail about the one that is missing.
     pub fn legacy_credentials(&self, status: CredentialStatus) -> CredentialStatus {
-        let found = status.found.or_else(|| self.connected.clone());
-        let detail = match found {
-            Some(_) => String::new(),
-            None => providers::connect_sentence(),
+        let found = status.found.clone().or_else(|| self.connected.clone());
+        let detail = match (&status.found, &found, status.detail.is_empty()) {
+            (Some(_), _, _) => status.detail,
+            (None, Some(_), _) => String::new(),
+            (None, None, false) => status.detail,
+            (None, None, true) => self
+                .store_problem
+                .clone()
+                .unwrap_or_else(providers::connect_sentence),
         };
         CredentialStatus {
             source: status.source,

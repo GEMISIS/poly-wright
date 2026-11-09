@@ -151,7 +151,7 @@ impl Service {
             autonomy_from_project: project_level.is_some(),
             default_autonomy: settings.autonomy,
             run_without_asking: settings.run_without_asking,
-            meta_preference: providers.default_standing,
+            meta_preference: providers.legacy_standing,
             panel_storage: settings.panel_storage,
             commit_landed: settings.commit_landed,
             providers: providers.providers,
@@ -248,10 +248,10 @@ impl Service {
         self.refresh_setup();
     }
 
-    /// StoreApiKey: store it as PolyWright's own, have the next turn read it
-    /// instead of a key kept from before, hand it to Leviath for specialists
-    /// as the default provider's key when `share` is set, then report the
-    /// setup once.
+    /// StoreApiKey (deprecated, from before the provider catalog): store it
+    /// as PolyWright's own, have the next turn read it instead of a key kept
+    /// from before, hand it to Leviath for specialists as the legacy
+    /// provider's key when `share` is set, then report the setup once.
     pub(crate) fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
         self.spawn(Box::new(move |service| {
             match service.credentials.store(&key) {
@@ -263,8 +263,7 @@ impl Service {
                     service.reasoner.forget_credentials();
                     service.use_own_key();
                     if share {
-                        let provider = service.user_settings().default_provider;
-                        service.share_key(&provider, &key);
+                        service.share_legacy_key(&key);
                         service.read_leviath(&service.last_backend());
                     }
                 }

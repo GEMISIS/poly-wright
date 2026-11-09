@@ -16,6 +16,16 @@ use polywright_core::{LauncherCommand, PickPurpose};
 use polywright_testkit::tracing_guard;
 
 use super::*;
+use polywright_core::provider_commands::{self as commands, KeyStored};
+
+fn entry(id: &str) -> &'static polywright_core::providers::ProviderEntry {
+    polywright_core::providers::entry(id).unwrap()
+}
+
+/// What the shared rules tell the user about `stored`, for OpenRouter.
+fn stored_problem(stored: KeyStored) -> String {
+    stored.problem(entry("openrouter")).unwrap()
+}
 use crate::launcher::{FolderPicker, LauncherParts, Spawner};
 
 /// Keys in memory: a stored key is PolyWright's own, found only where
@@ -178,7 +188,7 @@ pub(crate) struct FakeLeviath {
     /// What letting specialists use a provider answers.
     prefer: Result<PreferenceChange, String>,
     /// What a sign-in, a sign-out and forgetting a key answer.
-    sign_in: Result<(), String>,
+    sign_in: Result<PreferenceChange, String>,
     sign_out: Result<(), String>,
     forget: Result<(), String>,
     /// Every call, in words.
@@ -193,7 +203,7 @@ impl Default for FakeLeviath {
             share: unchanged(),
             fill: unchanged(),
             prefer: unchanged(),
-            sign_in: Ok(()),
+            sign_in: unchanged(),
             sign_out: Ok(()),
             forget: Ok(()),
             calls: Mutex::new(Vec::new()),
@@ -232,7 +242,7 @@ impl ProviderSettings for FakeLeviath {
         self.prefer.clone()
     }
 
-    fn sign_in(&self, provider: &str, open: &dyn Fn(String)) -> Result<(), String> {
+    fn sign_in(&self, provider: &str, open: &dyn Fn(String)) -> Result<PreferenceChange, String> {
         self.called(format!("sign in {provider}"));
         open(SIGN_IN_PAGE.to_string());
         self.sign_in.clone()
@@ -277,10 +287,15 @@ fn configured(id: &str) -> ProviderInfo {
     }
 }
 
-/// A view where OpenRouter is set up but the preference leaves it out.
+/// A view where OpenRouter and the legacy provider are set up but the
+/// preference leaves them out.
 fn openrouter_left_out() -> LeviathView {
     LeviathView::of(
-        vec![configured("anthropic"), configured("openrouter")],
+        vec![
+            configured("anthropic"),
+            configured("openrouter"),
+            configured("meta"),
+        ],
         vec!["anthropic".to_string()],
     )
 }
@@ -482,10 +497,7 @@ fn a_shared_key_the_old_way_goes_to_the_default_provider_and_is_recorded() {
         key: Secret::new("k".repeat(20)),
         share: true,
     });
-    assert_eq!(
-        leviath.calls(),
-        [format!("share openrouter {}", "k".repeat(20))]
-    );
+    assert_eq!(leviath.calls(), [format!("share meta {}", "k".repeat(20))]);
     assert_eq!(
         settings.load().unwrap().preferred_by_polywright,
         ["openrouter"]
@@ -502,7 +514,7 @@ fn letting_specialists_use_the_old_way_asks_for_the_default_provider() {
     );
     let events = launcher.handle(LauncherCommand::LetSpecialistsUseMeta);
     assert_eq!(events.len(), 1);
-    assert_eq!(leviath.calls(), ["prefer openrouter after []"]);
+    assert_eq!(leviath.calls(), ["prefer meta after []"]);
 
     let refusing = Arc::new(FakeLeviath {
         prefer: Err("lev is gone".to_string()),
@@ -517,7 +529,10 @@ fn letting_specialists_use_the_old_way_asks_for_the_default_provider() {
     let events = launcher.handle(LauncherCommand::LetSpecialistsUseMeta);
     assert_eq!(
         events[1],
-        refusal(LauncherSubject::MetaPreference, NOT_PREFERRED)
+        refusal(
+            LauncherSubject::MetaPreference,
+            &commands::not_preferred("meta")
+        )
     );
 }
 
@@ -551,7 +566,7 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
         for (command, about) in cases {
             assert_eq!(
                 launcher.handle(command.clone()),
-                [refusal(about, UNKNOWN_PROVIDER)],
+                [refusal(about, commands::UNKNOWN_PROVIDER)],
                 "{command:?}"
             );
         }
@@ -615,7 +630,12 @@ fn a_provider_key_leviath_refuses_is_kept_as_polywrights_own() {
         leviath,
     );
     let events = launcher.handle(store("openrouter"));
-    assert_eq!(events[1], api_key_refusal(KEY_NOT_SHARED));
+    assert_eq!(
+        events[1],
+        api_key_refusal(&stored_problem(KeyStored::Own {
+            refused: Some(String::new())
+        }))
+    );
     assert!(keys.has("openrouter"));
 }
 
@@ -628,7 +648,11 @@ fn a_provider_key_that_cannot_be_kept_or_is_not_a_key_is_refused() {
     });
     let launcher = launcher(broken, Arc::new(MemorySettingsStore::default()));
     let events = launcher.handle(store("openrouter"));
-    assert_eq!(events[1], api_key_refusal(KEY_NOT_SAVED));
+    let lost = KeyStored::Lost {
+        refused: None,
+        store: String::new(),
+    };
+    assert_eq!(events[1], api_key_refusal(&stored_problem(lost)));
     let short = LauncherCommand::StoreProviderKey {
         provider: "openrouter".to_string(),
         key: Secret::new("short".to_string()),
@@ -661,8 +685,7 @@ fn forgetting_a_key_takes_leviath_s_copy_too_when_it_can() {
     assert!(!keys.has("openrouter"));
     assert_eq!(leviath.calls(), ["forget openrouter"]);
 
-    let kept = "PolyWright forgot its copy, but Leviath still holds a key for OpenRouter. Check \
-                Leviath, then forget it again.";
+    let kept = &commands::leviath_keeps_key(entry("openrouter"));
     let refusing = Arc::new(FakeLeviath {
         forget: Err("lev is gone".to_string()),
         ..FakeLeviath::default()
@@ -688,7 +711,10 @@ fn forgetting_a_key_takes_leviath_s_copy_too_when_it_can() {
     );
     assert_eq!(
         broken.handle(LauncherCommand::ForgetKey("openrouter".to_string())),
-        [refusal(LauncherSubject::UserSetup, KEY_NOT_FORGOTTEN)]
+        [refusal(
+            LauncherSubject::UserSetup,
+            &commands::key_not_forgotten(entry("openrouter"))
+        )]
     );
 }
 
@@ -702,7 +728,7 @@ fn launcher_not_checked() -> Launcher {
 #[test]
 fn a_sign_in_sends_its_page_first_then_reports_once_the_grant_is_in() {
     let leviath = Arc::new(FakeLeviath {
-        fill: added("codex"),
+        sign_in: added("codex"),
         ..FakeLeviath::default()
     });
     let settings = Arc::new(MemorySettingsStore::default());
@@ -719,7 +745,11 @@ fn a_sign_in_sends_its_page_first_then_reports_once_the_grant_is_in() {
         }
     );
     assert!(matches!(events[1], LauncherEvent::UserSetup(_)));
-    assert_eq!(leviath.calls(), ["sign in codex", "fill codex"]);
+    assert_eq!(
+        leviath.calls(),
+        ["sign in codex"],
+        "one settings session signs in and fills the preference"
+    );
     assert_eq!(settings.load().unwrap().preferred_by_polywright, ["codex"]);
     assert_eq!(
         launcher.handle(LauncherCommand::SignIn("openrouter".to_string())),
@@ -743,26 +773,26 @@ fn a_sign_in_or_out_that_does_not_go_through_is_refused() {
         Arc::new(MemorySettingsStore::default()),
         leviath,
     );
+    let codex = entry("codex");
     let events = launcher.handle(LauncherCommand::SignIn("codex".to_string()));
-    assert_eq!(events[1], refusal(LauncherSubject::SignIn, SIGN_IN_FAILED));
+    assert_eq!(
+        events[1],
+        refusal(LauncherSubject::SignIn, &commands::sign_in_failed(codex))
+    );
     let events = launcher.handle(LauncherCommand::SignOut("codex".to_string()));
-    assert_eq!(events[1], refusal(LauncherSubject::SignIn, SIGN_IN_FAILED));
-    // A grant that lands but a preference Leviath will not fill is only
-    // logged.
-    let unfilled = Arc::new(FakeLeviath {
-        fill: Err("lev is gone".to_string()),
-        ..FakeLeviath::default()
-    });
+    assert_eq!(
+        events[1],
+        refusal(LauncherSubject::SignIn, &commands::sign_out_failed(codex))
+    );
+    let fine = Arc::new(FakeLeviath::default());
     let launcher = sharing(
         Arc::new(Keys::default()),
         Arc::new(MemorySettingsStore::default()),
-        Arc::clone(&unfilled),
+        Arc::clone(&fine),
     );
-    let events = launcher.handle(LauncherCommand::SignIn("codex".to_string()));
-    assert_eq!(events.len(), 2);
     let events = launcher.handle(LauncherCommand::SignOut("codex".to_string()));
     assert_eq!(events.len(), 1);
-    assert!(unfilled.calls().contains(&"sign out codex".to_string()));
+    assert!(fine.calls().contains(&"sign out codex".to_string()));
 }
 
 #[test]
@@ -862,7 +892,7 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
         events[1],
         refusal(
             LauncherSubject::Preference("codex".to_string()),
-            NOT_PREFERRED
+            &commands::not_preferred("codex")
         )
     );
 }

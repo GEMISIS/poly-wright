@@ -73,10 +73,10 @@ pub use inputs::spawn_inputs;
 pub use isolate::Isolation;
 pub use rage::{Rage, rage, rage_now};
 pub use user::{
-    SIGN_IN_UNFINISHED, connect, connect_now, fill_default, fill_default_now, forget_key,
-    forget_key_now, prefer_now, prefer_provider, provider_states, provider_states_now,
-    read_preference, read_preference_now, read_providers, read_providers_now, share_key,
-    share_key_now, sign_out, sign_out_now, stop_daemon, stop_daemon_now,
+    connect, connect_now, fill_default, fill_default_now, forget_key, forget_key_now, prefer_now,
+    prefer_provider, provider_states, provider_states_now, read_preference, read_preference_now,
+    read_providers, read_providers_now, share_key, share_key_now, sign_out, sign_out_now,
+    stop_daemon, stop_daemon_now,
 };
 
 /// How to reach Leviath for one project window.

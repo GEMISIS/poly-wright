@@ -11,6 +11,7 @@ use super::*;
 use crate::mock_tests::{
     FakeSpawner, Rig, STATUS, daemon_status, data, error, failed, fast, gql_error, ok,
 };
+use polywright_core::provider_commands::SIGN_IN_UNFINISHED;
 
 fn key() -> Secret {
     Secret::new("sk-secret-123".into())
@@ -303,7 +304,9 @@ async fn a_sign_in_opens_the_browser_then_waits_for_the_grant() {
         .on(
             "PolywrightProvider",
             data(json!({ "provider": { "enabled": true, "signedIn": true } })),
-        );
+        )
+        .on("PolywrightConfig", config(&[], "anthropic", &["codex"]))
+        .on("PolywrightUpdateConfig", updated());
     let opened = Mutex::new(Vec::new());
     let how = ConnectHow::SignIn {
         provider: "codex".into(),
@@ -312,9 +315,26 @@ async fn a_sign_in_opens_the_browser_then_waits_for_the_grant() {
         opened.lock().unwrap().push(url);
     })
     .await;
-    assert_eq!(outcome, Ok(ConnectOutcome::Done));
+    assert_eq!(
+        outcome.map(|change| change.added),
+        Ok(names(&["codex"])),
+        "the preference is filled in the same session"
+    );
     assert_eq!(*opened.lock().unwrap(), ["https://auth.example/x"]);
+    assert_eq!(
+        writes(&rig),
+        vec![json!({ "set": { "defaultProvider": "codex" } })]
+    );
     assert!(admin.child.killed(), "closed once the grant is in");
+    assert_eq!(
+        rig.spawner
+            .args()
+            .iter()
+            .filter(|args| args.starts_with("serve --host"))
+            .count(),
+        1,
+        "one settings server for the sign-in and the preference"
+    );
     assert!(serve(&rig).contains("--name pw-admin-connect "));
 }
 
@@ -348,7 +368,10 @@ async fn a_sign_in_that_never_finishes_is_refused() {
 async fn a_key_connects_at_once_and_a_refusal_never_repeats_it() {
     let rig = Rig::new(false).await;
     let _admin = rig.serve();
-    rig.mock.on("PolywrightUpdateConfig", updated());
+    rig.mock.on("PolywrightUpdateConfig", updated()).on(
+        "PolywrightConfig",
+        config(&[], "anthropic", &["anthropic", "openrouter"]),
+    );
     let how = ConnectHow::ApiKey {
         provider: "openrouter".into(),
         get_key_url: None,
@@ -357,7 +380,7 @@ async fn a_key_connects_at_once_and_a_refusal_never_repeats_it() {
     let parts = rig.parts(fast());
     assert_eq!(
         connect(lev(), &parts, &how, Some(&key()), &|_| {}).await,
-        Ok(ConnectOutcome::Done)
+        Ok(PreferenceChange::unchanged(left_out()))
     );
     let rig = Rig::new(false).await;
     let _admin = rig.serve();

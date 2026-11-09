@@ -839,6 +839,10 @@ impl Backend for TestBackend {
     fn provider_states(
         &self,
     ) -> BoxFuture<'_, Result<Vec<polywright_core::capability::ProviderState>, BackendError>> {
+        assert!(
+            !self.fail.has("states_panic"),
+            "a test failure while reading sign-ins"
+        );
         self.inner.provider_states()
     }
     fn install_web_tools(

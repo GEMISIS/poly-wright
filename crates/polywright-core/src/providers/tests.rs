@@ -99,8 +99,9 @@ fn key_pages_and_names_agree_with_the_provider_guides() {
 }
 
 #[test]
-fn the_not_wired_sentence_is_one_constant() {
-    assert_eq!(NOT_WIRED, "Connecting providers is not wired up yet.");
+fn the_legacy_provider_is_hidden() {
+    assert!(!is_shown(LEGACY_PROVIDER));
+    assert!(entry(LEGACY_PROVIDER).is_some());
 }
 
 #[test]

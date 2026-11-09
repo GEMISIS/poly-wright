@@ -57,9 +57,8 @@ pub use system::{
 #[cfg(test)]
 pub(crate) use user::tests::FakeLeviath;
 pub use user::{
-    KEY_NOT_FORGOTTEN, KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, MIN_KEY_CHARS, NOT_PREFERRED,
-    NOT_READ, NOT_SAVED, ProviderSettings, SIGN_IN_FAILED, TaskRunnerCheck, UNKNOWN_PROVIDER,
-    key_problem,
+    KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, MIN_KEY_CHARS, NOT_READ, NOT_SAVED,
+    ProviderSettings, TaskRunnerCheck, key_problem,
 };
 
 /// Shows the system's folder picker. A seam: the binary passes one backed by
@@ -159,7 +158,7 @@ impl Launcher {
             LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
             LauncherCommand::SetRunWithoutAsking(on) => self.set_run_without_asking(on),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
-            LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_default(),
+            LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_legacy(),
             LauncherCommand::StoreProviderKey { provider, key } => {
                 self.store_provider_key(&provider, &key)
             }
@@ -167,10 +166,7 @@ impl Launcher {
             LauncherCommand::SetDefaultProvider(provider) => self.set_default_provider(&provider),
             LauncherCommand::SignIn(provider) => self.sign_in(&provider, early),
             LauncherCommand::SignOut(provider) => self.sign_out(&provider),
-            LauncherCommand::LetSpecialistsUse(provider) => {
-                let about = LauncherSubject::Preference(provider.clone());
-                self.let_specialists_use(&provider, about)
-            }
+            LauncherCommand::LetSpecialistsUse(provider) => self.let_specialists_use(&provider),
             LauncherCommand::ListBundleItems { project } => {
                 let items = report::list_items(&self.parts.report, project.as_deref());
                 vec![LauncherEvent::BundleItems(items)]
