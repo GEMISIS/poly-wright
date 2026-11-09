@@ -18,7 +18,6 @@
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::provider_commands::{self as commands, KeyStored, ProviderOps};
 use polywright_core::provider_view::{self, LeviathView};
-use polywright_core::providers::LEGACY_PROVIDER;
 use polywright_core::settings::UserSettings;
 use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::{LauncherEvent, LauncherSubject, Secret, UserSetup};
@@ -59,15 +58,6 @@ pub trait ProviderSettings: Send + Sync {
 }
 
 pub use polywright_core::providers::{MIN_KEY_CHARS, key_problem};
-
-/// Why a key could not be saved, in plain words (`StoreApiKey`, deprecated).
-pub const KEY_NOT_SAVED: &str = "Couldn’t save your key — this computer’s password storage didn’t answer. Unlock it and try again.";
-
-pub use polywright_core::provider_commands::KEY_NOT_SHARED;
-
-/// Why a saved key still is not found.
-pub const KEY_NOT_FOUND: &str =
-    "Your key was saved, but PolyWright couldn’t find it afterwards. Try again, or open Details.";
 
 /// Why a user setting could not be saved.
 pub const NOT_SAVED: &str = "Couldn’t save that — your settings file couldn’t be written.";
@@ -128,12 +118,11 @@ impl Launcher {
         let found = |provider: &str| credentials.provider_status(provider);
         let reports = provider_view::reports(&found, &settings.default_provider, &view);
         UserSetup {
-            credentials: reports.legacy_credentials(credentials.status(settings.credentials)),
             task_runner: self.runner(),
             autonomy: settings.autonomy,
             run_without_asking: settings.run_without_asking,
             onboarding: settings.onboarding,
-            meta_preference: reports.legacy_standing,
+            connected: reports.connected.is_some(),
             providers: reports.providers,
             default_provider: settings.default_provider,
             specialists: reports.specialists,
@@ -205,13 +194,6 @@ impl Launcher {
         self.prefer(provider, about)
     }
 
-    /// LetSpecialistsUseMeta, from before the provider catalog: let
-    /// specialists use the legacy provider, which the UI that sends it asks
-    /// about by name. Deprecated with the command.
-    pub(super) fn let_specialists_use_legacy(&self) -> Vec<LauncherEvent> {
-        self.prefer(LEGACY_PROVIDER, LauncherSubject::MetaPreference)
-    }
-
     /// Add `provider` to Leviath's provider preference, and report, with a
     /// refusal about `about` when Leviath did not take it.
     fn prefer(&self, provider: &str, about: LauncherSubject) -> Vec<LauncherEvent> {
@@ -226,41 +208,6 @@ impl Launcher {
                 self.report_after(vec![refused(about, commands::not_preferred(provider))])
             }
         }
-    }
-
-    /// StoreApiKey (deprecated, from before the provider catalog): store
-    /// `key` as PolyWright's own, give it to Leviath for specialists as the
-    /// legacy provider's with `share` (the UI that sends it collects that
-    /// provider's key), look for it where it was put, and report.
-    pub(super) fn store_key(&self, key: &Secret, share: bool) -> Vec<LauncherEvent> {
-        let text = key.expose().trim();
-        if let Some(problem) = key_problem(text) {
-            return vec![refused(LauncherSubject::ApiKey, problem)];
-        }
-        let key = Secret::new(text.to_string());
-        if let Err(error) = self.parts.credentials.store(&key) {
-            tracing::warn!(%error, "the API key could not be stored");
-            return vec![refused(LauncherSubject::ApiKey, KEY_NOT_SAVED)];
-        }
-        self.use_own_key();
-        let shared = match share {
-            true => self
-                .parts
-                .providers
-                .share_key(LEGACY_PROVIDER, &key)
-                .map(|change| self.took(&change)),
-            false => Ok(()),
-        };
-        let setup = self.setup();
-        let found = setup.credentials.found.is_some();
-        let mut events = vec![LauncherEvent::UserSetup(setup)];
-        if !found {
-            events.push(refused(LauncherSubject::ApiKey, KEY_NOT_FOUND));
-        } else if let Err(error) = shared {
-            tracing::warn!(%error, "the API key could not be given to Leviath");
-            events.push(refused(LauncherSubject::ApiKey, KEY_NOT_SHARED));
-        }
-        events
     }
 
     /// Store `key` for `provider` by the shared rules: in Leviath's own
@@ -381,23 +328,6 @@ impl Launcher {
             Err(error) => tracing::warn!(%error, "the preference was not filled"),
         }
         self.report_after(Vec::new())
-    }
-
-    /// Point the settings at PolyWright's own item, where the key just went.
-    /// A failure is logged; looking for the key afterwards tells the user.
-    fn use_own_key(&self) {
-        match self.parts.settings.load() {
-            Ok(mut settings) => {
-                if settings.use_own_key()
-                    && let Err(error) = self.parts.settings.save(&settings)
-                {
-                    tracing::warn!(%error, "the key's new source could not be saved");
-                }
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the settings could not be read after storing the key")
-            }
-        }
     }
 
     /// Change the user's default autonomy level.

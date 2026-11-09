@@ -8,7 +8,7 @@
 //! |---|---|
 //! | General | appearance, the background chime, the projects folder |
 //! | Notifications | whether a desktop notification says when setup finishes or a task needs the user |
-//! | Model | the API key, where it is kept, the model |
+//! | Providers & model | each provider: connect it with a key or a sign-in, which one is the default; the model override |
 //! | Models & media | find a model for some content: the provider scout looks, and what it finds is connected in Leviath |
 //! | This project | name, description, kind, tools and the project's own autonomy |
 //! | Workspace | where panel files are kept: in the project, or on this Mac only; in a project that uses git, whether each landed task is committed |
@@ -22,9 +22,9 @@ pub(crate) mod advanced;
 pub(crate) mod autonomy;
 pub(crate) mod general;
 pub(crate) mod media;
-pub(crate) mod model;
 pub(crate) mod notifications;
 pub(crate) mod project;
+pub(crate) mod providers;
 pub(crate) mod workspace;
 
 use std::path::PathBuf;
@@ -54,10 +54,6 @@ pub(crate) const SAVED_FOR: f64 = 3.0;
 /// pending and saved states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Field {
-    /// The API key.
-    Key,
-    /// Where the key is kept.
-    KeySource,
     /// The model.
     Model,
     /// The user's default autonomy level.
@@ -79,8 +75,11 @@ pub(crate) struct SettingsUi {
     pub(crate) pending: Option<Field>,
     /// The field saved last, and when.
     pub(crate) saved: Option<(Field, f64)>,
-    /// Whether the form for a new API key is open.
-    pub(crate) replacing_key: bool,
+    /// The provider, by its id, whose form for a new API key is open.
+    pub(crate) key_form: Option<String>,
+    /// The provider whose key was just sent, whose form closes once it is
+    /// stored and stays open when it is refused.
+    pub(crate) key_sent: Option<String>,
 }
 
 impl SettingsUi {
@@ -91,10 +90,18 @@ impl SettingsUi {
     }
 
     /// Settle a pending field once the service has answered: saved, unless
-    /// it refused.
+    /// it refused. A key form whose key was stored closes; one whose key
+    /// was refused stays open to try again.
     pub(crate) fn settle(&mut self, setup: &SetupState, now: f64) {
-        let waiting = setup.saving || setup.saving_key;
-        if let Some(field) = self.pending.filter(|_| !waiting) {
+        if let Some(provider) = &self.key_sent
+            && setup.pending(provider).is_none()
+        {
+            if setup.refusal.is_none() {
+                self.key_form = None;
+            }
+            self.key_sent = None;
+        }
+        if let Some(field) = self.pending.filter(|_| !setup.saving) {
             self.pending = None;
             if setup.refusal.is_none() {
                 self.saved = Some((field, now));
@@ -260,7 +267,7 @@ pub(crate) fn project_section(
         SettingsSection::General => general::show(ui, user),
         SettingsSection::Notifications => notifications::show(ui, user),
         SettingsSection::Advanced => advanced::show(ui, user, Some(project)),
-        SettingsSection::Model => model::show(ui, project, now),
+        SettingsSection::Model => providers::show(ui, project, now),
         SettingsSection::Media => media::show(ui, project),
         SettingsSection::Project => project::show(ui, project, now),
         SettingsSection::Workspace => workspace::show(ui, project, now),

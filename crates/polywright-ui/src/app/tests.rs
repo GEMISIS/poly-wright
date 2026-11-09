@@ -28,6 +28,7 @@ mod menus;
 mod panel_files;
 mod panels;
 mod permissions;
+mod providers;
 mod refusals;
 mod release;
 mod report;

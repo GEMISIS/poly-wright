@@ -99,12 +99,6 @@ fn key_pages_and_names_agree_with_the_provider_guides() {
 }
 
 #[test]
-fn the_legacy_provider_is_hidden() {
-    assert!(!is_shown(LEGACY_PROVIDER));
-    assert!(entry(LEGACY_PROVIDER).is_some());
-}
-
-#[test]
 fn a_pasted_key_is_checked_before_it_is_stored() {
     assert_eq!(key_problem(""), Some("Paste your API key first."));
     assert!(key_problem("sk or-v1 abc def").unwrap().contains("spaces"));

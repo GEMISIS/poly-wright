@@ -20,10 +20,9 @@ use std::time::Duration;
 use polywright_core::Secret;
 use polywright_core::capability::ConnectOutcome;
 use polywright_core::provider_commands::{
-    self as commands, KEY_NOT_SHARED, KeyStored, ProviderOps, SIGN_IN_INTERRUPTED,
-    SIGN_IN_NEEDS_LEVIATH, SIGN_IN_UNFINISHED,
+    self as commands, KeyStored, ProviderOps, SIGN_IN_INTERRUPTED, SIGN_IN_NEEDS_LEVIATH,
+    SIGN_IN_UNFINISHED,
 };
-use polywright_core::providers::LEGACY_PROVIDER;
 use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 
@@ -83,24 +82,6 @@ impl Service {
                 level: NoticeLevel::Info,
                 text,
             });
-        }
-    }
-
-    /// StoreApiKey with `share`, from before the provider catalog: give the
-    /// key PolyWright just kept to Leviath as the legacy provider's (the UI
-    /// that sends it collects that provider's key), saying so when Leviath
-    /// refuses. Deprecated with the command.
-    pub(crate) fn share_legacy_key(&self, key: &Secret) {
-        match WorkerOps(self).share_key(LEGACY_PROVIDER, key) {
-            Ok(change) => self.took(&change, true),
-            Err(error) => {
-                tracing::warn!(%error, "Leviath did not take the key");
-                self.refuse_with(
-                    NoticeLevel::Warning,
-                    Subject::Settings,
-                    KEY_NOT_SHARED.to_string(),
-                );
-            }
         }
     }
 
@@ -301,13 +282,6 @@ impl Service {
             }
             service.prefer(&provider);
         }));
-    }
-
-    /// LetSpecialistsUseMeta, from before the provider catalog: let
-    /// specialists use the legacy provider, which the UI that sends it asks
-    /// about by name. Deprecated with the command.
-    pub(crate) fn let_specialists_use_legacy(self: &Arc<Self>) {
-        self.spawn(Box::new(|service| service.prefer(LEGACY_PROVIDER)));
     }
 
     /// Add `provider` to Leviath's provider preference, and report either

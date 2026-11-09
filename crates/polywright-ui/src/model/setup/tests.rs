@@ -8,14 +8,14 @@ fn a_report_settles_everything_waiting_on_one() {
     let mut setup = SetupState {
         loading: true,
         saving: true,
-        saving_key: true,
         initializing_state: true,
         initializing_git: true,
         ..SetupState::default()
     };
+    setup.wait_on("openrouter", ProviderPending::SavingKey);
     setup.loaded(ready_report());
     assert_eq!(setup.report, Some(ready_report()));
-    assert!(!setup.loading && !setup.saving && !setup.saving_key);
+    assert!(!setup.loading && !setup.saving && setup.providers.is_empty());
     assert!(!setup.initializing_state && !setup.initializing_git);
 }
 
@@ -85,4 +85,24 @@ fn everything_missing_is_listed_in_the_order_to_fix_it() {
             detail: "Old daemon. Restart it.".to_string(),
         }]
     );
+}
+
+#[test]
+fn a_sign_in_waits_for_its_grant_or_a_refusal() {
+    use crate::tests::fixtures::{codex_row, openrouter_row, signed_in, stored_key};
+    let mut setup = SetupState::default();
+    setup.wait_on("codex", ProviderPending::SigningIn);
+    setup.wait_on("openrouter", ProviderPending::MakingDefault);
+    setup.loaded(ready_report());
+    assert_eq!(setup.pending("codex"), Some(ProviderPending::SigningIn));
+    assert_eq!(setup.pending("openrouter"), None);
+    let granted = SetupReport {
+        providers: vec![openrouter_row(stored_key()), codex_row(signed_in())],
+        ..ready_report()
+    };
+    setup.loaded(granted);
+    assert_eq!(setup.pending("codex"), None);
+    setup.wait_on("codex", ProviderPending::SigningIn);
+    setup.refused("Not finished.".to_string());
+    assert_eq!(setup.pending("codex"), None);
 }

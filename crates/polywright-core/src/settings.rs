@@ -44,8 +44,11 @@ pub struct UserSettings {
     /// The default autonomy level for projects that do not set their own.
     #[serde(default)]
     pub autonomy: AutonomyLevel,
-    /// Where the API key comes from.
-    #[serde(default)]
+    /// Where the single legacy key came from, from before the provider
+    /// catalog. Nothing sets it any more: it is read only so an older
+    /// install's choice still applies to the legacy key lookup, and is never
+    /// written back.
+    #[serde(default, skip_serializing)]
     pub credentials: CredentialSource,
     /// The model the Project Agent uses.
     #[serde(default = "default_model")]
@@ -159,19 +162,6 @@ impl UserSettings {
     pub fn model_override(&self) -> Option<&str> {
         let model = self.model.trim();
         (!model.is_empty() && model != DEFAULT_MODEL).then_some(model)
-    }
-
-    /// Look for the key where it was just stored: PolyWright's own item,
-    /// where every stored key goes. A key shared with specialists also goes
-    /// to Leviath, through Leviath's own settings, where PolyWright does not
-    /// read it, so the source switches to PolyWright's item either way.
-    /// Returns whether the settings changed and need saving.
-    pub fn use_own_key(&mut self) -> bool {
-        let switch = self.credentials == CredentialSource::Leviath;
-        if switch {
-            self.credentials = CredentialSource::PolyWright;
-        }
-        switch
     }
 
     /// Note that PolyWright put `added` into Leviath's provider preference,

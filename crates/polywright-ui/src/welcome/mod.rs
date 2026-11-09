@@ -8,13 +8,13 @@
 //!   Onboarding          first-run setup, full window: "Make PolyWright
 //!                       yours" questions, then "Get connected"
 //!   Gate(Needs)         a setup sheet over the screen, for just what is
-//!                       missing: the API key, or the task runner
+//!                       missing: a model connection, or the task runner
 //!   Ready               the screen alone
 //! ```
 //!
-//! The launcher answers `LoadUserSetup` at once (the key, the user's
+//! The launcher answers `LoadUserSetup` at once (the providers, the user's
 //! settings) and `CheckTaskRunner` when its check is done, each with the
-//! whole [`UserSetup`]. A missing key opens the sheet as soon as it is
+//! whole [`UserSetup`]. A missing connection opens the sheet as soon as it is
 //! known; a task runner found missing later opens it then, unless the user
 //! chose to carry on without specialists. Nothing here waits: every answer
 //! arrives as a launcher event.
@@ -53,7 +53,7 @@ pub(crate) enum Stage {
 /// What the setup sheet asks for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Needs {
-    /// The model's API key.
+    /// A model connection.
     pub(crate) key: bool,
     /// The task runner specialists run on.
     pub(crate) runner: bool,
@@ -64,7 +64,7 @@ impl Needs {
     /// chose to carry on without it.
     pub(crate) fn of(setup: &UserSetup, without_specialists: bool) -> Self {
         Self {
-            key: setup.credentials.found.is_none(),
+            key: !setup.connected,
             runner: !without_specialists && runner_missing(&setup.task_runner),
         }
     }
@@ -152,8 +152,8 @@ impl Welcome {
     }
 
     /// Take the launcher's event if it is the welcome's: the user's setup,
-    /// and refusals about the key, the user's settings, or letting
-    /// specialists use Meta. Anything else is handed back.
+    /// and refusals about a key, a sign-in, the user's settings, or letting
+    /// specialists use a provider. Anything else is handed back.
     pub(crate) fn apply(
         &mut self,
         event: LauncherEvent,
@@ -165,10 +165,17 @@ impl Welcome {
                 None
             }
             LauncherEvent::Refused {
-                about: LauncherSubject::ApiKey | LauncherSubject::SignIn,
+                about: LauncherSubject::ApiKey,
                 message,
             } => {
                 self.connect.refused(message);
+                None
+            }
+            LauncherEvent::Refused {
+                about: LauncherSubject::SignIn,
+                message,
+            } => {
+                self.connect.sign_in_refused(message);
                 None
             }
             LauncherEvent::Refused {
@@ -179,10 +186,10 @@ impl Welcome {
                 None
             }
             LauncherEvent::Refused {
-                about: LauncherSubject::MetaPreference | LauncherSubject::Preference(_),
+                about: LauncherSubject::Preference(provider),
                 message,
             } => {
-                self.connect.prefer_refused(message);
+                self.connect.prefer_refused(provider, message);
                 None
             }
             other => Some(other),

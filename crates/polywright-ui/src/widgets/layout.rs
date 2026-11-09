@@ -9,7 +9,7 @@
 //! key_value(ui, "Model connection", "Connected", Tone::Success);
 //! empty_state(ui, Icon::Diff, "No changes to review", "When a specialist…", Some(Button::secondary("Ask")));
 //! if let Some(index) = breadcrumb(ui, &["Projects", "New project"]) { .. }
-//! disclosure(ui, "Details", |ui| { ui.label("META_AI_API_KEY is not set."); });
+//! disclosure(ui, "Details", |ui| { ui.label("OPENROUTER_API_KEY is not set."); });
 //! ```
 
 use std::f32::consts::FRAC_PI_2;

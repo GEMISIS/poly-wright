@@ -1,9 +1,10 @@
-//! Controls that choose: switches, checkboxes, segmented controls, chips
-//! and sliders.
+//! Controls that choose: switches, checkboxes, radio buttons, segmented
+//! controls, chips and sliders.
 //!
 //! ```ignore
 //! toggle(ui, &mut prefs.background_chime, "Play a sound when background work finishes");
 //! checkbox(ui, &mut share, "Also use this key for specialists");
+//! if radio(ui, chosen == 0, "Default", "Use OpenRouter by default").clicked() { .. }
 //! segmented(ui, &mut tab, &["Chat", "Tasks"], "Drawer tab");
 //! let running = SegmentNote { text: "2 running", tone: Tone::Info, pulsing: true };
 //! segmented_with(ui, &mut tab, &[Segment { label: "Tasks", note: Some(running) }], "Tab");
@@ -148,6 +149,54 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     ui.painter().galley(
         pos2(
             square.right() + 8.0,
+            rect.center().y - galley.size().y / 2.0,
+        ),
+        galley,
+        color,
+    );
+    hand(ui, response)
+}
+
+/// A radio button: one choice of a set, with `label` beside it and `name`
+/// for assistive technology. It does not change anything itself: the
+/// caller chooses it when the response is clicked.
+pub fn radio(ui: &mut Ui, selected: bool, label: &str, name: &str) -> Response {
+    let p = colors(ui);
+    let galley = WidgetText::from(Text::Callout.rich(label)).into_galley(
+        ui,
+        Some(eframe::egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        Text::Callout.font(),
+    );
+    let side = 16.0;
+    let size = vec2(side + 6.0 + galley.size().x, Size::Small.height());
+    let enabled = ui.is_enabled();
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(Role::RadioButton, enabled, selected, name));
+    let ease = ease(ui, &response);
+    let center = pos2(rect.left() + side / 2.0, rect.center().y);
+    let circle = Rect::from_center_size(center, Vec2::splat(side));
+    if selected {
+        let fill = match enabled {
+            true => blend(ease, p.accent, p.accent_hover, p.accent_pressed),
+            false => p.accent.gamma_multiply(0.35),
+        };
+        ui.painter().circle_filled(center, side / 2.0, fill);
+        ui.painter().circle_filled(center, 3.0, p.on_accent);
+    } else {
+        let border = blend(ease, p.border_strong, p.text_tertiary, p.text_tertiary);
+        ui.painter()
+            .circle(center, side / 2.0 - 0.5, p.inset, Stroke::new(1.0, border));
+    }
+    focus_ring(ui, &response, circle, CornerRadius::same(8));
+    let color = if enabled {
+        p.text_secondary
+    } else {
+        p.text_disabled
+    };
+    ui.painter().galley(
+        pos2(
+            circle.right() + 6.0,
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,

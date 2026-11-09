@@ -1067,14 +1067,6 @@ fn a_failed_command_is_refused_as_what_it_was_about() {
         (C::Reveal(path.clone()), S::Reveal),
         (C::SetProjectsFolder(path.clone()), S::Settings),
         (
-            C::StoreApiKey {
-                key: polywright_core::Secret::new("k".to_string()),
-                share: false,
-            },
-            S::ApiKey,
-        ),
-        (C::LetSpecialistsUseMeta, S::MetaPreference),
-        (
             C::StoreProviderKey {
                 provider: "openrouter".to_string(),
                 key: polywright_core::Secret::new("k".to_string()),

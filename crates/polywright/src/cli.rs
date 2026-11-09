@@ -8,7 +8,7 @@
 //! | `polywright chat [DIR]` | Talk to the Project Agent in the terminal ([`crate::chat`]) |
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
-//! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
+//! | `polywright key [--provider ID] < FILE` | Store a provider's API key read from stdin ([`crate::key`]) |
 //! | `polywright sandbox reset` | Start the dev sandbox over: stop its Leviath daemon, delete its key, remove its folders ([`crate::profile`]) |
 //! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--profile NAME] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
 //!
@@ -100,10 +100,9 @@ const KEY_HELP: &str = "\
 The key is read from stdin, which must be a pipe or a file, never the
 terminal, so it is not echoed: `polywright key < key.txt`.
 
-The key is always stored as PolyWright's own, and PolyWright reads its own key
-from then on. With --share, it is also given to Leviath through Leviath's own
-settings (`lev serve --allow-admin`, briefly), so specialists can use it
-whichever credential store Leviath keeps its keys in.";
+The key goes to Leviath's own settings when Leviath is ready, so specialists
+can use it too, and to PolyWright's own item in this computer's password
+storage otherwise.";
 
 /// Shown after the options in `polywright surface-test --help`.
 const SURFACE_TEST_HELP: &str = "\
@@ -328,12 +327,11 @@ pub struct SetupArgs {
 }
 
 /// Arguments to `polywright key`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct KeyArgs {
-    /// Also give the key to Leviath, through its own settings, so
-    /// specialists can use it (this changes your Leviath setup)
-    #[arg(long)]
-    pub share: bool,
+    /// The provider the key is for
+    #[arg(long, value_name = "ID", default_value = polywright_core::providers::DEFAULT_PROVIDER)]
+    pub provider: String,
 }
 
 /// Arguments to `polywright sandbox`.

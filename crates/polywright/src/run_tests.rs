@@ -761,12 +761,29 @@ fn creating() -> FakeService {
     )
 }
 
-/// A service for `setup` and `key`: every request gets the ready report.
+/// The ready report with OpenRouter's key in Leviath's keychain item.
+fn keyed_report() -> polywright_core::setup::SetupReport {
+    let mut report = ready_report();
+    report.providers = vec![polywright_core::setup::ProviderReport {
+        id: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+        auth: polywright_core::capability::ProviderAuth::ApiKey,
+        state: polywright_core::setup::ProviderCredential::Key {
+            origin: KeyOrigin::LeviathKeychain,
+        },
+        is_default: true,
+        is_ready_for_specialists: true,
+    }];
+    report
+}
+
+/// A service for `setup` and `key`: every request gets the ready report,
+/// with OpenRouter's key found.
 fn reporting() -> FakeService {
     FakeService::new(
         |command| match command {
-            Command::LoadSetup | Command::StoreApiKey { .. } | Command::SetCredentialSource(_) => {
-                vec![Event::Setup(ready_report())]
+            Command::LoadSetup | Command::StoreProviderKey { .. } => {
+                vec![Event::Setup(keyed_report())]
             }
             _ => Vec::new(),
         },
@@ -881,7 +898,8 @@ fn setup_json_prints_the_service_report() {
     assert_eq!(value["name"], "demo");
     assert_eq!(value["model"], "muse-spark-1.3");
     assert_eq!(value["backend"]["state"], "ready");
-    assert_eq!(value["credentials"]["found"], "leviath_keychain");
+    assert_eq!(value["connected"], true);
+    assert_eq!(value["providers"][0]["id"], "openrouter");
     assert_eq!(outcome.commands, [Command::LoadSetup]);
     assert_eq!(outcome.err, "");
 }
@@ -929,19 +947,23 @@ fn key_stores_the_key_from_stdin_through_the_service() {
         service: reporting(),
         ..Seams::default()
     };
-    let outcome = run_with(&["key", "--share"], &FakeEnv::at(temp.path()), seams);
+    let outcome = run_with(
+        &["key", "--provider", "openrouter"],
+        &FakeEnv::at(temp.path()),
+        seams,
+    );
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(
         outcome.commands,
-        [Command::StoreApiKey {
+        [Command::StoreProviderKey {
+            provider: "openrouter".to_string(),
             key: Secret::new("sk-test".to_string()),
-            share_with_leviath: true,
         }]
     );
     assert_eq!(outcome.started[0].name, "here");
     assert!(
         outcome.out.ends_with(&format!(
-            "PolyWright finds a key in {}.\n",
+            "PolyWright finds it in {}.\n",
             crate::setup::origin_text(&KeyOrigin::LeviathKeychain)
         )),
         "{}",
@@ -956,6 +978,18 @@ fn key_without_a_key_on_stdin_is_a_usage_error() {
     assert_eq!(outcome.code, EXIT_USAGE);
     assert_eq!(outcome.err, format!("error: {}\n", key::KEY_USAGE));
     assert!(outcome.started.is_empty(), "nothing starts without a key");
+}
+
+#[test]
+fn key_for_a_provider_not_offered_is_a_usage_error() {
+    let seams = Seams {
+        stdin: b"sk-test\n",
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key", "--provider", "meta"], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert!(outcome.started.is_empty(), "nothing starts for it");
+    assert!(!outcome.err.contains("meta"), "{}", outcome.err);
 }
 
 #[test]
@@ -1260,7 +1294,7 @@ fn the_new_commands_have_help() {
         ("chat", "/research [N] [key]"),
         ("new", "/script approve|decline [N]"),
         ("setup", "--json"),
-        ("key", "--share"),
+        ("key", "--provider"),
         ("new", "<DIR>"),
     ] {
         let outcome = run(&[command, "--help"]);

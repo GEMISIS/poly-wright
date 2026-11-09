@@ -101,7 +101,7 @@ pub struct ReportParts {
     pub keys: Arc<KeyReader>,
 }
 
-/// Every Meta key `credentials` holds: PolyWright's own, and Leviath's it
+/// Every legacy single key `credentials` holds: PolyWright's own, and Leviath's it
 /// shares, whichever are there. Only ever handed to a [`Redactor`], never
 /// logged.
 pub fn stored_keys(credentials: &dyn CredentialProvider) -> Vec<Secret> {

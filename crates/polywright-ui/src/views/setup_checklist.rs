@@ -4,11 +4,11 @@
 //!
 //! | Item | Ready | Not ready | Action |
 //! |---|---|---|---|
-//! | Model connection | Connected | The Project Agent needs an API key… | Connect (Settings > Model) |
+//! | Model connection | the connected providers' names | The Project Agent needs a model… | Connect (Settings > Providers & model) |
 //! | Task runner | Ready | Specialists need the task runner… | Learn how (leviath.dev) |
 //! | Version control (optional) | Ready | Not used: optional, not needed… | Make it a repository (confirmed) |
 //! | Project configuration | Saved with the project | PolyWright keeps panels and preferences… | Set up project |
-//! | Specialist models (only while Leviath's preference leaves Meta out) | — | Specialists can't use your Meta key yet… | Let specialists use Meta (confirmed) |
+//! | Specialists on a provider (one per connected provider Leviath's preference leaves out) | Not allowed yet | Specialists can't use it yet… | Let specialists use it (confirmed) |
 //!
 //! A one-line summary leads ("2 of 3 ready — connect a model to start
 //! talking with the Project Agent."). Only the first row that is not ready
@@ -36,12 +36,16 @@
 
 use eframe::egui::{self, Align, Layout, Margin, OpenUrl, Rect, Response, Ui, Vec2, vec2};
 use polywright_core::Command;
+use polywright_core::provider_commands::{
+    let_specialists_use, let_specialists_use_confirm, specialists_left_out,
+};
+use polywright_core::providers;
 use polywright_core::setup::{BackendStatus, SetupReport};
 
-use super::settings_view::model::origin_text;
+use super::provider_words::{connected_names, preference_details, status_text};
 use super::{Confirm, Out, UiState};
 use crate::icons::{self, Icon};
-use crate::model::setup::{SetupState, git_detail};
+use crate::model::setup::{ProviderPending, SetupState, git_detail};
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{
@@ -61,13 +65,8 @@ pub(crate) const ALL_SET: &str = "All set — everything this project needs is r
 pub(crate) const GIT_CONFIRM: &str = "This turns the folder into a git repository and records \
     everything in it as the first commit. It can’t be undone from PolyWright.";
 
-/// What letting specialists use Meta asks first.
-pub(crate) const META_CONFIRM: &str = "This adds Meta to the end of your Leviath provider \
-    preference, so the providers you already put first still come first wherever they serve a \
-    model. It changes your Leviath setup, which PolyWright can’t undo for you.";
-
-/// The action that lets specialists use Meta, and its confirmation.
-pub(crate) const LET_SPECIALISTS_USE_META: &str = "Let specialists use Meta";
+/// The action of a specialists' row; its confirmation names the provider.
+pub(crate) const SPECIALISTS_ACTION: &str = "Let specialists use it";
 
 /// Which checklist to draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +97,7 @@ impl Variant {
 /// One thing the project needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Item {
-    /// The model's API key.
+    /// A connected model provider.
     Model,
     /// The task runner specialists run on.
     TaskRunner,
@@ -106,9 +105,25 @@ pub(crate) enum Item {
     VersionControl,
     /// The project's own configuration, kept with its code.
     ProjectConfig,
-    /// Whether specialists can run on the user's Meta key: listed only while
-    /// Leviath's provider preference leaves Meta out.
-    Specialists,
+    /// Whether specialists can run on the connected provider with this
+    /// catalog id: listed only while Leviath's provider preference leaves
+    /// it out.
+    Specialists(&'static str),
+}
+
+/// The name of the shown provider `id`, for a specialists' row.
+fn name_of(id: &str) -> &'static str {
+    providers::display_name(id).unwrap_or("your provider")
+}
+
+/// What a one-way door asks first, in words.
+pub(crate) struct Ask {
+    /// The question.
+    pub(crate) title: String,
+    /// What happens.
+    pub(crate) body: String,
+    /// The confirming button.
+    pub(crate) confirm: String,
 }
 
 impl Item {
@@ -121,20 +136,25 @@ impl Item {
     ];
 
     /// What the row is called.
-    pub(crate) fn title(self) -> &'static str {
+    pub(crate) fn title(self) -> String {
         match self {
-            Self::Model => "Model connection",
-            Self::TaskRunner => "Task runner",
-            Self::VersionControl => "Version control",
-            Self::ProjectConfig => "Project configuration",
-            Self::Specialists => "Specialist models",
+            Self::Model => "Model connection".to_string(),
+            Self::TaskRunner => "Task runner".to_string(),
+            Self::VersionControl => "Version control".to_string(),
+            Self::ProjectConfig => "Project configuration".to_string(),
+            Self::Specialists(id) => format!("Specialists on {}", name_of(id)),
         }
     }
 
     /// Why it matters, said when it is not ready.
-    pub(crate) fn why(self) -> &'static str {
-        match self {
-            Self::Model => "The Project Agent needs an API key to talk with you.",
+    pub(crate) fn why(self) -> String {
+        let why = match self {
+            Self::Model => {
+                return format!(
+                    "The Project Agent needs a model to talk with you. {}",
+                    providers::connect_sentence()
+                );
+            }
             Self::TaskRunner => "Specialists need the task runner to make changes in your project.",
             Self::VersionControl => {
                 "Optional. PolyWright doesn’t need it; the Project Creator asks about it when \
@@ -143,57 +163,54 @@ impl Item {
             Self::ProjectConfig => {
                 "PolyWright keeps panels and preferences with your code so they travel with it."
             }
-            Self::Specialists => {
-                "Specialists can’t use your Meta key yet: Leviath only runs them on the \
-                 providers it prefers, and Meta isn’t one of them."
-            }
-        }
+            Self::Specialists(id) => return specialists_left_out(name_of(id)),
+        };
+        why.to_string()
     }
 
     /// The action that fixes it.
-    pub(crate) fn action(self) -> &'static str {
+    pub(crate) fn action(self) -> String {
         match self {
-            Self::Model => "Connect",
-            Self::TaskRunner => "Learn how",
-            Self::VersionControl => "Make it a repository",
-            Self::ProjectConfig => "Set up project",
-            Self::Specialists => LET_SPECIALISTS_USE_META,
+            Self::Model => "Connect".to_string(),
+            Self::TaskRunner => "Learn how".to_string(),
+            Self::VersionControl => "Make it a repository".to_string(),
+            Self::ProjectConfig => "Set up project".to_string(),
+            Self::Specialists(_) => SPECIALISTS_ACTION.to_string(),
         }
     }
 
     /// The summary's next step when this is the first item not ready.
-    pub(crate) fn step(self) -> &'static str {
-        match self {
+    pub(crate) fn step(self) -> String {
+        let step = match self {
             Self::Model => "connect a model to start talking with the Project Agent.",
             Self::TaskRunner => "set up the task runner so specialists can make changes.",
             Self::VersionControl => "set up version control, if you want it.",
             Self::ProjectConfig => {
                 "set up the project so its panels and preferences travel with it."
             }
-            Self::Specialists => "let specialists use your Meta key.",
-        }
+            Self::Specialists(id) => return format!("let specialists use {}.", name_of(id)),
+        };
+        step.to_string()
     }
 
     /// What its action asks first, for a one-way door: the confirmation it
     /// waits on, and the words of the question.
-    fn confirmation(self) -> Option<(Confirm, widgets::Confirm<'static>)> {
+    fn confirmation(self) -> Option<(Confirm, Ask)> {
         match self {
             Self::VersionControl => Some((
                 Confirm::InitGit,
-                widgets::Confirm {
-                    title: "Make this folder a repository?",
-                    body: GIT_CONFIRM,
-                    confirm: "Make it a repository",
-                    destructive: false,
+                Ask {
+                    title: "Make this folder a repository?".to_string(),
+                    body: GIT_CONFIRM.to_string(),
+                    confirm: "Make it a repository".to_string(),
                 },
             )),
-            Self::Specialists => Some((
-                Confirm::PreferMeta,
-                widgets::Confirm {
-                    title: "Let specialists use Meta?",
-                    body: META_CONFIRM,
-                    confirm: LET_SPECIALISTS_USE_META,
-                    destructive: false,
+            Self::Specialists(id) => Some((
+                Confirm::Prefer(id.to_string()),
+                Ask {
+                    title: format!("Let specialists use {}?", name_of(id)),
+                    body: let_specialists_use_confirm(name_of(id)),
+                    confirm: let_specialists_use(name_of(id)),
                 },
             )),
             Self::Model | Self::TaskRunner | Self::ProjectConfig => None,
@@ -223,8 +240,8 @@ pub(crate) struct Row {
     pub(crate) item: Item,
     /// Where it stands.
     pub(crate) state: RowState,
-    /// Its status in a word or two, such as `Connected` or `Not a repository`.
-    pub(crate) value: &'static str,
+    /// Its status in a word or two, such as `OpenRouter` or `Not used`.
+    pub(crate) value: String,
     /// The technical details, for the row's Details; empty while it is
     /// being checked.
     pub(crate) details: String,
@@ -238,70 +255,68 @@ pub(crate) fn rows(setup: &SetupState) -> Vec<Row> {
             .map(|item| Row {
                 item,
                 state: RowState::Loading,
-                value: "",
+                value: String::new(),
                 details: String::new(),
             })
             .collect();
     };
-    let mut rows = vec![
-        model_row(report, setup.saving_key),
-        runner_row(&report.backend),
-    ];
+    let connecting = setup.providers.values().any(|pending| {
+        matches!(
+            pending,
+            ProviderPending::SavingKey | ProviderPending::SigningIn
+        )
+    });
+    let mut rows = vec![model_row(report, connecting), runner_row(&report.backend)];
     rows.extend(git_row(report, setup.initializing_git));
     rows.push(config_row(report.project_state, setup.initializing_state));
-    rows.extend(specialists_row(report, setup.preferring_meta));
+    rows.extend(specialists_rows(report, setup));
     rows
 }
 
-/// The specialists' row, while Leviath's provider preference leaves Meta
-/// out.
-fn specialists_row(report: &SetupReport, preferring: bool) -> Option<Row> {
-    let preference = report.meta_preference.left_out()?;
-    let (state, value) = match preferring {
-        true => (RowState::Working, "Adding Meta…"),
-        false => (RowState::NotReady, "Can’t use Meta yet"),
-    };
-    Some(Row {
-        item: Item::Specialists,
-        state,
-        value,
-        details: preference_details(preference),
-    })
+/// One specialists' row for each connected provider Leviath's provider
+/// preference leaves out.
+fn specialists_rows(report: &SetupReport, setup: &SetupState) -> Vec<Row> {
+    report
+        .specialists
+        .iter()
+        .filter_map(|standing| {
+            let preference = standing.standing.left_out()?;
+            let entry = providers::shown().find(|entry| entry.id == standing.provider)?;
+            let preferring = setup.pending(entry.id) == Some(ProviderPending::Preferring);
+            let (state, value) = match preferring {
+                true => (RowState::Working, "Adding…"),
+                false => (RowState::NotReady, "Not allowed yet"),
+            };
+            Some(Row {
+                item: Item::Specialists(entry.id),
+                state,
+                value: value.to_string(),
+                details: preference_details(preference, entry.name),
+            })
+        })
+        .collect()
 }
 
-/// What Leviath's provider preference is, for the specialists' row: the
-/// providers it names, or a sentence naming none when every one it prefers
-/// is one PolyWright does not show.
-pub(crate) fn preference_details(preference: &[String]) -> String {
-    match preference {
-        [] => "Specialists use providers PolyWright does not offer. Meta goes at the end, so \
-               your own order still comes first."
-            .to_string(),
-        names => format!(
-            "Leviath runs a specialist’s model on the first of these providers that serves it: \
-             {}. Meta goes at the end, so your own order still comes first.",
-            names.join(", ")
-        ),
-    }
-}
-
-/// The model connection's row.
-fn model_row(report: &SetupReport, saving: bool) -> Row {
-    let found = report.credentials.found.as_ref();
-    let mut details = origin_text(found);
-    if !report.credentials.detail.is_empty() {
-        details = format!("{details}. {}", report.credentials.detail);
-    }
-    let (state, value) = match (found, saving) {
-        (_, true) => (RowState::Working, "Connecting…"),
-        (Some(_), false) => (RowState::Ready, "Connected"),
-        (None, false) => (RowState::NotReady, "Not connected"),
+/// The model connection's row: the connected providers by name, or
+/// "Connected" when the only connection is one the UI does not name.
+fn model_row(report: &SetupReport, connecting: bool) -> Row {
+    let details: Vec<String> = report
+        .providers
+        .iter()
+        .map(|row| format!("{}: {}.", row.name, status_text(row)))
+        .collect();
+    let names = connected_names(&report.providers).join(", ");
+    let (state, value) = match (report.connected, connecting) {
+        (_, true) => (RowState::Working, "Connecting…".to_string()),
+        (true, false) if names.is_empty() => (RowState::Ready, "Connected".to_string()),
+        (true, false) => (RowState::Ready, names),
+        (false, false) => (RowState::NotReady, "Not connected".to_string()),
     };
     Row {
         item: Item::Model,
         state,
         value,
-        details,
+        details: details.join(" "),
     }
 }
 
@@ -328,7 +343,7 @@ fn runner_row(backend: &BackendStatus) -> Row {
     Row {
         item: Item::TaskRunner,
         state,
-        value,
+        value: value.to_string(),
         details,
     }
 }
@@ -346,7 +361,7 @@ fn git_row(report: &SetupReport, initializing: bool) -> Option<Row> {
     Some(Row {
         item: Item::VersionControl,
         state,
-        value,
+        value: value.to_string(),
         details: git_detail(report),
     })
 }
@@ -361,7 +376,7 @@ fn config_row(present: bool, initializing: bool) -> Row {
     Row {
         item: Item::ProjectConfig,
         state,
-        value,
+        value: value.to_string(),
         details: "Kept in the project’s .polywright folder: project.toml and workspace.yaml."
             .to_string(),
     }
@@ -427,7 +442,7 @@ pub(crate) fn show(
         Some(Item::TaskRunner) => ui.ctx().open_url(OpenUrl::new_tab(RUNNER_URL)),
         Some(Item::VersionControl) => out.outbox.push(Command::InitGit),
         Some(Item::ProjectConfig) => out.outbox.push(Command::InitProjectState),
-        Some(Item::Specialists) => out.outbox.push(Command::LetSpecialistsUseMeta),
+        Some(Item::Specialists(id)) => out.outbox.push(Command::LetSpecialistsUse(id.to_string())),
         None => {}
     }
 }
@@ -444,7 +459,7 @@ fn compact(ui: &mut Ui, rows: &[Row], ui_state: &mut UiState, chosen: &mut Optio
         }
         compact_row(ui, row);
         if offers(row.state) {
-            let action = link(ui, row.item.action());
+            let action = link(ui, &row.item.action());
             act(&action, row.item, ui_state, chosen);
             ui.add_space(space::S4);
         }
@@ -471,7 +486,7 @@ fn compact_row(ui: &mut Ui, row: &Row) {
         RowState::NotReady => Tone::Warning,
         RowState::Optional => Tone::Neutral,
     };
-    key_value(ui, row.item.title(), row.value, tone);
+    key_value(ui, &row.item.title(), &row.value, tone);
 }
 
 /// The full checklist: the summary, a card of rows, and Check again, which
@@ -540,7 +555,7 @@ fn full_row(
 fn row_text(ui: &mut Ui, row: &Row) {
     let p = colors(ui);
     ui.spacing_mut().item_spacing.y = space::S2;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(Text::BodyStrong.color(row.item.title(), p.text));
         let tone = match row.state {
             RowState::Ready => p.success,
@@ -551,7 +566,7 @@ fn row_text(ui: &mut Ui, row: &Row) {
         if row.state == RowState::Loading {
             skeleton(ui, vec2(72.0, 12.0));
         } else {
-            ui.label(Text::Callout.color(row.value, tone));
+            ui.label(Text::Callout.color(&row.value, tone));
         }
     });
     if offers(row.state) {
@@ -589,10 +604,10 @@ fn row_action(
 }
 
 /// Take `item`'s action when `response` was clicked: a one-way door
-/// (making the folder a repository, letting specialists use Meta) asks
+/// (making the folder a repository, letting specialists use a provider) asks
 /// first, in a popover under the control.
 fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Option<Item>) {
-    let Some((step, ask)) = item.confirmation() else {
+    let Some((step, words)) = item.confirmation() else {
         if response.clicked() {
             *chosen = Some(item);
         }
@@ -600,7 +615,13 @@ fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Opt
     };
     // Only the control that asked shows the question, though Project start
     // and Settings can both offer it at once.
-    let anchor = egui::Id::unique(ask.body);
+    let anchor = egui::Id::unique(words.body.as_str());
+    let ask = widgets::Confirm {
+        title: &words.title,
+        body: &words.body,
+        confirm: &words.confirm,
+        destructive: false,
+    };
     if response.clicked() {
         ui_state.confirm = Some(step.clone());
         response

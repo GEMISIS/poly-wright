@@ -119,11 +119,11 @@ mod tests {
         use crate::{ActivityId, Command, Secret};
         assert_eq!(named(&Command::LoadSummary), "load summary");
         assert_eq!(named(&Command::Cancel(ActivityId(3))), "cancel");
-        let key = Command::StoreApiKey {
+        let key = Command::StoreProviderKey {
+            provider: "openrouter".to_string(),
             key: Secret::new("sk-not-shown".to_string()),
-            share_with_leviath: true,
         };
-        assert_eq!(named(&key), "store api key");
+        assert_eq!(named(&key), "store provider key");
     }
 
     #[test]

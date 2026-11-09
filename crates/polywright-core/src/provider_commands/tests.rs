@@ -134,3 +134,20 @@ fn a_key_goes_to_leviath_first_and_to_polywright_s_item_otherwise() {
     assert!(!said.contains("saved for"), "never claims it was saved");
     assert_eq!(stored.errors(), ["lev is gone", "locked"]);
 }
+
+#[test]
+fn letting_specialists_use_a_provider_names_it_and_asks_first() {
+    assert_eq!(
+        let_specialists_use("OpenRouter"),
+        "Let specialists use OpenRouter"
+    );
+    let ask = let_specialists_use_confirm("OpenRouter");
+    assert!(ask.starts_with("This adds OpenRouter to the end"), "{ask}");
+    assert!(ask.contains("can’t undo"), "{ask}");
+    let why = specialists_left_out("OpenRouter");
+    assert!(
+        why.starts_with("Specialists can’t use OpenRouter yet"),
+        "{why}"
+    );
+    assert!(why.ends_with("OpenRouter isn’t one of them."), "{why}");
+}

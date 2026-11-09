@@ -8,18 +8,18 @@ use polywright_audio::Cue;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::launcher::{LauncherCommand, LauncherEvent, LauncherSubject, UserSetup};
 use polywright_core::settings::ONBOARDING_VERSION;
-use polywright_core::setup::{BackendStatus, ProviderPreference};
+use polywright_core::setup::BackendStatus;
 use polywright_core::{Event, Secret};
 use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, Rig, Setup, config};
 use crate::detail::{AgentView, DetailLevel};
-use crate::tests::fixtures::{meta_left_out, new_user, ready_user};
+use crate::tests::fixtures::{
+    codex_row, new_user, not_connected, openrouter_left_out, openrouter_row, ready_user, signed_in,
+};
 use crate::theme::Appearance;
-use crate::views::setup_checklist::{LET_SPECIALISTS_USE_META, META_CONFIRM};
 use crate::welcome::connect::{
-    INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, KEY_URL, META_ONLY, SPECIALISTS_TITLE,
-    install_command,
+    INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, WAITING_FOR_SIGN_IN, install_command,
 };
 use crate::welcome::onboarding::Step;
 use crate::welcome::steps::{RISKY_LINE, RISKY_MEANING};
@@ -104,14 +104,22 @@ impl Rig {
     }
 }
 
-/// A user with a key found and the task runner as `runner`.
+/// A user with an OpenRouter key found and the task runner as `runner`.
 fn with_key(runner: BackendStatus) -> UserSetup {
-    let mut user = UserSetup {
+    UserSetup {
         task_runner: runner,
         ..ready_user()
-    };
-    user.credentials.detail = "Found in the keychain.".to_string();
-    user
+    }
+}
+
+/// A user with nothing connected, the task runner ready, and first-run
+/// setup done.
+fn unconnected() -> UserSetup {
+    UserSetup {
+        connected: false,
+        providers: new_user().providers,
+        ..ready_user()
+    }
 }
 
 fn missing() -> BackendStatus {
@@ -291,15 +299,22 @@ fn change_goes_back_to_one_question_and_returns_to_the_summary() {
     assert_eq!(rig.step(), Step::Sound);
 }
 
-#[test]
-fn a_key_found_is_used_and_setup_finishes() {
+/// First-run setup's "Get connected", with the launcher having said
+/// `user`.
+pub(super) fn connect_step(user: UserSetup) -> Rig {
     let mut rig = window(Some(new_user()));
     to_summary(&mut rig);
-    rig.launcher_says(LauncherEvent::UserSetup(ready_user()));
+    rig.launcher_says(LauncherEvent::UserSetup(user));
     rig.click("Keep these settings");
-    assert!(rig.has_label("We found your Meta API key"));
+    rig
+}
+
+#[test]
+fn a_key_found_is_used_and_setup_finishes() {
+    let mut rig = connect_step(ready_user());
+    assert!(rig.has_label("We found your OpenRouter key"));
     rig.click("Details");
-    assert!(rig.has_label_containing("password storage"));
+    assert!(rig.has_label("OpenRouter: Connected from Leviath’s settings."));
     assert!(rig.control("Continue").accesskit_node().is_disabled());
     rig.click("Use it");
     assert!(rig.has_label("Model connected"));
@@ -312,53 +327,110 @@ fn a_key_found_is_used_and_setup_finishes() {
 }
 
 #[test]
-fn a_pasted_key_is_sent_as_a_secret_and_connects_once_found() {
-    let mut rig = window(Some(new_user()));
-    to_summary(&mut rig);
-    rig.click("Keep these settings");
-    rig.launched_all();
-    assert!(rig.has_label("Connect a model"));
-    rig.press_once("Get a key");
-    assert_eq!(rig.urls(), [KEY_URL]);
-    rig.click("Also use it for specialists");
-    rig.type_into(Role::PasswordInput, "API key", " mai-0123456789abcdef ");
-    rig.click("Connect");
-    assert_eq!(
-        rig.launched_all(),
-        [LauncherCommand::StoreApiKey {
-            key: Secret::new("mai-0123456789abcdef".to_string()),
-            share: false,
-        }]
-    );
-    assert_eq!(rig.app().welcome.connect.key, "", "the field is cleared");
-    rig.launcher_says(LauncherEvent::Refused {
-        about: LauncherSubject::ApiKey,
-        message: "That key looks too short.".to_string(),
-    });
-    assert!(rig.has_label("That key looks too short."));
-    rig.type_into(Role::PasswordInput, "API key", "mai-0123456789abcdef");
-    rig.key(Key::Enter);
-    assert!(matches!(
-        rig.launched_all().as_slice(),
-        [LauncherCommand::StoreApiKey { .. }]
-    ));
-    rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
-    assert!(rig.has_label("Model connected"));
-    assert!(rig.has_label_containing("Your key is saved"));
+fn a_sign_in_found_is_named_by_its_account() {
+    let user = UserSetup {
+        providers: vec![openrouter_row(not_connected()), codex_row(signed_in())],
+        ..ready_user()
+    };
+    let rig = connect_step(user);
+    assert!(rig.has_label("You’re signed in to ChatGPT"));
 }
 
 #[test]
-fn a_different_key_can_be_pasted_or_not() {
-    let mut rig = window(Some(new_user()));
-    to_summary(&mut rig);
+fn a_pasted_key_is_checked_sent_as_a_secret_and_connects_once_found() {
+    let mut rig = connect_step(new_user());
+    rig.launched_all();
+    assert!(rig.has_label("Connect a model"));
+    assert!(
+        rig.has_label("Sign in with ChatGPT"),
+        "each shown provider is a choice"
+    );
+    rig.press_once("Get a key");
+    assert_eq!(rig.urls(), ["https://openrouter.ai/keys"]);
+    rig.click("How to get a key");
+    assert!(rig.has_label("2. Open Keys in your account menu."));
+    rig.type_into(Role::PasswordInput, "OpenRouter API key", "sk or");
+    assert!(rig.has_label_containing("spaces in it"));
+    rig.click("Connect OpenRouter");
+    assert!(rig.launched_all().is_empty(), "not a key yet");
+    let state = &mut rig.harness.state_mut().welcome.connect;
+    state.keys.clear();
+    rig.type_into(
+        Role::PasswordInput,
+        "OpenRouter API key",
+        " sk-or-v1-0123456789 ",
+    );
+    rig.click("Connect OpenRouter");
+    assert_eq!(
+        rig.launched_all(),
+        [LauncherCommand::StoreProviderKey {
+            provider: "openrouter".to_string(),
+            key: Secret::new("sk-or-v1-0123456789".to_string()),
+        }]
+    );
+    assert_eq!(
+        rig.app().welcome.connect.keys["openrouter"],
+        "",
+        "the field is cleared"
+    );
+    rig.click("Sign in with ChatGPT");
+    assert!(rig.launched_all().is_empty(), "one way at a time");
+    rig.launcher_says(LauncherEvent::Refused {
+        about: LauncherSubject::ApiKey,
+        message: "Leviath didn’t take your OpenRouter key.".to_string(),
+    });
+    assert!(rig.has_label("Leviath didn’t take your OpenRouter key."));
+    rig.type_into(
+        Role::PasswordInput,
+        "OpenRouter API key",
+        "sk-or-v1-0123456789",
+    );
+    rig.key(Key::Enter);
+    assert!(matches!(
+        rig.launched_all().as_slice(),
+        [LauncherCommand::StoreProviderKey { .. }]
+    ));
     rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
-    rig.click("Keep these settings");
-    rig.click("Details");
-    assert!(rig.has_label_containing("Leviath's credential store"));
-    rig.click("Use a different key");
+    assert!(rig.has_label("Model connected"));
+    assert!(rig.has_label_containing("You’re connected."));
+}
+
+#[test]
+fn signing_in_waits_for_the_browser_and_says_when_it_did_not_finish() {
+    let mut rig = connect_step(new_user());
+    rig.launched_all();
+    rig.click("Sign in with ChatGPT");
+    assert_eq!(
+        rig.launched_all(),
+        [LauncherCommand::SignIn("codex".to_string())]
+    );
+    assert!(rig.has_label(WAITING_FOR_SIGN_IN));
+    rig.launcher_says(LauncherEvent::UserSetup(new_user()));
+    assert!(rig.has_label(WAITING_FOR_SIGN_IN), "still waiting");
+    rig.launcher_says(LauncherEvent::Refused {
+        about: LauncherSubject::SignIn,
+        message: "The sign-in wasn’t finished.".to_string(),
+    });
+    assert!(rig.has_label("The sign-in wasn’t finished."));
+    assert!(!rig.has_label(WAITING_FOR_SIGN_IN));
+    rig.click("Sign in with ChatGPT");
+    rig.launched_all();
+    let signed = UserSetup {
+        connected: true,
+        providers: vec![openrouter_row(not_connected()), codex_row(signed_in())],
+        ..new_user()
+    };
+    rig.launcher_says(LauncherEvent::UserSetup(signed));
+    assert!(rig.has_label("Model connected"));
+}
+
+#[test]
+fn another_way_to_connect_can_be_chosen_or_not() {
+    let mut rig = connect_step(with_key(ready_user().task_runner));
+    rig.click("Connect another way");
     assert!(rig.has_label("Connect a model"));
     rig.click("Cancel");
-    assert!(rig.has_label("We found your Meta API key"));
+    assert!(rig.has_label("We found your OpenRouter key"));
 }
 
 #[test]
@@ -395,21 +467,21 @@ fn the_task_runner_is_installed_checked_or_set_aside() {
     assert!(!rig.app().prefs.without_specialists);
 }
 
-/// A user with a key found whose Leviath prefers Anthropic, leaving Meta
-/// out.
-fn meta_left_out_user() -> UserSetup {
+/// A user with an OpenRouter key whose Leviath prefers Anthropic, leaving
+/// OpenRouter out.
+fn left_out_user() -> UserSetup {
     UserSetup {
-        meta_preference: meta_left_out(),
+        specialists: vec![openrouter_left_out()],
         ..with_key(ready_user().task_runner)
     }
 }
 
-/// The lowest "Let specialists use Meta" on screen: the popover's, once it
-/// is open.
-fn confirm_letting_specialists_use_meta(rig: &mut Rig) {
+/// The lowest "Let specialists use OpenRouter" on screen: the popover's,
+/// once it is open.
+fn confirm_letting_specialists_use(rig: &mut Rig) {
     let mut buttons: Vec<_> = rig
         .harness
-        .query_all_by_label(LET_SPECIALISTS_USE_META)
+        .query_all_by_label("Let specialists use OpenRouter")
         .filter(|node| node.accesskit_node().role() == Role::Button)
         .collect();
     assert_eq!(buttons.len(), 2, "the card's and the popover's");
@@ -420,57 +492,38 @@ fn confirm_letting_specialists_use_meta(rig: &mut Rig) {
 }
 
 #[test]
-fn get_connected_lets_specialists_use_meta_once_the_user_confirms() {
-    let mut rig = window(Some(new_user()));
-    to_summary(&mut rig);
-    rig.launcher_says(LauncherEvent::UserSetup(meta_left_out_user()));
-    rig.click("Keep these settings");
+fn get_connected_lets_specialists_use_a_provider_once_the_user_confirms() {
+    let mut rig = connect_step(left_out_user());
     rig.click("Use it");
-    assert!(rig.has_label(SPECIALISTS_TITLE));
+    assert!(rig.has_label("Specialists can’t use OpenRouter yet"));
     rig.click("Details");
-    assert!(rig.has_label_containing("best first: anthropic."));
+    assert!(rig.has_label_containing("serves it: Anthropic."));
     rig.launched_all();
-    rig.click(LET_SPECIALISTS_USE_META);
-    assert!(rig.has_label(META_CONFIRM));
+    rig.click("Let specialists use OpenRouter");
+    assert!(rig.has_label_containing("This adds OpenRouter to the end"));
     assert!(rig.launched_all().is_empty(), "not before the confirmation");
-    confirm_letting_specialists_use_meta(&mut rig);
-    assert_eq!(rig.launched_all(), [LauncherCommand::LetSpecialistsUseMeta]);
-    assert!(rig.app().welcome.connect.preferring);
-    rig.launcher_says(LauncherEvent::UserSetup(meta_left_out_user()));
+    confirm_letting_specialists_use(&mut rig);
+    assert_eq!(
+        rig.launched_all(),
+        [LauncherCommand::LetSpecialistsUse("openrouter".to_string())]
+    );
+    assert_eq!(
+        rig.app().welcome.connect.preferring.as_deref(),
+        Some("openrouter")
+    );
+    rig.launcher_says(LauncherEvent::UserSetup(left_out_user()));
     rig.launcher_says(LauncherEvent::Refused {
-        about: LauncherSubject::MetaPreference,
+        about: LauncherSubject::Preference("openrouter".to_string()),
         message: "Leviath didn’t take the change.".to_string(),
     });
     assert!(rig.has_label("Leviath didn’t take the change."));
-    assert!(!rig.app().welcome.connect.preferring);
+    assert_eq!(rig.app().welcome.connect.preferring, None);
 
-    rig.click(LET_SPECIALISTS_USE_META);
-    confirm_letting_specialists_use_meta(&mut rig);
+    rig.click("Let specialists use OpenRouter");
+    confirm_letting_specialists_use(&mut rig);
     assert_eq!(rig.app().welcome.connect.prefer_refusal, None);
-    let preferred = UserSetup {
-        meta_preference: ProviderPreference::Preferred {
-            made_default: false,
-        },
-        ..meta_left_out_user()
-    };
-    rig.launcher_says(LauncherEvent::UserSetup(preferred));
-    assert!(!rig.has_label(SPECIALISTS_TITLE));
-}
-
-#[test]
-fn a_key_that_made_meta_the_default_says_specialists_will_use_it() {
-    let mut rig = window(Some(new_user()));
-    to_summary(&mut rig);
-    rig.click("Keep these settings");
-    rig.type_into(Role::PasswordInput, "API key", "mai-0123456789abcdef");
-    rig.click("Connect");
-    let made = UserSetup {
-        meta_preference: ProviderPreference::Preferred { made_default: true },
-        ..with_key(ready_user().task_runner)
-    };
-    rig.launcher_says(LauncherEvent::UserSetup(made));
-    assert!(rig.has_label_containing(META_ONLY));
-    assert!(!rig.has_label(SPECIALISTS_TITLE));
+    rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
+    assert!(!rig.has_label("Specialists can’t use OpenRouter yet"));
 }
 
 #[test]
@@ -487,9 +540,7 @@ fn a_setting_that_cannot_be_saved_says_so() {
 
 #[test]
 fn a_missing_key_opens_the_sheet_until_one_is_connected() {
-    let mut user = ready_user();
-    user.credentials = new_user().credentials;
-    let mut rig = window(Some(user));
+    let mut rig = window(Some(unconnected()));
     assert_eq!(
         rig.stage(),
         &Stage::Gate(Needs {
@@ -504,8 +555,12 @@ fn a_missing_key_opens_the_sheet_until_one_is_connected() {
     );
     rig.key(Key::Escape);
     assert!(rig.has_label("Finish setting up"), "it does not close");
-    rig.type_into(Role::PasswordInput, "API key", "mai-0123456789abcdef");
-    rig.click("Connect");
+    rig.type_into(
+        Role::PasswordInput,
+        "OpenRouter API key",
+        "sk-or-v1-0123456789",
+    );
+    rig.click("Connect OpenRouter");
     rig.launcher_says(LauncherEvent::UserSetup(ready_user()));
     rig.click("Continue");
     assert_eq!(rig.stage(), &Stage::Ready);
@@ -523,8 +578,10 @@ fn a_missing_task_runner_opens_the_sheet_which_can_set_it_aside() {
 
 #[test]
 fn both_missing_ask_for_both() {
-    let mut user = with_key(BackendStatus::Unknown);
-    user.credentials = new_user().credentials;
+    let mut user = UserSetup {
+        task_runner: BackendStatus::Unknown,
+        ..unconnected()
+    };
     let mut rig = window(Some(user.clone()));
     assert!(rig.has_label("Connect a model so the Project Agent can talk with you."));
     user.task_runner = missing();
@@ -567,7 +624,7 @@ fn setup_run_again_before_the_launcher_answered_waits_for_it() {
         rig.click("Continue");
     }
     rig.click("Keep these settings");
-    assert!(rig.has_label("Looking for an API key on this computer…"));
+    assert!(rig.has_label("Looking for a model connection on this computer…"));
     assert!(rig.has_label("Checking the task runner"));
 }
 

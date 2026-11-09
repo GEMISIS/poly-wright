@@ -71,7 +71,7 @@ pub use button::{
     Button, IconButton, Variant, icon_button, link, menu_item, menu_item_keys, text_link,
 };
 pub use choice::{
-    Segment, SegmentNote, checkbox, chip, segmented, segmented_with, slider, switch, toggle,
+    Segment, SegmentNote, checkbox, chip, radio, segmented, segmented_with, slider, switch, toggle,
 };
 pub use close::{CloseStyle, dialog_close};
 pub use code::{CodeEditor, CodeOutput};

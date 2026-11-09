@@ -39,7 +39,7 @@ use creation::Creation;
 use files::Files;
 use ledger::Ledger;
 use notices::Notices;
-use setup::SetupState;
+use setup::{ProviderPending, SetupState};
 use tasks::{DiffState, NeedsInput, TaskAction, Tasks};
 use workspace::Workspace;
 
@@ -361,8 +361,7 @@ impl Model {
     fn agents_refused(&self) -> bool {
         let setup = &self.setup;
         let setup_busy = setup.saving
-            || setup.saving_key
-            || setup.preferring_meta
+            || !setup.providers.is_empty()
             || setup.initializing_state
             || setup.initializing_git;
         self.agents.waiting() && !setup_busy
@@ -409,14 +408,12 @@ impl Model {
     /// again.
     fn retrying(&mut self, command: &Command) {
         match command {
-            Command::SetCredentialSource(_)
-            | Command::SetAutonomy(_)
+            Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
             | Command::SetCommitLanded(_)
             | Command::SetProjectAutonomy(_)
             | Command::SetModel { .. }
-            | Command::StoreApiKey { .. }
             | Command::InitProjectState
             | Command::SaveProjectConfig(_)
             | Command::InitGit
@@ -426,8 +423,7 @@ impl Model {
             | Command::SignIn(_)
             | Command::SignOut(_)
             | Command::SetDefaultProvider(_)
-            | Command::LetSpecialistsUse(_)
-            | Command::LetSpecialistsUseMeta => self.setup.clear_refusal(),
+            | Command::LetSpecialistsUse(_) => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
             | Command::StopTurn(_)
@@ -508,15 +504,20 @@ impl Model {
             Command::LoadSetup => self.setup.loading = true,
             Command::InitProjectState => self.setup.initializing_state = true,
             Command::InitGit => self.setup.initializing_git = true,
-            Command::LetSpecialistsUseMeta | Command::LetSpecialistsUse(_) => {
-                self.setup.preferring_meta = true;
+            Command::StoreProviderKey { provider, .. } => {
+                self.setup.wait_on(provider, ProviderPending::SavingKey);
             }
-            Command::SetCredentialSource(_)
-            | Command::ForgetKey(_)
-            | Command::SignIn(_)
-            | Command::SignOut(_)
-            | Command::SetDefaultProvider(_)
-            | Command::SetAutonomy(_)
+            Command::SignIn(provider) => self.setup.wait_on(provider, ProviderPending::SigningIn),
+            Command::ForgetKey(provider) | Command::SignOut(provider) => {
+                self.setup.wait_on(provider, ProviderPending::Forgetting);
+            }
+            Command::SetDefaultProvider(provider) => {
+                self.setup.wait_on(provider, ProviderPending::MakingDefault);
+            }
+            Command::LetSpecialistsUse(provider) => {
+                self.setup.wait_on(provider, ProviderPending::Preferring);
+            }
+            Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)
             | Command::SetPanelStorage(_)
             | Command::SetCommitLanded(_)
@@ -524,9 +525,6 @@ impl Model {
             | Command::SetModel { .. }
             | Command::SaveProjectConfig(_) => {
                 self.setup.saving = true;
-            }
-            Command::StoreApiKey { .. } | Command::StoreProviderKey { .. } => {
-                self.setup.saving_key = true;
             }
             Command::OpenConversation | Command::NewConversation | Command::StartCreator(_) => {
                 self.conversation.opening = true;

@@ -4,8 +4,6 @@
 use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
 use egui_kittest::kittest::{NodeT, Queryable};
-use polywright_core::Event;
-use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_ui::SettingsSection;
 
@@ -32,21 +30,31 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Start,
             settings_start_advanced,
         ),
-        Scene::app("settings-model", Launch::Project, settings_model),
+        Scene::app("settings-providers", Launch::Project, settings_providers),
         Scene::app(
-            "settings-model-missing",
+            "settings-providers-missing",
             Launch::Project,
-            settings_model_missing,
+            settings_providers_missing,
         ),
         Scene::app(
-            "settings-model-saving",
+            "settings-providers-add-key",
             Launch::Project,
-            settings_model_saving,
+            settings_providers_add_key,
         ),
         Scene::app(
-            "settings-model-saved",
+            "settings-providers-saving",
             Launch::Project,
-            settings_model_saved,
+            settings_providers_saving,
+        ),
+        Scene::app(
+            "settings-providers-signing-in",
+            Launch::Project,
+            settings_providers_signing_in,
+        ),
+        Scene::app(
+            "settings-providers-remove",
+            Launch::Project,
+            settings_providers_remove,
         ),
         Scene::app(
             "settings-model-contributor",
@@ -78,16 +86,20 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Project,
             settings_setup_loading,
         ),
-        Scene::app("settings-setup-meta", Launch::Project, settings_setup_meta),
         Scene::app(
-            "settings-setup-meta-confirm",
+            "settings-setup-left-out",
             Launch::Project,
-            settings_setup_meta_confirm,
+            settings_setup_left_out,
         ),
         Scene::app(
-            "settings-setup-meta-adding",
+            "settings-setup-left-out-confirm",
             Launch::Project,
-            settings_setup_meta_adding,
+            settings_setup_left_out_confirm,
+        ),
+        Scene::app(
+            "settings-setup-left-out-adding",
+            Launch::Project,
+            settings_setup_left_out_adding,
         ),
         Scene::app("settings-advanced", Launch::Project, settings_advanced),
         Scene::app(
@@ -101,7 +113,11 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Project,
             compact_loading,
         ),
-        Scene::app("checklist-compact-meta", Launch::Project, compact_meta),
+        Scene::app(
+            "checklist-compact-left-out",
+            Launch::Project,
+            compact_left_out,
+        ),
     ]
 }
 
@@ -172,38 +188,61 @@ fn settings_start_advanced(stage: &mut Stage) {
     open(stage, SettingsSection::Advanced);
 }
 
-fn settings_model(stage: &mut Stage) {
-    project(stage, fixtures::ready_report());
+/// Providers & model with an OpenRouter key from the environment and a
+/// ChatGPT sign-in, ChatGPT the default.
+fn settings_providers(stage: &mut Stage) {
+    project(stage, fixtures::both_connected_report());
     open(stage, SettingsSection::Model);
 }
 
-fn settings_model_missing(stage: &mut Stage) {
+/// Providers & model with nothing connected.
+fn settings_providers_missing(stage: &mut Stage) {
     project(stage, fixtures::missing_report());
     open(stage, SettingsSection::Model);
 }
 
-fn settings_model_saving(stage: &mut Stage) {
-    project(stage, fixtures::missing_report());
-    open(stage, SettingsSection::Model);
-    type_into(stage, Role::PasswordInput, "API key", "sk-northstar-key");
-    stage.click("Also use this key for specialists");
+/// The OpenRouter key form open, with a key too short to save.
+fn settings_providers_add_key(stage: &mut Stage) {
+    settings_providers_missing(stage);
+    stage.click("Add a key for OpenRouter");
+    type_into(stage, Role::PasswordInput, "OpenRouter API key", "sk-or-v1");
+}
+
+/// A key being saved.
+fn settings_providers_saving(stage: &mut Stage) {
+    settings_providers_add_key(stage);
+    type_into(
+        stage,
+        Role::PasswordInput,
+        "OpenRouter API key",
+        "-4f9c2e7a1b3d5f80",
+    );
     stage.click("Save key");
 }
 
-fn settings_model_saved(stage: &mut Stage) {
+/// Waiting for the user to finish signing in to ChatGPT in the browser.
+fn settings_providers_signing_in(stage: &mut Stage) {
     project(stage, fixtures::ready_report());
     open(stage, SettingsSection::Model);
-    stage.click("PolyWright only");
-    let mut report = fixtures::ready_report();
-    report.credentials.source = CredentialSource::PolyWright;
-    stage.emit(Event::Setup(report));
-    stage.settle();
+    stage.click("Sign in to ChatGPT (OpenAI)");
+}
+
+/// Asking to confirm removing the OpenRouter key.
+fn settings_providers_remove(stage: &mut Stage) {
+    project(stage, fixtures::ready_report());
+    open(stage, SettingsSection::Model);
+    stage.click("Remove the OpenRouter key");
 }
 
 fn settings_contributor(stage: &mut Stage) {
     project(stage, fixtures::ready_report());
     open(stage, SettingsSection::Model);
-    type_into(stage, Role::TextInput, "Model", "-contributor");
+    type_into(
+        stage,
+        Role::TextInput,
+        "Model override",
+        "acme-coder-contributor",
+    );
     stage.click("Save model");
 }
 
@@ -282,10 +321,10 @@ fn settings_setup_loading(stage: &mut Stage) {
     open(stage, SettingsSection::Setup);
 }
 
-/// Settings > Setup for a ready project whose Leviath leaves Meta out of
-/// its provider preference, with the row's Details open.
-fn settings_setup_meta(stage: &mut Stage) {
-    project(stage, fixtures::meta_left_out_report());
+/// Settings > Setup for a ready project whose Leviath leaves OpenRouter out
+/// of its provider preference, with the row's Details open.
+fn settings_setup_left_out(stage: &mut Stage) {
+    project(stage, fixtures::left_out_report());
     open(stage, SettingsSection::Setup);
     stage.click("Details");
 }
@@ -311,21 +350,21 @@ fn press(stage: &mut Stage, label: &str, lowest: bool) {
     stage.settle();
 }
 
-/// The same, asking to confirm "Let specialists use Meta".
-fn settings_setup_meta_confirm(stage: &mut Stage) {
-    project(stage, fixtures::meta_left_out_report());
+/// The same, asking to confirm "Let specialists use OpenRouter".
+fn settings_setup_left_out_confirm(stage: &mut Stage) {
+    project(stage, fixtures::left_out_report());
     open(stage, SettingsSection::Setup);
-    press(stage, "Let specialists use Meta", false);
+    press(stage, "Let specialists use it", false);
 }
 
-/// The same, confirmed: Meta is being added.
-fn settings_setup_meta_adding(stage: &mut Stage) {
-    settings_setup_meta_confirm(stage);
-    press(stage, "Let specialists use Meta", true);
+/// The same, confirmed: OpenRouter is being added.
+fn settings_setup_left_out_adding(stage: &mut Stage) {
+    settings_setup_left_out_confirm(stage);
+    press(stage, "Let specialists use OpenRouter", true);
 }
 
-fn compact_meta(stage: &mut Stage) {
-    project(stage, fixtures::meta_left_out_report());
+fn compact_left_out(stage: &mut Stage) {
+    project(stage, fixtures::left_out_report());
 }
 
 fn settings_advanced(stage: &mut Stage) {

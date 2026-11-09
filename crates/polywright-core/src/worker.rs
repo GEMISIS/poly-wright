@@ -26,7 +26,6 @@ use crate::panel_versions::PanelVersion;
 use crate::progress::Doing;
 use crate::project_file::{FileContent, PictureLoad};
 use crate::secret::Secret;
-use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
 use crate::task::{AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord};
@@ -68,27 +67,8 @@ pub enum Command {
     InitProjectState,
     /// The user agreed to make the project a git repository (a one-way door).
     InitGit,
-    /// Choose where the API key comes from.
-    SetCredentialSource(CredentialSource),
-    /// Store an API key, for PolyWright only or shared with Leviath as the
-    /// legacy provider's ([`crate::providers::LEGACY_PROVIDER`]).
-    /// Deprecated: replaced by [`Command::StoreProviderKey`], and removed
-    /// once the UI sends that instead.
-    StoreApiKey {
-        /// The key.
-        key: Secret,
-        /// Store it where Leviath reads it too.
-        share_with_leviath: bool,
-    },
-    /// The user confirmed letting specialists use their Meta key: add the
-    /// legacy provider ([`crate::providers::LEGACY_PROVIDER`]) to Leviath's
-    /// provider preference (a one-way door that changes their Leviath
-    /// setup), then answer with [`Event::Setup`]. Deprecated: replaced by
-    /// [`Command::LetSpecialistsUse`], and removed once the UI sends that
-    /// instead.
-    LetSpecialistsUseMeta,
     /// Store `key` for `provider` where Leviath reads it, then answer with
-    /// [`Event::Setup`]. Replaces `StoreApiKey`.
+    /// [`Event::Setup`].
     StoreProviderKey {
         /// The provider's id.
         provider: String,
@@ -108,8 +88,7 @@ pub enum Command {
     SetDefaultProvider(String),
     /// The user confirmed letting specialists use the provider: add it to
     /// the end of Leviath's provider preference (a one-way door that changes
-    /// their Leviath setup), then answer with [`Event::Setup`]. Replaces
-    /// `LetSpecialistsUseMeta`.
+    /// their Leviath setup), then answer with [`Event::Setup`].
     LetSpecialistsUse(String),
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
@@ -120,8 +99,8 @@ pub enum Command {
     /// questions and the Project Agent's own decisions still go to the
     /// user. Answers with [`Event::Setup`].
     SetRunWithoutAsking(bool),
-    /// Change the Project Agent's model. A `-contributor` model lets Meta
-    /// train on what is sent (a one-way door), so the service refuses one
+    /// Change the Project Agent's model. A `-contributor` model lets its
+    /// provider train on what is sent (a one-way door), so the service refuses one
     /// unless `allow_data_sharing` records the user's explicit consent.
     SetModel {
         /// The model id.

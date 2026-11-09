@@ -122,14 +122,25 @@ fn tools_and_permissions_read_as_what_the_specialist_may_do() {
 
 #[test]
 fn services_models_and_links_read_by_name() {
-    assert_eq!(service_name("openai"), "OpenAI");
-    assert_eq!(service_name("gemini"), "Google");
-    assert_eq!(service_name("acme-mesh__ai"), "Acme Mesh Ai");
-    let route = ModelRoute {
+    assert_eq!(service_name("openai").as_deref(), Some("OpenAI"));
+    assert_eq!(service_name("gemini").as_deref(), Some("Google"));
+    assert_eq!(service_name("codex").as_deref(), Some("ChatGPT (OpenAI)"));
+    assert_eq!(
+        service_name("acme-mesh__ai").as_deref(),
+        Some("Acme Mesh Ai")
+    );
+    assert_eq!(
+        service_name("meta"),
+        None,
+        "a hidden provider is never named"
+    );
+    let mut route = ModelRoute {
         provider: "anthropic".to_string(),
         model: "claude-sonnet".to_string(),
     };
     assert_eq!(route_text(&route), "claude-sonnet · Anthropic");
+    route.provider = "meta".to_string();
+    assert_eq!(route_text(&route), "claude-sonnet");
     let mut model = ModelInfo {
         provider: "openai".to_string(),
         model: "gpt-4o".to_string(),

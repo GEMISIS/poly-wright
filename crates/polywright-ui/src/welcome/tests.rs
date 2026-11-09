@@ -1,11 +1,11 @@
 //! The welcome's state, without drawing: what each launcher answer does.
 
 use polywright_core::launcher::{LauncherEvent, LauncherSubject, UserSetup};
-use polywright_core::setup::{BackendStatus, KeyOrigin};
+use polywright_core::setup::BackendStatus;
 
 use super::*;
 use crate::detail::{AgentView, DetailLevel};
-use crate::tests::fixtures::{new_user, ready_user};
+use crate::tests::fixtures::{new_user, not_connected, provider_rows, ready_user};
 use crate::theme::Appearance;
 use onboarding::Step;
 
@@ -16,9 +16,11 @@ fn missing_runner() -> BackendStatus {
 }
 
 fn without_key(user: UserSetup) -> UserSetup {
-    let mut user = user;
-    user.credentials.found = None;
-    user
+    UserSetup {
+        connected: false,
+        providers: provider_rows(not_connected(), not_connected()),
+        ..user
+    }
 }
 
 fn answered(welcome: &mut Welcome, user: UserSetup, prefs: &mut Prefs) {
@@ -164,13 +166,13 @@ fn checking_gives_up_after_its_timeout() {
 fn refusals_about_the_key_and_settings_are_the_welcome_s() {
     let mut welcome = Welcome::default();
     let mut prefs = Prefs::default();
-    welcome.connect.saving = true;
+    welcome.connect.saving = Some("openrouter".to_string());
     let key = LauncherEvent::Refused {
         about: LauncherSubject::ApiKey,
         message: "Not a key.".to_string(),
     };
     assert_eq!(welcome.apply(key, &mut prefs), None);
-    assert!(!welcome.connect.saving);
+    assert_eq!(welcome.connect.saving, None);
     assert_eq!(welcome.connect.refusal.as_deref(), Some("Not a key."));
     let settings = LauncherEvent::Refused {
         about: LauncherSubject::UserSetup,
@@ -186,50 +188,47 @@ fn refusals_about_the_key_and_settings_are_the_welcome_s() {
 fn sign_in_and_preference_refusals_are_the_welcome_s_too() {
     let mut welcome = Welcome::default();
     let mut prefs = Prefs::default();
-    welcome.connect.saving = true;
+    welcome.connect.signing_in = Some("codex".to_string());
     let sign_in = LauncherEvent::Refused {
         about: LauncherSubject::SignIn,
         message: "Not wired.".to_string(),
     };
     assert_eq!(welcome.apply(sign_in, &mut prefs), None);
-    assert!(!welcome.connect.saving);
-    assert_eq!(welcome.connect.refusal.as_deref(), Some("Not wired."));
-    welcome.connect.preferring = true;
+    assert_eq!(welcome.connect.signing_in, None);
+    assert_eq!(
+        welcome.connect.sign_in_refusal.as_deref(),
+        Some("Not wired.")
+    );
+    welcome.connect.preferring = Some("codex".to_string());
     let prefer = LauncherEvent::Refused {
         about: LauncherSubject::Preference("codex".to_string()),
         message: "Not wired either.".to_string(),
     };
     assert_eq!(welcome.apply(prefer, &mut prefs), None);
-    assert!(!welcome.connect.preferring);
+    assert_eq!(welcome.connect.preferring, None);
     assert_eq!(
-        welcome.connect.prefer_refusal.as_deref(),
-        Some("Not wired either.")
+        welcome.connect.prefer_refusal,
+        Some(("codex".to_string(), "Not wired either.".to_string()))
     );
 }
 
 #[test]
 fn a_stored_key_is_connected_once_it_is_found() {
     let mut ui = ConnectUi {
-        saving: true,
+        saving: Some("openrouter".to_string()),
         replacing: true,
         refusal: Some("old".to_string()),
         checking: true,
         ..ConnectUi::default()
     };
     ui.settle(&without_key(ready_user()));
-    assert!(!ui.saving && !ui.connected && !ui.checking);
-    ui.saving = true;
+    assert!(ui.saving.is_none() && !ui.connected && !ui.checking);
+    ui.saving = Some("openrouter".to_string());
     ui.settle(&ready_user());
     assert!(ui.connected && ui.saved && !ui.replacing);
     assert_eq!(ui.refusal, None);
     assert!(ui.key_ready(Some(&ready_user())));
     assert!(!ui.key_ready(None));
-    let mut found = ready_user();
-    found.credentials.found = Some(KeyOrigin::PolyWrightKeychain);
-    assert!(
-        ConnectUi::default().share,
-        "sharing with specialists is on at first"
-    );
 }
 
 #[test]
