@@ -1,7 +1,7 @@
 //! The models and media section, on the game project's kinds.
 
 use chrono::Utc;
-use polywright_core::capability::resolve::META;
+const META: &str = "meta";
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{ModelInfo, ProviderAuth, ProviderInfo};
 use polywright_core::kind::{KindCatalog, KindId};
@@ -108,6 +108,7 @@ pub(crate) fn agent(
             "edges": [{"name": "planned", "from": "plan", "to": "render"}],
         }),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: Utc::now(),
     }
 }
@@ -176,7 +177,7 @@ fn the_section_names_the_model_that_makes_each_type_or_the_provider_to_connect()
         },
     ];
     let none = UnfitMarks::default();
-    let text = section(&uses, &snapshot(), &none);
+    let text = section(&uses, (&snapshot(), None), &none);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[1],
@@ -210,7 +211,7 @@ fn a_provider_that_makes_the_purpose_is_named_without_a_model_and_with_its_key_p
         users: Vec::new(),
     }];
     let none = UnfitMarks::default();
-    let text = section(&uses, &snapshot(), &none);
+    let text = section(&uses, (&snapshot(), None), &none);
     assert!(
         text.contains(
             "agents make it once Google is connected, key from https://aistudio.google.com/apikey"
@@ -269,4 +270,61 @@ fn an_agent_that_both_makes_and_uses_a_kind_is_listed_once_per_slot() {
         .expect("one entry for both slots");
     assert_eq!(frames.makers, ["sprite-artist"]);
     assert_eq!(frames.users, ["sprite-artist"]);
+}
+
+#[test]
+fn polywright_reads_only_on_the_project_agents_own_lists() {
+    let uses = [MediaUse {
+        purpose: None,
+        mime: "video/*".to_string(),
+        slots: vec!["cutscene's clip".to_string()],
+        makers: Vec::new(),
+        users: Vec::new(),
+    }];
+    let none = UnfitMarks::default();
+    let order = vec!["google".to_string()];
+    // Gemini reads video for Google, but is on none of its lists: an agent
+    // reads it.
+    let off = model(
+        "google",
+        "gemini-3-pro",
+        &["text/*", "video/*"],
+        &["text/*"],
+        true,
+    );
+    let text = section(
+        &uses,
+        (&(vec![off.clone()], Vec::new(), order.clone()), None),
+        &none,
+    );
+    assert!(
+        text.contains("PolyWright can't read it itself; an agent does"),
+        "{text}"
+    );
+    // The user's own pick reads it in the app.
+    let picked = section(
+        &uses,
+        (
+            &(vec![off], Vec::new(), order.clone()),
+            Some("gemini-3-pro"),
+        ),
+        &none,
+    );
+    assert!(
+        picked.contains("PolyWright reads it on gemini-3-pro"),
+        "{picked}"
+    );
+    // gemini-4-argon is on its lists, and set up: it reads it in the app.
+    let on = model(
+        "google",
+        "gemini-4-argon",
+        &["text/*", "video/*"],
+        &["text/*"],
+        true,
+    );
+    let text = section(&uses, (&(vec![on], Vec::new(), order), None), &none);
+    assert!(
+        text.contains("PolyWright reads it on gemini-4-argon"),
+        "{text}"
+    );
 }

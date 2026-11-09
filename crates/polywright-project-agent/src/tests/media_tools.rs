@@ -104,6 +104,7 @@ fn sound_designer() -> ProjectSpecialist {
         model_reason: "Lyria makes music.".to_string(),
         graph: graph(),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }

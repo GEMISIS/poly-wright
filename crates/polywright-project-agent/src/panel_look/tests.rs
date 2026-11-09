@@ -1,4 +1,4 @@
-//! The visual check, with a fake camera and a scripted Muse: a look a
+//! The visual check, with a fake camera and a scripted vision model: a look a
 //! writer asks for is drawn with the project's items and with none, kept as
 //! the preview and judged, and its verdict left on the look desk, always,
 //! within its budget.
@@ -87,7 +87,7 @@ fn board() -> PanelSpec {
 }
 
 /// The story's project, Mira's sheet a real picture, with a camera that
-/// draws `picture` and a Muse that plays `steps`.
+/// draws `picture` and a vision model that plays `steps`.
 fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeCamera>) {
     let mut rig = Rig::new(steps);
     with_story(&rig);
@@ -145,12 +145,12 @@ fn judged(unit: &Unit, work: &Path, request: &LookRequest) -> LookVerdict {
     read_verdict(work, "board").unwrap()
 }
 
-/// Muse's call of submit_critique with `arguments`.
+/// The vision model's call of submit_critique with `arguments`.
 fn critiqued(arguments: serde_json::Value) -> Step {
     calls(vec![call("look", SUBMIT_CRITIQUE, arguments)])
 }
 
-/// Muse's critique sending the board back for its badge.
+/// The vision model's critique sending the board back for its badge.
 fn repair() -> Step {
     critiqued(serde_json::json!({
         "ok": false,
@@ -165,7 +165,7 @@ fn repair() -> Step {
     }))
 }
 
-/// Muse's critique finding nothing.
+/// The vision model's critique finding nothing.
 fn good() -> serde_json::Value {
     serde_json::json!({"ok": true, "findings": [], "summary": "Clear."})
 }
@@ -192,7 +192,7 @@ fn a_look_a_writer_asks_for_is_drawn_with_items_and_without_kept_and_judged() {
         "`main`: The badge fills the panel's height. Fix: Put it in the header."
     );
     assert_eq!(verdict.summary, "The toolbar is stretched.");
-    // Muse saw both pictures, the rubric, the brief and the components.
+    // The vision model saw both pictures, the rubric, the brief and the components.
     let asked = unit.rig.reasoner.requests();
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].instructions, RUBRIC);
@@ -299,20 +299,23 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     assert_eq!(judged(&unit, work.path(), &again("a")).judged, Judged::Good);
     assert_eq!(
         judged(&unit, work.path(), &again("b")),
-        LookVerdict::unjudged("b", "Muse's answer wasn't a critique: \"I can't tell.\"")
-            .answering(&again("b"))
+        LookVerdict::unjudged(
+            "b",
+            "The vision model's answer wasn't a critique: \"I can't tell.\""
+        )
+        .answering(&again("b"))
     );
     let down = judged(&unit, work.path(), &again("c"));
     assert_eq!(down.judged, Judged::Unjudged);
     assert!(
         down.summary
-            .starts_with("couldn't judge: Muse couldn't be asked: "),
+            .starts_with("couldn't judge: The vision model couldn't be asked: "),
         "{}",
         down.summary
     );
     assert!(down.summary.contains("down"), "{}", down.summary);
     assert_eq!(unit.rig.reasoner.request_count(), 1 + CRITIQUE_TRIES + 1);
-    // A Muse that doesn't answer within the budget is given up on.
+    // A vision model that doesn't answer within the budget is given up on.
     unit.rig.reasoner.push(Step {
         gate: Gate::Cancel,
         ..repair()
@@ -324,7 +327,7 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     );
     assert_eq!(
         LookVerdict::unjudged("d", TOO_SLOW).summary,
-        "couldn't judge: Muse didn't answer in time"
+        "couldn't judge: The vision model didn't answer in time"
     );
 }
 
@@ -333,7 +336,7 @@ fn a_reply_that_is_no_critique_is_quoted_in_why() {
     assert_eq!(
         unparsed("  "),
         format!(
-            "Muse answered with no text: its {LOOK_TOKENS} tokens may have gone to its reasoning"
+            "The vision model answered with no text: its {LOOK_TOKENS} tokens may have gone to its reasoning"
         )
     );
     let long = "é".repeat(QUOTED + 5);
@@ -375,7 +378,7 @@ fn a_look_without_a_camera_or_a_spec_is_answered_at_once() {
     assert!(camera.seen.lock().unwrap().is_empty());
 }
 
-/// A unit whose camera draws, and whose Muse says nothing.
+/// A unit whose camera draws, and whose vision model says nothing.
 fn unit_with_camera() -> (Unit, Arc<FakeCamera>) {
     story(Ok(b"png".to_vec()), Vec::new())
 }
@@ -402,7 +405,7 @@ fn a_panel_that_can_t_be_drawn_or_kept_says_so() {
     assert_eq!(judged(&unit, work.path(), &request).judged, Judged::Repair);
 }
 
-/// A bug while looking at a panel, in drawing it or in asking Muse, still
+/// A bug while looking at a panel, in drawing it or in asking the vision model, still
 /// answers the writer that asked, so it never waits on it.
 #[test]
 fn a_bug_in_a_look_still_answers_its_writer() {
@@ -474,9 +477,9 @@ fn a_critique_that_breaks_its_fields_is_refused_with_why_and_asked_again() {
     let verdict = judged(&unit, work.path(), &request);
     assert_eq!(verdict.judged, Judged::Unjudged);
     assert!(
-        verdict
-            .summary
-            .contains("Muse's critique didn't hold to its fields: unknown field `verdict`"),
+        verdict.summary.contains(
+            "The vision model's critique didn't hold to its fields: unknown field `verdict`"
+        ),
         "{}",
         verdict.summary
     );

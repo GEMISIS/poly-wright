@@ -5,14 +5,13 @@
 //! regions it sees), what it must write (what its output routes) and whether
 //! it calls tools. [`resolve`] answers with a [`StagePick`]:
 //!
-//! - **Text, or reads Muse covers**: Meta's Muse Spark ([`MUSE_SPARK`]), on
-//!   the route the user's provider order gives it. A stage whose work is
-//!   open ([`Clarity::Open`]) runs on Muse Wonder ([`MUSE_WONDER`]) instead
-//!   when it is set up and fits, Muse Spark when it isn't.
+//! - **Text, and what text models read**: the first model of the role list
+//!   of the stage's clarity ([`Role::Defined`], or [`Role::Open`] for open
+//!   work) that a configured provider serves and that runs the stage, on
+//!   the route the user's provider order gives it.
 //! - **Anything else**: the configured model that covers every type, ranked
-//!   by its place in the stage's role list ([`roles`]), then the user's
-//!   provider order, then the lowest price. (The Muse text pre-pass above is
-//!   scheduled for removal in a later slice.)
+//!   by how well it suits the purpose, its place in the stage's role list
+//!   ([`roles`]), then the user's provider order, then the lowest price.
 //! - **Only some of what it reads**: an agent's stage still runs on the
 //!   model that makes what it makes, or, when it makes nothing, the text
 //!   model that reads the most. What it doesn't take reaches it as text
@@ -20,8 +19,8 @@
 //! - **Nothing configured covers it**: a provider the user could connect
 //!   ([`StagePick::Connect`]), or nothing known at all ([`StagePick::Unknown`]).
 //!
-//! PolyWright's own work in the app ([`Scope::InApp`]) runs on Meta's Muse
-//! models alone: what they can't do goes to a Leviath agent
+//! PolyWright's own work in the app ([`Scope::InApp`]) sees every configured
+//! model too: what none of them can do goes to a Leviath agent
 //! ([`StagePick::Offload`]).
 //!
 //! A pick is always named bare (`muse-image-1.0`, `gpt-audio`): PolyWright
@@ -38,20 +37,6 @@ use super::{
     ContentNeed, Direction, Fitness, ModelInfo, ModelRoute, ProviderInfo, ProviderOffer,
     can_browse, connect_how, handles, make_purpose, purposes, suits_all,
 };
-
-/// Meta's text model, the last resort of the defined and fast role lists.
-/// The Muse text pre-pass in [`resolve`] still runs stages on it first; that
-/// is scheduled for removal in a later slice.
-pub const MUSE_SPARK: &str = "muse-spark-1.3";
-
-/// Meta's deeper text model, for a stage whose work is open: investigating
-/// unknowns, clarifying requirements, designing for an open ask. It costs
-/// several times what Muse Spark does, so only open work runs on it, and
-/// only when the user allows it.
-pub const MUSE_WONDER: &str = "muse-wonder-1.0";
-
-/// Meta's provider id in Leviath.
-pub const META: &str = "meta";
 
 /// What one stage needs its model to handle.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -72,10 +57,9 @@ pub struct StageNeed {
     /// or `prose`, which orders models made for it first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
-    /// Whether its work is defined or open. [`resolve`] runs an
-    /// [`Clarity::Open`] stage on Muse Wonder when it fits; the caller
-    /// settles [`Clarity::ByTask`] by the task first, and leaves a stage
-    /// [`Clarity::Defined`] when the user keeps everything on Muse Spark.
+    /// Whether its work is defined or open. [`resolve`] runs a text stage
+    /// on the role list its clarity names ([`Role::for_clarity`]); the
+    /// caller settles [`Clarity::ByTask`] by the task first.
     #[serde(default, skip_serializing_if = "is_defined")]
     pub clarity: Clarity,
 }
@@ -137,7 +121,8 @@ impl StageNeed {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scope {
-    /// PolyWright itself, in the app: Meta's Muse models alone.
+    /// PolyWright itself, in the app: what no configured model can do is
+    /// offloaded to an agent.
     InApp,
     /// A Leviath agent's stage: any provider Leviath can route to.
     Agent,
@@ -170,7 +155,7 @@ pub enum StagePick {
         /// What to offer the user.
         offer: ProviderOffer,
     },
-    /// PolyWright's own Muse models can't handle `mime`: a Leviath agent
+    /// No configured model can handle `mime` in the app: a Leviath agent
     /// does that work.
     Offload {
         /// The first type they can't handle.
@@ -222,21 +207,16 @@ impl StagePick {
 }
 
 /// The model id a bare name gives: a gateway's `vendor/model` id answers to
-/// its last part, as Leviath matches it. Every spelling of a Muse text
-/// model (`muse-wonder`, `meta/muse-wonder`, `Muse-Wonder-1.0`) gives its
-/// one name ([`MUSE_WONDER`], [`MUSE_SPARK`]).
+/// its last part, as Leviath matches it. Every spelling of a model the role
+/// table knows (`muse-wonder`, `meta/muse-wonder`, `Muse-Wonder-1.0`) gives
+/// its one name ([`roles::Roles::canonical`]).
 pub fn bare_id(model: &str) -> &str {
     roles::table().canonical(model.rsplit('/').next().unwrap_or(model))
 }
 
-/// Whether `model` is one of Meta's Muse models, on Meta or a gateway.
-pub fn is_muse(model: &ModelInfo) -> bool {
-    bare_id(&model.model).starts_with("muse-")
-}
-
 /// Where `provider` stands in the user's order; one it leaves out comes
 /// after every one it names.
-fn place(order: &[String], provider: &str) -> usize {
+pub fn place(order: &[String], provider: &str) -> usize {
     order
         .iter()
         .position(|named| named == provider)
@@ -246,30 +226,18 @@ fn place(order: &[String], provider: &str) -> usize {
 /// The model `need` runs on, as `catalog` says, for work in `scope`.
 pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePick {
     let needs = need.content();
-    let pool = |model: &&ModelInfo| scope == Scope::Agent || is_muse(model);
     let configured: Vec<&ModelInfo> = catalog
         .models
         .iter()
         .filter(|model| model.configured)
-        .filter(pool)
         .collect();
-    // Text, and reads Muse Spark covers, stay on Muse Spark, on the route
-    // the user's order gives it; open work goes to Muse Wonder first, when
-    // a provider serves it and it fits.
-    let texts: &[&str] = match need.clarity {
-        Clarity::Open => &[MUSE_WONDER, MUSE_SPARK],
-        Clarity::Defined | Clarity::ByTask => &[MUSE_SPARK],
-    };
-    for text in texts.iter().filter(|_| need.writes.is_empty()) {
-        let mut muse: Vec<&ModelInfo> = configured
-            .iter()
-            .copied()
-            .filter(|model| bare_id(&model.model) == *text && need.runs_on(model, &needs))
-            .collect();
-        muse.sort_by_key(|model| place(catalog.order, &model.provider));
-        if let Some(best) = muse.first() {
-            return chosen(best);
-        }
+    // A stage that makes nothing runs on its role's list, best first: the
+    // first model of it a configured provider serves that runs the stage,
+    // on the route the user's order gives it.
+    if need.writes.is_empty()
+        && let Some(best) = role_pick(need, &needs, &configured, catalog.order)
+    {
+        return chosen(best);
     }
     let mut fitting: Vec<&ModelInfo> = configured
         .iter()
@@ -322,14 +290,57 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
             return chosen(best);
         }
     }
-    if let Some(offer) = offer(need, &needs, catalog, scope) {
+    // PolyWright's own work runs only on its own lists: what they can't do
+    // goes to an agent, never to a provider to connect.
+    if scope == Scope::InApp {
+        let mime = first_unhandled(&needs, catalog.models);
+        return StagePick::Offload { mime };
+    }
+    if let Some(offer) = offer(need, &needs, catalog) {
         return StagePick::Connect { offer };
     }
-    let mime = first_unhandled(&needs, catalog.models);
-    match scope {
-        Scope::InApp => StagePick::Offload { mime },
-        Scope::Agent => StagePick::Unknown { mime },
+    StagePick::Unknown {
+        mime: first_unhandled(&needs, catalog.models),
     }
+}
+
+/// The models PolyWright's own work in the app ([`Scope::InApp`]) may run
+/// on: the configured models of `models` whose bare name is on the Project
+/// Agent's own lists (the open and vision roles') or is `asked`, the model
+/// the user picked. A caller resolving in the app passes these alone, so
+/// what none of them handles goes to an agent.
+pub fn in_app_pool(models: &[ModelInfo], asked: Option<&str>) -> Vec<ModelInfo> {
+    let table = roles::table();
+    let mut own = table.names(Role::Open);
+    own.extend(table.names(Role::Vision));
+    let asked = asked.map(bare_id);
+    models
+        .iter()
+        .filter(|model| {
+            let id = bare_id(&model.model);
+            model.configured && (own.iter().any(|named| named == id) || asked == Some(id))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The first model of the role list of `need`'s clarity that one of
+/// `configured` serves and that runs `need`, on the provider the user's
+/// `order` puts first.
+fn role_pick<'a>(
+    need: &StageNeed,
+    needs: &[ContentNeed],
+    configured: &[&'a ModelInfo],
+    order: &[String],
+) -> Option<&'a ModelInfo> {
+    let role = Role::for_clarity(need.clarity, false);
+    roles::table().names(role).iter().find_map(|id| {
+        configured
+            .iter()
+            .copied()
+            .filter(|model| bare_id(&model.model) == id && need.runs_on(model, needs))
+            .min_by_key(|model| place(order, &model.provider))
+    })
 }
 
 /// How many of `needs` `model` handles one by one.
@@ -407,12 +418,7 @@ fn chosen(model: &ModelInfo) -> StagePick {
 /// The best provider to connect for `needs`, with every one of its models
 /// that fits, best first; `None` when no provider the user could connect
 /// has one.
-fn offer(
-    stage: &StageNeed,
-    needs: &[ContentNeed],
-    catalog: &Catalog<'_>,
-    scope: Scope,
-) -> Option<ProviderOffer> {
+fn offer(stage: &StageNeed, needs: &[ContentNeed], catalog: &Catalog<'_>) -> Option<ProviderOffer> {
     let fits = |needs: &[ContentNeed]| -> Vec<&ModelInfo> {
         let mut fitting: Vec<&ModelInfo> = catalog
             .models
@@ -422,7 +428,6 @@ fn offer(
                     && stage.runs_on(model, needs)
                     && (stage.writes.is_empty() || suits_all(model, needs) != Fitness::Unfit)
             })
-            .filter(|model| scope == Scope::Agent || is_muse(model))
             .collect();
         fitting.sort_by_key(|model| key(model, needs, catalog.order, stage));
         fitting
@@ -436,7 +441,7 @@ fn offer(
         .cloned()
         .collect();
     let mut fitting = fits(needs);
-    let needs = match fitting.is_empty() && scope == Scope::Agent && !makes.is_empty() {
+    let needs = match fitting.is_empty() && !makes.is_empty() {
         true => {
             fitting = fits(&makes);
             &makes[..]
@@ -449,7 +454,7 @@ fn offer(
         .first()
         .is_some_and(|model| suits_all(model, needs) == Fitness::Verified);
     let table = make_purpose(needs)
-        .filter(|_| scope == Scope::Agent && !verified)
+        .filter(|_| !verified)
         .and_then(|purpose| purposes::offer_for(purpose, catalog.providers));
     if let Some((mut offer, _)) = table {
         offer.models = fitting
@@ -498,13 +503,19 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
     let stage = &need.stage;
     let what = what(need);
     match pick {
-        StagePick::Model { route, .. } if bare_id(&route.model) == MUSE_WONDER => format!(
-            "{stage} runs on Muse Wonder, with Muse Spark behind it: its work is open, \
-             needing investigation and clarity before it can be done, so it uses the deeper \
-             model."
-        ),
-        StagePick::Model { .. } if need.writes.is_empty() && pick_is_spark(pick) => {
-            format!("{stage} runs on Muse Spark, on your provider order: it {what}.")
+        StagePick::Model { route } if need.writes.is_empty() && in_role(need, route) => {
+            let role = Role::for_clarity(need.clarity, false);
+            let why = match role {
+                Role::Open => "its work is open, needing investigation and clarity before it \
+                               can be done"
+                    .to_string(),
+                _ => format!("it {what}"),
+            };
+            format!(
+                "{stage} runs on the {} role's models, {} first: {why}.",
+                role.word(),
+                bare_id(&route.model)
+            )
         }
         StagePick::Model { .. } => format!(
             "{stage} runs on {}: it {what}, and that is the best model set up that can.",
@@ -536,10 +547,10 @@ pub fn reason(need: &StageNeed, pick: &StagePick) -> String {
             }
         }
         StagePick::Offload { mime } if mime.is_empty() => {
-            format!("{stage} goes to an agent: Meta's Muse models can't browse with tools here.")
+            format!("{stage} goes to an agent: no model set up can browse with tools here.")
         }
         StagePick::Offload { mime } => {
-            format!("{stage} goes to an agent: Meta's Muse models can't handle {mime}.")
+            format!("{stage} goes to an agent: no model set up can handle {mime} here.")
         }
         StagePick::Unknown { mime } if mime.is_empty() => format!(
             "{stage} can't run yet: no model PolyWright knows of takes tools with room to browse."
@@ -606,10 +617,11 @@ fn with_stand_ins(
     }
 }
 
-/// Whether `pick` is Muse Spark.
-fn pick_is_spark(pick: &StagePick) -> bool {
-    pick.route()
-        .is_some_and(|route| bare_id(&route.model) == MUSE_SPARK)
+/// Whether the model `route` names is in the role list of `need`'s clarity.
+fn in_role(need: &StageNeed, route: &ModelRoute) -> bool {
+    let role = Role::for_clarity(need.clarity, false);
+    let roles = roles::table();
+    roles.rank(role, bare_id(&route.model)) < roles.names(role).len()
 }
 
 /// What `need` handles, in words: "reads image/* and makes video/*", or

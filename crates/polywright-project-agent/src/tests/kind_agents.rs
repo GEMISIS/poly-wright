@@ -509,7 +509,7 @@ fn the_models_a_graph_names_are_read_from_its_stages() {
 }
 
 #[test]
-fn check_capability_says_whether_muse_handles_it_and_who_else_can() {
+fn check_capability_says_whether_its_own_model_handles_it_and_who_else_can() {
     let rig = Rig::new(Vec::new());
     with_story(&rig);
     rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
@@ -526,16 +526,18 @@ fn check_capability_says_whether_muse_handles_it_and_who_else_can() {
         direction: Direction::Read,
         why: String::new(),
     };
+    // Only Muse Spark is set up among the role lists' models: the Project
+    // Agent runs on it.
     let seen = check(vec![sees]);
     assert!(
-        seen.starts_with("Meta's Muse Spark, which you run on, can read image/png. "),
+        seen.starts_with("muse-spark-1.3, which the Project Agent runs on, can read image/png. "),
         "{seen}"
     );
     let none = check(vec![draws()]);
     assert!(
         none.starts_with(
-            "Meta's Muse Spark, which you run on, can't write image/png (it draws), so never do \
-             that step yourself or hand it to a specialist that runs on Muse alone. "
+            "muse-spark-1.3, which the Project Agent runs on, can't write image/png (it draws), \
+             so never do that step yourself or hand it to a specialist that runs on it alone. "
         ),
         "{none}"
     );
@@ -643,12 +645,8 @@ fn the_agent_creator_hears_the_kinds_and_the_models_and_designs_over_kinds() {
         json!([{"model": "brush-1"}]),
         "blueprint order is unchanged"
     );
-    // No Muse model draws in this catalog: the stage keeps brush-1, said.
-    assert_eq!(
-        specialist.model_reason,
-        "Its draw stage makes pictures. PolyWright kept brush-1 on the draw stage: no Muse \
-         model handles its image/* in, image/* out."
-    );
+    // A media stage keeps the model it names, with nothing more to say.
+    assert_eq!(specialist.model_reason, "Its draw stage makes pictures.");
     h.stop();
 }
 

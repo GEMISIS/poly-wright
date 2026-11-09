@@ -245,6 +245,7 @@ fn specialist() -> ProjectSpecialist {
             ]
         }),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }

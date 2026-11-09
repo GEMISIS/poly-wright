@@ -17,7 +17,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::purposes;
-use super::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id, is_muse, reason_in, resolve};
+use super::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id, reason_in, resolve};
 use super::{ContentNeed, Direction, ModelInfo, handles};
 
 /// A model a run showed cannot do a purpose, though its types fit.
@@ -195,16 +195,10 @@ pub fn makers_of(need: &StageNeed, catalog: &Catalog<'_>, unfit: &UnfitMarks) ->
         .collect()
 }
 
-/// Every model Leviath knows that can handle `mime` in `direction`, in
-/// `scope`: Meta's Muse models alone for PolyWright's own work. Set-up
-/// models first, then the user's order, as the catalog lists them
-/// otherwise.
-pub fn candidates(
-    mime: &str,
-    direction: Direction,
-    scope: Scope,
-    catalog: &Catalog<'_>,
-) -> Vec<ModelInfo> {
+/// Every model Leviath knows that can handle `mime` in `direction`, from
+/// every provider. Set-up models first, then the user's order, as the
+/// catalog lists them otherwise.
+pub fn candidates(mime: &str, direction: Direction, catalog: &Catalog<'_>) -> Vec<ModelInfo> {
     let need = ContentNeed {
         mime: mime.to_string(),
         direction,
@@ -214,7 +208,6 @@ pub fn candidates(
     let mut fitting: Vec<&ModelInfo> = catalog
         .models
         .iter()
-        .filter(|model| scope == Scope::Agent || is_muse(model))
         .filter(|model| handles(model, std::slice::from_ref(&need)))
         .collect();
     fitting.sort_by_key(|model| {

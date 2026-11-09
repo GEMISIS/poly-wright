@@ -126,6 +126,7 @@ impl Model {
             model_reason: String::new(),
             graph: serde_json::json!({}),
             stages: Vec::new(),
+            roles: Vec::new(),
             created_at: chrono::Utc::now(),
         };
         self.state

@@ -147,9 +147,9 @@ pub(crate) struct State {
     /// How long the explorer may run; [`crate::explore::EXPLORE_WAIT`]
     /// unless a test says otherwise.
     pub(crate) explore_wait: Option<std::time::Duration>,
-    /// The model each setup interview runs on, chosen at its first turn
-    /// ([`crate::deeper`]).
-    pub(crate) interview_models: BTreeMap<ConversationId, String>,
+    /// The models each setup interview runs on, best first, chosen at its
+    /// first turn ([`crate::deeper`]).
+    pub(crate) interview_models: BTreeMap<ConversationId, Vec<String>>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -214,7 +214,7 @@ pub(crate) struct Service {
     /// How often a running panel designer's look desk is read, in
     /// milliseconds ([`crate::designer`]).
     pub(crate) looks_poll_ms: AtomicU64,
-    /// How long one look at a panel may take, drawing and asking Muse, in
+    /// How long one look at a panel may take, drawing and asking the vision model, in
     /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
     pub(crate) look_budget_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for

@@ -92,11 +92,12 @@ pub(super) fn video_maker() -> ProjectSpecialist {
         regions: Vec::new(),
         route: None,
         model_reason: "Briefing reads text, pictures, video and PDF brand references with \
-                       tools, so Muse Spark at medium effort; making the video takes a \
+                       tools, so the defined role's models at medium effort; making the video takes a \
                        video model, so sora-2 first and sora-2-pro if it can't."
             .to_string(),
         graph: GRAPH.parse().expect("a JSON graph"),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: fixtures::ago(60 * 24).into(),
     }
 }

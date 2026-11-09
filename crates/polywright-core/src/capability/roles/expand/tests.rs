@@ -194,3 +194,34 @@ fn a_review_may_not_review_itself() {
     assert_eq!(error, ExpandError::SelfReview("a".into()));
     assert!(error.to_string().contains("itself"));
 }
+
+#[test]
+fn every_error_names_its_stage() {
+    let s = || "s".to_string();
+    let errors = [
+        ExpandError::Both(s()),
+        ExpandError::NoReviewed(s()),
+        ExpandError::OldRoleKey(s()),
+        ExpandError::SelfReview(s()),
+        ExpandError::UnknownReviewed {
+            stage: s(),
+            reviewed: "r".to_string(),
+        },
+        ExpandError::BadModelShape {
+            stage: s(),
+            found: "3".to_string(),
+        },
+        ExpandError::BadReviews {
+            stage: s(),
+            found: "3".to_string(),
+        },
+        ExpandError::UnknownRole {
+            stage: s(),
+            role: "deep".to_string(),
+            known: String::new(),
+        },
+    ];
+    for error in errors {
+        assert_eq!(error.stage(), "s", "{error}");
+    }
+}

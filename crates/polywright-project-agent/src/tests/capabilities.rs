@@ -240,6 +240,8 @@ fn a_held_dispatch_runs_once_a_provider_is_connected() {
     let rig = dispatching();
     rig.backend
         .inner
+        // The Project Agent's first turn reads the catalog for its models.
+        .on_models(Ok(Vec::new()))
         .on_models(Ok(Vec::new()))
         .on_models(Ok(vec![mesh_model(true)]));
     let mut h = started(rig);
@@ -295,6 +297,8 @@ fn a_held_dispatch_that_cannot_start_once_resolved_says_why() {
     let rig = dispatching();
     rig.backend
         .inner
+        // The Project Agent's first turn reads the catalog for its models.
+        .on_models(Ok(Vec::new()))
         .on_models(Ok(Vec::new()))
         .on_models(Ok(vec![mesh_model(true)]));
     rig.lander.fail("open");
@@ -667,6 +671,8 @@ fn the_scout_researches_with_the_catalog_and_offers_a_provider_it_found() {
     let rig = checking();
     rig.backend
         .inner
+        // The Project Agent's first turn reads the catalog for its models.
+        .on_models(Ok(Vec::new()))
         .on_models(Ok(Vec::new()))
         .on_models(Err(BackendError::Transport("reset".to_string())))
         .on_providers(Ok((vec![acme(false)], Vec::new())));

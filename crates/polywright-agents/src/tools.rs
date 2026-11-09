@@ -708,7 +708,7 @@ fn workflow_step() -> Value {
             "by": {
                 "type": "string",
                 "enum": STEP_BY,
-                "description": "agent: one of `agents`, for what Meta's models can't make (pictures, video, audio, 3D) or long work. project_agent: text the Project Agent writes in the conversation. command: a program on the user's machine that does it the same way every time, such as joining clips; only one the evidence shows is installed. user: the user, by hand."
+                "description": "agent: one of `agents`, for what your connected models can't make (pictures, video, audio, 3D) or long work. project_agent: text the Project Agent writes in the conversation. command: a program on the user's machine that does it the same way every time, such as joining clips; only one the evidence shows is installed. user: the user, by hand."
             },
             "who": {"type": "string", "description": "For agent, its id in `agents`; for command, the program, such as \"ffmpeg\"; empty otherwise."}
         },
@@ -730,7 +730,7 @@ fn proposed_agent() -> Value {
             "produces": kind_refs("The kinds it makes: what its run hands back becomes items of these."),
             "read_only": {"type": "boolean", "description": "true when it only reads and reports."},
             "focus": text(FOCUS_HELP),
-            "why": text("Why it needs an agent of its own, such as a type Meta's models can't make (check_capability says which).")
+            "why": text("Why it needs an agent of its own, such as a type your connected models can't make (check_capability says which).")
         },
         "required": ["id", "name", "purpose", "why"],
         "additionalProperties": false
@@ -876,7 +876,7 @@ fn check_capability() -> ToolSpec {
         CHECK_CAPABILITY,
         "Check whether a model the user can reach handles some content, such as reading 3D \
          models (model/stl) or writing images (image/png). The result says, in words, whether \
-         Meta's Muse Spark, which you run on, handles it, and if not, which project specialists \
+         the model you run on handles it, and if not, which project specialists \
          can; whether a model the user has set up can; whether connecting a provider would, \
          which the user is offered; or whether nothing known can, in which case the user is \
          asked whether a web search may look for one.",

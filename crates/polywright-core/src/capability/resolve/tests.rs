@@ -1,6 +1,13 @@
 use super::*;
 use crate::capability::{ConnectHow, ModelPricing, ProviderAuth};
 
+/// Meta's provider id in Leviath.
+const META: &str = "meta";
+/// Meta's text model, last in the defined role's list.
+const MUSE_SPARK: &str = "muse-spark-1.3";
+/// Meta's deeper text model, last in the open role's list.
+const MUSE_WONDER: &str = "muse-wonder-1.0";
+
 fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str]) -> ModelInfo {
     ModelInfo {
         provider: provider.to_string(),
@@ -519,11 +526,11 @@ fn a_stage_that_cannot_run_for_want_of_tools_says_so() {
     let unknown = resolve(&browse, &none, Scope::Agent);
     assert!(reason(&browse, &unknown).ends_with("takes tools with room to browse."));
     let offload = resolve(&browse, &none, Scope::InApp);
-    assert!(reason(&browse, &offload).contains("can't browse with tools here"));
+    assert!(reason(&browse, &offload).contains("no model set up can browse with tools here"));
     let mime = StagePick::Offload {
         mime: "video/*".to_string(),
     };
-    assert!(reason(&browse, &mime).contains("can't handle video/*"));
+    assert!(reason(&browse, &mime).contains("no model set up can handle video/* here"));
     let nothing = StagePick::Unknown {
         mime: "model/obj".to_string(),
     };
@@ -583,43 +590,56 @@ fn a_provider_the_order_leaves_out_is_still_named_bare() {
 }
 
 #[test]
-fn polywright_itself_uses_muse_alone() {
-    let models = models();
+fn polywright_itself_runs_only_on_its_own_lists() {
+    let mut all = models();
+    let mut gemini_video = texter("google", "gemini-3-pro");
+    gemini_video.input_types.push("video/*".to_string());
+    all.push(gemini_video);
+    let own = in_app_pool(&all, None);
+    // Off the Project Agent's lists, or not set up: not its to run.
+    let ids: Vec<&str> = own.iter().map(|model| model.model.as_str()).collect();
+    assert_eq!(ids, ["meta/muse-spark-1.3", MUSE_SPARK]);
     let providers = providers();
     let order = order();
     let catalog = Catalog {
-        models: &models,
+        models: &own,
         providers: &providers,
         order: &order,
     };
-    // Muse reads video in the app, on Meta's own route.
+    // Muse Spark, on the vision list, reads video on Meta's own route.
     let watch = need("watch", &["video/*"], &[], true);
     assert_eq!(
         resolve(&watch, &catalog, Scope::InApp),
         pick(META, MUSE_SPARK)
     );
-    // Making video goes to an agent, never to Google from the app.
-    let film = need("film", &[], &["video/*"], false);
+    // Gemini reads video for Google, but is on none of its lists: an agent
+    // does it, and nothing is offered to connect.
+    let without = in_app_pool(&all[3..], None);
+    let catalog = Catalog {
+        models: &without,
+        ..catalog
+    };
     assert_eq!(
-        resolve(&film, &catalog, Scope::InApp),
+        resolve(&watch, &catalog, Scope::InApp),
         StagePick::Offload {
             mime: "video/*".to_string()
         }
     );
-    // With Meta not set up, the app offers to connect it.
-    let unset: Vec<ModelInfo> = models.into_iter().map(off).collect();
-    let meta = provider(META, ProviderAuth::ApiKey, false);
+    // Gemini on its lists, set up, reads it in the app.
+    let mut argon = texter("google", "gemini-4-argon");
+    argon.input_types.push("video/*".to_string());
+    let listed = in_app_pool(&[argon], None);
     let catalog = Catalog {
-        models: &unset,
-        providers: std::slice::from_ref(&meta),
-        order: &order,
+        models: &listed,
+        ..catalog
     };
-    let offered = resolve(&need("plan", &[], &[], true), &catalog, Scope::InApp);
-    let StagePick::Connect { offer } = &offered else {
-        unreachable!("{offered:?}")
-    };
-    assert_eq!(offer.provider, meta);
-    assert_eq!(offered.name().as_deref(), Some("muse-spark-1.3"));
+    assert_eq!(
+        resolve(&watch, &catalog, Scope::InApp),
+        pick("google", "gemini-4-argon")
+    );
+    // The model the user picked is the Project Agent's too.
+    let picked = in_app_pool(&all, Some("google/gemini-3-pro"));
+    assert!(picked.iter().any(|model| model.model == "gemini-3-pro"));
 }
 
 #[test]
@@ -756,12 +776,18 @@ fn picks_name_themselves_and_say_why() {
     assert_eq!(spark.names(), names(&["muse-spark-1.3"]));
     assert_eq!(
         reason(&plan, &spark),
-        "plan runs on Muse Spark, on your provider order: it works in text."
+        "plan runs on the defined role's models, muse-spark-1.3 first: it works in text."
     );
-    let meta_spark = pick(META, MUSE_SPARK);
+    let sonnet = pick("openrouter", "anthropic/claude-sonnet-5.5");
     assert_eq!(
-        reason(&plan, &meta_spark),
-        "plan runs on Muse Spark, on your provider order: it works in text."
+        reason(&plan, &sonnet),
+        "plan runs on the defined role's models, claude-sonnet-5.5 first: it works in text."
+    );
+    // A text model in no role list is named as the best set up.
+    let other = pick("local", "llama-5");
+    assert_eq!(
+        reason(&plan, &other),
+        "plan runs on llama-5: it works in text, and that is the best model set up that can."
     );
     let image = pick(META, "muse-image-1.0");
     assert_eq!(
@@ -791,7 +817,7 @@ fn picks_name_themselves_and_say_why() {
     assert_eq!((offload.name(), offload.entries()), (None, Vec::new()));
     assert_eq!(
         reason(&film, &offload),
-        "film goes to an agent: Meta's Muse models can't handle video/*."
+        "film goes to an agent: no model set up can handle video/* here."
     );
     let unknown = StagePick::Unknown {
         mime: "model/*".to_string(),
@@ -804,7 +830,7 @@ fn picks_name_themselves_and_say_why() {
     let reads = need("look", &["image/*"], &[], true);
     assert_eq!(
         reason(&reads, &pick(META, MUSE_SPARK)),
-        "look runs on Muse Spark, on your provider order: it reads image/*."
+        "look runs on the defined role's models, muse-spark-1.3 first: it reads image/*."
     );
 }
 
@@ -840,8 +866,6 @@ fn a_need_lists_its_content_reads_first() {
 fn a_bare_id_is_a_gateway_id_s_last_part() {
     assert_eq!(bare_id("meta/muse-spark-1.3"), "muse-spark-1.3");
     assert_eq!(bare_id("muse-image-1.0"), "muse-image-1.0");
-    assert!(is_muse(&model("openrouter", "meta/muse-wonder", &[], &[])));
-    assert!(!is_muse(&model(META, "llama-5", &[], &[])));
 }
 
 #[test]
@@ -1074,7 +1098,6 @@ fn every_spelling_of_a_muse_text_model_is_one_model() {
     }
     assert_eq!(bare_id("muse-image-1.0"), "muse-image-1.0");
     let wonder = model(META, "muse-wonder", &["text/*"], &["text/*"]);
-    assert!(is_muse(&wonder));
     assert_eq!(
         purposes::fitness("meta/muse-wonder", "code"),
         Fitness::Verified
@@ -1102,16 +1125,112 @@ fn every_spelling_of_a_muse_text_model_is_one_model() {
 }
 
 #[test]
-fn an_open_stage_on_muse_wonder_says_why() {
+fn an_open_stage_on_the_open_role_says_why() {
     let open = StageNeed {
         clarity: Clarity::Open,
         ..need("investigate", &[], &[], true)
     };
     let said = reason(&open, &pick(META, MUSE_WONDER));
-    assert!(said.starts_with("investigate runs on Muse Wonder, with Muse Spark behind it"));
+    assert!(
+        said.starts_with("investigate runs on the open role's models, muse-wonder-1.0 first"),
+        "{said}"
+    );
     assert!(said.contains("needing investigation and clarity"));
     let json = serde_json::to_value(&open).unwrap();
     assert_eq!(json["clarity"], "open");
     let defined = serde_json::to_value(need("x", &[], &[], false)).unwrap();
     assert_eq!(defined.get("clarity"), None);
+}
+
+/// A text model `provider` serves under `id`.
+fn texter(provider: &str, id: &str) -> ModelInfo {
+    model(provider, id, &["text/*", "image/*"], &["text/*"])
+}
+
+/// What a defined and an open text stage run on with only `models` set up,
+/// in the app and in an agent.
+fn text_picks(models: &[ModelInfo], order: &[&str]) -> [(StagePick, StagePick); 2] {
+    let order = names(order);
+    let catalog = Catalog {
+        models,
+        providers: &[],
+        order: &order,
+    };
+    let defined = need("build", &[], &[], true);
+    let open = StageNeed {
+        clarity: Clarity::Open,
+        ..need("investigate", &[], &[], true)
+    };
+    [defined, open].map(|need| {
+        (
+            resolve(&need, &catalog, Scope::InApp),
+            resolve(&need, &catalog, Scope::Agent),
+        )
+    })
+}
+
+#[test]
+fn a_text_stage_walks_its_role_list_in_either_scope() {
+    // Every provider set up: the head of each role's list, on the route the
+    // order puts first, in the app and in an agent alike.
+    let models = vec![
+        texter(META, MUSE_SPARK),
+        texter(META, MUSE_WONDER),
+        texter("openrouter", "anthropic/claude-opus-5.5"),
+        texter("anthropic", "claude-sonnet-5.5"),
+        texter("openrouter", "anthropic/claude-sonnet-5.5"),
+        texter("openai", "gpt-6.1-sol"),
+    ];
+    let [defined, open] = text_picks(&models, &["anthropic", "openrouter", "openai", META]);
+    assert_eq!(defined.0, pick("anthropic", "claude-sonnet-5.5"));
+    assert_eq!(defined.1, defined.0);
+    assert_eq!(open.0, pick("openrouter", "anthropic/claude-opus-5.5"));
+    assert_eq!(open.1, open.0);
+    // A model of the list that can't run the stage (no tools to browse
+    // with) is passed over for the next.
+    let mut models = models;
+    models.retain(|model| !model.model.contains("claude"));
+    models.push(toolless(texter("anthropic", "claude-sonnet-5.5")));
+    let [defined, _] = text_picks(&models, &["anthropic", "openai", META]);
+    assert_eq!(defined.1, pick("openai", "gpt-6.1-sol"));
+}
+
+#[test]
+fn text_stages_degrade_with_what_is_connected() {
+    // Only OpenRouter: Anthropic's models through it.
+    let openrouter = [
+        texter("openrouter", "meta/muse-spark-1.3"),
+        texter("openrouter", "meta/muse-wonder"),
+        texter("openrouter", "openai/gpt-6.1-sol"),
+        texter("openrouter", "anthropic/claude-opus-5.5"),
+        texter("openrouter", "anthropic/claude-sonnet-5.5"),
+    ];
+    let [defined, open] = text_picks(&openrouter, &["openrouter"]);
+    assert_eq!(defined.1, pick("openrouter", "anthropic/claude-sonnet-5.5"));
+    assert_eq!(open.1, pick("openrouter", "anthropic/claude-opus-5.5"));
+    // Only an OpenAI subscription: GPT for both.
+    let codex = [
+        texter("codex", "gpt-6-luna"),
+        texter("codex", "gpt-6.1-terra"),
+        texter("codex", "gpt-6.1-sol"),
+    ];
+    let [defined, open] = text_picks(&codex, &["codex"]);
+    assert_eq!(defined.1, pick("codex", "gpt-6.1-sol"));
+    assert_eq!(open.0, pick("codex", "gpt-6.1-sol"));
+    // Only Meta: the last of each list.
+    let meta = [texter(META, MUSE_WONDER), texter(META, MUSE_SPARK)];
+    let [defined, open] = text_picks(&meta, &[META]);
+    assert_eq!(defined.0, pick(META, MUSE_SPARK));
+    assert_eq!(open.1, pick(META, MUSE_WONDER));
+    // Nothing set up: nothing to run on, and nothing known to connect.
+    let [defined, open] = text_picks(&[], &[]);
+    assert!(matches!(defined.0, StagePick::Offload { .. }));
+    assert!(matches!(open.1, StagePick::Unknown { .. }));
+}
+
+#[test]
+fn a_text_stage_no_role_model_runs_falls_back_to_what_fits() {
+    let models = [texter("local", "llama-5")];
+    let [defined, _] = text_picks(&models, &["local"]);
+    assert_eq!(defined.1, pick("local", "llama-5"));
 }

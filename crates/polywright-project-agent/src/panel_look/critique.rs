@@ -1,10 +1,10 @@
-//! The look's critique, in fields: Muse answers by calling
+//! The look's critique, in fields: the vision model answers by calling
 //! [`SUBMIT_CRITIQUE`], whose arguments a schema holds to an `ok` verdict
 //! and findings that each say how severe they are, which of the panel's
 //! components they are about, what they ask for and what to change
 //! ([`tool`]). PolyWright reads the call strictly ([`read`]): an unknown
 //! field, a component the panel doesn't have, an action without its pack,
-//! or an `ok` its findings contradict is refused back to Muse with why,
+//! or an `ok` its findings contradict is refused back to the vision model with why,
 //! and asked again. Blocking is the finding's severity, never words in it.
 //!
 //! A blocking finding that asks for what the catalog can't do is kept as
@@ -21,17 +21,17 @@ use serde_json::{Value, json};
 
 use crate::look_desk::{Action, Judged, LookFinding, LookRequest, LookVerdict};
 
-/// The tool Muse answers a look with.
+/// The tool the vision model answers a look with.
 pub(crate) const SUBMIT_CRITIQUE: &str = "submit_critique";
 
 /// What a finding about the whole panel names as its component.
 pub(crate) const WHOLE_PANEL: &str = "panel";
 
-/// How many times Muse is asked for a critique it can't get right before
+/// How many times the vision model is asked for a critique it can't get right before
 /// the look is left unjudged.
 pub(crate) const CRITIQUE_TRIES: usize = 3;
 
-/// What Muse is told when it answers without the tool.
+/// What the vision model is told when it answers without the tool.
 pub(crate) const CALL_THE_TOOL: &str = "Answer by calling submit_critique once, with every \
     finding in its fields, and nothing else.";
 
@@ -49,7 +49,7 @@ pub(crate) enum Severity {
     Polish,
 }
 
-/// One finding, as Muse submits it.
+/// One finding, as the vision model submits it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Finding {
@@ -82,7 +82,7 @@ impl Finding {
     }
 }
 
-/// Muse's critique.
+/// The vision model's critique.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Critique {

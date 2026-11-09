@@ -518,7 +518,7 @@ impl Service {
             let mut request =
                 context::request(self, self.agent(kind), &records, turn.cancel.clone());
             // The setup interview clarifies what the user wants: open work,
-            // on the deeper Muse model when the user allows it.
+            // on the open role's models.
             if let polywright_core::conversation::ConversationKind::Creator(_) = kind {
                 self.interview(id, &mut request);
             }

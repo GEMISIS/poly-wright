@@ -178,9 +178,8 @@ fn a_model_listed_pinned_and_bare_reads_as_one_model_by_its_bare_name() {
             "render: gpt-image-2".to_string(),
             "odd: muse-spark-1.3, claude-opus-5".to_string(),
             "bare: no model named".to_string(),
-            "dig: muse-spark-1.3 (open work: Muse Wonder first when available)".to_string(),
-            "think: muse-spark-1.3 (Muse Wonder first for an ambiguous task, when available)"
-                .to_string(),
+            "dig: muse-spark-1.3 (open work: the open role's models)".to_string(),
+            "think: muse-spark-1.3 (the open role's models for an ambiguous task)".to_string(),
             "do: muse-spark-1.3".to_string(),
         ]
     );

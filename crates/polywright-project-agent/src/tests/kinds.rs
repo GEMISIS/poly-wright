@@ -186,6 +186,7 @@ pub(crate) fn artist() -> ProjectSpecialist {
             {"name": "draw", "role": "make", "purpose": "illustration", "outputs": ["image/*"]}
         ]))
         .unwrap(),
+        roles: Vec::new(),
         created_at: Utc::now(),
     }
 }

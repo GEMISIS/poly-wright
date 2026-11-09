@@ -3,7 +3,7 @@
 //!
 //! The writer's `look_panel` runs in the context tools' own process
 //! ([`crate::context_mcp`]), started by Leviath, with no window to draw in
-//! and no Muse to ask. PolyWright's service has both, and reads the run's
+//! and no vision model to ask. PolyWright's service has both, and reads the run's
 //! copy of the project every few seconds while it runs
 //! ([`crate::designer`]). So they meet there, in [`LOOK_DIR`]:
 //!
@@ -11,7 +11,7 @@
 //!    file's hash ([`panel_hash`]), and waits up to [`LOOK_WAIT`] for its
 //!    verdict.
 //! 2. The service picks the request up ([`requests`]), draws the panel and
-//!    asks Muse ([`crate::panel_look`]), within [`LOOK_BUDGET_MS`], and
+//!    asks the vision model ([`crate::panel_look`]), within [`LOOK_BUDGET_MS`], and
 //!    leaves the verdict, `<id>.verdict.json`, for that hash
 //!    ([`write_verdict`]). Without a camera it says at once that the look
 //!    can't be judged.
@@ -47,7 +47,7 @@ pub const LOOK_WAIT: Duration = Duration::from_secs(95);
 /// How often a waiting look reads for its verdict.
 pub const LOOK_POLL: Duration = Duration::from_millis(500);
 
-/// How long the service may spend on one look, drawing and asking Muse, in
+/// How long the service may spend on one look, drawing and asking the vision model, in
 /// milliseconds: less than [`LOOK_WAIT`], less the service's own polling
 /// interval.
 pub(crate) const LOOK_BUDGET_MS: u64 = 80_000;

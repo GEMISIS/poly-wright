@@ -3,6 +3,7 @@
 
 use chrono::Utc;
 use leviath_core::mime::{BlobRef, MimeRegistry};
+use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::{BackendError, region_text};
 use polywright_context::testing::Seed;
 use polywright_core::conversation::{Answer, Attachment};
@@ -435,6 +436,31 @@ fn the_row_of_the_provider_the_users_order_puts_first_gives_the_input_types() {
         unit.service.model_inputs("muse-spark-1.3"),
         vec!["text/*".to_string()]
     );
+}
+
+#[test]
+fn a_gateway_row_answers_to_its_bare_name_and_a_miss_is_kept() {
+    let unit = rig().unit();
+    let backend = &unit.rig.backend.inner;
+    let mut sonnet = muse();
+    sonnet.provider = "openrouter".to_string();
+    sonnet.model = "anthropic/claude-sonnet-5.5".to_string();
+    backend.on_models(Ok(vec![sonnet.clone()]));
+    backend.on_providers(Ok((Vec::new(), vec!["openrouter".to_string()])));
+    assert_eq!(
+        unit.service.model_inputs("claude-sonnet-5.5"),
+        sonnet.input_types
+    );
+    assert!(unit.service.model_inputs("unlisted").is_empty());
+    let asked = |calls: Vec<FakeBackendCall>| {
+        calls
+            .into_iter()
+            .filter(|call| matches!(call, FakeBackendCall::Models))
+            .count()
+    };
+    let before = asked(unit.rig.backend.calls());
+    assert!(unit.service.model_inputs("unlisted").is_empty());
+    assert_eq!(asked(unit.rig.backend.calls()), before, "a miss is kept");
 }
 
 #[test]

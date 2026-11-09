@@ -87,6 +87,7 @@ pub(crate) fn sprite_artist() -> ProjectSpecialist {
             {"name": "deliver", "role": "report", "purpose": "prose", "outputs": []}
         ]))
         .unwrap(),
+        roles: Vec::new(),
         created_at: Utc::now(),
     }
 }

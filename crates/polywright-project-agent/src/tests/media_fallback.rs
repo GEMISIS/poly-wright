@@ -379,10 +379,9 @@ fn a_new_sora_only_design_is_saved_with_grok_fallbacks_and_says_so() {
         ]
     );
     assert!(
-        saved.model_reason.contains(
+        saved.model_reason.ends_with(
             "PolyWright added grok-imagine-video-1.5, grok-imagine-video-1.5-lite, \
-             grok-imagine-video to the generate stage as fallbacks from another provider. \
-             PolyWright kept sora-2, sora-2-pro, grok-imagine-video-1.5"
+             grok-imagine-video to the generate stage as fallbacks from another provider."
         ),
         "{}",
         saved.model_reason

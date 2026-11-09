@@ -61,7 +61,7 @@ pub fn tool_specs() -> Vec<Value> {
                     "direction": {"type": "string", "enum": ["read", "write"], "description": "Whether the stage's model reads it or makes it."},
                     "purpose": {"type": "string", "description": "What the media is for when the stage makes it: one or two lowercase words joined by _, such as music, sound_effect, speech, sprite."},
                     "needs_tools": {"type": "boolean", "description": "Whether the stage calls tools beyond handing its output back."},
-                    "family": {"type": "string", "description": "One family of models to list whole, by the first word of their names (such as gemini or gpt). Without it the answer lists the best few of each family, Muse first, and counts the rest."}
+                    "family": {"type": "string", "description": "One family of models to list whole, by the first word of their names (such as gemini or gpt). Without it the answer lists the best few of each family, role lists first, and counts the rest."}
                 },
                 "required": ["mime", "direction"]
             }

@@ -72,11 +72,18 @@ pub(crate) fn graph(tools: &[&str]) -> Value {
         "inputs": [task_input()],
         "layout": layout(vec![pinned("task")]),
         "stages": [
-            {"name": "inspect", "model": {"models": [{"model": "muse-spark-1.3"}]}, "tools": tools},
-            {"name": "report", "model": {"models": [{"model": "muse-spark-1.3"}]}, "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"]}
+            {"name": "inspect", "model_role": "defined", "tools": tools},
+            {"name": "report", "model_role": "fast", "mode": "output", "allow_complete": true, "require_output": true, "tools": ["submit_output"]}
         ],
         "edges": [{"name": "report", "from": "inspect", "to": "report"}]
     })
+}
+
+/// [`graph`] as it is saved: each stage's role expanded into its models.
+pub(crate) fn saved_graph(tools: &[&str]) -> Value {
+    let mut graph = graph(tools);
+    polywright_core::capability::roles::expand(&mut graph).expect("the roles expand");
+    graph
 }
 
 /// The agent creator's answer: a design with `id`, whose working stage has
@@ -104,11 +111,45 @@ fn purpose_of(mime: &str) -> &'static str {
     }
 }
 
+/// `design` (a creator's answer, or its graph alone) as the agent creator
+/// is now told to write it: each stage that names only Meta's text models
+/// names a `model_role` instead, `open` when its list leads with Muse
+/// Wonder, `defined` otherwise. Its other model settings are kept.
+pub(crate) fn roled(mut design: Value) -> Value {
+    let graph = match design.get("graph").is_some() {
+        true => &mut design["graph"],
+        false => &mut design,
+    };
+    for stage in graph["stages"].as_array_mut().into_iter().flatten() {
+        let names: Vec<String> = stage["model"]["models"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry["model"].as_str().map(String::from))
+            .collect();
+        let text =
+            |name: &String| name.starts_with("muse-spark") || name.starts_with("muse-wonder");
+        if names.is_empty() || !names.iter().all(text) {
+            continue;
+        }
+        let role = match names[0].starts_with("muse-wonder") {
+            true => "open",
+            false => "defined",
+        };
+        if let Some(model) = stage["model"].as_object_mut() {
+            model.remove("models");
+        }
+        stage["model_role"] = json!(role);
+    }
+    design
+}
+
 /// `design` with the `stages` a creator declares for its graph, when it
 /// declares none: each stage that routes or hands back media makes it
 /// (for the purpose of its family), an output stage that reports reports,
-/// and every other works in prose.
-pub(crate) fn declared(mut design: Value) -> Value {
+/// and every other works in prose. Its text stages name a role ([`roled`]).
+pub(crate) fn declared(design: Value) -> Value {
+    let mut design = roled(design);
     if design.get("stages").is_some() {
         return design;
     }
@@ -164,8 +205,9 @@ pub(crate) fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> Projec
         regions: Vec::new(),
         model_reason: String::new(),
         route: None,
-        graph: graph(&["read_file"]),
+        graph: saved_graph(&["read_file"]),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: Utc::now(),
         consumes: Vec::new(),
         produces: Vec::new(),

@@ -650,10 +650,6 @@ fn ask_in(owner: &mut serde_json::Map<String, Value>) {
     }
 }
 
-/// Meta's Muse Spark, used when the Project Agent checks its own ability to
-/// read content; each specialist declares its own models in its graph.
-pub(crate) const MUSE: &str = "muse-spark-1.3";
-
 /// Take any revisit budget off the stages that hand the run's answer back
 /// (`mode = "output"`, `require_output`, or no edge leading on): the stages
 /// that error or strand go there, and Leviath warns that a run whose every
@@ -764,7 +760,7 @@ pub(crate) fn as_definition(specialist: &ProjectSpecialist) -> SpecialistDefinit
     // A specialist saved before its design was held to this.
     family_artifacts(&mut graph);
     SpecialistDefinition {
-        roles: Vec::new(),
+        roles: specialist.roles.clone(),
         id: specialist.id.clone(),
         name: specialist.name.clone(),
         description: specialist.description.clone(),

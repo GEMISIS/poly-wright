@@ -11,7 +11,7 @@
 //! │     Produces     shot (its frame)                                   │
 //! │     Models       plan: muse-spark-1.3                               │
 //! │                  render: muse-image-1.0                             │
-//! │                  render makes image/*, which Muse Spark can't.      │
+//! │                  render makes image/*, which no role list can.      │
 //! │     ⚠ Validation found 1 issue. Read it before you accept.          │
 //! │     ▸ Details                                                       │
 //! │                                               [Decline] [Accept]    │
@@ -140,8 +140,8 @@ fn contents(ui: &mut Ui, proposal: &Proposal, out: &mut Out<'_>) {
     });
 }
 
-/// The models each stage runs on, and why any runs on another than Muse
-/// Spark; a design that names none per stage shows its route, or the
+/// The models each stage runs on, and why any runs on another than the
+/// role lists; a design that names none per stage shows its route, or the
 /// user's default.
 fn models(ui: &mut Ui, proposal: &Proposal) {
     let specialist = &proposal.specialist;

@@ -27,7 +27,9 @@ use polywright_core::agent_versions::{self, AgentChange};
 use polywright_core::capability::choices::stage_options;
 use polywright_core::capability::lookup::ModelSnapshot;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
+use polywright_core::specialist::{
+    ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
+};
 use polywright_core::worker::Event;
 
 use crate::designing::{By, Unusable};
@@ -183,6 +185,17 @@ impl Service {
         let Some(current) = self.project_specialist(&id) else {
             return Err(vec![gone(&id)]);
         };
+        // A stage whose models the user changed names its own from now on.
+        let mut agent = agent;
+        let before = stage_models(&current.graph);
+        let after = stage_models(&agent.graph);
+        agent.roles.retain(|role| {
+            let models = |stages: &[StageModels]| {
+                let stage = stages.iter().find(|stage| stage.stage == role.stage);
+                stage.map(|stage| stage.models.clone())
+            };
+            models(&before) == models(&after)
+        });
         let checked = ProjectSpecialist {
             stages: Vec::new(),
             created_at: current.created_at,
@@ -230,6 +243,7 @@ impl Service {
             produces: agent.produces.clone(),
             focus: agent.focus.clone(),
         };
+        let roles = agent.roles;
         let draft = SpecialistDraft {
             id: agent.id.clone(),
             name: agent.name.trim().to_string(),
@@ -246,8 +260,8 @@ impl Service {
         };
         let answer = serde_json::to_string(&draft).expect("a draft is JSON");
         // The user wrote this design: the models it names are theirs, and
-        // the Muse check is not held against it ([`Design::by_creator`]).
-        match self.drafted(&args, Some(&draft.id), &answer, By::User) {
+        // the role-list check is not held against it ([`Design::by_creator`]).
+        match self.drafted(&args, Some(&draft.id), &answer, By::User(&roles)) {
             Ok(design) if design.issues.is_empty() => Ok(design.specialist),
             Ok(design) => Err(design.issues.iter().map(|issue| plain(issue)).collect()),
             Err(Unusable::Design(problem) | Unusable::Elsewhere(problem)) => {
@@ -319,6 +333,7 @@ fn built_in(definition: &SpecialistDefinition) -> ProjectSpecialist {
         model_reason: String::new(),
         graph: definition.graph.clone(),
         stages: Vec::new(),
+        roles: definition.roles.clone(),
         created_at: DateTime::<Utc>::UNIX_EPOCH,
     }
 }
