@@ -83,6 +83,8 @@ fn level() -> String {
     json!({"verdict": "approve", "findings": [], "kinds": [{
         "id": "level", "name": "Level", "description": "A stage of the game.",
         "fields": [{"name": "theme", "type": "string"}],
+        "parts": [{"name": "music", "accepts": "audio/*", "contract": "audio@1",
+                   "spec": {"seconds": 10}}],
         "refs": [{"name": "tiles", "kind": "tileset"}]
     }]})
     .to_string()
@@ -169,8 +171,8 @@ fn a_panel_that_needs_a_kind_has_it_designed_added_and_then_made() {
         shown,
         format!(
             "The panel \"{TITLE}\" is waiting on new kinds: the project has no level kind. The \
-             model designer is designing it first; once you add it, the panel designer runs \
-             again on this request."
+             model designer is designing the level kind first; once you add them, the panel \
+             designer runs again on this request."
         )
     );
     // The task list says so on the panel's task too.
@@ -206,7 +208,8 @@ fn a_panel_that_needs_a_kind_has_it_designed_added_and_then_made() {
         question.prompt,
         format!(
             "Add this kind to the project, so the panel designer can make \"{TITLE}\"?\n\n- \
-             Level (level): A stage of the game.; fields: theme; links: tiles to tileset"
+             Level (level): A stage of the game.; fields: theme; parts: music (audio@1); links: tiles \
+             to tileset"
         )
     );
     let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();

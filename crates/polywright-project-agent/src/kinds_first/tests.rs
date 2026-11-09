@@ -121,7 +121,7 @@ fn a_kinds_question_says_what_each_kind_holds() {
     assert_eq!(two.recommended, Some(0));
     assert!(!two.allow_free_text);
     assert_eq!(kind_names(&[]), "no kind");
-    assert_eq!(kind_names(&[bare.clone()]), "the Note kind");
+    assert_eq!(kind_names(std::slice::from_ref(&bare)), "the Note kind");
     assert_eq!(kind_names(&[bare, full]), "the Note and Level kinds");
     assert_eq!(kinds_words(&["level".to_string()]), "level kind");
     let two = ["level".to_string(), "tileset".to_string()];

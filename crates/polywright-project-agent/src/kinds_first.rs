@@ -239,9 +239,9 @@ impl Routes {
             asked_by(route, question).map(|kinds| (key.clone(), kinds.to_vec()))
         });
         let (key, kinds) = found?;
-        let route = held.remove(&key)?;
+        let taken = held.remove(&key).map(|route| (route, kinds));
         self.save(&held);
-        Some((route, kinds))
+        taken
     }
 }
 
@@ -323,15 +323,10 @@ impl Service {
             })
         });
         let Err(why) = started else {
-            let it = if said.missing_kinds.len() == 1 {
-                "it"
-            } else {
-                "them"
-            };
             let text = format!(
                 "The panel \"{}\" is waiting on new kinds: the project has no {kinds}. The model \
-                 designer is designing {it} first; once you add {it}, the panel designer runs \
-                 again on this request.",
+                 designer is designing the {kinds} first; once you add them, the panel designer \
+                 runs again on this request.",
                 record.title
             );
             let mut waiting = record.clone();
