@@ -902,3 +902,109 @@ fn only_a_refused_submission_is_reported() {
         }]
     );
 }
+
+fn worker_spawn(run: &str, parent: &str) -> Frame {
+    Frame::RunSpawnedEvent {
+        run_id: run.into(),
+        parent_id: Some(parent.into()),
+        blueprint_name: "write_panel".into(),
+        at: None,
+        run: None,
+    }
+}
+
+fn settled(run: &str, id: &str) -> Frame {
+    Frame::InteractionSettledEvent {
+        run_id: run.into(),
+        settled: crate::ops::Settled { id: id.into() },
+    }
+}
+
+#[test]
+fn a_sub_agent_s_question_reaches_the_task_naming_who_asked_and_goes_once_settled() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    feed(&mut tracker, &[worker_spawn("r2", "r1")]);
+    let child_ask = Ask {
+        id: "r2-approve-1".into(),
+        ..ask(AskKind::ToolApproval)
+    };
+    let asked = Frame::InteractionOpenedEvent {
+        run_id: "r2".into(),
+        interaction: Some(child_ask.clone()),
+    };
+    // Asked twice (a replay): reported once.
+    let out = feed(&mut tracker, &[asked.clone(), asked]);
+    let shown = Ask {
+        prompt: "Sub-agent write_panel asks: May I?".into(),
+        ..child_ask
+    };
+    assert_eq!(
+        out,
+        vec![TaskEvent::NeedsInput {
+            task: task(),
+            interaction: interaction(&shown),
+        }]
+    );
+    // The answer goes to the worker's run, not the task's.
+    assert_eq!(tracker.raised_by("r2-approve-1"), Some("r2"));
+    assert_eq!(tracker.raised_by("i1"), None);
+    // Settled (twice, and an unknown one): the prompt goes once.
+    let out = feed(
+        &mut tracker,
+        &[
+            settled("r2", "r2-approve-1"),
+            settled("r2", "r2-approve-1"),
+            settled("r2", "never-asked"),
+        ],
+    );
+    assert_eq!(
+        out,
+        vec![TaskEvent::InputSettled {
+            task: task(),
+            interaction: "r2-approve-1".into(),
+        }]
+    );
+    assert_eq!(tracker.raised_by("r2-approve-1"), None);
+    // A question this build cannot read says nothing for a worker.
+    let unreadable = Frame::InteractionOpenedEvent {
+        run_id: "r2".into(),
+        interaction: None,
+    };
+    assert_eq!(feed(&mut tracker, &[unreadable]), Vec::new());
+}
+
+#[test]
+fn a_question_of_a_run_outside_the_task_is_left_out() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let asked = Frame::InteractionOpenedEvent {
+        run_id: "x9".into(),
+        interaction: Some(ask(AskKind::ToolApproval)),
+    };
+    assert_eq!(
+        feed(&mut tracker, &[asked, settled("x9", "i1")]),
+        Vec::new()
+    );
+}
+
+#[test]
+fn the_task_s_own_settled_question_goes_and_is_never_asked_again() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let asked = Frame::InteractionOpenedEvent {
+        run_id: "r1".into(),
+        interaction: Some(ask(AskKind::ToolApproval)),
+    };
+    let out = feed(&mut tracker, &[asked.clone(), settled("r1", "i1"), asked]);
+    assert_eq!(
+        out,
+        vec![
+            TaskEvent::NeedsInput {
+                task: task(),
+                interaction: interaction(&ask(AskKind::ToolApproval)),
+            },
+            TaskEvent::InputSettled {
+                task: task(),
+                interaction: "i1".into(),
+            },
+        ]
+    );
+}

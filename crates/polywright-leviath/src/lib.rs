@@ -65,7 +65,7 @@ use crate::gql::{Client, backend_error, decode};
 use crate::inputs::{answer_write, spawn_request};
 use crate::ops::{ANSWER, AnswerData, CANCEL, SPAWN, SpawnData, SpawnOutcome};
 use crate::sidecar::{Ctx, Live, Phase, Sidecar};
-use crate::watch::{Stream, Watcher, open, read_run};
+use crate::watch::{Askers, Stream, Watcher, open, read_run};
 
 pub use catalog::WEB_TOOL_NAMES;
 pub use check::{check, check_now};
@@ -204,6 +204,8 @@ struct Running {
     cancel: bool,
     /// Follows its run.
     watcher: Option<JoinHandle<()>>,
+    /// Which sub-agent run asked each question its watcher reported.
+    askers: Askers,
 }
 
 /// The [`Backend`] that runs specialists on Leviath.
@@ -277,6 +279,7 @@ impl LeviathBackend {
             run_id,
             cancel: false,
             watcher: None,
+            askers: Askers::default(),
         };
         let replaced = self.tasks().insert(task.clone(), running);
         if let Some(watcher) = replaced.and_then(|replaced| replaced.watcher) {
@@ -330,14 +333,34 @@ impl LeviathBackend {
         socket: Option<Stream>,
     ) {
         let watcher = Watcher::new(Arc::clone(&self.sidecar), sink, task.clone(), run_id);
+        let askers = watcher.askers();
         let watcher = tokio::spawn(watcher.run(socket));
         let mut tasks = self.tasks();
         match tasks
             .get_mut(task)
             .filter(|running| running.serial == serial)
         {
-            Some(running) => running.watcher = Some(watcher),
+            Some(running) => {
+                running.watcher = Some(watcher);
+                running.askers = askers;
+            }
             None => watcher.abort(),
+        }
+    }
+
+    /// The run waiting on question `interaction` of `task`: the sub-agent
+    /// that asked it, or else the task's own run.
+    fn asker(&self, task: &TaskId, interaction: &str) -> Result<String, BackendError> {
+        let raised = self.tasks().get(task).and_then(|running| {
+            let askers = running
+                .askers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            askers.get(interaction).cloned()
+        });
+        match raised {
+            Some(run) => Ok(run),
+            None => self.run_id(task),
         }
     }
 
@@ -606,7 +629,7 @@ impl Backend for LeviathBackend {
         answer: InteractionAnswer,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         Box::pin(async move {
-            let run_id = self.run_id(&task)?;
+            let run_id = self.asker(&task, &interaction)?;
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             let options = match &answer {

@@ -27,7 +27,8 @@
 //! event. A tree that cannot be read is tried again on the next tick; it
 //! never stops the task being followed.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::{Either, select};
@@ -52,6 +53,11 @@ use crate::ws::{Incoming, Socket};
 /// How many failures of the event stream in a row before the task says it
 /// is lost.
 pub const STREAM_FAILURES: u32 = 5;
+
+/// The run that asked each question a task's sub-agents asked, by the
+/// question's id: written by the task's watcher, read by the backend that
+/// answers for the task, so an answer reaches the run that is waiting.
+pub type Askers = Arc<Mutex<HashMap<String, String>>>;
 
 /// A live subscription, and where its stream starts.
 pub struct Stream {
@@ -168,6 +174,8 @@ pub struct Watcher {
     /// Whether frames were lost that no replay brings back, so the tool
     /// each live run is in is read on the next read of the tree.
     resync: bool,
+    /// Which sub-agent run asked each question reported.
+    askers: Askers,
 }
 
 impl Watcher {
@@ -183,7 +191,14 @@ impl Watcher {
             resume: None,
             // Started, or started again: what any frame said before is lost.
             resync: true,
+            askers: Askers::default(),
         }
+    }
+
+    /// The run that asked each question this watcher reported for a
+    /// sub-agent, kept up to date while it follows.
+    pub fn askers(&self) -> Askers {
+        Arc::clone(&self.askers)
     }
 
     /// Follow the run until it ends or the window closes. `socket` is the
@@ -248,9 +263,20 @@ impl Watcher {
         self.emit(out);
     }
 
-    /// Send `events` to the sink.
+    /// Send `events` to the sink, noting first which sub-agent asked each
+    /// question among them, so its answer finds that run.
     fn emit(&self, events: Vec<TaskEvent>) {
         for event in events {
+            let asked = match &event {
+                TaskEvent::NeedsInput { interaction, .. } => Some(&interaction.id),
+                _ => None,
+            };
+            let raised = asked.and_then(|id| Some((id, self.tracker.raised_by(id)?)));
+            if let Some((id, run)) = raised {
+                let mut askers = self.askers.lock().unwrap_or_else(PoisonError::into_inner);
+                askers.insert(id.clone(), run.to_string());
+            }
+
             (self.sink)(event);
         }
     }

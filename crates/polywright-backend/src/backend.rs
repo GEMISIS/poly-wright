@@ -168,6 +168,15 @@ pub enum TaskEvent {
         /// What it needs.
         interaction: Interaction,
     },
+    /// A request it sent as [`TaskEvent::NeedsInput`] is no longer open:
+    /// answered (here or elsewhere), timed out or cancelled. Its prompt
+    /// should go.
+    InputSettled {
+        /// The task.
+        task: TaskId,
+        /// The request's id, as [`Interaction::id`] gave it.
+        interaction: String,
+    },
     /// Whether it takes messages ([`Backend::send_message`]) where it
     /// stands now, as its current step decides; `None` when the backend
     /// cannot say. Sent when that changes.

@@ -561,3 +561,65 @@ async fn a_stream_lost_five_times_says_so_until_it_opens_again() {
     assert_eq!(rig.mock.ws_headers().len(), 6);
     sidecar.stop();
 }
+
+#[tokio::test]
+async fn a_sub_agent_s_question_is_reported_and_its_run_noted_for_the_answer() {
+    let rig = Rig::new(true).await;
+    let (sidecar, _serve) = rig.up(fast()).await;
+    rig.mock
+        .on("PolywrightRun", run_reply(run("r1", "RUNNING")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Did it"));
+    rig.mock.ws_script(|mut conn| async move {
+        conn.open().await;
+        for frame in [
+            json!({ "__typename": "RunSpawnedEvent", "runId": "r2", "parentId": "r1", "blueprintName": "write_panel" }),
+            json!({ "__typename": "InteractionOpenedEvent", "runId": "r2", "interaction": {
+                "id": "r2-approve-1", "kind": "TOOL_APPROVAL", "prompt": "Allow tool call", "options": [],
+                "toolName": "shell", "toolCall": null, "answerOptions": [],
+            } }),
+            json!({ "__typename": "InteractionSettledEvent", "runId": "r2", "settled": { "id": "r2-approve-1" } }),
+            json!({ "__typename": "RunCompletedEvent", "runId": "r1", "status": "COMPLETE", "error": null }),
+        ] {
+            conn.frame(frame).await;
+        }
+        conn.hold().await;
+    });
+    let socket = open(
+        &endpoint_of(&sidecar),
+        &task(),
+        None,
+        None,
+        Duration::from_secs(5),
+    )
+    .await
+    .expect("open");
+    let (sink, events) = recorder();
+    let watcher = Watcher::new(sidecar.clone(), sink, task(), "r1".into());
+    let askers = watcher.askers();
+    watcher.run(Some(socket)).await;
+    let events = recorded(&events);
+    let asked = Interaction {
+        id: "r2-approve-1".into(),
+        kind: InteractionKind::ToolApproval,
+        prompt: "Sub-agent write_panel asks: Allow tool call".into(),
+        options: Vec::new(),
+        tool: Some("shell".into()),
+        answer_options: Vec::new(),
+    };
+    let needs = TaskEvent::NeedsInput {
+        task: task(),
+        interaction: asked,
+    };
+    let settled = TaskEvent::InputSettled {
+        task: task(),
+        interaction: "r2-approve-1".into(),
+    };
+    let at = |wanted: &TaskEvent| events.iter().position(|event| event == wanted);
+    assert!(
+        at(&needs) < at(&settled) && at(&needs).is_some(),
+        "{events:?}"
+    );
+    let askers = askers.lock().expect("askers").clone();
+    assert_eq!(askers.get("r2-approve-1").map(String::as_str), Some("r2"));
+    sidecar.stop();
+}

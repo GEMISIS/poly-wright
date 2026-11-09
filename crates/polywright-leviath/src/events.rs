@@ -18,7 +18,7 @@
 //! change asks for a re-read, and each re-read that finds it changed sends a
 //! [`TaskEvent::Messages`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_backend::{Interaction, InteractionKind, TaskEvent};
 use polywright_core::TaskId;
@@ -253,6 +253,7 @@ fn frame_run(frame: &Frame) -> Option<&str> {
         | Frame::ToolCallStartedEvent { run_id, .. }
         | Frame::ToolCallFinishedEvent { run_id, .. }
         | Frame::InteractionOpenedEvent { run_id, .. }
+        | Frame::InteractionSettledEvent { run_id, .. }
         | Frame::RunCompletedEvent { run_id, .. } => Some(run_id),
         _ => None,
     }
@@ -279,6 +280,11 @@ pub struct Tracker {
     /// The argument names of the task's own run's last `submit_output`
     /// call, until its result says whether it was refused.
     submitted: Vec<String>,
+    /// The run below the task's that asked each question its sub-agents
+    /// asked, by the question's id: an answer goes to that run.
+    raised: BTreeMap<String, String>,
+    /// The reported questions since settled, each reported once.
+    closed: BTreeSet<String>,
 }
 
 /// The tool whose refusals are reported.
@@ -297,7 +303,15 @@ impl Tracker {
             reported: 0,
             accepts: None,
             submitted: Vec::new(),
+            raised: BTreeMap::new(),
+            closed: BTreeSet::new(),
         }
+    }
+
+    /// The run below the task's that asked question `id`; `None` for the
+    /// task's own run's questions, and for any it never reported.
+    pub fn raised_by(&self, id: &str) -> Option<&str> {
+        self.raised.get(id).map(String::as_str)
     }
 
     /// The task.
@@ -335,6 +349,34 @@ impl Tracker {
             out.push(TaskEvent::NeedsInput {
                 task: self.task.clone(),
                 interaction: interaction(ask),
+            });
+        }
+    }
+
+    /// Report `ask`, asked by `run` below the task's run, unless it was
+    /// reported already: as the task's own, so it never waits unseen, its
+    /// prompt naming the sub-agent that asked, and its run noted so the
+    /// answer reaches it.
+    fn sub_ask(&mut self, run: &str, ask: &Ask, out: &mut Vec<TaskEvent>) {
+        let who = self.book.label(run).unwrap_or(run).to_string();
+        self.raised.insert(ask.id.clone(), run.to_string());
+        let prompt = format!("Sub-agent {who} asks: {}", ask.prompt);
+        self.ask(
+            &Ask {
+                prompt,
+                ..ask.clone()
+            },
+            out,
+        );
+    }
+
+    /// Report that question `id` is settled, if it was reported.
+    fn settled(&mut self, id: &str, out: &mut Vec<TaskEvent>) {
+        if self.asked.contains(id) && self.closed.insert(id.to_string()) {
+            self.raised.remove(id);
+            out.push(TaskEvent::InputSettled {
+                task: self.task.clone(),
+                interaction: id.to_string(),
             });
         }
     }
@@ -441,6 +483,18 @@ impl Tracker {
                 self.book.tool(run, tool);
                 self.acted(1, out);
             }
+            // A worker parked on a person (a tool approval, a question)
+            // waits on the task's user just as the task's own run does.
+            Frame::InteractionOpenedEvent {
+                interaction: Some(ask),
+                ..
+            } => self.sub_ask(run, ask, out),
+            Frame::InteractionSettledEvent { settled, .. } => {
+                self.settled(&settled.id, out);
+            }
+            // A question this build cannot read, or a frame that says
+            // nothing about the tree: a worker's status frames still move
+            // its row.
             _ => {}
         }
     }
@@ -530,6 +584,10 @@ impl Tracker {
                 ..
             } => {
                 self.ask(ask, out);
+                Next::Continue
+            }
+            Frame::InteractionSettledEvent { settled, .. } => {
+                self.settled(&settled.id, out);
                 Next::Continue
             }
             Frame::InteractionOpenedEvent {

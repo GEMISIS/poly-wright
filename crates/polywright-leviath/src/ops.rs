@@ -125,6 +125,7 @@ pub const EVENTS: &str = "subscription PolywrightEvents(
         toolCall { toolName rawArguments }
       }
     }
+    ... on InteractionSettledEvent { runId settled: interaction { id } }
     ... on RunCompletedEvent { runId status error at }
     ... on DaemonLinkChangedEvent { connected restarted restartAdvised }
     ... on EventsDroppedEvent { count }
@@ -133,13 +134,14 @@ pub const EVENTS: &str = "subscription PolywrightEvents(
 
 /// The frame types [`EVENTS`] asks for. The link, lost-events and opening
 /// frames arrive whatever this says.
-pub const EVENT_TYPES: [&str; 7] = [
+pub const EVENT_TYPES: [&str; 8] = [
     "RUN_SPAWNED",
     "RUN_STATUS_CHANGED",
     "STAGE_TRANSITIONED",
     "TOOL_CALL_STARTED",
     "TOOL_CALL_FINISHED",
     "INTERACTION_OPENED",
+    "INTERACTION_SETTLED",
     "RUN_COMPLETED",
 ];
 
@@ -253,6 +255,13 @@ pub struct Ask {
     pub tool_name: Option<String>,
     /// The call, for an approval that is still open.
     pub tool_call: Option<ToolCallData>,
+}
+
+/// A settled question, by id.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Settled {
+    /// The id it was asked under.
+    pub id: String,
 }
 
 /// A stage, by name.
@@ -685,6 +694,14 @@ pub enum Frame {
         run_id: String,
         /// The question, when this build can read it.
         interaction: Option<Ask>,
+    },
+    /// A question a run asked was settled: answered, here or anywhere
+    /// else, timed out, or cancelled.
+    InteractionSettledEvent {
+        /// The run.
+        run_id: String,
+        /// The question.
+        settled: Settled,
     },
     /// A run finished.
     RunCompletedEvent {

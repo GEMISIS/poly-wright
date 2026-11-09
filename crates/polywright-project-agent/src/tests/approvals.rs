@@ -399,3 +399,46 @@ fn balanced_still_asks_before_every_command() {
     assert_eq!(answers_to(&h, "i1"), 0);
     h.stop();
 }
+
+fn settle(h: &Harness, task: &TaskId, interaction: &str) {
+    h.rig.backend.emit(
+        task,
+        TaskEvent::InputSettled {
+            task: task.clone(),
+            interaction: interaction.to_string(),
+        },
+    );
+}
+
+#[test]
+fn sub_agents_asking_at_once_are_shown_one_after_another_and_a_settled_one_goes() {
+    let (mut h, task) = coding(false);
+    // Two workers ask at once; the later shows.
+    ask(&h, &task, approval("w1", Some("shell: command -v node")));
+    ask(&h, &task, approval("w2", Some("shell: npm test")));
+    h.next(
+        "the second request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "w2"),
+    );
+    // Answered here: the other is shown next.
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "w2".to_string(),
+        answer: TaskAnswer::option("allow"),
+    });
+    reaches(&h, &answered(&task, "w2", option("allow")));
+    h.next(
+        "the first request, shown again",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "w1"),
+    );
+    // Its answer is already gone when Leviath says it settled: nothing more.
+    settle(&h, &task, "w2");
+    // Answered elsewhere: its prompt goes and the task runs again.
+    settle(&h, &task, "w1");
+    h.next(
+        "the running task",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
+    );
+    assert_eq!(answers_to(&h, "w1"), 0);
+    h.stop();
+}

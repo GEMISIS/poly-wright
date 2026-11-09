@@ -1040,3 +1040,41 @@ async fn context_the_graph_does_not_declare_is_refused_before_anything_is_sent()
     assert!(recorded(&events).is_empty());
     assert!(rig.mock.requests("PolywrightSpawn").is_empty());
 }
+
+#[tokio::test]
+async fn a_sub_agent_s_question_is_answered_on_the_sub_agent_s_run() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    let mut worker = run("r2", "WAITING_INPUT");
+    worker["openInteraction"] = json!({
+        "id": "r2-ask-1", "kind": "MULTIPLE_CHOICE", "prompt": "Which?",
+        "options": ["Red", "Blue"], "toolName": null, "toolCall": null,
+    });
+    rig.mock
+        .on("PolywrightSpawn", spawned("r1"))
+        .on("PolywrightRun", run_reply(worker))
+        .on("PolywrightAnswer", answered("ACCEPTED"));
+    backend
+        .start(request("t1"), recorder().0)
+        .await
+        .expect("started");
+    // As the task's watcher notes it when the worker asks.
+    let askers = backend.tasks()[&TaskId("t1".into())].askers.clone();
+    askers
+        .lock()
+        .expect("askers")
+        .insert("r2-ask-1".into(), "r2".into());
+    let chose = InteractionAnswer::Choice("Blue".into());
+    let answer = backend.answer(TaskId("t1".into()), "r2-ask-1".into(), chose);
+    assert_eq!(answer.await, Ok(()));
+    let read = rig.mock.requests("PolywrightRun");
+    assert!(read.iter().any(|sent| sent.variables["id"] == json!("r2")));
+
+    let sent = rig.mock.requests("PolywrightAnswer");
+    assert_eq!(
+        sent[0].variables["request"],
+        json!({ "interactionId": "r2-ask-1", "answer": { "choice": 1 } })
+    );
+    backend.shutdown().await;
+}

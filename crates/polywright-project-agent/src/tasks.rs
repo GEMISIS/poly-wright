@@ -690,6 +690,7 @@ impl Service {
             TaskEvent::SubmissionRefused { keys, .. } => self.note_refusal(task, keys),
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
+            TaskEvent::InputSettled { interaction, .. } => self.input_settled(task, &interaction),
             TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
             TaskEvent::Finished { status, result, .. } => {
                 self.log_stage_times(task);
