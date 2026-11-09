@@ -43,3 +43,15 @@ fn an_unreadable_ledger_is_set_aside_and_never_written_over() {
     stuck.save(&Counts::from([("c".to_owned(), 3)]));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "[1, 2");
 }
+
+#[test]
+fn a_ledger_that_cant_be_made_json_or_written_is_said_in_the_log() {
+    let project = polywright_testkit::TempProject::new();
+    let path = project.path().join("taken");
+    std::fs::create_dir_all(path.join("inside")).unwrap();
+    let (file, bytes) = super::LedgerFile::open(path.clone(), "counts", &|_| true);
+    assert_eq!(bytes, None);
+    file.write(None);
+    file.write(Some(b"{}".to_vec()));
+    assert!(path.is_dir(), "nothing was written over the folder");
+}

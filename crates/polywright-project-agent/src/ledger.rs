@@ -25,13 +25,8 @@ pub(crate) const UNREADABLE: &str = "unreadable";
 /// A ledger of `T`, kept in memory and in its file.
 #[derive(Debug)]
 pub(crate) struct Ledger<T> {
-    /// The file.
-    path: PathBuf,
-    /// What it holds, in words, for the log.
-    what: &'static str,
-    /// Whether it may write its file: not when an unreadable one couldn't
-    /// be set aside.
-    writes: bool,
+    /// Its file.
+    file: LedgerFile,
     /// What it holds, read from the file when the project opened.
     held: Mutex<T>,
 }
@@ -41,18 +36,12 @@ impl<T: Serialize + DeserializeOwned + Default> Ledger<T> {
     /// project at `root`, holding `what`: empty when the file is missing,
     /// and when it can't be read, which is set aside.
     pub(crate) fn new(root: &Path, file: &str, what: &'static str) -> Self {
-        let path = root.join(MARKER_DIR).join(file);
-        let read = std::fs::read(&path).map(|bytes| serde_json::from_slice::<T>(&bytes));
-        let (held, writes) = match read {
-            Ok(Ok(held)) => (held, true),
-            Ok(Err(error)) => (T::default(), set_aside(&path, what, &error.to_string())),
-            Err(_) => (T::default(), true),
-        };
+        let fits = |bytes: &[u8]| serde_json::from_slice::<T>(bytes).is_ok();
+        let (file, bytes) = LedgerFile::open(root.join(MARKER_DIR).join(file), what, &fits);
+        let held = bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok());
         Self {
-            path,
-            what,
-            writes,
-            held: Mutex::new(held),
+            file,
+            held: Mutex::new(held.unwrap_or_default()),
         }
     }
 
@@ -64,28 +53,68 @@ impl<T: Serialize + DeserializeOwned + Default> Ledger<T> {
     /// Keep `held` in the file. One that can't be written is said in the
     /// log: what it holds still holds in memory until the app closes.
     pub(crate) fn save(&self, held: &T) {
-        if !self.writes {
-            tracing::warn!(what = self.what, "a ledger kept aside isn't written");
-            return;
-        }
-        let saved = serde_json::to_vec_pretty(held)
-            .map_err(std::io::Error::other)
-            .and_then(|text| write_atomic(&self.path, &text));
-        if let Err(error) = saved {
-            tracing::warn!(%error, what = self.what, "a ledger couldn't be kept for a restart");
+        self.file.write(serde_json::to_vec_pretty(held).ok());
+    }
+}
+
+/// A ledger's file.
+#[derive(Debug)]
+struct LedgerFile {
+    /// Where it is.
+    path: PathBuf,
+    /// What it holds, in words, for the log.
+    what: &'static str,
+    /// Whether it may be written: not when an unreadable one couldn't be
+    /// set aside.
+    writes: bool,
+}
+
+impl LedgerFile {
+    /// The file at `path`, holding `what`, and its bytes when they `fit`
+    /// the ledger; bytes that don't are set aside.
+    fn open(
+        path: PathBuf,
+        what: &'static str,
+        fits: &dyn Fn(&[u8]) -> bool,
+    ) -> (Self, Option<Vec<u8>>) {
+        let (bytes, writes) = match std::fs::read(&path) {
+            Ok(bytes) if fits(&bytes) => (Some(bytes), true),
+            Ok(_) => (None, set_aside(&path, what)),
+            Err(_) => (None, true),
+        };
+        let file = Self { path, what, writes };
+        (file, bytes)
+    }
+
+    /// Write `text`, the ledger as JSON, when it could be made and the
+    /// file may be written; say in the log when not.
+    fn write(&self, text: Option<Vec<u8>>) {
+        let what = self.what;
+        let written = match (self.writes, text) {
+            (true, Some(text)) => {
+                write_atomic(&self.path, &text).map_err(|error| error.to_string())
+            }
+            (true, None) => Err("it couldn't be written as JSON".to_string()),
+            (false, _) => Err("its unreadable file couldn't be set aside".to_string()),
+        };
+        if let Err(error) = written {
+            tracing::warn!(%error, what, "a ledger couldn't be kept for a restart");
         }
     }
 }
 
-/// Set the unreadable ledger file at `path`, of `what`, aside, for
-/// `error`: whether that was done, so the ledger may write its own.
-fn set_aside(path: &Path, what: &str, error: &str) -> bool {
+/// Set the unreadable ledger file at `path`, of `what`, aside: whether
+/// that was done, so the ledger may write its own.
+fn set_aside(path: &Path, what: &str) -> bool {
     let mut aside = path.as_os_str().to_owned();
     aside.push(format!(".{UNREADABLE}"));
-    let moved = std::fs::rename(path, &aside);
-    tracing::warn!(%error, what, aside = ?aside, set_aside = moved.is_ok(),
-        "a ledger couldn't be read: it starts empty, its file set aside");
-    moved.is_ok()
+    let moved = std::fs::rename(path, &aside).is_ok();
+    tracing::warn!(
+        what,
+        moved,
+        "a ledger couldn't be read: it starts empty, its file set aside"
+    );
+    moved
 }
 
 #[cfg(test)]
