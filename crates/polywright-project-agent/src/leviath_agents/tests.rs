@@ -39,6 +39,7 @@ fn its_line_says_where_it_comes_from_and_what_to_give_it() {
             { "name": "topic", "required": true, "description": "What to lint for.",
               "type": { "kind": "text" } },
             { "name": "strict", "required": false, "type": { "kind": "bool" } },
+            { "required": true },
         ],
     }));
     let writes = agent(json!({

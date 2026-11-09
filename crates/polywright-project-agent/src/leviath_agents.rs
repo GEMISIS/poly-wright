@@ -250,11 +250,12 @@ impl Service {
                 (name.clone(), value.as_str().unwrap_or_default().to_string())
             }),
         );
-        if !declares("constraints") {
-            request.constraints.clear();
-        }
-        if !declares("acceptance") {
-            request.acceptance.clear();
+        let brief = [
+            ("constraints", &mut request.constraints),
+            ("acceptance", &mut request.acceptance),
+        ];
+        for (name, items) in brief {
+            items.retain(|_| declares(name));
         }
         let words = blueprints::by_name_words(&name, &digest);
         self.update_task(task, &mut |live| {
