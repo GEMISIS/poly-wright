@@ -29,9 +29,10 @@
 //! never text folded into the task. A graph also routes its tools' results
 //! to regions of their own (`tool_routing`), so only its own turns fill the
 //! conversation. It ends in an output stage that submits a Markdown
-//! summary. Each stage's ordered `model.models` list in its blueprint is
-//! authoritative: PolyWright does not rewrite stage model choices at launch
-//! or dispatch. Leviath executes the listed choices using its configured
+//! summary. PolyWright fills each built-in stage's `model.models` list from
+//! its role at load time and never rewrites a project specialist's declared
+//! list except to append media fallbacks and re-partition a declared review
+//! stage. Leviath executes the listed choices using its configured
 //! providers. PolyWright supplies declared inputs and only the integration
 //! schemas and tools required by its own task interface.
 //!
@@ -146,13 +147,6 @@ pub const SPECIALIST_INPUTS: [&str; 5] =
 /// goes ask the user under it (`ask_user_choice`, `ask_user_text`,
 /// `ask_user_confirm`); the rest never ask.
 pub const AUTONOMY_INPUT: &str = "autonomy";
-
-/// The model every stage of every built-in graph runs on, alone: Meta's Muse
-/// Spark, named bare in the graph, so the provider route follows the user's
-/// Leviath provider preference, with
-/// `allow_user_default = false` so no other model stands in. A project
-/// specialist names another model only with a stated reason.
-pub const MUSE_MODEL: &str = "muse-spark-1.3";
 
 /// One more input of the specialists that change the project (the coder
 /// and the scaffolder): the files PolyWright's panels show, one per line as

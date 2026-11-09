@@ -27,7 +27,7 @@
 # `schema` is set by PolyWright from the `BugFiled` type it parses the
 # answer into.
 #
-# Stages name models and no provider (Muse models too: the provider route is Leviath's), and there is no compaction model.
+# Stages carry a role whose models PolyWright fills in at load, naming no provider (the provider route is Leviath's), and there is no compaction model.
 
 [graph]
 title = "PolyWright bug filer"
@@ -89,7 +89,8 @@ regions = [
 [[graph.stages]]
 name = "file"
 description = "Make the gist, if a gist tool is here, then the issue"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
 tools = ["context_write", "context_append", "context_read"]
 max_iterations = 12
 max_revisits = 1
@@ -145,7 +146,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Hand back the issue's address"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 4

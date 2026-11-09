@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 
 use super::clarity::Clarity;
 
+mod expand;
+pub use expand::{ExpandError, expand};
+
 /// The bundled table.
 const TABLE: &str = include_str!("roles.toml");
 
@@ -113,7 +116,7 @@ pub struct RoleModel {
 /// The role a stage runs as, and the stage it reviews, when it reviews one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StageRole {
-    /// The stage's name.
+    /// The stage's name. A graph names its role under `model_role`.
     pub stage: String,
     /// The role its model is chosen for.
     pub role: Role,
@@ -219,15 +222,15 @@ impl Roles {
 
     /// The ids of the models of `role`, best first.
     pub fn names(&self, role: Role) -> Vec<String> {
-        self.file.roles[&role].clone()
+        ids(&self.list(role))
     }
 
     /// The models of `role` as a graph's `models` entries: a bare name,
     /// never a provider.
     pub fn entries(&self, role: Role) -> Vec<Value> {
-        self.file.roles[&role]
+        self.list(role)
             .iter()
-            .map(|id| json!({"model": id}))
+            .map(|model| json!({"model": model.id}))
             .collect()
     }
 

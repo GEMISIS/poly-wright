@@ -764,6 +764,7 @@ pub(crate) fn as_definition(specialist: &ProjectSpecialist) -> SpecialistDefinit
     // A specialist saved before its design was held to this.
     family_artifacts(&mut graph);
     SpecialistDefinition {
+        roles: Vec::new(),
         id: specialist.id.clone(),
         name: specialist.name.clone(),
         description: specialist.description.clone(),

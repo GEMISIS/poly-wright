@@ -33,10 +33,10 @@
 # Its writers' output schema is `{id, title}` and the summary's is
 # `PanelsDesigned`; PolyWright adds both when it builds the catalog.
 #
-# Stages name models and no provider (Muse models too: the provider route is
-# Leviath's), so Leviath starts each one on the user's own provider
-# preference. Planning is open work (Wonder, with Spark behind it); writing,
-# checking and reporting are defined (Spark).
+# Stages carry a role; PolyWright fills each one's ranked models from it when
+# it loads the graph, naming no provider, so Leviath starts each one on the
+# user's own provider preference. Planning and writing a panel are design work;
+# the write coordinator is defined; the summary is a fast step.
 
 [graph]
 title = "PolyWright panel designer"
@@ -182,7 +182,8 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Decide which panels serve which jobs, and brief each one's writer"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+model_role = "design"
+model = { allow_user_default = false, effort = "medium" }
 # Planning only reads the items: it names the context tools it uses, so it
 # is given no others (never the writers' write_panel_spec or look_panel).
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item"]
@@ -278,7 +279,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "write"
 description = "Hand each planned panel to a writer, all at once"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
 hide = ["guide", "reading"]
 system_prompt = """
 Hand the panels in `plan` to the writers."""
@@ -309,7 +311,8 @@ when = "error"
 [[graph.stages]]
 name = "write_panel"
 description = "Write one panel's spec, check it, look at it, then submit it"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "design"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["context_read", "submit_output"]
 # Room for its check rounds and up to three looks, each a write and a look.
 max_iterations = 20
@@ -353,7 +356,8 @@ is the format, the catalog in brief and the presets.
 [[graph.stages]]
 name = "summary"
 description = "Report which panels were written"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 6

@@ -93,6 +93,7 @@ fn agent(id: &str) -> AgentDefinition {
 
 fn specialist(id: &str) -> polywright_backend::SpecialistDefinition {
     polywright_backend::SpecialistDefinition {
+        roles: Vec::new(),
         id: id.to_string(),
         name: id.to_string(),
         description: String::new(),

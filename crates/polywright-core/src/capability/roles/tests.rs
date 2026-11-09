@@ -218,3 +218,15 @@ fn tiers_are_spelled_in_lowercase() {
     let text = serde_json::to_string(&Tier::Openrouter).unwrap();
     assert_eq!(text, "\"openrouter\"");
 }
+
+#[test]
+fn every_id_of_every_role_list_has_a_model_row() {
+    let table = table();
+    for role in Role::ALL {
+        let listed = &table.file.roles[&role];
+        assert_eq!(table.list(role).len(), listed.len(), "{role:?}");
+        assert_eq!(table.names(role), *listed, "{role:?}");
+        assert_eq!(table.entries(role).len(), listed.len(), "{role:?}");
+    }
+    assert_eq!(table.file.roles.len(), Role::ALL.len());
+}

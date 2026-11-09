@@ -596,7 +596,10 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
         let model = &stage(&graph, name)["model"];
         assert_eq!(
             model["models"],
-            json!([{"model": "muse-spark-1.3"}]),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Defined)
+            ),
             "{name}"
         );
         assert_eq!(model["effort"], "low", "{name}");
@@ -682,7 +685,10 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
     ] {
         assert_eq!(
             stage(&graph, name)["model"]["models"],
-            json!([{"model": "muse-spark-1.3"}]),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Defined)
+            ),
             "{name}"
         );
     }
@@ -694,4 +700,18 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
     // reference frames, and nothing of the task's context.
     let draw = shown(&graph, "draw_walk_left_1");
     assert_eq!(draw, ["artwork", "brief", "reference"]);
+}
+
+#[test]
+fn a_design_that_declares_no_text_models_plans_on_the_open_role() {
+    use polywright_core::capability::roles::{Role, table};
+    let open = json!(table().entries(Role::Open));
+    let mut design = artist_graph();
+    design["stages"][0]["model"] = json!({"effort": "high"});
+    let planned = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(stage(&planned, "plan")["model"]["models"], open);
+    assert_eq!(stage(&planned, "plan")["model"]["effort"], "high");
+    design["stages"][0]["model"] = json!({"models": [], "effort": "low"});
+    let planned = graph(&design, &job(KeyPose::Draw)).unwrap();
+    assert_eq!(stage(&planned, "plan")["model"]["models"], open);
 }

@@ -18,7 +18,7 @@
 # user, through PolyWright, so the stages batch the few they must run and
 # never work around a denial.
 #
-# Stages name models and no provider (Muse models too: the provider route is Leviath's), so Leviath starts each one on the
+# Stages carry a role whose models PolyWright fills in at load, naming no provider (the provider route is Leviath's), so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
 # one only on the provider it names, which would bypass that preference, so
 # `compact` edges carry their regions as written.
@@ -153,7 +153,8 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Check what exists and what is installed, then plan the starting setup"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+model_role = "open"
+model = { allow_user_default = false, effort = "high" }
 # No shell: a plan stage that can run commands can create the project in one
 # command line, and then build, whose edge needs recorded writes, writes every
 # file again.
@@ -254,7 +255,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "build"
 description = "Create the starting setup, with its README when it helps"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
 tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
 max_iterations = 50
 max_revisits = 4
@@ -335,7 +337,9 @@ when = "dead_end"
 [[graph.stages]]
 name = "verify"
 description = "Check the setup against the plan, and run its check command when it has one"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+model_role = "review"
+reviews = "build"
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
 max_revisits = 3
@@ -395,7 +399,8 @@ carry = { compact = { prompt = "Summarize the required fixes as a numbered list.
 [[graph.stages]]
 name = "error_recovery"
 description = "Diagnose an error that stopped a stage"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+model_role = "open"
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "list_dir", "context_append", "context_read"]
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
 max_iterations = 8
@@ -422,7 +427,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what was set up"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

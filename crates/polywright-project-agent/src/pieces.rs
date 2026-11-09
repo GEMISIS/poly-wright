@@ -16,7 +16,7 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!   plan["plan (design's text model)"] -->|brief, piece_1..n| draw_1["draw_1 (image model)"]
+//!   plan["plan (open role)"] -->|brief, piece_1..n| draw_1["draw_1 (image model)"]
 //!   draw_1 -->|drawn| keep_1["keep_1: export .pw-pieces/1.png"]
 //!   draw_1 -.->|not drawn| draw_2
 //!   keep_1 --> draw_2["draw_2"]
@@ -61,7 +61,7 @@ use serde_json::{Value, json};
 
 use crate::context_mcp::OWN_TOOLS;
 use crate::job_graph::{
-    Kept, hidden, image_model, kept, permissions, routing, step_model, text_model,
+    Kept, hidden, image_model, kept, permissions, plan_model, routing, step_model, text_model,
 };
 
 /// The input the job is described in.
@@ -298,7 +298,7 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
     let mut stages = vec![json!({
         "name": "plan",
         "description": "Plan the look the pieces share and what each one shows",
-        "model": text,
+        "model": plan_model(text),
         "tools": ["read_file", "read_files", "list_dir", "context_write"],
         "max_iterations": 8 + job.pieces.len(),
         "max_revisits": 2,

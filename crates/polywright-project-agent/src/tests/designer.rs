@@ -29,6 +29,7 @@ use crate::panels::{OUTSIDE, PANEL_DESIGNER};
 /// The catalog's panel designer, as the fakes run it.
 pub(crate) fn designer() -> SpecialistDefinition {
     SpecialistDefinition {
+        roles: Vec::new(),
         id: PANEL_DESIGNER.to_string(),
         name: "Panel designer".to_string(),
         description: "designs panels".to_string(),

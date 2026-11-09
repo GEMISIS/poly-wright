@@ -16,8 +16,8 @@
 # the answer into.
 #
 # Read-only: every tool that writes or runs anything is denied. Stages
-# name models and no provider (Muse first; the provider route is
-# Leviath's).
+# carry a role; PolyWright fills each stage's ranked, provider-free models from
+# it when it loads the graph, and the provider route is Leviath's.
 
 [graph]
 title = "PolyWright model designer"
@@ -87,7 +87,8 @@ regions = [
 [[graph.stages]]
 name = "design"
 description = "Design the project's kinds, each part's contract and spec, and their links"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+model_role = "open"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["items__check_model", "context_write", "context_read"]
 max_iterations = 16
 max_revisits = 2
@@ -143,7 +144,9 @@ when = "dead_end"
 [[graph.stages]]
 name = "review"
 description = "Check the model against the request and the contracts"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+model_role = "review"
+reviews = "design"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["items__check_model", "context_write", "context_read"]
 max_iterations = 8
 reset = ["findings"]
@@ -192,7 +195,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "done"
 description = "Hand back the model and the review's verdict"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 # Leviath calls only a validator the stage is given.
 tools = ["submit_output", "items__check_model"]
