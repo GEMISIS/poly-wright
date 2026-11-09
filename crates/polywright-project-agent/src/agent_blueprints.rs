@@ -42,7 +42,6 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{TaskId, TaskStatus};
 use serde_json::Value;
 
-use crate::policy;
 use crate::service::Service;
 use crate::tasks::{NOT_RUNNING, answer_help};
 
@@ -393,7 +392,8 @@ impl Service {
             task: task.clone(),
             interaction: asked.id.clone(),
             prompt: format!("{question}{}", answer_help(&asked)),
-            door: policy::interaction_door(),
+            // Replacing what is installed is a one-way door.
+            door: polywright_core::decision::Door::OneWay,
             options: choices.clone(),
         });
         self.update_task(task, &mut |live| {
