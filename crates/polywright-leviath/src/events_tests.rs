@@ -802,7 +802,10 @@ fn listing(total: u32, ids: &[&str]) -> Below {
         total,
         results: ids
             .iter()
-            .map(|id| crate::ops::RunId { id: id.to_string() })
+            .map(|id| crate::ops::RunId {
+                id: id.to_string(),
+                open_interaction: None,
+            })
             .collect(),
     }
 }
@@ -946,8 +949,8 @@ fn a_sub_agent_s_question_reaches_the_task_naming_who_asked_and_goes_once_settle
         }]
     );
     // The answer goes to the worker's run, not the task's.
-    assert_eq!(tracker.raised_by("r2-approve-1"), Some("r2"));
-    assert_eq!(tracker.raised_by("i1"), None);
+    assert_eq!(tracker.askers().get("r2-approve-1").as_deref(), Some("r2"));
+    assert_eq!(tracker.askers().get("i1"), None);
     // Settled (twice, and an unknown one): the prompt goes once.
     let out = feed(
         &mut tracker,
@@ -964,7 +967,7 @@ fn a_sub_agent_s_question_reaches_the_task_naming_who_asked_and_goes_once_settle
             interaction: "r2-approve-1".into(),
         }]
     );
-    assert_eq!(tracker.raised_by("r2-approve-1"), None);
+    assert_eq!(tracker.askers().get("r2-approve-1"), None);
     // A question this build cannot read says nothing for a worker.
     let unreadable = Frame::InteractionOpenedEvent {
         run_id: "r2".into(),
@@ -1064,4 +1067,83 @@ fn a_re_read_that_lags_a_stage_change_never_replays_the_stage_before_it() {
     tracker.set_stream_lost(false);
     tracker.snapshot(&reading_stage("write"), None, &mut out);
     assert_eq!(out, [running("write")]);
+}
+
+#[test]
+fn a_framed_stage_stands_in_for_one_read_and_never_past_a_reconnect() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let moved = |to: &str| Frame::StageTransitionedEvent {
+        run_id: "r1".into(),
+        from: "plan".into(),
+        to: to.into(),
+    };
+    let running = |stage: &str| TaskEvent::Status {
+        task: task(),
+        status: TaskStatus::Running {
+            stage: Some(stage.into()),
+        },
+    };
+    tracker.frame(&moved("write"), &mut out);
+    // The read the change asked for lags it; the one after is newer.
+    tracker.snapshot(&reading_stage("plan"), None, &mut out);
+    tracker.snapshot(&reading_stage("review"), None, &mut out);
+    let statuses: Vec<&TaskEvent> = out
+        .iter()
+        .filter(|event| matches!(event, TaskEvent::Status { .. }))
+        .collect();
+    assert_eq!(statuses, [&running("write"), &running("review")]);
+    // plan -> write, then the socket drops once: the read after the
+    // reconnect is newer than the frame, and says where the run got to.
+    out.clear();
+    tracker.frame(&moved("write"), &mut out);
+    tracker.reconnected();
+    tracker.snapshot(&reading_stage("summary"), None, &mut out);
+    assert_eq!(out.last(), Some(&running("summary")), "{out:?}");
+    // A frame naming no stage names none for the read.
+    out.clear();
+    tracker.frame(&moved(""), &mut out);
+    tracker.snapshot(&reading_stage("check"), None, &mut out);
+    assert_eq!(out.last(), Some(&running("check")), "{out:?}");
+}
+
+#[test]
+fn a_sub_agent_s_request_is_learned_from_a_read_when_no_frame_told_of_it() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let child_ask = Ask {
+        id: "r9-approve-1".into(),
+        ..ask(AskKind::ToolApproval)
+    };
+    // Polling, or a watcher started again: the worker's spawn was never
+    // heard, and its question is only in the read.
+    let below = Below {
+        total: 1,
+        results: vec![crate::ops::RunId {
+            id: "r9".into(),
+            open_interaction: Some(child_ask.clone()),
+        }],
+    };
+    let mut quiet = record(RunStatus::Running);
+    quiet.open_interaction = None;
+    tracker.snapshot(&quiet, Some(&below), &mut out);
+    let shown = Ask {
+        prompt: "Sub-agent r9 asks: May I?".into(),
+        ..child_ask
+    };
+    let needs = TaskEvent::NeedsInput {
+        task: task(),
+        interaction: interaction(&shown),
+    };
+    assert!(out.contains(&needs), "{out:?}");
+    assert_eq!(tracker.askers().get("r9-approve-1").as_deref(), Some("r9"));
+    // Read again: not asked twice; settled, never raised again.
+    out.clear();
+    tracker.snapshot(&quiet, Some(&below), &mut out);
+    assert!(!out.contains(&needs), "{out:?}");
+    feed(&mut tracker, &[settled("r9", "r9-approve-1")]);
+    out.clear();
+    tracker.snapshot(&quiet, Some(&below), &mut out);
+    assert!(!out.contains(&needs), "{out:?}");
+    assert_eq!(tracker.askers().get("r9-approve-1"), None);
 }

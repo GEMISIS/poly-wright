@@ -18,7 +18,7 @@
 //! change asks for a re-read, and each re-read that finds it changed sends a
 //! [`TaskEvent::Messages`].
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use polywright_backend::{Interaction, InteractionKind, TaskEvent};
 use polywright_core::TaskId;
@@ -28,6 +28,7 @@ use serde_json::Value;
 
 use crate::agent_reads::LastTool;
 use crate::agents::{AgentBook, Fetched};
+use crate::askers::Askers;
 
 use crate::ops::{Ask, AskKind, Below, Frame, RunResult, RunState, RunStatus, WaitReason};
 
@@ -271,11 +272,12 @@ pub struct Tracker {
     last: Option<TaskStatus>,
     asked: BTreeSet<String>,
     stream_lost: bool,
-    /// The stage the task's run's frames named last, while they can be
-    /// trusted: Leviath sends a frame before its step reaches the run's
-    /// file, so a re-read just after a stage change can still name the
-    /// stage before it, and would report it again ("plan, discover, plan").
-    /// Forgotten when frames may have been missed.
+    /// The stage a frame of the task's run named since its last read:
+    /// Leviath sends a frame before its step reaches the run's file, so the
+    /// read just after a stage change can still name the stage before it,
+    /// and would report it again ("plan, discover, plan"). It stands in for
+    /// that one read's stage; any later read, and any read after a
+    /// reconnect, is newer and wins.
     framed: Option<String>,
     /// The task's run and every run known to be below it.
     book: AgentBook,
@@ -286,9 +288,9 @@ pub struct Tracker {
     /// The argument names of the task's own run's last `submit_output`
     /// call, until its result says whether it was refused.
     submitted: Vec<String>,
-    /// The run below the task's that asked each question its sub-agents
-    /// asked, by the question's id: an answer goes to that run.
-    raised: BTreeMap<String, String>,
+    /// The run below the task's that asked each open question its
+    /// sub-agents asked: an answer goes to that run.
+    askers: Askers,
     /// The reported questions since settled, each reported once.
     closed: BTreeSet<String>,
 }
@@ -310,15 +312,21 @@ impl Tracker {
             reported: 0,
             accepts: None,
             submitted: Vec::new(),
-            raised: BTreeMap::new(),
+            askers: Askers::default(),
             closed: BTreeSet::new(),
         }
     }
 
-    /// The run below the task's that asked question `id`; `None` for the
-    /// task's own run's questions, and for any it never reported.
-    pub fn raised_by(&self, id: &str) -> Option<&str> {
-        self.raised.get(id).map(String::as_str)
+    /// The run below the task's that asked each open question, shared:
+    /// what the backend answers by.
+    pub fn askers(&self) -> Askers {
+        self.askers.clone()
+    }
+
+    /// A subscription opened again: frames may have been missed, so the
+    /// next read's stage is newer than any frame's.
+    pub fn reconnected(&mut self) {
+        self.framed = None;
     }
 
     /// The task.
@@ -368,8 +376,11 @@ impl Tracker {
     /// prompt naming the sub-agent that asked, and its run noted so the
     /// answer reaches it.
     fn sub_ask(&mut self, run: &str, ask: &Ask, out: &mut Vec<TaskEvent>) {
+        if self.closed.contains(&ask.id) {
+            return;
+        }
         let who = self.book.label(run).unwrap_or(run).to_string();
-        self.raised.insert(ask.id.clone(), run.to_string());
+        self.askers.insert(&ask.id, run);
         let prompt = format!("Sub-agent {who} asks: {}", ask.prompt);
         self.ask(
             &Ask {
@@ -383,7 +394,7 @@ impl Tracker {
     /// Report that question `id` is settled, if it was reported.
     fn settled(&mut self, id: &str, out: &mut Vec<TaskEvent>) {
         if self.asked.contains(id) && self.closed.insert(id.to_string()) {
-            self.raised.remove(id);
+            self.askers.remove(id);
             out.push(TaskEvent::InputSettled {
                 task: self.task.clone(),
                 interaction: id.to_string(),
@@ -514,6 +525,13 @@ impl Tracker {
     fn listed(&mut self, below: &Below, out: &mut Vec<TaskEvent>) {
         self.book.listed(below);
         self.count(out);
+        // A sub-agent's request no frame told of: polling, frames lost, a
+        // watcher started again, a spawn frame missed.
+        for run in &below.results {
+            if let Some(ask) = &run.open_interaction {
+                self.sub_ask(&run.id, ask, out);
+            }
+        }
     }
 
     /// Take in one frame.
@@ -532,7 +550,7 @@ impl Tracker {
             } => match status.is_terminal() {
                 true => Next::Complete,
                 false => {
-                    self.framed = Some(stage.clone());
+                    self.framed = Some(stage.clone()).filter(|stage| !stage.is_empty());
                     let (run, wait) = (self.run_id.clone(), wait_reason.as_ref());
                     self.book
                         .status(&run, *status, stage, wait, title.as_deref());
@@ -546,7 +564,7 @@ impl Tracker {
             Frame::StageTransitionedEvent { to, .. } => {
                 let run = self.run_id.clone();
                 self.book.stage(&run, to);
-                self.framed = Some(to.clone());
+                self.framed = Some(to.clone()).filter(|to| !to.is_empty());
                 let stage = Some(to.clone()).filter(|s| !s.is_empty());
                 self.status(TaskStatus::Running { stage }, out);
                 self.acted(1, out);
@@ -631,7 +649,8 @@ impl Tracker {
             return Next::Complete;
         }
         let read = run.current_stage.as_ref().map(|stage| stage.name.as_str());
-        let stage = self.framed.as_deref().or(read);
+        let framed = self.framed.take();
+        let stage = framed.as_deref().or(read);
         let status = task_status(
             run.status,
             stage,

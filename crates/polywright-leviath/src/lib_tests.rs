@@ -1061,10 +1061,7 @@ async fn a_sub_agent_s_question_is_answered_on_the_sub_agent_s_run() {
         .expect("started");
     // As the task's watcher notes it when the worker asks.
     let askers = backend.tasks()[&TaskId("t1".into())].askers.clone();
-    askers
-        .lock()
-        .expect("askers")
-        .insert("r2-ask-1".into(), "r2".into());
+    askers.insert("r2-ask-1", "r2");
     let chose = InteractionAnswer::Choice("Blue".into());
     let answer = backend.answer(TaskId("t1".into()), "r2-ask-1".into(), chose);
     assert_eq!(answer.await, Ok(()));

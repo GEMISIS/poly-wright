@@ -39,6 +39,7 @@ pub mod spawn;
 
 mod agent_reads;
 mod agents;
+mod askers;
 mod capability;
 mod catalog;
 mod catalog_ops;
@@ -61,11 +62,12 @@ mod watch;
 mod workers;
 mod ws;
 
+use crate::askers::Askers;
 use crate::gql::{Client, backend_error, decode};
 use crate::inputs::{answer_write, spawn_request};
 use crate::ops::{ANSWER, AnswerData, CANCEL, SPAWN, SpawnData, SpawnOutcome};
 use crate::sidecar::{Ctx, Live, Phase, Sidecar};
-use crate::watch::{Askers, Stream, Watcher, open, read_run};
+use crate::watch::{Stream, Watcher, open, read_run};
 
 pub use catalog::WEB_TOOL_NAMES;
 pub use check::{check, check_now};
@@ -351,13 +353,10 @@ impl LeviathBackend {
     /// The run waiting on question `interaction` of `task`: the sub-agent
     /// that asked it, or else the task's own run.
     fn asker(&self, task: &TaskId, interaction: &str) -> Result<String, BackendError> {
-        let raised = self.tasks().get(task).and_then(|running| {
-            let askers = running
-                .askers
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            askers.get(interaction).cloned()
-        });
+        let raised = self
+            .tasks()
+            .get(task)
+            .and_then(|running| running.askers.get(interaction));
         match raised {
             Some(run) => Ok(run),
             None => self.run_id(task),

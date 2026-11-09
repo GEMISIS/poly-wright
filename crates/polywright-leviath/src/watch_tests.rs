@@ -619,7 +619,52 @@ async fn a_sub_agent_s_question_is_reported_and_its_run_noted_for_the_answer() {
         at(&needs) < at(&settled) && at(&needs).is_some(),
         "{events:?}"
     );
-    let askers = askers.lock().expect("askers").clone();
-    assert_eq!(askers.get("r2-approve-1").map(String::as_str), Some("r2"));
+    // Settled, it is forgotten by the one map the backend answers by.
+    assert_eq!(askers.get("r2-approve-1"), None);
+    sidecar.stop();
+}
+
+#[tokio::test]
+async fn a_watcher_started_again_finds_a_sub_agent_s_open_request_in_its_read() {
+    // Polling (or picked up after a restart): no frame tells of the
+    // worker's request; the read of the runs below does.
+    let rig = Rig::new(false).await;
+    let (sidecar, _serve) = rig.up(fast()).await;
+    let parked = data(json!({
+        "run": run("r1", "RUNNING"),
+        "below": { "total": 1, "results": [{ "id": "r2", "openInteraction": {
+            "id": "r2-approve-1", "kind": "TOOL_APPROVAL", "prompt": "Allow tool call",
+            "options": [], "toolName": "shell", "toolCall": null, "answerOptions": [],
+        } }] },
+    }));
+    rig.mock
+        .on("PolywrightRun", parked.clone())
+        .on("PolywrightRun", parked)
+        .on("PolywrightRun", run_reply(run("r1", "COMPLETE")))
+        .on("PolywrightResult", result_reply("r1", "COMPLETE", "Did it"));
+    let (sink, events) = recorder();
+    let watcher = Watcher::new(sidecar.clone(), sink, task(), "r1".into());
+    let askers = watcher.askers();
+    watcher.run(None).await;
+    let asked: Vec<TaskEvent> = recorded(&events)
+        .into_iter()
+        .filter(|event| matches!(event, TaskEvent::NeedsInput { .. }))
+        .collect();
+    assert_eq!(
+        asked,
+        [TaskEvent::NeedsInput {
+            task: task(),
+            interaction: Interaction {
+                id: "r2-approve-1".into(),
+                kind: InteractionKind::ToolApproval,
+                prompt: "Sub-agent r2 asks: Allow tool call".into(),
+                options: Vec::new(),
+                tool: Some("shell".into()),
+                answer_options: Vec::new(),
+            },
+        }]
+    );
+    // Its answer goes to the worker's run.
+    assert_eq!(askers.get("r2-approve-1").as_deref(), Some("r2"));
     sidecar.stop();
 }

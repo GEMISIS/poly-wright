@@ -56,7 +56,17 @@ pub const RUN: &str = "query PolywrightRun($id: ID!, $below: RunInput!) {
       toolCall { toolName rawArguments }
     }
   }
-  below: runs(filter: $below, first: 200) { total results { id } }
+  below: runs(filter: $below, first: 200) {
+    total
+    results {
+      id
+      openInteraction {
+        id kind prompt options toolName
+        answerOptions { id label }
+        toolCall { toolName rawArguments }
+      }
+    }
+  }
 }";
 
 /// A finished run's answer, artifacts and cost, and the parts its media
@@ -295,11 +305,17 @@ pub struct RunState {
     pub open_interaction: Option<Ask>,
 }
 
-/// A run, by id alone.
+/// A run below a task's, by id, with the question it waits on.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RunId {
     /// Its id.
     pub id: String,
+    /// The question it is parked on, when it is: a sub-agent's request
+    /// learned on a re-read, when no frame told of it (polling, frames
+    /// lost, a watcher started again).
+    #[serde(default)]
+    pub open_interaction: Option<Ask>,
 }
 
 /// The runs below a run that are still going, as [`RUN`] reads them.

@@ -282,7 +282,13 @@ fn the_task_s_own_run_takes_its_reads_and_its_end() {
 fn below(total: u32, ids: &[&str]) -> Below {
     Below {
         total,
-        results: ids.iter().map(|id| RunId { id: (*id).into() }).collect(),
+        results: ids
+            .iter()
+            .map(|id| RunId {
+                id: (*id).into(),
+                open_interaction: None,
+            })
+            .collect(),
     }
 }
 

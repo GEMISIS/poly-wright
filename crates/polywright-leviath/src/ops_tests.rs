@@ -141,7 +141,16 @@ fn the_runs_below_a_run_read_with_it() {
         read.below,
         Some(Below {
             total: 3,
-            results: vec![RunId { id: "r2".into() }, RunId { id: "r3".into() }],
+            results: vec![
+                RunId {
+                    id: "r2".into(),
+                    open_interaction: None
+                },
+                RunId {
+                    id: "r3".into(),
+                    open_interaction: None
+                }
+            ],
         })
     );
 }
