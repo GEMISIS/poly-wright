@@ -1247,3 +1247,19 @@ fn a_templates_roots_and_frames_check_only_what_the_spec_can_know() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_table_caption_is_a_nonempty_note_of_bounded_length() {
+    let table = |caption: &str| {
+        single(&format!(
+            "    component: view.table\n    bind: {{ items: [task] }}\n    props: {{ caption: {caption} }}\n"
+        ))
+    };
+    assert_eq!(
+        errors(&table("\"Owner unavailable: no owner field\"")),
+        vec![]
+    );
+    assert!(!errors(&table("\"\"")).is_empty());
+    assert!(!errors(&table(&format!("\"{}\"", "x".repeat(301)))).is_empty());
+    assert!(!errors(&table("3")).is_empty());
+}

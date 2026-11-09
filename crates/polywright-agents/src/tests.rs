@@ -3913,7 +3913,8 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // had nothing to paint them in), and a line for the New button a kind
     // of several items gets (live run 12). A paragraph more for the agent
     // button's required prompt template: its tags, roots and fallback idiom.
-    assert!(guide.len() < 19_400, "{} bytes", guide.len());
+    // A line for how a table sizes its columns and its caption.
+    assert!(guide.len() < 19_800, "{} bytes", guide.len());
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)
