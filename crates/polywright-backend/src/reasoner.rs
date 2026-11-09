@@ -201,6 +201,11 @@ pub enum TurnItem {
         name: String,
         /// Its arguments.
         arguments: serde_json::Value,
+        /// The provider's opaque signature for the call, to hand back with
+        /// it on the next turn: a Gemini model refuses a replayed call
+        /// without the one it issued. `None` for every other provider.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thought_signature: Option<String>,
     },
     /// A tool's result, sent back to the agent.
     ToolResult {
@@ -277,16 +282,11 @@ pub struct TurnRequest {
     pub history: Vec<TurnItem>,
     /// The tools the agent may call.
     pub tools: Vec<ToolSpec>,
-    /// The model to use. The legacy head of [`TurnRequest::models`], kept
-    /// until every caller reads the ranked list; it will be removed.
-    pub model: String,
-    /// The models to try, best first. Empty until callers fill it, in which
-    /// case only [`TurnRequest::model`] applies.
+    /// The models to try, best first, each bare (`claude-sonnet-5.5`) or
+    /// pinned to a provider (`openrouter/claude-sonnet-5.5`). What each one
+    /// takes, and so whether a stored part goes as its bytes or as its
+    /// stand-in, is the serving provider's to say.
     pub models: Vec<String>,
-    /// The mime patterns the model takes, such as `image/*`, as Leviath's
-    /// catalog describes it. A stored part of a type outside them is sent as
-    /// its stand-in text; when this is empty, every one is.
-    pub input_types: Vec<String>,
     /// Where stored parts' bytes come from.
     pub blobs: BlobSource,
     /// The reasoning effort, such as `low`.
@@ -427,6 +427,25 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_calls_signature_round_trips_and_is_left_out_when_absent() {
+        let signed = TurnItem::ToolCall {
+            id: "call_1".to_string(),
+            name: "read_file".to_string(),
+            arguments: serde_json::json!({}),
+            thought_signature: Some("sig".to_string()),
+        };
+        let json = serde_json::to_value(&signed).unwrap();
+        assert_eq!(json["thought_signature"], "sig");
+        assert_eq!(serde_json::from_value::<TurnItem>(json).unwrap(), signed);
+        let older: TurnItem = serde_json::from_value(serde_json::json!({
+            "type": "tool_call", "id": "c", "name": "n", "arguments": {}
+        }))
+        .unwrap();
+        let unsigned = serde_json::to_value(&older).unwrap();
+        assert!(unsigned.get("thought_signature").is_none(), "{unsigned}");
+    }
+
+    #[test]
     fn turn_items_round_trip_with_a_type_tag() {
         let items = [
             TurnItem::user("Add a button"),
@@ -441,6 +460,7 @@ mod tests {
                 id: "call_1".to_string(),
                 name: "read_file".to_string(),
                 arguments: serde_json::json!({"path": "index.html"}),
+                thought_signature: None,
             },
             TurnItem::ToolResult {
                 id: "call_1".to_string(),

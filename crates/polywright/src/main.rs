@@ -1,7 +1,8 @@
 //! The `polywright` binary: the composition root that wires real I/O (streams,
 //! environment, logger, audio device, eframe) and the real service parts
-//! (project store, git, settings file, OS credential store, Leviath, Meta's
-//! API) into the tested library, each in the profile the command line names
+//! (project store, git, settings file, OS credential store, Leviath, and the
+//! Project Agent on Leviath's providers) into the tested library, each in the
+//! profile the command line names
 //! (the real installation, or the sandbox: see `polywright::profile`).
 //! Excluded from the coverage gate, so it stays thin.
 //!
@@ -39,7 +40,9 @@ use polywright_core::{Project, Repaint, Secret};
 use polywright_landing::FsLander;
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
-use polywright_llm::{KeyScope, KeyringCredentials, MetaReasoner};
+use polywright_llm::{
+    CredsScope, LayeredCredentials, LeviathKeychain, LeviathReasoner, UserCredsSource,
+};
 use polywright_project_agent::{LiveGpu, ServiceParts};
 use polywright_ui::{
     APP_ID, APP_NAME, LaunchConfig, NativeMenu, Notification, Notifier, PolyWrightApp, Services,
@@ -116,9 +119,24 @@ fn leviath_parts(profile: &Profile) -> LeviathParts {
     LeviathParts::system().isolated(isolation)
 }
 
-/// The OS credential store, as far as `profile` may use it.
-fn credentials(profile: &Profile) -> KeyringCredentials {
-    KeyringCredentials::system_in(KeyScope::for_profile(profile))
+/// The user's provider credentials, as far as `profile` may use them:
+/// Leviath's own (its keychain only for the real installation), then
+/// PolyWright's own items.
+fn credentials(profile: &Profile) -> LayeredCredentials {
+    let scope = CredsScope::for_profile(profile, std::env::consts::OS);
+    let keychain = profile.as_sandbox().is_none().then(leviath_keychain);
+    LayeredCredentials::system_in(scope, keychain)
+}
+
+/// Leviath's keychain, opened the way `lev` opens it, when its config keeps
+/// secrets there.
+fn leviath_keychain() -> LeviathKeychain {
+    Box::new(|| {
+        let open = UserCredsSource::system()
+            .and_then(|source| source.keychain)
+            .ok_or_else(|| "there is no home folder to find Leviath's keychain from".to_string())?;
+        open()
+    })
 }
 
 /// The sandbox's daemon and keychain item, for `sandbox reset`. Refuses the
@@ -133,7 +151,7 @@ impl SandboxTools for SystemSandboxTools {
 
     fn forget_key(&self, profile: &Profile) -> Result<bool, String> {
         profile.as_sandbox().ok_or("not the sandbox")?;
-        credentials(profile).forget().map_err(|e| e.to_string())
+        credentials(profile).forget_own().map_err(|e| e.to_string())
     }
 }
 
@@ -149,9 +167,7 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
         file_settings: &|path| Arc::new(FileSettingsStore::at(path)),
         credentials: &|| Arc::new(credentials(profile)),
         backend: &|config| Arc::new(LeviathBackend::with_parts(config, leviath_parts(profile))),
-        reasoner: &|credentials, settings, base_url| {
-            Arc::new(MetaReasoner::new(credentials, settings, base_url))
-        },
+        reasoner: &|credentials| Arc::new(LeviathReasoner::new(credentials)),
         catalog: &polywright_agents::catalog,
         surroundings: Surroundings {
             apps: polywright_core::programs::install_folders(dirs::home_dir().as_deref()),
@@ -167,7 +183,7 @@ fn service_parts(project: Project, profile: &Profile, live_gpu: Option<LiveGpu>)
     let camera = polywright::panel_shot::OffscreenCamera::new(gpu);
     ServiceParts {
         panel_camera: Some(Arc::new(camera)),
-        ..parts::build(project, &SystemEnv, makers)
+        ..parts::build(project, makers)
     }
 }
 
@@ -270,7 +286,7 @@ fn report_parts(profile: &Profile) -> ReportParts {
     ReportParts::for_profile(profile, COMMIT, rage, stored_keys(profile))
 }
 
-/// Reads the Meta keys `profile` may use, so bug and crash reports replace
+/// Reads every key and token `profile` may use, so bug and crash reports replace
 /// them wherever they appear. Called off the UI thread.
 fn stored_keys(profile: &Profile) -> Arc<crash::KeyReader> {
     let profile = profile.clone();

@@ -30,16 +30,9 @@ impl Service {
 
     /// Run the setup interview `id`'s turn `request` on the models chosen
     /// for the interview ([`Service::interview_models`]): its work is
-    /// clarifying what the user wants. The turn's model is the list's head,
-    /// its models the whole list; what the model reads is asked of the head.
+    /// clarifying what the user wants.
     pub(crate) fn interview(&self, id: &ConversationId, request: &mut TurnRequest) {
-        let models = self.interview_models(id, &self.user_settings());
-        let head = models.first().cloned().unwrap_or_default();
-        request.models = models;
-        if head != request.model && !request.input_types.is_empty() {
-            request.input_types = self.model_inputs(&head);
-        }
-        request.model = head;
+        request.models = self.interview_models(id, &self.user_settings());
     }
 
     /// The models the setup interview `id` runs on, best first, chosen at

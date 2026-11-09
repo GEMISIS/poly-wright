@@ -1,165 +1,191 @@
-//! Finding the Meta API key in the OS credential store and the environment.
+//! The user's model provider credentials, in two layers.
 //!
-//! Two lookup orders, one per [`CredentialSource`]:
+//! - **Leviath's own** (layer A): read the way `lev` reads them, by Leviath's
+//!   own loader ([`load_user_creds`]): its `config.toml`, then the
+//!   environment, then, when the config says `credential_store =
+//!   "keychain"` and a key is still missing, Leviath's keychain. Sign-ins
+//!   (ChatGPT through the `codex` provider) are Leviath's grants file, or its
+//!   keychain in keychain mode.
+//! - **PolyWright's own** (layer B): one item per provider in the OS
+//!   credential store, under PolyWright's own service, filed under the
+//!   account Leviath uses for that provider (`provider/openrouter`).
 //!
-//! - **Leviath** (the default): Leviath's own item (`dev.leviath.lev`,
-//!   `provider/meta`), then `META_AI_API_KEY`, the variable Leviath reads.
-//! - **PolyWright**: `POLYWRIGHT_META_AI_API_KEY`, then PolyWright's item
-//!   (`dev.polywright.app`, `provider/meta`).
+//! Layer A wins; layer B fills the gaps. A key the user stores in PolyWright
+//! goes to layer B only: sharing it with Leviath is the backend's to do,
+//! through Leviath's own settings.
 //!
-//! The sandbox ([`KeyScope::for_profile`]) never reads or writes
-//! Leviath's item, keeps its own key under `dev.polywright.app.profile.sandbox`,
-//! and ignores keys in the environment, so its first-run setup really starts
-//! clean.
+//! The sandbox ([`CredsScope::for_profile`]) reads the sandbox's own Leviath
+//! home, never the environment and never Leviath's keychain, and keeps its
+//! own items under a service of its own, so its first-run setup really
+//! starts clean.
 //!
-//! A *missing* item and an *unreadable* store are different answers. A locked
-//! keychain reported as "no key" would send the user to paste a key they
-//! already have; it is reported as [`CredentialError::StoreUnavailable`]
-//! instead, and the status detail says to unlock the store.
+//! A *missing* item and an *unreadable* store are different answers: a
+//! locked keychain is reported as [`CredentialError::StoreUnavailable`], so
+//! the user is told to unlock it rather than to paste a key they have.
 //!
-//! The OS may ask the user before a read: macOS shows a keychain prompt
-//! before PolyWright reads an item another app filed, and the read waits on
-//! it. Once someone asks to hear of that
-//! ([`CredentialProvider::announce_slow_reads`]), a read of an item that is
-//! still waiting after [`SLOW_READ`] is announced, in words that say to
-//! approve the prompt, so the wait never looks like a hang.
+//! The OS may ask the user before a read. Once someone asks to hear of that
+//! ([`CredentialProvider::announce_slow_reads`]), a read still waiting after
+//! [`SLOW_READ`] is announced, in words that say to approve the prompt.
 //!
-//! Every read and write goes through the injected [`StoreOpener`] and
-//! [`EnvReader`], so tests drive this module against keyring-core's in-memory
-//! mock store and a fake environment, and never reach the OS store or the
-//! process environment. [`KeyringCredentials::system`] wires in the real ones.
+//! Every store, the environment and Leviath's keychain are injected, so tests
+//! drive this module against keyring-core's mock store, Leviath's memory
+//! store, a temporary Leviath home and a fake environment.
 
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use keyring_core::CredentialStore;
-use polywright_backend::{
-    CredentialError, CredentialProvider, CredentialStatus, KeyOrigin, SlowRead,
+use leviath_core::{CredentialStoreKind, provider_account};
+use leviath_providers::ProviderAuthStore;
+use leviath_runtime::user_creds::{
+    KeyOrigin as LeviathOrigin, UserCreds, UserCredsSource, load_user_creds,
 };
-use polywright_core::Secret;
+use polywright_backend::{
+    CredentialError, CredentialProvider, KeyOrigin, ProviderSecret, ProviderSecrets,
+    RoutingDefaults, SlowRead,
+};
+use polywright_core::capability::ProviderAuth;
 use polywright_core::profile::{Profile, SANDBOX_NAME};
-use polywright_core::settings::CredentialSource;
+use polywright_core::setup::ProviderCredential;
+use polywright_core::{Secret, providers};
 
-use crate::{LEVIATH_SERVICE, META_ACCOUNT, OWN_KEY_ENV, POLYWRIGHT_SERVICE, SHARED_KEY_ENV};
+use crate::POLYWRIGHT_SERVICE;
+
+mod stores;
+
+pub use stores::slow_read_text;
+use stores::{Watch, WatchedStore, delete_password, get_password, set_password};
 
 /// Reads one environment variable: its value, or `None` when it is unset.
 pub type EnvReader = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// Opens the credential store keys are read from and written to, or says why
-/// it cannot. Called on every access, so a store that becomes available later
-/// is picked up.
+/// Opens the OS credential store PolyWright's own keys are read from and
+/// written to, or says why it cannot. Called on every access, so a store that
+/// becomes available later is picked up.
 pub type StoreOpener = Box<dyn Fn() -> Result<Arc<CredentialStore>, String> + Send + Sync>;
+
+/// Opens Leviath's keychain, or says why it cannot. Called only when
+/// Leviath's config keeps its secrets there and one is still missing.
+pub type LeviathKeychain =
+    Box<dyn Fn() -> Result<Arc<dyn leviath_core::CredentialStore>, String> + Send + Sync>;
 
 /// How long a read from the OS credential store may take before it is
 /// announced as possibly waiting on a prompt. A read the OS lets through
 /// takes milliseconds; a prompt waits on a person.
 pub const SLOW_READ: Duration = Duration::from_millis(300);
 
-/// What Leviath does with keys, for a user whose Leviath key PolyWright cannot see.
-const LEVIATH_KEEPS_FILES: &str = "Leviath keeps its keys in its own config file unless \
-     `[security] credential_store = \"keychain\"` is set in ~/.leviath/config.toml; \
-     `lev auth migrate` moves them into the OS credential store, where PolyWright can share them.";
+/// The providers that sign in through a browser rather than take a key.
+const SIGN_INS: [&str; 2] = [
+    leviath_providers::codex::PROVIDER_NAME,
+    leviath_providers::grok::PROVIDER_NAME,
+];
 
-/// What Leviath does with the shared item, for a user who shares one.
-const LEVIATH_READS_KEYCHAIN: &str = "Leviath itself reads this item only when its \
-     `[security] credential_store = \"keychain\"`; `lev auth migrate` moves its keys there.";
-
-/// Which items and variables a lookup may use: the real installation's, or
-/// the sandbox's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyScope {
-    /// The service PolyWright's own item is filed under.
-    own: String,
-    /// Leviath's item, which only the real installation reads.
-    leviath: Option<&'static str>,
-    /// Whether keys in the environment count.
-    env: bool,
+/// Whether `provider` signs in through a browser rather than taking a key.
+pub(crate) fn signs_in(provider: &str) -> bool {
+    SIGN_INS.contains(&provider)
 }
 
-impl KeyScope {
-    /// The real installation: PolyWright's item, Leviath's item and the
-    /// environment.
+/// Where credentials may be read from: the real installation's places, or
+/// the sandbox's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredsScope {
+    /// Leviath's data folder, whose `config.toml` and grants file are layer
+    /// A; `None` when there is no home folder to find it in.
+    pub leviath_data_dir: Option<PathBuf>,
+    /// Whether keys in the environment count.
+    pub env: bool,
+    /// The service PolyWright's own items are filed under.
+    pub own_service: String,
+}
+
+impl CredsScope {
+    /// The real installation: Leviath's own data folder (`LEVIATH_HOME`
+    /// honoured), the environment, and PolyWright's own items.
     pub fn real() -> Self {
         Self {
-            own: POLYWRIGHT_SERVICE.to_string(),
-            leviath: Some(LEVIATH_SERVICE),
+            leviath_data_dir: leviath_core::data_dir(),
             env: true,
+            own_service: POLYWRIGHT_SERVICE.to_string(),
         }
     }
 
-    /// The places `profile` may use: [`KeyScope::real`] for the real
-    /// installation; for the sandbox, its own item
-    /// (`dev.polywright.app.profile.sandbox`), never Leviath's, and never the
-    /// environment.
-    pub fn for_profile(profile: &Profile) -> Self {
+    /// The places `profile` may use on the operating system named `os`:
+    /// [`CredsScope::real`] for the real installation; for the sandbox, the
+    /// sandbox's own Leviath home, never the environment, and items of its
+    /// own (`dev.polywright.app.profile.sandbox`).
+    pub fn for_profile(profile: &Profile, os: &str) -> Self {
         match profile.as_sandbox() {
             None => Self::real(),
-            Some(_) => Self {
-                own: format!("{POLYWRIGHT_SERVICE}.profile.{SANDBOX_NAME}"),
-                leviath: None,
+            Some(sandbox) => Self {
+                leviath_data_dir: Some(sandbox.leviath_home(os).home.join(".leviath")),
                 env: false,
+                own_service: format!("{POLYWRIGHT_SERVICE}.profile.{SANDBOX_NAME}"),
             },
         }
     }
 
-    /// The service PolyWright's own item is filed under.
+    /// The service PolyWright's own items are filed under.
     pub fn own_service(&self) -> &str {
-        &self.own
-    }
-
-    /// Every service a lookup in this scope may read: the only items it can
-    /// ever touch.
-    pub fn services(&self) -> Vec<&str> {
-        std::iter::once(self.own.as_str())
-            .chain(self.leviath)
-            .collect()
+        &self.own_service
     }
 }
 
-/// Credentials from the OS credential store and the environment.
-pub struct KeyringCredentials {
+/// Credentials from Leviath's own settings, and PolyWright's own items in
+/// the OS credential store.
+pub struct LayeredCredentials {
+    scope: CredsScope,
     open: StoreOpener,
     env: EnvReader,
-    scope: KeyScope,
+    leviath_keychain: Option<LeviathKeychain>,
     /// Who hears of a slow read, once someone asked to.
     announce: Mutex<Option<SlowRead>>,
+    /// PolyWright's own keys as last read, by provider: `None` for one known
+    /// to have none.
+    own: Mutex<BTreeMap<String, Option<Secret>>>,
     /// How long a read takes before it is announced.
     slow_after: Duration,
-    /// The operating system, as [`std::env::consts::OS`] names it, for
-    /// what the announcement calls the store.
+    /// The operating system, as [`std::env::consts::OS`] names it, for what
+    /// an announcement calls the store.
     os: &'static str,
 }
 
-impl KeyringCredentials {
-    /// Credentials read from the OS store and the process environment, as
-    /// the real installation reads them.
+/// What Leviath's own settings said, or why they could not be read.
+type LayerA = Result<UserCreds, String>;
+
+impl LayeredCredentials {
+    /// Credentials in `scope`, with PolyWright's items in the OS store, the
+    /// process environment, and Leviath's keychain opened by
+    /// `leviath_keychain` (`None` never opens it).
     ///
-    /// Nothing touches the OS store until a key is looked up or stored, so
-    /// this is safe to build on any thread.
-    pub fn system() -> Self {
-        Self::system_in(KeyScope::real())
+    /// Nothing is read until a credential is asked for, so this is safe to
+    /// build on any thread.
+    pub fn system_in(scope: CredsScope, leviath_keychain: Option<LeviathKeychain>) -> Self {
+        Self::new(
+            scope,
+            Box::new(stores::platform_store),
+            Box::new(stores::process_env),
+            leviath_keychain,
+        )
     }
 
-    /// [`KeyringCredentials::system`], limited to `scope`.
-    pub fn system_in(scope: KeyScope) -> Self {
-        Self::new(Box::new(platform_store), Box::new(process_env)).in_scope(scope)
-    }
-
-    /// Credentials kept in `store`, such as keyring-core's mock store, with
-    /// environment variables read through `env`.
-    pub fn with_store(store: Arc<CredentialStore>, env: EnvReader) -> Self {
-        Self::new(Box::new(move || Ok(Arc::clone(&store))), env)
-    }
-
-    /// Credentials in whatever store `open` opens, with environment variables
-    /// read through `env`, as the real installation reads them.
-    pub fn new(open: StoreOpener, env: EnvReader) -> Self {
+    /// Credentials in `scope`, with PolyWright's items in whatever store
+    /// `open` opens, environment variables read through `env`, and Leviath's
+    /// keychain opened by `leviath_keychain`.
+    pub fn new(
+        scope: CredsScope,
+        open: StoreOpener,
+        env: EnvReader,
+        leviath_keychain: Option<LeviathKeychain>,
+    ) -> Self {
         Self {
+            scope,
             open,
             env,
-            scope: KeyScope::real(),
+            leviath_keychain,
             announce: Mutex::new(None),
+            own: Mutex::new(BTreeMap::new()),
             slow_after: SLOW_READ,
             os: std::env::consts::OS,
         }
@@ -175,175 +201,204 @@ impl KeyringCredentials {
         }
     }
 
-    /// These credentials, using only what `scope` allows.
-    pub fn in_scope(self, scope: KeyScope) -> Self {
-        Self { scope, ..self }
+    /// The scope these credentials read in.
+    pub fn scope(&self) -> &CredsScope {
+        &self.scope
     }
 
-    /// Delete PolyWright's own item in this scope, for resetting a sandbox.
-    /// Answers whether there was one.
-    pub fn forget(&self) -> Result<bool, CredentialError> {
-        let service = self.scope.own_service();
-        let deleted = (self.open)().and_then(|store| delete_password(store.as_ref(), service));
-        deleted.map_err(|error| {
-            CredentialError::StoreUnavailable(format!(
-                "could not delete the key in the OS credential store ({service}, {META_ACCOUNT}): {error}"
-            ))
+    /// Delete every one of PolyWright's own items in this scope, for
+    /// resetting a sandbox. Answers whether there were any.
+    pub fn forget_own(&self) -> Result<bool, CredentialError> {
+        let mut any = false;
+        for provider in own_providers() {
+            any |= self.forget(provider)?;
+        }
+        Ok(any)
+    }
+
+    /// How reads are watched just now.
+    fn watch(&self) -> Watch {
+        Watch {
+            announce: self
+                .announce
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+            after: self.slow_after,
+            os: self.os,
+        }
+    }
+
+    /// Leviath's keychain, its reads watched, or why it cannot be opened.
+    fn leviath_store(&self) -> Result<Arc<dyn leviath_core::CredentialStore>, String> {
+        let open = self
+            .leviath_keychain
+            .as_ref()
+            .ok_or_else(|| "this scope never reads Leviath's keychain".to_string())?;
+        let inner = open()?;
+        Ok(Arc::new(WatchedStore {
+            inner,
+            watch: self.watch(),
+        }))
+    }
+
+    /// Layer A: what Leviath's own settings say, as `lev` reads them.
+    fn layer_a(&self) -> LayerA {
+        let Some(data_dir) = self.scope.leviath_data_dir.clone() else {
+            return Err("there is no home folder to find Leviath's settings in".to_string());
+        };
+        let env = |name: &str| (self.env)(name);
+        let keychain = || self.leviath_store();
+        let source = UserCredsSource {
+            data_dir,
+            config_path: None,
+            env: self
+                .scope
+                .env
+                .then_some(&env as &dyn Fn(&str) -> Option<String>),
+            keychain: self.leviath_keychain.as_ref().map(|_| {
+                &keychain as &dyn Fn() -> Result<Arc<dyn leviath_core::CredentialStore>, String>
+            }),
+        };
+        load_user_creds(&source).map_err(|error| error.to_string())
+    }
+
+    /// The sign-ins layer A holds, from Leviath's grants file, or its
+    /// keychain in keychain mode. Empty when none can be read.
+    fn grants(&self, a: &UserCreds) -> ProviderAuthStore {
+        let keychain = match a.credential_store {
+            CredentialStoreKind::Keychain => self.leviath_store().ok(),
+            CredentialStoreKind::File => None,
+        };
+        ProviderAuthStore::load_with(&a.grants_path, keychain.as_deref()).unwrap_or_else(|error| {
+            tracing::warn!(%error, "Leviath's sign-ins could not be read");
+            ProviderAuthStore::default()
         })
     }
 
-    /// Look in each place `source` names, in order, stopping at the first key.
-    fn lookup(&self, source: CredentialSource) -> Lookup {
-        let mut store_error = None;
-        for place in places(&self.scope, source) {
-            match self.read(place) {
-                Ok(Some(found)) => {
-                    return Lookup {
-                        found: Some(found),
-                        store_error,
-                    };
-                }
-                Ok(None) => {}
-                Err(error) => store_error = Some(error),
-            }
+    /// PolyWright's own key for `provider`, `None` when there is none, or
+    /// why the store could not be read. Read from the OS store once and kept
+    /// until [`CredentialProvider::refresh`]; a store or forget through these
+    /// credentials keeps the kept copy right. A failed read is not kept.
+    fn own(&self, provider: &str) -> Result<Option<Secret>, String> {
+        if let Some(kept) = self.own_kept().get(provider) {
+            return Ok(kept.clone());
         }
-        Lookup {
-            found: None,
-            store_error,
-        }
-    }
-
-    /// The key at `place`, `None` when there is none, or why the store could
-    /// not be read.
-    fn read(&self, place: Place<'_>) -> Result<Option<(Secret, KeyOrigin)>, String> {
-        match place {
-            Place::Item(service, origin) => Ok(self.read_item(service)?.map(|key| (key, origin))),
-            Place::Var(name) => {
-                Ok(usable((self.env)(name))
-                    .map(|key| (key, KeyOrigin::Environment(name.to_string()))))
-            }
-        }
-    }
-
-    /// The key filed under `service`, if there is one.
-    fn read_item(&self, service: &str) -> Result<Option<Secret>, String> {
-        let read = || {
+        let service = self.scope.own_service();
+        let account = provider_account(provider);
+        let what = format!("{service}, {account}");
+        let read = self.watch().read(&what, &|| {
             let store = (self.open)()?;
-            interpret_get(
-                store
-                    .build(service, META_ACCOUNT, None)
-                    .and_then(|entry| entry.get_password()),
-            )
-        };
-        let announce = self
-            .announce
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        match announce {
-            Some(announce) => {
-                let text = slow_read_text(service, self.os);
-                watched(self.slow_after, Box::new(move || announce(text)), &read)
+            get_password(store.as_ref(), service, &account)
+        });
+        if let Ok(found) = &read {
+            self.own_kept().insert(provider.to_string(), found.clone());
+        }
+        read
+    }
+
+    /// PolyWright's own keys as last read, locked.
+    fn own_kept(&self) -> MutexGuard<'_, BTreeMap<String, Option<Secret>>> {
+        self.own.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What is set up for `provider`, given layer A as `a`.
+    fn status_in(&self, a: &LayerA, provider: &str) -> ProviderCredential {
+        if let Ok(a) = a {
+            if let Some(origin) = a.origins.get(provider) {
+                return ProviderCredential::Key {
+                    origin: origin_of(origin),
+                };
             }
-            None => read(),
+            if signs_in(provider) {
+                return self.sign_in_status(a, provider);
+            }
+        }
+        match self.own(provider) {
+            Ok(Some(_)) => ProviderCredential::Key {
+                origin: KeyOrigin::PolyWrightKeychain,
+            },
+            Ok(None) => ProviderCredential::Missing {
+                detail: self.missing(a, provider),
+            },
+            Err(error) => ProviderCredential::StoreUnavailable {
+                detail: format!(
+                    "The OS credential store could not be read ({error}). Unlock it, then try \
+                     again."
+                ),
+            },
         }
     }
 
-    /// What the Setup panel says about the key.
-    fn describe(
-        &self,
-        source: CredentialSource,
-        found: Option<&KeyOrigin>,
-        store_error: Option<&str>,
-    ) -> String {
-        let own = self.scope.own_service();
-        match (found, store_error) {
-            (Some(KeyOrigin::LeviathKeychain), _) => format!(
-                "Using Leviath's key from the OS credential store ({LEVIATH_SERVICE}, \
-                 {META_ACCOUNT}). {LEVIATH_READS_KEYCHAIN}"
-            ),
-            (Some(KeyOrigin::LeviathFile), _) => {
-                "Using the key in Leviath's own credentials file.".to_string()
-            }
-            (Some(KeyOrigin::PolyWrightKeychain), _) => format!(
-                "Using PolyWright's own key from the OS credential store ({own}, {META_ACCOUNT})."
-            ),
-            (Some(KeyOrigin::Environment(name)), None) => format!("Using the key in {name}."),
-            (Some(KeyOrigin::Environment(name)), Some(error)) => format!(
-                "Using the key in {name}. The OS credential store could not be read ({error})."
-            ),
-            (None, error) => self.missing(source, error),
+    /// Whether `provider`, a sign-in, is signed in, by layer A.
+    fn sign_in_status(&self, a: &UserCreds, provider: &str) -> ProviderCredential {
+        let grant = a
+            .creds
+            .iter()
+            .any(|creds| creds.name == provider)
+            .then(|| self.grants(a).get(provider).cloned())
+            .flatten();
+        match grant {
+            Some(grant) => ProviderCredential::Grant {
+                account: grant.email.or(grant.account_id),
+                plan: grant.plan_type,
+            },
+            None => ProviderCredential::Missing {
+                detail: format!("Not signed in to {}.", name_of(provider)),
+            },
         }
     }
 
-    /// What to say when no key was found for `source`.
-    fn missing(&self, source: CredentialSource, store_error: Option<&str>) -> String {
-        let own = self.scope.own_service();
-        match (source, store_error, self.scope.leviath, self.scope.env) {
-            (CredentialSource::Leviath, None, Some(leviath), _) => format!(
-                "No API key found: there is no Leviath item in the OS credential store \
-                 ({leviath}, {META_ACCOUNT}) and {SHARED_KEY_ENV} is not set. \
-                 {LEVIATH_KEEPS_FILES} Or enter a key in Settings."
+    /// What to say when nothing is set up for `provider`.
+    fn missing(&self, a: &LayerA, provider: &str) -> String {
+        let name = name_of(provider);
+        let env = providers::entry(provider)
+            .and_then(|entry| entry.env_var)
+            .filter(|_| self.scope.env)
+            .map(|var| format!(", {var} is not set"))
+            .unwrap_or_default();
+        match a {
+            Ok(_) => format!(
+                "No {name} key found: none in Leviath's settings{env}, and none saved in \
+                 PolyWright."
             ),
-            (CredentialSource::Leviath, None, None, _) => {
-                "No API key found: the sandbox doesn't read Leviath's item in the OS \
-                 credential store or keys in the environment. Enter a key in Settings."
-                    .to_string()
-            }
-            (CredentialSource::Leviath, Some(error), _, _) => format!(
-                "The OS credential store could not be read ({error}), and {SHARED_KEY_ENV} is \
-                 not set. Unlock the credential store, or set {SHARED_KEY_ENV}."
+            Err(error) => format!(
+                "No {name} key found: Leviath's settings could not be read ({error}){env}, and \
+                 none is saved in PolyWright."
             ),
-            (CredentialSource::PolyWright, None, _, true) => format!(
-                "No API key found: {OWN_KEY_ENV} is not set and there is no PolyWright item in \
-                 the OS credential store ({own}, {META_ACCOUNT}). Enter a key in Settings, or \
-                 set {OWN_KEY_ENV}."
-            ),
-            (CredentialSource::PolyWright, None, _, false) => format!(
-                "No API key found: there is no PolyWright item for the sandbox in the \
-                 OS credential store ({own}, {META_ACCOUNT}). Enter a key in Settings."
-            ),
-            (CredentialSource::PolyWright, Some(error), _, true) => format!(
-                "{OWN_KEY_ENV} is not set, and the OS credential store could not be read \
-                 ({error}). Unlock the credential store, or set {OWN_KEY_ENV}."
-            ),
-            (CredentialSource::PolyWright, Some(error), _, false) => format!(
-                "The OS credential store could not be read ({error}). Unlock the credential \
-                 store."
-            ),
+        }
+    }
+
+    /// The key for `provider`: layer A's, else PolyWright's own.
+    fn key_in(&self, a: &LayerA, provider: &str) -> Result<Secret, CredentialError> {
+        let from_a = a.as_ref().ok().and_then(|a| {
+            a.creds
+                .iter()
+                .find(|creds| creds.name == provider)
+                .and_then(|creds| stores::usable(creds.api_key.clone()))
+        });
+        if let Some(key) = from_a {
+            return Ok(key);
+        }
+        match self.own(provider) {
+            Ok(Some(key)) => Ok(key),
+            Ok(None) => Err(CredentialError::Missing(self.missing(a, provider))),
+            Err(error) => Err(CredentialError::StoreUnavailable(error)),
         }
     }
 }
 
-impl CredentialProvider for KeyringCredentials {
-    fn status(&self, source: CredentialSource) -> CredentialStatus {
-        let lookup = self.lookup(source);
-        let found = lookup.found.map(|(_, origin)| origin);
-        let detail = self.describe(source, found.as_ref(), lookup.store_error.as_deref());
-        CredentialStatus {
-            source,
-            found,
-            detail,
-        }
+impl CredentialProvider for LayeredCredentials {
+    fn provider_status(&self, provider: &str) -> ProviderCredential {
+        self.status_in(&self.layer_a(), provider)
     }
 
-    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
-        let Lookup { found, store_error } = self.lookup(source);
-        if let Some((key, _)) = found {
-            return Ok(key);
-        }
-        let detail = self.describe(source, None, store_error.as_deref());
-        Err(match store_error {
-            Some(_) => CredentialError::StoreUnavailable(detail),
-            None => CredentialError::Missing(detail),
-        })
+    fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+        self.key_in(&self.layer_a(), provider)
     }
 
-    fn announce_slow_reads(&self, announce: SlowRead) {
-        *self.announce.lock().unwrap_or_else(PoisonError::into_inner) = Some(announce);
-    }
-
-    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
+    /// Store `key` as PolyWright's own for `provider` (layer B).
+    fn store_for(&self, provider: &str, key: &Secret) -> Result<KeyOrigin, CredentialError> {
         let value = key.expose().trim();
         if value.is_empty() {
             return Err(CredentialError::Missing(
@@ -351,148 +406,170 @@ impl CredentialProvider for KeyringCredentials {
             ));
         }
         let service = self.scope.own_service();
-        let saved = (self.open)().and_then(|store| set_password(store.as_ref(), service, value));
-        saved.map_err(|error| {
+        let account = provider_account(provider);
+        let saved =
+            (self.open)().and_then(|store| set_password(store.as_ref(), service, &account, value));
+        // Whatever happened, the next read asks the store what it now holds.
+        self.own_kept().remove(provider);
+        saved.map(|()| KeyOrigin::PolyWrightKeychain).map_err(|error| {
             CredentialError::StoreUnavailable(format!(
-                "could not save the key in the OS credential store ({service}, {META_ACCOUNT}): {error}"
+                "could not save the key in the OS credential store ({service}, {account}): {error}"
             ))
         })
     }
-}
 
-/// What a slow read of the item filed under `service` is announced with, in
-/// the words for `os`.
-pub fn slow_read_text(service: &str, os: &str) -> String {
-    match os {
-        "macos" => format!(
-            "Reading the Meta key from the keychain ({service}): approve the macOS prompt if \
-             one appears."
-        ),
-        _ => format!(
-            "Reading the Meta key from the OS credential store ({service}): approve the \
-             system prompt if one appears."
-        ),
+    /// Forget PolyWright's own key for `provider` (layer B).
+    fn forget(&self, provider: &str) -> Result<bool, CredentialError> {
+        let service = self.scope.own_service();
+        let account = provider_account(provider);
+        let deleted =
+            (self.open)().and_then(|store| delete_password(store.as_ref(), service, &account));
+        self.own_kept().remove(provider);
+        deleted.map_err(|error| {
+            CredentialError::StoreUnavailable(format!(
+                "could not delete the key in the OS credential store ({service}, {account}): \
+                 {error}"
+            ))
+        })
     }
-}
 
-/// Run `read`, calling `announce` (on a thread of its own) if it is still
-/// running after `after`.
-fn watched<T>(after: Duration, announce: Box<dyn FnOnce() + Send>, read: &dyn Fn() -> T) -> T {
-    let (done, finished) = mpsc::channel::<()>();
-    let watcher = std::thread::spawn(move || {
-        if finished.recv_timeout(after) == Err(RecvTimeoutError::Timeout) {
-            announce();
+    /// Read PolyWright's own keys from the OS store again on the next read.
+    fn refresh(&self) {
+        self.own_kept().clear();
+    }
+
+    /// Layer A's providers (a sign-in only while signed in), with
+    /// PolyWright's own keys filling the gaps, and Leviath's routing.
+    fn secrets(&self) -> Result<ProviderSecrets, CredentialError> {
+        let a = self.layer_a();
+        let mut secrets = ProviderSecrets {
+            reread_cheaply: true,
+            ..ProviderSecrets::default()
+        };
+        match &a {
+            Ok(a) => {
+                let grants = a
+                    .creds
+                    .iter()
+                    .any(|creds| signs_in(&creds.name))
+                    .then(|| self.grants(a));
+                secrets.entries = a
+                    .creds
+                    .iter()
+                    .filter(|creds| {
+                        !signs_in(&creds.name)
+                            || grants
+                                .as_ref()
+                                .is_some_and(|g| g.get(&creds.name).is_some())
+                    })
+                    .map(|creds| ProviderSecret {
+                        provider: creds.name.clone(),
+                        api_key: stores::usable(creds.api_key.clone()),
+                        base_url: creds.base_url.clone(),
+                        options: creds.options.clone().into_iter().collect(),
+                    })
+                    .collect();
+                secrets.routing = routing(a);
+                secrets.reread_cheaply = a.credential_store == CredentialStoreKind::File;
+                secrets.capability_cache = Some(a.capability_cache.clone());
+            }
+            Err(error) => tracing::warn!(%error, "Leviath's settings could not be read"),
         }
-    });
-    let value = read();
-    drop(done);
-    // The watcher returns as soon as `done` is dropped, unless it is
-    // announcing, which takes no time.
-    let _ = watcher.join();
-    value
+        let mut unreadable = None;
+        for provider in own_providers() {
+            if secrets
+                .entries
+                .iter()
+                .any(|entry| entry.provider == provider)
+            {
+                continue;
+            }
+            match self.own(provider) {
+                Ok(Some(key)) => secrets.entries.push(ProviderSecret {
+                    provider: provider.to_string(),
+                    api_key: Some(key),
+                    base_url: None,
+                    options: BTreeMap::new(),
+                }),
+                Ok(None) => {}
+                Err(error) => unreadable = Some(error),
+            }
+        }
+        match (secrets.entries.is_empty(), unreadable) {
+            (true, Some(error)) => Err(CredentialError::StoreUnavailable(error)),
+            _ => Ok(secrets),
+        }
+    }
+
+    /// Every key in either layer and every sign-in's tokens, hidden
+    /// providers included.
+    fn all_keys(&self) -> Vec<Secret> {
+        let a = self.layer_a();
+        let mut keys: Vec<Secret> = Vec::new();
+        if let Ok(a) = &a {
+            keys.extend(
+                a.creds
+                    .iter()
+                    .filter_map(|creds| stores::usable(creds.api_key.clone())),
+            );
+            if a.creds.iter().any(|creds| signs_in(&creds.name)) {
+                for (_, grant) in self.grants(a).entries() {
+                    let tokens = [grant.access_token, grant.refresh_token, grant.id_token];
+                    keys.extend(tokens.into_iter().filter_map(|t| stores::usable(Some(t))));
+                }
+            }
+        }
+        keys.extend(
+            own_providers()
+                .into_iter()
+                .filter_map(|provider| self.own(provider).ok().flatten()),
+        );
+        keys
+    }
+
+    fn announce_slow_reads(&self, announce: SlowRead) {
+        *self.announce.lock().unwrap_or_else(PoisonError::into_inner) = Some(announce);
+    }
 }
 
-/// Where a key may be.
-enum Place<'a> {
-    /// An item in the OS credential store, under this service.
-    Item(&'a str, KeyOrigin),
-    /// An environment variable.
-    Var(&'static str),
+/// The providers PolyWright keeps a key of its own for: every catalog
+/// provider that takes one, shown or not.
+fn own_providers() -> Vec<&'static str> {
+    providers::CATALOG
+        .iter()
+        .filter(|entry| entry.auth == ProviderAuth::ApiKey)
+        .map(|entry| entry.id)
+        .collect()
 }
 
-/// What a lookup found.
-struct Lookup {
-    /// The key and where it was, when one was found.
-    found: Option<(Secret, KeyOrigin)>,
-    /// Why the OS store could not be read, when it could not.
-    store_error: Option<String>,
+/// The name to say for `provider`: its catalog name, or its id.
+fn name_of(provider: &str) -> &str {
+    providers::entry(provider).map_or(provider, |entry| entry.name)
 }
 
-/// Where `source` looks in `scope`, in order.
-fn places(scope: &KeyScope, source: CredentialSource) -> Vec<Place<'_>> {
-    let var = |name| scope.env.then_some(Place::Var(name));
-    match source {
-        CredentialSource::Leviath => scope
-            .leviath
-            .map(|service| Place::Item(service, KeyOrigin::LeviathKeychain))
-            .into_iter()
-            .chain(var(SHARED_KEY_ENV))
+/// Where a layer A key came from, as PolyWright says it.
+fn origin_of(origin: &LeviathOrigin) -> KeyOrigin {
+    match origin {
+        LeviathOrigin::File => KeyOrigin::LeviathFile,
+        LeviathOrigin::Env(name) => KeyOrigin::Environment(name.clone()),
+        LeviathOrigin::Keychain => KeyOrigin::LeviathKeychain,
+    }
+}
+
+/// Leviath's routing defaults, as the backend carries them.
+fn routing(a: &UserCreds) -> RoutingDefaults {
+    let defaults = &a.defaults;
+    RoutingDefaults {
+        provider: Some(defaults.provider.clone()).filter(|p| !p.is_empty()),
+        provider_order: defaults.provider_order.clone(),
+        fallback_order: defaults
+            .fallback_order
+            .iter()
+            .map(ToString::to_string)
             .collect(),
-        CredentialSource::PolyWright => var(OWN_KEY_ENV)
-            .into_iter()
-            .chain([Place::Item(&scope.own, KeyOrigin::PolyWrightKeychain)])
-            .collect(),
+        override_model: defaults.override_model.clone(),
+        fallback_model: defaults.fallback_model.clone(),
     }
-}
-
-/// A value worth using as a key: trimmed, and not empty.
-fn usable(value: Option<String>) -> Option<Secret> {
-    value
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .map(Secret::new)
-}
-
-/// "No such item" is an answer; every other failure means the store could not
-/// be read.
-fn interpret_get(result: keyring_core::Result<String>) -> Result<Option<Secret>, String> {
-    match result {
-        Ok(value) => Ok(usable(Some(value))),
-        Err(keyring_core::Error::NoEntry) => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// Write `key` to the item `service` names in `store`.
-fn set_password(store: &CredentialStore, service: &str, key: &str) -> Result<(), String> {
-    store
-        .build(service, META_ACCOUNT, None)
-        .and_then(|entry| entry.set_password(key))
-        .map_err(|error| error.to_string())
-}
-
-/// Delete the item `service` names in `store`; whether there was one.
-fn delete_password(store: &CredentialStore, service: &str) -> Result<bool, String> {
-    let deleted = store
-        .build(service, META_ACCOUNT, None)
-        .and_then(|entry| entry.delete_credential());
-    match deleted {
-        Ok(()) => Ok(true),
-        Err(keyring_core::Error::NoEntry) => Ok(false),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// The platform's credential store (Keychain, Credential Manager or the
-/// Secret Service), the one Leviath uses.
-///
-/// keyring 4 installs it as keyring-core's process default the first time it
-/// is asked, which builds a handle and reads nothing. Branch-free, so it
-/// covers the same on every OS whether or not the store is usable; what the
-/// answer means is decided by [`opened`].
-fn platform_store() -> Result<Arc<CredentialStore>, String> {
-    let init_error = keyring::Entry::store_status()
-        .as_ref()
-        .err()
-        .map(ToString::to_string);
-    opened(init_error, keyring_core::get_default_store())
-}
-
-/// The installed store, or why there is none.
-fn opened(
-    init_error: Option<String>,
-    store: Option<Arc<CredentialStore>>,
-) -> Result<Arc<CredentialStore>, String> {
-    match (store, init_error) {
-        (Some(store), _) => Ok(store),
-        (None, Some(error)) => Err(error),
-        (None, None) => Err("this system has no OS credential store".to_string()),
-    }
-}
-
-/// The process environment's value for `name`.
-fn process_env(name: &str) -> Option<String> {
-    std::env::var(name).ok()
 }
 
 #[cfg(test)]

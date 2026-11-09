@@ -196,6 +196,7 @@ impl Routed {
                     id,
                     name,
                     arguments,
+                    ..
                 } => {
                     calls.extend(route(name, arguments).map(|route| (id.as_str(), route)));
                 }

@@ -243,9 +243,6 @@ pub(crate) struct Service {
     /// How long a Project Agent turn may work inline before it is told to
     /// hand the rest to a task, in milliseconds.
     pub(crate) inline_ms: AtomicU64,
-    /// The input types of the Project Agent's model, by model id, once the
-    /// backend's catalog has said ([`crate::selector`]).
-    pub(crate) model_inputs: Mutex<BTreeMap<String, Vec<String>>>,
     /// What Leviath reported the last time it was read: its models,
     /// providers and provider order ([`crate::deeper`]).
     pub(crate) known_models: Mutex<Option<Arc<crate::capabilities::Snapshot>>>,
@@ -321,7 +318,6 @@ impl Service {
             advancing: Mutex::new(()),
             panel_offer: Mutex::new(crate::gaps::Offer::default()),
             inline_ms: AtomicU64::new(INLINE_MS),
-            model_inputs: Mutex::new(BTreeMap::new()),
             known_models: Mutex::new(None),
             leviath_mime: Mutex::new(None),
             settings_warned: AtomicBool::new(false),

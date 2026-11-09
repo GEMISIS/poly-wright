@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use crate::capability::{ProviderAuth, ProviderInfo};
 use crate::decision::AutonomyLevel;
 use crate::panel::PanelStorage;
-use crate::settings::CredentialSource;
 
 /// Where an API key was found.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -77,18 +76,6 @@ pub struct SpecialistStanding {
     pub name: String,
     /// Where it stands.
     pub standing: ProviderPreference,
-}
-
-/// Whether the single legacy key is available, as the credential
-/// provider's legacy lookup finds it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CredentialStatus {
-    /// Where PolyWright looks for the key.
-    pub source: CredentialSource,
-    /// Where the key was found, or `None` when there is none.
-    pub found: Option<KeyOrigin>,
-    /// What the user can do about a missing key, or a note about the one found.
-    pub detail: String,
 }
 
 /// Whether Leviath is installed and usable.

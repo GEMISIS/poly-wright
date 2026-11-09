@@ -86,9 +86,7 @@ fn turn_request(text: &str) -> TurnRequest {
         context: vec![],
         history: vec![TurnItem::user(text)],
         tools: vec![],
-        model: "claude-opus-5.5".to_string(),
         models: vec!["claude-opus-5.5".to_string()],
-        input_types: vec![],
         blobs: BlobSource::default(),
         effort: Some("low".to_string()),
         max_output_tokens: Some(8192),
@@ -803,57 +801,17 @@ fn the_scripted_reasoner_counts_forgotten_credentials() {
 }
 
 #[test]
-fn credentials_with_a_key_report_and_return_it() {
+fn fake_credentials_made_with_a_key_hold_it_for_the_default_provider() {
     let key = Secret::new("sk-fake".to_string());
     let credentials = FakeCredentials::new(Some(key.clone()));
-    assert_eq!(
-        credentials.status(CredentialSource::PolyWright),
-        CredentialStatus {
-            source: CredentialSource::PolyWright,
-            found: Some(KeyOrigin::Environment("FAKE_KEY".to_string())),
-            detail: "a fake key".to_string(),
-        }
-    );
-    assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key));
-    assert_eq!(credentials.stored(), vec![]);
-}
-
-#[test]
-fn credentials_without_a_key_say_it_is_missing() {
-    let credentials = FakeCredentials::new(None);
-    assert_eq!(
-        credentials.status(CredentialSource::Leviath),
-        CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: None,
-            detail: "no fake key".to_string(),
-        }
-    );
-    assert_eq!(
-        credentials.key(CredentialSource::Leviath),
-        Err(CredentialError::Missing("no fake key".to_string()))
-    );
-}
-
-#[test]
-fn a_stored_key_is_recorded_and_found_afterwards() {
-    let credentials = FakeCredentials::new(None);
-    let first = Secret::new("sk-1".to_string());
-    let second = Secret::new("sk-2".to_string());
-    credentials.store(&first).unwrap();
-    credentials.store(&second).unwrap();
-    assert_eq!(credentials.stored(), vec![first, second.clone()]);
-    assert_eq!(credentials.key(CredentialSource::PolyWright), Ok(second));
-    assert_eq!(
-        credentials.status(CredentialSource::PolyWright).found,
-        Some(KeyOrigin::Environment("FAKE_KEY".to_string()))
-    );
+    assert_eq!(credentials.provider_key("openrouter"), Ok(key.clone()));
+    assert_eq!(credentials.all_keys(), vec![key]);
 }
 
 #[test]
 fn fake_credentials_keep_a_key_per_provider() {
     use polywright_core::setup::ProviderCredential;
-    let credentials = FakeCredentials::new(Some(Secret::new("old".to_string())));
+    let credentials = FakeCredentials::new(None);
     assert!(matches!(
         credentials.provider_status("openrouter"),
         ProviderCredential::Missing { .. }
@@ -890,12 +848,6 @@ fn fake_credentials_keep_a_key_per_provider() {
 #[test]
 fn the_fake_credentials_survive_poisoned_locks() {
     let credentials = FakeCredentials::new(None);
-    poison(&credentials.key);
-    poison(&credentials.stored);
-    let key = Secret::new("sk-1".to_string());
-    credentials.store(&key).unwrap();
-    assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key.clone()));
-    assert_eq!(credentials.stored(), vec![key]);
     poison(&credentials.by_provider);
     assert_eq!(credentials.forget("openrouter"), Ok(false));
     poison(&credentials.announce);
@@ -912,16 +864,6 @@ fn fake_credentials_announce_a_slow_read_once_asked_to() {
     credentials.announce_slow_reads(Arc::new(move |text| sink.lock().unwrap().push(text)));
     assert!(credentials.read_slowly("approve the prompt"));
     assert_eq!(*heard.lock().unwrap(), ["approve the prompt"]);
-}
-
-#[test]
-fn recorded_calls_never_show_a_key() {
-    let credentials = FakeCredentials::new(None);
-    credentials
-        .store(&Secret::new("sk-secret".to_string()))
-        .unwrap();
-    let shown = format!("{:?}", credentials.stored());
-    assert!(!shown.contains("sk-secret"), "{shown}");
 }
 
 #[tokio::test]

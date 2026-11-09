@@ -3,13 +3,13 @@
 //!
 //! `main.rs` hands [`build`] the real implementations (the `.polywright/`
 //! file store, git, the lander, the settings file, the OS credential store,
-//! Leviath and Meta's API); tests hand it fakes. What is decided here is the
-//! wiring itself: every part works on the same project root, the project's
-//! workspaces live in its own landing folder and Leviath's sidecar allows
-//! exactly their folder, the reasoner shares the credentials and settings
-//! the service uses, settings fall back to memory when the OS has no config
-//! directory, Meta's base URL can be overridden from the environment, and
-//! each project gets a stable Leviath window tag.
+//! Leviath, and the Project Agent's reasoner on Leviath's providers); tests
+//! hand it fakes. What is decided here is the wiring itself: every part works
+//! on the same project root, the project's workspaces live in its own landing
+//! folder and Leviath's sidecar allows exactly their folder, the reasoner
+//! shares the credentials the service uses, settings fall back
+//! to memory when the OS has no config directory, and each project gets a
+//! stable Leviath window tag.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,15 +22,10 @@ use polywright_core::settings::{MemorySettingsStore, SettingsStore};
 use polywright_core::store::StateStore;
 use polywright_core::vcs::Vcs;
 use polywright_leviath::LeviathConfig;
-use polywright_llm::{BASE_URL_ENV, DEFAULT_BASE_URL};
 use polywright_project_agent::ServiceParts;
 
-use crate::Env;
-
-/// Makes the Project Agent's reasoner from the service's credentials, its
-/// settings and the API's base URL.
-pub type MakeReasoner<'a> =
-    dyn Fn(Arc<dyn CredentialProvider>, Arc<dyn SettingsStore>, String) -> Arc<dyn Reasoner> + 'a;
+/// Makes the Project Agent's reasoner from the service's credentials.
+pub type MakeReasoner<'a> = dyn Fn(Arc<dyn CredentialProvider>) -> Arc<dyn Reasoner> + 'a;
 
 /// How the composition root makes each part.
 pub struct Makers<'a> {
@@ -71,9 +66,8 @@ pub const TEMPORARY_LANDING: &str = "polywright-landing";
 pub const NO_CONFIG_DIR: &str =
     "this system has no config directory, so settings last only until PolyWright exits";
 
-/// The parts for a service on `project`, made with `makers`. Reads
-/// [`BASE_URL_ENV`] from `env`.
-pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServiceParts {
+/// The parts for a service on `project`, made with `makers`.
+pub fn build(project: Project, makers: Makers<'_>) -> ServiceParts {
     let store = (makers.store)(&project.root);
     let vcs = (makers.vcs)(&project.root);
     let landing = makers
@@ -94,11 +88,7 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         lev: None,
         window: window_tag(&project.root),
     });
-    let reasoner = (makers.reasoner)(
-        Arc::clone(&credentials),
-        Arc::clone(&settings),
-        base_url(env),
-    );
+    let reasoner = (makers.reasoner)(Arc::clone(&credentials));
     ServiceParts {
         project,
         store,
@@ -112,15 +102,6 @@ pub fn build(project: Project, env: &dyn Env, makers: Makers<'_>) -> ServicePart
         surroundings: makers.surroundings,
         panel_camera: None,
         watch_poll: None,
-    }
-}
-
-/// Meta's API base URL: [`BASE_URL_ENV`] when it is set and not blank,
-/// otherwise [`DEFAULT_BASE_URL`].
-pub fn base_url(env: &dyn Env) -> String {
-    match env.var(BASE_URL_ENV) {
-        Some(url) if !url.trim().is_empty() => url.trim().to_string(),
-        _ => DEFAULT_BASE_URL.to_string(),
     }
 }
 

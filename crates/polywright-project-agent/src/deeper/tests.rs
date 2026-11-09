@@ -156,41 +156,17 @@ fn the_interview_degrades_with_what_is_connected() {
 }
 
 #[test]
-fn an_interview_turn_runs_on_the_chosen_models_and_asks_the_head_what_it_reads() {
+fn an_interview_turn_runs_on_the_chosen_models() {
     let unit = rig(muses(true)).unit();
     let creator = creator_of(&unit);
-    let mut text_only = crate::context::request(
+    let mut request = crate::context::request(
         &unit.service,
         creator,
         &[],
         polywright_backend::CancelToken::new(),
     );
-    unit.service.interview(&talk("a"), &mut text_only);
-    assert_eq!(text_only.model, MUSE_WONDER);
-    assert_eq!(text_only.models, vec![MUSE_WONDER.to_string()]);
-    assert!(text_only.input_types.is_empty());
-    let mut with_media = crate::context::request(
-        &unit.service,
-        creator,
-        &[],
-        polywright_backend::CancelToken::new(),
-    );
-    with_media.input_types = vec!["image/*".to_string()];
-    with_media.model = "another".to_string();
-    unit.service.interview(&talk("b"), &mut with_media);
-    assert_eq!(with_media.model, MUSE_WONDER);
-    assert_eq!(with_media.input_types, vec!["text/*".to_string()]);
-    // A turn already on the head keeps what it reads.
-    let mut kept = crate::context::request(
-        &unit.service,
-        creator,
-        &[],
-        polywright_backend::CancelToken::new(),
-    );
-    kept.model = MUSE_WONDER.to_string();
-    kept.input_types = vec!["image/*".to_string()];
-    unit.service.interview(&talk("a"), &mut kept);
-    assert_eq!(kept.input_types, vec!["image/*".to_string()]);
+    unit.service.interview(&talk("a"), &mut request);
+    assert_eq!(request.models, vec![MUSE_WONDER.to_string()]);
 }
 
 /// The Project Creator `unit` runs.

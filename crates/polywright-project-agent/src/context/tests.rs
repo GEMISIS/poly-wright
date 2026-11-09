@@ -155,6 +155,7 @@ fn dangling_calls_are_the_ones_without_a_result() {
         id: id.to_string(),
         name: "read_file".to_string(),
         arguments: json!({}),
+        thought_signature: None,
     };
     let result = |id: &str| TurnItem::ToolResult {
         id: id.to_string(),
@@ -229,6 +230,7 @@ fn tool_results_older_than_six_rounds_are_trimmed_in_the_request() {
             id: format!("c{round}"),
             name: "read_file".to_string(),
             arguments: json!({}),
+            thought_signature: None,
         });
         history.push(result(&format!("r{round}"), long.clone()));
     }
@@ -413,7 +415,7 @@ fn the_kinds_region_adds_the_agents_that_work_on_items() {
 }
 
 #[test]
-fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() {
+fn a_turn_with_a_picture_reads_its_bytes_from_the_cache() {
     use crate::tests::kinds::*;
     use crate::tests::support::Rig;
     let rig = Rig::new(Vec::new());
@@ -438,7 +440,6 @@ fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() 
         .service
         .agent(polywright_core::conversation::ConversationKind::ProjectAgent);
     let turn = request(&unit.service, agent, &records, CancelToken::new());
-    assert_eq!(turn.input_types, muse().input_types);
     let names: Vec<&str> = turn.context.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(
         names,
@@ -468,15 +469,6 @@ fn a_turn_with_a_picture_asks_the_models_input_types_and_reads_from_the_cache() 
     let picture = crate::tests::support::png();
     let sheet = crate::tests::kinds::part("sheet", "art/mira.png", "image/png", &picture).blob;
     assert_eq!(turn.blobs.fetch(&sheet).as_deref(), Some(&picture[..]));
-    let plain = [message(
-        Role::User,
-        MessageContent::Text { text: "hi".into() },
-    )];
-    let text_only = request(&unit.service, agent, &plain, CancelToken::new());
-    assert!(
-        text_only.input_types.is_empty(),
-        "never asked for text alone"
-    );
 }
 
 /// The region `name` of `turn`.

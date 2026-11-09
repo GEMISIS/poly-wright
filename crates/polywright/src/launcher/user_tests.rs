@@ -5,12 +5,10 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use polywright_backend::{CredentialError, CredentialProvider, CredentialStatus, KeyOrigin};
+use polywright_backend::{CredentialError, CredentialProvider, KeyOrigin};
 use polywright_core::capability::{ProviderAuth, ProviderInfo};
 use polywright_core::recents::MemoryRecentsStore;
-use polywright_core::settings::{
-    CredentialSource, MemorySettingsStore, SettingsError, SettingsStore,
-};
+use polywright_core::settings::{MemorySettingsStore, SettingsError, SettingsStore};
 use polywright_core::setup::{ProviderCredential, ProviderPreference};
 use polywright_core::{LauncherCommand, PickPurpose};
 use polywright_testkit::tracing_guard;
@@ -45,22 +43,6 @@ impl Keys {
 }
 
 impl CredentialProvider for Keys {
-    fn status(&self, source: CredentialSource) -> CredentialStatus {
-        CredentialStatus {
-            source,
-            found: None,
-            detail: String::new(),
-        }
-    }
-
-    fn key(&self, _: CredentialSource) -> Result<Secret, CredentialError> {
-        Err(CredentialError::Missing("none".to_string()))
-    }
-
-    fn store(&self, _: &Secret) -> Result<(), CredentialError> {
-        Ok(())
-    }
-
     fn provider_status(&self, provider: &str) -> ProviderCredential {
         match self.has(provider) {
             true => ProviderCredential::Key {
@@ -356,14 +338,6 @@ fn store(provider: &str) -> LauncherCommand {
         provider: provider.to_string(),
         key: key(),
     }
-}
-
-#[test]
-fn the_legacy_single_key_is_never_found() {
-    let keys = Keys::default();
-    assert_eq!(keys.status(CredentialSource::Leviath).found, None);
-    assert!(keys.key(CredentialSource::PolyWright).is_err());
-    assert!(keys.store(&key()).is_ok());
 }
 
 #[test]

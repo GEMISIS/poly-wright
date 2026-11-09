@@ -1,11 +1,14 @@
-//! The lookup orders, the store, and the honest status details, against
-//! keyring-core's in-memory mock store and a fake environment. Nothing here
-//! reads the OS credential store or the process environment's keys.
+//! Both layers, against a temporary Leviath home, Leviath's in-memory
+//! keychain, keyring-core's mock store and a fake environment. Nothing here
+//! reads the OS credential store, the real Leviath home or the process
+//! environment's keys.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use keyring_core::{Error, mock};
+use leviath_core::MemoryStore;
+use polywright_core::profile::BaseDirs;
 
 use super::*;
 
@@ -23,466 +26,503 @@ fn store() -> Arc<CredentialStore> {
     mock::Store::new().expect("a mock store")
 }
 
-/// Put `value` in `store` under `service`.
-fn put(store: &Arc<CredentialStore>, service: &str, value: &str) {
-    store
-        .build(service, META_ACCOUNT, None)
-        .and_then(|e| e.set_password(value))
-        .expect("set a mock item");
+/// PolyWright's own items are filed under this service in the tests.
+const OWN: &str = "dev.polywright.app.test";
+
+/// Put `value` in `store` as PolyWright's own key for `provider`.
+fn put(store: &Arc<CredentialStore>, provider: &str, value: &str) {
+    set_password(store.as_ref(), OWN, &provider_account(provider), value).expect("set a mock item");
 }
 
-/// What `store` holds under `service`, if anything.
-fn get(store: &Arc<CredentialStore>, service: &str) -> Option<String> {
-    store
-        .build(service, META_ACCOUNT, None)
-        .and_then(|e| e.get_password())
-        .ok()
-}
-
-/// Make the next operation on `service`'s item fail as a locked store would.
-fn lock(store: &Arc<CredentialStore>, service: &str) {
-    let entry = store.build(service, META_ACCOUNT, None).expect("an entry");
+/// Make the next operation on `provider`'s own item fail as a locked store
+/// would.
+fn lock(store: &Arc<CredentialStore>, provider: &str) {
+    let entry = store
+        .build(OWN, &provider_account(provider), None)
+        .expect("an entry");
     let cred: &mock::Cred = entry.as_any().downcast_ref().expect("a mock credential");
     cred.set_error(Error::NoStorageAccess(Box::new(std::io::Error::other(
         "the keychain is locked",
     ))));
 }
 
-fn creds(store: &Arc<CredentialStore>, vars: &[(&str, &str)]) -> KeyringCredentials {
-    KeyringCredentials::with_store(Arc::clone(store), env(vars))
+/// A Leviath home holding `config` (when given) and `grants`.
+fn home(config: Option<&str>, grants: Option<&str>) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    if let Some(config) = config {
+        std::fs::write(dir.path().join("config.toml"), config).unwrap();
+    }
+    if let Some(grants) = grants {
+        std::fs::write(dir.path().join("provider-auth.json"), grants).unwrap();
+    }
+    dir
 }
 
-/// Credentials whose store can never be opened, counting how often it is tried.
-fn unopenable(opens: &Arc<AtomicUsize>, vars: &[(&str, &str)]) -> KeyringCredentials {
-    let opens = Arc::clone(opens);
-    KeyringCredentials::new(
-        Box::new(move || {
-            opens.fetch_add(1, Ordering::SeqCst);
-            Err("no Secret Service is running".to_string())
-        }),
+/// The scope of a test: `home` as Leviath's data folder.
+fn scope(home: &tempfile::TempDir, env: bool) -> CredsScope {
+    CredsScope {
+        leviath_data_dir: Some(home.path().to_path_buf()),
+        env,
+        own_service: OWN.to_string(),
+    }
+}
+
+/// Credentials over `home`, `store`, `vars`, and Leviath's keychain `keychain`.
+fn creds(
+    home: &tempfile::TempDir,
+    store: &Arc<CredentialStore>,
+    vars: &[(&str, &str)],
+    keychain: Option<Arc<MemoryStore>>,
+) -> LayeredCredentials {
+    let store = Arc::clone(store);
+    let keychain = keychain.map(|keychain| {
+        Box::new(move || Ok(Arc::clone(&keychain) as Arc<dyn leviath_core::CredentialStore>))
+            as LeviathKeychain
+    });
+    LayeredCredentials::new(
+        scope(home, true),
+        Box::new(move || Ok(Arc::clone(&store))),
         env(vars),
+        keychain,
     )
 }
 
-#[test]
-fn leviath_mode_prefers_leviaths_item_and_says_how_leviath_reads_it() {
-    let store = store();
-    put(&store, LEVIATH_SERVICE, "  lev-key\n");
-    let creds = creds(&store, &[(SHARED_KEY_ENV, "env-key")]);
+/// Credentials whose own store can never be opened.
+fn unopenable(home: &tempfile::TempDir) -> LayeredCredentials {
+    LayeredCredentials::new(
+        scope(home, true),
+        Box::new(|| Err("no Secret Service is running".to_string())),
+        env(&[]),
+        None,
+    )
+}
 
-    assert_eq!(
-        creds
-            .key(CredentialSource::Leviath)
-            .map(|k| k.expose().to_string()),
-        Ok("lev-key".to_string()),
-        "the item wins, trimmed"
-    );
-    let status = creds.status(CredentialSource::Leviath);
-    assert_eq!(status.source, CredentialSource::Leviath);
-    assert_eq!(status.found, Some(KeyOrigin::LeviathKeychain));
-    assert_eq!(
-        status.detail,
-        "Using Leviath's key from the OS credential store (dev.leviath.lev, provider/meta). \
-         Leviath itself reads this item only when its `[security] credential_store = \
-         \"keychain\"`; `lev auth migrate` moves its keys there."
-    );
+/// A grant as Leviath's grants file holds it.
+fn grant(email: Option<&str>) -> String {
+    let email = email.map_or("null".to_string(), |email| format!("\"{email}\""));
+    format!(
+        "{{\"access_token\":\"acc-tok\",\"refresh_token\":\"ref-tok\",\"id_token\":\"id-tok\",\
+         \"account_id\":\"acct\",\"plan_type\":\"plus\",\"email\":{email}}}"
+    )
+}
+
+/// What `secrets` lists, by provider.
+fn listed(secrets: &ProviderSecrets) -> Vec<(String, Option<String>)> {
+    secrets
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.provider.clone(),
+                entry.api_key.as_ref().map(|key| key.expose().to_string()),
+            )
+        })
+        .collect()
 }
 
 #[test]
-fn leviath_mode_falls_back_to_meta_ai_api_key() {
+fn leviaths_file_wins_and_polywrights_own_fills_the_gaps() {
+    let home = home(Some("openrouter_api_key = \"or-file\"\n"), None);
     let store = store();
-    let creds = creds(&store, &[(SHARED_KEY_ENV, "env-key"), (OWN_KEY_ENV, "own")]);
+    put(&store, "openrouter", "or-own");
+    put(&store, "meta", "  meta-own\n");
+    let creds = creds(&home, &store, &[], None);
     assert_eq!(
-        creds
-            .key(CredentialSource::Leviath)
-            .map(|k| k.expose().to_string()),
-        Ok("env-key".to_string())
-    );
-    let status = creds.status(CredentialSource::Leviath);
-    assert_eq!(
-        status.found,
-        Some(KeyOrigin::Environment("META_AI_API_KEY".to_string()))
-    );
-    assert_eq!(status.detail, "Using the key in META_AI_API_KEY.");
-}
-
-#[test]
-fn leviath_mode_with_nothing_explains_where_leviath_keeps_keys() {
-    let store = store();
-    // A PolyWright-only key is not where Leviath mode looks.
-    let creds = creds(&store, &[(OWN_KEY_ENV, "own"), (SHARED_KEY_ENV, "   ")]);
-    let expected = "No API key found: there is no Leviath item in the OS credential store \
-         (dev.leviath.lev, provider/meta) and META_AI_API_KEY is not set. Leviath keeps its \
-         keys in its own config file unless `[security] credential_store = \"keychain\"` is \
-         set in ~/.leviath/config.toml; `lev auth migrate` moves them into the OS credential \
-         store, where PolyWright can share them. Or enter a key in Settings.";
-    assert_eq!(
-        creds.key(CredentialSource::Leviath),
-        Err(CredentialError::Missing(expected.to_string()))
-    );
-    assert_eq!(
-        creds.status(CredentialSource::Leviath),
-        CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: None,
-            detail: expected.to_string(),
+        creds.provider_status("openrouter"),
+        ProviderCredential::Key {
+            origin: KeyOrigin::LeviathFile
         }
     );
-}
-
-#[test]
-fn a_locked_store_is_not_a_missing_key() {
-    let store = store();
-    put(&store, LEVIATH_SERVICE, "lev-key");
-    lock(&store, LEVIATH_SERVICE);
-    let creds = creds(&store, &[]);
-    let expected = "The OS credential store could not be read (Couldn't access platform \
-         storage: the keychain is locked), and META_AI_API_KEY is not set. Unlock the \
-         credential store, or set META_AI_API_KEY.";
     assert_eq!(
-        creds.key(CredentialSource::Leviath),
-        Err(CredentialError::StoreUnavailable(expected.to_string()))
-    );
-
-    lock(&store, LEVIATH_SERVICE);
-    assert_eq!(
-        creds.status(CredentialSource::Leviath),
-        CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: None,
-            detail: expected.to_string(),
+        creds.provider_status("meta"),
+        ProviderCredential::Key {
+            origin: KeyOrigin::PolyWrightKeychain
         }
     );
+    assert_eq!(
+        creds.provider_key("openrouter").unwrap().expose(),
+        "or-file"
+    );
+    assert_eq!(creds.provider_key("meta").unwrap().expose(), "meta-own");
+    let secrets = creds.secrets().unwrap();
+    assert_eq!(
+        listed(&secrets),
+        [
+            ("openrouter".to_string(), Some("or-file".to_string())),
+            ("meta".to_string(), Some("meta-own".to_string())),
+        ]
+    );
+    assert!(secrets.reread_cheaply, "file mode is cheap to read again");
+    assert_eq!(
+        secrets.capability_cache,
+        Some(home.path().join("model_capabilities.json"))
+    );
+    assert_eq!(secrets.routing.provider.as_deref(), Some("anthropic"));
+    let keys: Vec<String> = creds
+        .all_keys()
+        .iter()
+        .map(|key| key.expose().to_string())
+        .collect();
+    assert_eq!(keys, ["or-file", "or-own", "meta-own"]);
 }
 
 #[test]
-fn a_locked_store_still_lets_the_environment_answer_and_says_so() {
+fn a_key_in_the_environment_counts_only_where_the_scope_allows() {
+    let home = home(None, None);
     let store = store();
-    lock(&store, LEVIATH_SERVICE);
-    let creds = creds(&store, &[(SHARED_KEY_ENV, "env-key")]);
-    let status = creds.status(CredentialSource::Leviath);
+    let vars = [("OPENROUTER_API_KEY", "or-env")];
+    let creds = creds(&home, &store, &vars, None);
     assert_eq!(
-        status.found,
-        Some(KeyOrigin::Environment("META_AI_API_KEY".to_string()))
-    );
-    assert_eq!(
-        status.detail,
-        "Using the key in META_AI_API_KEY. The OS credential store could not be read \
-         (Couldn't access platform storage: the keychain is locked)."
-    );
-}
-
-#[test]
-fn a_store_that_cannot_open_is_unavailable_in_either_mode() {
-    let opens = Arc::new(AtomicUsize::new(0));
-    let creds = unopenable(&opens, &[]);
-    assert_eq!(
-        creds.key(CredentialSource::Leviath),
-        Err(CredentialError::StoreUnavailable(
-            "The OS credential store could not be read (no Secret Service is running), and \
-             META_AI_API_KEY is not set. Unlock the credential store, or set META_AI_API_KEY."
-                .to_string()
-        ))
-    );
-    assert_eq!(
-        creds.key(CredentialSource::PolyWright),
-        Err(CredentialError::StoreUnavailable(
-            "POLYWRIGHT_META_AI_API_KEY is not set, and the OS credential store could not be \
-             read (no Secret Service is running). Unlock the credential store, or set \
-             POLYWRIGHT_META_AI_API_KEY."
-                .to_string()
-        ))
-    );
-    assert_eq!(
-        creds.store(&Secret::new("k".to_string())),
-        Err(CredentialError::StoreUnavailable(
-            "could not save the key in the OS credential store (dev.polywright.app, \
-             provider/meta): no Secret Service is running"
-                .to_string()
-        ))
-    );
-    assert_eq!(
-        creds.forget(),
-        Err(CredentialError::StoreUnavailable(
-            "could not delete the key in the OS credential store (dev.polywright.app, \
-             provider/meta): no Secret Service is running"
-                .to_string()
-        ))
-    );
-    assert_eq!(opens.load(Ordering::SeqCst), 4);
-}
-
-#[test]
-fn polywright_mode_reads_its_variable_first_without_touching_the_store() {
-    let opens = Arc::new(AtomicUsize::new(0));
-    let creds = unopenable(
-        &opens,
-        &[(OWN_KEY_ENV, "own-key"), (SHARED_KEY_ENV, "shared")],
-    );
-    assert_eq!(
-        creds
-            .key(CredentialSource::PolyWright)
-            .map(|k| k.expose().to_string()),
-        Ok("own-key".to_string())
-    );
-    assert_eq!(
-        creds.status(CredentialSource::PolyWright),
-        CredentialStatus {
-            source: CredentialSource::PolyWright,
-            found: Some(KeyOrigin::Environment(
-                "POLYWRIGHT_META_AI_API_KEY".to_string()
-            )),
-            detail: "Using the key in POLYWRIGHT_META_AI_API_KEY.".to_string(),
+        creds.provider_status("openrouter"),
+        ProviderCredential::Key {
+            origin: KeyOrigin::Environment("OPENROUTER_API_KEY".to_string())
         }
     );
-    assert_eq!(opens.load(Ordering::SeqCst), 0, "no keychain prompt");
-}
-
-#[test]
-fn polywright_mode_then_reads_its_own_item() {
-    let store = store();
-    put(&store, POLYWRIGHT_SERVICE, "pw-key");
-    put(&store, LEVIATH_SERVICE, "lev-key");
-    let creds = creds(&store, &[(SHARED_KEY_ENV, "shared")]);
-    assert_eq!(
-        creds
-            .key(CredentialSource::PolyWright)
-            .map(|k| k.expose().to_string()),
-        Ok("pw-key".to_string())
+    let sandboxed = LayeredCredentials::new(
+        scope(&home, false),
+        Box::new(move || Ok(Arc::clone(&store))),
+        env(&vars),
+        None,
     );
-    let status = creds.status(CredentialSource::PolyWright);
-    assert_eq!(status.found, Some(KeyOrigin::PolyWrightKeychain));
-    assert_eq!(
-        status.detail,
-        "Using PolyWright's own key from the OS credential store (dev.polywright.app, \
-         provider/meta)."
-    );
-}
-
-#[test]
-fn polywright_mode_with_nothing_says_where_to_put_a_key() {
-    let store = store();
-    put(&store, POLYWRIGHT_SERVICE, " ");
-    let creds = creds(&store, &[(SHARED_KEY_ENV, "shared")]);
-    assert_eq!(
-        creds.key(CredentialSource::PolyWright),
-        Err(CredentialError::Missing(
-            "No API key found: POLYWRIGHT_META_AI_API_KEY is not set and there is no \
-             PolyWright item in the OS credential store (dev.polywright.app, provider/meta). \
-             Enter a key in Settings, or set POLYWRIGHT_META_AI_API_KEY."
-                .to_string()
-        ))
-    );
-}
-
-#[test]
-fn storing_writes_only_polywrights_item() {
-    let store = store();
-    let creds = creds(&store, &[]);
-    creds
-        .store(&Secret::new(" first\n".to_string()))
-        .expect("stored");
-    assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("first"));
-    assert_eq!(get(&store, LEVIATH_SERVICE), None, "never Leviath's item");
-    creds
-        .store(&Secret::new("second".to_string()))
-        .expect("stored");
-    assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("second"));
-    assert_eq!(
-        creds
-            .key(CredentialSource::PolyWright)
-            .map(|k| k.expose().to_string()),
-        Ok("second".to_string())
-    );
-}
-
-#[test]
-fn an_empty_key_is_refused_before_anything_is_written() {
-    let store = store();
-    let creds = creds(&store, &[]);
-    assert_eq!(
-        creds.store(&Secret::new("  ".to_string())),
-        Err(CredentialError::Missing(
-            "the key is empty, so nothing was saved".to_string()
-        ))
-    );
-    assert_eq!(get(&store, POLYWRIGHT_SERVICE), None);
-}
-
-#[test]
-fn a_failed_write_names_the_item_it_could_not_save() {
-    let store = store();
-    let creds = creds(&store, &[]);
-    lock(&store, POLYWRIGHT_SERVICE);
-    assert_eq!(
-        creds.store(&Secret::new("k".to_string())),
-        Err(CredentialError::StoreUnavailable(
-            "could not save the key in the OS credential store (dev.polywright.app, \
-             provider/meta): Couldn't access platform storage: the keychain is locked"
-                .to_string()
-        ))
-    );
-}
-
-#[test]
-fn forgetting_deletes_only_polywrights_own_item() {
-    let store = store();
-    put(&store, POLYWRIGHT_SERVICE, "pw-key");
-    put(&store, LEVIATH_SERVICE, "lev-key");
-    let creds = creds(&store, &[]);
-    assert_eq!(creds.forget(), Ok(true));
-    assert_eq!(get(&store, POLYWRIGHT_SERVICE), None);
-    assert_eq!(get(&store, LEVIATH_SERVICE).as_deref(), Some("lev-key"));
-    assert_eq!(creds.forget(), Ok(false), "nothing left to delete");
-    put(&store, POLYWRIGHT_SERVICE, "pw-key");
-    lock(&store, POLYWRIGHT_SERVICE);
-    assert_eq!(
-        creds.forget(),
-        Err(CredentialError::StoreUnavailable(
-            "could not delete the key in the OS credential store (dev.polywright.app, \
-             provider/meta): Couldn't access platform storage: the keychain is locked"
-                .to_string()
-        ))
-    );
-}
-
-/// The sandbox's scope.
-fn sandbox() -> KeyScope {
-    let dirs = polywright_core::profile::BaseDirs {
-        data: Some(std::path::PathBuf::from("/data")),
-        ..Default::default()
+    let ProviderCredential::Missing { detail } = sandboxed.provider_status("openrouter") else {
+        panic!("the sandbox ignores the environment");
     };
-    KeyScope::for_profile(&Profile::sandbox(dirs).unwrap())
-}
-
-const SANDBOX_SERVICE: &str = "dev.polywright.app.profile.sandbox";
-
-#[test]
-fn the_real_scope_reads_both_items_and_the_environment() {
-    let real = KeyScope::for_profile(&Profile::real(Default::default()));
-    assert_eq!(real, KeyScope::real());
-    assert_eq!(real.own_service(), POLYWRIGHT_SERVICE);
-    assert_eq!(real.services(), vec![POLYWRIGHT_SERVICE, LEVIATH_SERVICE]);
+    assert_eq!(
+        detail,
+        "No OpenRouter key found: none in Leviath's settings, and none saved in PolyWright."
+    );
 }
 
 #[test]
-fn a_sandbox_scope_never_names_the_real_items() {
-    let scope = sandbox();
-    assert_eq!(scope.own_service(), SANDBOX_SERVICE);
-    assert_eq!(scope.services(), vec![SANDBOX_SERVICE]);
-    assert!(!scope.services().contains(&POLYWRIGHT_SERVICE));
-    assert!(!scope.services().contains(&LEVIATH_SERVICE));
+fn leviaths_keychain_is_read_only_in_keychain_mode_and_only_for_a_missing_key() {
+    let config = "openrouter_api_key = \"or-file\"\n[security]\ncredential_store = \"keychain\"\n";
+    let home = home(Some(config), None);
+    let keychain = Arc::new(MemoryStore::new());
+    leviath_core::CredentialStore::set(keychain.as_ref(), "provider/meta", "meta-chain").unwrap();
+    let creds = creds(&home, &store(), &[], Some(keychain));
+    assert_eq!(
+        creds.provider_status("meta"),
+        ProviderCredential::Key {
+            origin: KeyOrigin::LeviathKeychain
+        }
+    );
+    let secrets = creds.secrets().unwrap();
+    assert!(!secrets.reread_cheaply, "a keychain may prompt");
+    assert_eq!(listed(&secrets).len(), 2);
 }
 
 #[test]
-fn a_sandbox_never_reads_or_writes_the_real_items_or_env_keys() {
+fn a_keychain_that_cannot_be_opened_still_loads_the_file() {
+    let config = "openrouter_api_key = \"or-file\"\n[security]\ncredential_store = \"keychain\"\n";
+    let home = home(Some(config), None);
     let store = store();
-    put(&store, POLYWRIGHT_SERVICE, "real-pw");
-    put(&store, LEVIATH_SERVICE, "real-lev");
-    let vars = [(SHARED_KEY_ENV, "env-shared"), (OWN_KEY_ENV, "env-own")];
-    let creds = creds(&store, &vars).in_scope(sandbox());
-
-    let leviath = "No API key found: the sandbox doesn't read Leviath's item in the OS \
-         credential store or keys in the environment. Enter a key in Settings.";
-    assert_eq!(
-        creds.key(CredentialSource::Leviath),
-        Err(CredentialError::Missing(leviath.to_string()))
+    let creds = LayeredCredentials::new(
+        scope(&home, true),
+        Box::new(move || Ok(Arc::clone(&store))),
+        env(&[]),
+        Some(Box::new(|| Err("the keychain is locked".to_string()))),
     );
-    let own = "No API key found: there is no PolyWright item for the sandbox in the OS \
-         credential store (dev.polywright.app.profile.sandbox, provider/meta). Enter a key in \
-         Settings.";
-    assert_eq!(creds.status(CredentialSource::PolyWright).detail, own);
+    assert_eq!(listed(&creds.secrets().unwrap()).len(), 1);
+    // A scope that never reads Leviath's keychain says so if asked.
+    let never = creds_without_keychain(&home);
+    assert!(never.leviath_store().is_err());
+}
 
-    creds
-        .store(&Secret::new("sandbox-key".to_string()))
-        .unwrap();
-    assert_eq!(get(&store, SANDBOX_SERVICE).as_deref(), Some("sandbox-key"));
-    assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("real-pw"));
-    assert_eq!(get(&store, LEVIATH_SERVICE).as_deref(), Some("real-lev"));
-    let status = creds.status(CredentialSource::PolyWright);
-    assert_eq!(status.found, Some(KeyOrigin::PolyWrightKeychain));
-    assert_eq!(
-        status.detail,
-        "Using PolyWright's own key from the OS credential store \
-         (dev.polywright.app.profile.sandbox, provider/meta)."
-    );
-    assert_eq!(creds.forget(), Ok(true));
-    assert_eq!(get(&store, SANDBOX_SERVICE), None);
-    assert_eq!(get(&store, POLYWRIGHT_SERVICE).as_deref(), Some("real-pw"));
-    assert_eq!(get(&store, LEVIATH_SERVICE).as_deref(), Some("real-lev"));
+fn creds_without_keychain(home: &tempfile::TempDir) -> LayeredCredentials {
+    creds(home, &store(), &[], None)
 }
 
 #[test]
-fn a_sandbox_says_when_its_store_is_locked() {
-    let opens = Arc::new(AtomicUsize::new(0));
-    let locked = unopenable(&opens, &[]).in_scope(sandbox());
-    assert_eq!(
-        locked.key(CredentialSource::PolyWright),
-        Err(CredentialError::StoreUnavailable(
-            "The OS credential store could not be read (no Secret Service is running). Unlock \
-             the credential store."
-                .to_string()
-        ))
+fn a_chatgpt_sign_in_is_a_grant_and_lists_only_while_signed_in() {
+    let config = "[providers]\ncodex_enabled = true\n";
+    let signed_in = home(
+        Some(config),
+        Some(&format!(
+            "{{\"providers\":{{\"codex\":{}}}}}",
+            grant(Some("sam@example.com"))
+        )),
     );
+    let creds = creds(&signed_in, &store(), &[], None);
     assert_eq!(
-        locked.key(CredentialSource::Leviath),
-        Err(CredentialError::Missing(
-            "No API key found: the sandbox doesn't read Leviath's item in the OS \
-             credential store or keys in the environment. Enter a key in Settings."
-                .to_string()
-        ))
+        creds.provider_status("codex"),
+        ProviderCredential::Grant {
+            account: Some("sam@example.com".to_string()),
+            plan: Some("plus".to_string()),
+        }
     );
-}
+    let secrets = creds.secrets().unwrap();
+    assert_eq!(listed(&secrets), [("codex".to_string(), None)]);
+    assert!(secrets.entries[0].options.contains_key("auth_store_path"));
+    let keys: Vec<String> = creds
+        .all_keys()
+        .iter()
+        .map(|key| key.expose().to_string())
+        .collect();
+    assert_eq!(keys, ["acc-tok", "ref-tok", "id-tok"]);
 
-#[test]
-fn a_secret_that_is_not_text_is_a_store_failure() {
-    assert_eq!(
-        interpret_get(Err(Error::BadEncoding(vec![0xff]))),
-        Err("Password data is not valid UTF-8".to_string())
+    // No address: the account id stands in.
+    let no_email = home(
+        Some(config),
+        Some(&format!("{{\"providers\":{{\"codex\":{}}}}}", grant(None))),
     );
-    assert_eq!(interpret_get(Err(Error::NoEntry)), Ok(None));
-}
-
-#[test]
-fn an_opened_store_is_the_installed_one_or_a_reason() {
-    let installed = store();
-    assert!(Arc::ptr_eq(
-        &opened(Some("ignored".to_string()), Some(Arc::clone(&installed))).expect("opened"),
-        &installed
+    assert!(matches!(
+        creds_without_keychain(&no_email).provider_status("codex"),
+        ProviderCredential::Grant { account: Some(account), .. } if account == "acct"
     ));
-    assert_eq!(
-        opened(Some("no dbus".to_string()), None).map(drop),
-        Err("no dbus".to_string())
-    );
-    assert_eq!(
-        opened(None, None).map(drop),
-        Err("this system has no OS credential store".to_string())
-    );
-}
 
-/// The real platform store is opened, never read: building the handle reads
-/// no item and shows no prompt. Either answer is legitimate (a CI runner may
-/// have no Secret Service), so all that is asserted is that it answers.
-#[test]
-fn the_platform_store_opens_without_reading_anything() {
-    let _ = platform_store();
-    // Leave nothing that could reach the OS installed as the default.
-    keyring_core::set_default_store(store());
-    let _system = KeyringCredentials::system();
-    let _sandbox = KeyringCredentials::system_in(sandbox());
+    // Enabled but never signed in: not listed, and not signed in.
+    let signed_out = home(Some(config), None);
+    let creds = creds_without_keychain(&signed_out);
+    assert_eq!(
+        creds.provider_status("codex"),
+        ProviderCredential::Missing {
+            detail: "Not signed in to ChatGPT (OpenAI).".to_string()
+        }
+    );
+    assert!(creds.secrets().unwrap().entries.is_empty());
+
+    // Not enabled at all: not signed in either.
+    let disabled = home(None, None);
+    assert!(matches!(
+        creds_without_keychain(&disabled).provider_status("codex"),
+        ProviderCredential::Missing { .. }
+    ));
 }
 
 #[test]
-fn the_process_environment_is_read_through_the_seam() {
-    temp_env::with_var("POLYWRIGHT_LLM_ENV_TEST", Some("set"), || {
-        assert_eq!(
-            process_env("POLYWRIGHT_LLM_ENV_TEST").as_deref(),
-            Some("set")
-        );
-    });
-    temp_env::with_var_unset("POLYWRIGHT_LLM_ENV_TEST", || {
-        assert_eq!(process_env("POLYWRIGHT_LLM_ENV_TEST"), None);
-    });
+fn a_sign_in_kept_in_leviaths_keychain_is_read_from_it() {
+    let config = "[security]\ncredential_store = \"keychain\"\n[providers]\ncodex_enabled = true\n";
+    let home = home(Some(config), Some("{\"keychain_providers\":[\"codex\"]}"));
+    let keychain = Arc::new(MemoryStore::new());
+    leviath_core::CredentialStore::set(
+        keychain.as_ref(),
+        "provider-oauth/codex",
+        &grant(Some("sam@example.com")),
+    )
+    .unwrap();
+    let creds = creds(&home, &store(), &[], Some(keychain));
+    assert!(matches!(
+        creds.provider_status("codex"),
+        ProviderCredential::Grant { .. }
+    ));
+}
+
+#[test]
+fn an_unreadable_grants_file_is_no_sign_in() {
+    let home = home(
+        Some("[providers]\ncodex_enabled = true\n"),
+        Some("{not json"),
+    );
+    assert!(matches!(
+        creds_without_keychain(&home).provider_status("codex"),
+        ProviderCredential::Missing { .. }
+    ));
+}
+
+#[test]
+fn settings_leviath_cannot_read_leave_polywrights_own_keys() {
+    let home = home(Some("this is = not [toml"), None);
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    let creds = creds(&home, &store, &[], None);
+    assert_eq!(
+        creds.provider_status("openrouter"),
+        ProviderCredential::Key {
+            origin: KeyOrigin::PolyWrightKeychain
+        }
+    );
+    let ProviderCredential::Missing { detail } = creds.provider_status("meta") else {
+        panic!("meta has no key");
+    };
+    assert!(
+        detail.starts_with(
+            "No Meta key found: Leviath's settings could not be read (could not parse"
+        ),
+        "{detail}"
+    );
+    assert!(detail.ends_with(", META_AI_API_KEY is not set, and none is saved in PolyWright."));
+    // Missing for a provider with no variable, and for a sign-in, alike.
+    let ProviderCredential::Missing { detail } = creds.provider_status("codex") else {
+        panic!("codex is not signed in");
+    };
+    assert!(!detail.contains("is not set"), "{detail}");
+    let secrets = creds.secrets().unwrap();
+    assert_eq!(listed(&secrets).len(), 1);
+    assert!(secrets.reread_cheaply);
+    assert_eq!(secrets.capability_cache, None);
+    assert_eq!(creds.all_keys().len(), 1);
+}
+
+#[test]
+fn no_home_folder_is_polywrights_own_keys_alone() {
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    let creds = LayeredCredentials::new(
+        CredsScope {
+            leviath_data_dir: None,
+            env: true,
+            own_service: OWN.to_string(),
+        },
+        Box::new(move || Ok(Arc::clone(&store))),
+        env(&[]),
+        None,
+    );
+    assert_eq!(creds.provider_key("openrouter").unwrap().expose(), "or-own");
+}
+
+#[test]
+fn a_locked_store_is_unavailable_never_missing() {
+    let home = home(None, None);
+    let store = store();
+    lock(&store, "openrouter");
+    let creds = creds(&home, &store, &[], None);
+    assert!(matches!(
+        creds.provider_status("openrouter"),
+        ProviderCredential::StoreUnavailable { detail } if detail.contains("the keychain is locked")
+    ));
+    lock(&store, "openrouter");
+    assert!(matches!(
+        creds.provider_key("openrouter"),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+    // Nothing else to list: the locked store is the answer.
+    lock(&store, "openrouter");
+    assert!(matches!(
+        creds.secrets(),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+    // With something else listed, it is not.
+    let listed_home = self::home(Some("openrouter_api_key = \"f\"\n"), None);
+    let creds = self::creds(&listed_home, &store, &[], None);
+    lock(&store, "meta");
+    assert_eq!(listed(&creds.secrets().unwrap()).len(), 1);
+    // A store that cannot be opened at all.
+    let unopenable = unopenable(&home);
+    assert!(matches!(
+        unopenable.provider_key("openrouter"),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+    assert!(matches!(
+        unopenable.provider_key("nobody"),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+}
+
+#[test]
+fn a_missing_key_is_missing() {
+    let home = home(None, None);
+    let creds = creds(&home, &store(), &[], None);
+    assert!(matches!(
+        creds.provider_key("openrouter"),
+        Err(CredentialError::Missing(detail))
+            if detail == "No OpenRouter key found: none in Leviath's settings, \
+                          OPENROUTER_API_KEY is not set, and none saved in PolyWright."
+    ));
+    assert!(creds.secrets().unwrap().entries.is_empty());
+}
+
+#[test]
+fn storing_writes_polywrights_own_item_and_forgetting_removes_it() {
+    let home = home(None, None);
+    let store = store();
+    let creds = creds(&home, &store, &[], None);
+    assert_eq!(
+        creds.store_for("openrouter", &Secret::new(" or-new \n".to_string())),
+        Ok(KeyOrigin::PolyWrightKeychain)
+    );
+    assert_eq!(
+        get_password(store.as_ref(), OWN, "provider/openrouter").unwrap(),
+        Some(Secret::new("or-new".to_string()))
+    );
+    assert!(matches!(
+        creds.store_for("openrouter", &Secret::new("  ".to_string())),
+        Err(CredentialError::Missing(_))
+    ));
+    assert_eq!(creds.forget("openrouter"), Ok(true));
+    assert_eq!(creds.forget("openrouter"), Ok(false));
+    put(&store, "meta", "m");
+    assert_eq!(creds.forget_own(), Ok(true));
+    assert_eq!(creds.forget_own(), Ok(false));
+
+    let unopenable = unopenable(&home);
+    assert!(matches!(
+        unopenable.store_for("openrouter", &Secret::new("k".to_string())),
+        Err(CredentialError::StoreUnavailable(detail))
+            if detail.contains("(dev.polywright.app.test, provider/openrouter)")
+    ));
+    assert!(matches!(
+        unopenable.forget("openrouter"),
+        Err(CredentialError::StoreUnavailable(_))
+    ));
+    assert!(unopenable.forget_own().is_err());
+    lock(&store, "openrouter");
+    assert!(matches!(
+        creds.store_for("openrouter", &Secret::new("k".to_string())),
+        Err(CredentialError::StoreUnavailable(detail)) if detail.contains("the keychain is locked")
+    ));
+}
+
+#[test]
+fn every_key_and_token_is_listed_for_scrubbing() {
+    let config = "openrouter_api_key = \"or-file\"\n[providers]\ncodex_enabled = true\n";
+    let home = home(
+        Some(config),
+        Some(&format!("{{\"providers\":{{\"codex\":{}}}}}", grant(None))),
+    );
+    let store = store();
+    put(&store, "meta", "meta-own");
+    let creds = creds(&home, &store, &[], None);
+    let keys: Vec<String> = creds
+        .all_keys()
+        .iter()
+        .map(|key| key.expose().to_string())
+        .collect();
+    assert_eq!(
+        keys,
+        ["or-file", "acc-tok", "ref-tok", "id-tok", "meta-own"]
+    );
+}
+
+#[test]
+fn the_routing_preferences_come_from_leviath() {
+    let config = "default_provider = \"\"\noverride_model = \"o\"\n[providers]\n\
+                  provider_order = [\"codex\", \"openrouter\"]\n\
+                  fallback_order = [\"openrouter/a/b\"]\n";
+    let home = home(Some(config), None);
+    let routing = creds_without_keychain(&home).secrets().unwrap().routing;
+    assert_eq!(
+        routing,
+        RoutingDefaults {
+            provider: None,
+            provider_order: vec!["codex".to_string(), "openrouter".to_string()],
+            fallback_order: vec!["openrouter/a/b".to_string()],
+            override_model: Some("o".to_string()),
+            fallback_model: None,
+        }
+    );
+}
+
+#[test]
+fn the_sandbox_reads_its_own_leviath_home_and_items_and_never_the_environment() {
+    let base = tempfile::tempdir().unwrap();
+    let dirs = BaseDirs {
+        home: Some(base.path().join("home")),
+        data: Some(base.path().join("data")),
+        cache: Some(base.path().join("cache")),
+        ..BaseDirs::default()
+    };
+    let sandbox = Profile::sandbox(dirs.clone()).unwrap();
+    let scope = CredsScope::for_profile(&sandbox, "linux");
+    let leviath = sandbox.as_sandbox().unwrap().leviath_home("linux").home;
+    assert_eq!(scope.leviath_data_dir, Some(leviath.join(".leviath")));
+    assert!(!scope.env);
+    assert_eq!(scope.own_service(), "dev.polywright.app.profile.sandbox");
+    let real = CredsScope::for_profile(&Profile::real(dirs), "linux");
+    assert_eq!(real, CredsScope::real());
+    assert!(real.env);
+    assert_eq!(real.own_service(), POLYWRIGHT_SERVICE);
+    let system = LayeredCredentials::system_in(scope.clone(), None);
+    assert_eq!(system.scope(), &scope);
 }
 
 /// Collects what a slow read announces.
@@ -493,103 +533,215 @@ fn listener() -> (Arc<Mutex<Vec<String>>>, SlowRead) {
 }
 
 #[test]
-fn a_slow_read_from_the_store_is_announced() {
+fn a_slow_read_of_either_store_is_announced() {
+    let config = "[security]\ncredential_store = \"keychain\"\n";
+    let home = home(Some(config), None);
     let store = store();
-    put(&store, LEVIATH_SERVICE, "lev-key");
-    // Opening the store takes far longer than the creds wait to announce.
+    put(&store, "meta", "m");
     let slow = Arc::clone(&store);
-    let creds = KeyringCredentials::new(
+    let keychain = Arc::new(MemoryStore::new());
+    let creds = LayeredCredentials::new(
+        scope(&home, false),
         Box::new(move || {
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(100));
             Ok(Arc::clone(&slow))
         }),
         env(&[]),
+        Some(Box::new(move || {
+            Ok(Arc::clone(&keychain) as Arc<dyn leviath_core::CredentialStore>)
+        })),
     )
     .slow_after(Duration::from_millis(5), "macos");
     let (heard, announce) = listener();
     creds.announce_slow_reads(announce);
-    assert_eq!(
-        creds
-            .key(CredentialSource::Leviath)
-            .map(|k| k.expose().to_string()),
-        Ok("lev-key".to_string())
+    assert!(creds.provider_key("meta").is_ok());
+    let heard = heard.lock().unwrap();
+    assert!(
+        heard.contains(&slow_read_text(&format!("{OWN}, provider/meta"), "macos")),
+        "{heard:?}"
     );
-    assert_eq!(
-        *heard.lock().unwrap(),
-        [slow_read_text(LEVIATH_SERVICE, "macos")]
-    );
-}
-
-#[test]
-fn a_quick_read_a_key_in_the_environment_and_an_unasked_read_announce_nothing() {
-    let store = store();
-    put(&store, POLYWRIGHT_SERVICE, "own-key");
-    let (heard, announce) = listener();
-    // Never asked to announce: the read just happens.
-    let unasked = creds(&store, &[]).slow_after(Duration::ZERO, "macos");
-    assert!(unasked.key(CredentialSource::PolyWright).is_ok());
-    // Asked, but the read is quick.
-    let quick = creds(&store, &[]).slow_after(Duration::from_secs(60), "macos");
-    quick.announce_slow_reads(Arc::clone(&announce));
-    assert!(quick.key(CredentialSource::PolyWright).is_ok());
-    // A key in the environment comes first: the store is never read.
-    let env_first = creds(&store, &[(OWN_KEY_ENV, "env-key")]).slow_after(Duration::ZERO, "macos");
-    env_first.announce_slow_reads(announce);
-    assert!(env_first.key(CredentialSource::PolyWright).is_ok());
-    assert!(heard.lock().unwrap().is_empty());
-}
-
-#[test]
-fn a_slow_read_says_how_to_let_it_through_on_each_system() {
-    assert_eq!(
-        slow_read_text("dev.leviath.lev", "macos"),
-        "Reading the Meta key from the keychain (dev.leviath.lev): approve the macOS prompt \
-         if one appears."
-    );
-    assert_eq!(
-        slow_read_text("dev.polywright.app", "linux"),
-        "Reading the Meta key from the OS credential store (dev.polywright.app): approve the \
-         system prompt if one appears."
-    );
-}
-
-#[test]
-fn a_watched_read_is_announced_only_when_it_runs_long() {
-    let (heard, announce) = listener();
-    let say = |announce: &SlowRead| {
-        let announce = Arc::clone(announce);
-        Box::new(move || announce("slow".to_string())) as Box<dyn FnOnce() + Send>
-    };
-    let slow = watched(Duration::from_millis(5), say(&announce), &|| {
-        std::thread::sleep(Duration::from_millis(200));
-        1
-    });
-    let quick = watched(Duration::from_secs(60), say(&announce), &|| 2);
-    assert_eq!((slow, quick), (1, 2));
-    assert_eq!(*heard.lock().unwrap(), ["slow"]);
 }
 
 #[test]
 fn announcing_survives_a_poisoned_lock() {
-    let creds = creds(&store(), &[]);
+    let home = home(None, None);
+    let creds = creds_without_keychain(&home);
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let _guard = creds.announce.lock().unwrap();
         panic!("poison the lock");
     }));
     let (_heard, announce) = listener();
     creds.announce_slow_reads(announce);
-    assert!(creds.key(CredentialSource::PolyWright).is_err());
+    assert!(creds.provider_key("openrouter").is_err());
 }
 
 #[test]
-fn a_key_in_leviaths_own_file_is_described_by_that_file() {
-    let creds = creds(&store(), &[]);
+fn the_helpers_answer_for_every_case() {
+    assert!(signs_in("codex"));
+    assert!(signs_in("grok"));
+    assert!(!signs_in("openrouter"));
+    assert_eq!(own_providers(), ["openrouter", "meta"]);
+    assert_eq!(name_of("openrouter"), "OpenRouter");
+    assert_eq!(name_of("ollama"), "ollama");
+    assert_eq!(origin_of(&LeviathOrigin::File), KeyOrigin::LeviathFile);
     assert_eq!(
-        creds.describe(
-            CredentialSource::Leviath,
-            Some(&KeyOrigin::LeviathFile),
-            None
-        ),
-        "Using the key in Leviath's own credentials file."
+        origin_of(&LeviathOrigin::Env("X".to_string())),
+        KeyOrigin::Environment("X".to_string())
     );
+    assert_eq!(
+        origin_of(&LeviathOrigin::Keychain),
+        KeyOrigin::LeviathKeychain
+    );
+}
+
+#[test]
+fn reads_are_watched_only_when_someone_listens() {
+    let (heard, announce) = listener();
+    let quiet = Watch {
+        announce: None,
+        after: Duration::ZERO,
+        os: "macos",
+    };
+    assert_eq!(quiet.read("x", &|| 1), 1);
+    let listening = Watch {
+        announce: Some(announce),
+        after: Duration::from_millis(5),
+        os: "linux",
+    };
+    let slow = listening.read("item", &|| {
+        std::thread::sleep(Duration::from_millis(100));
+        2
+    });
+    assert_eq!(slow, 2);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [
+            "Reading a model provider's key from the OS credential store (item): approve the \
+             system prompt if one appears."
+        ]
+    );
+    let quick = Watch {
+        after: Duration::from_secs(60),
+        ..listening
+    };
+    assert_eq!(quick.read("item", &|| 3), 3);
+    assert_eq!(heard.lock().unwrap().len(), 1);
+    assert_eq!(
+        slow_read_text("dev.leviath.lev, provider/meta", "macos"),
+        "Reading a model provider's key from the keychain (dev.leviath.lev, provider/meta): \
+         approve the macOS prompt if one appears."
+    );
+}
+
+#[test]
+fn a_watched_leviath_store_reads_writes_and_deletes_through() {
+    let inner = Arc::new(MemoryStore::new());
+    let watched = WatchedStore {
+        inner: Arc::clone(&inner) as Arc<dyn leviath_core::CredentialStore>,
+        watch: Watch {
+            announce: None,
+            after: SLOW_READ,
+            os: "linux",
+        },
+    };
+    use leviath_core::CredentialStore as _;
+    watched.set("a", "1").unwrap();
+    assert_eq!(watched.get("a"), Ok(Some("1".to_string())));
+    assert_eq!(watched.delete("a"), Ok(true));
+    assert_eq!(inner.get("a"), Ok(None));
+}
+
+#[test]
+fn the_platform_store_answers_on_every_system() {
+    // Building the handle reads nothing; on a machine with no store it says why.
+    let _ = stores::platform_store();
+    assert!(stores::opened(None, Some(store())).is_ok());
+    assert_eq!(
+        stores::opened(Some("no D-Bus".to_string()), None).err(),
+        Some("no D-Bus".to_string())
+    );
+    assert_eq!(
+        stores::opened(None, None).err(),
+        Some("this system has no OS credential store".to_string())
+    );
+    temp_env::with_var("POLYWRIGHT_LLM_ENV_TEST", Some("set"), || {
+        assert_eq!(
+            stores::process_env("POLYWRIGHT_LLM_ENV_TEST").as_deref(),
+            Some("set")
+        );
+    });
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    let home = home(None, None);
+    let creds = LayeredCredentials::new(
+        scope(&home, true),
+        Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err("closed".to_string())
+        }),
+        env(&[]),
+        None,
+    );
+    assert!(creds.provider_key("openrouter").is_err());
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn deleting_from_a_locked_store_says_so() {
+    let store = store();
+    lock(&store, "openrouter");
+    assert!(delete_password(store.as_ref(), OWN, "provider/openrouter").is_err());
+}
+
+#[test]
+fn polywrights_own_keys_are_read_from_the_store_once_until_refreshed() {
+    let home = home(None, None);
+    let store = store();
+    put(&store, "openrouter", "or-own");
+    let opens = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&opens);
+    let held = Arc::clone(&store);
+    let creds = LayeredCredentials::new(
+        scope(&home, false),
+        Box::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(Arc::clone(&held))
+        }),
+        env(&[]),
+        None,
+    );
+    let first = creds.secrets().unwrap();
+    let reads = opens.load(Ordering::SeqCst);
+    assert_eq!(reads, 2, "openrouter and meta, once each");
+    assert_eq!(creds.secrets().unwrap(), first);
+    assert_eq!(opens.load(Ordering::SeqCst), reads, "nothing read again");
+    // Changed elsewhere: unseen until refreshed.
+    put(&store, "openrouter", "or-changed");
+    assert_eq!(creds.provider_key("openrouter").unwrap().expose(), "or-own");
+    creds.refresh();
+    assert_eq!(
+        creds.provider_key("openrouter").unwrap().expose(),
+        "or-changed"
+    );
+    // A store through these credentials is seen at once.
+    creds
+        .store_for("openrouter", &Secret::new("or-stored".to_string()))
+        .unwrap();
+    assert_eq!(
+        creds.provider_key("openrouter").unwrap().expose(),
+        "or-stored"
+    );
+    creds.forget("openrouter").unwrap();
+    assert!(creds.provider_key("openrouter").is_err());
+}
+
+#[test]
+fn the_kept_keys_survive_a_poisoned_lock() {
+    let home = home(None, None);
+    let creds = creds_without_keychain(&home);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = creds.own.lock().unwrap();
+        panic!("poison the lock");
+    }));
+    assert!(creds.provider_key("openrouter").is_err());
 }

@@ -377,13 +377,11 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
         first.history,
         vec![TurnItem::user("Make the accent nicer".to_string())]
     );
-    // Nothing read of Leviath yet: the open role's whole list, its head
-    // the turn's model.
+    // Nothing read of Leviath yet: the open role's whole list.
     let open = polywright_core::capability::roles::table()
         .names(polywright_core::capability::roles::Role::Open);
     assert_eq!(first.models, open);
-    assert_eq!(first.model, open[0]);
-    assert_ne!(first.model, DEFAULT_MODEL);
+    assert_ne!(first.models[0], DEFAULT_MODEL);
     assert_eq!(first.effort.as_deref(), Some("low"));
     assert_eq!(first.max_output_tokens, Some(8192));
     assert_eq!(first.tools, h.rig.catalog.project_agent.tools);

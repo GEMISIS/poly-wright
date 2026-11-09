@@ -586,6 +586,7 @@ impl Service {
                     id: call,
                     name,
                     arguments,
+                    ..
                 } => calls.push(Call {
                     id: call.clone(),
                     name: name.clone(),

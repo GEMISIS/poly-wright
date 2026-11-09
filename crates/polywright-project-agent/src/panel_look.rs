@@ -362,8 +362,6 @@ pub(crate) struct Look {
     /// role's models a configured provider serves
     /// ([`crate::own_model::role_models`]).
     models: Vec<String>,
-    /// The types it takes.
-    inputs: Vec<String>,
     /// The project.
     root: PathBuf,
     /// The designer's copy of the project.
@@ -407,7 +405,6 @@ impl Service {
             service: Arc::clone(self),
             camera,
             reasoner: Arc::clone(&self.reasoner),
-            inputs: self.model_inputs(models.first().map_or("", String::as_str)),
             models,
             root: self.project.root.clone(),
             work: work.to_path_buf(),
@@ -680,9 +677,7 @@ impl Look {
                 context: Vec::new(),
                 history: history.clone(),
                 tools: vec![tool.clone()],
-                model: self.models.first().cloned().unwrap_or_default(),
                 models: self.models.clone(),
-                input_types: self.inputs.clone(),
                 blobs: blobs.clone(),
                 effort: Some("low".to_string()),
                 max_output_tokens: Some(LOOK_TOKENS),
@@ -730,6 +725,7 @@ fn answered(items: &[TurnItem]) -> (String, Option<(String, serde_json::Value)>)
                 id,
                 name,
                 arguments,
+                ..
             } if name == SUBMIT_CRITIQUE => call = Some((id.clone(), arguments.clone())),
             _ => {}
         }
