@@ -365,21 +365,22 @@ impl Gathered {
         }
         // What the writers kept on the desk, then whatever else the summary
         // adds, each once.
-        let summary_said = designed.iter().flat_map(|designed| &designed.left_out);
-        let mut left_out: Vec<String> = Vec::new();
-        for what in self.left_out.iter().chain(summary_said) {
-            let line = format!("- {}", what.trim());
-            if !left_out.contains(&line) {
-                left_out.push(line);
-            }
-        }
-        if !left_out.is_empty() {
-            parts.push(format!("{LEFT_OUT}\n{}", left_out.join("\n")));
+        let summary_said: Vec<String> = designed
+            .iter()
+            .flat_map(|designed| designed.left_out.iter().cloned())
+            .collect();
+        let said = left_out::Said::merge(&self.left_out, &summary_said);
+        if !said.lines.is_empty() {
+            let lines: Vec<String> = said.lines.iter().map(|line| format!("- {line}")).collect();
+            parts.push(format!("{LEFT_OUT}\n{}", lines.join("\n")));
         }
         let polish: Vec<String> = self
             .polish
             .iter()
-            .flat_map(|(id, notes)| notes.iter().map(move |note| format!("- {id}: {note}")))
+            .flat_map(|(id, notes)| {
+                let kept = said.polish_present(notes);
+                kept.into_iter().map(move |note| format!("- {id}: {note}"))
+            })
             .collect();
         if !polish.is_empty() {
             parts.push(format!("{POLISH}\n{}", polish.join("\n")));
@@ -541,6 +542,8 @@ pub(crate) fn join(items: &[&str]) -> String {
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
+
+mod left_out;
 
 #[cfg(test)]
 mod tests;

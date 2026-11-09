@@ -702,3 +702,56 @@ fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
         bare.summary
     );
 }
+
+#[test]
+fn a_thing_left_out_is_said_once_across_the_recorded_summary_and_polish_notes() {
+    // A Files panel asked for name, size and owner: the `file` kind has no
+    // owner, and the item-board parts were dropped.
+    let gathered = Gathered {
+        left_out: vec![
+            "files: an owner column: the file kind has no owner field".to_string(),
+            "files: field_grid, create, select: the item-board parts are not used here".to_string(),
+        ],
+        polish: BTreeMap::from([(
+            "files".to_string(),
+            vec![
+                "The Owner column is missing, so the table feels incomplete.".to_string(),
+                "Sizes are left-aligned.".to_string(),
+            ],
+        )]),
+        ..Gathered::default()
+    };
+    let designed = PanelsDesigned {
+        left_out: vec![
+            "Owner column not included: owner is unavailable".to_string(),
+            "owner: no owner field".to_string(),
+            "field_grid: dropped".to_string(),
+            "create".to_string(),
+            "files: select: dropped".to_string(),
+            "files:".to_string(),
+        ],
+        ..PanelsDesigned::default()
+    };
+    let mut result = TaskResult {
+        summary: serde_json::to_string(&designed).unwrap(),
+        ..TaskResult::default()
+    };
+    gathered.report(&mut result);
+    let summary = &result.summary;
+    assert_eq!(
+        summary.to_lowercase().matches("owner").count(),
+        2,
+        "{summary}"
+    );
+    assert_eq!(summary.matches("field_grid").count(), 1, "{summary}");
+    assert_eq!(summary.matches("create").count(), 1, "{summary}");
+    assert_eq!(summary.matches("select").count(), 1, "{summary}");
+    assert!(
+        summary.contains("- files: Sizes are left-aligned."),
+        "{summary}"
+    );
+    assert!(!summary.contains("feels incomplete"), "{summary}");
+    // The recorded entry is the one kept, not the summary's restatement.
+    assert!(summary.contains("an owner column: the file kind has no owner field"));
+    assert!(!summary.contains("owner is unavailable"));
+}
