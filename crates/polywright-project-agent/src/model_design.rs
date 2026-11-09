@@ -72,20 +72,22 @@ impl Service {
         !self.catalog.model_designer.graph.is_null()
     }
 
-    /// Give the model designer's task `task`, working in `copy` on
-    /// `asked`, a desk that reads (its `check_model` is the context
-    /// server's, which holds each sound's or clip's length to the desk's
-    /// ceilings, and checks kinds added to a project beside the project's
-    /// own, [`crate::kinds_first`]), and declare the context tools on
-    /// `graph`.
+    /// Give the model designer's task `task`, working in `copy`, a desk
+    /// that reads (its `check_model` is the context server's, which holds
+    /// each sound's or clip's length to the desk's ceilings), and declare
+    /// the context tools on `graph`. A task a panel request started to add
+    /// kinds ([`crate::tasks::After::Kinds`]) has the project's kinds on
+    /// its desk, which its model is checked beside ([`crate::kinds_first`]).
     pub(crate) fn model_desk(
         &self,
         task: &polywright_core::TaskId,
-        asked: &str,
         copy: &std::path::Path,
         graph: &mut serde_json::Value,
     ) {
-        let adds = asked.starts_with(crate::kinds_first::ADD_KINDS_LEAD);
+        let adds = self.state().tasks.get(task).is_some_and(|live| {
+            let after = live.caller.as_ref().map(|caller| &caller.after);
+            matches!(after, Some(crate::tasks::After::Kinds(_)))
+        });
         let desk = polywright_context::stage::RunDesk {
             run: task.0.clone(),
             agent: self.catalog.model_designer.id.clone(),

@@ -26,8 +26,8 @@
 //! differently is held.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, MutexGuard};
 
 use chrono::Utc;
 use panel_spec::slice::{Mutation, Origin};
@@ -38,11 +38,11 @@ use polywright_context::store::{OnDuplicate, Relation};
 use polywright_context::{Envelope, HeldPlacement, Refusal, Store};
 use polywright_core::conversation::{MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::files::write_atomic;
 use polywright_core::inbox::{self, InboxEntry};
 use polywright_core::task::TaskRecord;
-use polywright_core::{ConversationId, MARKER_DIR, QuestionId};
+use polywright_core::{ConversationId, QuestionId};
 
+use crate::ledger::Ledger;
 use crate::service::Service;
 
 /// Where the duplicate cards waiting on the user are kept, relative to
@@ -54,41 +54,27 @@ pub(crate) const DUPLICATES_FILE: &str = "local/duplicates.json";
 /// so they outlive a restart.
 #[derive(Debug)]
 pub(crate) struct Duplicates {
-    /// The file.
-    path: PathBuf,
-    /// The cards waiting, read from the file when the project opened.
-    waiting: Mutex<BTreeMap<QuestionId, Envelope>>,
+    /// The cards waiting, by question ([`crate::ledger`]).
+    ledger: Ledger<BTreeMap<QuestionId, Envelope>>,
 }
 
 impl Duplicates {
     /// The cards waiting in the project at `root`; none when the file is
     /// missing or can't be read.
     pub(crate) fn new(root: &Path) -> Self {
-        let path = root.join(MARKER_DIR).join(DUPLICATES_FILE);
-        let waiting = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
         Self {
-            path,
-            waiting: Mutex::new(waiting),
+            ledger: Ledger::new(root, DUPLICATES_FILE, "the duplicate cards"),
         }
     }
 
     /// The cards, locked.
     fn lock(&self) -> MutexGuard<'_, BTreeMap<QuestionId, Envelope>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+        self.ledger.lock()
     }
 
-    /// Keep `waiting` in the file. One that can't be written is said in
-    /// the log: the cards still wait in memory until the app closes.
+    /// Keep `waiting` in the file.
     fn save(&self, waiting: &BTreeMap<QuestionId, Envelope>) {
-        let saved = serde_json::to_vec_pretty(waiting)
-            .map_err(std::io::Error::other)
-            .and_then(|text| write_atomic(&self.path, &text));
-        if let Err(error) = saved {
-            tracing::warn!(%error, "the duplicate cards couldn't be kept for a restart");
-        }
+        self.ledger.save(waiting);
     }
 
     /// Wait on the user's answer to `question`, which decides `envelope`.

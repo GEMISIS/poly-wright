@@ -10,82 +10,90 @@
 //! ```mermaid
 //! flowchart TD
 //!   panel["Panel designer: no plan, kinds missing"] --> design["Model designer designs the missing kinds"]
-//!   design -->|approved and checked beside the project's kinds| ask["The user is asked to add them"]
-//!   design -->|failed, not approved or refused| report["One report to the asker"]
-//!   ask -->|Add them| save["The kinds are saved"]
-//!   save --> again["Panel designer runs again on the request"]
+//!   design -->|approved, every missing id, checked beside the project's kinds| ask["The user is asked to add them"]
+//!   design -->|failed, not approved, refused or other ids| report["One report to the asker"]
+//!   ask -->|Add them| check["Checked again beside the project's kinds as they are now"]
+//!   check -->|new, and they check| save["The kinds are saved"]
+//!   check -->|the project has them now| again
+//!   check -->|taken another way, or no longer check| report
+//!   save --> again["Panel designer runs again on the request as it was made"]
 //!   save -->|couldn't be saved| report
 //!   ask -->|Not now| report
 //!   again -->|still missing kinds| report
 //!   again -->|planned| card["Its card says what it added"]
 //! ```
 //!
-//! The user's panel request is the gesture that starts a route: a panel
-//! task picked up after a restart, one setting up started, or the second
-//! run never starts one. The kinds are a change to the data model, a one-way
-//! door the decision policy always asks about
+//! The user's panel request is the gesture that starts a route: it is noted
+//! when the Project Agent dispatches it, with the user's words then
+//! ([`Dispatched`]), and a panel task picked up after a restart, one setting
+//! up started, or the second run never starts one. After a route ends in a
+//! conversation, another starts there only once the user has written again,
+//! so the Project Agent taking up a report can't start one on its own. The
+//! kinds are a change to the data model, a one-way door the decision policy
+//! always asks about
 //! ([`polywright_core::decision::DecisionCategory::always_one_way`]), so
-//! the user is asked under every autonomy level.
+//! the user is asked under every autonomy level, and a kind the project
+//! keeps is never replaced.
 //!
 //! Each route is kept in [`ROUTES_FILE`] by the panel task that started it,
-//! with the step it is at. A step moves on only when its own task ends or
-//! the user answers its question, each taken once, so a restart neither
-//! loses a route nor runs a step again. Every stop ends in one report,
-//! posted where the request was made, which the Project Agent takes up:
+//! with the step it is at. Each step is kept before its task starts, and a
+//! step moves on only when its own task ends or the user answers its
+//! question, each taken once, so a restart neither loses a route nor runs a
+//! step again; a route a restart finds cut short between its steps
+//! (answered, or a task starting) launches nothing and is reported. Every
+//! stop ends in one report, posted where the request was made (or kept in
+//! its transcript while it is closed), which the Project Agent takes up:
 //! what was asked, what was tried, and why it stopped. Nothing is retried.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{DispatchArgs, ModelDesigned, ModelVerdict, ProposedKind};
 use polywright_core::capability::limits::ceiling_of;
-use polywright_core::conversation::{MessageContent, NoticeTone, Question, QuestionOption, Role};
-use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::files::write_atomic;
+use polywright_core::conversation::{MessageContent, NoticeTone, Question, Role};
+use polywright_core::decision::DecisionStatus;
 use polywright_core::kind::{KindDef, PartSlot};
 use polywright_core::store::TranscriptRecord;
 use polywright_core::task::{TaskRecord, TaskStatus};
-use polywright_core::{ConversationId, MARKER_DIR, QuestionId, TaskId};
-use serde::{Deserialize, Serialize};
+use polywright_core::{ConversationId, TaskId};
 use serde_json::json;
 
 use crate::context_mcp::NoPlan;
 use crate::conversation::new_message;
 use crate::generate::NO_DESIGNER;
 use crate::model_design::finding_lines;
-use crate::panels::{PANEL_DESIGNER, join};
+use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
 use crate::setup_flow::{answer, setup_args};
 use crate::starting::model_problems_beside;
 use crate::tasks::{After, Caller, Launch};
 use crate::turn::conversation;
 
+mod routes;
+mod words;
+
+pub(crate) use routes::{Dispatched, Route, Routes, Step};
+pub(crate) use words::*;
+
 /// Where the routes under way are kept, relative to `.polywright/`.
 pub(crate) const ROUTES_FILE: &str = "local/kinds_first.json";
-
-/// How the model designer's task begins when it adds kinds to a project:
-/// its desk then holds the project's kinds, which its model is checked
-/// beside ([`Service::model_desk`]).
-pub(crate) const ADD_KINDS_LEAD: &str =
-    "Add to this project's model the kinds a panel request needs";
 
 /// What the model designer is asked when it adds kinds to a project.
 pub(crate) const ADD_KINDS_TASK: &str = "Add to this project's model the kinds a panel request \
     needs and the project lacks: `sketch` names them, and `request` says what was asked and \
-    lists the project's kinds. Design only those new kinds: every part's contract and complete \
-    spec, their fields, and their links, to each other or to the project's kinds by id. Your \
-    model lists only the new kinds: the project's kinds stay as they are, and check_model \
-    checks yours beside them. Then review them against the request, and hand them back once \
-    they are approved.";
+    lists the project's kinds. Design only those new kinds, each with exactly the id `sketch` \
+    gives it: every part's contract and complete spec, their fields, and their links, to each \
+    other or to the project's kinds by id. Your model lists only the new kinds: the project's \
+    kinds stay as they are, and check_model checks yours beside them. Then review them against \
+    the request, and hand them back once they are approved.";
 
-/// What the model designer is told when no model designer is in the build.
+/// Why a route can't start when the build has no model designer.
 pub(crate) const NO_MODEL_DESIGNER: &str = "There is no model designer in this build.";
 
 /// How the Project Agent is told of a route's report.
 pub(crate) const REPORT_LEAD: &str = "[PolyWright] A panel request needed kinds the project \
-    lacks, and carrying it on through the model designer has stopped.";
+    lacks, and carrying it on through the model designer has stopped. Don't dispatch the panel \
+    designer for this panel again unless the user asks you to.";
 
 /// The option that adds the kinds.
 pub(crate) const ADD_THEM: &str = "Add them";
@@ -96,184 +104,29 @@ pub(crate) const NOT_NOW: &str = "Not now";
 /// What a resumed panel task's title ends with.
 pub(crate) const RESUMED: &str = " (resumed)";
 
-/// Where a route stands.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "step")]
-pub(crate) enum Step {
-    /// The model designer's task designs the missing kinds.
-    Designing {
-        /// Its task.
-        task: TaskId,
-    },
-    /// The user is asked to add `kinds`.
-    Asked {
-        /// The question.
-        question: QuestionId,
-        /// The kinds it adds, as the model designer handed them back.
-        kinds: Vec<ProposedKind>,
-    },
-    /// The panel designer runs again with the kinds added.
-    Resumed {
-        /// Its task.
-        task: TaskId,
-    },
-}
-
-impl Step {
-    /// The task the step waits on, when it waits on one.
-    fn task(&self) -> Option<&TaskId> {
-        match self {
-            Self::Designing { task } | Self::Resumed { task } => Some(task),
-            Self::Asked { .. } => None,
-        }
-    }
-}
-
-/// A panel request carried on through the model designer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Route {
-    /// The panel task that found the kinds missing.
-    pub(crate) first: TaskId,
-    /// The conversation the request was made in.
-    pub(crate) conversation: ConversationId,
-    /// The panel request, as the panel designer was given it.
-    pub(crate) args: DispatchArgs,
-    /// The user's words it was asked in.
-    pub(crate) request: String,
-    /// The kinds the panel designer found missing.
-    pub(crate) missing: Vec<String>,
-    /// What was tried so far, a sentence each, for the report.
-    pub(crate) tried: Vec<String>,
-    /// Where it stands.
-    pub(crate) step: Step,
-}
-
-/// The routes under way, by the panel task that started each: kept in
-/// memory, and in [`ROUTES_FILE`] so they outlive a restart.
-#[derive(Debug)]
-pub(crate) struct Routes {
-    /// The file.
-    path: PathBuf,
-    /// The routes, read from the file when the project opened.
-    held: Mutex<BTreeMap<String, Route>>,
-}
-
-impl Routes {
-    /// The routes of the project at `root`; none when the file is missing
-    /// or can't be read.
-    pub(crate) fn new(root: &Path) -> Self {
-        let path = root.join(MARKER_DIR).join(ROUTES_FILE);
-        let held = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        Self {
-            path,
-            held: Mutex::new(held),
-        }
-    }
-
-    /// The routes, locked.
-    fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Route>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Keep `held` in the file. One that can't be written is said in the
-    /// log: the routes still go on in memory until the app closes.
-    fn save(&self, held: &BTreeMap<String, Route>) {
-        let saved = serde_json::to_vec_pretty(held)
-            .map_err(std::io::Error::other)
-            .and_then(|text| write_atomic(&self.path, &text));
-        if let Err(error) = saved {
-            tracing::warn!(%error, "the panel requests waiting on kinds couldn't be kept");
-        }
-    }
-
-    /// Keep `route`, over the one it replaces.
-    pub(crate) fn put(&self, route: Route) {
-        let mut held = self.lock();
-        held.insert(route.first.0.clone(), route);
-        self.save(&held);
-    }
-
-    /// Keep the route `launch` starts, holding the routes while it starts
-    /// its step's task: that task's end, however soon, finds it kept.
-    pub(crate) fn start(
-        &self,
-        launch: impl FnOnce() -> Result<Route, String>,
-    ) -> Result<Route, String> {
-        let mut held = self.lock();
-        let route = launch()?;
-        held.insert(route.first.0.clone(), route.clone());
-        self.save(&held);
-        Ok(route)
-    }
-
-    /// Forget the route started by `first`: it ended.
-    pub(crate) fn end(&self, first: &TaskId) {
-        let mut held = self.lock();
-        if held.remove(&first.0).is_some() {
-            self.save(&held);
-        }
-    }
-
-    /// The route whose step waits on `task`.
-    pub(crate) fn of_task(&self, task: &TaskId) -> Option<Route> {
-        let held = self.lock();
-        let route = held.values().find(|route| route.step.task() == Some(task));
-        route.cloned()
-    }
-
-    /// Whether `question` asks to add a route's kinds.
-    pub(crate) fn asks(&self, question: &QuestionId) -> bool {
-        self.lock()
-            .values()
-            .any(|route| asked_by(route, question).is_some())
-    }
-
-    /// The route `question` asks about, taken out with its kinds: it is
-    /// answered once.
-    pub(crate) fn take_asked(&self, question: &QuestionId) -> Option<(Route, Vec<ProposedKind>)> {
-        let mut held = self.lock();
-        let found = held.iter().find_map(|(key, route)| {
-            asked_by(route, question).map(|kinds| (key.clone(), kinds.to_vec()))
-        });
-        let (key, kinds) = found?;
-        let taken = held.remove(&key).map(|route| (route, kinds));
-        self.save(&held);
-        taken
-    }
-}
-
-/// The kinds `route` asks the user to add, when `question` asks it.
-fn asked_by<'a>(route: &'a Route, question: &QuestionId) -> Option<&'a [ProposedKind]> {
-    match &route.step {
-        Step::Asked {
-            question: asked,
-            kinds,
-        } if asked == question => Some(kinds),
-        _ => None,
-    }
-}
-
 impl Service {
     /// The routes under way.
     pub(crate) fn kind_routes(&self) -> &Routes {
         &self.panels.routes
     }
 
-    /// The task `record` ended, its result posted as the card of the
-    /// Project Agent's dispatch when `asked`: a route's step moves on, and
-    /// a panel request the Project Agent dispatched that found kinds
-    /// missing starts a route.
-    pub(crate) fn route_ended(self: &Arc<Self>, record: &TaskRecord, asked: bool) {
-        match self.kind_routes().of_task(&record.id) {
-            Some(route) => match &route.step {
+    /// The task `record` ended, its result going where `after` says: the
+    /// step of a route that waits on it moves on, and a panel request the
+    /// Project Agent dispatched that found kinds missing starts a route.
+    pub(crate) fn route_ended(self: &Arc<Self>, record: &TaskRecord, after: Option<&After>) {
+        let routes = self.kind_routes();
+        let dispatched = routes.take_dispatched(&record.id);
+        let first = match after {
+            Some(After::Kinds(first)) => Some(first),
+            _ => None,
+        };
+        match (routes.waiting_on(first, &record.id), dispatched) {
+            (Some(route), _) => match &route.step {
                 Step::Designing { .. } => self.kinds_designed(route, record),
                 _ => self.route_resumed(route, record),
             },
-            None if asked => self.start_route(record),
-            None => {}
+            (None, Some(dispatched)) => self.start_route(record, dispatched),
+            (None, None) => {}
         }
     }
 
@@ -288,54 +141,60 @@ impl Service {
         (!said.missing_kinds.is_empty()).then_some(said)
     }
 
-    /// The panel task `record` found kinds missing: have the model designer
-    /// design them, and say the panel waits on them.
-    fn start_route(self: &Arc<Self>, record: &TaskRecord) {
-        let (Some(said), Some(home)) = (self.missing_kinds(record), &record.conversation) else {
+    /// How many messages the user has sent in the conversation `id`.
+    fn said_in(&self, id: &ConversationId) -> usize {
+        let open = self.state().conversations.get(id).map(|c| c.records.clone());
+        let records = open.unwrap_or_else(|| self.store.load_transcript(id).unwrap_or_default());
+        let messages = crate::context::messages(&records);
+        messages.iter().filter(|m| m.role == Role::User).count()
+    }
+
+    /// The panel task `record`, the request `dispatched`, found kinds
+    /// missing: have the model designer design them, and say the panel
+    /// waits on them. Not when a route ended in its conversation since the
+    /// user last wrote there.
+    fn start_route(self: &Arc<Self>, record: &TaskRecord, dispatched: Dispatched) {
+        let Some(said) = self.missing_kinds(record) else {
             return;
         };
-        let request =
-            crate::context::latest_requests(&conversation(&mut self.state(), home).records);
+        let home = dispatched.conversation.clone();
+        if !self.kind_routes().may_start(&home, self.said_in(&home)) {
+            return;
+        }
         let kinds = kinds_words(&said.missing_kinds);
         let route = Route {
             first: record.id.clone(),
             conversation: home.clone(),
-            args: DispatchArgs {
-                constraints: record.constraints.clone(),
-                ..setup_args(PANEL_DESIGNER, &record.title, record.instructions.clone())
-            },
-            request,
+            args: dispatched.args,
+            request: dispatched.request,
             missing: said.missing_kinds.clone(),
             tried: vec![format!(
                 "The panel designer planned no panel: the project has no {kinds}. {}",
                 said.why.trim()
             )],
-            step: Step::Designing {
-                task: record.id.clone(),
-            },
+            step: Step::Designing { task: None },
         };
-        let draft = route.clone();
-        let started = self.kind_routes().start(|| {
-            let task = self.design_kinds(&route, &said)?;
-            Ok(Route {
-                step: Step::Designing { task },
-                ..route
-            })
-        });
-        let Err(why) = started else {
-            let text = format!(
-                "The panel \"{}\" is waiting on new kinds: the project has no {kinds}. The model \
-                 designer is designing the {kinds} first; once you add them, the panel designer \
-                 runs again on this request.",
-                record.title
-            );
-            let mut waiting = record.clone();
-            let result = waiting.result.get_or_insert_with(Default::default);
-            result.notes.push(text.clone());
-            self.save_and_show(&waiting);
-            return self.route_notice(home, text, NoticeTone::Warning);
+        // Kept before its task starts, so the task's end always finds it.
+        self.kind_routes().put(route.clone());
+        let task = match self.design_kinds(&route, &said) {
+            Ok(task) => task,
+            Err(why) => {
+                let why = format!("the model designer couldn't start: {why}");
+                return self.route_stopped(route, why);
+            }
         };
-        self.route_stopped(draft, format!("the model designer couldn't start: {why}"));
+        self.kind_routes().started(&route.first, &task);
+        let text = format!(
+            "The panel \"{}\" is waiting on new kinds: the project has no {kinds}. The model \
+             designer is designing the {kinds} first; once you add them, the panel designer \
+             runs again on this request.",
+            record.title
+        );
+        let mut waiting = record.clone();
+        let result = waiting.result.get_or_insert_with(Default::default);
+        result.notes.push(text.clone());
+        self.save_and_show(&waiting);
+        self.route_notice(&home, text, NoticeTone::Warning);
     }
 
     /// Start the model designer on `route`'s missing kinds, which the plan
@@ -365,7 +224,9 @@ impl Service {
             said.why.trim(),
             self.kinds_text()
         );
+        let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
         let context = vec![
+            ("project".to_string(), project),
             ("request".to_string(), request),
             ("sketch".to_string(), json!(sketch).to_string()),
             ("contracts".to_string(), contracts.to_string()),
@@ -373,20 +234,19 @@ impl Service {
         self.launch_step(route, args, definition, context)
     }
 
-    /// Start `definition` on `args` for `route`, in its conversation, as
-    /// the Project Agent's dispatch does: its card is its result.
+    /// Start `definition` on `args` with `context` for `route`, in its
+    /// conversation, as the Project Agent's dispatch does: its card is its
+    /// result, and its end is the route's ([`After::Kinds`]).
     fn launch_step(
         self: &Arc<Self>,
         route: &Route,
         args: DispatchArgs,
         definition: SpecialistDefinition,
-        mut context: Vec<(String, String)>,
+        context: Vec<(String, String)>,
     ) -> Result<TaskId, String> {
         if let Some(problem) = self.run_problem() {
             return Err(problem);
         }
-        let project = crate::context::project_block(self.manifest().as_ref(), &self.project.name);
-        context.push(("project".to_string(), project));
         self.launch_task(Launch {
             args,
             definition,
@@ -394,7 +254,7 @@ impl Service {
             caller: Some(Caller {
                 conversation: route.conversation.clone(),
                 call: format!("kinds-{}", route.first.0),
-                after: After::Report,
+                after: After::Kinds(route.first.clone()),
             }),
             scout: None,
             context,
@@ -405,8 +265,9 @@ impl Service {
     }
 
     /// The model designer's task `record` for `route` ended: ask the user
-    /// to add the kinds it designed, once they are approved and check
-    /// beside the project's; otherwise stop, saying why.
+    /// to add the kinds it designed, once they are approved, are each kind
+    /// that was missing, and check beside the project's; otherwise stop,
+    /// saying why.
     fn kinds_designed(self: &Arc<Self>, mut route: Route, record: &TaskRecord) {
         let Some(designed) = answer::<ModelDesigned>(record) else {
             let ended = crate::context::status_label(&record.status);
@@ -419,9 +280,7 @@ impl Service {
         let approved = designed.verdict == ModelVerdict::Approve;
         if approved {
             let kept = self.store.load_kinds().unwrap_or_default();
-            let ceilings = self.ceilings();
-            let ceiling = |kind: &KindDef, slot: &PartSlot| ceiling_of(&ceilings, kind, slot);
-            problems.extend(model_problems_beside(&kept, &designed.kinds, &ceiling).1);
+            problems.extend(self.problems_beside(&kept, &designed.kinds));
         }
         if designed.kinds.is_empty() {
             problems.push("no kind was designed".to_string());
@@ -433,6 +292,23 @@ impl Service {
                 problems.join("\n  - ")
             ));
             return self.route_stopped(route, "the model designer's kinds weren't approved".into());
+        }
+        let ids: Vec<&str> = designed.kinds.iter().map(|kind| kind.id.trim()).collect();
+        let lacking: Vec<String> = route
+            .missing
+            .iter()
+            .filter(|missing| !ids.contains(&missing.as_str()))
+            .cloned()
+            .collect();
+        if !lacking.is_empty() {
+            route.tried.push(format!(
+                "The model designer designed {named} ({}), and none of them is the {} the panel \
+                 needs.",
+                ids.join(", "),
+                kinds_words(&lacking)
+            ));
+            let why = "the model designer's kinds aren't the ones that were missing";
+            return self.route_stopped(route, why.into());
         }
         route.tried.push(format!(
             "The model designer designed {named}, and its review approved them."
@@ -447,18 +323,30 @@ impl Service {
             },
             ..route
         });
-        let message = new_message(Role::Agent, MessageContent::Question(question));
+        self.post_or_keep(&home, new_message(Role::Agent, MessageContent::Question(question)));
+    }
+
+    /// What is wrong with `kinds` beside the project's `kept` kinds.
+    fn problems_beside(&self, kept: &[KindDef], kinds: &[ProposedKind]) -> Vec<String> {
+        let ceilings = self.ceilings();
+        let ceiling = |kind: &KindDef, slot: &PartSlot| ceiling_of(&ceilings, kind, slot);
+        model_problems_beside(kept, kinds, &ceiling).1
+    }
+
+    /// Post `message` in the conversation `home`, or, while it is closed,
+    /// keep it in its transcript, where it shows when it opens.
+    fn post_or_keep(&self, home: &ConversationId, message: polywright_core::conversation::Message) {
         let mut state = self.state();
-        match state.conversations.get_mut(&home) {
-            Some(open) => self.post_message(&home, open, message),
-            // Not open since a restart: it is there when it opens.
-            None => self.save_record(&home, &TranscriptRecord::Message { message }),
+        match state.conversations.get_mut(home) {
+            Some(open) => self.post_message(home, open, message),
+            None => self.save_record(home, &TranscriptRecord::Message { message }),
         }
     }
 
     /// The user answered the question `asked` in `id` about a route's
     /// kinds with its option `index`, `choice` in words: add them and run
-    /// the panel designer again, or stop with the report.
+    /// the panel designer again, or stop with the report. The route is
+    /// kept as answered until then.
     pub(crate) fn kinds_answered(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -466,7 +354,7 @@ impl Service {
         index: usize,
         choice: &str,
     ) {
-        let Some((mut route, kinds)) = self.kind_routes().take_asked(&asked.id) else {
+        let Some((mut route, kinds)) = self.kind_routes().answered(&asked.id) else {
             return;
         };
         if index == 0 {
@@ -485,44 +373,81 @@ impl Service {
         self.route_stopped(route, "you chose not to add the kinds".into());
     }
 
-    /// The user added `kinds` for `route`: save them, and run the panel
-    /// designer again on the request.
+    /// The user added `kinds` for `route`: check them again beside the
+    /// project's kinds as they are now and save them, never replacing one
+    /// it keeps, then run the panel designer again on the request. When the
+    /// project keeps one of them already, nothing is saved: the request
+    /// goes on when its kinds cover every one that was missing, and stops
+    /// otherwise.
     fn kinds_accepted(self: &Arc<Self>, mut route: Route, kinds: &[ProposedKind]) {
         let named = kind_names(kinds);
-        if let Err(error) = self.save_kinds(kinds, false) {
-            route.tried.push(format!(
-                "You added {named}, and they couldn't be saved: {error}"
-            ));
-            return self.route_stopped(route, "the kinds couldn't be saved".into());
-        }
-        route
-            .tried
-            .push(format!("You added {named} to the project."));
-        let draft = route.clone();
-        let resumed = self.kind_routes().start(|| {
-            let task = self.resume_panels(&route)?;
-            Ok(Route {
-                step: Step::Resumed { task },
-                ..route
-            })
-        });
-        match resumed {
-            Ok(route) => {
-                let text = format!(
-                    "Added {named}. The panel \"{}\" resumed: the panel designer is running \
-                     again on the request.",
-                    route.args.title
-                );
-                self.route_notice(&route.conversation, text, NoticeTone::Success);
+        let kept = self.store.load_kinds().unwrap_or_default();
+        let keeps = |id: &str| kept.iter().any(|kind| kind.id.as_str() == id);
+        let there: Vec<String> = kinds
+            .iter()
+            .map(|kind| kind.id.trim().to_string())
+            .filter(|id| keeps(id))
+            .collect();
+        if !there.is_empty() {
+            let there = kinds_words(&there);
+            if !route.missing.iter().all(|missing| keeps(missing)) {
+                route.tried.push(format!(
+                    "You added {named}, but the project keeps the {there} already, made another \
+                     way, and not every kind that was missing: nothing was saved or replaced."
+                ));
+                let why = "the project's kinds changed since they were designed";
+                return self.route_stopped(route, why.into());
             }
+            route.tried.push(format!(
+                "You added {named}; the project keeps the {there} already, so nothing was saved \
+                 or replaced."
+            ));
+        } else {
+            let problems = self.problems_beside(&kept, kinds);
+            if !problems.is_empty() {
+                route.tried.push(format!(
+                    "You added {named}, but they no longer check beside the project's kinds:\n  \
+                     - {}",
+                    problems.join("\n  - ")
+                ));
+                let why = "the project's kinds changed since they were designed";
+                return self.route_stopped(route, why.into());
+            }
+            if let Err(error) = self.save_kinds(kinds, false) {
+                route.tried.push(format!(
+                    "You added {named}, and they couldn't be saved: {error}"
+                ));
+                return self.route_stopped(route, "the kinds couldn't be saved".into());
+            }
+            route
+                .tried
+                .push(format!("You added {named} to the project."));
+        }
+        let route = Route {
+            step: Step::Resumed { task: None },
+            ..route
+        };
+        // Kept before its task starts, so the task's end always finds it.
+        self.kind_routes().put(route.clone());
+        let task = match self.resume_panels(&route) {
+            Ok(task) => task,
             Err(why) => {
                 let why = format!("the panel designer couldn't start again: {why}");
-                self.route_stopped(draft, why);
+                return self.route_stopped(route, why);
             }
-        }
+        };
+        self.kind_routes().started(&route.first, &task);
+        let text = format!(
+            "Added {named}. The panel \"{}\" resumed: the panel designer is running again on the \
+             request.",
+            route.args.title
+        );
+        self.route_notice(&route.conversation, text, NoticeTone::Success);
     }
 
-    /// Start the panel designer again on `route`'s request.
+    /// Start the panel designer again on `route`'s request as the Project
+    /// Agent dispatched it, held to the same checks: its items are there,
+    /// and it can run.
     fn resume_panels(self: &Arc<Self>, route: &Route) -> Result<TaskId, String> {
         let designer = self.catalog.specialist(PANEL_DESIGNER).cloned();
         let definition = designer.ok_or(NO_DESIGNER.to_string())?;
@@ -530,7 +455,10 @@ impl Service {
             title: format!("{}{RESUMED}", route.args.title),
             ..route.args.clone()
         };
-        let context = vec![("request".to_string(), route.request.clone())];
+        if let Some(problem) = self.items_problem(&args) {
+            return Err(problem);
+        }
+        let context = self.call_context(&args, route.request.clone());
         self.launch_step(route, args, definition, context)
     }
 
@@ -538,9 +466,8 @@ impl Service {
     /// route is over, with a report when it still found kinds missing.
     /// Otherwise its card says what it added.
     fn route_resumed(self: &Arc<Self>, mut route: Route, record: &TaskRecord) {
-        self.kind_routes().end(&route.first);
         let Some(said) = self.missing_kinds(record) else {
-            return;
+            return self.kind_routes().end(&route, self.said_in(&route.conversation));
         };
         route.tried.push(format!(
             "The panel designer ran again with them, and still found no {}. {}",
@@ -549,6 +476,30 @@ impl Service {
         ));
         let why = "the panel designer still found kinds missing once they were added";
         self.route_stopped(route, why.into());
+    }
+
+    /// Report each route a restart found cut short between its steps: none
+    /// launches anything by itself, and the user can ask again.
+    pub(crate) fn routes_interrupted(self: &Arc<Self>) {
+        for mut route in self.kind_routes().interrupted() {
+            let why = match &route.step {
+                Step::Accepted { kinds } => {
+                    let kept = self.store.load_kinds().unwrap_or_default();
+                    let saved = kinds
+                        .iter()
+                        .all(|kind| kept.iter().any(|kept| kept.id.as_str() == kind.id.trim()));
+                    let named = kind_names(kinds);
+                    route.tried.push(match saved {
+                        true => format!("You added {named}, and they were saved."),
+                        false => format!("You added {named}; they weren't saved."),
+                    });
+                    "PolyWright closed before the panel designer ran again"
+                }
+                Step::Designing { .. } => "PolyWright closed while the model designer was starting",
+                _ => "PolyWright closed while the panel designer was starting again",
+            };
+            self.route_stopped(route, why.to_string());
+        }
     }
 
     /// Post `text` in the conversation `id`, with `tone`.
@@ -560,132 +511,23 @@ impl Service {
 
     /// `route` stopped, for `why`: it ends, and whoever asked gets one
     /// report of what was asked, what was tried and why it stopped, which
-    /// the Project Agent takes up; with its conversation closed, the user
-    /// hears.
+    /// the Project Agent takes up. With its conversation closed, the report
+    /// waits in its transcript, and the user hears it stopped.
     fn route_stopped(self: &Arc<Self>, route: Route, why: String) {
-        self.kind_routes().end(&route.first);
+        self.kind_routes()
+            .end(&route, self.said_in(&route.conversation));
         let text = report_text(&route, &why);
-        if !self.post_report(&route.conversation, REPORT_LEAD, &text) {
-            self.warn(text.lines().next().unwrap_or_default().to_string());
+        if self.post_report(&route.conversation, REPORT_LEAD, &text) {
+            return;
         }
+        let first = text.lines().next().unwrap_or_default().to_string();
+        let content = MessageContent::Notice {
+            text,
+            tone: NoticeTone::Warning,
+        };
+        self.post_or_keep(&route.conversation, new_message(Role::System, content));
+        self.warn(first);
     }
-}
-
-/// The report on `route`, stopped for `why`.
-pub(crate) fn report_text(route: &Route, why: &str) -> String {
-    let tried: Vec<String> = route.tried.iter().map(|line| format!("- {line}")).collect();
-    format!(
-        "The panel \"{}\" wasn't made: {why}. Nothing more runs for it on its own.\n\nAsked: \
-         {}\n\nTried, once:\n{}\n\nTo go on, change the request, or say which kinds the project \
-         should keep, and ask again.",
-        route.args.title,
-        route.args.task.trim(),
-        tried.join("\n")
-    )
-}
-
-/// The question that asks to add `kinds` for the panel `title`.
-pub(crate) fn kinds_question(title: &str, kinds: &[ProposedKind]) -> Question {
-    let these = if kinds.len() == 1 {
-        "this kind"
-    } else {
-        "these kinds"
-    };
-    let lines: Vec<String> = kinds.iter().map(kind_line).collect();
-    Question {
-        id: QuestionId::generate(),
-        prompt: format!(
-            "Add {these} to the project, so the panel designer can make \"{title}\"?\n\n{}",
-            lines.join("\n")
-        ),
-        options: vec![
-            QuestionOption {
-                label: ADD_THEM.to_string(),
-                description: "Save them with the project's kinds, then run the panel designer \
-                              again on your request."
-                    .to_string(),
-            },
-            QuestionOption {
-                label: NOT_NOW.to_string(),
-                description: "Don't add them: the panel request stops here, with a report of \
-                              what was tried."
-                    .to_string(),
-            },
-        ],
-        recommended: Some(0),
-        allow_free_text: false,
-        long_answer: false,
-        door: Door::OneWay,
-        category: DecisionCategory::Data,
-        impact: Impact::High,
-    }
-}
-
-/// `kind` in a line: its name, id and description, then its fields, its
-/// parts with their contracts, and its links.
-fn kind_line(kind: &ProposedKind) -> String {
-    let mut line = format!("- {} ({})", kind.name, kind.id);
-    let description = kind.description.trim();
-    if !description.is_empty() {
-        line.push_str(&format!(": {description}"));
-    }
-    let fields: Vec<&str> = kind
-        .fields
-        .iter()
-        .map(|field| field.name.as_str())
-        .collect();
-    let parts: Vec<String> = kind
-        .parts
-        .iter()
-        .map(|part| match part.contract.trim() {
-            "" => part.name.clone(),
-            contract => format!("{} ({contract})", part.name),
-        })
-        .collect();
-    let links: Vec<String> = kind
-        .refs
-        .iter()
-        .map(|link| format!("{} to {}", link.name, link.kind))
-        .collect();
-    for (what, listed) in [("fields", fields.join(", ")), ("parts", parts.join(", "))] {
-        if !listed.is_empty() {
-            line.push_str(&format!("; {what}: {listed}"));
-        }
-    }
-    if !links.is_empty() {
-        line.push_str(&format!("; links: {}", links.join(", ")));
-    }
-    line
-}
-
-/// The kinds `missing` in a phrase: "level kind", "level and tileset
-/// kinds".
-pub(crate) fn kinds_words(missing: &[String]) -> String {
-    let kinds: Vec<&str> = missing.iter().map(String::as_str).collect();
-    let what = if kinds.len() == 1 { "kind" } else { "kinds" };
-    format!("{} {what}", join(&kinds))
-}
-
-/// `kinds` by name, in a phrase: "the Level kind", "the Level and Tile
-/// set kinds", or "no kind".
-fn kind_names(kinds: &[ProposedKind]) -> String {
-    let names: Vec<&str> = kinds.iter().map(|kind| kind.name.as_str()).collect();
-    match names.as_slice() {
-        [] => "no kind".to_string(),
-        [one] => format!("the {one} kind"),
-        names => format!("the {} kinds", join(names)),
-    }
-}
-
-/// A name for the kind `id`: its first letter capitalised, its dashes and
-/// underscores spaces.
-fn named(id: &str) -> String {
-    let words = id.replace(['-', '_'], " ");
-    let mut chars = words.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 #[cfg(test)]
