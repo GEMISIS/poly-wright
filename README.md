@@ -33,7 +33,7 @@ The aim is for these pieces to fit together without making users learn the machi
   - **Every decision and assumption is recorded** in the Decisions view. You can change an assumption from the conversation.
 - **Specialists on Leviath.**
   - There are three: `coder` (one bounded change, with tests), `investigator` (read-only questions about the code) and `scaffolder` (a new project's first structure).
-  - They are sent to Leviath as inline graphs, so nothing is installed into your Leviath.
+  - **Installed in your Leviath as blueprints.** Each built-in specialist ships as a versioned Leviath blueprint (`polywright-coder`, `polywright-investigator` and so on), installed over Leviath's GraphQL API the first time it runs. Nothing is replaced without you: when a newer PolyWright brings a newer version, or the copy in Leviath was changed outside PolyWright, the task asks first on its card (or in `polywright chat`: `/approve`, `/approve keep`, `/deny` cancels), and a "keep" is remembered until either side changes. A run whose graph is exactly the installed blueprint's starts by its name; one that PolyWright adjusts for the task (a review re-ordered for your connected providers, the context tools a task is given) is sent inline, and each task records which it was. Settings > Advanced > PolyWright's agents in Leviath checks them and installs, updates or replaces each. Your project's own agents stay inline.
   - Each graph is the source of truth for its stages, ordered model choices, tools and user questions. PolyWright designs and validates the blueprint, supplies its declared project inputs and required integration schemas/tools, then Leviath runs the graph as written; PolyWright does not silently reroute a stage to another model.
   - Each task works on its own git branch in its own worktree. It may edit files there without asking. **Every shell command it wants to run comes back to you** as an approval.
   - **Run without asking** (off by default) lets specialists run commands and use tools without stopping for approval. It's fastest, but a mistaken command runs too. Answering "Just get it done" in first-run setup turns it on, and Settings > Decisions & autonomy has the switch, marked Risky, which asks you to confirm before turning it on. It applies to tasks started afterwards. One-way doors still come to you, and every task's changes still wait for you to apply them.
@@ -161,7 +161,7 @@ Panels can also show files from the rest of the project, such as `docs/architect
 
 Tasks also create `polywright/<task>` branches. PolyWright's own commits on those branches skip your hooks and signing, so no prompt can stall a task. Apply's merge uses your normal git configuration.
 
-Per-user settings (autonomy default, run without asking, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
+Per-user settings (autonomy default, run without asking, credential source, model, and which of PolyWright's agents it installed in Leviath) live in your OS config directory, under `dev.polywright.app/settings.toml`.
 
 Crash reports go in a `crashes/` folder beside the log file (`~/Library/Logs/PolyWright/crashes/` on macOS), and bug reports you create go to your Downloads folder. Nothing is ever uploaded for you.
 

@@ -119,6 +119,7 @@ fn ended(id: &str, status: TaskStatus, summary: &str) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

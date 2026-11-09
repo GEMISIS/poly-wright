@@ -362,6 +362,30 @@ fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
     );
 }
 
+#[test]
+fn a_server_that_cannot_install_polywright_s_agents_is_one_to_update() {
+    // A Leviath from before blueprints were written over GraphQL: no
+    // blueprint mutations, and blueprints without a digest.
+    let mut old = probe(&["graphql"], true, None);
+    old.types.insert(
+        "Mutation".into(),
+        Some(TypeShape {
+            fields: vec![Named {
+                name: "spawnRun".into(),
+            }],
+        }),
+    );
+    old.types.insert("BlueprintOutput".into(), None);
+    assert_eq!(
+        verdict(&old),
+        Err(outdated(
+            "its API lacks BlueprintOutput.digest, BlueprintOutput.version, \
+             Mutation.createBlueprint, Mutation.updateBlueprint"
+        ))
+    );
+    assert!(format!("{:?}", verdict(&old)).contains("Your lev is older than PolyWright needs"));
+}
+
 /// A probe answer from a server that has not heard who its daemon is yet:
 /// no build, and so no `spawn.idempotency`.
 fn unidentified() -> crate::mock_tests::Reply {

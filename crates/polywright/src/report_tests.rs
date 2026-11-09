@@ -154,6 +154,7 @@ fn record(id: &str, run: Option<&str>, minutes: i64) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

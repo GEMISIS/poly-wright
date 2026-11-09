@@ -360,6 +360,22 @@ fn calls_allowed_without_asking_are_recorded_quietly() {
 }
 
 #[test]
+fn a_task_says_how_its_agent_ran() {
+    let _trace = tracing_guard();
+    let mut rig = rig_with(vec![started()]);
+    let mut record = task("t1", "Add a footer", TaskStatus::Running { stage: None });
+    update(&mut rig, record.clone());
+    assert!(!rig.has_label_containing("Agent: "));
+    record.runs_as = Some("installed blueprint polywright-coder@0123456789ab".to_string());
+    update(&mut rig, record.clone());
+    assert!(rig.has_label("Agent: installed blueprint polywright-coder@0123456789ab"));
+    assert_eq!(
+        crate::views::task_card::runs_as_text(&record).as_deref(),
+        Some("Agent: installed blueprint polywright-coder@0123456789ab")
+    );
+}
+
+#[test]
 fn a_request_that_is_only_options_still_shows_them() {
     let _trace = tracing_guard();
     let rig = asking("Options: yes, no", Door::OneWay);

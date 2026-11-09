@@ -412,6 +412,7 @@ fn coder_task(name: &str) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

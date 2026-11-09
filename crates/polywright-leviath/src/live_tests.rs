@@ -151,6 +151,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         run_without_asking: false,
         allow: Vec::new(),
         attachments: Vec::new(),
+        blueprint: None,
     };
     let variables = json!({ "request": spawn_request(&request, "live", &polywright_core::ids::new_id(&request.task.0)).unwrap() });
     // An unattended task may write files and nothing more: no `unattended`.

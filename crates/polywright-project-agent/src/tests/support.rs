@@ -896,6 +896,29 @@ impl Backend for TestBackend {
     ) -> BoxFuture<'_, Result<polywright_core::agents::AgentDetail, BackendError>> {
         self.inner.agent_detail(run_id)
     }
+    fn keeps_blueprints(&self) -> bool {
+        self.inner.keeps_blueprints()
+    }
+    fn blueprints(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::InstalledBlueprint>, BackendError>> {
+        self.inner.blueprints()
+    }
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
+        self.inner.install_blueprint(name, manifest)
+    }
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
+        self.inner.update_blueprint(name, digest, manifest)
+    }
 }
 
 /// How a scripted turn waits before it answers.

@@ -45,6 +45,7 @@ fn request(task: &str) -> TaskRequest {
         run_without_asking: false,
         allow: Vec::new(),
         attachments: Vec::new(),
+        blueprint: None,
     }
 }
 
@@ -920,4 +921,80 @@ async fn reading_providers_fails_when_either_read_fails() {
     let backend = FakeBackend::new(ready(), vec![]);
     backend.on_provider_states(Err(down.clone()));
     assert_eq!(backend.read_providers().await, Err(down));
+}
+
+#[tokio::test]
+async fn a_fake_keeps_blueprints_as_leviath_does() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert!(!backend.keeps_blueprints());
+    assert!(backend.keep_blueprints().keeps_blueprints());
+    assert_eq!(backend.blueprints().await, Ok(Vec::new()));
+    let manifest = "# header\n[blueprint]\nname = \"polywright-coder\"\nversion = \"1.0.0\"\n";
+    let installed = backend
+        .install_blueprint("polywright-coder".into(), manifest.into())
+        .await
+        .expect("installed");
+    assert_eq!(installed.version, "1.0.0");
+    assert_eq!(
+        installed.digest,
+        polywright_core::blueprints::digest(manifest)
+    );
+    // A name already installed is never replaced by an install.
+    let again = backend
+        .install_blueprint("polywright-coder".into(), "other".into())
+        .await;
+    assert!(matches!(again, Err(BackendError::Rejected(_))), "{again:?}");
+    // An update is pinned to the revision it replaces.
+    let stale = backend
+        .update_blueprint("polywright-coder".into(), "old".into(), "new".into())
+        .await;
+    assert!(matches!(stale, Err(BackendError::Rejected(_))), "{stale:?}");
+    let missing = backend
+        .update_blueprint("polywright-nobody".into(), "d".into(), "new".into())
+        .await;
+    assert!(
+        matches!(missing, Err(BackendError::NotFound(_))),
+        "{missing:?}"
+    );
+    let updated = backend
+        .update_blueprint(
+            "polywright-coder".into(),
+            installed.digest.clone(),
+            "new".into(),
+        )
+        .await
+        .expect("updated");
+    assert_eq!(updated.version, "");
+    assert_eq!(backend.installed_blueprints(), vec![updated.clone()]);
+    let seeded = backend.seed_blueprint("polywright-coder", "edited");
+    assert_eq!(backend.blueprints().await, Ok(vec![seeded]));
+    // Queued answers come first.
+    let down = BackendError::Unavailable("down".into());
+    backend.on_blueprints(Err(down.clone()));
+    backend.on_install_blueprint(Err(down.clone()));
+    backend.on_update_blueprint(Err(down.clone()));
+    assert_eq!(backend.blueprints().await, Err(down.clone()));
+    let install = backend.install_blueprint("x".into(), "m".into()).await;
+    assert_eq!(install, Err(down.clone()));
+    let update = backend
+        .update_blueprint("x".into(), "d".into(), "m".into())
+        .await;
+    assert_eq!(update, Err(down));
+    assert_eq!(
+        backend.calls()[..2],
+        [
+            FakeBackendCall::Blueprints,
+            FakeBackendCall::InstallBlueprint {
+                name: "polywright-coder".into(),
+                manifest: manifest.into(),
+            },
+        ]
+    );
+    assert!(backend.calls().contains(&FakeBackendCall::UpdateBlueprint {
+        name: "x".into(),
+        digest: "d".into(),
+        manifest: "m".into(),
+    }));
+    poison(&backend.store);
+    assert!(backend.keeps_blueprints());
 }

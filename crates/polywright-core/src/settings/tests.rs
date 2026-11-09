@@ -1,6 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
+use crate::blueprints::{InstalledAgent, KeptAgent};
 use polywright_testkit::{TempProject, with_silenced_panics};
 
 fn poison<T>(mutex: &Mutex<T>) {
@@ -59,6 +60,23 @@ fn custom() -> UserSettings {
         .into(),
         default_provider: "codex".to_string(),
         preferred_by_polywright: vec!["codex".to_string()],
+        installed_agents: [(
+            "polywright-coder".to_string(),
+            InstalledAgent {
+                digest: "d1".to_string(),
+                version: "0.1.0".to_string(),
+                stages: Vec::new(),
+            },
+        )]
+        .into(),
+        kept_agents: [(
+            "polywright-investigator".to_string(),
+            KeptAgent {
+                installed: "mine".to_string(),
+                shipped: "theirs".to_string(),
+            },
+        )]
+        .into(),
     }
 }
 
@@ -81,8 +99,22 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             limits: Limits::new(),
             default_provider: "openrouter".to_string(),
             preferred_by_polywright: Vec::new(),
+            installed_agents: BTreeMap::new(),
+            kept_agents: BTreeMap::new(),
         }
     );
+}
+
+#[test]
+fn a_kept_agent_holds_while_neither_side_changes() {
+    let settings = custom();
+    assert!(settings.keeps_agent("polywright-investigator", "mine", "theirs"));
+    assert!(!settings.keeps_agent("polywright-investigator", "edited", "theirs"));
+    assert!(!settings.keeps_agent("polywright-investigator", "mine", "newer"));
+    assert!(!settings.keeps_agent("polywright-coder", "mine", "theirs"));
+    let text = toml::to_string(&UserSettings::default()).unwrap();
+    assert!(!text.contains("installed_agents"), "{text}");
+    assert!(!text.contains("kept_agents"), "{text}");
 }
 
 #[test]

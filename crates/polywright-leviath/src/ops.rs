@@ -20,18 +20,25 @@ pub const PROBE: &str = "query PolywrightProbe {
   RunTreeStatusOutput: __type(name: \"RunTreeStatusOutput\") { fields { name } }
   ConfigOutput: __type(name: \"ConfigOutput\") { fields { name } }
   OutputShapeOutput: __type(name: \"OutputShapeOutput\") { fields { name } }
+  BlueprintOutput: __type(name: \"BlueprintOutput\") { fields { name } }
+  Mutation: __type(name: \"Mutation\") { fields { name } }
 }";
 
 /// The fields PolyWright reads that the oldest Leviath it works with
 /// introduced, by type: media unit prices, catalog prices, a run tree's
-/// spend, the names of the stored tool secrets, and a stage's
-/// validator tool.
-pub const REQUIRED_FIELDS: [(&str, &str); 5] = [
+/// spend, the names of the stored tool secrets, a stage's validator tool,
+/// and installing PolyWright's own agents as blueprints: a blueprint's
+/// digest and version, and the mutations that install and replace one.
+pub const REQUIRED_FIELDS: [(&str, &str); 9] = [
     ("ModelPricingOutput", "unit"),
     ("CatalogModelOutput", "pricing"),
     ("RunTreeStatusOutput", "cost"),
     ("ConfigOutput", "toolCredentials"),
     ("OutputShapeOutput", "validatorTool"),
+    ("BlueprintOutput", "digest"),
+    ("BlueprintOutput", "version"),
+    ("Mutation", "createBlueprint"),
+    ("Mutation", "updateBlueprint"),
 ];
 
 /// Start a run.

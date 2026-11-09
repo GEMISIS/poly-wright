@@ -79,6 +79,7 @@ fn a_task_s_answer_is_read_only_when_it_succeeded() {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     };
     assert_eq!(answer::<JobsDerived>(&task), Some(JobsDerived::default()));
     task.status = TaskStatus::Cancelled;

@@ -2,8 +2,11 @@
 //!
 //! The Project Agent and the Project Creator run on PolyWright's own
 //! reasoner; the specialists (coder, investigator, scaffolder, panel
-//! designer) are Leviath run graphs sent inline, so nothing is installed into
-//! the user's Leviath.
+//! designer and the rest) are Leviath run graphs. Each ships as a Leviath
+//! blueprint ([`polywright_backend::AgentCatalog::blueprints`]) that
+//! PolyWright installs into the user's Leviath the first time it runs, and
+//! asks before it replaces; a run whose graph is exactly the blueprint's
+//! starts by its name, and any other is sent inline.
 //!
 //! # The conversational agents
 //!

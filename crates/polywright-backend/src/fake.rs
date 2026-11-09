@@ -12,9 +12,10 @@ use polywright_core::setup::{BackendStatus, KeyOrigin, PreferenceChange, Provide
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
-    Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
-    McpServer, MimeRows, Providers, Reasoner, ReasonerError, RunFile, StageTime, TaskAttachment,
-    TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InstalledBlueprint,
+    InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError, RunFile, StageTime,
+    TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest,
+    TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -139,6 +140,25 @@ pub enum FakeBackendCall {
     },
     /// `agent_detail`, with the run.
     AgentDetail(String),
+    /// `blueprints`.
+    Blueprints,
+    /// `install_blueprint`, with the name and the manifest.
+    InstallBlueprint {
+        /// The name.
+        name: String,
+        /// The manifest.
+        manifest: String,
+    },
+    /// `update_blueprint`, with the name, the pinned revision and the
+    /// manifest.
+    UpdateBlueprint {
+        /// The name.
+        name: String,
+        /// The revision it was pinned to.
+        digest: String,
+        /// The manifest.
+        manifest: String,
+    },
 }
 
 /// What `models` answers.
@@ -175,6 +195,8 @@ pub type MessageReply = Result<MessageDelivery, BackendError>;
 pub type ProgressReply = Result<String, BackendError>;
 /// What `run_file` answers.
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
+/// What `blueprints` answers.
+pub type BlueprintsReply = Result<Vec<InstalledBlueprint>, BackendError>;
 
 /// What `share_key`, `fill_default` and `prefer_provider` answer when
 /// nothing was queued: the provider is preferred, and nothing was added.
@@ -210,6 +232,9 @@ struct Replies {
     messages: VecDeque<MessageReply>,
     progress: VecDeque<ProgressReply>,
     files: VecDeque<RunFileReply>,
+    blueprints: VecDeque<BlueprintsReply>,
+    install_blueprint: VecDeque<DoneReply>,
+    update_blueprint: VecDeque<DoneReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -229,6 +254,7 @@ pub struct FakeBackend {
     calls: Mutex<Vec<FakeBackendCall>>,
     sinks: Mutex<BTreeMap<TaskId, TaskSink>>,
     replies: Mutex<Replies>,
+    store: Mutex<blueprints::Store>,
 }
 
 impl FakeBackend {
@@ -254,6 +280,7 @@ impl FakeBackend {
             calls: Mutex::new(Vec::new()),
             sinks: Mutex::new(BTreeMap::new()),
             replies: Mutex::new(Replies::default()),
+            store: Mutex::new(blueprints::Store::default()),
         }
     }
 
@@ -407,6 +434,48 @@ impl FakeBackend {
     /// Queue an answer for `run_file`.
     pub fn on_run_file(&self, reply: RunFileReply) -> &Self {
         self.replies().files.push_back(reply);
+        self
+    }
+
+    fn store(&self) -> std::sync::MutexGuard<'_, blueprints::Store> {
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keep blueprints from now on: until this is called the backend
+    /// keeps none, and every task runs inline.
+    pub fn keep_blueprints(&self) -> &Self {
+        self.store().keeps = true;
+        self
+    }
+
+    /// Install `manifest` as the blueprint `name`, whatever was there, as
+    /// the user or another tool would: the calls record nothing.
+    pub fn seed_blueprint(&self, name: &str, manifest: &str) -> InstalledBlueprint {
+        self.store().put(name.to_string(), manifest)
+    }
+
+    /// The blueprints installed now, by name.
+    pub fn installed_blueprints(&self) -> Vec<InstalledBlueprint> {
+        self.store().installed.values().cloned().collect()
+    }
+
+    /// Queue an answer to `blueprints`, in place of what is installed.
+    pub fn on_blueprints(&self, reply: BlueprintsReply) -> &Self {
+        self.replies().blueprints.push_back(reply);
+        self
+    }
+
+    /// Queue whether `install_blueprint` goes ahead: an error refuses it
+    /// with that error, and `Ok` installs as usual.
+    pub fn on_install_blueprint(&self, reply: DoneReply) -> &Self {
+        self.replies().install_blueprint.push_back(reply);
+        self
+    }
+
+    /// Queue whether `update_blueprint` goes ahead, as
+    /// [`FakeBackend::on_install_blueprint`] does for installing.
+    pub fn on_update_blueprint(&self, reply: DoneReply) -> &Self {
+        self.replies().update_blueprint.push_back(reply);
         self
     }
 
@@ -665,6 +734,47 @@ impl Backend for FakeBackend {
         let reply = next(&mut self.replies().details, Ok(AgentDetail::default()));
         Box::pin(async move { reply })
     }
+
+    fn keeps_blueprints(&self) -> bool {
+        self.store().keeps
+    }
+
+    fn blueprints(&self) -> BoxFuture<'_, BlueprintsReply> {
+        self.record(FakeBackendCall::Blueprints);
+        let installed = Ok(self.installed_blueprints());
+        let reply = next(&mut self.replies().blueprints, installed);
+        Box::pin(async move { reply })
+    }
+
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        self.record(FakeBackendCall::InstallBlueprint {
+            name: name.clone(),
+            manifest: manifest.clone(),
+        });
+        let allowed = next(&mut self.replies().install_blueprint, Ok(()));
+        let reply = allowed.and_then(|()| self.store().install(name, &manifest));
+        Box::pin(async move { reply })
+    }
+
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        self.record(FakeBackendCall::UpdateBlueprint {
+            name: name.clone(),
+            digest: digest.clone(),
+            manifest: manifest.clone(),
+        });
+        let allowed = next(&mut self.replies().update_blueprint, Ok(()));
+        let reply = allowed.and_then(|()| self.store().update(name, &digest, &manifest));
+        Box::pin(async move { reply })
+    }
 }
 
 impl FakeBackend {
@@ -835,6 +945,7 @@ impl CredentialProvider for FakeCredentials {
     }
 }
 
+mod blueprints;
 mod lander;
 
 pub use lander::FakeLander;

@@ -133,13 +133,13 @@ pub fn scenes() -> Vec<Scene> {
 }
 
 /// Open the dialog at `section`.
-fn open(stage: &mut Stage, section: SettingsSection) {
+pub(super) fn open(stage: &mut Stage, section: SettingsSection) {
     stage.harness.state_mut().open_settings(Some(section));
     stage.settle();
 }
 
 /// A project answered with `report`, the drawer closed so the page shows.
-fn project(stage: &mut Stage, report: SetupReport) {
+pub(super) fn project(stage: &mut Stage, report: SetupReport) {
     common::answer(
         stage,
         Startup {
@@ -297,7 +297,7 @@ fn unattended(stage: &mut Stage, on: bool) {
 }
 
 /// Scroll the control named `label` into view.
-fn reveal(stage: &mut Stage, label: &str) {
+pub(super) fn reveal(stage: &mut Stage, label: &str) {
     let control = stage
         .harness
         .query_all_by_label(label)

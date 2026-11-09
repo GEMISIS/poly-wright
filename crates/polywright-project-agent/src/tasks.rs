@@ -38,6 +38,7 @@ use polywright_core::{
     TaskId,
 };
 
+use crate::agent_blueprints::why;
 pub(crate) use crate::backend_problem::backend_problem;
 use crate::calls::NO_STATE;
 use crate::conversation::{Outstanding, Purpose};
@@ -53,6 +54,7 @@ pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
 use crate::{context, live_view, policy};
+use begin::Begun;
 
 /// What the user is told about a task that is not running.
 pub(crate) const NOT_RUNNING: &str = "That task is not running any more.";
@@ -95,6 +97,11 @@ pub(crate) struct LiveTask {
     /// Whether it starts again when its models are gone ([`crate::retired`]).
     pub(crate) retry: Retry,
     pub(crate) refused: crate::refusals::Refused,
+    /// For a built-in, what its run starts from, until its watcher resolves
+    /// it ([`crate::agent_blueprints`]).
+    pub(crate) blueprint: Option<crate::agent_blueprints::Planned>,
+    /// Its question about an installed copy of its agent, while it waits.
+    pub(crate) asking: Option<crate::agent_blueprints::Asking>,
 }
 
 impl LiveTask {
@@ -197,17 +204,6 @@ pub(crate) enum Begin {
     Follow(String),
     /// It never got a run: PolyWright closed before the backend accepted it.
     Orphaned,
-}
-
-/// What starting or following a task on the backend came to.
-enum Begun {
-    /// Its events follow.
-    Running,
-    /// It is over already.
-    Ended(TaskStatus),
-    /// Leviath could not be reached to follow its run, for this reason; it
-    /// is tried again later.
-    Unfollowed(String),
 }
 
 impl Service {
@@ -456,6 +452,7 @@ impl Service {
             landing: handed.landing(),
             resolves: resolving.map(|resolving| resolving.task),
             ambiguous: args.ambiguous,
+            runs_as: None,
         };
         if let Err(error) = self.keep_task(&record, scout.is_some()) {
             return Err(self.abandon(&workspace, &error));
@@ -507,12 +504,17 @@ impl Service {
                 doing: Doing::default(),
                 accepts: None,
                 refused: crate::refusals::Refused::default(),
+                blueprint: None,
+                asking: None,
                 retry,
             },
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
         let mut graph = definition.graph;
+        // A built-in runs by its installed blueprint's name unless what
+        // follows changes its graph for this run.
+        let mut tracker = self.track_blueprint(&args.specialist, &graph);
         // A panel designer writes its panels through the context tools,
         // held to its scope by its desk.
         self.designer_desk(&task, &workdir, &mut graph);
@@ -520,12 +522,14 @@ impl Service {
         if args.specialist == self.catalog.model_designer.id {
             self.model_desk(&task, &workdir, &mut graph);
         }
+        tracker.note(&graph, why::DESK);
         // An agent drawing a job's frames or pieces runs the job's graph.
         let built = crate::job_graph::for_plan(&graph, handed.plan.as_ref());
         let replaced = built.is_some();
         if let Some(built) = built {
             graph = built;
         }
+        tracker.note(&graph, why::JOB);
         // A project agent's graph is a design, so what this task sends is
         // declared on it; a built-in graph declares its own inputs.
         if let Some(specialist) = self.project_specialist(&args.specialist) {
@@ -557,7 +561,14 @@ impl Service {
         // in the user's order: an agent saved before designs were held to
         // that may still name one.
         crate::bare_names::bare_models(&mut graph);
+        tracker.note(&graph, why::NAMES);
         self.partition_reviews(&definition.roles, &mut graph);
+        tracker.note(&graph, why::REVIEWS);
+        if let Some(planned) = tracker.planned() {
+            let mut state = self.state();
+            let live = state.tasks.get_mut(&task).expect("entered above");
+            live.blueprint = Some(planned);
+        }
         self.note_output(&task, &graph);
         let allow = crate::context_mcp::launch_allows(&graph, allow);
         let request = TaskRequest {
@@ -575,6 +586,7 @@ impl Service {
             run_without_asking: self.user_settings().run_without_asking,
             allow,
             attachments: handed.attachments,
+            blueprint: None,
         };
         self.spawn_watcher(task.clone(), Begin::Start(Box::new(request)));
         Ok(task)
@@ -606,33 +618,14 @@ impl Service {
                 Begun::Running => service.follow_events(&task, &events),
                 Begun::Ended(status) => service.task_finished(&task, status, None),
                 Begun::Unfollowed(reason) => service.unfollowed(&task, reason),
+                // PolyWright closed while it waited: it never started, and
+                // reads as orphaned when PolyWright opens again.
+                Begun::Left => {}
             });
             if let Err(panic) = followed {
                 service.task_hit_bug(&task, &panic);
             }
         }));
-    }
-
-    /// Start or follow the task on the backend.
-    fn begin(&self, task: &TaskId, begin: Begin, sink: TaskSink) -> Begun {
-        match begin {
-            Begin::Start(request) => {
-                match self.runtime.block_on(self.backend.start(*request, sink)) {
-                    Ok(()) => Begun::Running,
-                    Err(error) => Begun::Ended(failed(error.to_string())),
-                }
-            }
-            // Following fails only when Leviath cannot be reached: a run that
-            // already ended reports its end at once.
-            Begin::Follow(run) => {
-                let followed = self.backend.follow(task.clone(), run, sink);
-                match self.runtime.block_on(followed) {
-                    Ok(()) => Begun::Running,
-                    Err(error) => Begun::Unfollowed(error.to_string()),
-                }
-            }
-            Begin::Orphaned => Begun::Ended(failed(ORPHANED.to_string())),
-        }
     }
 
     /// Handle the task's events until it finishes. If the backend lets go of
@@ -1009,10 +1002,17 @@ impl Service {
     pub(crate) fn stop_task(self: &Arc<Self>, task: &TaskId, subject: Subject) {
         let running = self.state().tasks.get_mut(task).map(|live| {
             live.stopping = true;
+            live.asking.take().is_some()
         });
-        if running.is_none() {
-            let task = task.clone();
-            return self.spawn(Box::new(move |service| service.discard(&task, subject)));
+        match running {
+            None => {
+                let task = task.clone();
+                return self.spawn(Box::new(move |service| service.discard(&task, subject)));
+            }
+            // It never started: it waited on the user, and ends as soon as
+            // its question is gone.
+            Some(true) => return,
+            Some(false) => {}
         }
         let task = task.clone();
         self.spawn(Box::new(move |service| {
@@ -1182,6 +1182,8 @@ pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
         },
     }
 }
+
+mod begin;
 
 #[cfg(test)]
 mod tests;

@@ -131,6 +131,7 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     };
     unit.service.state().tasks.insert(
         task.clone(),
@@ -145,6 +146,8 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
             stopping: false,
             accepts: None,
             refused: crate::refusals::Refused::default(),
+            blueprint: None,
+            asking: None,
             retry: crate::retired::Retry::Never,
         },
     );

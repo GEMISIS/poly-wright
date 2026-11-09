@@ -98,6 +98,7 @@ fn task(id: &str, created: i64) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

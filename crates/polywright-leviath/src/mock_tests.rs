@@ -457,7 +457,11 @@ pub fn admin_probe_reply() -> Reply {
 /// PolyWright needs of it: what a new enough Leviath serves.
 pub fn served_types(probe: &mut Value) {
     for (ty, field) in crate::ops::REQUIRED_FIELDS {
-        probe[ty] = json!({ "fields": [{ "name": "other" }, { "name": field }] });
+        if probe.get(ty).is_none() {
+            probe[ty] = json!({ "fields": [{ "name": "other" }] });
+        }
+        let fields = probe[ty]["fields"].as_array_mut().expect("a type's fields");
+        fields.push(json!({ "name": field }));
     }
 }
 

@@ -19,6 +19,7 @@
 //! The dialog's frame is [`crate::screens::settings`].
 
 pub(crate) mod advanced;
+pub(crate) mod agents;
 pub(crate) mod autonomy;
 pub(crate) mod general;
 pub(crate) mod media;

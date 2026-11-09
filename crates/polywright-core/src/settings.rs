@@ -1,10 +1,12 @@
 //! Per-user settings, kept outside every project in the OS config directory.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::blueprints::{InstalledAgent, KeptAgent};
 use crate::capability::limits::Limits;
 use crate::capability::purposes::Learned;
 use crate::capability::routing::Retired;
@@ -91,6 +93,15 @@ pub struct UserSettings {
     /// so it can take back only what it added.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferred_by_polywright: Vec<String>,
+    /// The built-in agents PolyWright installed into Leviath as
+    /// blueprints, by blueprint name: what it installed, so it can tell
+    /// its own copy from one changed since ([`crate::blueprints`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub installed_agents: BTreeMap<String, InstalledAgent>,
+    /// The installed blueprints the user chose to keep rather than replace
+    /// with PolyWright's, by blueprint name, until either side changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept_agents: BTreeMap<String, KeptAgent>,
 }
 
 pub(crate) fn default_provider() -> String {
@@ -127,6 +138,8 @@ impl Default for UserSettings {
             limits: Limits::new(),
             default_provider: default_provider(),
             preferred_by_polywright: Vec::new(),
+            installed_agents: BTreeMap::new(),
+            kept_agents: BTreeMap::new(),
         }
     }
 }
@@ -156,6 +169,14 @@ impl UserSettings {
             }
         }
         self.preferred_by_polywright.len() != before
+    }
+
+    /// Whether the user chose to keep the blueprint `name` while Leviath
+    /// has the revision `installed` and PolyWright ships `shipped`.
+    pub fn keeps_agent(&self, name: &str, installed: &str, shipped: &str) -> bool {
+        self.kept_agents
+            .get(name)
+            .is_some_and(|kept| kept.installed == installed && kept.shipped == shipped)
     }
 }
 

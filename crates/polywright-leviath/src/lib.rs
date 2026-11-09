@@ -20,8 +20,9 @@ use std::time::Duration;
 
 use leviath_core::mime::registry::MimeRow;
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, MimeRows,
-    Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    Backend, BackendError, BackendStatus, BoxFuture, InstalledBlueprint, InteractionAnswer,
+    McpServer, MimeRows, Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest,
+    TaskSink, WorkerOutput,
 };
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
@@ -40,6 +41,7 @@ pub mod spawn;
 mod agent_reads;
 mod agents;
 mod askers;
+mod blueprints;
 mod capability;
 mod catalog;
 mod catalog_ops;
@@ -867,6 +869,42 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             agents::detail(&live.client, &run_id, timeout).await
+        })
+    }
+
+    fn keeps_blueprints(&self) -> bool {
+        true
+    }
+
+    fn blueprints(&self) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            blueprints::list(&live.client, self.sidecar.timings().request).await
+        })
+    }
+
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            blueprints::create(&live.client, &name, &manifest, timeout).await
+        })
+    }
+
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            blueprints::update(&live.client, &name, &digest, &manifest, timeout).await
         })
     }
 }

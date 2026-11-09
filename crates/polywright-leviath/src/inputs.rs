@@ -103,7 +103,16 @@ pub fn spawn_request(request: &TaskRequest, window: &str, key: &str) -> Result<V
         .map(|(key, value)| json!({ "key": key, "value": value }))
         .collect();
     let mut spawn = Map::new();
-    spawn.insert("source".into(), json!({ "graph": request.graph }));
+    // An installed blueprint whose graph is exactly the request's starts by
+    // its name, pinned to the revision PolyWright checked; any other graph
+    // goes inline.
+    let source = match &request.blueprint {
+        Some(blueprint) => {
+            json!({ "blueprint": { "name": blueprint.name, "digest": blueprint.digest } })
+        }
+        None => json!({ "graph": request.graph }),
+    };
+    spawn.insert("source".into(), source);
     spawn.insert("inputs".into(), Value::Array(spawn_inputs(request)?));
     spawn.insert(
         "workdir".into(),

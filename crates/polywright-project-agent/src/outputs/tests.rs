@@ -85,6 +85,7 @@ fn record(plan: ItemPlan) -> TaskRecord {
         }),
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

@@ -250,6 +250,12 @@ pub(crate) struct Service {
     /// rows layer over ([`Service::base_registry`]); `None` until it is.
     pub(crate) leviath_mime: Mutex<Option<leviath_core::mime::MimeRegistry>>,
     settings_warned: AtomicBool,
+    /// The built-ins this build ships, as blueprints, once worked out
+    /// ([`crate::agent_blueprints`]).
+    pub(crate) shipped: crate::agent_blueprints::Shipped,
+    /// Held per blueprint while a task resolves it
+    /// ([`crate::agent_blueprints`]).
+    pub(crate) blueprint_locks: crate::agent_blueprints::Locks,
     state: Mutex<State>,
 }
 
@@ -321,6 +327,8 @@ impl Service {
             known_models: Mutex::new(None),
             leviath_mime: Mutex::new(None),
             settings_warned: AtomicBool::new(false),
+            shipped: std::sync::OnceLock::new(),
+            blueprint_locks: Mutex::new(BTreeMap::new()),
             state: Mutex::new(State::default()),
         })
     }
@@ -439,6 +447,10 @@ impl Service {
             Command::SignOut(provider) => self.sign_out(provider),
             Command::SetDefaultProvider(provider) => self.set_default_provider(provider),
             Command::LetSpecialistsUse(provider) => self.let_specialists_use(provider),
+            Command::CheckAgentBlueprints => self.check_agent_blueprints(),
+            Command::InstallAgentBlueprint { name, installed } => {
+                self.install_agent_blueprint(name, installed);
+            }
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }

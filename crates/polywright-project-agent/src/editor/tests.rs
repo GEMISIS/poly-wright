@@ -84,6 +84,7 @@ fn task(title: &str, paths: &[&str], disposition: TaskDisposition) -> TaskRecord
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

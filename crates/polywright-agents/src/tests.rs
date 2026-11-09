@@ -27,6 +27,7 @@ use serde_json::{Map, Value, json};
 
 use super::*;
 
+mod blueprints;
 mod caps;
 mod explorer;
 mod resolver;

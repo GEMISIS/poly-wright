@@ -36,6 +36,7 @@ fn request(task: &str) -> TaskRequest {
         run_without_asking: false,
         allow: Vec::new(),
         attachments: Vec::new(),
+        blueprint: None,
     }
 }
 

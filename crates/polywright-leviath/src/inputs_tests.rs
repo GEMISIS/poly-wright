@@ -44,6 +44,7 @@ pub fn request(graph: Value) -> TaskRequest {
         run_without_asking: false,
         allow: Vec::new(),
         attachments: Vec::new(),
+        blueprint: None,
     }
 }
 
@@ -545,6 +546,22 @@ fn spawn_requests_match_leviath_s_schema() {
         let variables = json!({ "request": spawn_request(&req, "w1", "k1").unwrap() });
         assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
     }
+    // A request that names an installed blueprint starts it by name, pinned
+    // to its revision, and sends no graph; its inputs are still checked
+    // against the graph it runs.
+    let mut by_name = request(coder());
+    by_name.blueprint = Some(polywright_backend::BlueprintRef {
+        name: "polywright-coder".into(),
+        digest: "d1".into(),
+    });
+    let variables = json!({ "request": spawn_request(&by_name, "w1", "k1").unwrap() });
+    assert_eq!(check_spawn_variables(&variables), Ok(()), "{variables}");
+    assert_eq!(
+        variables["request"]["source"],
+        json!({ "blueprint": { "name": "polywright-coder", "digest": "d1" } })
+    );
+    by_name.context.push(("unknown".into(), "x".into()));
+    assert!(spawn_request(&by_name, "w1", "k1").is_err());
     // The check bites: an unknown key, a wrong type, and a `@oneOf` with two
     // members are each refused.
     let good = json!({ "request": spawn_request(&request(coder()), "w1", "k1").unwrap() });

@@ -215,6 +215,19 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .map(drop),
     );
     unavailable(backend.agent_detail("run_1".into()).await.map(drop));
+    unavailable(backend.blueprints().await.map(drop));
+    unavailable(
+        backend
+            .install_blueprint("polywright-coder".into(), "m".into())
+            .await
+            .map(drop),
+    );
+    unavailable(
+        backend
+            .update_blueprint("polywright-coder".into(), "d".into(), "m".into())
+            .await
+            .map(drop),
+    );
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
     unavailable(

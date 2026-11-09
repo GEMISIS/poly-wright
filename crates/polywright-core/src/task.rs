@@ -429,6 +429,13 @@ pub struct TaskRecord {
     /// on it carries on ([`crate::capability::clarity`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ambiguous: bool,
+    /// How its agent ran, once it started: an installed blueprint by name
+    /// and revision, or the graph sent inline and why
+    /// ([`crate::blueprints::by_name_words`],
+    /// [`crate::blueprints::inline_words`]). `None` for a project agent,
+    /// which always runs inline, and for a task that has not started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_as: Option<String>,
 }
 
 impl TaskRecord {
@@ -723,6 +730,7 @@ mod tests {
             landing: None,
             resolves: None,
             ambiguous: true,
+            runs_as: None,
         }
     }
 

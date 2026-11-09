@@ -43,6 +43,7 @@ use polywright_core::providers;
 use polywright_core::setup::{BackendStatus, SetupReport};
 
 use super::provider_words::{connected_names, connection_lines, preference_details};
+use super::settings_view::agents::AGENTS;
 use super::{Confirm, Out, UiState};
 use crate::icons::{self, Icon};
 use crate::model::setup::{NoteKind, ProviderPending, SetupState, git_detail};
@@ -67,6 +68,10 @@ pub(crate) const GIT_CONFIRM: &str = "This turns the folder into a git repositor
 
 /// The action of a specialists' row; its confirmation names the provider.
 pub(crate) const SPECIALISTS_ACTION: &str = "Let specialists use it";
+
+/// Why the agents' row is listed.
+pub(crate) const AGENTS_WHY: &str = "A newer version of one of PolyWright's agents is ready, or \
+    a copy in Leviath was changed outside PolyWright. Nothing is replaced until you say so.";
 
 /// Which checklist to draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,6 +114,10 @@ pub(crate) enum Item {
     /// catalog id: listed only while Leviath's provider preference leaves
     /// it out.
     Specialists(&'static str),
+    /// PolyWright's built-in agents in Leviath: listed only once they were
+    /// checked and one waits on the user, an update or a copy changed
+    /// outside PolyWright.
+    Agents,
 }
 
 /// The name of the shown provider `id`, for a specialists' row.
@@ -143,6 +152,7 @@ impl Item {
             Self::VersionControl => "Version control".to_string(),
             Self::ProjectConfig => "Project configuration".to_string(),
             Self::Specialists(id) => format!("Specialists on {}", name_of(id)),
+            Self::Agents => AGENTS.to_string(),
         }
     }
 
@@ -164,6 +174,7 @@ impl Item {
                 "PolyWright keeps panels and preferences with your code so they travel with it."
             }
             Self::Specialists(id) => return specialists_left_out(name_of(id)),
+            Self::Agents => AGENTS_WHY,
         };
         why.to_string()
     }
@@ -176,6 +187,7 @@ impl Item {
             Self::VersionControl => "Make it a repository".to_string(),
             Self::ProjectConfig => "Set up project".to_string(),
             Self::Specialists(_) => SPECIALISTS_ACTION.to_string(),
+            Self::Agents => "Review".to_string(),
         }
     }
 
@@ -189,6 +201,7 @@ impl Item {
                 "set up the project so its panels and preferences travel with it."
             }
             Self::Specialists(id) => return format!("let specialists use {}.", name_of(id)),
+            Self::Agents => "review PolyWright's agents in Leviath.",
         };
         step.to_string()
     }
@@ -213,7 +226,7 @@ impl Item {
                     confirm: let_specialists_use(name_of(id)),
                 },
             )),
-            Self::Model | Self::TaskRunner | Self::ProjectConfig => None,
+            Self::Model | Self::TaskRunner | Self::ProjectConfig | Self::Agents => None,
         }
     }
 }
@@ -270,7 +283,29 @@ pub(crate) fn rows(setup: &SetupState) -> Vec<Row> {
     rows.extend(git_row(report, setup.initializing_git));
     rows.push(config_row(report.project_state, setup.initializing_state));
     rows.extend(specialists_rows(report, setup));
+    rows.extend(agents_row(setup));
     rows
+}
+
+/// The agents' row, while one of PolyWright's agents in Leviath waits on
+/// the user: optional, since a task asks about its own agent when it runs.
+fn agents_row(setup: &SetupState) -> Option<Row> {
+    let waiting = setup.agents.attention();
+    let (first, rest) = waiting.split_first()?;
+    let lines: Vec<String> = std::iter::once(first)
+        .chain(rest)
+        .map(|agent| format!("{}: {}.", agent.agent, agent.status()))
+        .collect();
+    let value = match rest.len() {
+        0 => "1 to review".to_string(),
+        more => format!("{} to review", more + 1),
+    };
+    Some(Row {
+        item: Item::Agents,
+        state: RowState::Optional,
+        value,
+        details: lines.join(" "),
+    })
 }
 
 /// One specialists' row for each connected provider Leviath's provider
@@ -445,6 +480,7 @@ pub(crate) fn show(
         Some(Item::VersionControl) => out.outbox.push(Command::InitGit),
         Some(Item::ProjectConfig) => out.outbox.push(Command::InitProjectState),
         Some(Item::Specialists(id)) => out.outbox.push(Command::LetSpecialistsUse(id.to_string())),
+        Some(Item::Agents) => ui_state.open_settings = Some(SettingsSection::Advanced),
         None => {}
     }
 }

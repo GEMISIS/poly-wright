@@ -107,6 +107,7 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

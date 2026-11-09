@@ -56,6 +56,32 @@ pub struct TaskRequest {
     /// allows: only for a call the user already confirmed exactly, such as
     /// the bug filer's issue on GitHub.
     pub allow: Vec<String>,
+    /// The installed blueprint to start it by name, pinned to one
+    /// revision, when that blueprint's graph is exactly `graph`; `None`
+    /// sends `graph` inline. `graph` is the graph either way, which the
+    /// request's inputs are checked against.
+    pub blueprint: Option<BlueprintRef>,
+}
+
+/// An installed blueprint, by the name it is installed under and the
+/// revision meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlueprintRef {
+    /// The name, such as `polywright-coder`.
+    pub name: String,
+    /// The revision's digest, the SHA-256 of its manifest.
+    pub digest: String,
+}
+
+/// A blueprint installed in the backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledBlueprint {
+    /// The name it is installed under.
+    pub name: String,
+    /// Its revision's digest: the lowercase hex SHA-256 of its manifest.
+    pub digest: String,
+    /// Its `[blueprint] version`.
+    pub version: String,
 }
 
 /// One file handed to a task, for its agents to see.
@@ -561,6 +587,30 @@ pub trait Backend: Send + Sync {
         run_id: String,
         file: RunFile,
     ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>>;
+    /// Whether the backend keeps installed blueprints, which a task can be
+    /// started by name ([`TaskRequest::blueprint`]). One that does not runs
+    /// every graph inline, and the blueprint methods are never called.
+    fn keeps_blueprints(&self) -> bool;
+    /// Every blueprint installed in the backend.
+    fn blueprints(&self) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>>;
+    /// Install `manifest` as the blueprint `name`. A name already installed
+    /// is refused ([`BackendError::Rejected`]): this never replaces
+    /// anything. Answers the blueprint as installed.
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>>;
+    /// Replace the installed blueprint `name`, whose revision must still be
+    /// `digest`, with `manifest` (a one-way door the user confirmed). A
+    /// revision changed since is refused, so nothing the user has not seen
+    /// is overwritten. Answers the blueprint as it now stands.
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>>;
 }
 
 #[cfg(test)]

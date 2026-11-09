@@ -1,4 +1,5 @@
-//! The specialists: Leviath run graphs sent inline with each task.
+//! The specialists: Leviath run graphs, each installed as a blueprint and
+//! started by name, or sent inline when a task adjusts its graph.
 //!
 //! Each graph is written in TOML beside this file, in the same format as a
 //! Leviath blueprint's `[graph]` table, and embedded at compile time. An

@@ -180,6 +180,8 @@ impl Service {
                 stopping: false,
                 accepts: None,
                 refused: crate::refusals::Refused::default(),
+                blueprint: None,
+                asking: None,
                 retry: crate::retired::Retry::Never,
             },
         );

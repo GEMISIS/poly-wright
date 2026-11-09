@@ -1187,6 +1187,7 @@ fn a_panel_lists_tasks_as_items_and_hears_when_one_changes() {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     };
     unit.rig.store.inner.save_task(&task).unwrap();
     let tasks = Binding::new(Source::Items {

@@ -469,6 +469,7 @@ impl ChatState {
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
+            | Event::AgentBlueprints(_)
             | Event::TaskTakesMessages { .. }
             | Event::TaskAgents { .. }
             | Event::AgentDetail { .. }
