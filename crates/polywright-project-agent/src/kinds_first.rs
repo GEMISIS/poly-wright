@@ -143,7 +143,11 @@ impl Service {
 
     /// How many messages the user has sent in the conversation `id`.
     fn said_in(&self, id: &ConversationId) -> usize {
-        let open = self.state().conversations.get(id).map(|c| c.records.clone());
+        let open = self
+            .state()
+            .conversations
+            .get(id)
+            .map(|c| c.records.clone());
         let records = open.unwrap_or_else(|| self.store.load_transcript(id).unwrap_or_default());
         let messages = crate::context::messages(&records);
         messages.iter().filter(|m| m.role == Role::User).count()
@@ -323,7 +327,10 @@ impl Service {
             },
             ..route
         });
-        self.post_or_keep(&home, new_message(Role::Agent, MessageContent::Question(question)));
+        self.post_or_keep(
+            &home,
+            new_message(Role::Agent, MessageContent::Question(question)),
+        );
     }
 
     /// What is wrong with `kinds` beside the project's `kept` kinds.
@@ -467,7 +474,9 @@ impl Service {
     /// Otherwise its card says what it added.
     fn route_resumed(self: &Arc<Self>, mut route: Route, record: &TaskRecord) {
         let Some(said) = self.missing_kinds(record) else {
-            return self.kind_routes().end(&route, self.said_in(&route.conversation));
+            return self
+                .kind_routes()
+                .end(&route, self.said_in(&route.conversation));
         };
         route.tried.push(format!(
             "The panel designer ran again with them, and still found no {}. {}",

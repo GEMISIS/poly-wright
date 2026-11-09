@@ -2,6 +2,7 @@
 //! conversation is open.
 
 use polywright_backend::tools::ProposedKind;
+use polywright_context::testing::Seed;
 use polywright_core::conversation::MessageContent;
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
@@ -16,10 +17,14 @@ fn kind(value: serde_json::Value) -> ProposedKind {
     serde_json::from_value(value).unwrap()
 }
 
+fn id(text: &str) -> TaskId {
+    TaskId(text.to_string())
+}
+
 /// A route started by the panel task `first`, at `step`.
 fn route(first: &str, step: Step) -> Route {
     Route {
-        first: TaskId(first.to_string()),
+        first: id(first),
         conversation: ConversationId("c1".to_string()),
         args: setup_args(PANEL_DESIGNER, "Levels", "A level panel.".to_string()),
         request: "Make a level panel".to_string(),
@@ -29,10 +34,8 @@ fn route(first: &str, step: Step) -> Route {
     }
 }
 
-fn designing(task: &str) -> Step {
-    Step::Designing {
-        task: TaskId(task.to_string()),
-    }
+fn designing(task: Option<&str>) -> Step {
+    Step::Designing { task: task.map(id) }
 }
 
 fn asking(question: &str) -> Step {
@@ -47,55 +50,74 @@ fn routes_are_kept_across_a_restart_and_each_step_is_taken_once() {
     let project = polywright_testkit::TempProject::new();
     let root = project.path();
     let routes = Routes::new(root);
-    routes.put(route("p1", designing("m1")));
+    routes.put(route("p1", designing(Some("m1"))));
     routes.put(route("p2", asking("q1")));
-    routes.put(route(
-        "p3",
-        Step::Resumed {
-            task: TaskId("r1".to_string()),
-        },
-    ));
+    routes.put(route("p3", Step::Resumed { task: None }));
     let reopened = Routes::new(root);
     assert_eq!(
-        reopened.of_task(&TaskId("m1".to_string())),
-        Some(route("p1", designing("m1")))
+        reopened.waiting_on(None, &id("m1")),
+        Some(route("p1", designing(Some("m1"))))
     );
+    assert_eq!(reopened.waiting_on(None, &id("p1")), None);
+    // A step still starting waits on whichever task its route names.
     assert_eq!(
-        reopened.of_task(&TaskId("r1".to_string())).unwrap().first.0,
-        "p3"
+        reopened
+            .waiting_on(Some(&id("p3")), &id("r1"))
+            .unwrap()
+            .first,
+        id("p3")
     );
-    assert_eq!(reopened.of_task(&TaskId("p1".to_string())), None);
+    assert_eq!(reopened.waiting_on(Some(&id("p1")), &id("r1")), None);
+    assert_eq!(reopened.waiting_on(Some(&id("p2")), &id("r1")), None);
+    reopened.started(&id("p3"), &id("r1"));
+    reopened.started(&id("p3"), &id("r2"));
+    reopened.started(&id("p2"), &id("r2"));
+    reopened.started(&id("gone"), &id("r2"));
+    assert_eq!(
+        reopened.waiting_on(None, &id("r1")).unwrap().first,
+        id("p3"),
+        "started once"
+    );
     let question = QuestionId("q1".to_string());
     assert!(reopened.asks(&question));
     assert!(!reopened.asks(&QuestionId("q2".to_string())));
-    let (taken, kinds) = reopened.take_asked(&question).unwrap();
-    assert_eq!((taken.first.0.as_str(), kinds.len()), ("p2", 1));
-    assert_eq!(reopened.take_asked(&question), None, "answered once");
-    assert!(!Routes::new(root).asks(&question), "and forgotten");
-    reopened.end(&TaskId("p1".to_string()));
-    reopened.end(&TaskId("p1".to_string()));
-    assert_eq!(Routes::new(root).of_task(&TaskId("m1".to_string())), None);
-    // A route whose step couldn't start is never kept.
-    let refused = reopened.start(|| Err("no".to_string()));
-    assert_eq!(refused, Err("no".to_string()));
-    let started = reopened.start(|| Ok(route("p4", designing("m4"))));
-    assert_eq!(started.unwrap().first.0, "p4");
-    assert!(
-        Routes::new(root)
-            .of_task(&TaskId("m4".to_string()))
-            .is_some()
-    );
+    assert!(reopened.interrupted().is_empty());
+    let (answered, kinds) = reopened.answered(&question).unwrap();
+    assert_eq!((answered.first, kinds.len()), (id("p2"), 1));
+    assert_eq!(reopened.answered(&question), None, "answered once");
+    // Answered and not carried out: a restart finds it cut short.
+    let cut = Routes::new(root).interrupted();
+    assert_eq!(cut.len(), 1);
+    assert!(matches!(cut[0].step, Step::Accepted { .. }));
+    // A route that ends holds the next one in its conversation back until
+    // the user writes again.
+    let home = ConversationId("c1".to_string());
+    assert!(reopened.may_start(&home, 0));
+    reopened.end(&route("p1", designing(Some("m1"))), 2);
+    assert!(!Routes::new(root).may_start(&home, 2));
+    assert!(Routes::new(root).may_start(&home, 3));
+    assert_eq!(Routes::new(root).waiting_on(None, &id("m1")), None);
+    // The requests dispatched are noted until their task ends.
+    let noted = Dispatched {
+        conversation: home.clone(),
+        args: setup_args(PANEL_DESIGNER, "Levels", "A level panel.".to_string()),
+        request: "Make a level panel".to_string(),
+    };
+    reopened.dispatched(&id("t1"), noted.clone());
+    assert_eq!(reopened.take_dispatched(&id("t1")), Some(noted));
+    assert_eq!(reopened.take_dispatched(&id("t1")), None);
 }
 
 #[test]
-fn routes_that_cant_be_kept_still_go_on_in_memory() {
+fn an_unreadable_ledger_of_routes_is_set_aside() {
     let project = polywright_testkit::TempProject::new();
     let file = project.path().join(MARKER_DIR).join(ROUTES_FILE);
-    std::fs::create_dir_all(&file).unwrap();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{\"routes\": 3}").unwrap();
     let routes = Routes::new(project.path());
-    routes.put(route("p1", designing("m1")));
-    assert!(routes.of_task(&TaskId("m1".to_string())).is_some());
-    assert!(file.is_dir(), "nothing was written over the folder");
+    assert!(routes.interrupted().is_empty());
+    let aside = format!("{}.{}", file.display(), crate::ledger::UNREADABLE);
+    assert_eq!(std::fs::read_to_string(aside).unwrap(), "{\"routes\": 3}");
 }
 
 #[test]
@@ -133,7 +155,7 @@ fn a_kinds_question_says_what_each_kind_holds() {
 #[test]
 fn a_report_says_what_was_asked_tried_and_why_it_stopped() {
     let text = report_text(
-        &route("p1", designing("m1")),
+        &route("p1", designing(Some("m1"))),
         "you chose not to add the kinds",
     );
     assert_eq!(
@@ -145,13 +167,32 @@ fn a_report_says_what_was_asked_tried_and_why_it_stopped() {
     );
 }
 
+/// The messages kept in the transcript of the conversation `c1`.
+fn kept_messages(unit: &crate::tests::support::Unit) -> Vec<MessageContent> {
+    let saved = unit
+        .rig
+        .store
+        .inner
+        .load_transcript(&ConversationId("c1".to_string()))
+        .unwrap();
+    saved
+        .into_iter()
+        .filter_map(|kept| match kept {
+            TranscriptRecord::Message { message } => Some(message.content),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn a_question_for_a_conversation_not_open_waits_in_its_transcript() {
     let unit = Rig::new(Vec::new()).unit();
     let service = &unit.service;
-    service.kind_routes().put(route("p1", designing("m1")));
+    service
+        .kind_routes()
+        .put(route("p1", designing(Some("m1"))));
     let record = TaskRecord {
-        id: TaskId("m1".to_string()),
+        id: id("m1"),
         conversation: Some(ConversationId("c1".to_string())),
         specialist: "model-designer".to_string(),
         title: "Design the level kind".to_string(),
@@ -177,20 +218,13 @@ fn a_question_for_a_conversation_not_open_waits_in_its_transcript() {
         ambiguous: false,
         runs_as: None,
     };
-    service.route_ended(&record, false);
-    let saved = unit
-        .rig
-        .store
-        .inner
-        .load_transcript(&ConversationId("c1".to_string()))
-        .unwrap();
-    let asked = saved.iter().find_map(|kept| match kept {
-        TranscriptRecord::Message { message } => match &message.content {
-            MessageContent::Question(question) => Some(question.clone()),
+    service.route_ended(&record, None);
+    let asked = kept_messages(&unit)
+        .into_iter()
+        .find_map(|content| match content {
+            MessageContent::Question(question) => Some(question),
             _ => None,
-        },
-        _ => None,
-    });
+        });
     let asked = asked.expect("the question is in its transcript");
     assert!(service.kind_routes().asks(&asked.id));
     // An answer to a question no route asks does nothing.
@@ -204,27 +238,68 @@ fn a_question_for_a_conversation_not_open_waits_in_its_transcript() {
 }
 
 #[test]
-fn a_report_for_a_conversation_not_open_is_a_notice() {
+fn a_report_for_a_conversation_not_open_waits_in_its_transcript() {
     let unit = Rig::new(Vec::new()).unit();
     let service = &unit.service;
-    service.kind_routes().put(route("p1", designing("m1")));
-    service.route_stopped(route("p1", designing("m1")), "it stopped".to_string());
+    service
+        .kind_routes()
+        .put(route("p1", designing(Some("m1"))));
+    service.route_stopped(route("p1", designing(Some("m1"))), "it stopped".to_string());
     let told = unit.events().into_iter().any(|event| {
         matches!(event, Event::Notice { text, .. }
-            if text.starts_with("The panel \"Levels\" wasn't made: it stopped."))
+            if text == "The panel \"Levels\" wasn't made: it stopped. Nothing more runs for it \
+                        on its own.")
     });
-    assert!(told);
+    assert!(told, "the user hears it stopped");
+    let kept = kept_messages(&unit);
+    let report = report_text(&route("p1", designing(Some("m1"))), "it stopped");
     assert!(
-        service
-            .kind_routes()
-            .of_task(&TaskId("m1".to_string()))
-            .is_none()
+        kept.iter().any(
+            |content| matches!(content, MessageContent::Notice { text, .. } if *text == report)
+        ),
+        "and the whole report waits in its transcript: {kept:?}"
     );
+    assert!(service.kind_routes().waiting_on(None, &id("m1")).is_none());
 }
 
 #[test]
-fn a_build_without_the_panel_designer_cant_resume() {
+fn a_resumed_request_is_held_to_the_checks_its_dispatch_was() {
     let unit = Rig::new(Vec::new()).unit();
-    let resumed = unit.service.resume_panels(&route("p1", designing("m1")));
+    let resumed = unit
+        .service
+        .resume_panels(&route("p1", designing(Some("m1"))));
     assert_eq!(resumed, Err(NO_DESIGNER.to_string()));
+    let unit = crate::tests::designer::with_designer(Rig::new(Vec::new())).unit();
+    let mut gone = route("p1", designing(Some("m1")));
+    gone.args.items = vec!["character/nobody".to_string()];
+    let refused = unit.service.resume_panels(&gone).unwrap_err();
+    assert_eq!(Some(refused), unit.service.items_problem(&gone.args));
+}
+
+#[test]
+fn only_a_route_s_model_designer_has_the_project_s_kinds_on_its_desk() {
+    let unit = Rig::new(Vec::new()).unit();
+    let tileset = polywright_core::kind::KindDef {
+        id: polywright_core::kind::KindId::new("tileset").unwrap(),
+        name: "Tile set".to_string(),
+        description: String::new(),
+        extends: None,
+        fields: None,
+        parts: Vec::new(),
+        refs: Vec::new(),
+        layout: None,
+        identity: Vec::new(),
+        policy: Default::default(),
+        internal: false,
+    };
+    unit.rig.store.inner.save_kind(&tileset).unwrap();
+    let copy = tempfile::tempdir().unwrap();
+    let mut graph = json!({"stages": [{"name": "design"}]});
+    // A task whose text reads like a route's is no route's.
+    unit.service.model_desk(&id("m9"), copy.path(), &mut graph);
+    let desk = polywright_context::stage::StagedRun::new(&unit.rig.project.root, "m9")
+        .desk()
+        .unwrap()
+        .unwrap();
+    assert!(desk.kinds.is_empty());
 }

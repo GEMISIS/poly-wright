@@ -140,13 +140,19 @@ impl Routes {
 
     /// Note the panel request `dispatched` that started `task`.
     pub(crate) fn dispatched(&self, task: &TaskId, dispatched: Dispatched) {
-        let mut noted = self.dispatched.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut noted = self
+            .dispatched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         noted.insert(task.0.clone(), dispatched);
     }
 
     /// The panel request that started `task`, taken out: its task ended.
     pub(crate) fn take_dispatched(&self, task: &TaskId) -> Option<Dispatched> {
-        let mut noted = self.dispatched.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut noted = self
+            .dispatched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         noted.remove(&task.0)
     }
 
@@ -236,7 +242,10 @@ impl Routes {
     /// The routes a restart found cut short ([`Step::interrupted`]).
     pub(crate) fn interrupted(&self) -> Vec<Route> {
         let kept = self.ledger.lock();
-        let cut = kept.routes.values().filter(|route| route.step.interrupted());
+        let cut = kept
+            .routes
+            .values()
+            .filter(|route| route.step.interrupted());
         cut.cloned().collect()
     }
 }
