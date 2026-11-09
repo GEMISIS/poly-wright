@@ -10,7 +10,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    ITEM_FORMS, LOOK_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL, WRITTEN_TOOL, tool_name,
+    ITEM_FORMS, LOOK_TOOL, NO_PLAN_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL, WRITTEN_TOOL,
+    tool_name,
 };
 
 /// What `find_items`'s `kind` names.
@@ -147,22 +148,29 @@ pub fn is_read_tool(tool: &str) -> bool {
     tool.strip_prefix(&prefix).is_some_and(reads_only)
 }
 
-/// `allow` with every store tool a stage of `graph` is given that only
-/// reads, as `tools/list` marks it (`readOnlyHint`): for a spawn's launch
-/// to allow. Leviath asks before any MCP tool by default and lets a
-/// graph's `tool_permissions` only tighten that, so a launch's allow is
-/// the one way to let them through; a fan-out's workers inherit it.
-pub fn allow_reads(graph: &Value, mut allow: Vec<String>) -> Vec<String> {
-    let reads: Vec<String> = all_specs()
-        .iter()
-        .filter(|spec| spec["annotations"]["readOnlyHint"] == true)
-        .filter_map(|spec| spec["name"].as_str().map(tool_name))
-        .collect();
-    let stages = graph["stages"].as_array().into_iter().flatten();
-    let given = stages.flat_map(|stage| stage["tools"].as_array().into_iter().flatten());
-    for tool in given.filter_map(Value::as_str) {
-        if reads.iter().any(|read| read == tool) && !allow.iter().any(|known| known == tool) {
-            allow.push(tool.to_string());
+/// `allow` with the store's tools a stage of `graph` is given that go
+/// without asking, for a spawn's launch to allow: each that only reads
+/// ([`is_read_tool`]), and each of the store's writes, all staged on the
+/// run's desk and reversible, that the stage giving it, or else the graph,
+/// already marks `"allow"` in its `tool_permissions`. Never the look,
+/// which draws and spends, nor anything the graph does not allow.
+///
+/// Leviath asks before any MCP tool by default and lets a graph's
+/// `tool_permissions` only tighten that, so a launch's allow is the one
+/// way to let them through; a fan-out's workers inherit it.
+pub fn launch_allows(graph: &Value, mut allow: Vec<String>) -> Vec<String> {
+    let (store, look) = (tool_name(""), tool_name(LOOK_TOOL));
+    let says =
+        |owner: &Value, tool: &str| owner["tool_permissions"][tool].as_str().map(str::to_owned);
+    for stage in graph["stages"].as_array().into_iter().flatten() {
+        let given = stage["tools"].as_array().into_iter().flatten();
+        for tool in given.filter_map(Value::as_str) {
+            let said = says(stage, tool).or_else(|| says(graph, tool));
+            let write =
+                tool.starts_with(&store) && tool != look && said.as_deref() == Some("allow");
+            if (is_read_tool(tool) || write) && !allow.iter().any(|known| known == tool) {
+                allow.push(tool.to_string());
+            }
         }
     }
     allow
@@ -214,6 +222,7 @@ fn every_spec() -> Vec<Value> {
         }), &[])}),
         json!({"name": "check_panel_spec", "description": "Check a panel spec (YAML) against the catalog and the model: every problem, structured.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
         json!({"name": "write_panel_spec", "description": "Check a panel spec (YAML) and, when it is clean, write it as its panel. Only the panels this run was given.", "inputSchema": object(json!({"spec": {"type": "string"}}), &["spec"])}),
+        json!({"name": NO_PLAN_TOOL, "description": "Plan no panel, saying why: the kinds the request needs that the project keeps none of (the model designer adds kinds), or none when the panels it asks for exist already. Then end your turn.", "inputSchema": object(json!({"missing_kinds": {"type": "array", "items": {"type": "string"}, "description": "The kinds needed and missing; empty when there is nothing to add."}, "why": {"type": "string", "description": "Why, in a sentence."}}), &["missing_kinds", "why"])}),
         json!({"name": WRITTEN_TOOL, "description": "Whether a panel writer's answer names a panel this run wrote: {\"ok\"}, or {\"ok\": false, \"reason\"} with what to do. The writer's stage runs it on its answer.", "inputSchema": object(json!({"submission": {"type": "string", "description": "The writer's answer, as JSON text."}}), &["submission"])}),
         json!({"name": LOOK_TOOL, "description": "Have PolyWright draw a panel you wrote, with the project's items and with none, and judge its screenshots: the verdict, with what blocks it and what would only polish it. Once per panel.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}, "brief": {"type": "string", "description": "What the panel is for, from your brief."}}), &["panel", "brief"])}),
     ]

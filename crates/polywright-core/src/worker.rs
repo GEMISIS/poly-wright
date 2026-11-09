@@ -675,6 +675,16 @@ pub enum Event {
         /// them.
         options: Vec<AnswerChoice>,
     },
+    /// A request a task sent as [`Event::TaskNeedsInput`] is no longer
+    /// open: answered elsewhere, timed out or cancelled, or allowed without
+    /// asking. Its prompt goes; the task's next waiting request, if any,
+    /// comes as its own [`Event::TaskNeedsInput`].
+    TaskInputSettled {
+        /// The task.
+        task: TaskId,
+        /// The backend's id for the request.
+        interaction: String,
+    },
     /// Every landed task, newest first, for History.
     History(Vec<LandRecord>),
     /// A task's changes as a unified diff, or why they could not be read.

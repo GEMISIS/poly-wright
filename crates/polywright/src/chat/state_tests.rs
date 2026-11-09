@@ -1608,3 +1608,53 @@ fn an_approval_mid_reply_waits_for_the_reply_to_end() {
         "the approval needs the user once the reply ends"
     );
 }
+
+/// Two workers' requests: answering the later one shows the earlier one
+/// again, which is neither kept twice nor printed twice, and is answered
+/// next.
+#[test]
+fn a_request_shown_again_is_kept_and_printed_once() {
+    let mut state = open();
+    assert!(!state.apply(approval("task_abc123", "w1", &[])).is_empty());
+    assert!(!state.apply(approval("task_abc123", "w2", &[])).is_empty());
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w2", TaskAnswer::Allow { note: None })
+    );
+    // The Project Agent shows the next waiting request: w1, again.
+    assert_eq!(state.apply(approval("task_abc123", "w1", &[])), "");
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w1", TaskAnswer::Allow { note: None })
+    );
+    assert_eq!(
+        state.plan(Input::Approve(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
+/// A request settled elsewhere (answered in Leviath, timed out) is no
+/// longer answerable here, and no longer holds the chat; a task that runs
+/// again has none left.
+#[test]
+fn a_request_settled_elsewhere_goes() {
+    let mut state = open();
+    state.apply(approval("task_abc123", "w1", &[]));
+    state.apply(approval("task_abc123", "w2", &[]));
+    assert!(state.done(), "two requests wait on the user");
+    let settled = state.apply(Event::TaskInputSettled {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "w2".to_string(),
+    });
+    assert_eq!(settled, "");
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w1", TaskAnswer::Allow { note: None })
+    );
+    state.apply(approval("task_abc123", "w3", &[]));
+    state.apply(Event::TaskUpdated(Box::new(running("task_abc123"))));
+    assert_eq!(
+        state.plan(Input::Approve(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}

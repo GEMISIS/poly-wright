@@ -56,3 +56,28 @@ fn a_note_that_cannot_be_kept_is_only_logged() {
     let answer = json!({"id": "sprites", "title": "Sprites"});
     assert_eq!(verdict(&blocked, answer)["ok"], false);
 }
+
+#[test]
+fn a_plan_s_reason_for_planning_nothing_and_its_writes_are_read_back_by_run() {
+    let root = tempfile::tempdir().unwrap();
+    let staged = polywright_context::stage::StagedRun::new(root.path(), "r1");
+    let said = json!({"missing_kinds": ["level"], "why": "Levels need it."});
+    let answer = super::no_plan(staged.dir(), &said);
+    assert_eq!(answer["noted"], true);
+    assert_eq!(
+        super::no_plan_of(root.path(), "r1"),
+        Some(super::NoPlan {
+            missing_kinds: vec!["level".to_string()],
+            why: "Levels need it.".to_string(),
+        })
+    );
+    assert_eq!(super::no_plan_of(root.path(), "r2"), None);
+    mark(staged.dir(), "levels");
+    assert!(super::was_written(root.path(), "r1", "levels"));
+    assert!(!super::was_written(root.path(), "r1", "other"));
+    assert!(!super::was_written(root.path(), "r1", "../levels"));
+    // A reason that can't be kept is only logged.
+    let blocked = root.path().join("file");
+    std::fs::write(&blocked, "").unwrap();
+    assert_eq!(super::no_plan(&blocked, &said)["noted"], true);
+}

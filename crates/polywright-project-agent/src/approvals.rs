@@ -10,9 +10,11 @@
 //! through here at all. Each call allowed this way is recorded on its task
 //! and shown as the task's activity, never as a request.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind};
+use polywright_core::decision::Door;
 use polywright_core::task::{ALLOW_ONCE, ALLOW_TASK, DENY, DENY_WITH_NOTE};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{TaskAnswer, TaskId, TaskStatus};
@@ -20,8 +22,7 @@ use polywright_core::{TaskAnswer, TaskId, TaskStatus};
 use crate::context;
 use crate::policy::{self, Verdict};
 use crate::service::Service;
-use crate::shell_command::{self, shell_of};
-use crate::tasks::{NOT_RUNNING, answer_help};
+use crate::tasks::{LiveTask, NOT_RUNNING, answer_help};
 
 /// What a task's activity says about a call allowed without asking.
 pub(crate) const ALLOWED: &str = "Allowed without asking";
@@ -30,51 +31,52 @@ impl Service {
     /// A specialist needs the user. A tool approval is allowed at once,
     /// without showing it, while the user lets agents run commands without
     /// asking; anything else is shown.
+    ///
+    /// A shell command whose effects stay in the task's workspace runs
+    /// without asking under Autonomous; any command a one-way door, and
+    /// every command under another level, still asks
+    /// ([`policy::panel_command`]). The command is read once, for that and
+    /// for the request's door.
     pub(crate) fn needs_input(self: &Arc<Self>, task: &TaskId, interaction: Interaction) {
         let approval = interaction.kind == InteractionKind::ToolApproval;
+        let workdir = self.workdir_of(task);
+        let shell = policy::shell_category(interaction.tool.as_deref(), &workdir);
+        let stays = shell.is_some_and(|category| {
+            policy::panel_command(&self.preferences(), category, false) == Verdict::Proceed
+        });
         if approval && self.user_settings().run_without_asking {
             let answer = unasked_answer(&interaction);
             self.allow_without_asking(task, interaction, answer);
-        } else if approval && self.stays_in_workspace(task, &interaction) {
+        } else if approval && stays {
             let once = once_answer(&interaction);
             self.allow_without_asking(task, interaction, once);
         } else {
-            self.ask_user(task, &interaction);
+            let door = policy::interaction_door(interaction.tool.as_deref(), shell, &workdir);
+            self.show(task, &interaction, door, &workdir);
         }
     }
 
-    /// Whether `interaction` asks to run a shell command whose effects stay
-    /// in the task's workspace, which Autonomous runs without asking. Any
-    /// command a one-way door, and every command under another level, still
-    /// asks ([`policy::panel_command`]).
-    fn stays_in_workspace(&self, task: &TaskId, interaction: &Interaction) -> bool {
-        let command = interaction.tool.as_deref().and_then(shell_of);
-        let workdir = self
-            .state()
-            .tasks
-            .get(task)
-            .map(|live| live.record.workdir.clone());
-        command.zip(workdir).is_some_and(|(command, workdir)| {
-            let category = shell_command::classify(command, &workdir);
-            policy::panel_command(&self.preferences(), category, false) == Verdict::Proceed
-        })
+    /// The workspace of the live task `task`; empty once it has finished.
+    fn workdir_of(&self, task: &TaskId) -> PathBuf {
+        let state = self.state();
+        let live = state.tasks.get(task);
+        live.map(|live| live.record.workdir.clone())
+            .unwrap_or_default()
     }
 
     /// Show the request to the user, as a one-way door unless its tool
-    /// only reads or runs a command that stays in the task's workspace
-    /// ([`policy::interaction_door`]).
+    /// only reads inside the task's workspace or runs a command that stays
+    /// in it ([`policy::interaction_door`]).
     fn ask_user(&self, task: &TaskId, interaction: &Interaction) {
-        let asked = match &interaction.tool {
-            Some(tool) => format!("{}\n{tool}", interaction.prompt),
-            None => interaction.prompt.clone(),
-        };
-        let workdir = self
-            .state()
-            .tasks
-            .get(task)
-            .map(|live| live.record.workdir.clone());
-        let door =
-            policy::interaction_door(interaction.tool.as_deref(), &workdir.unwrap_or_default());
+        let workdir = self.workdir_of(task);
+        let tool = interaction.tool.as_deref();
+        let door = policy::interaction_door(tool, policy::shell_category(tool, &workdir), &workdir);
+        self.show(task, interaction, door, &workdir);
+    }
+
+    /// Show the request to the user behind `door`, and wait on it.
+    fn show(&self, task: &TaskId, interaction: &Interaction, door: Door, workdir: &Path) {
+        let asked = asked_text(interaction, workdir);
         self.emit(Event::TaskNeedsInput {
             task: task.clone(),
             interaction: interaction.id.clone(),
@@ -150,6 +152,10 @@ impl Service {
             waiting
         };
         for (task, interaction) in waiting {
+            self.emit(Event::TaskInputSettled {
+                task: task.clone(),
+                interaction: interaction.id.clone(),
+            });
             let answer = unasked_answer(&interaction);
             self.allow_without_asking(&task, interaction, answer);
         }
@@ -218,10 +224,14 @@ impl Service {
         if removed.is_none() {
             return;
         }
+        self.emit(Event::TaskInputSettled {
+            task: task.clone(),
+            interaction: interaction.to_string(),
+        });
+        // It needed attention while the request waited
+        // ([`hold_for_requests`]), which holds it there while another does.
         self.update_task(task, &mut |live| {
-            if matches!(live.record.status, TaskStatus::NeedsAttention { .. }) {
-                live.record.status = TaskStatus::Running { stage: None };
-            }
+            live.record.status = TaskStatus::Running { stage: None };
             Some(context::status_label(&live.record.status))
         });
         self.ask_next(task);
@@ -247,6 +257,36 @@ impl Service {
             live.interactions.insert(asked.id.clone(), asked);
         }
     }
+}
+
+/// What a request asks, in words: its prompt, then its tool's call, and
+/// that it reads outside the task's `workdir` when it does.
+fn asked_text(interaction: &Interaction, workdir: &Path) -> String {
+    let Some(tool) = &interaction.tool else {
+        return interaction.prompt.clone();
+    };
+    match policy::reads_outside(tool, workdir) {
+        true => format!("{}\n{tool}\n{}", interaction.prompt, policy::READS_OUTSIDE),
+        false => format!("{}\n{tool}", interaction.prompt),
+    }
+}
+
+/// `live`'s status while any request of its, its own or a sub-agent's,
+/// waits on the user: it needs attention, whatever moved it on meanwhile
+/// (the backend's status, a stage change, a sibling allowed without
+/// asking), so no waiting request goes unseen. A status already needing
+/// attention keeps its reason; a finished task stays finished.
+pub(crate) fn hold_for_requests(live: &mut LiveTask) {
+    let Some(first) = live.interactions.values().next() else {
+        return;
+    };
+    let status = &live.record.status;
+    if status.is_terminal() || matches!(status, TaskStatus::NeedsAttention { .. }) {
+        return;
+    }
+    live.record.status = TaskStatus::NeedsAttention {
+        reason: asked_text(first, &live.record.workdir),
+    };
 }
 
 /// How a tool call is allowed without asking: for the rest of its task

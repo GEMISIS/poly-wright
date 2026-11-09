@@ -170,6 +170,16 @@ impl Tasks {
         cue
     }
 
+    /// The request `interaction` of `task` is no longer open: its prompt
+    /// goes, if it is the one shown.
+    pub(crate) fn input_settled(&mut self, task: &TaskId, interaction: &str) {
+        let shown = self.needs_input.get(task);
+        if shown.is_some_and(|shown| shown.interaction == interaction) {
+            self.needs_input.remove(task);
+            self.answering.remove(task);
+        }
+    }
+
     /// A specialist asked the user something. A request the shell had not
     /// seen is marked as arrived.
     pub(crate) fn needs(&mut self, task: TaskId, request: NeedsInput) {

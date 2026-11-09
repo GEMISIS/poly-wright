@@ -44,7 +44,10 @@ description = "Plans which panels serve the project's jobs, then writes each one
 entry = "plan"
 
 # It writes no file of its own: panels are written by the context tools.
-tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+# The store's writes this graph lets run unasked: staged on the run's desk
+# and reversible. Leviath lets a graph only tighten, so PolyWright allows
+# these at launch; the look (which draws and spends) still asks.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny", items__write_panel_spec = "allow", items__no_plan = "allow" }
 
 [[graph.inputs]]
 name = "task"
@@ -172,6 +175,8 @@ regions = [
     # The writers' answers, and why one failed.
     { name = "panel_reports", kind = "clearable", budget = { percent = "6%", max = 16000 } },
     { name = "error_report", kind = "pinned", budget = "1%" },
+    # Why the plan stage planned nothing, as items__no_plan noted it.
+    { name = "no_plan", kind = "pinned", budget = "1%" },
     # What the context tools answered: the catalog, the registry, items,
     # checks and looks.
     { name = "reading", kind = "clearable", budget = { percent = "18%", max = 24000 } },
@@ -186,10 +191,10 @@ model_role = "design"
 model = { allow_user_default = false, effort = "medium" }
 # Planning only reads the items: it names the context tools it uses, so it
 # is given no others (never the writers' write_panel_spec or look_panel).
-tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item"]
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__no_plan"]
 allow_blocking_tools = true
 max_iterations = 10
-tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading", items__no_plan = "no_plan" }, keep_results = true }
 system_prompt = """
 You plan PolyWright's workspace panels. A panel is a small spec of
 components bound to the project's items, described in `guide`. `task` says
@@ -234,9 +239,11 @@ A panel can only bind kinds the project keeps. When `task` or `request`
 needs a kind of item that items__describe_registry does not list (levels
 in a project with no level kind, say), do not plan a panel for it, and
 never invent the kind: making kinds is the model designer's work. If no
-panel can be planned without it, write no plan: end your turn with one
-sentence naming each missing kind and that the model designer must add it
-before these panels can be written.
+panel can be planned without it, write no plan: call items__no_plan
+{"missing_kinds": [<each missing kind>], "why": "<a sentence>"} and end
+your turn. When the panels `task` asks for exist already, so there is
+nothing to add, call items__no_plan {"missing_kinds": [], "why": "<which
+panels already cover it>"} and end your turn.
 
 First settle what each panel shows, where its data comes from, and what its
 controls do. When `task` or `request` leaves one of these unclear in a way
@@ -387,9 +394,9 @@ Report what was written, from `panel_reports` and `plan`: each panel a
 writer submitted as written goes in panels, with the jobs its plan entry
 lists; each planned panel no writer submitted, or one submitted with
 written false, goes in failed, with why in a plain sentence. When there is
-no plan, the plan stage refused: put each panel `task` asks for in failed
-with the plan stage's reason (a kind the project lacks, say), and say it in
-notes. If `error_report` says a stage failed, say so in notes.
+no plan, `no_plan` holds the plan stage's reason: leave panels and failed
+empty and put its why in notes. If `error_report` says a stage failed, say
+so in notes.
 
 Call submit_output once. When it is accepted, you are done: end your turn
 with a short reply and no tool call. Never submit the same answer again."""

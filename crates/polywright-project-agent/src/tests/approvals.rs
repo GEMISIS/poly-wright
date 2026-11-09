@@ -440,7 +440,8 @@ fn sub_agents_asking_at_once_are_shown_one_after_another_and_a_settled_one_goes(
         &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
     );
     assert_eq!(answers_to(&h, "w1"), 0);
-    // One settled while the task already runs again keeps its stage.
+    // The backend saying the task runs leaves a waiting request shown;
+    // settled, the task runs again.
     ask(&h, &task, approval("w3", Some("shell: npm i")));
     h.next(
         "the third request",
@@ -456,14 +457,75 @@ fn sub_agents_asking_at_once_are_shown_one_after_another_and_a_settled_one_goes(
             status: write(),
         },
     );
+    h.next(
+        "the task, still waiting",
+        &|e| matches!(e, Event::TaskUpdated(r) if matches!(r.status, TaskStatus::NeedsAttention { .. })),
+    );
     settle(&h, &task, "w3");
     h.next(
-        "the task, still writing",
-        &|e| matches!(e, Event::TaskUpdated(r) if r.status == write()),
+        "the task, running again",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
     );
+    h.stop();
+}
+
+#[test]
+fn a_waiting_request_stays_shown_while_a_sibling_is_allowed_or_the_task_moves_on() {
+    let (mut h, task) = coding_with(UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    });
+    // A asks a one-way action: shown.
+    ask(&h, &task, approval("a", Some("shell: git push")));
     h.next(
-        "the task, still writing after the settle",
-        &|e| matches!(e, Event::TaskUpdated(r) if r.status == write()),
+        "the one-way request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "a"),
+    );
+    // B, another worker's, stays in the workspace: allowed unasked. A
+    // still waits, so the task still needs attention.
+    ask(&h, &task, approval("b", Some("shell: npm test")));
+    reaches(&h, &answered(&task, "b", option("allow")));
+    let allowed = h.next(
+        "the record of the allowed call",
+        &|e| matches!(e, Event::TaskUpdated(r) if !r.auto_approved.is_empty()),
+    );
+    let Event::TaskUpdated(record) = allowed else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&record.status, TaskStatus::NeedsAttention { reason } if reason.contains("git push")),
+        "{:?}",
+        record.status
+    );
+    // Nor does the backend saying it runs, or moving to another stage.
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Status {
+            task: task.clone(),
+            status: TaskStatus::Running {
+                stage: Some("write".to_string()),
+            },
+        },
+    );
+    let moved = h.next("the task's record", &|e| matches!(e, Event::TaskUpdated(_)));
+    let Event::TaskUpdated(record) = moved else {
+        unreachable!()
+    };
+    assert!(
+        matches!(record.status, TaskStatus::NeedsAttention { .. }),
+        "{:?}",
+        record.status
+    );
+    // A is still answerable.
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "a".to_string(),
+        answer: TaskAnswer::option("allow"),
+    });
+    reaches(&h, &answered(&task, "a", option("allow")));
+    h.next(
+        "the running task",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
     );
     h.stop();
 }
