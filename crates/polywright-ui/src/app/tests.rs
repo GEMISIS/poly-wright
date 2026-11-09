@@ -33,6 +33,7 @@ mod providers;
 mod refusals;
 mod release;
 mod report;
+mod saved_agents;
 mod screens;
 mod settings;
 mod start;

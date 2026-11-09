@@ -2,8 +2,8 @@
 //! the conversation shows when the agent creator proposes one or a task
 //! needs a model that can handle some content.
 //!
-//! The Agents page ([`show`]) lists the project's own specialists, then the
-//! built-in ones: what each does, whether it changes files, the content it
+//! The Agents page ([`show`]) lists the project's own specialists, then
+//! those installed in Leviath for every project, then the built-in ones: what each does, whether it changes files, the content it
 //! needs a model for, the model it routes to and whether that model is
 //! ready. Clicking one opens its own [`page`], which shows how it works. A
 //! project specialist can be removed, after a confirmation, and "Make a new
@@ -25,6 +25,7 @@ use std::ops::RangeInclusive;
 use eframe::egui::{self, Align, Id, Layout, Rect, Sense, Ui, Vec2, vec2};
 use polywright_core::agent_page::AgentPageCommand;
 use polywright_core::capability::CapabilityStatus;
+use polywright_core::saved_agents::Origin;
 use polywright_core::specialist::AgentSummary;
 use polywright_core::{CapabilityRequestId, Command};
 
@@ -45,7 +46,8 @@ pub(crate) const NEW_AGENT_PROMPT: &str = "Make a specialist that ";
 
 /// What the page says about itself.
 pub(crate) const INTRO: &str = "The specialists the Project Agent hands work to. Built-in ones \
-    come with PolyWright; the others were made for this project.";
+    come with PolyWright, installed ones are in Leviath for every project, and the others were \
+    made for this project.";
 
 /// What the project section says before any specialist is made for it.
 pub(crate) const NONE_MADE: &str = "Ask the Project Agent for a specialist that knows your \
@@ -73,6 +75,9 @@ pub(crate) struct AgentsUi {
     /// The definition being written on each agent's page that shows it,
     /// as text, by agent.
     pub(crate) definitions: BTreeMap<String, String>,
+    /// The name each project agent is to be saved into Leviath as, as
+    /// typed on its page.
+    pub(crate) save_names: BTreeMap<String, String>,
 }
 
 /// How the conversation's list lays items out: whether one came before and
@@ -196,14 +201,21 @@ pub(crate) fn show(ui: &mut Ui, agents: &Agents, ui_state: &mut UiState, out: &m
                 super::messages::refusal(ui, refused);
                 ui.add_space(space::S16);
             }
-            let (built_in, made): (Vec<&AgentSummary>, Vec<&AgentSummary>) =
-                list.iter().partition(|agent| agent.built_in);
-            made_here(ui, &made, agents, ui_state, out);
-            if !built_in.is_empty() {
+            let from = |origin: Origin| -> Vec<&AgentSummary> {
+                list.iter()
+                    .filter(|agent| agent.origin() == origin)
+                    .collect()
+            };
+            made_here(ui, &from(Origin::Project), agents, ui_state, out);
+            for origin in [Origin::Installed, Origin::BuiltIn] {
+                let listed = from(origin);
+                if listed.is_empty() {
+                    continue;
+                }
                 ui.add_space(space::S32);
-                section_label(ui, "Built in");
+                section_label(ui, origin.words());
                 ui.add_space(space::S8);
-                for agent in built_in {
+                for agent in listed {
                     agent_card(ui, agent, agents, ui_state, out);
                     ui.add_space(space::S12);
                 }
@@ -357,7 +369,7 @@ fn agent_card(
                 let (rect, _) = ui.allocate_exact_size(vec2(16.0, 22.0), Sense::hover());
                 let mark = Rect::from_center_size(rect.center(), Vec2::splat(14.0));
                 icons::paint(ui.painter(), mark, Icon::ChevronRight, p.text_tertiary);
-                if !agent.built_in {
+                if agent.origin() == Origin::Project {
                     remove(ui, agent, agents, out);
                 }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
