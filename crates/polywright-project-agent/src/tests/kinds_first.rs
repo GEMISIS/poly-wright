@@ -433,7 +433,7 @@ fn a_kind_the_model_designer_names_a_little_otherwise_goes_on_saying_so() {
     let question = h.question();
     assert!(
         question.prompt.ends_with(
-            "Named differently: the panel asked for a enemies kind, and the model designer \
+            "Named differently: the panel asked for the kind enemies, and the model designer \
              proposes it as enemy."
         ),
         "{}",

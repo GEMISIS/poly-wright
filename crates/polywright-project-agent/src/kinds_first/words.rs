@@ -74,7 +74,7 @@ pub(crate) fn kinds_question(
         .iter()
         .map(|(asked, made)| {
             format!(
-                "\n\nNamed differently: the panel asked for a {asked} kind, and the model \
+                "\n\nNamed differently: the panel asked for the kind {asked}, and the model \
                  designer proposes it as {made}."
             )
         })
