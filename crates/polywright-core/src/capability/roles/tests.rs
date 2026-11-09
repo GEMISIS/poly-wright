@@ -109,12 +109,12 @@ fn a_maker_comes_from_the_table_then_the_name_then_the_provider() {
 #[test]
 fn rank_is_the_place_in_the_list_and_the_length_when_absent() {
     let table = table();
-    assert_eq!(table.rank(Role::Defined, "claude-sonnet-5.5"), 0);
+    assert_eq!(table.rank(Role::Defined, "claude-sonnet-5.5"), 1);
     assert_eq!(table.rank(Role::Defined, "muse-spark"), 5);
-    assert_eq!(table.rank(Role::Open, "muse-wonder"), 5);
+    assert_eq!(table.rank(Role::Open, "muse-wonder"), 6);
     assert_eq!(table.rank(Role::Defined, "claude-opus-5.5"), 6);
     assert_eq!(table.rank(Role::Defined, "unknown"), 6);
-    assert_eq!(table.rank_canonical(Role::Defined, "gpt-6.1-sol"), 1);
+    assert_eq!(table.rank_canonical(Role::Defined, "gpt-6.1-sol"), 0);
 }
 
 #[test]
@@ -138,13 +138,12 @@ fn a_reviewer_list_puts_the_authors_maker_last() {
     assert_eq!(
         ids(Some("anthropic")),
         [
-            "gpt-6.1-sol",
             "gemini-4-argon",
-            "grok-4.7",
-            "kimi-k3.1-pro",
+            "gpt-6.1-sol",
             "gpt-6.1-terra",
             "muse-wonder-1.0",
-            "claude-opus-5.5"
+            "claude-opus-5.5",
+            "claude-sonnet-5.5"
         ]
     );
     assert_eq!(ids(Some("meta")).last().copied(), Some("muse-wonder-1.0"));

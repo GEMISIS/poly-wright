@@ -63,8 +63,8 @@ fn with_anthropic_connected_the_review_puts_anthropic_last() {
         text("openai", "gpt-6.1-sol"),
     ]);
     let names = review(&graph);
-    assert_eq!(names[0], "gpt-6.1-sol");
-    assert_eq!(names.last().map(String::as_str), Some("claude-opus-5.5"));
+    assert_eq!(names[0], "gemini-4-argon");
+    assert_eq!(names.last().map(String::as_str), Some("claude-sonnet-5.5"));
     assert!(same.is_empty());
 }
 
@@ -119,12 +119,12 @@ fn with_only_meta_connected_the_user_is_told() {
 fn a_gateway_route_is_judged_by_its_vendor() {
     let (graph, same) = run(&[
         text("openrouter", "openai/gpt-6.1-sol"),
-        text("openrouter", "x-ai/grok-4.7"),
+        text("openrouter", "anthropic/claude-sonnet-5.5"),
     ]);
     let names = review(&graph);
     assert_eq!(
         families(&names[names.len() - 2..]),
-        vec!["openai", "openai"]
+        vec!["anthropic", "anthropic"]
     );
     assert!(same.is_empty());
 }

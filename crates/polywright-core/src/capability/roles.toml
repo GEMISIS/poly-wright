@@ -73,6 +73,12 @@ reach = ["openrouter"]
 notes = "xAI's model, a second opinion in review."
 
 [[model]]
+id = "deepseek-v4.1-flash"
+family = "deepseek"
+reach = ["openrouter"]
+notes = "DeepSeek's cheap, quick model for small steps."
+
+[[model]]
 id = "muse-spark-1.3"
 family = "meta"
 reach = ["openrouter", "meta"]
@@ -94,10 +100,28 @@ spelling = "muse-wonder"
 id = "muse-wonder-1.0"
 
 [roles]
-defined = ["claude-sonnet-5.5", "gpt-6.1-sol", "gemini-4-argon", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-spark-1.3"]
-open = ["claude-opus-5.5", "gpt-6.1-sol", "gemini-4-argon", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-wonder-1.0"]
-review = ["claude-opus-5.5", "gpt-6.1-sol", "gemini-4-argon", "grok-4.7", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-wonder-1.0"]
-design = ["claude-opus-5.5", "kimi-k3.1-pro", "gpt-6.1-sol", "gemini-4-argon", "gpt-6.1-terra", "muse-wonder-1.0"]
-vision = ["claude-sonnet-5.5", "gemini-4-argon", "gpt-6.1-sol", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-spark-1.3"]
-chat = ["claude-opus-5.5", "gpt-6.1-sol", "gemini-4-argon", "kimi-k3.1-pro", "gpt-6.1-terra", "muse-wonder-1.0"]
-fast = ["claude-haiku-5.5", "gpt-6-luna", "gemini-4-argon", "kimi-k3", "gpt-6.1-terra", "muse-spark-1.3"]
+# All 13 candidates scored 100; sol is fastest (2.3 s) and cheap. DeepSeek V4.1 Flash is cheaper
+# but failed 2 of 3 tool-calling chat tasks, so it stays out of tool-loop roles.
+defined = ["gpt-6.1-sol", "claude-sonnet-5.5", "kimi-k3.1-pro", "gemini-4-argon", "gpt-6.1-terra", "muse-spark-1.3"]
+
+# Opus 100.0 at 13.5 s vs Sonnet 99.2 at 8.6 s: 0.8 points for 1.57x the time, so Sonnet leads.
+open = ["claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.1-sol", "gemini-4-argon", "kimi-k3", "gpt-6.1-terra", "muse-wonder-1.0"]
+
+# Opus 100.0; Argon and Sonnet 98.5; Sol/Terra 97.0. Grok (90.2, 43 s) and Kimi (69 s) dropped.
+# Dispatch re-partitions this list so the reviewer's family differs from the author's.
+review = ["claude-opus-5.5", "gemini-4-argon", "claude-sonnet-5.5", "gpt-6.1-sol", "gpt-6.1-terra", "muse-wonder-1.0"]
+
+# Opus 79.2 (8.5 s), Sonnet 78.3 (5.8 s, 1.47x: just under the swap bar), Terra 73.3, Sol 71.7,
+# Kimi 70.8 (31 s), Argon 67.5. Muse Spark scored 72.5 but stays last as the Meta entry.
+design = ["claude-opus-5.5", "claude-sonnet-5.5", "gpt-6.1-terra", "gpt-6.1-sol", "kimi-k3.1-pro", "gemini-4-argon", "muse-spark-1.3"]
+
+# Sonnet 100 (3.3 s); Argon 99; Sol, Haiku, Luna 97; Wonder 96.
+vision = ["claude-sonnet-5.5", "gemini-4-argon", "gpt-6.1-sol", "claude-haiku-5.5", "gpt-6-luna", "muse-wonder-1.0"]
+
+# Haiku 100 at $0.003 vs Sonnet 100 at $0.039 for the set; Luna 99.2; DeepSeek 98.3 (3.5 s).
+fast = ["claude-haiku-5.5", "gpt-6-luna", "deepseek-v4.1-flash", "gpt-6.1-terra", "claude-sonnet-5.5", "muse-spark-1.3"]
+
+# Tool-chat tasks: Haiku 99.3 (3.9 s), Sol 98.7 (3.3 s), Opus 96.7, Argon 96.0, Terra 94.7,
+# Sonnet 86.0. The literal rule heads with Haiku; Sol is recommended as head because the task
+# set only measures simple tool calling and the Project Agent also plans and judges.
+chat = ["gpt-6.1-sol", "claude-haiku-5.5", "claude-opus-5.5", "gemini-4-argon", "gpt-6.1-terra", "claude-sonnet-5.5", "muse-spark-1.3"]
