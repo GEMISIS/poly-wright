@@ -47,6 +47,8 @@ fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> ProjectSpecialist
     }
 }
 
+use crate::leviath_agents::listing::Installed;
+
 #[test]
 fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
     let catalog = catalog();
@@ -62,7 +64,7 @@ fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
             mine("mesh-checker", vec![obj], true),
             mine("tidy", Vec::new(), false),
         ],
-        &[],
+        &Installed::Listed(Vec::new()),
     );
     assert_eq!(region.name, SPECIALISTS);
     assert_eq!(region.kind, RegionKind::Pinned);
@@ -75,6 +77,17 @@ fn the_specialists_region_lists_the_built_in_ones_then_the_projects_own() {
          (designed for this project; its model must read model/stl (meshes))\n- tidy: does \
          tidy work (designed for this project)"
     );
+    // While what Leviath has installed isn't read yet, it says so, never
+    // that there are none.
+    let unread = specialists_region(&catalog.specialists, &[], &Installed::NotLoaded);
+    let text = region_text(&unread);
+    assert!(text.ends_with(crate::leviath_agents::NOT_LOADED), "{text}");
+    let failed = specialists_region(&catalog.specialists, &[], &Installed::Unreadable);
+    let failed = region_text(&failed);
+    assert!(failed.contains("couldn't be read from Leviath"), "{failed}");
+    assert!(!failed.contains("not loaded yet"), "{failed}");
+    assert!(Installed::Unreadable.listed().is_empty());
+    assert!(text.contains("not loaded yet"), "{text}");
 }
 
 #[test]

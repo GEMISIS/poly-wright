@@ -19,8 +19,8 @@ use serde_json::json;
 use super::designer::{designed, finish, record, with_designer, write_spec};
 use super::support::*;
 use crate::kinds_first::{
-    ADD_KINDS_TASK, ADD_THEM, NO_MODEL_DESIGNER, NOT_NOW, REPORT_LEAD, RESUMED, ROUTES_FILE, Route,
-    Routes, Step as RouteStep,
+    ADD_KINDS_TASK, ADD_THEM, ADDED_FOR_IT, NO_MODEL_DESIGNER, NOT_NOW, REPORT_LEAD, RESUMED,
+    ROUTES_FILE, Route, Routes, Step as RouteStep,
 };
 use crate::panels::{NEEDS_KINDS, PANEL_DESIGNER};
 
@@ -298,7 +298,10 @@ fn a_panel_that_needs_a_kind_has_it_designed_added_and_then_made() {
     assert_eq!(again.instructions, TASK);
     assert_eq!(again.acceptance, [ACCEPT]);
     let words = again.context.iter().find(|(key, _)| key == "request");
-    assert_eq!(words.unwrap().1, ASKED);
+    assert_eq!(
+        words.unwrap().1,
+        format!("{ASKED}\n\n{ADDED_FOR_IT} level.")
+    );
     write_spec(&again, "levels", &super::designer::spec("levels", "Levels"));
     finish(
         &h,
@@ -384,8 +387,9 @@ fn kinds_the_review_sent_back_are_never_asked_about() {
 fn kinds_other_than_the_missing_ones_are_never_asked_about() {
     let mut h = rig(vec![reply("I told them.")]).start();
     let (_, _, designer) = waiting(&mut h);
+    // Not the level kind, even loosely (`levels` would be).
     let mut levels = level_kind();
-    levels["id"] = json!("levels");
+    levels["id"] = json!("stage");
     finish(
         &h,
         &designer,
@@ -399,10 +403,94 @@ fn kinds_other_than_the_missing_ones_are_never_asked_about() {
         "{report}"
     );
     assert!(report.contains(
-        "- The model designer designed the Level kind (levels), and none of them is the level \
+        "- The model designer designed the Level kind (stage), and none of them is the level \
          kind the panel needs."
     ));
     assert_eq!(h.count(&|e| question_of(e).is_some()), 0);
+    h.stop();
+}
+
+#[test]
+fn a_kind_the_model_designer_names_a_little_otherwise_goes_on_saying_so() {
+    // The plan asked for `enemies` and `tileset`; the model designer, who
+    // owns naming, made `enemy`, and the project keeps `tileset` already.
+    let mut h = rig(Vec::new()).start();
+    let conversation = h.open();
+    h.say(&conversation, ASKED);
+    let first = h.task_started();
+    plans_nothing(&h, &first, &["enemies"]);
+    card(&mut h, &first);
+    let designer = h.task_started();
+    h.notice_message();
+    let enemy = json!({"id": "enemy", "name": "Enemy", "description": "A foe.",
+                       "fields": [{"name": "name", "type": "string"}]});
+    finish(
+        &h,
+        &designer,
+        TaskStatus::Succeeded,
+        &approved(json!([enemy])),
+    );
+    let question = h.question();
+    assert!(
+        question.prompt.ends_with(
+            "Named differently: the panel asked for the kind enemies, and the model designer \
+             proposes it as enemy."
+        ),
+        "{}",
+        question.prompt
+    );
+    answer(&h, &conversation, &question, 0);
+    let resumed = h.task_started();
+    let again = h.rig.backend.started_task(&resumed);
+    let words = again.context.iter().find(|(key, _)| key == "request");
+    assert!(
+        words
+            .unwrap()
+            .1
+            .ends_with(&format!("{ADDED_FOR_IT} enemy.")),
+        "{words:?}"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_missing_kind_named_in_words_goes_on_by_its_id() {
+    let mut h = rig(Vec::new()).start();
+    // Live run B2's plan stage named the kind in words, word for word, as
+    // it was kept before no_plan refused that.
+    let conversation = h.open();
+    h.say(&conversation, ASKED);
+    let first = h.task_started();
+    plans_nothing(&h, &first, &["enemy (fields: name, hit points)"]);
+    let (_, summary) = card(&mut h, &first);
+    assert!(
+        summary.contains(&format!("{NEEDS_KINDS} the enemy kind.")),
+        "{summary}"
+    );
+    let designer = h.task_started();
+    let shown = h.notice_message();
+    assert!(shown.contains("the project has no enemy kind."), "{shown}");
+    let request = h.rig.backend.started_task(&designer);
+    assert_eq!(
+        request.title,
+        format!("Design the enemy kind for \"{TITLE}\"")
+    );
+    let enemy = json!({
+        "id": "enemy", "name": "Enemy", "description": "A foe.",
+        "fields": [{"name": "name", "type": "string"}, {"name": "hit_points", "type": "integer"}]
+    });
+    finish(
+        &h,
+        &designer,
+        TaskStatus::Succeeded,
+        &approved(json!([enemy])),
+    );
+    let question = h.question();
+    assert!(
+        question.prompt.contains("- Enemy (enemy)"),
+        "{}",
+        question.prompt
+    );
     h.stop();
 }
 
@@ -457,6 +545,45 @@ fn a_build_without_the_model_designer_reports_at_once() {
     )));
     assert!(report.contains("no level and tileset-v2 kinds"), "{report}");
     assert_eq!(routes(&h), json!({}));
+    h.stop();
+}
+
+#[test]
+fn kinds_named_as_no_id_still_fail_the_panel_and_start_nothing() {
+    let mut h = rig(Vec::new()).start();
+    let conversation = h.open();
+    h.say(&conversation, ASKED);
+    let first = h.task_started();
+    plans_nothing(&h, &first, &["3d model"]);
+    let (status, summary) = card(&mut h, &first);
+    assert!(matches!(status, TaskStatus::Failed { .. }), "{status:?}");
+    assert!(
+        summary.contains(&format!("{NEEDS_KINDS} the \"3d model\" kind.")),
+        "{summary}"
+    );
+    h.sync();
+    assert_eq!(h.rig.backend.started().len(), 1, "no model designer");
+    h.stop();
+}
+
+#[test]
+fn a_request_handed_on_says_nothing_of_the_hand_off_as_left_out() {
+    // Live run B2's card said "the model-designer approval flow was not
+    // started", false a moment later.
+    let mut h = rig(Vec::new()).start();
+    let conversation = h.open();
+    h.say(&conversation, ASKED);
+    let first = h.task_started();
+    let staged = StagedRun::new(&h.rig.project.root, &first.0);
+    std::fs::create_dir_all(staged.dir()).unwrap();
+    let said = json!({"missing_kinds": ["level"], "why": "Levels need a level kind."});
+    std::fs::write(staged.dir().join("no_plan.json"), said.to_string()).unwrap();
+    let summary = json!({"panels": [], "failed": [], "notes": "",
+        "left_out": [{"what": "level kind", "why": "the model-designer approval flow was not started"}]});
+    finish(&h, &first, TaskStatus::Succeeded, &summary.to_string());
+    let (_, shown) = card(&mut h, &first);
+    assert!(!shown.contains("approval flow"), "{shown}");
+    h.task_started();
     h.stop();
 }
 

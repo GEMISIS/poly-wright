@@ -110,11 +110,12 @@ pub(crate) fn request(
             .map(|text| pinned_region(crate::media::MEDIA, Stable, MEDIA_TOKENS, text)),
     );
     // Only an agent that dispatches is told whom it can dispatch; those
-    // installed in Leviath as last read, never waiting on it.
+    // installed in Leviath as last read (the first turn waits briefly for
+    // the first read), or that they haven't loaded yet.
     let dispatches = agent.tools.iter().any(|t| t.name == DISPATCH_SPECIALIST);
     let installed = match dispatches {
-        true => service.installed_of(&service.turn_leviath_agents()),
-        false => Vec::new(),
+        true => service.turn_installed(),
+        false => crate::leviath_agents::listing::Installed::Listed(Vec::new()),
     };
     if dispatches {
         context.push(regions::specialists_region(
@@ -161,6 +162,7 @@ pub(crate) fn request(
     let models = service.chat_models(&settings);
     // An installed agent PolyWright can start is one the tools may name.
     let startable = installed
+        .listed()
         .iter()
         .filter(|agent| crate::leviath_agents::dispatch::unstartable(&agent.graph).is_none());
     let ids: Vec<String> = mine

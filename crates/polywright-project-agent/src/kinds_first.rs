@@ -101,6 +101,11 @@ pub(crate) const ADD_THEM: &str = "Add them";
 /// The option that declines them.
 pub(crate) const NOT_NOW: &str = "Not now";
 
+/// What a resumed panel task's request says before the ids of the kinds
+/// added for it.
+pub(crate) const ADDED_FOR_IT: &str =
+    "The kinds added to the project for this request, to bind by exactly these ids:";
+
 /// What a resumed panel task's title ends with.
 pub(crate) const RESUMED: &str = " (resumed)";
 
@@ -131,14 +136,29 @@ impl Service {
     }
 
     /// What the panel designer's task `record` found missing, when it
-    /// failed for want of kinds.
+    /// failed for want of kinds, each read as a kind id. Not when it named
+    /// one that reads as none: nothing can be designed from it.
     fn missing_kinds(&self, record: &TaskRecord) -> Option<NoPlan> {
         let failed = matches!(record.status, TaskStatus::Failed { .. });
         if record.specialist != PANEL_DESIGNER || !failed {
             return None;
         }
         let said = crate::context_mcp::no_plan_of(&self.project.root, &record.id.0)?;
-        (!said.missing_kinds.is_empty()).then_some(said)
+        (!said.missing_kinds.is_empty() && said.unread.is_empty()).then_some(said)
+    }
+
+    /// Whether the panel designer's task `record`, gathered as `gathered`,
+    /// hands its request on to the model designer when it ends: it added no
+    /// panel, its plan found kinds missing, each read as an id, the Project
+    /// Agent dispatched it on the user's request, and a route may start in
+    /// that conversation, with a model designer to run.
+    pub(crate) fn hands_on(&self, record: &TaskRecord, gathered: &crate::panels::Gathered) -> bool {
+        let said = gathered.no_plan.as_ref();
+        let missing =
+            said.is_some_and(|said| !said.missing_kinds.is_empty() && said.unread.is_empty());
+        let home = self.kind_routes().dispatched_home(&record.id);
+        let may = home.is_some_and(|home| self.kind_routes().may_start(&home, self.said_in(&home)));
+        gathered.added.is_empty() && missing && may && self.designs_models()
     }
 
     /// How many messages the user has sent in the conversation `id`.
@@ -298,12 +318,9 @@ impl Service {
             return self.route_stopped(route, "the model designer's kinds weren't approved".into());
         }
         let ids: Vec<&str> = designed.kinds.iter().map(|kind| kind.id.trim()).collect();
-        let lacking: Vec<String> = route
-            .missing
-            .iter()
-            .filter(|missing| !ids.contains(&missing.as_str()))
-            .cloned()
-            .collect();
+        // The model designer owns naming: `enemies` asked for is `enemy`
+        // designed ([`matched`]).
+        let (pairs, lacking) = matched(&route.missing, &ids);
         if !lacking.is_empty() {
             route.tried.push(format!(
                 "The model designer designed {named} ({}), and none of them is the {} the panel \
@@ -317,7 +334,19 @@ impl Service {
         route.tried.push(format!(
             "The model designer designed {named}, and its review approved them."
         ));
-        let question = kinds_question(&route.args.title, &designed.kinds);
+        let renamed: Vec<(String, String)> = pairs
+            .iter()
+            .filter(|(asked, made)| asked != made)
+            .cloned()
+            .collect();
+        // From here on the route carries the designed ids, each once.
+        let mut seen = std::collections::BTreeSet::new();
+        route.missing = pairs
+            .into_iter()
+            .map(|(_, made)| made)
+            .filter(|made| seen.insert(made.clone()))
+            .collect();
+        let question = kinds_question(&route.args.title, &designed.kinds, &renamed);
         let home = route.conversation.clone();
         // Kept before it is asked, so its answer always finds it.
         self.kind_routes().put(Route {
@@ -436,7 +465,7 @@ impl Service {
         };
         // Kept before its task starts, so the task's end always finds it.
         self.kind_routes().put(route.clone());
-        let task = match self.resume_panels(&route) {
+        let task = match self.resume_panels(&route, kinds) {
             Ok(task) => task,
             Err(why) => {
                 let why = format!("the panel designer couldn't start again: {why}");
@@ -453,9 +482,13 @@ impl Service {
     }
 
     /// Start the panel designer again on `route`'s request as the Project
-    /// Agent dispatched it, held to the same checks: its items are there,
-    /// and it can run.
-    fn resume_panels(self: &Arc<Self>, route: &Route) -> Result<TaskId, String> {
+    /// Agent dispatched it, told the ids of the `kinds` added for it to bind
+    /// by, held to the same checks: its items are there, and it can run.
+    fn resume_panels(
+        self: &Arc<Self>,
+        route: &Route,
+        kinds: &[ProposedKind],
+    ) -> Result<TaskId, String> {
         let designer = self.catalog.specialist(PANEL_DESIGNER).cloned();
         let definition = designer.ok_or(NO_DESIGNER.to_string())?;
         let args = DispatchArgs {
@@ -465,7 +498,9 @@ impl Service {
         if let Some(problem) = self.items_problem(&args) {
             return Err(problem);
         }
-        let context = self.call_context(&args, route.request.clone());
+        let ids: Vec<&str> = kinds.iter().map(|kind| kind.id.trim()).collect();
+        let request = format!("{}\n\n{ADDED_FOR_IT} {}.", route.request, ids.join(", "));
+        let context = self.call_context(&args, request);
         self.launch_step(route, args, definition, context)
     }
 

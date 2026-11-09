@@ -48,6 +48,17 @@ impl Service {
         listed
     }
 
+    /// The installed agents a turn is told of, as this project lists them
+    /// ([`Service::turn_leviath_agents`]).
+    pub(crate) fn turn_installed(&self) -> listing::Installed {
+        match self.turn_leviath_agents() {
+            listing::Installed::Listed(listed) => {
+                listing::Installed::Listed(self.installed_of(&listed))
+            }
+            other => other,
+        }
+    }
+
     /// The installed agents this project lists, read for this command.
     pub(crate) fn installed_agents(&self) -> Vec<BlueprintAgent> {
         self.installed_of(&self.leviath_agents())
@@ -161,6 +172,28 @@ fn input_words(input: &DeclaredInput) -> String {
     match input.description.trim() {
         "" => format!("{} ({need})", input.name),
         about => format!("{} ({need}: {about})", input.name),
+    }
+}
+
+/// The `specialists` region's line while what Leviath has installed hasn't
+/// been read yet.
+pub(crate) const NOT_LOADED: &str = "- (Agents installed in Leviath: not loaded yet. PolyWright \
+    is still reading them, so more agents may be installed than this list shows. Never say there \
+    are none or that this list is all of them: say the installed agents haven't loaded yet, and \
+    that asking again in a moment lists them.)";
+
+/// The `specialists` region's line when reading what Leviath has
+/// installed failed.
+pub(crate) const UNREADABLE: &str = "- (Agents installed in Leviath: they couldn't be read from \
+    Leviath, so more agents may be installed than this list shows. Never say there are none or \
+    that this list is all of them: say the installed agents couldn't be read from Leviath.)";
+
+/// The `specialists` region's lines for what a turn knows is `installed`.
+pub(crate) fn installed_lines(installed: &listing::Installed) -> Vec<String> {
+    match installed {
+        listing::Installed::Listed(agents) => region_lines(agents),
+        listing::Installed::NotLoaded => vec![NOT_LOADED.to_string()],
+        listing::Installed::Unreadable => vec![UNREADABLE.to_string()],
     }
 }
 

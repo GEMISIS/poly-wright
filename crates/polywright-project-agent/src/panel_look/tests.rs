@@ -113,14 +113,20 @@ fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeC
 /// A writer's copy, holding the board panel's file when `file`, and its
 /// look asked for.
 fn asked(file: bool) -> (TempDir, LookRequest) {
+    asked_of(file.then_some(BOARD))
+}
+
+/// A writer's copy, holding the board panel's file as `yaml` says when
+/// there is one, and its look asked for.
+fn asked_of(yaml: Option<&str>) -> (TempDir, LookRequest) {
     let work = tempfile::tempdir().unwrap();
-    if file {
+    if let Some(yaml) = yaml {
         let path = panel_path(work.path(), PanelStorage::Committed, "board");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, BOARD).unwrap();
+        std::fs::write(path, yaml).unwrap();
     }
     let request = LookRequest {
-        hash: look_desk::panel_hash(BOARD),
+        hash: look_desk::panel_hash(yaml.unwrap_or(BOARD)),
         title: "Board".to_owned(),
         description: "Every shot.".to_owned(),
         brief: "Show every shot, with New.".to_owned(),
@@ -585,6 +591,9 @@ fn the_judge_is_told_what_each_component_takes_and_what_a_repair_was_to_fix() {
     assert!(!shapes(&odd, &Catalog::builtin()).contains("view.nothing"));
     assert!(RUBRIC.contains("never ask for it to be made live"));
     assert!(RUBRIC.contains("never to add a pack it carries already"));
+    // Live run A's look argued with a size column's unit, which the table
+    // picks from its largest value on purpose.
+    assert!(RUBRIC.contains("A size column reads in one unit for all its rows"));
 }
 
 #[test]
@@ -619,6 +628,79 @@ fn the_judge_is_told_which_parts_are_not_made_yet() {
     // Kinds that can't be read leave nothing to tell.
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.unmade_parts().is_empty());
+}
+
+/// What the vision model was told in its `at`th request.
+fn told(unit: &Unit, at: usize) -> String {
+    match &unit.rig.reasoner.requests()[at].history[0] {
+        TurnItem::User { text, .. } => text.clone(),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn the_judge_is_told_which_lists_resolved_to_no_items() {
+    // Live run B1's Levels panel, over a level kind just added, was sent
+    // back for showing "No levels yet" and no rows: the empty state, right
+    // for a list with no items. Said of a list as it resolved when drawn.
+    let steps = vec![critiqued(good()), critiqued(good()), critiqued(good())];
+    let (unit, _) = story(Ok(b"png".to_vec()), steps);
+    // The board lists the shots, and the opening shot is one: nothing said.
+    let (work, request) = asked(true);
+    judged(&unit, work.path(), &request);
+    assert!(
+        !told(&unit, 0).contains("No items yet"),
+        "{}",
+        told(&unit, 0)
+    );
+    // Listing the locations, of which the story keeps none, inline and
+    // through a named binding: said, once.
+    let docks = BOARD.replace("items: [shot]", "items: [location]");
+    let named = format!(
+        "bindings:\n  all: {{ items: [location] }}\n{}",
+        docks.replace("bind: { items: [location] }", "bind: all")
+    );
+    for (at, yaml) in [(1, docks.as_str()), (2, named.as_str())] {
+        let (work, request) = asked_of(Some(yaml));
+        judged(&unit, work.path(), &request);
+        let text = told(&unit, at);
+        assert!(
+            text.contains("No items yet: the panel's list of location items has none to show"),
+            "{text}"
+        );
+        assert!(
+            text.contains("never ask for a binding or columns to change"),
+            "{text}"
+        );
+        assert_eq!(text.matches("No items yet").count(), 1, "{text}");
+    }
+    // Two kinds, in a phrase; none, nothing.
+    assert_eq!(itemless_words(&[]), None);
+    let two = itemless_words(&["level".to_owned(), "enemy".to_owned()]).unwrap();
+    assert!(two.contains("list of level and enemy items"), "{two}");
+}
+
+#[test]
+fn only_a_list_of_a_kind_s_items_that_resolved_to_none_is_noted() {
+    let itemless = Mutex::new(Vec::new());
+    let mut named = std::collections::BTreeMap::new();
+    let all: Binding = serde_json::from_value(serde_json::json!({"items": ["level"]})).unwrap();
+    named.insert("all".to_owned(), all.clone());
+    let by_name: Binding = serde_json::from_value(serde_json::json!("all")).unwrap();
+    let one: Binding = serde_json::from_value(serde_json::json!({"item": "level/a"})).unwrap();
+    let ghost: Binding = serde_json::from_value(serde_json::json!("ghost")).unwrap();
+    let none = ModelSlice::Collection { items: Vec::new() };
+    let some = ModelSlice::Collection {
+        items: vec![panel_spec::slice::SliceItem::new("level", "a")],
+    };
+    note_itemless(&itemless, &all, &named, &ModelSlice::Pending);
+    note_itemless(&itemless, &all, &named, &some);
+    note_itemless(&itemless, &one, &named, &none);
+    note_itemless(&itemless, &ghost, &named, &none);
+    assert!(itemless.lock().unwrap().is_empty());
+    note_itemless(&itemless, &by_name, &named, &none);
+    note_itemless(&itemless, &all, &named, &none);
+    assert_eq!(*itemless.lock().unwrap(), ["level"]);
 }
 
 #[test]

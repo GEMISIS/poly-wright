@@ -136,9 +136,9 @@ fn a_kinds_question_says_what_each_kind_holds() {
         "- Level (level): A stage.; fields: theme, par; parts: map (tile_map@1), notes; links: \
          tiles to tileset"
     );
-    let one = kinds_question("Levels", std::slice::from_ref(&bare));
+    let one = kinds_question("Levels", std::slice::from_ref(&bare), &[]);
     assert!(one.prompt.starts_with("Add this kind to the project"));
-    let two = kinds_question("Levels", &[bare.clone(), full.clone()]);
+    let two = kinds_question("Levels", &[bare.clone(), full.clone()], &[]);
     assert!(two.prompt.starts_with("Add these kinds to the project"));
     assert_eq!(two.recommended, Some(0));
     assert!(!two.allow_free_text);
@@ -268,12 +268,12 @@ fn a_resumed_request_is_held_to_the_checks_its_dispatch_was() {
     let unit = Rig::new(Vec::new()).unit();
     let resumed = unit
         .service
-        .resume_panels(&route("p1", designing(Some("m1"))));
+        .resume_panels(&route("p1", designing(Some("m1"))), &[]);
     assert_eq!(resumed, Err(NO_DESIGNER.to_string()));
     let unit = crate::tests::designer::with_designer(Rig::new(Vec::new())).unit();
     let mut gone = route("p1", designing(Some("m1")));
     gone.args.items = vec!["character/nobody".to_string()];
-    let refused = unit.service.resume_panels(&gone).unwrap_err();
+    let refused = unit.service.resume_panels(&gone, &[]).unwrap_err();
     assert_eq!(Some(refused), unit.service.items_problem(&gone.args));
 }
 
@@ -303,4 +303,31 @@ fn only_a_route_s_model_designer_has_the_project_s_kinds_on_its_desk() {
         .unwrap()
         .unwrap();
     assert!(desk.kinds.is_empty());
+}
+
+#[test]
+fn kinds_are_matched_by_id_then_loosely() {
+    assert_eq!(loose("Tile-Sets"), "tileset");
+    assert_eq!(loose("enemies"), "enemy");
+    assert_eq!(loose("sound effect"), "soundeffect");
+    assert_eq!(loose("s"), "s");
+    let missing = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+    let (pairs, lacking) = matched(
+        &missing(&["enemies", "tileset", "sound-effect", "level", "map"]),
+        &["enemy", "tile_set", "sound_effect", "levels", "level"],
+    );
+    let pairs: Vec<(&str, &str)> = pairs
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            ("enemies", "enemy"),
+            ("tileset", "tile_set"),
+            ("sound-effect", "sound_effect"),
+            ("level", "level"),
+        ]
+    );
+    assert_eq!(lacking, ["map"]);
 }

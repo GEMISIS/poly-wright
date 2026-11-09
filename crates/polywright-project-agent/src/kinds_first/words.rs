@@ -21,19 +21,70 @@ pub(crate) fn report_text(route: &Route, why: &str) -> String {
     )
 }
 
-/// The question that asks to add `kinds` for the panel `title`.
-pub(crate) fn kinds_question(title: &str, kinds: &[ProposedKind]) -> Question {
+/// A kind id as compared loosely: lower-cased, without `_`, `-` or
+/// spaces, and without a plural's ending (`Tile-Sets` and `tileset`,
+/// `enemies` and `enemy`).
+pub(crate) fn loose(id: &str) -> String {
+    let flat: String = id
+        .to_lowercase()
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-' | ' '))
+        .collect();
+    if let Some(stem) = flat.strip_suffix("ies") {
+        return format!("{stem}y");
+    }
+    match flat.strip_suffix('s') {
+        Some(stem) if !stem.is_empty() => stem.to_string(),
+        _ => flat,
+    }
+}
+
+/// Each of the kinds `missing` with the designed kind of `ids` it is: the
+/// same id, else the first loosely the same ([`loose`]); and those with
+/// none.
+pub(crate) fn matched(missing: &[String], ids: &[&str]) -> (Vec<(String, String)>, Vec<String>) {
+    let mut pairs = Vec::new();
+    let mut lacking = Vec::new();
+    for asked in missing {
+        let exact = ids.iter().find(|id| **id == asked.as_str());
+        let near = exact.or_else(|| ids.iter().find(|id| loose(id) == loose(asked)));
+        match near {
+            Some(id) => pairs.push((asked.clone(), (*id).to_string())),
+            None => lacking.push(asked.clone()),
+        }
+    }
+    (pairs, lacking)
+}
+
+/// The question that asks to add `kinds` for the panel `title`, saying
+/// of each `renamed` (asked for, designed) that the model designer named
+/// it otherwise.
+pub(crate) fn kinds_question(
+    title: &str,
+    kinds: &[ProposedKind],
+    renamed: &[(String, String)],
+) -> Question {
     let these = if kinds.len() == 1 {
         "this kind"
     } else {
         "these kinds"
     };
     let lines: Vec<String> = kinds.iter().map(kind_line).collect();
+    let names: Vec<String> = renamed
+        .iter()
+        .map(|(asked, made)| {
+            format!(
+                "\n\nNamed differently: the panel asked for the kind {asked}, and the model \
+                 designer proposes it as {made}."
+            )
+        })
+        .collect();
     Question {
         id: QuestionId::generate(),
         prompt: format!(
-            "Add {these} to the project, so the panel designer can make \"{title}\"?\n\n{}",
-            lines.join("\n")
+            "Add {these} to the project, so the panel designer can make \"{title}\"?\n\n{}{}",
+            lines.join("\n"),
+            names.concat()
         ),
         options: vec![
             QuestionOption {

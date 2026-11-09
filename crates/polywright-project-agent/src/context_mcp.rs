@@ -429,7 +429,7 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         }),
         "write_panel_spec" => write_panel(&run, args),
         WRITTEN_TOOL => Ok(answered(written::check_written(run.staged.dir(), args))),
-        NO_PLAN_TOOL => Ok(answered(written::no_plan(run.staged.dir(), args))),
+        NO_PLAN_TOOL => written::no_plan(run.staged.dir(), args).map(answered),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),

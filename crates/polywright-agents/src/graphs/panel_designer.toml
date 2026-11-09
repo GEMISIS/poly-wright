@@ -240,9 +240,14 @@ needs a kind of item that items__describe_registry does not list (levels
 in a project with no level kind, say), do not plan a panel for it, and
 never invent the kind: making kinds is the model designer's work. If no
 panel can be planned without it, write no plan: call items__no_plan
-{"missing_kinds": [<each missing kind>], "why": "<a sentence>"} and end
-your turn. When the panels `task` asks for exist already, so there is
-nothing to add, call items__no_plan {"missing_kinds": [], "why": "<which
+{"missing_kinds": [<each missing kind's id>], "why": "<a sentence>"} and
+end your turn. Each entry is a kind id alone, a short lower-case id such
+as "level" or "tile_set", never words about it: say what each holds (its
+fields, such as name and hit points) in why. PolyWright carries the
+request on from there: the model designer designs the missing kinds, the
+user is asked to add them, and this request runs again. When the panels
+`task` asks for exist already, so there is nothing to add, call
+items__no_plan {"missing_kinds": [], "why": "<which
 panels already cover it>"} and end your turn.
 
 First settle what each panel shows, where its data comes from, and what its
@@ -410,8 +415,12 @@ writer submitted as written goes in panels, with the jobs its plan entry
 lists; each planned panel no writer submitted, or one submitted with
 written false, goes in failed, with why in a plain sentence. When there is
 no plan, `no_plan` holds the plan stage's reason: leave panels and failed
-empty and put its why in notes. If `error_report` says a stage failed, say
-so in notes. Every `left_out` a writer reported goes in left_out, as it
+empty and put its why in notes. When it names missing kinds, leave
+left_out empty too: PolyWright carries the request on (the model designer
+designs those kinds, the user adds them, and the request runs again), so
+nothing of it is left out, and never say the kinds, the model designer or
+an approval were not started or not done. If `error_report` says a stage
+failed, say so in notes. Every `left_out` a writer reported goes in left_out, as it
 said, with its panel; and anything `task` asked for that no written panel
 includes and no writer reported goes there too, with panel (when one), what
 and why. Never leave it out silently.

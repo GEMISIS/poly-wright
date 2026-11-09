@@ -61,6 +61,9 @@ impl Service {
             // What the probe said, or what an offer refused for showed.
             let backend = service.last_backend();
             service.read_leviath(&backend);
+            // What Leviath has installed, read now, so the first turn has
+            // it: a read is no change.
+            service.first_leviath_read();
             service.emit(Event::Setup(service.setup_report(backend.clone())));
             service.report_integrations(&backend);
         }));
