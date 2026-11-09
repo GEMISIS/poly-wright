@@ -896,6 +896,48 @@ impl Backend for TestBackend {
     ) -> BoxFuture<'_, Result<polywright_core::agents::AgentDetail, BackendError>> {
         self.inner.agent_detail(run_id)
     }
+    fn keeps_blueprints(&self) -> bool {
+        self.inner.keeps_blueprints()
+    }
+    /// With "gate_blueprints" in `fail`, each read waits for a permit of
+    /// `probes`, the call already recorded.
+    fn blueprints(
+        &self,
+        names: Vec<String>,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::InstalledBlueprint>, BackendError>> {
+        let gated = self.fail.has("gate_blueprints");
+        let listed = self.inner.blueprints(names);
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            listed.await
+        })
+    }
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
+        // With "gate_install" in `fail`, it waits for a permit of `probes`,
+        // the call already recorded.
+        let gated = self.fail.has("gate_install");
+        let installed = self.inner.install_blueprint(name, manifest);
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            installed.await
+        })
+    }
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
+        self.inner.update_blueprint(name, digest, manifest)
+    }
 }
 
 /// How a scripted turn waits before it answers.

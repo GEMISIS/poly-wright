@@ -38,6 +38,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

@@ -171,6 +171,9 @@ impl Service {
         interaction: String,
         answer: TaskAnswer,
     ) {
+        if polywright_core::blueprints::is_question(&interaction) {
+            return self.answer_blueprint(&task, &interaction, answer);
+        }
         let known = self
             .state()
             .tasks

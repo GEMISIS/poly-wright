@@ -480,6 +480,9 @@ fn gone_models_of_a_task_in_no_conversation_cant_start_again_and_say_why() {
         stopping: false,
         accepts: None,
         refused: crate::refusals::Refused::default(),
+        blueprint: None,
+        waiting: None,
+        resolving: false,
         retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
             args,
             context: Vec::new(),
@@ -531,6 +534,9 @@ fn gone_models_whose_agent_cant_be_made_ready_wait_for_a_model() {
         stopping: false,
         accepts: None,
         refused: crate::refusals::Refused::default(),
+        blueprint: None,
+        waiting: None,
+        resolving: false,
         retry: crate::retired::Retry::Once(Box::new(crate::retired::Again {
             args,
             context: Vec::new(),

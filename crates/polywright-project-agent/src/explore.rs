@@ -237,6 +237,7 @@ impl Service {
             unattended: false,
             run_without_asking: false,
             allow: Vec::new(),
+            blueprint: None,
         };
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {

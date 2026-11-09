@@ -251,6 +251,7 @@ fn record(job: PiecesJob) -> TaskRecord {
         }),
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

@@ -168,6 +168,9 @@ impl Model {
             Event::SummaryLoaded(Ok(summary)) => self.summary = SummaryState::Loaded(summary),
             Event::SummaryLoaded(Err(message)) => self.summary = SummaryState::Failed(message),
             Event::Setup(report) => self.setup.loaded(report),
+            Event::AgentBlueprints { rows, installed } => {
+                self.setup.agents.arrived(rows, installed.as_deref());
+            }
             Event::ProjectStateReady => {
                 self.setup.state_ready();
                 // The Overview says whether .polywright/ exists.
@@ -484,7 +487,9 @@ impl Model {
             | Command::SignIn(_)
             | Command::SignOut(_)
             | Command::SetDefaultProvider(_)
-            | Command::LetSpecialistsUse(_) => {}
+            | Command::LetSpecialistsUse(_)
+            | Command::CheckAgentBlueprints
+            | Command::InstallAgentBlueprint { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
             Command::OpenFile(_)
@@ -521,6 +526,10 @@ impl Model {
             }
             Command::LetSpecialistsUse(provider) => {
                 self.setup.wait_on(provider, ProviderPending::Preferring);
+            }
+            Command::CheckAgentBlueprints => self.setup.agents.checking = true,
+            Command::InstallAgentBlueprint { name, .. } => {
+                self.setup.agents.installing.insert(name.clone());
             }
             Command::SetAutonomy(_)
             | Command::SetRunWithoutAsking(_)

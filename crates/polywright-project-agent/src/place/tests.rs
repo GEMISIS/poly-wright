@@ -620,6 +620,7 @@ fn task_record(id: &str) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

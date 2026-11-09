@@ -36,6 +36,7 @@ fn request(task: &str) -> TaskRequest {
         run_without_asking: false,
         allow: Vec::new(),
         attachments: Vec::new(),
+        blueprint: None,
     }
 }
 
@@ -304,6 +305,30 @@ async fn a_refused_spawn_says_why() {
     assert!(recorded(&events).is_empty());
     // A definite refusal is not sent again.
     assert_eq!(rig.mock.requests("PolywrightSpawn").len(), 3);
+}
+
+#[tokio::test]
+async fn an_installed_agent_leviath_cannot_use_is_told_apart() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock.on(
+        "PolywrightSpawn",
+        data(json!({ "spawnRun": {
+            "__typename": "SpawnRejectedOutput",
+            "issues": [{
+                "path": "source.blueprint.digest", "code": "UNRESOLVABLE",
+                "message": "the installed revision is another", "hint": null,
+            }],
+        } })),
+    );
+    let (sink, _events) = recorder();
+    assert_eq!(
+        backend.start(request("t1"), sink).await,
+        Err(BackendError::Blueprint(
+            "source.blueprint.digest: the installed revision is another".into()
+        ))
+    );
 }
 
 #[tokio::test]

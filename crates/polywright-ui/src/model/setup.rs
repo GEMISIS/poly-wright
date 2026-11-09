@@ -1,11 +1,14 @@
 //! What PolyWright needs to be ready, as the worker last reported it, and
 //! the setup changes the user is waiting on.
 
+mod agents;
 mod providers;
 
 use std::collections::BTreeMap;
 
 use polywright_core::setup::{BackendStatus, SetupReport};
+
+pub(crate) use agents::AgentsInLeviath;
 
 pub(crate) use providers::{
     KEY_NOT_FOUND, NoteKind, ProviderNote, ProviderPending, SIGN_IN_NOT_SEEN, STOPPED_WAITING,
@@ -38,6 +41,8 @@ pub(crate) struct SetupState {
     /// Whether that refusal ended a pending `.polywright/` set-up, so the
     /// consent banner shows it as well as Settings.
     pub(crate) state_refused: bool,
+    /// PolyWright's built-in agents in Leviath, once the user checked.
+    pub(crate) agents: AgentsInLeviath,
 }
 
 /// One thing setup is missing, as the setup banner lists it.
@@ -66,6 +71,7 @@ impl SetupState {
             notes,
             refusal: self.refusal.take(),
             state_refused: self.state_refused,
+            agents: std::mem::take(&mut self.agents),
             ..Self::default()
         };
     }
@@ -98,8 +104,11 @@ impl SetupState {
     /// Forget everything waiting on the worker, which has stopped.
     pub(crate) fn worker_stopped(&mut self) {
         let report = self.report.take();
+        let mut agents = std::mem::take(&mut self.agents);
+        agents.worker_stopped();
         *self = Self {
             report,
+            agents,
             ..Self::default()
         };
     }

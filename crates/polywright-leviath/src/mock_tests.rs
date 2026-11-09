@@ -456,8 +456,15 @@ pub fn admin_probe_reply() -> Reply {
 /// Add to a probe answer every type the probe asks about, with the field
 /// PolyWright needs of it: what a new enough Leviath serves.
 pub fn served_types(probe: &mut Value) {
-    for (ty, field) in crate::ops::REQUIRED_FIELDS {
-        probe[ty] = json!({ "fields": [{ "name": "other" }, { "name": field }] });
+    let fields = crate::ops::REQUIRED_FIELDS
+        .iter()
+        .chain(&crate::ops::BLUEPRINT_FIELDS);
+    for (ty, field) in fields.copied() {
+        if probe.get(ty).is_none() {
+            probe[ty] = json!({ "fields": [{ "name": "other" }] });
+        }
+        let fields = probe[ty]["fields"].as_array_mut().expect("a type's fields");
+        fields.push(json!({ "name": field }));
     }
 }
 

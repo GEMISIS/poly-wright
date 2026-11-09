@@ -165,6 +165,11 @@ pub(crate) enum Confirm {
     Forget(String),
     /// Use this model, which trains on what the user sends it.
     ShareData(String),
+    /// Replace the built-in agent installed in Leviath as this blueprint,
+    /// by its name, with PolyWright's.
+    ReplaceAgent(String),
+    /// Update every out-of-date built-in agent installed in Leviath.
+    UpdateAllAgents,
 }
 
 /// What the project window remembers between frames that the worker does

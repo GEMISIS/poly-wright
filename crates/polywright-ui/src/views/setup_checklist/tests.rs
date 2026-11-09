@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn the_agents_row_sends_the_user_to_review_them() {
+    let item = Item::Agents;
+    assert_eq!(item.title(), AGENTS);
+    assert_eq!(item.action(), "Review");
+    assert_eq!(item.step(), "review PolyWright's agents in Leviath.");
+    assert_eq!(item.why(), AGENTS_WHY);
+    assert!(item.confirmation().is_none());
+}
+
+#[test]
 fn a_specialists_row_names_its_provider() {
     let item = Item::Specialists("openrouter");
     assert_eq!(item.title(), "Specialists on OpenRouter");

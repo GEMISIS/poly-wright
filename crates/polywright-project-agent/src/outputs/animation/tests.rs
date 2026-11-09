@@ -76,6 +76,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         }),
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

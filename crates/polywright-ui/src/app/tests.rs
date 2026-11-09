@@ -9,6 +9,7 @@ mod agent_advanced;
 mod agent_editing;
 mod agent_page;
 mod agents;
+mod agents_in_leviath;
 mod attachments;
 mod attention;
 mod background;

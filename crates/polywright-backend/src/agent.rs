@@ -1,6 +1,11 @@
 //! The built-in agents: who PolyWright's agents are and what they can do.
 
+use polywright_core::blueprints::{self, StageSummary};
+
 use crate::reasoner::ToolSpec;
+
+/// PolyWright's version, which each built-in blueprint carries.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A conversational agent that runs on a [`crate::Reasoner`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,8 +31,10 @@ pub struct SpecialistDefinition {
     pub description: String,
     /// Whether it only reads (an investigator) rather than changing files.
     pub read_only: bool,
-    /// Its Leviath run graph, sent inline with the spawn request: the JSON form
-    /// of a blueprint's `[graph]` table.
+    /// Its Leviath run graph: the JSON form of a blueprint's `[graph]` table.
+    /// A built-in's is installed as a blueprint ([`SpecialistDefinition::blueprint`])
+    /// and started by name when a task runs it unchanged; otherwise it is sent
+    /// inline with the spawn request.
     pub graph: serde_json::Value,
     /// The role each stage's models were filled from, for the stages that
     /// declared one; empty for a graph that names its own models.
@@ -84,6 +91,89 @@ impl AgentCatalog {
     /// The specialist with `id`, if there is one.
     pub fn specialist(&self, id: &str) -> Option<&SpecialistDefinition> {
         self.specialists.iter().find(|s| s.id == id)
+    }
+
+    /// The built-in specialists that run on a backend, each once: the
+    /// dispatchable ones, then the agent creator, the provider scout, the
+    /// bug filer, the conflict resolver, the job deriver and the model
+    /// designer. A specialist with no graph (`null`) is left out, and so is
+    /// the project explorer, whose graph is sized to each project as it
+    /// starts, so it always runs inline.
+    pub fn built_ins(&self) -> Vec<&SpecialistDefinition> {
+        let mut all: Vec<&SpecialistDefinition> = self.specialists.iter().collect();
+        all.extend([
+            &self.agent_creator,
+            &self.provider_scout,
+            &self.bug_filer,
+            &self.conflict_resolver,
+            &self.job_deriver,
+            &self.model_designer,
+        ]);
+        all.retain(|definition| !definition.graph.is_null());
+        all
+    }
+
+    /// The blueprint each of [`AgentCatalog::built_ins`] ships as, at
+    /// `version`. One whose graph TOML cannot hold is left out, and runs
+    /// inline; PolyWright's own tests hold every shipped graph to it.
+    pub fn blueprints(&self, version: &str) -> Vec<ShippedBlueprint> {
+        self.built_ins()
+            .into_iter()
+            .filter_map(|definition| definition.blueprint(version).ok())
+            .collect()
+    }
+
+    /// The blueprint the built-in specialist `id` ships as, at `version`.
+    pub fn shipped(&self, id: &str, version: &str) -> Option<ShippedBlueprint> {
+        self.blueprints(version)
+            .into_iter()
+            .find(|shipped| shipped.specialist == id)
+    }
+}
+
+/// A built-in specialist as the blueprint PolyWright installs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShippedBlueprint {
+    /// The specialist's id, such as `coder`.
+    pub specialist: String,
+    /// Its display name, such as `Coder`.
+    pub agent: String,
+    /// The name it is installed under, such as `polywright-coder`.
+    pub name: String,
+    /// The manifest's text ([`blueprints::manifest`]).
+    pub manifest: String,
+    /// The manifest's digest, which Leviath reports once it is installed.
+    pub digest: String,
+    /// Its graph's digest alone ([`blueprints::graph_digest`]): what tells
+    /// a newer version of the agent from a newer version of PolyWright.
+    pub graph_digest: String,
+    /// Its stages, summarized, for saying what a newer one changes.
+    pub stages: Vec<StageSummary>,
+    /// The graph it runs: a task whose graph is exactly this can start it
+    /// by name.
+    pub graph: serde_json::Value,
+}
+
+impl SpecialistDefinition {
+    /// The blueprint it ships as, at `version`.
+    ///
+    /// # Errors
+    ///
+    /// A graph that TOML cannot hold, saying where.
+    pub fn blueprint(&self, version: &str) -> Result<ShippedBlueprint, String> {
+        let name = blueprints::blueprint_name(&self.id);
+        let (manifest, graph_digest) =
+            blueprints::written(&name, version, &self.description, &self.graph)?;
+        Ok(ShippedBlueprint {
+            graph_digest,
+            specialist: self.id.clone(),
+            agent: self.name.clone(),
+            digest: blueprints::digest(&manifest),
+            stages: blueprints::stage_summaries(&self.graph),
+            name,
+            manifest,
+            graph: self.graph.clone(),
+        })
     }
 }
 
@@ -156,5 +246,54 @@ mod tests {
         assert_eq!(catalog.conflict_resolver.id, "conflict_resolver");
         assert_eq!(catalog.specialist("conflict_resolver"), None);
         assert_eq!(catalog.job_deriver.id, "job-deriver");
+    }
+
+    #[test]
+    fn the_built_ins_are_every_backend_specialist_but_the_explorer() {
+        let mut catalog = catalog();
+        catalog.model_designer.graph = serde_json::Value::Null;
+        let ids: Vec<&str> = catalog
+            .built_ins()
+            .into_iter()
+            .map(|s| s.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "coder",
+                "investigator",
+                "agent-creator",
+                "provider-scout",
+                "bug-filer",
+                "conflict_resolver",
+                "job-deriver",
+            ]
+        );
+    }
+
+    #[test]
+    fn each_built_in_ships_as_a_blueprint_unless_toml_cannot_hold_it() {
+        let mut catalog = catalog();
+        catalog.specialists[1].graph = serde_json::json!({"nodes": [null]});
+        let shipped = catalog.blueprints("1.2.3");
+        assert_eq!(shipped.len(), 7);
+        let coder = catalog.shipped("coder", "1.2.3").expect("the coder ships");
+        assert_eq!(coder.name, "polywright-coder");
+        assert_eq!(coder.agent, "coder");
+        assert_eq!(coder.digest, blueprints::digest(&coder.manifest));
+        let graph = blueprints::graph_digest(&catalog.specialists[0].graph);
+        assert_eq!(Ok(coder.graph_digest.clone()), graph);
+        let newer = catalog.shipped("coder", "9.9.9").expect("the coder ships");
+        assert_eq!(newer.graph_digest, coder.graph_digest, "the graph alone");
+        assert_ne!(newer.digest, coder.digest);
+        assert!(
+            coder.manifest.contains("version = \"1.2.3\""),
+            "{}",
+            coder.manifest
+        );
+        assert_eq!(coder.graph, catalog.specialists[0].graph);
+        assert!(coder.stages.is_empty());
+        assert_eq!(catalog.shipped("investigator", "1.2.3"), None);
+        assert!(!VERSION.is_empty());
     }
 }

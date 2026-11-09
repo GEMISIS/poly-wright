@@ -15,6 +15,7 @@ use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::agent_page::{AgentPageCommand, AgentPageEvent};
 use crate::agents::{AgentDetail, AgentTree};
 use crate::attachment::{AttachmentSource, StagedAttachment};
+use crate::blueprints::AgentBlueprint;
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
@@ -96,6 +97,22 @@ pub enum Command {
     /// the end of Leviath's provider preference (a one-way door that changes
     /// their Leviath setup), then answer with [`Event::Setup`].
     LetSpecialistsUse(String),
+    /// Read where each of PolyWright's built-in agents stands in Leviath,
+    /// where it is installed as a blueprint, and answer with
+    /// [`Event::AgentBlueprints`]. Reading installs and changes nothing.
+    CheckAgentBlueprints,
+    /// The user asked to install, update or replace the built-in agent
+    /// installed in Leviath as the blueprint `name` with this build's (a
+    /// one-way door they confirmed when it replaces a copy), then answer
+    /// with [`Event::AgentBlueprints`].
+    InstallAgentBlueprint {
+        /// The blueprint's name, such as `polywright-coder`.
+        name: String,
+        /// The digest of the copy the user saw installed, which the update
+        /// is pinned to; `None` when none was. A copy changed since is
+        /// never replaced.
+        installed: Option<String>,
+    },
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
     /// Let specialists run commands without asking, or stop them: a user
@@ -543,6 +560,15 @@ pub enum Event {
     Actions(u32),
     /// What PolyWright needs, and what is missing.
     Setup(SetupReport),
+    /// Where each of PolyWright's built-in agents stands in Leviath, or
+    /// why that could not be read.
+    AgentBlueprints {
+        /// Each agent, or why they could not be read.
+        rows: Result<Vec<AgentBlueprint>, String>,
+        /// The blueprint whose [`Command::InstallAgentBlueprint`] this
+        /// answers; `None` for [`Command::CheckAgentBlueprints`].
+        installed: Option<String>,
+    },
     /// `.polywright/` now exists.
     ProjectStateReady,
     /// The project's own configuration, or `None` when the project has no

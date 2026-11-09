@@ -131,7 +131,23 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
             }
         }
         auto_approved(ui, record);
+        runs_as(ui, record);
     });
+}
+
+/// How a task's agent ran, in words: `Agent: installed blueprint
+/// polywright-coder@1a2b3c4d5e6f`; `None` before it started, or for a
+/// project agent.
+pub(crate) fn runs_as_text(record: &TaskRecord) -> Option<String> {
+    record.runs_as.as_ref().map(|how| format!("Agent: {how}"))
+}
+
+/// The quiet line saying how the task's agent ran, when it says.
+pub(crate) fn runs_as(ui: &mut Ui, record: &TaskRecord) {
+    if let Some(text) = runs_as_text(record) {
+        let p = colors(ui);
+        ui.label(Text::Caption.color(text, p.text_tertiary));
+    }
 }
 
 /// What a finished task cost, when its run said: `Cost: $0.29`.

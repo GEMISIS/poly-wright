@@ -115,6 +115,7 @@ pub fn task(
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        runs_as: None,
     }
 }
 
