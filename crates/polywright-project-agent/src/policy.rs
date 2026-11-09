@@ -9,12 +9,16 @@
 //! overrides the autonomy level, and the autonomy level decides the rest.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use polywright_core::command::CommandCategory;
 use polywright_core::decision::{
     AutonomyLevel, CategoryRule, DecisionCategory, Door, Impact, Preferences,
 };
 use polywright_core::settings::UserSettings;
+
+use crate::context_mcp::is_read_tool;
+use crate::shell_command::{classify, shell_of};
 
 /// The preferences in effect for one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,11 +206,91 @@ pub fn accept_specialist(preferences: &EffectivePreferences, changes_things: boo
     assumption(preferences, DecisionCategory::Code, Door::TwoWay, impact) == Verdict::Proceed
 }
 
-/// The door of anything a specialist still asks the user about, such as a tool
-/// approval: always one-way, since it is outside the task's unattended
-/// envelope, so the user decides.
-pub fn interaction_door() -> Door {
-    Door::OneWay
+/// Leviath's tools that only read the project.
+const FILE_READERS: [&str; 4] = ["read_file", "read_files", "list_dir", "search_files"];
+
+/// What a request's prompt says of a file reader's call that reaches past
+/// the task's workspace.
+pub const READS_OUTSIDE: &str = "It reads outside the task's workspace.";
+
+/// The category of the shell command a request's `tool` (a call in one
+/// line, such as `shell: npm test`) runs in the task's `workdir`; `None`
+/// for any other tool.
+pub fn shell_category(tool: Option<&str>, workdir: &Path) -> Option<CommandCategory> {
+    tool.and_then(shell_of)
+        .map(|command| classify(command, workdir))
+}
+
+/// The door of a request a specialist still asks the user about, by what
+/// its `tool` would do: a shell command by its category (`shell`, from
+/// [`shell_category`]: one-way only when it reaches outside, spends or
+/// destroys); a file reader by its paths, two-way inside the task's
+/// `workdir` and one-way past it ([`reads_outside`]); the store's readers
+/// two-way; and anything else, a question with no tool included, one-way,
+/// so the user decides.
+pub fn interaction_door(
+    tool: Option<&str>,
+    shell: Option<CommandCategory>,
+    workdir: &Path,
+) -> Door {
+    let Some(tool) = tool else {
+        return Door::OneWay;
+    };
+    let name = tool_named(tool);
+    let two_way = match shell {
+        Some(category) => !category.is_one_way(),
+        None if FILE_READERS.contains(&name) => !reads_outside(tool, workdir),
+        None => is_read_tool(name),
+    };
+    match two_way {
+        true => Door::TwoWay,
+        false => Door::OneWay,
+    }
+}
+
+/// Whether `tool`, a file reader's call in one line (`read_file: a.txt`),
+/// reads past the task's `workdir`: an absolute path elsewhere, a `..`
+/// that escapes, a home path; or paths it can't tell.
+pub fn reads_outside(tool: &str, workdir: &Path) -> bool {
+    if !FILE_READERS.contains(&tool_named(tool)) {
+        return false;
+    }
+    let detail = tool.split_once(':').map_or("", |(_, detail)| detail).trim();
+    match read_paths(detail) {
+        Some(paths) => paths
+            .iter()
+            .any(|path| !crate::shell_command::inside(workdir, path, workdir)),
+        None => true,
+    }
+}
+
+/// The tool a call in one line names.
+fn tool_named(tool: &str) -> &str {
+    tool.split_once(':').map_or(tool, |(name, _)| name).trim()
+}
+
+/// The paths a file reader's call `detail` names: none for no detail (the
+/// workspace itself), those under `path` and `paths` of its arguments, or
+/// the detail itself as one path; `None` when its arguments can't be read
+/// (cut short, say).
+fn read_paths(detail: &str) -> Option<Vec<String>> {
+    if !detail.starts_with('{') {
+        return Some(
+            Some(detail)
+                .filter(|d| !d.is_empty())
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+        );
+    }
+    let arguments: serde_json::Value = serde_json::from_str(detail).ok()?;
+    let one = arguments["path"].as_str().into_iter();
+    let many = arguments["paths"].as_array().into_iter().flatten();
+    Some(
+        one.chain(many.filter_map(serde_json::Value::as_str))
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// A category's name in words, such as `dependencies`.

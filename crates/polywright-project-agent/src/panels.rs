@@ -55,6 +55,30 @@ pub(crate) const FIX_THEM: &str = "Not added (ask the panel designer again for e
 /// words.
 pub(crate) const RAN_OUT: &str = "its writer ran out of replies before submitting";
 
+/// Why a panel the designer reported as written is not there: no write
+/// of it went through.
+pub(crate) const NEVER_WRITTEN: &str = "the designer reported it, but no spec of it was ever \
+    written: items__write_panel_spec refused every version its writer sent";
+
+/// How a panel designer task that added none of the panels it planned
+/// ends, before what is missing.
+pub(crate) const NONE_ADDED: &str = "None of the planned panels was added:";
+
+/// What the summary says before the panels written as they already were.
+pub(crate) const UNCHANGED: &str = "Written as they already were, so nothing changed:";
+
+/// What the summary says when the plan stage found nothing to add, before
+/// why.
+pub(crate) const NOTHING_TO_ADD: &str = "Nothing to add:";
+
+/// How a panel designer task whose plan needed kinds the project lacks
+/// ends, before them.
+pub(crate) const NEEDS_KINDS: &str = "No panels were planned: the model designer must first add";
+
+/// Why a panel the designer reported is not there, when the task's changes
+/// could not be read, before the error.
+pub(crate) const CHANGES_UNREAD: &str = "PolyWright couldn't read what the task changed: ";
+
 /// What the summary says before what would polish the panels added: each
 /// works, and these are left for a later pass or the user.
 pub(crate) const POLISH: &str = "Worth polishing later (each panel works; PolyWright's look of \
@@ -95,6 +119,14 @@ pub(crate) struct Gathered {
     pub(crate) refused: Vec<(String, String)>,
     /// The panels written outside the run's scope: their id, and why.
     pub(crate) outside: Vec<(String, String)>,
+    /// The panels the designer reported (written or failed) that were not
+    /// written at all: their id, and why, in its words or PolyWright's.
+    pub(crate) unlanded: Vec<(String, String)>,
+    /// The panels a write of this run went through for that changed
+    /// nothing (the spec was the file as it was), by id.
+    pub(crate) unchanged: Vec<String>,
+    /// Why the plan stage planned no panel, when it said so.
+    pub(crate) no_plan: Option<crate::context_mcp::NoPlan>,
     /// The panels the run may own: those in its scope, and the new ones it
     /// had room for.
     pub(crate) owned: BTreeSet<String>,
@@ -145,7 +177,10 @@ impl Service {
             ..Gathered::default()
         };
         let workspace = self.workspace_of(record);
-        let changes = self.lander.changes(&workspace).unwrap_or_default();
+        let (changes, unread) = match self.lander.changes(&workspace) {
+            Ok(changes) => (changes, None),
+            Err(error) => (Vec::new(), Some(format!("{CHANGES_UNREAD}{error}"))),
+        };
         let mut written: Vec<String> = changes.iter().filter_map(written_panel).collect();
         written.sort();
         written.dedup();
@@ -182,6 +217,10 @@ impl Service {
         // A panel planned for a job but not added still covers it as
         // planned: the gap review reports it, never plans it again.
         let designed = designed(result).unwrap_or_default();
+        let (root, run) = (&self.project.root, record.id.0.as_str());
+        let wrote = |id: &str| crate::context_mcp::was_written(root, run, id);
+        (gathered.unlanded, gathered.unchanged) = unlanded(&gathered, &designed, &wrote, unread);
+        gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
         for panel in designed
             .panels
             .into_iter()
@@ -262,14 +301,35 @@ impl Gathered {
     /// How a panel designer task whose run ended `status` ended: one that
     /// failed after its writers added panels succeeded with them, since
     /// each was checked as it was written and again here; why the run
-    /// failed becomes a note on `result`. A stopped task stays stopped.
+    /// failed becomes a note on `result`. One whose run succeeded but that
+    /// added none of the panels it planned or reported failed, saying what
+    /// is missing and why (its summary, [`Gathered::report`], says it in
+    /// full): never a success with nothing in it. A stopped task stays
+    /// stopped.
+    ///
+    /// A panel written outside the run's scope was not added either. A
+    /// plan stage that planned nothing for want of kinds failed too, saying
+    /// which; one that found nothing to add succeeded.
     pub(crate) fn outcome(&self, status: TaskStatus, result: &mut TaskResult) -> TaskStatus {
-        match status {
-            TaskStatus::Failed { message } if !self.added.is_empty() => {
+        let missing = self.refused.iter().chain(&self.unlanded);
+        let mut missing: Vec<String> = missing.map(|(id, why)| format!("{id} ({why})")).collect();
+        let outside = self.outside.iter();
+        missing.extend(outside.map(|(id, why)| format!("{id} (outside this run's scope: {why})")));
+        let kinds = self.no_plan.as_ref().map(needs_kinds);
+        match (status, kinds.flatten()) {
+            (TaskStatus::Failed { message }, _) if !self.added.is_empty() => {
                 result.notes.push(format!("{RUN_ENDED_EARLY}{message}"));
                 TaskStatus::Succeeded
             }
-            status => status,
+            (TaskStatus::Succeeded, _) if self.added.is_empty() && !missing.is_empty() => {
+                TaskStatus::Failed {
+                    message: format!("{NONE_ADDED} {}.", missing.join("; ")),
+                }
+            }
+            (TaskStatus::Succeeded, Some(kinds)) if self.added.is_empty() => {
+                TaskStatus::Failed { message: kinds }
+            }
+            (status, _) => status,
         }
     }
 
@@ -284,10 +344,17 @@ impl Gathered {
             parts.push(summary.to_string());
         }
         let titles: Vec<&str> = self.added.iter().map(|(_, title)| title.as_str()).collect();
-        parts.push(match titles.as_slice() {
-            [] => "No panels were added.".to_string(),
-            titles => format!("Added {}.", join(titles)),
+        let planned_none = self.no_plan.as_ref().map(|said| {
+            needs_kinds(said).unwrap_or_else(|| format!("{NOTHING_TO_ADD} {}", said.why.trim()))
         });
+        parts.push(match (titles.as_slice(), planned_none) {
+            ([], Some(said)) => said,
+            ([], None) => "No panels were added.".to_string(),
+            (titles, _) => format!("Added {}.", join(titles)),
+        });
+        if !self.unchanged.is_empty() {
+            parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
+        }
         let polish: Vec<String> = self
             .polish
             .iter()
@@ -317,27 +384,11 @@ impl Gathered {
             .iter()
             .map(|(id, why)| format!("- {id}: refused: {why}"))
             .collect();
-        // What PolyWright read wins over what the designer says: a panel it
-        // says failed but that was added is not missing.
-        let said: BTreeSet<&str> = self
-            .added
-            .iter()
-            .chain(&self.refused)
-            .chain(&self.outside)
-            .map(|(id, _)| id.as_str())
-            .collect();
-        if let Some(designed) = &designed {
-            missing.extend(
-                designed
-                    .failed
-                    .iter()
-                    .filter(|failed| !said.contains(failed.id.as_str()))
-                    .map(|failed| {
-                        let why = crate::refusals::reword(&failed.why, RAN_OUT);
-                        format!("- {}: {why}", failed.id)
-                    }),
-            );
-        }
+        missing.extend(
+            self.unlanded
+                .iter()
+                .map(|(id, why)| format!("- {id}: {why}")),
+        );
         if !missing.is_empty() {
             parts.push(format!("{FIX_THEM}\n{}", missing.join("\n")));
         }
@@ -407,6 +458,58 @@ impl Gathered {
         }
         Some(line)
     }
+}
+
+/// What the plan stage's `said` ends the task with when it planned nothing
+/// for want of kinds; `None` when it found nothing to add.
+fn needs_kinds(said: &crate::context_mcp::NoPlan) -> Option<String> {
+    let kinds: Vec<&str> = said.missing_kinds.iter().map(String::as_str).collect();
+    (!kinds.is_empty()).then(|| {
+        let what = if kinds.len() == 1 { "kind" } else { "kinds" };
+        format!(
+            "{NEEDS_KINDS} the {} {what}. {}",
+            join(&kinds),
+            said.why.trim()
+        )
+    })
+}
+
+/// The panels `designed` names that `gathered` did not find changed, each
+/// with why: what the designer said of one it reported failed, and for one
+/// it reported written, [`NEVER_WRITTEN`], or `unread` when the task's
+/// changes could not be read. One a write of this run went through for
+/// (`wrote`) changed nothing, and is unchanged, the second list. What
+/// PolyWright read wins over what the designer says: a panel it says
+/// failed but that was added (or refused, or outside the scope) is not
+/// missing.
+fn unlanded(
+    gathered: &Gathered,
+    designed: &PanelsDesigned,
+    wrote: &dyn Fn(&str) -> bool,
+    unread: Option<String>,
+) -> (Vec<(String, String)>, Vec<String>) {
+    let found = gathered.added.iter().chain(&gathered.refused);
+    let found: BTreeSet<&str> = found
+        .chain(&gathered.outside)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let failed = designed.failed.iter().map(|failed| {
+        let why = crate::refusals::reword(&failed.why, RAN_OUT);
+        (failed.id.clone(), why)
+    });
+    let never = unread.unwrap_or_else(|| NEVER_WRITTEN.to_string());
+    let claimed = designed.panels.iter();
+    let claimed = claimed.map(|panel| (panel.id.clone(), never.clone()));
+    let (mut unlanded, mut unchanged) = (Vec::<(String, String)>::new(), Vec::<String>::new());
+    for (id, why) in failed.chain(claimed) {
+        let known = unlanded.iter().any(|(known, _)| *known == id) || unchanged.contains(&id);
+        match (found.contains(id.as_str()) || known, wrote(&id)) {
+            (true, _) => {}
+            (false, true) => unchanged.push(id),
+            (false, false) => unlanded.push((id, why)),
+        }
+    }
+    (unlanded, unchanged)
 }
 
 /// `items` in a sentence: "A", "A and B", "A, B and C".

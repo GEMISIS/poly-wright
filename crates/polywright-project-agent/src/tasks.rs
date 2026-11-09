@@ -559,6 +559,7 @@ impl Service {
         crate::bare_names::bare_models(&mut graph);
         self.partition_reviews(&definition.roles, &mut graph);
         self.note_output(&task, &graph);
+        let allow = crate::context_mcp::launch_allows(&graph, allow);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,
@@ -690,6 +691,7 @@ impl Service {
             TaskEvent::SubmissionRefused { keys, .. } => self.note_refusal(task, keys),
             TaskEvent::Actions { count, .. } => self.actions.add(count),
             TaskEvent::NeedsInput { interaction, .. } => self.needs_input(task, interaction),
+            TaskEvent::InputSettled { interaction, .. } => self.input_settled(task, &interaction),
             TaskEvent::Messages { accepts, .. } => self.takes_messages(task, accepts),
             TaskEvent::Finished { status, result, .. } => {
                 self.log_stage_times(task);
@@ -716,6 +718,7 @@ impl Service {
             let mut state = self.state();
             state.tasks.get_mut(task).map(|live| {
                 let detail = change(live);
+                crate::approvals::hold_for_requests(live);
                 let record = live.record.clone();
                 self.save_task(&record);
                 (record, live.activity, live.scaffolds(), detail)

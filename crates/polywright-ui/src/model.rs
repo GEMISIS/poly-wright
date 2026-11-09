@@ -256,6 +256,9 @@ impl Model {
                     },
                 );
             }
+            Event::TaskInputSettled { task, interaction } => {
+                self.tasks.input_settled(&task, &interaction);
+            }
             Event::Diff { task, diff } => self.tasks.diff(task, diff),
             Event::Decisions(records) => self.ledger.loaded(records),
             Event::DecisionRecorded(record) => self.ledger.recorded(record),

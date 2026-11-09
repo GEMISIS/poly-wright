@@ -249,7 +249,7 @@ fn dispatch_and_views_follow_the_autonomy_level() {
         &spending(AutonomyLevel::GuideMe, CategoryRule::Proceed),
         false
     ));
-    assert_eq!(interaction_door(), Door::OneWay);
+    assert_eq!(interaction_door(None, None, Path::new("/w")), Door::OneWay);
 }
 
 #[test]
@@ -415,4 +415,57 @@ fn a_panel_command_follows_its_door_and_the_autonomy_level() {
         "external commands are one-way doors, which ask before every run"
     );
     assert!(AskReason::EveryRun.explain().contains("always allowed"));
+}
+
+#[test]
+fn a_request_s_door_follows_what_its_tool_would_do() {
+    let w = Path::new("/w");
+    let door = |tool: &str| interaction_door(Some(tool), shell_category(Some(tool), w), w);
+    // Reads, and commands that stay in the workspace, are two-way.
+    assert_eq!(door("shell: command -v node"), Door::TwoWay);
+    assert_eq!(door("bash: npm test"), Door::TwoWay);
+    assert_eq!(door("read_file: src/main.rs"), Door::TwoWay);
+    assert_eq!(
+        door("items__read_item: {\"item\":\"hero/a\"}"),
+        Door::TwoWay
+    );
+    assert_eq!(door("items__check_panel_spec"), Door::TwoWay);
+    // What reaches out, writes the store, or can't be told stays one-way.
+    assert_eq!(door("shell: git push"), Door::OneWay);
+    assert_eq!(door("items__write_panel_spec"), Door::OneWay);
+    assert_eq!(door("items__propose_create: {}"), Door::OneWay);
+    assert_eq!(door("write_file: a.txt"), Door::OneWay);
+    assert_eq!(door("find_items"), Door::OneWay);
+    assert_eq!(shell_category(Some("read_file: a"), w), None);
+}
+
+#[test]
+fn a_file_read_is_two_way_inside_the_workspace_and_one_way_past_it() {
+    let w = Path::new("/w");
+    let door = |tool: &str| interaction_door(Some(tool), None, w);
+    for inside in [
+        "read_file: src/main.rs",
+        "read_file: /w/docs/a.md",
+        "list_dir",
+        "list_dir: ./src/../lib",
+        "read_files: {\"paths\":[\"a.rs\",\"/w/b.rs\"]}",
+        "search_files: TODO",
+    ] {
+        assert_eq!(door(inside), Door::TwoWay, "{inside}");
+        assert!(!reads_outside(inside, w), "{inside}");
+    }
+    for outside in [
+        "read_file: /etc/passwd",
+        "read_file: ../other/secret",
+        "read_file: ~/.ssh/id_rsa",
+        "list_dir: src/../../",
+        "read_files: {\"paths\":[\"a.rs\",\"/home/me/.zshrc\"]}",
+        "read_files: {\"path\": \"/etc\"}",
+        "read_files: {\"paths\": [\"a.rs\"...",
+    ] {
+        assert_eq!(door(outside), Door::OneWay, "{outside}");
+        assert!(reads_outside(outside, w), "{outside}");
+    }
+    // Only a file reader is read by its paths.
+    assert!(!reads_outside("write_file: /etc/x", w));
 }

@@ -208,6 +208,7 @@ fn the_task_filter_names_the_task_and_widens_on_status() {
         "TOOL_CALL_STARTED",
         "TOOL_CALL_FINISHED",
         "INTERACTION_OPENED",
+        "INTERACTION_SETTLED",
         "RUN_COMPLETED"
     ]);
     assert_eq!(

@@ -348,6 +348,12 @@ impl AgentBook {
         self.nodes.contains_key(run)
     }
 
+    /// What `run` is called in the tree (its title, its work item, or its
+    /// graph's name), when the tree holds it.
+    pub fn label(&self, run: &str) -> Option<&str> {
+        self.nodes.get(run).map(|node| node.label.as_str())
+    }
+
     /// Add `node`, which is not in the tree yet.
     fn join(&mut self, node: AgentNode) {
         self.order.push(node.run.clone());

@@ -298,8 +298,15 @@ impl ChatState {
     }
 
     /// Whether the Project Agent has nothing in hand, or needs the user.
+    ///
+    /// A task asking for approval does not hold up the Project Agent's own
+    /// turn, which keeps streaming its reply: while that turn runs, the
+    /// approval is printed on a line of its own and the wait goes on, so the
+    /// rest of the reply is not cut up by prompts. Only the turn's own
+    /// needs (its question, a model request) end the wait mid-turn.
     fn settled(&self) -> bool {
-        self.needs_user()
+        self.turn_needs_user()
+            || (!self.inputs.is_empty() && !self.turn_running)
             || !(self.turn_running
                 || self.awaiting_turn
                 || self.tasks_active()
@@ -307,8 +314,10 @@ impl ChatState {
                 || self.requests.busy())
     }
 
-    fn needs_user(&self) -> bool {
-        !self.questions.is_empty() || !self.inputs.is_empty() || self.requests.need_user()
+    /// Whether the Project Agent's turn itself waits on the user: its own
+    /// question, or a model request.
+    fn turn_needs_user(&self) -> bool {
+        !self.questions.is_empty() || self.requests.need_user()
     }
 
     /// Whether the project is being set up.
@@ -382,6 +391,11 @@ impl ChatState {
                 &prompt,
                 door,
             ),
+            Event::TaskInputSettled { interaction, .. } => {
+                self.inputs
+                    .retain(|pending| pending.interaction != interaction);
+                String::new()
+            }
             Event::Decisions(records) => self.decisions_listed(&records),
             Event::Notice { level, text } => self.notice(level, &text),
             Event::CreationProgress(progress) => {
@@ -708,7 +722,9 @@ impl ChatState {
         let id = record.id.clone();
         self.take_reply(&Reply::Task(id.clone()));
         self.live.insert(id.clone());
-        if record.status.is_terminal() {
+        // A task waits on the user for as long as any request of its is
+        // open: one that no longer needs attention has none left.
+        if !matches!(record.status, TaskStatus::NeedsAttention { .. }) {
             self.inputs.retain(|input| input.task != id);
         }
         let changed = self.tasks.get(&id).is_none_or(|previous| {
@@ -739,7 +755,17 @@ impl ChatState {
         }
     }
 
+    /// A task's request, printed once and kept by its id until it is
+    /// answered or settled: shown again (the next of a task's requests,
+    /// say), it is neither kept twice nor printed again.
     fn needs_input(&mut self, pending: PendingInput, prompt: &str, door: Door) -> String {
+        if self
+            .inputs
+            .iter()
+            .any(|known| known.interaction == pending.interaction)
+        {
+            return String::new();
+        }
         let door = match door {
             Door::OneWay => " (a one-way door: hard to undo)",
             Door::TwoWay => "",

@@ -375,23 +375,40 @@ fn table(ui: &mut Ui, theme: &Theme, header: &[String], rows: &[Vec<String>]) {
         .spacing(vec2(12.0, 4.0))
         .striped(true)
         .show(ui, |ui| {
-            for cell in header {
-                ui.add_sized(
-                    [width, 0.0],
-                    egui::Label::new(egui::RichText::new(cell).strong().color(theme.text)).wrap(),
+            for text in header {
+                cell(
+                    ui,
+                    width,
+                    egui::RichText::new(text).strong().color(theme.text),
                 );
             }
             ui.end_row();
             for row in rows {
-                for cell in row {
-                    ui.add_sized(
-                        [width, 0.0],
-                        egui::Label::new(egui::RichText::new(cell).color(theme.text)).wrap(),
-                    );
+                for text in row {
+                    cell(ui, width, egui::RichText::new(text).color(theme.text));
                 }
                 ui.end_row();
             }
         });
+}
+
+/// One table cell: its text wrapped to `width`, asking the grid for the
+/// height the wrapped text takes. A grid centres each cell on its row by
+/// the size the cell asks for, so a cell asking for no height (as
+/// `add_sized([width, 0.0])` did) started half way down a tall row and ran
+/// out of it, over the row below and cut off at the table's end.
+fn cell(ui: &mut Ui, width: f32, text: egui::RichText) {
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Wrap),
+        width,
+        egui::TextStyle::Body,
+    );
+    let layout = egui::Layout::top_down(egui::Align::Min);
+    ui.allocate_ui_with_layout(vec2(width, galley.size().y), layout, |ui| {
+        ui.set_width(width);
+        ui.add(egui::Label::new(galley));
+    });
 }
 
 /// A list item: its marker in a hanging column, its text beside.

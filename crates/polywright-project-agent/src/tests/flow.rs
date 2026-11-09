@@ -243,7 +243,8 @@ fn a_request_is_clarified_dispatched_followed_and_reported() {
             interaction: "i1".to_string(),
             prompt: "Run the tests?\nshell: npm test\nApprove runs \"shell: npm test\" once"
                 .to_string(),
-            door: Door::OneWay,
+            // A test run stays in the workspace: no one-way door.
+            door: Door::TwoWay,
             options: scopes(),
         }
     );

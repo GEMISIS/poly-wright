@@ -306,6 +306,16 @@ fn every_event_reaches_its_part_of_the_model() {
         .collect();
     assert_eq!(summaries, ["Second", "First"]);
     assert_eq!(model.notices.items().len(), 1);
+    // Settled elsewhere: another request's settling leaves it, its own
+    // takes it down.
+    let settled = |interaction: &str| Event::TaskInputSettled {
+        task: running.id.clone(),
+        interaction: interaction.to_string(),
+    };
+    apply_all(&mut model, vec![settled("other")]);
+    assert_eq!(model.tasks.needs_input.len(), 1);
+    apply_all(&mut model, vec![settled("i1")]);
+    assert!(model.tasks.needs_input.is_empty());
 
     apply_all(
         &mut model,

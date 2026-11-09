@@ -1578,3 +1578,93 @@ fn a_sign_in_says_where_to_finish_it() {
         "{shown:?}"
     );
 }
+
+/// A task's approval arriving mid-reply is printed on a line of its own,
+/// but the wait goes on until the reply ends, so the rest of the reply is
+/// not cut up by prompts.
+#[test]
+fn an_approval_mid_reply_waits_for_the_reply_to_end() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            Event::TaskUpdated(Box::new(running("task_abc123"))),
+            delta("Working on "),
+            needs_input("task_abc123"),
+        ],
+    );
+    assert!(
+        printed.contains("Working on \ntask #abc123 needs your input"),
+        "{printed}"
+    );
+    assert!(!state.done(), "the reply is still streaming");
+    state.apply(delta("it."));
+    assert!(!state.done());
+    state.apply(finished());
+    assert!(
+        state.done(),
+        "the approval needs the user once the reply ends"
+    );
+}
+
+/// Two workers' requests: answering the later one shows the earlier one
+/// again, which is neither kept twice nor printed twice, and is answered
+/// next.
+#[test]
+fn a_request_shown_again_is_kept_and_printed_once() {
+    let mut state = open();
+    assert!(!state.apply(approval("task_abc123", "w1", &[])).is_empty());
+    assert!(!state.apply(approval("task_abc123", "w2", &[])).is_empty());
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w2", TaskAnswer::Allow { note: None })
+    );
+    // The Project Agent shows the next waiting request: w1, again.
+    assert_eq!(state.apply(approval("task_abc123", "w1", &[])), "");
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w1", TaskAnswer::Allow { note: None })
+    );
+    assert_eq!(
+        state.plan(Input::Approve(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
+/// A request settled elsewhere (answered in Leviath, timed out) is no
+/// longer answerable here, and no longer holds the chat; a task that runs
+/// again has none left.
+#[test]
+fn a_request_settled_elsewhere_goes() {
+    let mut state = open();
+    state.apply(approval("task_abc123", "w1", &[]));
+    state.apply(approval("task_abc123", "w2", &[]));
+    assert!(state.done(), "two requests wait on the user");
+    let settled = state.apply(Event::TaskInputSettled {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "w2".to_string(),
+    });
+    assert_eq!(settled, "");
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w1", TaskAnswer::Allow { note: None })
+    );
+    state.apply(approval("task_abc123", "w3", &[]));
+    // Still waiting on the user, it keeps its request.
+    let waiting = record(
+        "task_abc123",
+        TaskStatus::NeedsAttention {
+            reason: "shell: npm test".to_string(),
+        },
+        TaskDisposition::Pending,
+    );
+    state.apply(Event::TaskUpdated(Box::new(waiting)));
+    assert!(state.done(), "w3 still waits");
+    state.apply(Event::TaskUpdated(Box::new(running("task_abc123"))));
+    assert_eq!(
+        state.plan(Input::Approve(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}

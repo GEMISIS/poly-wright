@@ -474,7 +474,7 @@ fn redirects(words: &[String]) -> Vec<&str> {
 }
 
 /// Whether `path`, from `cwd`, is inside `workdir`.
-fn inside(cwd: &Path, path: &str, workdir: &Path) -> bool {
+pub(crate) fn inside(cwd: &Path, path: &str, workdir: &Path) -> bool {
     resolve(cwd, path).starts_with(workdir)
 }
 

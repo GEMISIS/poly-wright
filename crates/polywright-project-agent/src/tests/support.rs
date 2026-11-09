@@ -516,11 +516,12 @@ fn shipped_graph(id: &str) -> Option<Value> {
 /// declared the way the dispatch declares them.
 fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
     use crate::context_mcp::{Access, ContextSite, tool_name, tool_names, with_context_tools};
-    let granted: BTreeSet<String> = sent["tool_permissions"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| name.clone())
+    // The tools its stages were given, the store's among them.
+    let stages = sent["stages"].as_array().into_iter().flatten();
+    let granted: BTreeSet<String> = stages
+        .flat_map(|stage| stage["tools"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .map(str::to_string)
         .collect();
     let program = Path::new("polywright");
     let items: BTreeSet<String> = granted
@@ -528,13 +529,20 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
         .filter(|name| name.starts_with(&tool_name("")))
         .cloned()
         .collect();
-    if !items.is_empty() {
+    // A stub whose stages call no tools shows only the server: the store's
+    // reading access, the model designer's.
+    let served = sent["mcp_servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|server| server["name"] == crate::context_mcp::SERVER);
+    if served {
         let spells = |access: Access| -> BTreeSet<String> {
             tool_names(access).into_iter().map(tool_name).collect()
         };
         let access = [Access::Read, Access::Propose, Access::Slice, Access::Design]
             .into_iter()
-            .find(|access| spells(*access) == items)
+            .find(|access| items.is_empty() || spells(*access) == items)
             .expect("a dispatch grants the context tools of one access");
         let site = ContextSite {
             project: PathBuf::new(),

@@ -499,3 +499,166 @@ fn a_panel_written_again_after_its_last_look_is_not_called_unrepaired() {
         assert!(summary.contains(&line), "{line:?} in {summary}");
     }
 }
+
+#[test]
+fn a_designer_whose_reported_panels_never_landed_fails_saying_what_is_missing() {
+    // Live run 17: the writer's every write was refused, it submitted the
+    // panel anyway, and the summary named it as written.
+    let unit = unit();
+    let lander = &unit.rig.lander;
+    let work = lander.open(&TaskId("task_e".to_string())).unwrap().dir;
+    let record = designer_task(&work, "levels");
+    let designed = PanelsDesigned {
+        panels: vec![PanelNamed {
+            id: "levels".to_string(),
+            title: "Levels".to_string(),
+            jobs: Vec::new(),
+        }],
+        failed: vec![PanelFailed {
+            id: "levels".to_string(),
+            why: "said twice".to_string(),
+        }],
+        notes: String::new(),
+    };
+    let mut result = TaskResult {
+        summary: serde_json::to_string(&designed).unwrap(),
+        ..TaskResult::default()
+    };
+    let gathered = unit.service.gather_panels(&record, Some(&result)).unwrap();
+    assert!(gathered.added.is_empty());
+    assert_eq!(
+        gathered.unlanded,
+        [("levels".to_string(), "said twice".to_string())]
+    );
+    gathered.report(&mut result);
+    assert!(
+        result
+            .summary
+            .contains(&format!("{FIX_THEM}\n- levels: said twice")),
+        "{}",
+        result.summary
+    );
+    // Never a success with nothing in it: it fails, saying what and why.
+    let status = gathered.outcome(TaskStatus::Succeeded, &mut result);
+    assert_eq!(
+        status,
+        TaskStatus::Failed {
+            message: format!("{NONE_ADDED} levels (said twice)."),
+        }
+    );
+    // One only reported written is missing for want of any write.
+    let claimed = PanelsDesigned {
+        failed: Vec::new(),
+        ..designed
+    };
+    let never = |_: &str| false;
+    let (unlanded_, unchanged) = unlanded(&Gathered::default(), &claimed, &never, None);
+    assert_eq!(
+        unlanded_,
+        [("levels".to_string(), NEVER_WRITTEN.to_string())]
+    );
+    assert!(unchanged.is_empty());
+    // Written this run as it already was: unchanged, not missing.
+    let wrote = |id: &str| id == "levels";
+    let (unlanded_, unchanged) = unlanded(&Gathered::default(), &claimed, &wrote, None);
+    assert!(unlanded_.is_empty());
+    assert_eq!(unchanged, ["levels"]);
+    // The task's changes unread: that is why, not that nothing was written.
+    let unread = Some(format!("{CHANGES_UNREAD}disk full"));
+    let (unlanded_, _) = unlanded(&Gathered::default(), &claimed, &never, unread);
+    assert_eq!(
+        unlanded_,
+        [("levels".to_string(), format!("{CHANGES_UNREAD}disk full"))]
+    );
+    // A designer that planned nothing and added nothing still succeeds.
+    let nothing = Gathered::default();
+    assert_eq!(
+        nothing.outcome(TaskStatus::Succeeded, &mut result),
+        TaskStatus::Succeeded
+    );
+}
+
+#[test]
+fn unchanged_panels_succeed_and_outside_ones_count_as_not_added() {
+    // Every panel written as it was: it succeeds, saying so.
+    let unchanged = Gathered {
+        unchanged: vec!["shots".to_string()],
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    unchanged.report(&mut result);
+    assert!(
+        result.summary.contains(&format!("{UNCHANGED} shots.")),
+        "{}",
+        result.summary
+    );
+    assert_eq!(
+        unchanged.outcome(TaskStatus::Succeeded, &mut result),
+        TaskStatus::Succeeded
+    );
+    // Only panels outside the scope: nothing was added, and it says why.
+    let outside = Gathered {
+        outside: vec![("locked".to_string(), "it is an existing panel".to_string())],
+        ..Gathered::default()
+    };
+    assert_eq!(
+        outside.outcome(TaskStatus::Succeeded, &mut result),
+        TaskStatus::Failed {
+            message: format!(
+                "{NONE_ADDED} locked (outside this run's scope: it is an existing panel)."
+            ),
+        }
+    );
+}
+
+#[test]
+fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing_to_add() {
+    let unit = unit();
+    let lander = &unit.rig.lander;
+    let work = lander.open(&TaskId("task_np".to_string())).unwrap().dir;
+    let record = designer_task(&work, "levels");
+    // What the plan stage noted with items__no_plan, read directly: the
+    // summary stage only restates it.
+    let staged = polywright_context::stage::StagedRun::new(&unit.rig.project.root, "task_d");
+    std::fs::create_dir_all(staged.dir()).unwrap();
+    let said = r#"{"missing_kinds": ["level", "tileset"], "why": "Levels need them."}"#;
+    std::fs::write(staged.dir().join("no_plan.json"), said).unwrap();
+    let gathered = unit.service.gather_panels(&record, None).unwrap();
+    let mut result = TaskResult::default();
+    gathered.report(&mut result);
+    let failed = format!("{NEEDS_KINDS} the level and tileset kinds. Levels need them.");
+    assert!(result.summary.starts_with(&failed), "{}", result.summary);
+    assert_eq!(
+        gathered.outcome(TaskStatus::Succeeded, &mut result),
+        TaskStatus::Failed { message: failed }
+    );
+    // Nothing to add: a success that says so.
+    let covered = Gathered {
+        no_plan: Some(crate::context_mcp::NoPlan {
+            missing_kinds: Vec::new(),
+            why: "Sprites covers it.".to_string(),
+        }),
+        ..Gathered::default()
+    };
+    let mut result = TaskResult::default();
+    covered.report(&mut result);
+    assert!(
+        result
+            .summary
+            .starts_with(&format!("{NOTHING_TO_ADD} Sprites covers it.")),
+        "{}",
+        result.summary
+    );
+    assert_eq!(
+        covered.outcome(TaskStatus::Succeeded, &mut result),
+        TaskStatus::Succeeded
+    );
+    let one = crate::context_mcp::NoPlan {
+        missing_kinds: vec!["level".to_string()],
+        why: "x".to_string(),
+    };
+    assert_eq!(
+        needs_kinds(&one).unwrap(),
+        format!("{NEEDS_KINDS} the level kind. x")
+    );
+}

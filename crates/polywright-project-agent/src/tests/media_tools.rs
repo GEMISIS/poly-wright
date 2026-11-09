@@ -178,7 +178,19 @@ fn a_saved_sound_designer_s_music_stage_is_sent_with_no_tools_and_its_audio_aske
     h.say(&conversation, "Score the Frozen Spring");
     let request = h.rig.backend.wait_started(1)[0].clone();
     assert_music_is_held_to_its_brief(&request.graph);
+    // The store's readers go without asking (a graph's permissions can
+    // only tighten Leviath's); its writers still ask.
+    let allow = &request.allow;
+    assert!(
+        allow.iter().any(|tool| tool == "items__read_item"),
+        "{allow:?}"
+    );
+    assert!(
+        !allow.iter().any(|tool| tool.starts_with("items__propose")),
+        "{allow:?}"
+    );
     // And Leviath takes the graph as it is sent.
+
     let mut sent = request.graph.clone();
     sent["layout"]["total_budget_tokens"] = json!(100_000);
     let parsed: RunGraph = serde_json::from_value(sent).expect("Leviath reads the graph");

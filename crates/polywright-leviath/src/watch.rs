@@ -39,6 +39,7 @@ use tokio::time::Instant;
 
 use crate::agent_reads::{MAX_READS, last_tools, placements};
 use crate::agents::fetch;
+use crate::askers::Askers;
 use crate::events::{Next, Tracker};
 use crate::gql::{Client, Endpoint, GqlError, decode, read_response};
 use crate::inputs::{events_variables, running_below};
@@ -184,6 +185,12 @@ impl Watcher {
             // Started, or started again: what any frame said before is lost.
             resync: true,
         }
+    }
+
+    /// The run that asked each open question this watcher reported for a
+    /// sub-agent, as its tracker keeps it while it follows.
+    pub fn askers(&self) -> Askers {
+        self.tracker.askers()
     }
 
     /// Follow the run until it ends or the window closes. `socket` is the
@@ -339,6 +346,7 @@ impl Watcher {
     /// than the last cannot take up where it left off: what it missed is
     /// read again. (Frames too old to replay are announced by a frame.)
     fn opened(&mut self, opened: Resume) {
+        self.tracker.reconnected();
         let last = self.resume.as_ref();
         if last.is_some_and(|last| last.server_instance != opened.server_instance) {
             self.resynced();

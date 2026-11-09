@@ -190,6 +190,12 @@ fn a_new_project_s_designer_writes_its_starting_panels_which_land_with_its_task(
     );
     // Its graph serves it the context tools.
     assert_eq!(request.graph["mcp_servers"][0]["name"], "items");
+    // The store's reads go unasked (the rig's stub graph allows no write;
+    // the shipped one's are held to it in context_mcp's tests); the look,
+    // which draws and spends, still asks.
+    let allows = |tool: &str| request.allow.iter().any(|allowed| allowed == tool);
+    assert!(allows("items__find_items"), "{:?}", request.allow);
+    assert!(!allows("items__look_panel"), "{:?}", request.allow);
     // The Panels step follows its stages.
     for stage in ["write", "summary"] {
         h.rig.backend.emit(
