@@ -36,10 +36,7 @@ impl Service {
         let models = self.interview_models(id, &self.user_settings());
         let head = models.first().cloned().unwrap_or_default();
         request.models = models;
-        if head == request.model {
-            return;
-        }
-        if !request.input_types.is_empty() {
+        if head != request.model && !request.input_types.is_empty() {
             request.input_types = self.model_inputs(&head);
         }
         request.model = head;
