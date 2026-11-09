@@ -579,6 +579,19 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
     );
     assert_eq!(model.agents.take_urls(), ["https://example.com/auth"]);
     model.apply(
+        Event::OpenInBrowser {
+            url: "https://auth.example/codex".to_string(),
+        },
+        1.0,
+    );
+    model.apply(
+        Event::OpenInBrowser {
+            url: "javascript:alert(1)".to_string(),
+        },
+        1.0,
+    );
+    assert_eq!(model.agents.take_urls(), ["https://auth.example/codex"]);
+    model.apply(
         Event::Refused {
             subject: Subject::Capability(capability()),
             message: "No.".to_string(),

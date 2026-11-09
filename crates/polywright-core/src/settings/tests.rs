@@ -372,3 +372,13 @@ decided_at = "2027-01-15T08:00:00Z"
     let written = toml::to_string(&settings).unwrap();
     assert!(!written.contains("routing"), "{written}");
 }
+
+#[test]
+fn what_polywright_preferred_is_recorded_once_each() {
+    let mut settings = UserSettings::default();
+    assert!(!settings.record_preferred(&[]));
+    assert!(settings.record_preferred(&["openrouter".to_string()]));
+    assert!(!settings.record_preferred(&["openrouter".to_string()]));
+    assert!(settings.record_preferred(&["codex".to_string(), "openrouter".to_string()]));
+    assert_eq!(settings.preferred_by_polywright, ["openrouter", "codex"]);
+}

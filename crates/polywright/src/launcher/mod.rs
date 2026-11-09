@@ -35,7 +35,8 @@ use polywright_core::profile::Profile;
 
 use crate::crash;
 use crate::report::{self, ReportParts};
-use polywright_core::setup::{BackendStatus, ProviderPreference};
+use polywright_core::provider_view::LeviathView;
+use polywright_core::setup::BackendStatus;
 
 use polywright_core::project::{Project, ProjectError};
 use polywright_core::recents::{
@@ -53,9 +54,11 @@ pub use names::{MAX_NAME_CHARS, NameProblem, check_name};
 pub use system::{
     Invocation, NEW_PROJECT_FLAG, Spawner, SystemSpawner, reveal_invocation, window_args,
 };
+#[cfg(test)]
+pub(crate) use user::tests::FakeLeviath;
 pub use user::{
-    KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, KeySharer, MIN_KEY_CHARS, MetaPreferrer,
-    NOT_PREFERRED, NOT_READ, NOT_SAVED, PreferenceReader, TaskRunnerCheck, key_problem,
+    KEY_NOT_FOUND, KEY_NOT_SAVED, KEY_NOT_SHARED, MIN_KEY_CHARS, NOT_READ, NOT_SAVED,
+    ProviderSettings, TaskRunnerCheck, key_problem,
 };
 
 /// Shows the system's folder picker. A seam: the binary passes one backed by
@@ -89,12 +92,9 @@ pub struct LauncherParts {
     pub credentials: Arc<dyn CredentialProvider>,
     /// Checks the task runner, without starting anything.
     pub task_runner: Arc<TaskRunnerCheck>,
-    /// Gives a key to Leviath for specialists.
-    pub share_key: Arc<KeySharer>,
-    /// Reads where Meta stands in Leviath's provider preference.
-    pub meta_preference: Arc<PreferenceReader>,
-    /// Puts Meta at the end of Leviath's provider preference.
-    pub prefer_meta: Arc<MetaPreferrer>,
+    /// Leviath's own settings about providers: keys, sign-ins and the
+    /// provider preference.
+    pub providers: Arc<dyn ProviderSettings>,
     /// Where everything is kept: the default projects folder, and the
     /// sandbox new windows stay in.
     pub profile: Profile,
@@ -107,9 +107,8 @@ pub struct Launcher {
     parts: LauncherParts,
     /// What the task runner's last check said.
     task_runner: Mutex<BackendStatus>,
-    /// Where Meta stood in Leviath's provider preference when it was last
-    /// read or changed.
-    meta_preference: Mutex<ProviderPreference>,
+    /// What Leviath said about providers when it was last read.
+    leviath: Mutex<LeviathView>,
 }
 
 impl Launcher {
@@ -118,12 +117,22 @@ impl Launcher {
         Self {
             parts,
             task_runner: Mutex::new(BackendStatus::Unknown),
-            meta_preference: Mutex::new(ProviderPreference::Unknown),
+            leviath: Mutex::new(LeviathView::default()),
         }
     }
 
     /// Do what `command` asks and return the events to send, in order.
     pub fn handle(&self, command: LauncherCommand) -> Vec<LauncherEvent> {
+        gathered(|early| self.handle_with(command, early))
+    }
+
+    /// [`Launcher::handle`], sending what must reach the window before the
+    /// command is done (a sign-in's page) to `early` as it happens.
+    pub fn handle_with(
+        &self,
+        command: LauncherCommand,
+        early: &dyn Fn(LauncherEvent),
+    ) -> Vec<LauncherEvent> {
         match command {
             LauncherCommand::LoadRecents => {
                 let entries = self.parts.recents.load();
@@ -149,19 +158,15 @@ impl Launcher {
             LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
             LauncherCommand::SetRunWithoutAsking(on) => self.set_run_without_asking(on),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
-            LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
-            LauncherCommand::StoreProviderKey { .. } => {
-                self.provider_not_wired(LauncherSubject::ApiKey)
+            LauncherCommand::LetSpecialistsUseMeta => self.let_specialists_use_legacy(),
+            LauncherCommand::StoreProviderKey { provider, key } => {
+                self.store_provider_key(&provider, &key)
             }
-            LauncherCommand::ForgetKey(_) | LauncherCommand::SetDefaultProvider(_) => {
-                self.provider_not_wired(LauncherSubject::UserSetup)
-            }
-            LauncherCommand::SignIn(_) | LauncherCommand::SignOut(_) => {
-                self.provider_not_wired(LauncherSubject::SignIn)
-            }
-            LauncherCommand::LetSpecialistsUse(provider) => {
-                self.provider_not_wired(LauncherSubject::Preference(provider))
-            }
+            LauncherCommand::ForgetKey(provider) => self.forget_key(&provider),
+            LauncherCommand::SetDefaultProvider(provider) => self.set_default_provider(&provider),
+            LauncherCommand::SignIn(provider) => self.sign_in(&provider, early),
+            LauncherCommand::SignOut(provider) => self.sign_out(&provider),
+            LauncherCommand::LetSpecialistsUse(provider) => self.let_specialists_use(&provider),
             LauncherCommand::ListBundleItems { project } => {
                 let items = report::list_items(&self.parts.report, project.as_deref());
                 vec![LauncherEvent::BundleItems(items)]
@@ -386,7 +391,10 @@ pub fn run_launcher(parts: LauncherParts, endpoint: &LauncherEndpoint) {
             let launcher = Arc::clone(&launcher);
             let emitter = endpoint.emitter();
             std::thread::spawn(move || {
-                for event in launcher.contained(command) {
+                let early = |event| {
+                    emitter.emit(event);
+                };
+                for event in launcher.contained_with(command, &early) {
                     emitter.emit(event);
                 }
             });
@@ -405,17 +413,44 @@ impl Launcher {
     /// about (a bug report's bundle as one that wasn't built), and the
     /// launcher goes on to the next.
     pub fn contained(&self, command: LauncherCommand) -> Vec<LauncherEvent> {
+        gathered(|early| self.contained_with(command, early))
+    }
+
+    /// [`Launcher::contained`], sending what must reach the window early
+    /// to `early`, as [`Launcher::handle_with`] does.
+    pub fn contained_with(
+        &self,
+        command: LauncherCommand,
+        early: &dyn Fn(LauncherEvent),
+    ) -> Vec<LauncherEvent> {
         let (about, named) = (
             bug_subject(&command),
             polywright_core::contain::named(&command),
         );
-        let handled = polywright_core::contain::catch(|| self.handle(command));
+        let handled = polywright_core::contain::catch(|| self.handle_with(command, early));
         handled.unwrap_or_else(|panic| {
             tracing::error!(command = %named, %panic, "a bug in the launcher was contained");
             let message = polywright_core::contain::bug(&format!("handling “{named}”"), "");
             vec![bug_event(about, message)]
         })
     }
+}
+
+/// What `run` answers, after what it sent early, in the order sent.
+fn gathered(run: impl FnOnce(&dyn Fn(LauncherEvent)) -> Vec<LauncherEvent>) -> Vec<LauncherEvent> {
+    let early = Mutex::new(Vec::new());
+    let push = |event| {
+        early
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(event);
+    };
+    let later = run(&push);
+    let mut events = early
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    events.extend(later);
+    events
 }
 
 /// What tells the window a command failed with `message`: a refusal of what

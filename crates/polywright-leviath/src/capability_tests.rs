@@ -217,13 +217,27 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     unavailable(backend.agent_detail("run_1".into()).await.map(drop));
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
-    unavailable(backend.share_key("meta".into(), key()).await.map(drop));
-    unavailable(backend.prefer_provider("meta".into()).await.map(drop));
+    unavailable(
+        backend
+            .share_key("openrouter".into(), key())
+            .await
+            .map(drop),
+    );
+    unavailable(
+        backend
+            .prefer_provider("openrouter".into(), Vec::new())
+            .await
+            .map(drop),
+    );
+    unavailable(backend.fill_default("openrouter".into()).await.map(drop));
+    unavailable(backend.forget_key("openrouter".into()).await);
+    unavailable(backend.sign_out("codex".into()).await);
+    unavailable(backend.provider_states().await.map(drop));
 }
 
-/// A config with Meta and Anthropic, those in `enabled` set up.
+/// A config with Anthropic, OpenRouter and Codex, those in `enabled` set up.
 fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests::Reply {
-    let rows: Vec<Value> = ["anthropic", "meta"]
+    let rows: Vec<Value> = ["anthropic", "openrouter", "codex"]
         .iter()
         .map(|id| {
             json!({ "id": id, "name": id, "auth": "API_KEY", "isEnabled": enabled.contains(id) })
@@ -244,6 +258,10 @@ fn update_writes(rig: &Rig) -> Vec<Value> {
         .collect()
 }
 
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
 #[tokio::test]
 async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
     let rig = Rig::new(false).await;
@@ -251,25 +269,31 @@ async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
     let admin = rig.serve();
     rig.mock
         .on("PolywrightUpdateConfig", updated())
-        .on("PolywrightConfig", config(&[], "anthropic", &["meta"]))
+        .on(
+            "PolywrightConfig",
+            config(&[], "anthropic", &["openrouter"]),
+        )
         .on("PolywrightRefreshModels", refreshed());
     let backend = backend(&rig, fast());
     assert_eq!(
-        backend.share_key("meta".into(), key()).await,
-        Ok(ProviderPreference::Preferred { made_default: true })
+        backend.share_key("openrouter".into(), key()).await,
+        Ok(PreferenceChange {
+            standing: polywright_core::setup::ProviderPreference::Preferred { made_default: true },
+            added: names(&["openrouter"]),
+        })
     );
     assert_eq!(
         update_writes(&rig),
         vec![
-            json!({ "providers": [{ "provider": "meta", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "meta" } }),
+            json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
+            json!({ "set": { "defaultProvider": "openrouter" } }),
         ]
     );
     assert_eq!(serve_args(&rig).len(), 2, "one settings server for both");
     assert!(admin.child.killed());
     assert_eq!(
         rig.mock.requests("PolywrightRefreshModels")[0].variables,
-        json!({ "request": { "provider": "meta" } })
+        json!({ "request": { "provider": "openrouter" } })
     );
     backend.shutdown().await;
 }
@@ -281,7 +305,7 @@ async fn sharing_a_key_reports_each_way_it_can_fail() {
     rig.spawner
         .spawn_next(SpawnScript::Fail(ErrorKind::PermissionDenied));
     let backend = backend(&rig, fast());
-    let refused = backend.share_key("meta".into(), key()).await;
+    let refused = backend.share_key("openrouter".into(), key()).await;
     assert!(
         matches!(refused, Err(BackendError::Unavailable(_))),
         "{refused:?}"
@@ -291,24 +315,24 @@ async fn sharing_a_key_reports_each_way_it_can_fail() {
     rig.mock
         .on(
             "PolywrightUpdateConfig",
-            gql_error("BAD_USER_INPUT", "sk-secret-123 is not a key meta takes"),
+            gql_error("BAD_USER_INPUT", "sk-secret-123 is not a key it takes"),
         )
         .on("PolywrightUpdateConfig", updated())
         .on(
             "PolywrightConfig",
-            config(&[], "anthropic", &["anthropic", "meta"]),
+            config(&[], "anthropic", &["anthropic", "openrouter"]),
         );
     assert_eq!(
-        backend.share_key("meta".into(), key()).await,
+        backend.share_key("openrouter".into(), key()).await,
         Err(BackendError::Rejected(
-            "*** is not a key meta takes (BAD_USER_INPUT)".into()
+            "*** is not a key it takes (BAD_USER_INPUT)".into()
         ))
     );
     assert!(admin.child.killed());
     assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
 
     let _admin = rig.serve();
-    let unrefreshed = backend.share_key("meta".into(), key()).await;
+    let unrefreshed = backend.share_key("openrouter".into(), key()).await;
     assert!(
         format!("{unrefreshed:?}").contains("could not list its models yet"),
         "{unrefreshed:?}"
@@ -323,23 +347,151 @@ async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server
     rig.mock
         .on(
             "PolywrightConfig",
-            config(&["anthropic"], "anthropic", &["anthropic", "meta"]),
+            config(&["anthropic"], "anthropic", &["anthropic", "openrouter"]),
         )
         .on("PolywrightUpdateConfig", updated());
     let backend = backend(&rig, fast());
     assert_eq!(
-        backend.prefer_provider("meta".into()).await,
-        Ok(ProviderPreference::Preferred {
-            made_default: false
+        backend
+            .prefer_provider("openrouter".into(), Vec::new())
+            .await,
+        Ok(PreferenceChange {
+            standing: polywright_core::setup::ProviderPreference::Preferred {
+                made_default: false
+            },
+            added: names(&["openrouter"]),
         })
     );
     assert_eq!(
         update_writes(&rig),
-        vec![json!({ "set": { "providerOrder": ["anthropic", "meta"] } })]
+        vec![json!({ "set": { "providerOrder": ["anthropic", "openrouter"] } })]
     );
     assert!(admin.child.killed());
     let serves = serve_args(&rig);
     assert!(serves[0].ends_with("--allow-admin"), "{serves:?}");
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
+    let rig = Rig::new(false).await;
+    let filling = rig.serve();
+    rig.mock
+        .on("PolywrightConfig", config(&[], "anthropic", &["codex"]))
+        .on("PolywrightUpdateConfig", updated())
+        .on(
+            "PolywrightSignOut",
+            data(json!({ "signOutProvider": { "provider": { "name": "codex", "signedIn": false } } })),
+        );
+    let backend = backend(&rig, fast());
+    let filled = backend.fill_default("codex".into()).await.expect("filled");
+    assert_eq!(filled.added, names(&["codex"]));
+    assert!(filling.child.killed());
+    let signing_out = rig.serve();
+    assert_eq!(backend.sign_out("codex".into()).await, Ok(()));
+    assert!(signing_out.child.killed());
+    assert_eq!(
+        update_writes(&rig),
+        vec![json!({ "set": { "defaultProvider": "codex" } })]
+    );
+    assert_eq!(
+        rig.mock.requests("PolywrightSignOut")[0].variables,
+        json!({ "request": { "provider": "codex" } })
+    );
+    assert!(
+        serve_args(&rig)
+            .iter()
+            .all(|args| args.ends_with("--allow-admin"))
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_forgotten_key_is_taken_out_then_the_catalog_refreshed() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let admin = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightRefreshModels", refreshed());
+    let backend = backend(&rig, fast());
+    assert_eq!(backend.forget_key("openrouter".into()).await, Ok(()));
+    assert!(admin.child.killed());
+    assert_eq!(
+        update_writes(&rig),
+        vec![json!({ "providers": [{ "provider": "openrouter", "clearKey": true }] })]
+    );
+    assert_eq!(
+        rig.mock.requests("PolywrightRefreshModels")[0].variables,
+        json!({ "request": { "provider": "openrouter" } })
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn forgetting_says_when_leviath_refused_or_the_catalog_lagged() {
+    // No settings server could start.
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.spawner
+        .spawn_next(SpawnScript::Fail(ErrorKind::PermissionDenied));
+    let unstarted = backend(&rig, fast());
+    let refused = unstarted.forget_key("openrouter".into()).await;
+    assert!(
+        matches!(refused, Err(BackendError::Unavailable(_))),
+        "{refused:?}"
+    );
+    unstarted.shutdown().await;
+
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let _admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightUpdateConfig",
+            gql_error("BAD_USER_INPUT", "no key"),
+        )
+        .on("PolywrightRefreshModels", refreshed());
+    let refusing = backend(&rig, fast());
+    assert_eq!(
+        refusing.forget_key("openrouter".into()).await,
+        Err(BackendError::Rejected("no key (BAD_USER_INPUT)".into()))
+    );
+    assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
+    refusing.shutdown().await;
+
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let _admin = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightRefreshModels", gql_error("INTERNAL", "busy"));
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.forget_key("meta".into()).await,
+        Err(BackendError::Unavailable(
+            "the key for that provider is gone, but Leviath could not list the models again yet"
+                .into()
+        ))
+    );
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn sign_in_states_are_read_on_the_window_s_sidecar() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.mock.on(
+        "PolywrightProviderStates",
+        data(json!({ "providers": { "cursor": null, "results": [
+            { "name": "codex", "enabled": true, "signedIn": true, "account": "me", "plan": null }
+        ] } })),
+    );
+    let backend = backend(&rig, fast());
+    let states = backend.provider_states().await.expect("states");
+    assert_eq!(states.len(), 1);
+    assert!(states[0].signed_in);
+    assert_eq!(serve_args(&rig).len(), 1, "no settings server for reads");
     backend.shutdown().await;
 }
 

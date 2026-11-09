@@ -173,6 +173,19 @@ impl UserSettings {
         }
         switch
     }
+
+    /// Note that PolyWright put `added` into Leviath's provider preference,
+    /// each once, so a later change may move them and nothing else.
+    /// Returns whether the settings changed and need saving.
+    pub fn record_preferred(&mut self, added: &[String]) -> bool {
+        let before = self.preferred_by_polywright.len();
+        for provider in added {
+            if !self.preferred_by_polywright.contains(provider) {
+                self.preferred_by_polywright.push(provider.clone());
+            }
+        }
+        self.preferred_by_polywright.len() != before
+    }
 }
 
 /// Whether first-run setup is still to do for a user who finished version

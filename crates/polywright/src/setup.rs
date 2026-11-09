@@ -41,7 +41,9 @@ use std::io::Write;
 use anyhow::Context;
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::setup::{
+    BackendStatus, CredentialStatus, KeyOrigin, ProviderCredential, ProviderReport, SetupReport,
+};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event, Project, Subject, WorkerLink};
 use serde::Serialize;
@@ -201,11 +203,11 @@ pub fn lines(report: &SetupReport) -> String {
         "not kept yet; conversations stay in memory until you agree to .polywright/"
     };
     format!(
-        "{key}  Leviath:  {backend}\n{meta}  Model:    {model}\n  Git:      {git}\n  State:    \
+        "{key}  Leviath:  {backend}\n{providers}  Model:    {model}\n  Git:      {git}\n  State:    \
          {state}\n  Autonomy: {autonomy}\n{commands}",
         key = key_line(&report.credentials),
         backend = backend_text(&report.backend),
-        meta = meta_line(report),
+        providers = provider_lines(report),
         model = report.model,
         git = git_text(report),
         autonomy = autonomy_text(report),
@@ -224,13 +226,68 @@ fn commands_line(report: &SetupReport) -> &'static str {
     }
 }
 
-/// A line saying specialists can't use the Meta key, when Leviath's
-/// provider preference leaves Meta out; nothing otherwise.
-fn meta_line(report: &SetupReport) -> String {
-    match report.meta_preference.left_out() {
+/// A line per provider the report shows (a hidden one never gets one):
+/// whether it is connected, whether the Project Agent runs on it, and
+/// whether specialists can use it.
+fn provider_lines(report: &SetupReport) -> String {
+    report
+        .providers
+        .iter()
+        .map(|row| {
+            let default = match row.is_default {
+                true => "; the Project Agent runs on it",
+                false => "",
+            };
+            format!(
+                "  Provider: {}, {}{default}{}\n",
+                row.name,
+                credential_text(&row.state),
+                specialists_text(report, row)
+            )
+        })
+        .collect()
+}
+
+/// Whether a provider is connected, in words.
+fn credential_text(state: &ProviderCredential) -> String {
+    match state {
+        ProviderCredential::Missing { .. } => "not connected".to_string(),
+        ProviderCredential::Key { origin } => {
+            format!("connected (key in {})", origin_text(origin))
+        }
+        ProviderCredential::Grant { account, plan } => {
+            let account = account
+                .as_ref()
+                .map(|account| format!(" as {account}"))
+                .unwrap_or_default();
+            let plan = plan
+                .as_ref()
+                .map(|plan| format!(" ({plan})"))
+                .unwrap_or_default();
+            format!("signed in{account}{plan}")
+        }
+        ProviderCredential::StoreUnavailable { detail } => {
+            format!("unknown: the credential store didn't answer ({detail})")
+        }
+    }
+}
+
+/// Whether specialists can use `row`'s provider, in words: nothing when
+/// Leviath was not asked, or it is not set up there.
+fn specialists_text(report: &SetupReport, row: &ProviderReport) -> String {
+    if row.is_ready_for_specialists {
+        return "; specialists can use it".to_string();
+    }
+    let left_out = report
+        .specialists
+        .iter()
+        .find(|standing| standing.provider == row.id)
+        .and_then(|standing| standing.standing.left_out());
+    match left_out {
+        Some([]) => "; specialists can't use it yet (the window can add it)".to_string(),
         Some(preference) => format!(
-            "  Meta:     specialists can't use your key yet; Leviath sends them to {} (the \
-             window can add Meta after them)\n",
+            "; specialists can't use it yet; Leviath sends them to {} (the window can add it \
+             after them)",
             preference.join(", ")
         ),
         None => String::new(),

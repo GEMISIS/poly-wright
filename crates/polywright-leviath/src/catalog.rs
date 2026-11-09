@@ -79,7 +79,7 @@ pub const NO_WEB_TOOLS: &str = "This Leviath does not ship the web tools PolyWri
      Leviath, or skip web research";
 
 /// Run `query` with `variables` on `client` and read its answer as `T`.
-async fn ask<T: serde::de::DeserializeOwned>(
+pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
     client: &Client,
     query: &str,
     variables: Value,

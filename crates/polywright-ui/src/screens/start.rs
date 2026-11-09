@@ -179,7 +179,8 @@ impl StartScreen {
             | LauncherEvent::BundleItems(_)
             | LauncherEvent::BundleBuilt(_)
             | LauncherEvent::BundleFiles { .. }
-            | LauncherEvent::Crashes(_) => {}
+            | LauncherEvent::Crashes(_)
+            | LauncherEvent::OpenInBrowser { .. } => {}
             LauncherEvent::Refused { about, message } => {
                 self.opening = false;
                 match &mut self.page {

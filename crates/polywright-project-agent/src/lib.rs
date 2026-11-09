@@ -113,6 +113,7 @@ mod pieces;
 mod place;
 pub mod policy;
 mod probe;
+mod provider_setup;
 mod record;
 mod references;
 mod refusals;

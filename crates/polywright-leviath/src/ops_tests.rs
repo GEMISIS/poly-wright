@@ -31,6 +31,8 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("refresh", catalog_ops::REFRESH),
         ("sign in", catalog_ops::SIGN_IN),
         ("provider", catalog_ops::PROVIDER),
+        ("sign out", crate::sign_ins::SIGN_OUT),
+        ("provider states", crate::sign_ins::PROVIDERS),
         ("bundled tools", catalog_ops::BUNDLED_TOOLS),
         ("install tool", catalog_ops::INSTALL_TOOL),
         ("mcp servers", catalog_ops::MCP_SERVERS),

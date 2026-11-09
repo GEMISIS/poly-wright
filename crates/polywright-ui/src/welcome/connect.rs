@@ -288,6 +288,19 @@ pub(crate) const META_ONLY: &str = "Specialists will use Meta, your only provide
 /// What the specialists' card is called.
 pub(crate) const SPECIALISTS_TITLE: &str = "Specialists can’t use your Meta key yet";
 
+/// Leviath's provider preference in words: the providers it names, or a
+/// sentence naming none when every one it prefers is one PolyWright does
+/// not show.
+pub(crate) fn preference_details(preference: &[String]) -> String {
+    match preference {
+        [] => "Specialists use providers PolyWright does not offer.".to_string(),
+        names => format!(
+            "Leviath’s provider preference, best first: {}.",
+            names.join(", ")
+        ),
+    }
+}
+
 /// The specialists' card, while Leviath's provider preference leaves Meta
 /// out: what that means, and "Let specialists use Meta", confirmed first,
 /// since it changes the user's Leviath setup. Nothing otherwise.
@@ -297,10 +310,7 @@ pub(crate) fn specialists_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
     };
     let body = "Leviath only runs specialists on the providers it prefers, and Meta isn’t one of \
                 them. Adding Meta at the end keeps your own order first.";
-    let details = format!(
-        "Leviath’s provider preference, best first: {}.",
-        preference.join(", ")
-    );
+    let details = preference_details(preference);
     let state = &mut *ctx.state;
     let mut send = false;
     ui.add_space(space::S12);
@@ -561,3 +571,6 @@ fn runner_details(ui: &mut Ui, text: &str) {
         ui.add(egui::Label::new(Text::Caption.color(text, p.text_tertiary)).wrap());
     });
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,8 +1,9 @@
-//! Sharing a key and stopping a sandbox's daemon, against a fake `lev` and
-//! the mock settings server.
+//! Giving a provider its key, signing in and out, reading and changing the
+//! preference, and stopping a sandbox's daemon, against a fake `lev` and the
+//! mock settings server.
 
 use std::io::ErrorKind;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
@@ -10,6 +11,7 @@ use super::*;
 use crate::mock_tests::{
     FakeSpawner, Rig, STATUS, daemon_status, data, error, failed, fast, gql_error, ok,
 };
+use polywright_core::provider_commands::SIGN_IN_UNFINISHED;
 
 fn key() -> Secret {
     Secret::new("sk-secret-123".into())
@@ -23,9 +25,9 @@ fn updated() -> crate::mock_tests::Reply {
     data(json!({ "updateConfig": { "config": { "gateways": [] } } }))
 }
 
-/// A config with Meta and Anthropic, those in `enabled` set up.
+/// A config with Anthropic, OpenRouter and Codex, those in `enabled` set up.
 fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests::Reply {
-    let rows: Vec<serde_json::Value> = ["anthropic", "meta"]
+    let rows: Vec<serde_json::Value> = ["anthropic", "openrouter", "codex"]
         .iter()
         .map(|id| {
             json!({ "id": id, "name": id, "auth": "API_KEY", "isEnabled": enabled.contains(id) })
@@ -36,6 +38,12 @@ fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests:
         "providers": rows,
         "gateways": [],
     } }))
+}
+
+fn states(signed_in: bool) -> crate::mock_tests::Reply {
+    data(json!({ "providers": { "cursor": null, "results": [
+        { "name": "codex", "enabled": true, "signedIn": signed_in, "account": null, "plan": null }
+    ] } }))
 }
 
 fn writes(rig: &Rig) -> Vec<serde_json::Value> {
@@ -52,32 +60,60 @@ fn left_out() -> ProviderPreference {
     }
 }
 
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
+/// Parts whose `lev --version` fails, so nothing is started.
+fn broken() -> crate::LeviathParts {
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.on("--version", failed("", "broken"));
+    crate::LeviathParts {
+        host: Arc::new(crate::mock_tests::FakeHost::plain()),
+        spawner,
+        timings: fast(),
+    }
+}
+
+fn says_lev_is_broken<T: std::fmt::Debug>(result: T) {
+    let text = format!("{result:?}");
+    assert!(text.contains("lev --version"), "{text}");
+}
+
+/// The `lev serve` a settings server was started with.
+fn serve(rig: &Rig) -> String {
+    rig.spawner
+        .args()
+        .into_iter()
+        .find(|args| args.starts_with("serve --host"))
+        .expect("a settings server")
+}
+
 #[tokio::test]
 async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed() {
     let rig = Rig::new(false).await;
     let admin = rig.serve();
-    rig.mock
-        .on("PolywrightUpdateConfig", updated())
-        .on("PolywrightConfig", config(&[], "anthropic", &["meta"]));
+    rig.mock.on("PolywrightUpdateConfig", updated()).on(
+        "PolywrightConfig",
+        config(&[], "anthropic", &["openrouter"]),
+    );
     assert_eq!(
-        share_key(lev(), &rig.parts(fast()), META_PROVIDER, &key()).await,
-        Ok(ProviderPreference::Preferred { made_default: true }),
-        "a fresh home gets Meta as its default"
+        share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await,
+        Ok(PreferenceChange {
+            standing: ProviderPreference::Preferred { made_default: true },
+            added: names(&["openrouter"]),
+        }),
+        "a fresh home gets the provider as its default"
     );
     assert_eq!(
         writes(&rig),
         vec![
-            json!({ "providers": [{ "provider": "meta", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "meta" } }),
+            json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
+            json!({ "set": { "defaultProvider": "openrouter" } }),
         ]
     );
     assert!(admin.child.killed(), "the settings server is closed");
-    let serve = rig
-        .spawner
-        .args()
-        .into_iter()
-        .find(|args| args.starts_with("serve --host"))
-        .expect("a settings server");
+    let serve = serve(&rig);
     assert!(
         serve.ends_with(
             "--name pw-admin-key --daemon attach --exit-on-stdin-eof --json --allow-admin"
@@ -92,55 +128,59 @@ async fn a_shared_key_leaves_a_preference_the_user_has() {
     let _admin = rig.serve();
     rig.mock.on("PolywrightUpdateConfig", updated()).on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "meta"]),
+        config(&[], "anthropic", &["anthropic", "openrouter"]),
     );
     assert_eq!(
-        share_key(lev(), &rig.parts(fast()), META_PROVIDER, &key()).await,
-        Ok(left_out())
+        share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await,
+        Ok(PreferenceChange::unchanged(left_out()))
     );
     assert_eq!(writes(&rig).len(), 1, "only the key is written");
 }
 
 #[tokio::test]
-async fn letting_specialists_use_meta_puts_it_after_the_default() {
+async fn letting_specialists_use_a_provider_puts_it_after_the_user_s_own() {
     let rig = Rig::new(false).await;
     let admin = rig.serve();
     rig.mock
         .on(
             "PolywrightConfig",
-            config(&[], "anthropic", &["anthropic", "meta"]),
+            config(
+                &["codex"],
+                "anthropic",
+                &["anthropic", "openrouter", "codex"],
+            ),
         )
         .on("PolywrightUpdateConfig", updated());
     assert_eq!(
-        prefer_provider(lev(), &rig.parts(fast()), META_PROVIDER).await,
-        Ok(ProviderPreference::Preferred {
-            made_default: false
+        prefer_provider(lev(), &rig.parts(fast()), "openrouter", &names(&["codex"])).await,
+        Ok(PreferenceChange {
+            standing: ProviderPreference::Preferred {
+                made_default: false
+            },
+            added: names(&["openrouter"]),
         })
     );
     assert_eq!(
         writes(&rig),
-        vec![json!({ "set": { "providerOrder": ["anthropic", "meta"] } })]
+        vec![json!({ "set": { "providerOrder": ["openrouter", "codex"] } })]
     );
     assert!(admin.child.killed(), "the settings server is closed");
-    assert!(rig.spawner.args().iter().any(|args| args.ends_with(
+    assert!(serve(&rig).ends_with(
         "--name pw-admin-prefer --daemon attach --exit-on-stdin-eof --json --allow-admin"
-    )));
+    ));
 }
 
-#[test]
-fn preferring_without_a_runtime_makes_its_own() {
-    let spawner = Arc::new(FakeSpawner::default());
-    spawner.on("--version", failed("", "broken"));
-    let parts = crate::LeviathParts {
-        host: Arc::new(crate::mock_tests::FakeHost::plain()),
-        spawner,
-        timings: fast(),
-    };
-    let refused = prefer_meta_now(&parts);
-    assert!(
-        format!("{refused:?}").contains("lev --version"),
-        "{refused:?}"
-    );
+#[tokio::test]
+async fn filling_the_default_uses_a_settings_server_of_its_own() {
+    let rig = Rig::new(false).await;
+    let admin = rig.serve();
+    rig.mock
+        .on("PolywrightConfig", config(&[], "anthropic", &["codex"]))
+        .on("PolywrightUpdateConfig", updated());
+    let filled = fill_default(lev(), &rig.parts(fast()), "codex").await;
+    assert_eq!(filled.map(|change| change.added), Ok(names(&["codex"])));
+    assert!(admin.child.killed());
+    assert!(serve(&rig).contains("--name pw-admin-default "));
 }
 
 #[tokio::test]
@@ -149,19 +189,14 @@ async fn the_preference_is_read_without_admin_rights() {
     let reader = rig.serve();
     rig.mock.on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "meta"]),
+        config(&[], "anthropic", &["anthropic", "openrouter"]),
     );
     assert_eq!(
-        read_preference(lev(), &rig.parts(fast()), META_PROVIDER).await,
+        read_preference(lev(), &rig.parts(fast()), "openrouter").await,
         left_out()
     );
     assert!(reader.child.killed(), "the reading server is closed");
-    let serve = rig
-        .spawner
-        .args()
-        .into_iter()
-        .find(|args| args.starts_with("serve --host"))
-        .expect("a reading server");
+    let serve = serve(&rig);
     assert!(
         serve.ends_with("--name pw-read-read --daemon attach --exit-on-stdin-eof --json"),
         "{serve}"
@@ -183,7 +218,7 @@ async fn a_preference_that_cannot_be_read_is_unknown() {
         spawner,
     };
     assert_eq!(
-        read_preference(lev(), &stopped.parts(fast()), META_PROVIDER).await,
+        read_preference(lev(), &stopped.parts(fast()), "openrouter").await,
         ProviderPreference::Unknown
     );
     assert_eq!(
@@ -195,23 +230,222 @@ async fn a_preference_that_cannot_be_read_is_unknown() {
     rig.mock
         .on("PolywrightConfig", gql_error("INTERNAL", "no config"));
     assert_eq!(
-        read_preference(lev(), &rig.parts(fast()), META_PROVIDER).await,
+        read_preference(lev(), &rig.parts(fast()), "openrouter").await,
         ProviderPreference::Unknown
     );
     assert!(reader.child.killed());
 }
 
-#[test]
-fn reading_without_a_runtime_makes_its_own() {
-    let _t = polywright_testkit::tracing_guard();
-    let spawner = Arc::new(FakeSpawner::default());
-    spawner.on("--version", failed("", "broken"));
-    let parts = crate::LeviathParts {
-        host: Arc::new(crate::mock_tests::FakeHost::plain()),
-        spawner,
-        timings: fast(),
+#[tokio::test]
+async fn providers_and_sign_ins_are_read_in_one_reading_server() {
+    let rig = Rig::new(false).await;
+    let reader = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightConfig",
+            config(&["openrouter"], "anthropic", &["openrouter"]),
+        )
+        .on("PolywrightProviderStates", states(true));
+    let ((known, order), states) = read_providers(lev(), &rig.parts(fast()))
+        .await
+        .expect("read");
+    assert_eq!(known.len(), 3);
+    assert_eq!(order, names(&["openrouter"]));
+    assert_eq!(states.len(), 1);
+    assert!(reader.child.killed());
+    assert!(serve(&rig).contains("--name pw-read-providers "));
+    assert!(writes(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn providers_that_cannot_be_read_are_an_error() {
+    let rig = Rig::new(false).await;
+    let _reader = rig.serve();
+    rig.mock
+        .on("PolywrightConfig", gql_error("INTERNAL", "no config"))
+        .on("PolywrightProviderStates", states(false));
+    assert!(read_providers(lev(), &rig.parts(fast())).await.is_err());
+    // The config reads, but the sign-ins do not.
+    let rig = Rig::new(false).await;
+    let _reader = rig.serve();
+    rig.mock
+        .on("PolywrightConfig", config(&[], "anthropic", &[]))
+        .on(
+            "PolywrightProviderStates",
+            gql_error("INTERNAL", "no store"),
+        );
+    assert!(read_providers(lev(), &rig.parts(fast())).await.is_err());
+}
+
+#[tokio::test]
+async fn sign_in_states_are_read_without_admin_rights() {
+    let rig = Rig::new(false).await;
+    let reader = rig.serve();
+    rig.mock.on("PolywrightProviderStates", states(true));
+    let states = provider_states(lev(), &rig.parts(fast())).await;
+    assert_eq!(states.map(|states| states[0].signed_in), Ok(true));
+    assert!(reader.child.killed());
+    assert!(serve(&rig).contains("--name pw-read-states "));
+}
+
+#[tokio::test]
+async fn a_sign_in_opens_the_browser_then_waits_for_the_grant() {
+    let rig = Rig::new(false).await;
+    let admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightSignIn",
+            data(json!({ "signInProvider": { "authorizeUrl": "https://auth.example/x" } })),
+        )
+        .on(
+            "PolywrightProvider",
+            data(json!({ "provider": { "enabled": false, "signedIn": false } })),
+        )
+        .on(
+            "PolywrightProvider",
+            data(json!({ "provider": { "enabled": true, "signedIn": true } })),
+        )
+        .on("PolywrightConfig", config(&[], "anthropic", &["codex"]))
+        .on("PolywrightUpdateConfig", updated());
+    let opened = Mutex::new(Vec::new());
+    let how = ConnectHow::SignIn {
+        provider: "codex".into(),
     };
-    assert_eq!(meta_preference_now(&parts), ProviderPreference::Unknown);
+    let outcome = connect(lev(), &rig.parts(fast()), &how, None, &|url| {
+        opened.lock().unwrap().push(url);
+    })
+    .await;
+    assert_eq!(
+        outcome.map(|change| change.added),
+        Ok(names(&["codex"])),
+        "the preference is filled in the same session"
+    );
+    assert_eq!(*opened.lock().unwrap(), ["https://auth.example/x"]);
+    assert_eq!(
+        writes(&rig),
+        vec![json!({ "set": { "defaultProvider": "codex" } })]
+    );
+    assert!(admin.child.killed(), "closed once the grant is in");
+    assert_eq!(
+        rig.spawner
+            .args()
+            .iter()
+            .filter(|args| args.starts_with("serve --host"))
+            .count(),
+        1,
+        "one settings server for the sign-in and the preference"
+    );
+    assert!(serve(&rig).contains("--name pw-admin-connect "));
+}
+
+#[tokio::test]
+async fn a_sign_in_that_never_finishes_is_refused() {
+    let rig = Rig::new(false).await;
+    let _admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightSignIn",
+            data(json!({ "signInProvider": { "authorizeUrl": "https://auth.example/x" } })),
+        )
+        .on(
+            "PolywrightProvider",
+            data(json!({ "provider": { "enabled": false, "signedIn": false } })),
+        );
+    let timings = crate::Timings {
+        sign_in: std::time::Duration::from_millis(50),
+        ..fast()
+    };
+    let how = ConnectHow::SignIn {
+        provider: "codex".into(),
+    };
+    assert_eq!(
+        connect(lev(), &rig.parts(timings), &how, None, &|_| {}).await,
+        Err(BackendError::Unavailable(SIGN_IN_UNFINISHED.into()))
+    );
+}
+
+#[tokio::test]
+async fn a_key_connects_at_once_and_a_refusal_never_repeats_it() {
+    let rig = Rig::new(false).await;
+    let _admin = rig.serve();
+    rig.mock.on("PolywrightUpdateConfig", updated()).on(
+        "PolywrightConfig",
+        config(&[], "anthropic", &["anthropic", "openrouter"]),
+    );
+    let how = ConnectHow::ApiKey {
+        provider: "openrouter".into(),
+        get_key_url: None,
+        steps: Vec::new(),
+    };
+    let parts = rig.parts(fast());
+    assert_eq!(
+        connect(lev(), &parts, &how, Some(&key()), &|_| {}).await,
+        Ok(PreferenceChange::unchanged(left_out()))
+    );
+    let rig = Rig::new(false).await;
+    let _admin = rig.serve();
+    let parts = rig.parts(fast());
+    rig.mock.on(
+        "PolywrightUpdateConfig",
+        gql_error("BAD_USER_INPUT", "sk-secret-123 is no good"),
+    );
+    assert_eq!(
+        connect(lev(), &parts, &how, Some(&key()), &|_| {}).await,
+        Err(BackendError::Rejected(
+            "*** is no good (BAD_USER_INPUT)".into()
+        ))
+    );
+    // No key at all is refused before anything starts.
+    let refused = connect(lev(), &parts, &how, None, &|_| {}).await;
+    assert!(
+        matches!(refused, Err(BackendError::Rejected(_))),
+        "{refused:?}"
+    );
+}
+
+#[tokio::test]
+async fn signing_out_and_forgetting_a_key_use_settings_servers() {
+    let rig = Rig::new(false).await;
+    let signing_out = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightSignOut",
+            data(json!({ "signOutProvider": { "provider": { "name": "codex", "signedIn": false } } })),
+        )
+        .on("PolywrightUpdateConfig", updated());
+    assert_eq!(sign_out(lev(), &rig.parts(fast()), "codex").await, Ok(()));
+    assert!(signing_out.child.killed());
+    let forgetting = rig.serve();
+    assert_eq!(
+        forget_key(lev(), &rig.parts(fast()), "openrouter").await,
+        Ok(())
+    );
+    assert!(forgetting.child.killed());
+    assert_eq!(
+        writes(&rig),
+        vec![json!({ "providers": [{ "provider": "openrouter", "clearKey": true }] })]
+    );
+}
+
+#[test]
+fn every_blocking_call_makes_its_own_runtime() {
+    let _t = polywright_testkit::tracing_guard();
+    let parts = broken();
+    says_lev_is_broken(share_key_now(&parts, "openrouter", &key()));
+    says_lev_is_broken(prefer_now(&parts, "openrouter", &[]));
+    says_lev_is_broken(fill_default_now(&parts, "openrouter"));
+    says_lev_is_broken(read_providers_now(&parts));
+    says_lev_is_broken(provider_states_now(&parts));
+    says_lev_is_broken(sign_out_now(&parts, "codex"));
+    says_lev_is_broken(forget_key_now(&parts, "openrouter"));
+    let how = ConnectHow::SignIn {
+        provider: "codex".into(),
+    };
+    says_lev_is_broken(connect_now(&parts, &how, None, &|_| {}));
+    assert_eq!(
+        read_preference_now(&parts, "openrouter"),
+        ProviderPreference::Unknown
+    );
 }
 
 #[tokio::test]
@@ -220,13 +454,13 @@ async fn a_refused_key_never_repeats_it() {
     let admin = rig.serve();
     rig.mock.on(
         "PolywrightUpdateConfig",
-        gql_error("BAD_USER_INPUT", "sk-secret-123 is not a key meta takes"),
+        gql_error("BAD_USER_INPUT", "sk-secret-123 is not a key it takes"),
     );
-    let refused = share_key(lev(), &rig.parts(fast()), META_PROVIDER, &key()).await;
+    let refused = share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await;
     assert_eq!(
         refused,
         Err(BackendError::Rejected(
-            "*** is not a key meta takes (BAD_USER_INPUT)".into()
+            "*** is not a key it takes (BAD_USER_INPUT)".into()
         ))
     );
     assert!(admin.child.killed());
@@ -234,32 +468,14 @@ async fn a_refused_key_never_repeats_it() {
 
 #[tokio::test]
 async fn a_settings_server_that_cannot_start_is_reported() {
-    let rig = Rig::new(false).await;
-    let spawner = Arc::new(FakeSpawner::default());
-    spawner.on("--version", failed("", "broken"));
-    let broken = Rig {
-        mock: rig.mock,
-        spawner,
-    };
-    let refused = share_key(lev(), &broken.parts(fast()), META_PROVIDER, &key()).await;
-    let text = format!("{refused:?}");
-    assert!(text.contains("lev --version"), "{text}");
-}
-
-#[test]
-fn sharing_without_a_runtime_makes_its_own() {
-    let spawner = Arc::new(FakeSpawner::default());
-    spawner.on("--version", failed("", "broken"));
-    let parts = crate::LeviathParts {
-        host: Arc::new(crate::mock_tests::FakeHost::plain()),
-        spawner,
-        timings: fast(),
-    };
-    let refused = share_key_now(&parts, &key());
-    assert!(
-        format!("{refused:?}").contains("lev --version"),
-        "{refused:?}"
-    );
+    let parts = broken();
+    says_lev_is_broken(share_key(lev(), &parts, "openrouter", &key()).await);
+    says_lev_is_broken(prefer_provider(lev(), &parts, "openrouter", &[]).await);
+    says_lev_is_broken(fill_default(lev(), &parts, "openrouter").await);
+    says_lev_is_broken(read_providers(lev(), &parts).await);
+    says_lev_is_broken(provider_states(lev(), &parts).await);
+    says_lev_is_broken(sign_out(lev(), &parts, "codex").await);
+    says_lev_is_broken(forget_key(lev(), &parts, "openrouter").await);
 }
 
 #[tokio::test]

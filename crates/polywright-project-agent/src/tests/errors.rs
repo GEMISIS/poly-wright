@@ -52,9 +52,8 @@ fn a_missing_key_points_to_settings_and_refreshes_setup() {
     let text = h.notice_message();
     assert_eq!(
         text,
-        "The Project Agent has no API key (no key in the keychain). Add your Meta API key in \
-         Settings (or `polywright key` in a terminal), or set META_AI_API_KEY, then send your \
-         message again."
+        "The Project Agent has no model connected (no key in the keychain). Add an OpenRouter \
+         key or sign in with ChatGPT in Settings."
     );
     h.turn_finished();
     h.next("the turn's failure", &|e| {

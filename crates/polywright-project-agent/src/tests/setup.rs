@@ -4,17 +4,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use polywright_backend::BackendError;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_backend::tools::RECORD_ASSUMPTION;
-use polywright_core::capability::{ProviderAuth, ProviderInfo};
+use polywright_backend::{BackendError, CredentialProvider};
+use polywright_core::capability::{ProviderAuth, ProviderInfo, ProviderState};
 use polywright_core::conversation::ConversationKind;
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionStatus, Door, Impact,
 };
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{CredentialSource, DEFAULT_MODEL, SettingsStore, UserSettings};
-use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderPreference};
+use polywright_core::setup::{
+    BackendStatus, KeyOrigin, PreferenceChange, ProviderCredential, ProviderPreference,
+};
 use polywright_core::store::{StateStore, TranscriptRecord};
 use polywright_core::worker::{NoticeLevel, SCAN_CANCELLED};
 use polywright_core::{ActivityId, ActivityKind, ActivityOutcome, Command, Event, Secret, Subject};
@@ -22,7 +24,7 @@ use serde_json::json;
 
 use super::support::*;
 use crate::service::Target;
-use crate::setup::{CONTRIBUTOR_REFUSED, META_MADE_DEFAULT, NO_PROJECT_STATE, NOT_PREFERRED};
+use crate::setup::{CONTRIBUTOR_REFUSED, NO_PROJECT_STATE};
 
 fn probes(h: &Harness) -> usize {
     h.rig
@@ -101,15 +103,52 @@ fn left_out() -> ProviderPreference {
 }
 
 #[test]
-fn the_setup_report_says_where_the_meta_key_stands_once_leviath_is_ready() {
+fn the_setup_report_says_where_each_provider_stands_once_leviath_is_ready() {
     let mut h = Rig::new(Vec::new()).start();
+    let key = Secret::new("sk-or-0123456789".to_string());
+    h.rig
+        .credentials
+        .inner
+        .store_for("openrouter", &key)
+        .unwrap();
     h.rig.backend.inner.on_providers(Ok((
-        vec![provider("anthropic"), provider("meta")],
+        vec![
+            provider("anthropic"),
+            provider("openrouter"),
+            provider("meta"),
+        ],
         vec!["anthropic".to_string()],
     )));
+    h.rig
+        .backend
+        .inner
+        .on_provider_states(Ok(vec![ProviderState {
+            provider: "codex".to_string(),
+            enabled: true,
+            signed_in: true,
+            account: Some("me@example.com".to_string()),
+            plan: Some("plus".to_string()),
+        }]));
     h.send(Command::LoadSetup);
-    assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
-    assert_eq!(h.setup().meta_preference, left_out());
+    let first = h.setup();
+    assert_eq!(first.meta_preference, ProviderPreference::Unknown);
+    assert_eq!(first.default_provider, "openrouter");
+    let report = h.setup();
+    assert_eq!(report.meta_preference, left_out(), "the legacy provider's");
+    let ids: Vec<&str> = report.providers.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(ids, ["openrouter", "codex"]);
+    assert!(report.providers[0].is_default);
+    assert!(!report.providers[0].is_ready_for_specialists);
+    assert_eq!(
+        report.providers[1].state,
+        ProviderCredential::Grant {
+            account: Some("me@example.com".to_string()),
+            plan: Some("plus".to_string()),
+        }
+    );
+    assert_eq!(report.specialists.len(), 1);
+    assert_eq!(report.specialists[0].provider, "openrouter");
+    assert_eq!(report.specialists[0].standing, left_out());
     // Later reports keep what was read, without asking again.
     h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
     assert_eq!(h.setup().meta_preference, left_out());
@@ -120,6 +159,33 @@ fn the_setup_report_says_where_the_meta_key_stands_once_leviath_is_ready() {
             .filter(|call| **call == FakeBackendCall::Providers)
             .count(),
         1
+    );
+    h.stop();
+}
+
+#[test]
+fn a_report_with_only_a_hidden_provider_connected_never_names_it() {
+    let mut h = Rig::new(Vec::new()).start();
+    let key = Secret::new("sk-hidden-0123456789".to_string());
+    h.rig.credentials.inner.store_for("meta", &key).unwrap();
+    h.rig.backend.inner.on_providers(Ok((
+        vec![provider("meta"), provider("openrouter")],
+        vec!["meta".to_string()],
+    )));
+    h.send(Command::LoadSetup);
+    h.setup();
+    let report = h.setup();
+    assert!(report.credentials.found.is_some(), "a model is connected");
+    let mut json = serde_json::to_value(&report).unwrap();
+    json.as_object_mut().unwrap().remove("meta_preference");
+    let text = json.to_string().to_lowercase();
+    assert!(!text.contains("meta"), "{text}");
+    assert_eq!(
+        report.meta_preference,
+        ProviderPreference::Preferred {
+            made_default: false
+        },
+        "the legacy field keeps its meaning"
     );
     h.stop();
 }
@@ -137,6 +203,17 @@ fn a_preference_that_cannot_be_read_or_a_runner_not_ready_is_unknown() {
     assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
     h.stop();
 
+    // The preference reads, but the sign-ins do not: they are left out.
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig
+        .backend
+        .inner
+        .on_provider_states(Err(BackendError::Unavailable("lev is gone".to_string())));
+    h.send(Command::LoadSetup);
+    h.setup();
+    assert_eq!(h.setup().meta_preference, ProviderPreference::NotSetUp);
+    h.stop();
+
     let missing = BackendStatus::NotInstalled {
         hint: "install it".to_string(),
     };
@@ -151,23 +228,27 @@ fn a_preference_that_cannot_be_read_or_a_runner_not_ready_is_unknown() {
     h.stop();
 }
 
+fn made_default() -> PreferenceChange {
+    PreferenceChange {
+        standing: ProviderPreference::Preferred { made_default: true },
+        added: vec!["meta".to_string()],
+    }
+}
+
 #[test]
-fn a_key_that_fills_an_empty_preference_says_specialists_will_use_meta() {
+fn a_legacy_key_that_fills_an_empty_preference_is_recorded_but_never_named() {
     let mut h = Rig::new(Vec::new()).start();
-    let made = ProviderPreference::Preferred { made_default: true };
-    h.rig.backend.inner.on_share_key(Ok(made.clone()));
+    h.rig.backend.inner.on_share_key(Ok(made_default()));
     h.send(Command::StoreApiKey {
         key: Secret::new("sk-new".to_string()),
         share_with_leviath: true,
     });
-    assert_eq!(h.setup().meta_preference, made);
+    h.setup();
+    assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 0);
     assert_eq!(
-        h.count(&|e| *e
-            == Event::Notice {
-                level: NoticeLevel::Info,
-                text: META_MADE_DEFAULT.to_string(),
-            }),
-        1
+        h.rig.settings.inner.load().unwrap().preferred_by_polywright,
+        ["meta"],
+        "what PolyWright added is recorded"
     );
     h.stop();
 }
@@ -175,56 +256,42 @@ fn a_key_that_fills_an_empty_preference_says_specialists_will_use_meta() {
 #[test]
 fn a_key_shared_beside_a_preference_the_user_has_says_nothing_more() {
     let mut h = Rig::new(Vec::new()).start();
-    h.rig.backend.inner.on_share_key(Ok(left_out()));
+    h.rig
+        .backend
+        .inner
+        .on_share_key(Ok(PreferenceChange::unchanged(left_out())));
     h.send(Command::StoreApiKey {
         key: Secret::new("sk-new".to_string()),
         share_with_leviath: true,
     });
-    assert_eq!(h.setup().meta_preference, left_out());
+    h.setup();
     assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 0);
+    assert!(
+        h.rig
+            .settings
+            .inner
+            .load()
+            .unwrap()
+            .preferred_by_polywright
+            .is_empty()
+    );
     h.stop();
 }
 
 #[test]
-fn letting_specialists_use_meta_asks_leviath_then_reports() {
+fn letting_specialists_use_the_old_way_asks_for_the_legacy_provider() {
     let mut h = Rig::new(Vec::new()).start();
     h.send(Command::LetSpecialistsUseMeta);
-    assert_eq!(
-        h.setup().meta_preference,
-        ProviderPreference::Preferred {
-            made_default: false
-        }
-    );
+    h.setup();
     assert!(
         h.rig
             .backend
             .calls()
-            .contains(&FakeBackendCall::PreferProvider("meta".to_string()))
+            .contains(&FakeBackendCall::PreferProvider {
+                provider: "meta".to_string(),
+                by_polywright: Vec::new(),
+            })
     );
-    h.stop();
-}
-
-#[test]
-fn provider_commands_say_they_are_not_wired_yet() {
-    let mut h = Rig::new(Vec::new()).start();
-    let commands = [
-        Command::StoreProviderKey {
-            provider: "openrouter".to_string(),
-            key: Secret::new("sk-new".to_string()),
-        },
-        Command::ForgetKey("openrouter".to_string()),
-        Command::SignIn("codex".to_string()),
-        Command::SignOut("codex".to_string()),
-        Command::SetDefaultProvider("codex".to_string()),
-        Command::LetSpecialistsUse("codex".to_string()),
-    ];
-    for command in commands {
-        h.send(command);
-        assert_eq!(
-            h.refused(&Subject::Settings),
-            "Connecting providers is not wired up yet."
-        );
-    }
     h.stop();
 }
 
@@ -238,7 +305,7 @@ fn a_change_leviath_refuses_is_said_and_the_setup_reported() {
     h.send(Command::LetSpecialistsUseMeta);
     assert_eq!(
         h.refused(&Subject::Settings),
-        format!("{NOT_PREFERRED}: the backend refused the request: no key")
+        polywright_core::provider_commands::not_preferred("meta")
     );
     assert_eq!(h.setup().meta_preference, ProviderPreference::Unknown);
     h.stop();
@@ -494,8 +561,7 @@ fn a_key_leviath_refuses_is_still_polywrights() {
         share_with_leviath: true,
     });
     h.setup();
-    let notice = "Your key is saved for PolyWright, but Leviath didn't take it, so specialists \
-         can't use it yet: the backend is unavailable: lev is gone";
+    let notice = polywright_core::provider_commands::KEY_NOT_SHARED;
     assert_eq!(
         h.count(&|e| *e
             == Event::Notice {

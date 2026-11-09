@@ -745,13 +745,12 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
     }
     match error {
         ReasonerError::NoCredentials(detail) => format!(
-            "The Project Agent has no API key ({detail}). Add your Meta API key in Settings \
-             (or `polywright key` in a terminal), or set META_AI_API_KEY, then send your \
-             message again."
+            "The Project Agent has no model connected ({detail}). {}",
+            polywright_core::providers::connect_sentence()
         ),
         ReasonerError::Unauthorized(detail) => format!(
-            "The model API rejected the API key ({detail}). Check or replace it in Settings \
-             (or `polywright key` in a terminal)."
+            "The model provider rejected your key or sign-in ({detail}); check it in Settings › \
+             Providers."
         ),
         ReasonerError::RateLimited(detail) => format!(
             "The model API is rate-limiting requests ({detail}). Wait a moment, then send your \
@@ -765,12 +764,12 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
              Try again; if it keeps happening, check for a PolyWright update."
         ),
         ReasonerError::Unavailable(detail) => format!(
-            "No model provider is ready ({detail}). Connect one in Settings, then send your \
-             message again."
+            "No connected model provider can answer right now ({detail}). Check Settings › \
+             Providers, then send your message again."
         ),
         ReasonerError::NoModel(detail) => format!(
-            "The connected provider has no model to run this on ({detail}). Pick another \
-             provider or model in Settings."
+            "The connected provider has no model the Project Agent can run on ({detail}). \
+             Choose another provider in Settings › Providers."
         ),
         ReasonerError::Bug(detail) => format!(
             "PolyWright hit a bug while calling the model ({detail}). Try again; a crash report \

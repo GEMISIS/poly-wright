@@ -447,17 +447,29 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
         backend.connect(how.clone(), key.clone()).await,
         Ok(ConnectOutcome::Done)
     );
-    let preferred = Ok(ProviderPreference::Preferred {
+    let preferred = Ok(PreferenceChange::unchanged(ProviderPreference::Preferred {
         made_default: false,
-    });
-    let meta_key = Secret::new("sk-meta".to_string());
+    }));
+    let or_key = Secret::new("sk-or".to_string());
     assert_eq!(
         backend
-            .share_key("meta".to_string(), meta_key.clone())
+            .share_key("openrouter".to_string(), or_key.clone())
             .await,
         preferred
     );
-    assert_eq!(backend.prefer_provider("meta".to_string()).await, preferred);
+    assert_eq!(
+        backend.fill_default("openrouter".to_string()).await,
+        preferred
+    );
+    assert_eq!(
+        backend
+            .prefer_provider("codex".to_string(), vec!["openrouter".to_string()])
+            .await,
+        preferred
+    );
+    assert_eq!(backend.forget_key("openrouter".to_string()).await, Ok(()));
+    assert_eq!(backend.sign_out("codex".to_string()).await, Ok(()));
+    assert_eq!(backend.provider_states().await, Ok(vec![]));
     assert_eq!(backend.install_web_tools(None).await, Ok(()));
     assert_eq!(backend.validate_graph(graph.clone()).await, Ok(vec![]));
     assert_eq!(backend.mcp_servers().await, Ok(vec![]));
@@ -484,10 +496,17 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
             FakeBackendCall::Providers,
             FakeBackendCall::Connect { how, key },
             FakeBackendCall::ShareKey {
-                provider: "meta".to_string(),
-                key: meta_key,
+                provider: "openrouter".to_string(),
+                key: or_key,
             },
-            FakeBackendCall::PreferProvider("meta".to_string()),
+            FakeBackendCall::FillDefault("openrouter".to_string()),
+            FakeBackendCall::PreferProvider {
+                provider: "codex".to_string(),
+                by_polywright: vec!["openrouter".to_string()],
+            },
+            FakeBackendCall::ForgetKey("openrouter".to_string()),
+            FakeBackendCall::SignOut("codex".to_string()),
+            FakeBackendCall::ProviderStates,
             FakeBackendCall::InstallWebTools { brave_key: None },
             FakeBackendCall::ValidateGraph(graph),
             FakeBackendCall::McpServers,
@@ -562,7 +581,15 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         .on_share_key(Err(down.clone()))
         .on_share_key(Ok(made_default()))
         .on_prefer_provider(Err(refused.clone()))
-        .on_prefer_provider(Ok(ProviderPreference::NotSetUp))
+        .on_prefer_provider(Ok(not_set_up()))
+        .on_fill_default(Err(down.clone()))
+        .on_fill_default(Ok(made_default()))
+        .on_forget_key(Err(down.clone()))
+        .on_forget_key(Ok(()))
+        .on_sign_out(Err(refused.clone()))
+        .on_sign_out(Ok(()))
+        .on_provider_states(Err(down.clone()))
+        .on_provider_states(Ok(vec![codex_state()]))
         .on_install_web_tools(Err(refused.clone()))
         .on_install_web_tools(Ok(()))
         .on_validate_graph(Err(down.clone()))
@@ -587,9 +614,15 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         let providers = backend.providers().await;
         let connected = backend.connect(how.clone(), None).await;
         let shared = backend
-            .share_key("meta".to_string(), Secret::new("sk".to_string()))
+            .share_key("openrouter".to_string(), Secret::new("sk".to_string()))
             .await;
-        let preferred = backend.prefer_provider("meta".to_string()).await;
+        let preferred = backend
+            .prefer_provider("openrouter".to_string(), Vec::new())
+            .await;
+        let filled = backend.fill_default("openrouter".to_string()).await;
+        let forgot = backend.forget_key("openrouter".to_string()).await;
+        let signed_out = backend.sign_out("codex".to_string()).await;
+        let states = backend.provider_states().await;
         let brave = Some(Secret::new("brave".to_string()));
         let installed = backend.install_web_tools(brave).await;
         let validated = backend.validate_graph(graph.clone()).await;
@@ -606,6 +639,10 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(connected, Err(refused.clone()));
             assert_eq!(shared, Err(down.clone()));
             assert_eq!(preferred, Err(refused.clone()));
+            assert_eq!(filled, Err(down.clone()));
+            assert_eq!(forgot, Err(down.clone()));
+            assert_eq!(signed_out, Err(refused.clone()));
+            assert_eq!(states, Err(down.clone()));
             assert_eq!(installed, Err(refused.clone()));
             assert_eq!(validated, Err(down.clone()));
             assert_eq!(servers, Err(down.clone()));
@@ -618,7 +655,11 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(providers, Ok((vec![acme()], vec!["acme".to_string()])));
             assert_eq!(connected, Ok(signed_in()));
             assert_eq!(shared, Ok(made_default()));
-            assert_eq!(preferred, Ok(ProviderPreference::NotSetUp));
+            assert_eq!(preferred, Ok(not_set_up()));
+            assert_eq!(filled, Ok(made_default()));
+            assert_eq!(forgot, Ok(()));
+            assert_eq!(signed_out, Ok(()));
+            assert_eq!(states, Ok(vec![codex_state()]));
             assert_eq!(installed, Ok(()));
             assert_eq!(validated, Ok(vec!["stages: missing".to_string()]));
             assert_eq!(servers, Ok(vec![github()]));
@@ -628,7 +669,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(times, Ok(vec![plan_time()]));
         }
     }
-    assert_eq!(backend.calls().len(), 36);
+    assert_eq!(backend.calls().len(), 48);
     // Set, it drops what was queued and repeats.
     backend
         .on_worker_outputs(Err(down.clone()))
@@ -641,8 +682,25 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
     }
 }
 
-fn made_default() -> ProviderPreference {
-    ProviderPreference::Preferred { made_default: true }
+fn made_default() -> PreferenceChange {
+    PreferenceChange {
+        standing: ProviderPreference::Preferred { made_default: true },
+        added: vec!["openrouter".to_string()],
+    }
+}
+
+fn not_set_up() -> PreferenceChange {
+    PreferenceChange::unchanged(ProviderPreference::NotSetUp)
+}
+
+fn codex_state() -> polywright_core::capability::ProviderState {
+    polywright_core::capability::ProviderState {
+        provider: "codex".to_string(),
+        enabled: true,
+        signed_in: true,
+        account: None,
+        plan: None,
+    }
 }
 
 #[tokio::test]
