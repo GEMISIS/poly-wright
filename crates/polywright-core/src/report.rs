@@ -163,7 +163,8 @@ pub struct CodeReport {
     pub beyond_focus: Vec<Beyond>,
     /// The decisions that stopped it.
     pub blocked: Vec<Blocked>,
-    /// What it decided, could not verify, or left loose.
+    /// What the user must act on or know about this change: a choice they
+    /// may want otherwise, unverified behaviour, skipped tests, follow-ups.
     pub caveats: Vec<String>,
     /// Where its code reads each item value it binds: the project's binding
     /// manifest, as the coder fills it in ([`ReadSite`]). Each is checked
@@ -257,7 +258,7 @@ impl CodeReport {
                         "additionalProperties": false
                     }
                 },
-                "caveats": texts("What you decided, could not verify, or left loose, one each."),
+                "caveats": texts("Only what the user must act on or know about this change (a choice they may want otherwise, unverified behaviour, skipped tests, follow-ups), one each; never the request or the discussion restated."),
                 "bindings": {
                     "type": "array",
                     "description": "Each item value the code reads (a field `task` lists among the items' values): the item, the field, and the file and line of the code that reads it, by its key from the item's values file or as its marked constant. A value no code reads is listed nowhere here; say why in caveats.",

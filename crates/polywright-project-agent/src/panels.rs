@@ -67,6 +67,10 @@ pub(crate) const NONE_ADDED: &str = "None of the planned panels was added:";
 /// What the summary says before the panels written as they already were.
 pub(crate) const UNCHANGED: &str = "Written as they already were, so nothing changed:";
 
+/// What the summary says before what the request asked for that no panel
+/// includes, each with why, as the designer said.
+pub(crate) const LEFT_OUT: &str = "Not included, though the request asked for it:";
+
 /// What the summary says when the plan stage found nothing to add, before
 /// why.
 pub(crate) const NOTHING_TO_ADD: &str = "Nothing to add:";
@@ -354,6 +358,11 @@ impl Gathered {
         });
         if !self.unchanged.is_empty() {
             parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
+        }
+        let left_out = designed.iter().flat_map(|designed| &designed.left_out);
+        let left_out: Vec<String> = left_out.map(|what| format!("- {}", what.trim())).collect();
+        if !left_out.is_empty() {
+            parts.push(format!("{LEFT_OUT}\n{}", left_out.join("\n")));
         }
         let polish: Vec<String> = self
             .polish

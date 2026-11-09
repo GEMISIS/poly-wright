@@ -440,6 +440,11 @@ fn run_key(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> anyhow::Result<()> {
+    if args.forget {
+        let entry = key::key_provider(&args.provider)?;
+        let (_, link) = services.start(None, env)?;
+        return key::forget(entry, &link, services.wait, out, err);
+    }
     let secret = key::read_key(&mut *stdin, stdin_is_terminal)?;
     let entry = key::provider(&args.provider)?;
     let (_, link) = services.start(None, env)?;

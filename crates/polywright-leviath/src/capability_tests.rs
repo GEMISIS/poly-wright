@@ -244,6 +244,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     );
     unavailable(backend.fill_default("openrouter".into()).await.map(drop));
     unavailable(backend.forget_key("openrouter".into()).await);
+    unavailable(backend.withdraw_provider("openrouter".into()).await);
     unavailable(backend.sign_out("codex".into()).await);
     unavailable(backend.provider_states().await.map(drop));
 }
@@ -299,7 +300,7 @@ async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
         update_writes(&rig),
         vec![
             json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "openrouter" } }),
+            json!({ "set": { "defaultProvider": "openrouter", "providerOrder": ["openrouter"] } }),
         ]
     );
     assert_eq!(serve_args(&rig).len(), 2, "one settings server for both");
@@ -403,9 +404,14 @@ async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
     let signing_out = rig.serve();
     assert_eq!(backend.sign_out("codex".into()).await, Ok(()));
     assert!(signing_out.child.killed());
+    // Taking codex out finds nothing to change in this config, so writes
+    // nothing.
+    let withdrawing = rig.serve();
+    assert_eq!(backend.withdraw_provider("codex".into()).await, Ok(()));
+    assert!(withdrawing.child.killed());
     assert_eq!(
         update_writes(&rig),
-        vec![json!({ "set": { "defaultProvider": "codex" } })]
+        vec![json!({ "set": { "defaultProvider": "codex", "providerOrder": ["codex"] } })]
     );
     assert_eq!(
         rig.mock.requests("PolywrightSignOut")[0].variables,

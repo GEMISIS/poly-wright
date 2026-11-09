@@ -80,7 +80,7 @@ pub use user::{
     connect, connect_now, fill_default, fill_default_now, forget_key, forget_key_now, prefer_now,
     prefer_provider, provider_states, provider_states_now, read_preference, read_preference_now,
     read_providers, read_providers_now, share_key, share_key_now, sign_out, sign_out_now,
-    stop_daemon, stop_daemon_now,
+    stop_daemon, stop_daemon_now, withdraw_now, withdraw_provider,
 };
 
 /// How to reach Leviath for one project window.
@@ -749,6 +749,10 @@ impl Backend for LeviathBackend {
         by_polywright: Vec<String>,
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
         Box::pin(async move { self.prefer(&provider, &by_polywright).await })
+    }
+
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.unprefer(&provider).await })
     }
 
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {

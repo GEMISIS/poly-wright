@@ -109,7 +109,7 @@ async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed()
         writes(&rig),
         vec![
             json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "openrouter" } }),
+            json!({ "set": { "defaultProvider": "openrouter", "providerOrder": ["openrouter"] } }),
         ]
     );
     assert!(admin.child.killed(), "the settings server is closed");
@@ -181,6 +181,26 @@ async fn filling_the_default_uses_a_settings_server_of_its_own() {
     assert_eq!(filled.map(|change| change.added), Ok(names(&["codex"])));
     assert!(admin.child.killed());
     assert!(serve(&rig).contains("--name pw-admin-default "));
+}
+
+#[tokio::test]
+async fn withdrawing_a_provider_uses_a_settings_server_of_its_own() {
+    let rig = Rig::new(false).await;
+    let admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightConfig",
+            config(&["openrouter", "codex"], "openrouter", &["codex"]),
+        )
+        .on("PolywrightUpdateConfig", updated());
+    let parts = rig.parts(fast());
+    assert_eq!(withdraw_provider(lev(), &parts, "openrouter").await, Ok(()));
+    assert!(admin.child.killed());
+    assert!(serve(&rig).contains("--name pw-admin-withdraw "));
+    assert_eq!(
+        writes(&rig),
+        vec![json!({ "set": { "providerOrder": ["codex"], "defaultProvider": "codex" } })]
+    );
 }
 
 #[tokio::test]
@@ -323,7 +343,7 @@ async fn a_sign_in_opens_the_browser_then_waits_for_the_grant() {
     assert_eq!(*opened.lock().unwrap(), ["https://auth.example/x"]);
     assert_eq!(
         writes(&rig),
-        vec![json!({ "set": { "defaultProvider": "codex" } })]
+        vec![json!({ "set": { "defaultProvider": "codex", "providerOrder": ["codex"] } })]
     );
     assert!(admin.child.killed(), "closed once the grant is in");
     assert_eq!(
@@ -438,6 +458,7 @@ fn every_blocking_call_makes_its_own_runtime() {
     says_lev_is_broken(provider_states_now(&parts));
     says_lev_is_broken(sign_out_now(&parts, "codex"));
     says_lev_is_broken(forget_key_now(&parts, "openrouter"));
+    says_lev_is_broken(withdraw_now(&parts, "openrouter"));
     let how = ConnectHow::SignIn {
         provider: "codex".into(),
     };
@@ -476,6 +497,7 @@ async fn a_settings_server_that_cannot_start_is_reported() {
     says_lev_is_broken(provider_states(lev(), &parts).await);
     says_lev_is_broken(sign_out(lev(), &parts, "codex").await);
     says_lev_is_broken(forget_key(lev(), &parts, "openrouter").await);
+    says_lev_is_broken(withdraw_provider(lev(), &parts, "openrouter").await);
 }
 
 #[tokio::test]

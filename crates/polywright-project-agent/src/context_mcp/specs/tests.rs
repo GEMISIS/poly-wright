@@ -4,7 +4,7 @@
 use panel_spec::schema;
 use serde_json::{Value, json};
 
-use super::{all_specs, definition, input_schema, is_read_tool, launch_allows};
+use super::{all_specs, definition, input_schema, is_read_tool, is_two_way_tool, launch_allows};
 
 /// Every object schema inside `schema`, at its pointer.
 fn objects<'a>(schema: &'a Value, at: &str, out: &mut Vec<(String, &'a Value)>) {
@@ -88,6 +88,15 @@ fn the_tools_that_only_read_are_marked_so_and_a_launch_allows_just_those_a_stage
     assert!(is_read_tool("items__describe_registry"));
     assert!(!is_read_tool("describe_registry"));
     assert!(!is_read_tool("items__look_panel"));
+    assert_eq!(
+        marked("look_panel"),
+        json!(false),
+        "it draws, so it is no read"
+    );
+    assert!(is_two_way_tool("items__look_panel"));
+    assert!(is_two_way_tool("items__find_items"));
+    assert!(!is_two_way_tool("items__write_panel_spec"));
+    assert!(!is_two_way_tool("look_panel"));
     let graph = json!({"stages": [
         {"tools": ["read_file", "items__find_items", "items__propose_create"]},
         {"tools": ["items__find_items", "items__read_item", 7]},
@@ -102,7 +111,7 @@ fn the_tools_that_only_read_are_marked_so_and_a_launch_allows_just_those_a_stage
 }
 
 #[test]
-fn a_store_write_goes_unasked_only_where_the_graph_allows_it_and_never_the_look() {
+fn a_store_write_or_the_look_goes_unasked_only_where_the_graph_allows_it() {
     let graph = json!({
         "tool_permissions": {
             "items__write_panel_spec": "allow",
@@ -120,5 +129,12 @@ fn a_store_write_goes_unasked_only_where_the_graph_allows_it_and_never_the_look(
         ],
     });
     let allow = launch_allows(&graph, Vec::new());
-    assert_eq!(allow, ["items__write_panel_spec", "items__propose_link"]);
+    assert_eq!(
+        allow,
+        [
+            "items__write_panel_spec",
+            "items__look_panel",
+            "items__propose_link"
+        ]
+    );
 }

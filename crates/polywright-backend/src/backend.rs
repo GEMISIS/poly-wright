@@ -496,7 +496,8 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
     /// Fill an empty preference: when nothing but PolyWright's own
     /// providers is set up, the provider order is empty and the default
-    /// provider is not set up, the best connected one becomes the default.
+    /// provider is not set up, the best connected one becomes the default
+    /// and the whole order.
     /// A preference the user has is never changed. Answers where `provider`
     /// stands afterwards, and what was added.
     fn fill_default(
@@ -513,6 +514,12 @@ pub trait Backend: Send + Sync {
         provider: String,
         by_polywright: Vec<String>,
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
+    /// Take `provider`, whose key or sign-in was just taken away, out of
+    /// the user's provider preference: out of the order, and, when it was
+    /// the default, the default moved to the best provider left. Only for
+    /// a provider PolyWright added to the preference, which the caller
+    /// checks; nothing else moves.
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
     /// Take the key the backend holds for `provider` out of its settings.
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
     /// Forget the sign-in the backend holds for `provider`, leaving its

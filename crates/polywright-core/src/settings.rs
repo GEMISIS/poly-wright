@@ -178,6 +178,14 @@ impl UserSettings {
             .get(name)
             .is_some_and(|kept| kept.installed == installed && kept.shipped == shipped)
     }
+
+    /// Note that PolyWright took `provider` back out of Leviath's provider
+    /// preference. Returns whether the settings changed and need saving.
+    pub fn drop_preferred(&mut self, provider: &str) -> bool {
+        let before = self.preferred_by_polywright.len();
+        self.preferred_by_polywright.retain(|name| name != provider);
+        self.preferred_by_polywright.len() != before
+    }
 }
 
 /// The override `model` names, as typed or stored: `None` when it is

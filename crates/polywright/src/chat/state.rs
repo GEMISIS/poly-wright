@@ -222,6 +222,14 @@ impl PendingInput {
     fn offers(&self, id: &str) -> bool {
         self.options.iter().any(|option| option.id == id)
     }
+
+    /// What the backend says the answer with word `id` covers ("Allow npm
+    /// test for this run"), when its label says more than the word.
+    fn reach(&self, id: &str) -> Option<&str> {
+        let option = self.options.iter().find(|option| option.id == id);
+        let label = option.map(|option| option.label.trim());
+        label.filter(|label| !label.is_empty() && *label != id)
+    }
 }
 
 /// Everything the session knows.
@@ -239,6 +247,9 @@ pub struct ChatState {
     /// Tasks asking for input, oldest first.
     inputs: Vec<PendingInput>,
     tasks: BTreeMap<TaskId, TaskRecord>,
+    /// How each task's finished line said it ended, so its status line
+    /// does not say it again.
+    finished: BTreeMap<TaskId, TaskStatus>,
     /// Tasks that reported in this session: only these hold a wait open.
     live: BTreeSet<TaskId>,
     turn_running: bool,
@@ -680,12 +691,20 @@ impl ChatState {
                 status,
                 summary,
                 ..
-            } => self.block(format!(
-                "task {} finished, {}: {}\n",
-                render::short_id(&task.0),
-                render::status(&status),
-                shown_summary(&summary).0
-            )),
+            } => {
+                let more = finished_line(&status, &shown_summary(&summary).0);
+                let said = self.tasks.get(&task).map(|known| &known.status) == Some(&status);
+                self.finished.insert(task.clone(), status.clone());
+                match (said, more) {
+                    // Its status line said all of it already.
+                    (true, None) => String::new(),
+                    (_, more) => self.block(format!(
+                        "task {} finished, {}\n",
+                        render::short_id(&task.0),
+                        more.unwrap_or_else(|| render::status(&status))
+                    )),
+                }
+            }
             MessageContent::Notice { text, .. } => {
                 self.end_waits();
                 self.block(format!("notice: {text}\n"))
@@ -731,13 +750,24 @@ impl ChatState {
         let changed = self.tasks.get(&id).is_none_or(|previous| {
             previous.status != record.status || previous.disposition != record.disposition
         });
+        // One line per request: the request itself was printed, with how
+        // to answer it, so its "needs attention" says nothing new; nor
+        // does a status its finished line already gave.
+        let asked = matches!(record.status, TaskStatus::NeedsAttention { .. })
+            && self.inputs.iter().any(|input| input.task == id);
+        let finished = self.finished.get(&id) == Some(&record.status)
+            && record.disposition == TaskDisposition::Pending;
         let mut text = String::new();
         if changed {
-            text = render::task(&record);
+            if !(asked || finished) {
+                text = render::task(&record);
+            }
             if waits_to_land(&record) {
                 text.push_str(LAND_HINT);
             }
-            text = self.block(text);
+            if !text.is_empty() {
+                text = self.block(text);
+            }
         }
         self.tasks.insert(id, record);
         text
@@ -771,14 +801,20 @@ impl ChatState {
             Door::OneWay => " (a one-way door: hard to undo)",
             Door::TwoWay => "",
         };
-        let mut wider: Vec<&str> = [(ALLOW_STEP, "/approve step"), (ALLOW_TASK, "/approve task")]
+        // Each scope with what the backend says it covers, so the user sees
+        // exactly what "step" or "task" allows: for a compound command it
+        // may be only part of the line.
+        let mut wider: Vec<String> = [(ALLOW_STEP, "/approve step"), (ALLOW_TASK, "/approve task")]
             .iter()
             .filter(|(id, _)| pending.offers(id))
-            .map(|(_, command)| *command)
+            .map(|(id, command)| match pending.reach(id) {
+                Some(reach) => format!("{command} ({reach})"),
+                None => (*command).to_string(),
+            })
             .collect();
         let tool = pending.offers(ALLOW_ONCE);
         if tool {
-            wider.push("/approve all");
+            wider.push("/approve all".to_string());
         }
         let more = if wider.is_empty() {
             String::new()
@@ -1080,8 +1116,34 @@ fn waits_to_land(record: &TaskRecord) -> bool {
         .landing
         .as_ref()
         .is_some_and(|landing| landing.problem.is_some());
+    // Only a task that changed something has anything to land or discard.
+    let changed = record
+        .result
+        .as_ref()
+        .is_some_and(|result| !result.changed_files.is_empty());
     record.disposition == TaskDisposition::Pending
+        && changed
         && (matches!(record.status, TaskStatus::Failed { .. }) || problem)
+}
+
+/// How a finished task ended with what its summary adds, or `None` when
+/// the summary adds nothing to its status: empty, or the failure's own
+/// message again (a failed task's summary is often just that). A summary
+/// that says the message and more stands for it.
+fn finished_line(status: &TaskStatus, summary: &str) -> Option<String> {
+    let said = render::status(status);
+    let summary = summary.trim();
+    if summary.is_empty() || said.contains(summary) {
+        return None;
+    }
+    Some(match status {
+        TaskStatus::Failed { message }
+            if !message.trim().is_empty() && summary.contains(message.trim()) =>
+        {
+            format!("failed: {summary}")
+        }
+        _ => format!("{said}: {summary}"),
+    })
 }
 
 #[cfg(test)]

@@ -17,7 +17,7 @@ use polywright_core::decision::{
 };
 use polywright_core::settings::UserSettings;
 
-use crate::context_mcp::is_read_tool;
+use crate::context_mcp::is_two_way_tool;
 use crate::shell_command::{classify, shell_of};
 
 /// The preferences in effect for one project.
@@ -226,8 +226,9 @@ pub fn shell_category(tool: Option<&str>, workdir: &Path) -> Option<CommandCateg
 /// [`shell_category`]: one-way only when it reaches outside, spends or
 /// destroys); a file reader by its paths, two-way inside the task's
 /// `workdir` and one-way past it ([`reads_outside`]); the store's readers
-/// two-way; and anything else, a question with no tool included, one-way,
-/// so the user decides.
+/// and its look, which only draws and judges a preview, two-way
+/// ([`is_two_way_tool`]); and anything else, a question with no tool
+/// included, one-way, so the user decides.
 pub fn interaction_door(
     tool: Option<&str>,
     shell: Option<CommandCategory>,
@@ -240,7 +241,7 @@ pub fn interaction_door(
     let two_way = match shell {
         Some(category) => !category.is_one_way(),
         None if FILE_READERS.contains(&name) => !reads_outside(tool, workdir),
-        None => is_read_tool(name),
+        None => is_two_way_tool(name),
     };
     match two_way {
         true => Door::TwoWay,

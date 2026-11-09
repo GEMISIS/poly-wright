@@ -1052,9 +1052,13 @@ what you ran and decided.
 - blocked: when `blockers` holds anything, each decision the user must
   make, with the options and your recommendation, and say in outcome that
   you changed nothing, or what you did change; empty otherwise.
-- caveats: details you decided (`decisions`), anything you could not
-  verify, what was not run (`workflow`'s RUNS HERE: the app, its engine),
-  each call nothing here confirmed, and loose ends.
+- caveats: only what the user must act on or know about THIS change: a
+  detail you decided that they may want otherwise (`decisions`), behaviour
+  you could not verify, tests that were skipped,
+  what was not run (`workflow`'s RUNS HERE: the app, its engine), each
+  call nothing here confirmed, and follow-ups it leaves. Never restate the request, the
+  task, the discussion or earlier chat, and never repeat what outcome,
+  files or verified already say; empty when there is nothing.
 - bindings: each item value the code reads (`task` lists the items'
   values), as {item, field, path, line}: the code file and the line that
   reads it, quoting its key where the item's values file is read, or the

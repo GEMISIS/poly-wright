@@ -969,6 +969,55 @@ fn key_stores_the_key_from_stdin_through_the_service() {
 }
 
 #[test]
+fn key_forget_removes_the_key_through_the_service_reading_no_stdin() {
+    let temp = TempProject::named("here");
+    let forgetting = FakeService::new(
+        |command| match command {
+            Command::ForgetKey(provider) => vec![
+                Event::Setup(polywright_core::setup::SetupReport {
+                    providers: Vec::new(),
+                    ..keyed_report()
+                }),
+                Event::ProviderDone {
+                    provider: provider.clone(),
+                    note: None,
+                },
+            ],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    );
+    let seams = Seams {
+        terminal: true,
+        service: forgetting,
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key", "--forget"], &FakeEnv::at(temp.path()), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(
+        outcome.commands,
+        [Command::ForgetKey("openrouter".to_string())]
+    );
+    assert_eq!(
+        outcome.out,
+        "Removed the OpenRouter key from Leviath and PolyWright.\n"
+    );
+    // Without a working directory, nothing starts.
+    let outcome = run_with(&["key", "--forget"], &FakeEnv::default(), Seams::default());
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(outcome.started.is_empty());
+    // A sign-in provider has no key to forget.
+    let outcome = run(&["key", "--forget", "--provider", "codex"]);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert!(
+        outcome.err.contains("connects with a sign-in"),
+        "{}",
+        outcome.err
+    );
+    assert!(outcome.started.is_empty());
+}
+
+#[test]
 fn key_without_a_key_on_stdin_is_a_usage_error() {
     let outcome = run(&["key"]);
     assert_eq!(outcome.code, EXIT_USAGE);
@@ -1291,6 +1340,7 @@ fn the_new_commands_have_help() {
         ("new", "/script approve|decline [N]"),
         ("setup", "--json"),
         ("key", "--provider"),
+        ("key", "--forget"),
         ("new", "<DIR>"),
     ] {
         let outcome = run(&[command, "--help"]);

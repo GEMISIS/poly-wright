@@ -70,6 +70,38 @@ impl ProviderOps for WorkerOps<'_> {
         self.0.took(change, true);
     }
 
+    fn by_polywright(&self) -> Vec<String> {
+        self.0.user_settings().preferred_by_polywright
+    }
+
+    fn prefer(
+        &self,
+        provider: &str,
+        by_polywright: &[String],
+    ) -> Result<PreferenceChange, LeviathError> {
+        let (provider, ours) = (provider.to_string(), by_polywright.to_vec());
+        let preferred = self
+            .0
+            .runtime
+            .block_on(self.0.backend.prefer_provider(provider, ours));
+        preferred.map_err(LeviathError::from)
+    }
+
+    fn withdraw(&self, provider: &str) -> Result<(), LeviathError> {
+        let withdrawn = self
+            .0
+            .runtime
+            .block_on(self.0.backend.withdraw_provider(provider.to_string()));
+        withdrawn.map_err(LeviathError::from)
+    }
+
+    fn dropped(&self, provider: &str) {
+        let what = "a provider it took out of Leviath's preference";
+        self.0.record_in_settings(what, &mut |settings| {
+            settings.drop_preferred(provider);
+        });
+    }
+
     fn remember(&self, status: BackendStatus) {
         *self
             .0
@@ -224,7 +256,9 @@ impl Service {
     }
 
     /// ForgetKey: forget PolyWright's copy of `provider`'s key or sign-in,
-    /// and Leviath's when it can serve; say when Leviath may still hold one.
+    /// and Leviath's when it can serve, checking Leviath first when it was
+    /// never checked (`polywright key --forget`); say when Leviath may
+    /// still hold one.
     pub(crate) fn forget_provider(self: &Arc<Self>, provider: String) {
         self.spawn_provider(
             provider,
@@ -233,6 +267,9 @@ impl Service {
                     Ok(entry) => entry,
                     Err(message) => return Ended::Refused(None, message),
                 };
+                if service.last_backend() == BackendStatus::Unknown {
+                    service.probe_backend();
+                }
                 if let Err(error) = service.credentials.forget(provider) {
                     tracing::warn!(%error, "a key could not be forgotten");
                     let message = commands::key_not_forgotten(entry);
@@ -243,6 +280,9 @@ impl Service {
                         let forgotten = service
                             .runtime
                             .block_on(service.backend.forget_key(provider.to_string()));
+                        if forgotten.is_ok() {
+                            commands::withdraw(&WorkerOps(service), provider);
+                        }
                         forgotten.err().map(|error| {
                             tracing::info!(%error, "Leviath kept its copy of a key");
                             service.refusal_text(error, commands::leviath_keeps_key(entry))
@@ -361,7 +401,7 @@ impl Service {
             .block_on(self.backend.fill_default(provider.to_string()))
         {
             Ok(change) => {
-                self.took(&change, true);
+                commands::settle(&WorkerOps(self), provider, change);
                 true
             }
             Err(error) => {
@@ -390,6 +430,7 @@ impl Service {
                 service.reasoner.forget_credentials();
                 match signed_out {
                     Ok(()) => {
+                        commands::withdraw(&WorkerOps(service), provider);
                         service.recheck_after_removal();
                         Ended::Done(None)
                     }

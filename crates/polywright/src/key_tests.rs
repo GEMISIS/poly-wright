@@ -282,3 +282,141 @@ fn a_key_kept_by_polywright_says_why_leviath_did_not_take_it() {
          OPENROUTER_API_KEY.\n"
     );
 }
+
+fn forgetting(events: Vec<Event>) -> FakeService {
+    FakeService::new(
+        move |command| match command {
+            Command::ForgetKey(_) => events.clone(),
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    )
+}
+
+fn forget_with(service: &FakeService) -> (anyhow::Result<()>, String, String) {
+    let link = service.link();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let result = forget(openrouter(), &link, &|| service.wait(), &mut out, &mut err);
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    (result, text(out), text(err))
+}
+
+fn done(note: Option<&str>) -> Event {
+    Event::ProviderDone {
+        provider: "openrouter".to_string(),
+        note: note.map(str::to_string),
+    }
+}
+
+#[test]
+fn forgetting_a_key_says_what_came_of_it() {
+    let gone = ProviderCredential::Missing {
+        detail: "none".to_string(),
+    };
+    let kept = provider_commands::leviath_keeps_key(openrouter());
+    let service = forgetting(vec![
+        Event::Notice {
+            level: NoticeLevel::Info,
+            text: "Leviath was checked".to_string(),
+        },
+        Event::Notice {
+            level: NoticeLevel::Warning,
+            text: kept.clone(),
+        },
+        // Another provider's answer is not this one's.
+        Event::ProviderDone {
+            provider: "codex".to_string(),
+            note: None,
+        },
+        Event::Setup(report(gone.clone())),
+        done(Some(&kept)),
+    ]);
+    let (result, out, err) = forget_with(&service);
+    result.unwrap();
+    assert_eq!(
+        *service.commands.borrow(),
+        [Command::ForgetKey("openrouter".to_string())]
+    );
+    assert_eq!(
+        out,
+        format!("Removed PolyWright's copy of the OpenRouter key. {kept}\n")
+    );
+    assert_eq!(
+        err, "note: Leviath was checked\n",
+        "the warning is said once, in out"
+    );
+    let env = found(KeyOrigin::Environment("OPENROUTER_API_KEY".to_string()));
+    let (_, out, _) = forget_with(&forgetting(vec![Event::Setup(report(env)), done(None)]));
+    assert!(out.contains("still set by OPENROUTER_API_KEY"), "{out}");
+    let file = found(KeyOrigin::LeviathFile);
+    let (_, out, _) = forget_with(&forgetting(vec![Event::Setup(report(file)), done(None)]));
+    assert_eq!(
+        out,
+        "Removed the OpenRouter key from PolyWright, but it is still in Leviath's credentials file.\n"
+    );
+    let (_, out, _) = forget_with(&forgetting(vec![Event::Setup(report(gone)), done(None)]));
+    assert_eq!(
+        out,
+        "Removed the OpenRouter key from Leviath and PolyWright.\n"
+    );
+}
+
+#[test]
+fn a_forget_whose_service_stops_or_whose_output_closes_fails() {
+    let service = FakeService::silent(Vec::new());
+    let link = service.link();
+    service.stop();
+    let stopped = forget(
+        openrouter(),
+        &link,
+        &|| service.wait(),
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(stopped.unwrap_err().to_string(), headless::SERVICE_STOPPED);
+    let note = Event::Notice {
+        level: NoticeLevel::Info,
+        text: "checked".to_string(),
+    };
+    let service = forgetting(vec![note, done(None)]);
+    let link = service.link();
+    let closed = forget(
+        openrouter(),
+        &link,
+        &|| service.wait(),
+        &mut Vec::new(),
+        &mut ClosedPipe,
+    );
+    assert!(closed.is_err());
+    // An answer before any report still says what came of it.
+    let (_, out, _) = forget_with(&forgetting(vec![done(None)]));
+    assert_eq!(
+        out,
+        "Removed the OpenRouter key from Leviath and PolyWright.\n"
+    );
+}
+
+#[test]
+fn a_forget_refused_or_failed_is_an_error() {
+    let refused = Event::Refused {
+        subject: Subject::Provider("openrouter".to_string()),
+        message: "Couldn't forget it".to_string(),
+    };
+    let (result, out, _) = forget_with(&forgetting(vec![refused]));
+    assert_eq!(result.unwrap_err().to_string(), "Couldn't forget it");
+    assert_eq!(out, "");
+    let error = Event::Notice {
+        level: NoticeLevel::Error,
+        text: "a bug".to_string(),
+    };
+    let (result, _, _) = forget_with(&forgetting(vec![error]));
+    assert_eq!(result.unwrap_err().to_string(), "a bug");
+}
+
+#[test]
+fn only_a_key_provider_s_key_is_forgotten() {
+    assert_eq!(key_provider("openrouter").unwrap().id, "openrouter");
+    let err = key_provider("codex").unwrap_err();
+    assert!(err.downcast_ref::<UsageError>().is_some());
+    assert!(key_provider("meta").is_err());
+}

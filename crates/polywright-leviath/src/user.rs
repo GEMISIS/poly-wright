@@ -84,6 +84,26 @@ pub fn prefer_now(
     runtime().block_on(prefer_provider(None, parts, provider, by_polywright))
 }
 
+/// Take `provider` out of Leviath's provider preference through a settings
+/// server, after its key or sign-in was taken away: out of the order, the
+/// default moving to the best provider left when it was the default. Only
+/// for a provider PolyWright added, which the caller checks.
+pub async fn withdraw_provider(
+    lev: Option<&Path>,
+    parts: &LeviathParts,
+    provider: &str,
+) -> Result<(), BackendError> {
+    let session = AdminSession::open(lev, parts, "withdraw").await?;
+    let withdrawn = preference::withdraw(session.client(), provider, parts.timings.request).await;
+    session.close().await;
+    withdrawn
+}
+
+/// [`withdraw_provider`], blocking.
+pub fn withdraw_now(parts: &LeviathParts, provider: &str) -> Result<(), BackendError> {
+    runtime().block_on(withdraw_provider(None, parts, provider))
+}
+
 /// Fill an empty provider preference through a settings server: when
 /// nothing but PolyWright's own providers is set up, the order is empty and
 /// the default provider is not set up, the best connected shown provider

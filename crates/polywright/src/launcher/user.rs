@@ -60,6 +60,9 @@ pub trait ProviderSettings: Send + Sync {
         provider: &str,
         open: &dyn Fn(String),
     ) -> Result<PreferenceChange, LeviathError>;
+    /// Take `provider` out of the preference, the default moving to the
+    /// best provider left when it was the default.
+    fn withdraw(&self, provider: &str) -> Result<(), LeviathError>;
     /// Forget `provider`'s sign-in.
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError>;
     /// Take `provider`'s key out of Leviath's settings.
@@ -107,6 +110,27 @@ impl ProviderOps for LauncherOps<'_> {
 
     fn took(&self, change: &PreferenceChange) {
         self.0.took(change);
+    }
+
+    fn by_polywright(&self) -> Vec<String> {
+        self.0.settings_or_default().preferred_by_polywright
+    }
+
+    fn prefer(
+        &self,
+        provider: &str,
+        by_polywright: &[String],
+    ) -> Result<PreferenceChange, LeviathError> {
+        self.0.parts.providers.prefer(provider, by_polywright)
+    }
+
+    fn withdraw(&self, provider: &str) -> Result<(), LeviathError> {
+        self.0.parts.providers.withdraw(provider)
+    }
+
+    fn dropped(&self, provider: &str) {
+        self.0
+            .record(&mut |settings| settings.drop_preferred(provider));
     }
 
     fn remember(&self, status: BackendStatus) {
@@ -218,9 +242,16 @@ impl Launcher {
 
     /// Record what PolyWright put into Leviath's provider preference.
     fn took(&self, change: &PreferenceChange) {
+        self.record(&mut |settings| settings.record_preferred(&change.added));
+    }
+
+    /// Save the settings as `change` leaves them, when it says they
+    /// changed: what PolyWright put into or took out of Leviath's provider
+    /// preference.
+    fn record(&self, change: &mut dyn FnMut(&mut UserSettings) -> bool) {
         match self.parts.settings.load() {
             Ok(mut settings) => {
-                if settings.record_preferred(&change.added)
+                if change(&mut settings)
                     && let Err(error) = self.parts.settings.save(&settings)
                 {
                     tracing::warn!(%error, "what PolyWright preferred could not be saved");
@@ -311,6 +342,9 @@ impl Launcher {
         let note = match self.runner_serves() {
             true => {
                 let kept = self.parts.providers.forget_key(provider).err();
+                if kept.is_none() {
+                    commands::withdraw(&LauncherOps(self), provider);
+                }
                 self.recheck();
                 kept.map(|error| {
                     tracing::info!(%error, "Leviath kept its copy of a key");
@@ -343,7 +377,7 @@ impl Launcher {
         let open = |url: String| early(LauncherEvent::OpenInBrowser { url });
         match self.parts.providers.sign_in(provider, &open) {
             Ok(change) => {
-                self.took(&change);
+                commands::settle(&LauncherOps(self), provider, change);
                 self.recheck();
                 self.done(provider, None)
             }
@@ -364,6 +398,7 @@ impl Launcher {
         };
         match self.parts.providers.sign_out(provider) {
             Ok(()) => {
+                commands::withdraw(&LauncherOps(self), provider);
                 self.recheck();
                 self.done(provider, None)
             }
@@ -391,7 +426,7 @@ impl Launcher {
             let offered = commands::offer_own_keys(&LauncherOps(self), None);
             let filled = match self.parts.providers.fill_default(provider) {
                 Ok(change) => {
-                    self.took(&change);
+                    commands::settle(&LauncherOps(self), provider, change);
                     true
                 }
                 Err(error) => {

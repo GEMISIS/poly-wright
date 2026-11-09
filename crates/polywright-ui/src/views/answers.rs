@@ -1,7 +1,9 @@
 //! The ways to answer a specialist's request, the same in the permission
 //! dialog and on a task's card: **Deny ▾** and **Allow ▾**, each a split
-//! button. Allow's menu holds the scopes the request offers ("for the rest
-//! of this step", "for the rest of this task"); Deny's holds "Deny and tell
+//! button. Allow's menu holds the scopes the request offers, each as the
+//! backend words what it covers ("Allow npm test for this run": for a
+//! compound command that may be only part of it), or else "for the rest of
+//! this step" or "for the rest of this task"; Deny's holds "Deny and tell
 //! it why". "Allow everything from now on" lets agents run commands without
 //! asking, after the same confirmation Settings asks for, and allows this
 //! request for the rest of its task.
@@ -70,12 +72,18 @@ pub(crate) struct AnswersUi {
     pub(crate) chosen: std::collections::BTreeMap<TaskId, String>,
 }
 
-/// The wider scopes `request` offers, as menu labels with their words.
-pub(crate) fn scopes(request: &NeedsInput) -> Vec<(&'static str, &'static str)> {
+/// The wider scopes `request` offers, as menu labels with their words:
+/// the backend's own label, which says what the scope covers, when it says
+/// more than the word; else PolyWright's.
+pub(crate) fn scopes(request: &NeedsInput) -> Vec<(&'static str, String)> {
     SCOPES
         .iter()
-        .copied()
-        .filter(|(id, _)| request.offers(id))
+        .filter_map(|(id, ours)| {
+            let option = request.options.iter().find(|option| option.id == *id)?;
+            let label = option.label.trim();
+            let said = !label.is_empty() && label != *id;
+            Some((*id, if said { label } else { ours }.to_string()))
+        })
         .collect()
 }
 
@@ -85,7 +93,7 @@ pub(crate) struct Buttons<'a> {
     /// Allow's label.
     pub(crate) allow: &'a str,
     /// The scopes in Allow's menu.
-    pub(crate) scopes: &'a [(&'static str, &'static str)],
+    pub(crate) scopes: &'a [(&'static str, String)],
     /// Whether Allow's menu ends with [`ALLOW_ALL`].
     pub(crate) allow_all: bool,
     /// How big the buttons are.
@@ -108,7 +116,11 @@ pub(crate) struct Drawn {
 /// **Deny ▾** and **Allow ▾**, laid out right to left in a right-to-left
 /// `ui`, so Allow ends the row.
 pub(crate) fn buttons(ui: &mut Ui, buttons: &Buttons<'_>) -> Drawn {
-    let mut items: Vec<&str> = buttons.scopes.iter().map(|(_, label)| *label).collect();
+    let mut items: Vec<&str> = buttons
+        .scopes
+        .iter()
+        .map(|(_, label)| label.as_str())
+        .collect();
     if buttons.allow_all {
         items.push(ALLOW_ALL);
     }

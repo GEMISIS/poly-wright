@@ -2957,6 +2957,11 @@ fn the_working_agents_report_what_they_changed_beyond_their_focus() {
     let summary = terminal(coder);
     let prompt = summary["system_prompt"].as_str().expect("a prompt");
     assert!(prompt.contains("- beyond_focus: each file you changed outside `focus`"));
+    // Caveats are about this change only, never the discussion again.
+    assert!(prompt.contains("- caveats: only what the user must act on or know about THIS change"));
+    assert!(
+        prompt.contains("Never restate the request, the\n  task, the discussion or earlier chat")
+    );
     let fields = &summary["output"]["schema"]["properties"];
     assert_eq!(
         fields["beyond_focus"]["items"]["required"],
@@ -3724,11 +3729,21 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     ] {
         assert!(words.contains(phrase), "{phrase:?} in {words}");
     }
-    // Its answer is the panel's id and title, never its spec.
+    // Its answer is the panel's id and title, never its spec, with what
+    // its brief asked for that the panel leaves out.
     let schema = &writer["output"]["schema"];
     assert_eq!(
         properties(schema),
-        BTreeSet::from(["id".to_string(), "title".to_string()])
+        BTreeSet::from([
+            "id".to_string(),
+            "title".to_string(),
+            "left_out".to_string()
+        ])
+    );
+    let words = writer["system_prompt"].as_str().unwrap();
+    assert!(
+        words.contains("never drop it\n   silently: add \"left_out\""),
+        "{words}"
     );
     check(
         schema,
@@ -3739,6 +3754,8 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     assert_eq!(schema["properties"]["id"]["pattern"], "^[a-z0-9-]{1,64}$");
     // It writes no file of its own, and only the plan stage asks the user.
     assert_eq!(graph["tool_permissions"]["write_file"], "deny");
+    // Its look only draws and judges a preview, so it never asks.
+    assert_eq!(graph["tool_permissions"]["items__look_panel"], "allow");
     assert!(tools_of(designer_stage(graph, "plan")).contains(&"ask_user_choice"));
     assert!(
         !tools_of(writer)

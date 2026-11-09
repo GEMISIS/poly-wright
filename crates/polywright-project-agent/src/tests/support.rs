@@ -826,6 +826,9 @@ impl Backend for TestBackend {
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
         self.inner.prefer_provider(provider, by_polywright)
     }
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.withdraw_provider(provider)
+    }
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
         self.inner.forget_key(provider)
     }

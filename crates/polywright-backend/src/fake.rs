@@ -94,6 +94,8 @@ pub enum FakeBackendCall {
         /// What PolyWright had added to the preference.
         by_polywright: Vec<String>,
     },
+    /// `withdraw_provider`, with the provider.
+    WithdrawProvider(String),
     /// `forget_key`, with the provider.
     ForgetKey(String),
     /// `sign_out`, with the provider.
@@ -217,6 +219,7 @@ struct Replies {
     prefer: VecDeque<PreferenceReply>,
     fill: VecDeque<PreferenceReply>,
     forget: VecDeque<DoneReply>,
+    withdraw: VecDeque<DoneReply>,
     sign_out: VecDeque<DoneReply>,
     states: VecDeque<StatesReply>,
     install: VecDeque<DoneReply>,
@@ -328,6 +331,12 @@ impl FakeBackend {
     /// Queue an answer to `fill_default`.
     pub fn on_fill_default(&self, reply: PreferenceReply) -> &Self {
         self.replies().fill.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `withdraw_provider`.
+    pub fn on_withdraw_provider(&self, reply: DoneReply) -> &Self {
+        self.replies().withdraw.push_back(reply);
         self
     }
 
@@ -647,6 +656,12 @@ impl Backend for FakeBackend {
             by_polywright,
         });
         let reply = next(&mut self.replies().prefer, Ok(preferred()));
+        Box::pin(async move { reply })
+    }
+
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::WithdrawProvider(provider));
+        let reply = next(&mut self.replies().withdraw, Ok(()));
         Box::pin(async move { reply })
     }
 

@@ -148,26 +148,36 @@ pub fn is_read_tool(tool: &str) -> bool {
     tool.strip_prefix(&prefix).is_some_and(reads_only)
 }
 
+/// Whether `tool`, as a stage names it, is one of the store's tools whose
+/// call can be taken back or changes nothing (a two-way door): each that
+/// only reads ([`is_read_tool`]), and the look, whose only effect is
+/// drawing the run's own panel and judging the picture. The store's
+/// writes and proposals are not: they go to the run's desk and land in
+/// the project.
+pub fn is_two_way_tool(tool: &str) -> bool {
+    is_read_tool(tool) || tool == tool_name(LOOK_TOOL)
+}
+
 /// `allow` with the store's tools a stage of `graph` is given that go
 /// without asking, for a spawn's launch to allow: each that only reads
-/// ([`is_read_tool`]), and each of the store's writes, all staged on the
-/// run's desk and reversible, that the stage giving it, or else the graph,
-/// already marks `"allow"` in its `tool_permissions`. Never the look,
-/// which draws and spends, nor anything the graph does not allow.
+/// ([`is_read_tool`]), and each other store tool (its writes, all staged
+/// on the run's desk and reversible, and the look, which only draws and
+/// judges a preview) that the stage giving it, or else the graph, already
+/// marks `"allow"` in its `tool_permissions`. Never anything the graph
+/// does not allow.
 ///
 /// Leviath asks before any MCP tool by default and lets a graph's
 /// `tool_permissions` only tighten that, so a launch's allow is the one
 /// way to let them through; a fan-out's workers inherit it.
 pub fn launch_allows(graph: &Value, mut allow: Vec<String>) -> Vec<String> {
-    let (store, look) = (tool_name(""), tool_name(LOOK_TOOL));
+    let store = tool_name("");
     let says =
         |owner: &Value, tool: &str| owner["tool_permissions"][tool].as_str().map(str::to_owned);
     for stage in graph["stages"].as_array().into_iter().flatten() {
         let given = stage["tools"].as_array().into_iter().flatten();
         for tool in given.filter_map(Value::as_str) {
             let said = says(stage, tool).or_else(|| says(graph, tool));
-            let write =
-                tool.starts_with(&store) && tool != look && said.as_deref() == Some("allow");
+            let write = tool.starts_with(&store) && said.as_deref() == Some("allow");
             if (is_read_tool(tool) || write) && !allow.iter().any(|known| known == tool) {
                 allow.push(tool.to_string());
             }

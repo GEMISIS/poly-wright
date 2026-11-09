@@ -1,4 +1,5 @@
-//! `polywright key [--provider ID] < FILE`: store a provider's API key.
+//! `polywright key [--provider ID] < FILE`: store a provider's API key;
+//! `polywright key --forget [--provider ID]`: take it away again.
 //!
 //! The key is read from stdin, which must be a pipe or a file: a key typed at
 //! the terminal would be echoed, so that is refused. It is wrapped in a
@@ -17,14 +18,22 @@
 //! follows the store and says where the key went: to Leviath, for
 //! specialists too, or to PolyWright's own storage, and why Leviath did not
 //! take it. It fails when PolyWright finds no key.
+//!
+//! `--forget` sends [`Command::ForgetKey`], the command Settings sends:
+//! PolyWright's copy goes, and Leviath's when it can serve. It reads no
+//! stdin, waits for the provider's answer, and says what came of it:
+//! removed from both, still set by an environment variable, or what could
+//! not be removed.
 
 use std::io::{BufRead, Write};
 
 use anyhow::Context;
+use polywright_core::capability::ProviderAuth;
 use polywright_core::provider_commands;
 use polywright_core::providers::ProviderEntry;
 use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderCredential, SetupReport};
-use polywright_core::{Command, Secret, WorkerLink};
+use polywright_core::worker::{NoticeLevel, Subject};
+use polywright_core::{Command, Event, Secret, WorkerLink};
 
 use crate::UsageError;
 use crate::headless;
@@ -118,6 +127,123 @@ pub fn stored_text(entry: &ProviderEntry, report: &SetupReport) -> anyhow::Resul
         Some(ProviderCredential::Grant { .. }) | None => {
             anyhow::bail!("the key was stored, but PolyWright still finds none")
         }
+    }
+}
+
+/// The key provider `id` names, for `--forget`, or a [`UsageError`] when
+/// the catalog does not show it or it signs in instead.
+pub fn key_provider(id: &str) -> anyhow::Result<&'static ProviderEntry> {
+    let entry = provider(id)?;
+    match entry.auth {
+        ProviderAuth::ApiKey => Ok(entry),
+        _ => Err(UsageError(format!(
+            "{} connects with a sign-in, not a key: sign out in Settings › Providers",
+            entry.name
+        ))
+        .into()),
+    }
+}
+
+/// Forget `entry`'s key through the service on `link`, the way Settings
+/// does, and write what came of it to `out`. Notes the service sends on the
+/// way go to `err`; a refusal is the error.
+pub fn forget(
+    entry: &ProviderEntry,
+    link: &WorkerLink,
+    wait: &dyn Fn(),
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> anyhow::Result<()> {
+    headless::send(link, Command::ForgetKey(entry.id.to_string()))?;
+    let mut waiting = ForgetWait {
+        entry,
+        report: None,
+        said: None,
+        err,
+    };
+    headless::pump(link, wait, &mut waiting)?;
+    headless::write_text(out, &waiting.said.unwrap_or_default())
+}
+
+/// Waits for the provider's answer to a forget, keeping the last setup
+/// report before it.
+struct ForgetWait<'a> {
+    entry: &'a ProviderEntry,
+    report: Option<SetupReport>,
+    /// What to say, once the provider's answer came.
+    said: Option<String>,
+    err: &'a mut dyn Write,
+}
+
+impl headless::Listener for ForgetWait<'_> {
+    fn event(&mut self, event: Event) -> anyhow::Result<()> {
+        match event {
+            Event::Setup(report) => self.report = Some(report),
+            Event::ProviderDone { provider, note } if provider == self.entry.id => {
+                let report = self.report.as_ref();
+                self.said = Some(forgotten_text(self.entry, report, note.as_deref()));
+            }
+            Event::Refused {
+                subject: Subject::Settings | Subject::Provider(_),
+                message,
+            } => anyhow::bail!("{message}"),
+            Event::Notice {
+                level: NoticeLevel::Error,
+                text,
+            } => anyhow::bail!("{text}"),
+            // A warning comes again as the answer's note, said once at the
+            // end.
+            Event::Notice {
+                level: NoticeLevel::Info,
+                text,
+            } => {
+                let line = format!("{}: {text}\n", headless::notice_prefix(NoticeLevel::Info));
+                headless::write_text(self.err, &line)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn between(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn done(&self) -> bool {
+        self.said.is_some()
+    }
+}
+
+/// What to say once `entry`'s key was forgotten, from the report that
+/// followed and the answer's `note`: removed from both; removed, but an
+/// environment variable still sets it; or what could not be removed.
+pub fn forgotten_text(
+    entry: &ProviderEntry,
+    report: Option<&SetupReport>,
+    note: Option<&str>,
+) -> String {
+    let rows = report.into_iter().flat_map(|report| &report.providers);
+    let state = rows
+        .into_iter()
+        .find(|row| row.id == entry.id)
+        .map(|row| &row.state);
+    let name = entry.name;
+    match (state, note) {
+        (
+            Some(ProviderCredential::Key {
+                origin: KeyOrigin::Environment(variable),
+            }),
+            _,
+        ) => format!(
+            "Removed the {name} key from Leviath and PolyWright, but it is still set by \
+             {variable}: unset it to stop using it.\n"
+        ),
+        (_, Some(note)) => format!("Removed PolyWright's copy of the {name} key. {note}\n"),
+        (Some(ProviderCredential::Key { origin }), None) => format!(
+            "Removed the {name} key from PolyWright, but it is still in {}.\n",
+            origin_text(origin)
+        ),
+        _ => format!("Removed the {name} key from Leviath and PolyWright.\n"),
     }
 }
 

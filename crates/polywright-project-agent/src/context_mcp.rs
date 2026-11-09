@@ -1178,7 +1178,7 @@ mod model;
 mod parts;
 mod specs;
 mod written;
-pub use specs::{is_read_tool, launch_allows};
+pub use specs::{is_read_tool, is_two_way_tool, launch_allows};
 pub use written::{NoPlan, no_plan_of, was_written};
 
 #[cfg(test)]

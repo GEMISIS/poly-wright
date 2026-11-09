@@ -413,4 +413,7 @@ fn what_polywright_preferred_is_recorded_once_each() {
     assert!(!settings.record_preferred(&["openrouter".to_string()]));
     assert!(settings.record_preferred(&["codex".to_string(), "openrouter".to_string()]));
     assert_eq!(settings.preferred_by_polywright, ["openrouter", "codex"]);
+    assert!(settings.drop_preferred("openrouter"));
+    assert!(!settings.drop_preferred("openrouter"));
+    assert_eq!(settings.preferred_by_polywright, ["codex"]);
 }

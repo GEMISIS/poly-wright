@@ -252,7 +252,7 @@ async fn a_fresh_home_gets_the_shared_provider_as_its_default() {
         writes(&mock),
         vec![
             json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "openrouter" } }),
+            json!({ "set": { "defaultProvider": "openrouter", "providerOrder": ["openrouter"] } }),
         ]
     );
 }
@@ -274,7 +274,7 @@ async fn filling_makes_the_provider_asked_about_the_default() {
     );
     assert_eq!(
         writes(&mock),
-        vec![json!({ "set": { "defaultProvider": "codex" } })]
+        vec![json!({ "set": { "defaultProvider": "codex", "providerOrder": ["codex"] } })]
     );
 }
 
@@ -482,4 +482,138 @@ async fn preferring_is_refused_without_a_key_or_when_leviath_refuses() {
             "unknown provider (BAD_USER_INPUT)".into()
         ))
     );
+}
+
+// ─── whole sequences, as the user meets them ─────────────────────────────────
+
+/// The first fill, then a second provider connected and added: what each
+/// write was, the second answer's change, and the final order.
+async fn sequence(first: &str, second: &str, ours: &[&str]) -> (Vec<Value>, PreferenceChange) {
+    let (mock, client) = server().await;
+    mock.on("PolywrightConfig", config(&[], "anthropic", &[first], &[]))
+        .on(
+            "PolywrightConfig",
+            config(&[first], first, &[first, second], &[]),
+        )
+        .on("PolywrightUpdateConfig", updated());
+    let filled = fill_default(&client, first, T).await.expect("filled");
+    assert_eq!(filled.added, names(&[first]));
+    let left = fill_default(&client, second, T).await.expect("read");
+    assert_eq!(left, unchanged(left_out(&[first])), "never a second fill");
+    let added = prefer(&client, second, &names(ours), T)
+        .await
+        .expect("added");
+    (writes(&mock), added)
+}
+
+#[tokio::test]
+async fn a_key_then_a_sign_in_prefers_both_best_first() {
+    let (writes, added) = sequence("openrouter", "codex", &["openrouter"]).await;
+    assert_eq!(added, added_(&["codex"]));
+    assert_eq!(
+        writes,
+        vec![
+            json!({ "set": { "defaultProvider": "openrouter", "providerOrder": ["openrouter"] } }),
+            json!({ "set": { "providerOrder": ["openrouter", "codex"] } }),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_sign_in_then_a_key_still_puts_openrouter_first() {
+    let (writes, added) = sequence("codex", "openrouter", &["codex"]).await;
+    assert_eq!(added, added_(&["openrouter"]));
+    assert_eq!(
+        writes,
+        vec![
+            json!({ "set": { "defaultProvider": "codex", "providerOrder": ["codex"] } }),
+            json!({ "set": { "providerOrder": ["openrouter", "codex"] } }),
+        ]
+    );
+}
+
+fn added_(names_: &[&str]) -> PreferenceChange {
+    added(preferred(), names_)
+}
+
+#[tokio::test]
+async fn a_user_managed_order_keeps_its_entries_first() {
+    let (mock, client) = server().await;
+    let theirs = || config(&["openai"], "anthropic", &["openai", "openrouter"], &[]);
+    mock.on("PolywrightConfig", theirs())
+        .on("PolywrightConfig", theirs())
+        .on(
+            "PolywrightConfig",
+            config(
+                &["openai", "openrouter"],
+                "anthropic",
+                &["openai", "openrouter", "codex"],
+                &[],
+            ),
+        )
+        .on("PolywrightUpdateConfig", updated());
+    let kept = fill_default(&client, "openrouter", T).await.expect("read");
+    assert!(kept.added.is_empty(), "the user's order is never filled");
+    prefer(&client, "openrouter", &[], T).await.expect("added");
+    prefer(&client, "codex", &names(&["openrouter"]), T)
+        .await
+        .expect("added");
+    assert_eq!(
+        writes(&mock),
+        vec![
+            json!({ "set": { "providerOrder": ["openai", "openrouter"] } }),
+            json!({ "set": { "providerOrder": ["openai", "openrouter", "codex"] } }),
+        ]
+    );
+}
+
+#[test]
+fn a_provider_taken_away_leaves_the_order_and_the_default_moves_to_the_best_left() {
+    // Out of the order; the default moves to the first set-up one left.
+    let both = shape(&["openrouter", "codex"], "openrouter", &["codex"], &[]);
+    assert_eq!(
+        withdrawn(&both, "openrouter"),
+        Some(json!({ "set": { "providerOrder": ["codex"], "defaultProvider": "codex" } }))
+    );
+    // Not the default: only the order changes, the user's entries stay.
+    let theirs = shape(
+        &["openai", "openrouter", "codex"],
+        "openai",
+        &["openai"],
+        &[],
+    );
+    assert_eq!(
+        withdrawn(&theirs, "codex"),
+        Some(json!({ "set": { "providerOrder": ["openai", "openrouter"] } }))
+    );
+    // An empty order: the default moves to the best set-up shown provider.
+    let alone = shape(&[], "codex", &["codex", "openrouter", "meta"], &[]);
+    assert_eq!(
+        withdrawn(&alone, "codex"),
+        Some(json!({ "set": { "defaultProvider": "openrouter" } }))
+    );
+    // Nothing left to move to, or nothing to change: nothing is written.
+    assert_eq!(withdrawn(&shape(&[], "codex", &[], &[]), "codex"), None);
+    assert_eq!(withdrawn(&shape(&[], "openai", &[], &[]), "codex"), None);
+}
+
+#[tokio::test]
+async fn withdrawing_writes_only_a_change() {
+    let (mock, client) = server().await;
+    mock.on(
+        "PolywrightConfig",
+        config(&["openrouter", "codex"], "openrouter", &["openrouter"], &[]),
+    )
+    .on("PolywrightUpdateConfig", updated());
+    assert_eq!(withdraw(&client, "codex", T).await, Ok(()));
+    assert_eq!(withdraw(&client, "anthropic", T).await, Ok(()));
+    assert_eq!(
+        writes(&mock),
+        vec![json!({ "set": { "providerOrder": ["openrouter"] } })]
+    );
+    // A config that cannot be read changes nothing.
+    let (mock, client) = server().await;
+    mock.on("PolywrightConfig", gql_error("INTERNAL", "down"));
+    assert!(withdraw(&client, "codex", T).await.is_err());
+    assert!(writes(&mock).is_empty());
 }

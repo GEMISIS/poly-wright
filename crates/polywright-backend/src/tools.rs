@@ -936,6 +936,11 @@ pub struct PanelsDesigned {
     /// Anything the user should know, such as a file a panel waits for.
     #[serde(default)]
     pub notes: String,
+    /// What the request asked for that no panel includes, each with why
+    /// ("a type column: the item kind has no type field"), so the asker
+    /// is never left to find it missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// A panel the designer wrote.

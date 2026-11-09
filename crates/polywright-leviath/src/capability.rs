@@ -121,6 +121,15 @@ impl LeviathBackend {
         filled
     }
 
+    /// [`polywright_backend::Backend::withdraw_provider`].
+    pub(crate) async fn unprefer(&self, provider: &str) -> Result<(), BackendError> {
+        let session = self.admin().await?;
+        let withdrawn =
+            preference::withdraw(session.client(), provider, self.parts.timings.request).await;
+        session.close().await;
+        withdrawn
+    }
+
     /// [`polywright_backend::Backend::forget_key`].
     /// The key is taken out in one settings session, then the catalog is
     /// refreshed on the window's own sidecar, as after sharing one, so the

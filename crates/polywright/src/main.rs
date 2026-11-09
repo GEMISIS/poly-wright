@@ -276,6 +276,10 @@ impl launcher::ProviderSettings for LeviathSettings {
         polywright_leviath::connect_now(&self.parts(), &how, None, open).map_err(LeviathError::from)
     }
 
+    fn withdraw(&self, provider: &str) -> Result<(), LeviathError> {
+        polywright_leviath::withdraw_now(&self.parts(), provider).map_err(LeviathError::from)
+    }
+
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError> {
         polywright_leviath::sign_out_now(&self.parts(), provider).map_err(LeviathError::from)
     }
