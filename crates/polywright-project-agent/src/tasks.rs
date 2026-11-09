@@ -557,6 +557,7 @@ impl Service {
         // in the user's order: an agent saved before designs were held to
         // that may still name one.
         crate::bare_names::bare_models(&mut graph);
+        self.partition_reviews(&definition.roles, &mut graph);
         self.note_output(&task, &graph);
         let request = TaskRequest {
             task: task.clone(),

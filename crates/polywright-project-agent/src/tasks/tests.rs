@@ -7,11 +7,11 @@ use polywright_backend::BackendStatus;
 use polywright_core::task::{ChangedFile, FileChange};
 
 use super::*;
-use crate::model_hint::{CHECK_MUSE, with_model_hint};
+use crate::model_hint::{CHECK_MODELS, with_model_hint};
 use crate::task_report::landing_report;
 
 #[test]
-fn a_task_that_cannot_reach_muse_says_to_check_the_meta_key_or_connection() {
+fn a_task_that_cannot_reach_its_model_says_to_check_the_keys_or_connection() {
     let hinted = |message: &str| match with_model_hint(failed(message.to_string())) {
         TaskStatus::Failed { message } => message,
         other => unreachable!("{other:?}"),
@@ -25,12 +25,13 @@ fn a_task_that_cannot_reach_muse_says_to_check_the_meta_key_or_connection() {
         "the request timed out",
     ] {
         let message = hinted(trouble);
-        assert_eq!(message, format!("{} {CHECK_MUSE}", trouble.trim_end()));
+        assert_eq!(message, format!("{} {CHECK_MODELS}", trouble.trim_end()));
         // Said once, however often it passes through.
         assert_eq!(hinted(&message), message);
     }
-    assert!(CHECK_MUSE.contains("Leviath order"));
-    assert!(CHECK_MUSE.contains("no fallback to another model"));
+    assert!(CHECK_MODELS.contains("Leviath order"));
+    assert!(CHECK_MODELS.contains("role lists"));
+    assert!(!CHECK_MODELS.contains("Muse"));
     // Other failures, and other statuses, are left as they are: a provider
     // that refused a setting was reached, key and all.
     assert_eq!(hinted("the tests failed"), "the tests failed");

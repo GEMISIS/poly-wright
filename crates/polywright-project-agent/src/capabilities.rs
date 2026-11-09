@@ -52,7 +52,7 @@ use serde_json::Value;
 use crate::conversation::Outstanding;
 use crate::designing::Ready;
 use crate::service::Service;
-use crate::specialists::{MUSE, describe_needs, user_decision};
+use crate::specialists::{describe_needs, user_decision};
 use crate::task_tools::started as started_words;
 use crate::tasks::{After, Launch, backend_problem};
 use crate::turn::conversation;
@@ -202,9 +202,9 @@ impl Service {
         stage_status(needs, snapshot, &self.unfit_marks())
     }
 
-    /// check_capability: the status in words, led by whether Meta's Muse
-    /// Spark, which the Project Agent runs on, handles the needs, and if
-    /// not, which project specialists do. When no model the user set up
+    /// check_capability: the status in words, led by whether the model the
+    /// Project Agent runs on handles the needs
+    /// ([`Service::own_words`]), and if not, which project specialists do. When no model the user set up
     /// handles them, the user is asked to connect one.
     pub(crate) fn check_capability(
         &self,
@@ -221,9 +221,9 @@ impl Service {
         // The model an agent's stage would run on: the user's order
         // decides the provider, as for every agent's stages.
         let status = self.status_for(&args.needs, &snapshot);
-        let muse = self.muse_words(&args.needs, &snapshot.0);
+        let own = self.own_words(&args.needs, &snapshot.0);
         let makers = self.maker_line(&args.needs);
-        let words = format!("{muse} {}", status_words(&args.needs, &status));
+        let words = format!("{own} {}", status_words(&args.needs, &status));
         let words = match makers.is_empty() {
             true => words,
             false => format!("{words} {makers}"),
@@ -236,48 +236,6 @@ impl Service {
             return Ok(format!("{words} {DECLINED_BEFORE}"));
         }
         Ok(words)
-    }
-
-    /// Whether Meta's Muse Spark, as the backend's catalog describes it,
-    /// handles `needs`, in words for the Project Agent, which runs on it:
-    /// what it can't handle is never the Project Agent's to do, so the
-    /// words name the project specialists whose models can, or say to
-    /// propose one.
-    fn muse_words(&self, needs: &[ContentNeed], models: &[ModelInfo]) -> String {
-        let muse: Vec<&ModelInfo> = models.iter().filter(|model| model.model == MUSE).collect();
-        let unhandled: Vec<ContentNeed> = needs
-            .iter()
-            .filter(|need| {
-                !muse
-                    .iter()
-                    .any(|model| capability::handles(model, std::slice::from_ref(need)))
-            })
-            .cloned()
-            .collect();
-        if unhandled.is_empty() {
-            return format!(
-                "Meta's Muse Spark, which you run on, can {}.",
-                describe_needs(needs)
-            );
-        }
-        let able: Vec<String> = self
-            .project_specialists()
-            .into_iter()
-            .filter(|specialist| uncovered(&specialist.graph, &unhandled, models).is_empty())
-            .map(|specialist| format!("{} (\"{}\")", specialist.name, specialist.id))
-            .collect();
-        let next = match able.is_empty() {
-            true => NO_SPECIALIST_CAN.to_string(),
-            false => format!(
-                "Dispatch a project specialist that can: {}.",
-                able.join(", ")
-            ),
-        };
-        format!(
-            "Meta's Muse Spark, which you run on, can't {}, so never do that step yourself or \
-             hand it to a specialist that runs on Muse alone. {next}",
-            describe_needs(&unhandled)
-        )
     }
 
     /// Hold the dispatch of `specialist` for `call` until a model handles

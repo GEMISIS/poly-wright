@@ -253,7 +253,7 @@ impl Service {
             why: format!("{} reads it", request.transform),
             purpose: None,
         };
-        let model = match self.capability_status(&[need])? {
+        let model = match self.capability_status(std::slice::from_ref(&need))? {
             CapabilityStatus::Available { route } => bare_id(&route.model).to_owned(),
             _ => {
                 return Err(format!(
@@ -283,7 +283,8 @@ impl Service {
             count: None,
             missing: false,
         };
-        let definition = polywright_agents::media_reader::media_reader(&model, schema);
+        let models = self.reader_models(model, &need);
+        let definition = polywright_agents::media_reader::media_reader(&models, schema);
         let launched = self.launch_task(Launch {
             args,
             definition,

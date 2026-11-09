@@ -4,11 +4,11 @@ use std::sync::{Arc, PoisonError};
 
 use polywright_backend::TurnRequest;
 use polywright_core::ConversationId;
-use polywright_core::capability::can_browse;
-use polywright_core::capability::resolve::{MUSE_SPARK, MUSE_WONDER, bare_id};
+use polywright_core::capability::roles::Role;
 use polywright_core::settings::UserSettings;
 
 use crate::capabilities::Snapshot;
+use crate::own_model::role_models;
 use crate::service::Service;
 
 impl Service {
@@ -28,41 +28,40 @@ impl Service {
             .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(snapshot.clone()));
     }
 
-    /// Run the setup interview `id`'s turn `request` on the model chosen
-    /// for the interview ([`Service::interview_model`]): its work is
-    /// clarifying what the user wants. What the model reads is asked of
-    /// that model.
+    /// Run the setup interview `id`'s turn `request` on the models chosen
+    /// for the interview ([`Service::interview_models`]): its work is
+    /// clarifying what the user wants. The turn's model is the list's head,
+    /// its models the whole list; what the model reads is asked of the head.
     pub(crate) fn interview(&self, id: &ConversationId, request: &mut TurnRequest) {
-        let model = self.interview_model(id, &self.user_settings());
-        if model == request.model {
+        let models = self.interview_models(id, &self.user_settings());
+        let head = models.first().cloned().unwrap_or_default();
+        request.models = models;
+        if head == request.model {
             return;
         }
         if !request.input_types.is_empty() {
-            request.input_types = self.model_inputs(&model);
+            request.input_types = self.model_inputs(&head);
         }
-        request.model = model;
+        request.model = head;
     }
 
-    /// The model the setup interview `id` runs on, chosen at its first turn
-    /// and kept, so an interview never changes model part way through:
-    /// Muse Wonder when the user keeps Muse Spark and Leviath (as last read, or read now when it hasn't
-    /// been) has Muse Wonder set up, taking tools with room to
-    /// browse. Otherwise the user's model, quietly.
-    pub(crate) fn interview_model(&self, id: &ConversationId, settings: &UserSettings) -> String {
+    /// The models the setup interview `id` runs on, best first, chosen at
+    /// its first turn and kept, so an interview never changes model part
+    /// way through: the model the user picked, then the open role's models
+    /// that a provider Leviath (as last read, or read now when it hasn't
+    /// been) has set up serves, taking tools with room to browse
+    /// ([`role_models`]).
+    pub(crate) fn interview_models(
+        &self,
+        id: &ConversationId,
+        settings: &UserSettings,
+    ) -> Vec<String> {
         if let Some(chosen) = self.state().interview_models.get(id) {
             return chosen.clone();
         }
-        let deeper = bare_id(&settings.model) == MUSE_SPARK;
-        let wonder = deeper
-            && self.models_known().is_some_and(|snapshot| {
-                snapshot.0.iter().any(|model| {
-                    model.configured && bare_id(&model.model) == MUSE_WONDER && can_browse(model)
-                })
-            });
-        let chosen = match wonder {
-            true => MUSE_WONDER.to_string(),
-            false => settings.model.clone(),
-        };
+        let known = self.models_known();
+        let models = known.as_ref().map(|snapshot| snapshot.0.as_slice());
+        let chosen = role_models(settings.model_override(), Role::Open, models, true);
         let mut state = self.state();
         state.interview_models.insert(id.clone(), chosen.clone());
         chosen

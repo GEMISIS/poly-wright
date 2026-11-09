@@ -830,7 +830,7 @@ fn picks_name_themselves_and_say_why() {
     let reads = need("look", &["image/*"], &[], true);
     assert_eq!(
         reason(&reads, &pick(META, MUSE_SPARK)),
-        "look runs on Muse Spark, on your provider order: it reads image/*."
+        "look runs on the defined role's models, muse-spark-1.3 first: it reads image/*."
     );
 }
 

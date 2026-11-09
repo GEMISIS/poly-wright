@@ -214,7 +214,8 @@ pub(crate) fn section(uses: &[MediaUse], snapshot: &Snapshot, unfit: &UnfitMarks
     }
     let _ = write!(
         text,
-        "Text is read and written on Muse Spark.\n{MEDIA_RULE}"
+        "Text is read and written on the role lists: each text stage names a `model_role` \
+         (defined, open, review, design, vision, fast).\n{MEDIA_RULE}"
     );
     text
 }
@@ -277,7 +278,9 @@ impl Service {
     /// design uses as evidence for each stage's model choices.
     pub(crate) fn resolved_models(&self) -> String {
         self.media_text().unwrap_or_else(|| {
-            "This project's kinds keep no media: every stage runs on Muse Spark.".to_string()
+            "This project's kinds keep no media: every stage runs on a role list, named by its \
+             `model_role` (defined, open, review, design, vision, fast)."
+                .to_string()
         })
     }
 }
