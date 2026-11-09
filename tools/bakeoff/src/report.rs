@@ -111,6 +111,23 @@ pub fn markdown(report: &Report) -> String {
         {
             md.push('\n');
         }
+        for (heading, lines) in [
+            (
+                "Tie-band ordering (not head swaps)",
+                &role.choice.band_notes,
+            ),
+            (
+                "Not in the proposed order, or placed late",
+                &role.choice.held_back,
+            ),
+        ] {
+            if !lines.is_empty() {
+                md.push_str(&format!("\n**{heading}:**\n\n"));
+                for line in lines {
+                    md.push_str(&format!("- {line}\n"));
+                }
+            }
+        }
         let failures: Vec<String> =
             role.runs
                 .iter()
@@ -148,13 +165,40 @@ pub fn roles_toml(report: &Report) -> String {
     text
 }
 
-/// Recompute every role's proposed order in `report` from its scores under
-/// `candidates` and `keep`, without running anything.
-pub fn rescore(report: &mut Report, candidates: &Candidates, keep: usize) {
+/// Keep only the roles in `roles` (all when empty) and the models `wants`,
+/// in `report`.
+pub fn select(report: &mut Report, roles: &[String], wants: impl Fn(&str) -> bool) {
+    report
+        .roles
+        .retain(|role| roles.is_empty() || roles.contains(&role.role));
     for role in &mut report.roles {
+        role.scores.retain(|s| wants(&s.model));
+        role.runs.retain(|model, _| wants(model));
+        role.judges.retain(|model, _| wants(model));
+    }
+}
+
+/// Recompute every role's proposed order in `report` from its scores under
+/// `candidates`, `keep` and `max_failure_rate`, without running anything. A
+/// role `candidates` does not list breaks ties by the report's own model
+/// order, and says so.
+pub fn rescore(report: &mut Report, candidates: &Candidates, keep: usize, max_failure_rate: f64) {
+    for role in &mut report.roles {
+        let reported: Vec<String> = role.scores.iter().map(|s| s.model.clone()).collect();
         role.scores.sort_by(|a, b| b.quality.total_cmp(&a.quality));
-        let rules = Rules::for_role(candidates, &role.role, keep);
+        let mut rules = Rules::for_role(candidates, &role.role, keep, max_failure_rate);
+        let unlisted = !candidates.roles.contains_key(&role.role);
+        if unlisted {
+            rules.order = reported;
+        }
         role.choice = score::choose_with(&role.scores, &rules);
+        if unlisted {
+            role.choice.warnings.push(format!(
+                "role `{}` is not in candidates.toml; ties are broken by the report's own \
+                 model order",
+                role.role
+            ));
+        }
     }
 }
 

@@ -49,6 +49,8 @@ pub struct Plan {
     pub candidates: Candidates,
     /// How many entries a proposed list keeps.
     pub keep: usize,
+    /// The failure rate from which a model goes after the others.
+    pub max_failure_rate: f64,
 }
 
 impl Plan {
@@ -64,6 +66,7 @@ impl Plan {
             runs: options.runs,
             candidates: candidates.clone(),
             keep: options.keep,
+            max_failure_rate: options.max_failure_rate,
             ..Plan::default()
         };
         for role in options.selected_roles() {
@@ -676,7 +679,8 @@ pub fn assemble(
         role_report
             .scores
             .sort_by(|a, b| b.quality.total_cmp(&a.quality));
-        let rules = score::Rules::for_role(&plan.candidates, &role, plan.keep);
+        let rules =
+            score::Rules::for_role(&plan.candidates, &role, plan.keep, plan.max_failure_rate);
         role_report.choice = score::choose_with(&role_report.scores, &rules);
         roles.push(role_report);
     }
@@ -787,6 +791,7 @@ mod tests {
             runs: 1,
             candidates: Candidates::default(),
             keep: score::DEFAULT_KEEP,
+            max_failure_rate: score::DEFAULT_MAX_FAILURE_RATE,
         }
     }
 
@@ -973,6 +978,7 @@ mod tests {
             runs: 1,
             candidates: Candidates::default(),
             keep: score::DEFAULT_KEEP,
+            max_failure_rate: score::DEFAULT_MAX_FAILURE_RATE,
         };
         let run = TaskRun {
             task: "fast/a".into(),

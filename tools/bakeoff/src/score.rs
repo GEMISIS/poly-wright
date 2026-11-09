@@ -14,12 +14,17 @@
 //! [`SPEED_FACTOR`] times faster than the head takes it), then by cost
 //! ascending, then by the candidate list's order, alternating family where
 //! the band lets it (never lifting a model over one that scored more than
-//! [`TIE_BAND`] points higher). Models named `candidate_only` are measured
-//! and reported, but are proposed only when they beat every other model by
-//! more than [`CANDIDATE_ONLY_LEAD`] points. A model with any failed task
-//! goes after every model without one. The list is trimmed to
-//! [`Rules::keep`] entries with at least two OpenAI ids present and exactly
-//! one Meta id, last.
+//! [`TIE_BAND`] points higher). Models named `candidate_only` are
+//! measured and reported, but are proposed only when they beat every other
+//! model that will head the list (Meta included) by more than
+//! [`CANDIDATE_ONLY_LEAD`] points. A model that failed
+//! [`Rules::max_failure_rate`] of its runs goes after every model that did
+//! not (a lone failure is already charged in quality). A band is ordered by
+//! mean cost per completed run; a model with no reported cost sorts after
+//! priced ones. The list is trimmed to [`Rules::keep`] entries with at
+//! least two OpenAI ids present and exactly one Meta id, last; to meet that
+//! it never drops the head or a model well above the lowest kept one, and
+//! grows instead.
 
 use std::collections::BTreeMap;
 
@@ -43,6 +48,9 @@ pub const CANDIDATE_ONLY_LEAD: f64 = 3.0;
 
 /// How many entries a proposed list keeps by default.
 pub const DEFAULT_KEEP: usize = 7;
+
+/// The failure rate in a role from which a model goes after the others.
+pub const DEFAULT_MAX_FAILURE_RATE: f64 = 0.25;
 
 /// How many OpenAI ids each order should carry (Codex can reach them).
 pub const MIN_OPENAI: usize = 2;
@@ -183,20 +191,30 @@ pub fn summarize(model: &str, runs: &[TaskRun]) -> ModelScore {
 pub struct Choice {
     /// Full ids, first choice first.
     pub order: Vec<String>,
-    /// Each time a faster model replaced the best, and why.
+    /// Each time a faster model replaced the best (took the head), and why.
     pub swaps: Vec<String>,
+    /// How each pick inside a tie band was ordered (speed, cost, candidate
+    /// order, family); never a head swap.
+    #[serde(default)]
+    pub band_notes: Vec<String>,
+    /// Each model not in the order, or placed after the others, and why.
+    #[serde(default)]
+    pub held_back: Vec<String>,
     /// What the order could not satisfy.
     pub warnings: Vec<String>,
-    /// Models measured but left out of the order on purpose.
+    /// Other things worth knowing about the order (unknown costs).
     #[serde(default)]
     pub notes: Vec<String>,
 }
 
 /// What shapes one role's proposed order besides the scores.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Rules {
     /// How many entries the list keeps, the Meta id included.
     pub keep: usize,
+    /// The failure rate (failed runs over runs) from which a model goes
+    /// after every model below it.
+    pub max_failure_rate: f64,
     /// Full ids measured but proposed only on a clear lead.
     pub candidate_only: Vec<String>,
     /// The role's candidates in `candidates.toml` order, the last tie-break.
@@ -207,6 +225,7 @@ impl Default for Rules {
     fn default() -> Self {
         Self {
             keep: DEFAULT_KEEP,
+            max_failure_rate: DEFAULT_MAX_FAILURE_RATE,
             candidate_only: Vec::new(),
             order: Vec::new(),
         }
@@ -214,10 +233,17 @@ impl Default for Rules {
 }
 
 impl Rules {
-    /// The rules for `role` under `candidates`, keeping `keep` entries.
-    pub fn for_role(candidates: &crate::candidates::Candidates, role: &str, keep: usize) -> Self {
+    /// The rules for `role` under `candidates`, keeping `keep` entries and
+    /// demoting from `max_failure_rate`.
+    pub fn for_role(
+        candidates: &crate::candidates::Candidates,
+        role: &str,
+        keep: usize,
+        max_failure_rate: f64,
+    ) -> Self {
         Self {
             keep,
+            max_failure_rate,
             candidate_only: candidates.candidate_only.clone(),
             order: candidates.roles.get(role).cloned().unwrap_or_default(),
         }
@@ -254,6 +280,21 @@ pub fn choose(scores: &[ModelScore]) -> Choice {
     choose_with(scores, &Rules::default())
 }
 
+/// Whether `s` failed often enough in its role to go after every model
+/// that did not: at least `rules.max_failure_rate` of its runs.
+fn demoted(s: &ModelScore, rules: &Rules) -> bool {
+    s.failures > 0
+        && s.runs > 0
+        && f64::from(s.failures) >= rules.max_failure_rate * f64::from(s.runs) - 1e-9
+}
+
+/// What one completed run of `s` cost on average, or `None` when the
+/// provider reported no cost for any of them.
+fn unit_cost(s: &ModelScore) -> Option<f64> {
+    let completed = s.runs.saturating_sub(s.failures);
+    (completed > 0 && s.cost > 0.0).then(|| s.cost / f64::from(completed))
+}
+
 /// The order for one role's `scores` under `rules`.
 pub fn choose_with(scores: &[ModelScore], rules: &Rules) -> Choice {
     let mut choice = Choice::default();
@@ -284,14 +325,35 @@ pub fn choose_with(scores: &[ModelScore], rules: &Rules) -> Choice {
         metas.sort_by(|a, b| b.quality.total_cmp(&a.quality));
         metas
     };
-    let proposed = proposable(ranked, rules, &mut choice.notes);
-    let (clean, failed): (Vec<&ModelScore>, Vec<&ModelScore>) =
-        proposed.into_iter().partition(|s| s.failures == 0);
+    let best_other = best_other(&scores, rules);
+    let proposed = proposable(ranked, rules, best_other, &mut choice.held_back);
+    let (failed, clean): (Vec<&ModelScore>, Vec<&ModelScore>) =
+        proposed.into_iter().partition(|s| demoted(s, rules));
+    for s in &failed {
+        choice.held_back.push(format!(
+            "{}: failure rate {}/{}, placed after every model that failed less",
+            bare(&s.model),
+            s.failures,
+            s.runs
+        ));
+    }
     let mut order: Vec<&ModelScore> = Vec::new();
-    arrange(clean, rules, &mut order, &mut choice.swaps);
-    arrange(failed, rules, &mut order, &mut choice.swaps);
+    arrange(clean, rules, &mut order, &mut choice);
+    arrange(failed, rules, &mut order, &mut choice);
     let room = rules.keep.saturating_sub(usize::from(!metas.is_empty()));
-    let order = trim(order, room);
+    let (order, cut, grew) = trim(order, room);
+    for s in cut {
+        choice
+            .held_back
+            .push(format!("{}: trimmed (keep {})", bare(&s.model), rules.keep));
+    }
+    if grew {
+        choice.warnings.push(format!(
+            "the list is longer than --keep {}: two OpenAI ids could not be carried without \
+             dropping the head or a model that out-scores a kept one",
+            rules.keep
+        ));
+    }
     choice.order.extend(order.iter().map(|s| s.model.clone()));
     ensure_openai(&mut choice);
     match metas.first() {
@@ -310,27 +372,42 @@ pub fn choose_with(scores: &[ModelScore], rules: &Rules) -> Choice {
     choice
 }
 
-/// `ranked` without the `candidate_only` models that did not lead the rest
-/// by more than [`CANDIDATE_ONLY_LEAD`] points, each of those noted.
+/// The best quality among the models that are not `candidate_only` and,
+/// when any of them is not demoted, not demoted: the models that will head
+/// the list. Meta models count.
+fn best_other(scores: &[&ModelScore], rules: &Rules) -> f64 {
+    let others: Vec<&&ModelScore> = scores
+        .iter()
+        .filter(|s| !rules.is_candidate_only(&s.model))
+        .collect();
+    let steady = others.iter().filter(|s| !demoted(s, rules));
+    let best = steady.map(|s| s.quality).fold(f64::NEG_INFINITY, f64::max);
+    if best.is_finite() {
+        return best;
+    }
+    others
+        .iter()
+        .map(|s| s.quality)
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+/// `ranked` without the `candidate_only` models that did not lead
+/// `best_other` by more than [`CANDIDATE_ONLY_LEAD`] points, each listed in
+/// `held_back` with its lead.
 fn proposable<'a>(
     ranked: Vec<&'a ModelScore>,
     rules: &Rules,
-    notes: &mut Vec<String>,
+    best_other: f64,
+    held_back: &mut Vec<String>,
 ) -> Vec<&'a ModelScore> {
-    let best_other = ranked
-        .iter()
-        .filter(|s| !rules.is_candidate_only(&s.model))
-        .map(|s| s.quality)
-        .fold(f64::NEG_INFINITY, f64::max);
     let mut kept = Vec::new();
     for s in ranked {
         if rules.is_candidate_only(&s.model) && s.quality <= best_other + CANDIDATE_ONLY_LEAD {
-            notes.push(format!(
-                "{} measured, not proposed (cost): quality {:.1} does not lead the others \
-                 ({:.1}) by more than {CANDIDATE_ONLY_LEAD} points",
+            held_back.push(format!(
+                "{}: measured, not proposed (cost): candidate-only, lead {:.1} <= \
+                 {CANDIDATE_ONLY_LEAD:.1}",
                 bare(&s.model),
-                s.quality,
-                best_other
+                s.quality - best_other,
             ));
         } else {
             kept.push(s);
@@ -340,80 +417,122 @@ fn proposable<'a>(
 }
 
 /// Append `group` (best quality first) to `order`. The first of `order`
-/// is the group's best after the swap rule; the rest go band by band, each
-/// band by [`pick`]. A group that follows another has no head of its own.
+/// is the group's best after the swap rule, recorded in `choice.swaps`; the
+/// rest go band by band, each band by [`pick`], recorded in
+/// `choice.band_notes`. A group that follows another has no head of its own.
 fn arrange<'a>(
     group: Vec<&'a ModelScore>,
     rules: &Rules,
     order: &mut Vec<&'a ModelScore>,
-    swaps: &mut Vec<String>,
+    choice: &mut Choice,
 ) {
     let mut rest = group;
     if order.is_empty() && !rest.is_empty() {
-        let best = fixed_point_best(&rest, rest[0], swaps);
+        let best = fixed_point_best(&rest, rest[0], &mut choice.swaps);
         rest.retain(|s| s.model != best.model);
         order.push(best);
     }
     while !rest.is_empty() {
-        let anchor = rest[0].quality;
+        let anchor = rest[0];
         let size = rest
             .iter()
-            .take_while(|s| anchor - s.quality <= TIE_BAND + 1e-9)
+            .take_while(|s| anchor.quality - s.quality <= TIE_BAND + 1e-9)
             .count();
         let mut band: Vec<&ModelScore> = rest.drain(..size).collect();
         band.sort_by(|a, b| {
-            a.cost
-                .total_cmp(&b.cost)
-                .then_with(|| rules.place(&a.model).cmp(&rules.place(&b.model)))
-                .then_with(|| b.quality.total_cmp(&a.quality))
-                .then_with(|| a.model.cmp(&b.model))
+            match (unit_cost(a), unit_cost(b)) {
+                (Some(x), Some(y)) => x.total_cmp(&y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            }
+            .then_with(|| rules.place(&a.model).cmp(&rules.place(&b.model)))
+            .then_with(|| b.quality.total_cmp(&a.quality))
+            .then_with(|| a.model.cmp(&b.model))
         });
+        if band.iter().any(|s| unit_cost(s).is_some()) {
+            for s in band.iter().filter(|s| unit_cost(s).is_none()) {
+                choice.notes.push(format!(
+                    "{} reported no cost (unknown); it sorts after priced models in its band",
+                    bare(&s.model)
+                ));
+            }
+        }
         while !band.is_empty() {
             let previous = order.last().map(|s| family(&s.model));
-            let next = pick(&band, previous.as_deref(), swaps);
+            let (next, why) = pick(&band, previous.as_deref());
+            if band.len() > 1 {
+                choice.band_notes.push(format!(
+                    "{}: within {TIE_BAND:.1} of {}; ordered by {why}",
+                    bare(&next.model),
+                    bare(&anchor.model)
+                ));
+            }
             band.retain(|s| s.model != next.model);
             order.push(next);
         }
     }
 }
 
-/// The next of a tie `band` (cost, then candidate order): the swap rule's
-/// winner among the models of a family other than `previous`, or of all
-/// when every one is of it.
-fn pick<'a>(
-    band: &[&'a ModelScore],
-    previous: Option<&str>,
-    swaps: &mut Vec<String>,
-) -> &'a ModelScore {
+/// The next of a tie `band` (sorted by cost, then candidate order): the
+/// swap rule's winner among the models of a family other than `previous`,
+/// or of all when every one is of it; and what decided it.
+fn pick<'a>(band: &[&'a ModelScore], previous: Option<&str>) -> (&'a ModelScore, String) {
     let other: Vec<&ModelScore> = band
         .iter()
         .copied()
         .filter(|s| Some(family(&s.model).as_str()) != previous)
         .collect();
     let pool: &[&ModelScore] = if other.is_empty() { band } else { &other };
-    fixed_point_best(pool, pool[0], swaps)
+    let next = fixed_point_best(pool, pool[0], &mut Vec::new());
+    let mut why = if next.model != pool[0].model {
+        format!("speed ({SPEED_FACTOR}x faster)")
+    } else if pool.len() > 1 && unit_cost(pool[0]) != unit_cost(pool[1]) {
+        "cost".to_owned()
+    } else {
+        "list order".to_owned()
+    };
+    if pool.len() < band.len() {
+        why.push_str(" and family alternation");
+    }
+    (next, why)
 }
 
-/// `order` cut to `room` entries, keeping its first ones; when that leaves
-/// fewer than [`MIN_OPENAI`] OpenAI ids, the best OpenAI ids that were cut
-/// replace the last kept ones of other makers.
-fn trim(order: Vec<&ModelScore>, room: usize) -> Vec<&ModelScore> {
+/// `order` cut to `room` entries, keeping its first ones, then the models
+/// that were cut, and whether the list had to grow past `room`. When the
+/// kept ones hold fewer than [`MIN_OPENAI`] OpenAI ids, the best cut OpenAI
+/// ids replace the last kept ones of other makers, but never the head and
+/// never a model more than [`TIE_BAND`] points above the OpenAI id that
+/// replaces it; when there is no such model to give way, the list grows
+/// instead.
+fn trim(order: Vec<&ModelScore>, room: usize) -> (Vec<&ModelScore>, Vec<&ModelScore>, bool) {
     if order.len() <= room {
-        return order;
+        return (order, Vec::new(), false);
     }
     let openai = |at: usize| family(&order[at].model) == "openai";
     let mut kept: Vec<usize> = (0..room).collect();
     let mut cut = (room..order.len()).filter(|&at| openai(at));
+    let mut grew = false;
     while kept.iter().filter(|&&at| openai(at)).count() < MIN_OPENAI {
         let Some(add) = cut.next() else { break };
-        let Some(out) = kept.iter().rposition(|&at| !openai(at)) else {
-            break;
-        };
-        kept.remove(out);
+        let out = kept.iter().rposition(|&at| {
+            at > 0 && !openai(at) && order[at].quality <= order[add].quality + TIE_BAND + 1e-9
+        });
+        match out {
+            Some(pos) => {
+                kept.remove(pos);
+            }
+            None => grew = true,
+        }
         kept.push(add);
     }
     kept.sort_unstable();
-    kept.into_iter().map(|at| order[at]).collect()
+    let chosen: Vec<&ModelScore> = kept.iter().map(|&at| order[at]).collect();
+    let dropped = (0..order.len())
+        .filter(|at| !kept.contains(at))
+        .map(|at| order[at])
+        .collect();
+    (chosen, dropped, grew)
 }
 
 /// The best after every swap the rule allows, recording each swap.
@@ -626,8 +745,16 @@ mod tests {
         ];
         let choice = choose(&scores);
         assert_eq!(choice.order[0], "google/c");
-        // Two for the head, and b (9s / 6s = 1.5x) over a inside their band.
-        assert_eq!(choice.swaps.len(), 3);
+        // Two head replacements; b (9s / 6s = 1.5x) over a is a band note.
+        assert_eq!(choice.swaps.len(), 2);
+        assert!(
+            choice
+                .band_notes
+                .iter()
+                .any(|n| n.starts_with("b: within 1.0 of a") && n.contains("speed")),
+            "{:?}",
+            choice.band_notes
+        );
         assert_eq!(choice.bare_order(), ["c", "b", "a", "d"]);
     }
 
@@ -701,15 +828,21 @@ mod tests {
                 "muse-spark-1.3"
             ]
         );
-        assert_eq!(choice.notes.len(), 1);
-        assert!(choice.notes[0].contains("claude-fable-5.1 measured, not proposed (cost)"));
+        assert_eq!(choice.held_back.len(), 1);
+        assert!(
+            choice.held_back[0].contains(
+                "claude-fable-5.1: measured, not proposed (cost): candidate-only, lead 0.0 <= 3.0"
+            ),
+            "{:?}",
+            choice.held_back
+        );
         // Without the candidate-only rule, fable sits in the top band; terra
         // is still never second or third.
         let all = choose_with(&real_case(), &Rules::default());
         let order = all.bare_order();
         let terra = order.iter().position(|m| m == "gpt-6.1-terra").unwrap();
         assert!(terra >= 3, "{order:?}");
-        assert!(all.notes.is_empty());
+        assert!(all.held_back.is_empty());
     }
 
     #[test]
@@ -746,11 +879,15 @@ mod tests {
             choice.bare_order()[..3],
             ["lead", "fast-dear", "slow-cheap"]
         );
+        // Inside a band, never a head swap.
+        assert!(choice.swaps.is_empty());
         assert!(
             choice
-                .swaps
+                .band_notes
                 .iter()
-                .any(|s| s.contains("fast-dear replaced"))
+                .any(|n| n.starts_with("fast-dear: within 1.0 of lead") || n.contains("speed")),
+            "{:?}",
+            choice.band_notes
         );
     }
 
@@ -814,9 +951,46 @@ mod tests {
             keep: 5,
             ..Rules::default()
         };
+        // The head and every model well above an OpenAI id stay: it grows.
         let choice = choose_with(&scores, &rules);
+        assert_eq!(
+            choice.bare_order(),
+            ["a1", "g1", "a2", "g2", "o1", "o2", "m"]
+        );
+        assert!(
+            choice
+                .warnings
+                .iter()
+                .any(|w| w.contains("longer than --keep 5")),
+            "{:?}",
+            choice.warnings
+        );
+        // --keep 3: the head and second stay, both OpenAI ids come in.
+        let three = Rules {
+            keep: 3,
+            ..Rules::default()
+        };
+        let choice = choose_with(&scores, &three);
         assert_eq!(choice.bare_order(), ["a1", "g1", "o1", "o2", "m"]);
-        assert!(choice.warnings.is_empty(), "{:?}", choice.warnings);
+        assert!(
+            choice
+                .held_back
+                .iter()
+                .any(|h| h.contains("a2: trimmed (keep 3)"))
+        );
+        // A tied model does give way to the OpenAI id that replaces it.
+        let tied = [
+            full("anthropic/a1", 95.0, 10.0, 1.0, 0),
+            full("google/g1", 80.5, 10.0, 1.0, 0),
+            full("openai/o1", 80.0, 10.0, 1.0, 0),
+            full("openai/o2", 70.0, 10.0, 1.0, 0),
+        ];
+        let two = Rules {
+            keep: 2,
+            ..Rules::default()
+        };
+        assert_eq!(choose_with(&tied, &two).bare_order()[0], "a1");
+        assert_eq!(choose_with(&tied, &two).bare_order()[..2], ["a1", "o1"][..]);
         // Room enough: nothing is cut. Too few OpenAI ids to cut: kept as is.
         let wide = Rules {
             keep: 7,
@@ -841,7 +1015,7 @@ mod tests {
             full("google/g1", 90.0, 10.0, 1.0, 0),
             full("openai/o1", 80.0, 10.0, 1.0, 0),
         ];
-        assert_eq!(choose_with(&one, &narrow).bare_order(), ["a1", "o1"]);
+        assert_eq!(choose_with(&one, &narrow).bare_order(), ["a1", "g1", "o1"]);
         let only_openai = [
             full("openai/o1", 95.0, 10.0, 1.0, 0),
             full("openai/o2", 90.0, 10.0, 1.0, 0),
@@ -851,6 +1025,124 @@ mod tests {
             choose_with(&only_openai, &narrow).bare_order(),
             ["o1", "o2"]
         );
+    }
+
+    fn runs_of(model: &str, quality: f64, runs: u32, failures: u32) -> ModelScore {
+        ModelScore {
+            runs,
+            failures,
+            cost: 1.0,
+            ..score(model, quality, 10.0)
+        }
+    }
+
+    #[test]
+    fn a_lone_failure_does_not_demote_but_a_failure_rate_does() {
+        let scores = vec![
+            runs_of("anthropic/lone", 90.0, 8, 1),
+            runs_of("openai/steady", 80.0, 8, 0),
+            runs_of("google/flaky", 85.0, 3, 2),
+        ];
+        let choice = choose_with(&scores, &Rules::default());
+        // 1/8 is under 25%: lone keeps its place; 2/3 goes last.
+        assert_eq!(choice.bare_order(), ["lone", "steady", "flaky"]);
+        assert!(
+            choice
+                .held_back
+                .iter()
+                .any(|h| h.contains("flaky: failure rate 2/3")),
+            "{:?}",
+            choice.held_back
+        );
+        assert!(!choice.held_back.iter().any(|h| h.contains("lone")));
+        let strict = Rules {
+            max_failure_rate: 0.1,
+            ..Rules::default()
+        };
+        assert_eq!(choose_with(&scores, &strict).bare_order()[0], "steady");
+    }
+
+    fn only(model: &str, quality: f64, failures: u32) -> ModelScore {
+        ModelScore {
+            failures,
+            runs: 4,
+            cost: 1.0,
+            ..score(model, quality, 10.0)
+        }
+    }
+
+    #[test]
+    fn candidate_only_leads_the_models_that_will_head_the_list() {
+        let rules = Rules {
+            candidate_only: vec!["anthropic/dear".into()],
+            ..Rules::default()
+        };
+        // 85 clean vs an ordinary 83 that is demoted vs a clean 75: the
+        // candidate leads the heading model by 10, so it is proposed.
+        let scores = vec![
+            only("anthropic/dear", 85.0, 0),
+            only("openai/flaky", 83.0, 2),
+            only("google/clean", 75.0, 0),
+        ];
+        let choice = choose_with(&scores, &rules);
+        assert_eq!(choice.bare_order()[0], "dear");
+        assert!(choice.held_back.iter().all(|h| !h.contains("dear")));
+        // A Meta model counts among the rest: 84 vs 80 is no lead.
+        let scores = vec![
+            only("anthropic/dear", 80.0, 0),
+            only("openai/ordinary", 70.0, 0),
+            only("meta/muse-spark-1.3", 84.0, 0),
+        ];
+        let choice = choose_with(&scores, &rules);
+        assert_eq!(choice.bare_order(), ["ordinary", "muse-spark-1.3"]);
+        assert!(
+            choice
+                .held_back
+                .iter()
+                .any(|h| h.contains("dear: measured, not proposed (cost)")
+                    && h.contains("lead -4.0 <= 3.0")),
+            "{:?}",
+            choice.held_back
+        );
+        // When every other model is demoted the best of them still counts.
+        let scores = vec![
+            only("anthropic/dear", 80.0, 0),
+            only("openai/flaky", 79.0, 3),
+        ];
+        assert_eq!(choose_with(&scores, &rules).bare_order(), ["flaky"]);
+    }
+
+    #[test]
+    fn a_band_orders_by_mean_cost_per_completed_run_and_unknown_cost_last() {
+        let priced = |model: &str, cost: f64, failures: u32| ModelScore {
+            cost,
+            failures,
+            runs: 8,
+            ..score(model, 80.0, 10.0)
+        };
+        let scores = vec![
+            full("anthropic/lead", 95.0, 10.0, 1.0, 0),
+            // 0.9 over 8 runs is 0.1125 each; 0.8 over 7 completed is 0.1143,
+            // though its sum is lower.
+            priced("openai/many-runs", 0.9, 0),
+            priced("google/few-done", 0.8, 1),
+            priced("x-ai/free", 0.0, 0),
+        ];
+        let choice = choose_with(&scores, &Rules::default());
+        assert_eq!(
+            choice.bare_order(),
+            ["lead", "many-runs", "few-done", "free"]
+        );
+        assert!(
+            choice
+                .notes
+                .iter()
+                .any(|n| n.contains("free reported no cost (unknown)")),
+            "{:?}",
+            choice.notes
+        );
+        assert!(choice.band_notes.iter().any(|n| n.contains("cost")));
+        assert_eq!(unit_cost(&ModelScore::default()), None);
     }
 
     #[test]

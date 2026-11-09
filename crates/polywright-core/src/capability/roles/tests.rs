@@ -155,14 +155,9 @@ fn a_reviewer_list_puts_the_authors_maker_last() {
 #[test]
 fn a_role_list_is_recognized_whole_or_partitioned() {
     let table = table();
-    for role in Role::ALL.into_iter().filter(|role| *role != Role::Chat) {
+    for role in Role::STAGE {
         assert_eq!(table.is_role_list(&table.names(role)), Some(role));
     }
-    // The chat list is never an agent stage's role.
-    assert_ne!(
-        table.is_role_list(&table.names(Role::Chat)),
-        Some(Role::Chat)
-    );
     let partitioned: Vec<String> = table
         .reviewer_list(Some("anthropic"))
         .iter()
@@ -175,7 +170,7 @@ fn a_role_list_is_recognized_whole_or_partitioned() {
 #[test]
 fn words_name_every_role_once() {
     let words = table().words();
-    for role in Role::ALL.into_iter().filter(|role| *role != Role::Chat) {
+    for role in Role::STAGE {
         assert_eq!(words.matches(&format!("- {} (", role.word())).count(), 1);
         assert!(words.contains(role.purpose()));
     }
@@ -246,4 +241,48 @@ fn every_id_of_every_role_list_has_a_model_row() {
         assert_eq!(table.entries(role).len(), listed.len(), "{role:?}");
     }
     assert_eq!(table.file.roles.len(), Role::ALL.len());
+}
+
+/// A table whose chat list differs from open.
+const DISTINCT: &str = r#"alias = []
+
+[[model]]
+id = "alpha"
+family = "anthropic"
+reach = ["openrouter"]
+notes = "a"
+
+[[model]]
+id = "beta"
+family = "openai"
+reach = ["openrouter"]
+notes = "b"
+
+[[model]]
+id = "gamma"
+family = "google"
+reach = ["openrouter"]
+notes = "c"
+
+[roles]
+defined = ["alpha"]
+open = ["alpha", "beta"]
+review = ["alpha"]
+design = ["alpha"]
+vision = ["alpha"]
+fast = ["alpha"]
+chat = ["gamma", "beta"]
+"#;
+
+#[test]
+fn a_chat_list_that_differs_from_open_is_never_a_stage_list() {
+    let table = Roles::parse(DISTINCT).unwrap();
+    assert_eq!(table.names(Role::Chat), strings(&["gamma", "beta"]));
+    assert_eq!(table.is_role_list(&table.names(Role::Chat)), None);
+    assert_eq!(
+        table.is_role_list(&table.names(Role::Open)),
+        Some(Role::Open)
+    );
+    assert!(Roles::parse("nonsense =").is_err());
+    assert_eq!(Role::STAGE.len() + 1, Role::ALL.len());
 }

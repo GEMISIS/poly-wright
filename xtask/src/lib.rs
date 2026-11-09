@@ -83,7 +83,8 @@ Commands:
                             shows; by default at 1200x800 and 1400x900 into target/render/
   bakeoff [--roles r,..] [--models m,..] [--runs N] [--max-spend USD] [--out DIR]
           [--dry-run] [--no-cache] [--judge MODEL] [--refresh-ids] [--jobs N] [--timeout S]
-          [--check-timeout S] [--keep N] [--from-report FILE]
+          [--check-timeout S] [--keep N] [--max-failure-rate R]
+          [--from-report FILE]
                             Run the live model bake-off (tools/bakeoff) on OpenRouter with
                             OPENROUTER_API_KEY: score every candidate per role, then write
                             report.md, report.json and roles.proposed.toml into

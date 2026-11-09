@@ -64,6 +64,7 @@ Usage: cargo xtask bakeoff [options]
   --jobs N           (role, model) pairs run at once (default 6)
   --timeout SECS     Per-request timeout; a timeout is a failure (default 180)
   --keep N           Entries a proposed list keeps, Meta included (default 7)
+  --max-failure-rate R  Failure rate (0..1) from which a model goes after the rest (default 0.25)
   --from-report FILE Re-score FILE (a report.json) into --out: no network calls
   --check-timeout S  Wall-clock limit on one cargo test of candidate code; the
                      process group is killed and the run fails (default 120)
@@ -102,6 +103,8 @@ pub struct Options {
     pub check_timeout_secs: u64,
     /// How many entries a proposed list keeps, the Meta id included.
     pub keep: usize,
+    /// The failure rate from which a model goes after every other.
+    pub max_failure_rate: f64,
     /// A `report.json` to re-score instead of running anything.
     pub from_report: Option<PathBuf>,
     /// Print the usage and exit.
@@ -124,6 +127,7 @@ impl Default for Options {
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             check_timeout_secs: DEFAULT_CHECK_TIMEOUT_SECS,
             keep: score::DEFAULT_KEEP,
+            max_failure_rate: score::DEFAULT_MAX_FAILURE_RATE,
             from_report: None,
             help: false,
         }
@@ -142,7 +146,8 @@ impl Options {
                 "--refresh-ids" => options.refresh_ids = true,
                 "--help" | "-h" => options.help = true,
                 "--roles" | "--models" | "--runs" | "--max-spend" | "--out" | "--judge"
-                | "--jobs" | "--timeout" | "--check-timeout" | "--keep" | "--from-report" => {
+                | "--jobs" | "--timeout" | "--check-timeout" | "--keep" | "--from-report"
+                | "--max-failure-rate" => {
                     let Some(value) = rest.next() else {
                         bail!("`{flag}` needs a value");
                     };
@@ -187,6 +192,14 @@ impl Options {
                 self.keep = value.parse().context("`--keep` takes a whole number")?;
                 if self.keep < score::MIN_OPENAI + 1 {
                     bail!("`--keep` must be at least {}", score::MIN_OPENAI + 1);
+                }
+            }
+            "--max-failure-rate" => {
+                self.max_failure_rate = value
+                    .parse()
+                    .context("`--max-failure-rate` takes a number")?;
+                if !(self.max_failure_rate > 0.0 && self.max_failure_rate <= 1.0) {
+                    bail!("`--max-failure-rate` must be above 0 and at most 1");
                 }
             }
             "--from-report" => self.from_report = Some(PathBuf::from(value)),
@@ -255,12 +268,32 @@ pub fn tool_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-/// Re-score the report at `path` under the current `candidates.toml` and
-/// `options`, writing the outputs, with no network calls.
+/// The flags that reach the network or run candidates, which `--from-report`
+/// (offline, from numbers already measured) cannot take.
+fn online_flags(options: &Options) -> Vec<&'static str> {
+    let same = Options::default();
+    [
+        (options.refresh_ids, "--refresh-ids"),
+        (options.no_cache, "--no-cache"),
+        (options.judge.is_some(), "--judge"),
+        (options.runs != same.runs, "--runs"),
+        (options.max_spend != same.max_spend, "--max-spend"),
+        (options.jobs != same.jobs, "--jobs"),
+        (options.timeout_secs != same.timeout_secs, "--timeout"),
+        (
+            options.check_timeout_secs != same.check_timeout_secs,
+            "--check-timeout",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(set, flag)| set.then_some(flag))
+    .collect()
+}
+
+/// Re-score the report at `path` under the live `candidates.toml`, into the
+/// folder `--out` names or a dated one.
 pub fn rescore(options: &Options, path: &Path) -> Result<()> {
     let candidates = candidates::Candidates::load(&tool_dir().join("candidates.toml"))?;
-    let mut report = report::read(path)?;
-    report::rescore(&mut report, &candidates, options.keep);
     let out = options.out.clone().unwrap_or_else(|| {
         repo_root().join("target/bakeoff").join(
             chrono::Local::now()
@@ -268,7 +301,38 @@ pub fn rescore(options: &Options, path: &Path) -> Result<()> {
                 .to_string(),
         )
     });
-    report::write(&out, &report)?;
+    rescore_with(options, path, &candidates, &out)
+}
+
+/// Re-score the report at `path` under `candidates`, honouring `--roles`,
+/// `--models` and `--dry-run` (print the proposed lists, write nothing), and
+/// write the outputs into `out`. Never touches the network.
+pub fn rescore_with(
+    options: &Options,
+    path: &Path,
+    candidates: &candidates::Candidates,
+    out: &Path,
+) -> Result<()> {
+    let online = online_flags(options);
+    if !online.is_empty() {
+        bail!(
+            "`--from-report` re-scores offline and cannot take {}",
+            online.join(", ")
+        );
+    }
+    let mut report = report::read(path)?;
+    report::select(&mut report, &options.roles, |id| options.wants_model(id));
+    report::rescore(
+        &mut report,
+        candidates,
+        options.keep,
+        options.max_failure_rate,
+    );
+    if options.dry_run {
+        print!("{}", report::roles_toml(&report));
+        return Ok(());
+    }
+    report::write(out, &report)?;
     println!(
         "Re-scored {}. Report: {}",
         path.display(),
@@ -342,6 +406,8 @@ mod tests {
             "45",
             "--keep",
             "5",
+            "--max-failure-rate",
+            "0.5",
             "--from-report",
             "r.json",
             "-h",
@@ -349,6 +415,7 @@ mod tests {
         .unwrap();
         assert_eq!(options.check_timeout_secs, 45);
         assert_eq!(options.keep, 5);
+        assert!((options.max_failure_rate - 0.5).abs() < 1e-9);
         assert_eq!(options.from_report, Some(PathBuf::from("r.json")));
         assert!(options.help);
         assert_eq!(options.roles, ["fast", "chat"]);
@@ -364,16 +431,27 @@ mod tests {
         assert!(!options.wants_model("openai/gpt-6-luna"));
     }
 
+    /// The candidates the fixture report is re-scored under.
+    fn fixture_candidates() -> candidates::Candidates {
+        candidates::Candidates::parse(
+            "judge_order = [\"anthropic/claude-opus-5.5\"]\n\
+             candidate_only = [\"anthropic/claude-fable-5.1\"]\n\
+             [roles]\n\
+             chat = [\"anthropic/claude-opus-5.5\", \"anthropic/claude-fable-5.1\"]\n",
+        )
+        .unwrap()
+    }
+
     #[test]
     fn a_past_report_is_re_scored_without_the_network() {
         let out = tempfile::tempdir().unwrap();
         let fixture = tool_dir().join("fixtures/report.json");
         let options = Options {
-            out: Some(out.path().to_path_buf()),
             from_report: Some(fixture.clone()),
             ..Options::default()
         };
-        run(options.clone()).unwrap();
+        let candidates = fixture_candidates();
+        rescore_with(&options, &fixture, &candidates, out.path()).unwrap();
         let roles = std::fs::read_to_string(out.path().join("roles.proposed.toml")).unwrap();
         // The stale order is replaced; fable is measured, not proposed; the
         // Meta id is spelled as roles.toml spells it.
@@ -384,25 +462,102 @@ mod tests {
             ),
             "{roles}"
         );
-        let md = std::fs::read_to_string(out.path().join("report.md")).unwrap();
+        // A role candidates.toml lacks breaks ties by the report's order.
         assert!(
-            md.contains("claude-fable-5.1 measured, not proposed (cost)"),
-            "{md}"
+            roles.contains("mystery = [\"head\", \"zeta\", \"alpha\", \"muse-wonder-1.0\"]"),
+            "{roles}"
         );
-        // No --out: a dated folder under target/bakeoff.
-        let dated = Options {
-            out: None,
-            ..options.clone()
-        };
-        let report = report::read(&fixture).unwrap();
-        assert_eq!(report.roles.len(), 1);
-        assert!(rescore(&dated, &fixture).is_ok());
+        let md = std::fs::read_to_string(out.path().join("report.md")).unwrap();
+        for said in [
+            "claude-fable-5.1: measured, not proposed (cost): candidate-only, lead 0.0 <= 3.0",
+            "Not in the proposed order",
+            "role `mystery` is not in candidates.toml",
+        ] {
+            assert!(md.contains(said), "{said}\n{md}");
+        }
         // A missing file is named.
-        let missing = Options {
-            from_report: Some(out.path().join("none.json")),
-            ..options
+        let missing = out.path().join("none.json");
+        assert!(rescore_with(&options, &missing, &candidates, out.path()).is_err());
+    }
+
+    #[test]
+    fn re_scoring_honours_roles_models_and_dry_run_and_refuses_online_flags() {
+        let out = tempfile::tempdir().unwrap();
+        let fixture = tool_dir().join("fixtures/report.json");
+        let candidates = fixture_candidates();
+        let narrowed = Options {
+            roles: vec!["chat".into()],
+            models: vec!["claude-opus-5.5".into(), "gpt-6.1-terra".into()],
+            ..Options::default()
         };
-        assert!(run(missing).is_err());
+        rescore_with(&narrowed, &fixture, &candidates, out.path()).unwrap();
+        let roles = std::fs::read_to_string(out.path().join("roles.proposed.toml")).unwrap();
+        assert!(
+            roles.contains("chat = [\"claude-opus-5.5\", \"gpt-6.1-terra\"]"),
+            "{roles}"
+        );
+        assert!(!roles.contains("mystery"), "{roles}");
+        // A dry run writes nothing.
+        let empty = tempfile::tempdir().unwrap();
+        let dry = Options {
+            dry_run: true,
+            ..Options::default()
+        };
+        rescore_with(&dry, &fixture, &candidates, &empty.path().join("out")).unwrap();
+        assert!(!empty.path().join("out").exists());
+        // Flags that reach the network are refused, each named.
+        let base = Options::default;
+        for (flag, options) in [
+            (
+                "--refresh-ids",
+                Options {
+                    refresh_ids: true,
+                    ..base()
+                },
+            ),
+            (
+                "--no-cache",
+                Options {
+                    no_cache: true,
+                    ..base()
+                },
+            ),
+            (
+                "--judge",
+                Options {
+                    judge: Some("x/y".into()),
+                    ..base()
+                },
+            ),
+            ("--runs", Options { runs: 2, ..base() }),
+            (
+                "--max-spend",
+                Options {
+                    max_spend: 1.0,
+                    ..base()
+                },
+            ),
+            ("--jobs", Options { jobs: 1, ..base() }),
+            (
+                "--timeout",
+                Options {
+                    timeout_secs: 5,
+                    ..base()
+                },
+            ),
+            (
+                "--check-timeout",
+                Options {
+                    check_timeout_secs: 5,
+                    ..base()
+                },
+            ),
+        ] {
+            let err = rescore_with(&options, &fixture, &candidates, out.path())
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(flag) && err.contains("offline"), "{err}");
+        }
     }
 
     #[test]
@@ -418,6 +573,9 @@ mod tests {
             &["--timeout", "soon"],
             &["--keep", "2"],
             &["--keep", "many"],
+            &["--max-failure-rate", "0"],
+            &["--max-failure-rate", "2"],
+            &["--max-failure-rate", "lots"],
         ] {
             assert!(Options::parse(&args(bad)).is_err(), "{bad:?}");
         }

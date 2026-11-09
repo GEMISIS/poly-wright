@@ -54,6 +54,16 @@ impl Role {
         Role::Chat,
     ];
 
+    /// Every role an agent stage may use: all but [`Role::Chat`].
+    pub const STAGE: [Role; 6] = [
+        Role::Defined,
+        Role::Open,
+        Role::Review,
+        Role::Design,
+        Role::Vision,
+        Role::Fast,
+    ];
+
     /// The role a word names (`review`, case and spaces aside).
     pub fn parse(word: &str) -> Option<Self> {
         let word = word.trim().to_ascii_lowercase();
@@ -160,9 +170,7 @@ pub struct Roles {
 }
 
 /// The table, parsed once. It is bundled and tested, so it always parses.
-static ROLES: LazyLock<Roles> = LazyLock::new(|| Roles {
-    file: toml::from_str(TABLE).expect("roles.toml parses"),
-});
+static ROLES: LazyLock<Roles> = LazyLock::new(|| Roles::parse(TABLE).expect("roles.toml parses"));
 
 /// The bundled role table.
 pub fn table() -> &'static Roles {
@@ -223,6 +231,13 @@ fn ids(models: &[&RoleModel]) -> Vec<String> {
 }
 
 impl Roles {
+    /// The table `text` (the format of `roles.toml`) describes.
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        Ok(Self {
+            file: toml::from_str(text)?,
+        })
+    }
+
     /// The models of `role`, best first.
     pub fn list(&self, role: Role) -> Vec<&RoleModel> {
         self.file.roles[&role]
@@ -319,25 +334,21 @@ impl Roles {
     /// The role whose list `names` is, as it stands or as a reviewer
     /// partition of it. Never chat, whose list an agent stage does not use.
     pub fn is_role_list(&self, names: &[String]) -> Option<Role> {
-        Role::ALL
-            .into_iter()
-            .filter(|role| *role != Role::Chat)
-            .find(|role| {
-                let list = self.list(*role);
-                names == ids(&list).as_slice()
-                    || list.iter().any(|model| {
-                        let moved = author_last(&list, Some(&model.family));
-                        names == ids(&moved).as_slice()
-                    })
-            })
+        Role::STAGE.into_iter().find(|role| {
+            let list = self.list(*role);
+            names == ids(&list).as_slice()
+                || list.iter().any(|model| {
+                    let moved = author_last(&list, Some(&model.family));
+                    names == ids(&moved).as_slice()
+                })
+        })
     }
 
     /// Each role an agent stage may use (every one but chat), what it is
     /// for and its models, as text for a prompt.
     pub fn words(&self) -> String {
-        Role::ALL
+        Role::STAGE
             .iter()
-            .filter(|role| **role != Role::Chat)
             .map(|role| {
                 format!(
                     "- {} ({}): {}",

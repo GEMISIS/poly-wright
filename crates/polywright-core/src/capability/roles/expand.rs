@@ -107,15 +107,15 @@ fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError
     let word = word
         .as_str()
         .map_or_else(|| word.to_string(), str::to_string);
-    if Role::parse(&word) == Some(Role::Chat) {
+    let parsed = Role::parse(&word);
+    if parsed == Some(Role::Chat) {
         return Err(ExpandError::ChatRole(name));
     }
-    let role = Role::parse(&word).ok_or_else(|| ExpandError::UnknownRole {
+    let role = parsed.ok_or_else(|| ExpandError::UnknownRole {
         stage: name.clone(),
         role: word,
-        known: Role::ALL
+        known: Role::STAGE
             .into_iter()
-            .filter(|role| *role != Role::Chat)
             .map(Role::word)
             .collect::<Vec<_>>()
             .join(", "),

@@ -36,6 +36,7 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--check-timeout",
     "--keep",
     "--from-report",
+    "--max-failure-rate",
 ];
 
 /// The flags the bake-off takes alone.
@@ -151,6 +152,8 @@ mod tests {
             "6",
             "--from-report",
             "r.json",
+            "--max-failure-rate",
+            "0.5",
             "-h",
         ]);
         let mode = BakeoffMode::parse(&given).unwrap();
