@@ -40,33 +40,51 @@ const NO_PLAN_FILE: &str = "no_plan.json";
 /// when the panels it asks for exist already), and why in a sentence.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoPlan {
-    /// The kinds the request needs that the project keeps none of: the
-    /// model designer's to add first. Empty when there is simply nothing
-    /// to add.
+    /// The kinds the request needs that the project keeps none of, each a
+    /// kind id: the model designer's to add first. Empty when there is
+    /// simply nothing to add.
     pub missing_kinds: Vec<String>,
     /// Why, in a sentence.
     pub why: String,
+    /// What the plan stage named as a missing kind that reads as no kind
+    /// id, in its own words: the kinds are still missing, but nothing can
+    /// be designed from these ([`no_plan_of`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
 }
+
+impl NoPlan {
+    /// Whether it says kinds are missing, read as ids or not.
+    pub fn kinds_missing(&self) -> bool {
+        !self.missing_kinds.is_empty() || !self.unread.is_empty()
+    }
+}
+
+/// How a missing kind is to be named.
+const KIND_ID_RULE: &str = "each a short lower-case kind id that starts with a letter, of \
+    letters, digits, \"-\" and \"_\" (such as \"level\" or \"tile_set\")";
 
 /// `no_plan`: note why the run whose staged folder is `staged` plans no
 /// panel, where PolyWright reads it when the task ends ([`no_plan_of`]),
 /// and say to end the turn. Each missing kind is a kind id (`level`): one
 /// that isn't (live run B2's `enemy (fields: name, hit points)`) is
-/// refused, saying the id to give and that the detail goes in `why`, so
-/// the plan stage calls it again.
+/// refused, saying the id to give when its words make one, and that the
+/// detail goes in `why`, so the plan stage calls it again.
 pub(super) fn no_plan(staged: &Path, args: &Value) -> Result<Value, PanelError> {
     let said: NoPlan = serde_json::from_value(args.clone()).unwrap_or_default();
     let wrong: Vec<String> = said
         .missing_kinds
         .iter()
         .filter(|kind| KindId::new(kind).is_err())
-        .map(|kind| format!("{kind:?} (say {:?})", kind_id_of(kind)))
+        .map(|kind| match kind_id_of(kind) {
+            Some(id) => format!("{kind:?} (say {id:?})"),
+            None => format!("{kind:?}"),
+        })
         .collect();
     if !wrong.is_empty() {
         let why = format!(
-            "missing_kinds takes kind ids only, each a short lower-case id such as \"level\" or \
-             \"tile_set\": {} isn't one. Put what each kind holds (its fields) in why, and call \
-             no_plan again.",
+            "missing_kinds takes kind ids only, {KIND_ID_RULE}: {} isn't one. Put what each kind \
+             holds (its fields) in why, and call no_plan again.",
             wrong.join(", ")
         );
         return Err(PanelError::new(ErrorCode::SchemaViolation, why));
@@ -86,27 +104,32 @@ pub(super) fn no_plan(staged: &Path, args: &Value) -> Result<Value, PanelError> 
 /// up to the first character that is neither a letter, a digit, a space,
 /// `-` nor `_` (a parenthesis, a colon, a comma), lower-cased and joined by
 /// `_`, without a trailing "kind". `enemy (fields: name, hit points)` is
-/// `enemy`, and `Tile Set kind` is `tile_set`.
-fn kind_id_of(said: &str) -> String {
+/// `enemy`, and `Tile Set kind` is `tile_set`. `None` when that is no kind
+/// id (empty, starting with a digit, not ASCII, too long).
+fn kind_id_of(said: &str) -> Option<String> {
     let named = |c: char| c.is_alphanumeric() || c.is_whitespace() || c == '-' || c == '_';
     let lead = said.split(|c: char| !named(c)).next().unwrap_or_default();
     let mut words: Vec<String> = lead.split_whitespace().map(str::to_lowercase).collect();
     if words.len() > 1 && words.last().is_some_and(|word| word == "kind") {
         words.pop();
     }
-    words.join("_")
+    KindId::new(&words.join("_")).ok().map(String::from)
 }
 
 /// Why the panel designer run `run` of the project at `root` planned no
 /// panel, when its plan stage said so: each missing kind as its id
-/// (`kind_id_of`), once, whatever the plan stage wrote.
+/// (`kind_id_of`), once, whatever the plan stage wrote; what reads as no
+/// id is kept as written in `unread`, so kinds named that way are still
+/// missing, never nothing to add.
 pub fn no_plan_of(root: &Path, run: &str) -> Option<NoPlan> {
     let path = StagedRun::new(root, run).dir().join(NO_PLAN_FILE);
     let mut said: NoPlan = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
     let mut ids: Vec<String> = Vec::new();
-    for id in said.missing_kinds.iter().map(|kind| kind_id_of(kind)) {
-        if !id.is_empty() && !ids.contains(&id) {
-            ids.push(id);
+    for kind in &said.missing_kinds {
+        match kind_id_of(kind) {
+            Some(id) if !ids.contains(&id) => ids.push(id),
+            Some(_) => {}
+            None => said.unread.push(kind.trim().to_string()),
         }
     }
     said.missing_kinds = ids;

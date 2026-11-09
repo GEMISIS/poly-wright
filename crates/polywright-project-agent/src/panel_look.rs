@@ -35,18 +35,21 @@
 //! to fix, and counts as repaired only when a later look finds it gone.
 //! The look is told which parts of the project's items are not made yet
 //! ([`unmade_words`]): a view bound to one shows a placeholder. It is told
-//! too which kinds the panel lists have no items yet ([`itemless_words`]):
-//! the screenshot with items then shows their empty states, which are right
-//! (live run B1's Levels panel, over a level kind just added, was sent back
-//! for showing "No levels yet").
+//! too which of the panel's lists of a kind's items resolved, as they were
+//! drawn, to no items ([`itemless_words`]): the screenshot with items then
+//! shows their empty states, which are right (live run B1's Levels panel,
+//! over a level kind just added, was sent back for showing "No levels
+//! yet"). A list that resolved to anything else (pending, or an empty
+//! state with a reason) is told nothing of.
 //!
 //! The look runs off the designer's polling thread, so a slow model never
 //! holds up the other writers. A bug in it, the camera's or another, is
 //! contained: the look is still answered, unjudged.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::look_desk::{self, LookRequest, LookVerdict};
@@ -357,32 +360,47 @@ pub(crate) fn unmade_words(unmade: &[String]) -> Option<String> {
     })
 }
 
-/// The kinds `spec` lists every item of (a binding to `items: [kind]`,
-/// named or on a component), each once, in order.
-pub(crate) fn listed_kinds(spec: &PanelSpec) -> Vec<String> {
-    let bound = spec.header.iter().chain(&spec.components);
-    let bound = bound.filter_map(|instance| instance.bind.as_ref());
-    let mut kinds: Vec<String> = Vec::new();
-    for binding in spec.bindings.values().chain(bound) {
-        if let panel_spec::Source::Items { kind, .. } = &binding.source
-            && !kinds.contains(kind)
-        {
-            kinds.push(kind.clone());
-        }
+/// The kind `binding` lists every item of (`items: [kind]`, or a named
+/// binding that does), within `named`.
+fn listed_kind<'a>(binding: &'a Binding, named: &'a BTreeMap<String, Binding>) -> Option<&'a str> {
+    let source = match &binding.source {
+        panel_spec::Source::Named(name) => &named.get(name)?.source,
+        source => source,
+    };
+    match source {
+        panel_spec::Source::Items { kind, .. } => Some(kind),
+        _ => None,
     }
-    kinds
 }
 
-/// What the judge is told of the kinds the panel lists that have no items
-/// yet, `itemless`: the screenshot with items shows their empty states,
+/// Note in `itemless` the kind `binding` lists (within `named`) when it
+/// resolved as `slice`, a collection of no items, once.
+fn note_itemless(
+    itemless: &Mutex<Vec<String>>,
+    binding: &Binding,
+    named: &BTreeMap<String, Binding>,
+    slice: &ModelSlice,
+) {
+    let empty = matches!(slice, ModelSlice::Collection { items } if items.is_empty());
+    let Some(kind) = listed_kind(binding, named).filter(|_| empty) else {
+        return;
+    };
+    let mut noted = itemless.lock().unwrap_or_else(PoisonError::into_inner);
+    if !noted.iter().any(|known| known == kind) {
+        noted.push(kind.to_owned());
+    }
+}
+
+/// What the judge is told of the kinds whose lists showed no items,
+/// `itemless`: the screenshot with items shows their empty states,
 /// which are right, and never a binding, a column or a row to change.
 /// `None` when each has items.
 pub(crate) fn itemless_words(itemless: &[String]) -> Option<String> {
     let kinds: Vec<&str> = itemless.iter().map(String::as_str).collect();
     (!kinds.is_empty()).then(|| {
         format!(
-            "\n\nNo items yet: the project keeps no {} items, so the screenshot with items shows \
-             each view of them empty, as the one without items does. That is right, not a \
+            "\n\nNo items yet: the panel's list of {} items has none to show, so the screenshot \
+             with items shows it empty, as the one without items does. That is right, not a \
              defect: an empty table or list, its message (such as \"No levels yet\") and its New \
              button are what it shows until an item is made. Never report it, or rows, columns \
              or values not drawn for want of items, as missing, wrong or empty, and never ask for \
@@ -422,9 +440,6 @@ pub(crate) struct Look {
     /// The parts of the project's items not made yet, as
     /// `tileset/pond's tiles` ([`Service::unmade_parts`]).
     unmade: Vec<String>,
-    /// The kinds the panel lists that have no items yet
-    /// ([`Service::itemless_kinds`]).
-    itemless: Vec<String>,
 }
 
 impl Service {
@@ -447,7 +462,6 @@ impl Service {
         let Ok(spec) = panel_spec::yaml::parse_panel(&text) else {
             return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, UNREADABLE));
         };
-        let itemless = self.itemless_kinds(&listed_kinds(&spec));
         let models = self.turn_models(&self.user_settings(), Role::Vision);
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
         let look = Look {
@@ -462,7 +476,6 @@ impl Service {
             request: request.clone(),
             budget,
             unmade: self.unmade_parts(),
-            itemless,
         };
         self.busy.fetch_add(1, Ordering::SeqCst);
         let guard = BusyGuard(Arc::clone(&self.busy));
@@ -490,6 +503,9 @@ impl Service {
 struct Shots {
     /// With items: which tabs were open, and the picture.
     populated: Vec<(TabView, Vec<u8>)>,
+    /// The kinds its lists of a kind's items showed no items of, drawn
+    /// with the project's items ([`note_itemless`]).
+    itemless: Vec<String>,
     /// With no items, as it opens.
     empty: Vec<u8>,
 }
@@ -584,9 +600,12 @@ impl Look {
         service.check_agents(Some(&agents));
         model.unavailable = service.panels.availability.blocked();
         let named = self.spec.bindings.clone();
-        let slices = move |binding: &Binding, state: &ViewState| {
+        let itemless = Mutex::new(Vec::new());
+        let slices = |binding: &Binding, state: &ViewState| {
             let at = (service.model(), service.transforms());
-            crate::panel_host::resolve(at, binding, state, &named)
+            let slice = crate::panel_host::resolve(at, binding, state, &named);
+            note_itemless(&itemless, binding, &named, &slice);
+            slice
         };
         let empty = |_: &Binding, _: &ViewState| ModelSlice::Empty {
             hint: "Nothing here yet.".to_owned(),
@@ -628,7 +647,14 @@ impl Look {
         if let Err(error) = kept {
             tracing::warn!(panel = %id, %error, "a panel's preview could not be kept");
         }
-        Ok(Shots { populated, empty })
+        let itemless = itemless
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        Ok(Shots {
+            populated,
+            itemless,
+            empty,
+        })
     }
 
     /// The vision model's verdict on the panel file its request names, drawn as
@@ -670,6 +696,7 @@ impl Look {
         let registry = MimeRegistry::builtin();
         let png: leviath_core::mime::MimeType = "image/png".parse().expect("a well-known type");
         let said = shots.said();
+        let itemless = shots.itemless.clone();
         let shots = shots.named();
         let blobs: Vec<(String, Arc<[u8]>)> = shots
             .iter()
@@ -698,7 +725,7 @@ impl Look {
             shapes(&self.spec, &Catalog::builtin())
         );
         text.push_str(&unmade_words(&self.unmade).unwrap_or_default());
-        text.push_str(&itemless_words(&self.itemless).unwrap_or_default());
+        text.push_str(&itemless_words(&itemless).unwrap_or_default());
         if !self.request.repairing.is_empty() {
             let listed: Vec<String> = self
                 .request

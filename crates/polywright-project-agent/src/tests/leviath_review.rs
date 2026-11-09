@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use super::blueprints::ready;
 use super::routing::mine;
 use super::support::*;
+use crate::leviath_agents::listing::Installed;
 use crate::leviath_agents::save::NOT_SAVED;
 use polywright_testkit::wait_until;
 
@@ -348,16 +349,11 @@ fn a_page_reads_leviath_once_and_a_turn_never_waits_on_it() {
     rig.backend.fail.set("gate_installed");
     let unit = rig.unit();
     unit.rig.backend.probes.add_permits(1);
-    assert_eq!(names(&unit.service.leviath_agents()), ["lint"]);
+    assert_eq!(unit.service.leviath_agents()[0].name, "lint");
     let before = reads(&unit.rig);
     unit.service.forget_leviath();
-    let listed = unit.service.turn_leviath_agents().unwrap();
-    assert_eq!(names(&listed), ["lint"]);
-    assert_eq!(
-        names(&unit.service.turn_leviath_agents().unwrap()),
-        ["lint"],
-        "one read at a time"
-    );
+    assert_eq!(listed(&unit), ["lint"]);
+    assert_eq!(listed(&unit), ["lint"], "one read at a time");
     unit.rig.backend.probes.add_permits(1);
     wait_until("the background read", &mut || {
         !lock(&unit).refreshing && lock(&unit).read_at.is_some()
@@ -365,9 +361,12 @@ fn a_page_reads_leviath_once_and_a_turn_never_waits_on_it() {
     assert_eq!(reads(&unit.rig), before + 1);
 }
 
-/// The names of `agents`.
-fn names(agents: &[polywright_backend::BlueprintAgent]) -> Vec<&str> {
-    agents.iter().map(|agent| agent.name.as_str()).collect()
+/// The names of the agents a turn of `unit` is told are installed.
+fn listed(unit: &Unit) -> Vec<String> {
+    let Installed::Listed(agents) = unit.service.turn_leviath_agents() else {
+        panic!("not listed");
+    };
+    agents.into_iter().map(|agent| agent.name).collect()
 }
 
 /// `unit`'s last list of what Leviath has installed, locked.
@@ -384,13 +383,33 @@ fn a_turn_s_background_read_that_fails_keeps_the_last_list() {
             "down".to_string(),
         )));
     let unit = rig.unit();
-    // The first read failed, so what is installed isn't known.
-    assert_eq!(unit.service.turn_leviath_agents(), None);
+    // The first read failed: what is installed couldn't be read, which is
+    // never "still reading".
+    assert_eq!(unit.service.turn_leviath_agents(), Installed::Unreadable);
     wait_until("the background read to give up", &mut || {
         !lock(&unit).refreshing
     });
-    let known = lock(&unit);
-    assert!(known.agents.is_empty() && known.read_at.is_none() && !known.loaded);
+    {
+        let known = lock(&unit);
+        assert!(known.agents.is_empty() && known.read_at.is_none() && !known.loaded);
+    }
+    // A later turn reads again, in the background; once it reads, it lists.
+    unit.rig.backend.inner.on_installed_agents(Ok(Vec::new()));
+    wait_until("a read after the failure", &mut || {
+        unit.service.turn_leviath_agents() == Installed::Listed(Vec::new())
+    });
+    // A command's read that fails says so too, and keeps the list.
+    unit.rig
+        .backend
+        .inner
+        .on_installed_agents(Err(polywright_backend::BackendError::Unavailable(
+            "down".to_string(),
+        )));
+    for _ in 0..2 {
+        unit.service.forget_leviath();
+        assert!(unit.service.leviath_agents().is_empty());
+    }
+    assert!(lock(&unit).failed && lock(&unit).loaded);
 }
 
 #[test]
@@ -401,8 +420,7 @@ fn the_first_read_starts_when_the_session_opens_and_the_first_turn_waits_for_it(
     let unit = rig.unit();
     unit.service.first_leviath_read();
     unit.service.first_leviath_read();
-    let listed = unit.service.turn_leviath_agents().unwrap();
-    assert_eq!(names(&listed), ["lint"]);
+    assert_eq!(listed(&unit), ["lint"]);
     assert_eq!(reads(&unit.rig), 1, "one read");
     // Read once, the session opening again reads nothing more.
     unit.service.first_leviath_read();
@@ -416,7 +434,7 @@ fn a_first_turn_with_leviath_slow_waits_briefly_then_says_not_loaded_yet() {
     let unit = rig.unit();
     unit.service.first_leviath_read();
     let started = std::time::Instant::now();
-    assert_eq!(unit.service.turn_leviath_agents(), None);
+    assert_eq!(unit.service.turn_leviath_agents(), Installed::NotLoaded);
     let waited = started.elapsed();
     assert!(
         waited >= crate::leviath_agents::listing::FIRST_WAIT,
@@ -424,11 +442,11 @@ fn a_first_turn_with_leviath_slow_waits_briefly_then_says_not_loaded_yet() {
     );
     // The next turn never waits.
     let started = std::time::Instant::now();
-    assert_eq!(unit.service.turn_leviath_agents(), None);
+    assert_eq!(unit.service.turn_leviath_agents(), Installed::NotLoaded);
     assert!(started.elapsed() < crate::leviath_agents::listing::FIRST_WAIT);
     unit.rig.backend.probes.add_permits(1);
     wait_until("the first read", &mut || {
-        unit.service.turn_leviath_agents().is_some()
+        matches!(unit.service.turn_leviath_agents(), Installed::Listed(_))
     });
 }
 
@@ -436,8 +454,15 @@ fn a_first_turn_with_leviath_slow_waits_briefly_then_says_not_loaded_yet() {
 fn a_backend_that_keeps_no_blueprints_says_nothing_of_installed_agents() {
     let rig = Rig::with(Vec::new(), Vec::new(), ready());
     let unit = rig.unit();
+    // Before the setup's probe, whether it keeps any isn't known: not
+    // loaded yet, never none.
+    assert_eq!(unit.service.turn_leviath_agents(), Installed::NotLoaded);
+    unit.service.probe_backend();
     unit.service.first_leviath_read();
-    assert_eq!(unit.service.turn_leviath_agents(), Some(Vec::new()));
+    assert_eq!(
+        unit.service.turn_leviath_agents(),
+        Installed::Listed(Vec::new())
+    );
     assert_eq!(reads(&unit.rig), 0);
 }
 

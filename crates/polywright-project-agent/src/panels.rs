@@ -131,6 +131,10 @@ pub(crate) struct Gathered {
     pub(crate) unchanged: Vec<String>,
     /// Why the plan stage planned no panel, when it said so.
     pub(crate) no_plan: Option<crate::context_mcp::NoPlan>,
+    /// Whether its request goes on to the model designer for the kinds it
+    /// found missing ([`Service::hands_on`]): what its summary says it
+    /// left out is then the hand-off itself, and is not said.
+    pub(crate) handed_on: bool,
     /// What the request asked for that the panels leave out, each with
     /// why, as their writers said it on the run's desk.
     pub(crate) left_out: Vec<LeftOut>,
@@ -228,6 +232,7 @@ impl Service {
         let wrote = |id: &str| crate::context_mcp::was_written(root, run, id);
         (gathered.unlanded, gathered.unchanged) = unlanded(&gathered, &designed, &wrote, unread);
         gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
+        gathered.handed_on = self.hands_on(record, &gathered);
         gathered.left_out = crate::context_mcp::left_out_of(root, run);
         for panel in designed
             .panels
@@ -370,13 +375,15 @@ impl Gathered {
             .flat_map(|designed| designed.left_out.iter().cloned())
             .collect();
         let said = left_out::merge(&self.left_out, &summary_said);
-        // A plan stage that planned nothing for want of kinds hands the
-        // request on (the model designer designs them, then the request runs
-        // again): nothing of it is left out, and a line saying so would be
-        // about the hand-off itself (live run B2's "the model-designer
-        // approval flow was not started").
-        let handed_on = self.no_plan.as_ref().and_then(needs_kinds).is_some();
-        if !said.is_empty() && !handed_on {
+        // A request handed on for kinds (the model designer designs them,
+        // then it runs again) leaves nothing out: what the summary adds would
+        // be about the hand-off itself (live run B2's "the model-designer
+        // approval flow was not started"). What writers kept is said.
+        let said = match self.handed_on {
+            true => left_out::merge(&self.left_out, &[]),
+            false => said,
+        };
+        if !said.is_empty() {
             let lines: Vec<String> = said.iter().map(|line| format!("- {line}")).collect();
             parts.push(format!("{LEFT_OUT}\n{}", lines.join("\n")));
         }
@@ -488,7 +495,13 @@ impl Gathered {
 /// What the plan stage's `said` ends the task with when it planned nothing
 /// for want of kinds; `None` when it found nothing to add.
 fn needs_kinds(said: &crate::context_mcp::NoPlan) -> Option<String> {
-    let kinds: Vec<&str> = said.missing_kinds.iter().map(String::as_str).collect();
+    let quoted: Vec<String> = said
+        .unread
+        .iter()
+        .map(|words| format!("{words:?}"))
+        .collect();
+    let ids = said.missing_kinds.iter().map(String::as_str);
+    let kinds: Vec<&str> = ids.chain(quoted.iter().map(String::as_str)).collect();
     (!kinds.is_empty()).then(|| {
         let what = if kinds.len() == 1 { "kind" } else { "kinds" };
         format!(

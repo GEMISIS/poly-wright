@@ -156,6 +156,18 @@ impl Routes {
         noted.remove(&task.0)
     }
 
+    /// The conversation the panel task `task` was dispatched from on the
+    /// user's request, while it is noted.
+    pub(crate) fn dispatched_home(&self, task: &TaskId) -> Option<ConversationId> {
+        let noted = self
+            .dispatched
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        noted
+            .get(&task.0)
+            .map(|dispatched| dispatched.conversation.clone())
+    }
+
     /// Keep `route`, over the one it replaces.
     pub(crate) fn put(&self, route: Route) {
         let mut kept = self.ledger.lock();

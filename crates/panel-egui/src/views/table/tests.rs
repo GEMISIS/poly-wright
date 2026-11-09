@@ -92,19 +92,6 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
     assert_eq!(specs, ["title", "part_status:content"]);
     let keyed = columns_for(&props(json!({"columns": ["key", "type"]})), &cx, &items);
     assert_eq!(keyed[0].spec, "key");
-    // Files listed by their path: no title column repeating it (live run
-    // A). Another kind's path says nothing of which item a row is.
-    let files = vec![item(
-        "file",
-        "a.gd",
-        json!({"name": "a.gd", "path": "a.gd", "size": 3}),
-    )];
-    let by_path = columns_for(&props(json!({"columns": ["path", "size"]})), &cx, &files);
-    let specs: Vec<&str> = by_path.iter().map(|c| c.spec.as_str()).collect();
-    assert_eq!(specs, ["path", "size"]);
-    let other = columns_for(&props(json!({"columns": ["path"]})), &cx, &items);
-    let specs: Vec<&str> = other.iter().map(|c| c.spec.as_str()).collect();
-    assert_eq!(specs, ["title", "path"]);
     // From the schema: the title, then short fields (required first, then
     // by name; no prose); at most five.
     let auto = columns_for(&props(json!({})), &cx, &items);

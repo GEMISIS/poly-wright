@@ -512,6 +512,8 @@ fn the_instructions_are_the_agents_own_and_the_rest_is_in_regions_stable_first()
     let accepted = decision(1, DecisionStatus::Accepted);
     rig.store.inner.append_decision(&accepted).unwrap();
     let unit = rig.unit();
+    // Probed: the backend keeps no blueprints, so nothing is said of them.
+    unit.service.probe_backend();
     let selected = FileContext::selected("a.md", (1, 2), "one\ntwo\n");
     let records = [
         with_attachments("look", vec![attachment(1)]),

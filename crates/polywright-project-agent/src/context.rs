@@ -114,14 +114,14 @@ pub(crate) fn request(
     // the first read), or that they haven't loaded yet.
     let dispatches = agent.tools.iter().any(|t| t.name == DISPATCH_SPECIALIST);
     let installed = match dispatches {
-        true => (service.turn_leviath_agents()).map(|listed| service.installed_of(&listed)),
-        false => Some(Vec::new()),
+        true => service.turn_installed(),
+        false => crate::leviath_agents::listing::Installed::Listed(Vec::new()),
     };
     if dispatches {
         context.push(regions::specialists_region(
             &service.catalog.specialists,
             &mine,
-            installed.as_deref(),
+            &installed,
         ));
     }
     context.push(regions::preferences_region(&preferences));
@@ -162,8 +162,8 @@ pub(crate) fn request(
     let models = service.chat_models(&settings);
     // An installed agent PolyWright can start is one the tools may name.
     let startable = installed
+        .listed()
         .iter()
-        .flatten()
         .filter(|agent| crate::leviath_agents::dispatch::unstartable(&agent.graph).is_none());
     let ids: Vec<String> = mine
         .iter()

@@ -644,6 +644,7 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
     // Nothing to add: a success that says so.
     let covered = Gathered {
         no_plan: Some(crate::context_mcp::NoPlan {
+            unread: Vec::new(),
             missing_kinds: Vec::new(),
             why: "Sprites covers it.".to_string(),
         }),
@@ -663,6 +664,7 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
         TaskStatus::Succeeded
     );
     let one = crate::context_mcp::NoPlan {
+        unread: Vec::new(),
         missing_kinds: vec!["level".to_string()],
         why: "x".to_string(),
     };
@@ -737,11 +739,17 @@ fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
             "the model-designer approval flow was not started",
         ),
     ];
+    let no_plan = Some(crate::context_mcp::NoPlan {
+        unread: Vec::new(),
+        missing_kinds: vec!["enemy".to_string()],
+        why: "No enemy kind.".to_string(),
+    });
+    // What a writer kept is said even so.
+    let kept = entry(Some("bosses"), "phase", "no phase field");
     let handed_on = Gathered {
-        no_plan: Some(crate::context_mcp::NoPlan {
-            missing_kinds: vec!["enemy".to_string()],
-            why: "No enemy kind.".to_string(),
-        }),
+        no_plan: no_plan.clone(),
+        handed_on: true,
+        left_out: vec![kept.clone()],
         ..Gathered::default()
     };
     let summary = summarized(&handed_on, said.clone());
@@ -749,16 +757,39 @@ fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
         summary.starts_with(&format!("{NEEDS_KINDS} the enemy kind.")),
         "{summary}"
     );
-    assert!(!summary.contains(LEFT_OUT), "{summary}");
+    assert!(
+        summary.contains(&format!("{LEFT_OUT}\n- bosses: phase: no phase field")),
+        "{summary}"
+    );
+    assert!(!summary.contains("approval flow"), "{summary}");
+    // Kinds missing, but the request not handed on (not the Project
+    // Agent's dispatch, say): every line is said.
+    let kept_here = Gathered {
+        no_plan,
+        ..Gathered::default()
+    };
+    assert!(summarized(&kept_here, said.clone()).contains("approval flow"));
     // Nothing to add, what it says it left out is still said.
     let covered = Gathered {
         no_plan: Some(crate::context_mcp::NoPlan {
+            unread: Vec::new(),
             missing_kinds: Vec::new(),
             why: "Enemies covers it.".to_string(),
         }),
         ..Gathered::default()
     };
     assert!(summarized(&covered, said).contains(LEFT_OUT));
+    // Kinds named in words that read as no id still fail as missing kinds,
+    // in the plan's own words.
+    let unread = crate::context_mcp::NoPlan {
+        unread: vec!["3d model".to_string()],
+        missing_kinds: Vec::new(),
+        why: "x".to_string(),
+    };
+    assert_eq!(
+        needs_kinds(&unread).unwrap(),
+        format!("{NEEDS_KINDS} the \"3d model\" kind. x")
+    );
 }
 
 #[test]

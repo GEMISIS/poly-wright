@@ -9,7 +9,9 @@
 //! turn that needs the list waits for that read, up to [`FIRST_WAIT`] and
 //! never longer, and a list still unread then is told to the Project Agent
 //! as not loaded yet, never as none (live run C's first turn said no
-//! installed agent existed). Every later turn never waits on Leviath: it
+//! installed agent existed); so is one asked for before the setup's probe
+//! said whether Leviath keeps blueprints at all. A read that failed, with
+//! no list read before it, is told as unreadable ([`Installed`]). Every later turn never waits on Leviath: it
 //! takes the last list read, and when that is older than [`TURN_AGE`] (or
 //! there is none) it asks for a fresh one in the background, for the turn
 //! after. Saving, replacing or removing an agent, and installing or
@@ -22,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use polywright_backend::BlueprintAgent;
 use polywright_core::saved_agents;
+use polywright_core::setup::BackendStatus;
 
 use crate::service::Service;
 
@@ -50,6 +53,30 @@ pub(crate) struct Known {
     /// Whether a turn has waited for the first read already: only the
     /// first does.
     pub(crate) waited: bool,
+    /// Whether the last read failed.
+    pub(crate) failed: bool,
+}
+
+/// What a turn is told of the agents installed in Leviath.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Installed {
+    /// The last list read: empty too for a backend that keeps no
+    /// blueprints, of which nothing is said.
+    Listed(Vec<BlueprintAgent>),
+    /// Not read yet, or not known yet whether there is anything to read.
+    NotLoaded,
+    /// Its read failed, and no list was read before.
+    Unreadable,
+}
+
+impl Installed {
+    /// The agents listed; none when they aren't known.
+    pub(crate) fn listed(&self) -> &[BlueprintAgent] {
+        match self {
+            Installed::Listed(agents) => agents,
+            _ => &[],
+        }
+    }
 }
 
 /// The last list, shared with the background read that refreshes it, and
@@ -81,7 +108,13 @@ fn keep(listing: &Listing, agents: Vec<BlueprintAgent>) -> Vec<BlueprintAgent> {
     known.agents = agents.clone();
     known.read_at = Some(Instant::now());
     known.loaded = true;
+    known.failed = false;
     agents
+}
+
+/// Note in `listing` that a read failed.
+fn failed(listing: &Listing) {
+    lock(listing).failed = true;
 }
 
 impl Service {
@@ -103,6 +136,7 @@ impl Service {
             Ok(listed) => keep(&self.leviath_listing, listed),
             Err(error) => {
                 tracing::warn!(%error, "the agents installed in Leviath could not be read");
+                failed(&self.leviath_listing);
                 Vec::new()
             }
         }
@@ -130,9 +164,11 @@ impl Service {
         known.refreshing = true;
         let (backend, listing) = (Arc::clone(&self.backend), Arc::clone(&self.leviath_listing));
         self.runtime.spawn(async move {
-            let read = backend.installed_agents().await;
-            if let Ok(listed) = read {
-                keep(&listing, listed);
+            match backend.installed_agents().await {
+                Ok(listed) => {
+                    keep(&listing, listed);
+                }
+                Err(_) => failed(&listing),
             }
             lock(&listing).refreshing = false;
             listing.ended.notify_all();
@@ -142,11 +178,16 @@ impl Service {
     /// The installed agents a turn is told of: the last list read, a fresh
     /// one asked for in the background when it is old. Only the first turn
     /// that asks before any list was read waits for the read, up to
-    /// [`FIRST_WAIT`]. `None` while no list was read: not loaded yet. Empty
-    /// for a backend that keeps no blueprints.
-    pub(crate) fn turn_leviath_agents(&self) -> Option<Vec<BlueprintAgent>> {
+    /// [`FIRST_WAIT`]. Not loaded while no list was read, or while the
+    /// setup's probe hasn't said whether Leviath keeps blueprints (the
+    /// first read starts once it has); unreadable when the read failed.
+    /// Empty for a backend that keeps no blueprints.
+    pub(crate) fn turn_leviath_agents(&self) -> Installed {
         if !self.backend.keeps_blueprints() {
-            return Some(Vec::new());
+            return match self.last_backend() {
+                BackendStatus::Unknown => Installed::NotLoaded,
+                _ => Installed::Listed(Vec::new()),
+            };
         }
         let mut known = lock(&self.leviath_listing);
         if known.read_at.is_none_or(|at| at.elapsed() >= TURN_AGE) {
@@ -158,7 +199,11 @@ impl Service {
             let waited = ended.wait_timeout_while(known, FIRST_WAIT, |known| known.refreshing);
             known = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
-        known.loaded.then(|| known.agents.clone())
+        match (known.loaded, known.failed) {
+            (true, _) => Installed::Listed(known.agents.clone()),
+            (false, true) => Installed::Unreadable,
+            (false, false) => Installed::NotLoaded,
+        }
     }
 
     /// Make the next read of what Leviath has installed a fresh one, after

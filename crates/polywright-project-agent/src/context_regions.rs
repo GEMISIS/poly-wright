@@ -174,11 +174,12 @@ const ORIGIN_HOLDS: &str = "Where the user's latest message was written: the pan
 /// The `specialists` region: the built-in specialists, then the project's
 /// own with what their models must handle, then those `installed` in
 /// Leviath with the inputs they take, a line each; or, while what Leviath
-/// has installed isn't known (`None`), a line saying it hasn't loaded yet.
+/// has installed isn't known, a line saying it hasn't loaded yet or
+/// couldn't be read.
 pub(crate) fn specialists_region(
     specialists: &[SpecialistDefinition],
     mine: &[ProjectSpecialist],
-    installed: Option<&[polywright_backend::BlueprintAgent]>,
+    installed: &crate::leviath_agents::listing::Installed,
 ) -> Region {
     let built_in = specialists.iter().map(|specialist| {
         specialist_line(
@@ -199,10 +200,7 @@ pub(crate) fn specialists_region(
         };
         format!("{line} (designed for this project{needs})")
     });
-    let installed = match installed {
-        Some(installed) => crate::leviath_agents::region_lines(installed),
-        None => vec![crate::leviath_agents::NOT_LOADED.to_string()],
-    };
+    let installed = crate::leviath_agents::installed_lines(installed);
     let lines: Vec<String> = built_in.chain(own).chain(installed).collect();
     pinned_region(SPECIALISTS, Stable, SPECIALISTS_TOKENS, lines.join("\n"))
 }
