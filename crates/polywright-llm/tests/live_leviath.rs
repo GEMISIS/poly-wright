@@ -220,9 +220,10 @@ async fn takes_pictures(live: &Live, credentials: &dyn CredentialProvider) -> bo
 
 /// A summary of what the events of one turn say about reasoning.
 fn reasoning_report(label: &str, items: &[TurnItem], deltas: usize) {
-    let blob = items
-        .iter()
-        .any(|item| matches!(item, TurnItem::Reasoning { .. }));
+    let blob: Option<usize> = items.iter().find_map(|item| match item {
+        TurnItem::Reasoning { blob } => Some(blob.len()),
+        _ => None,
+    });
     let signatures: Vec<usize> = items
         .iter()
         .filter_map(|item| match item {
@@ -233,7 +234,7 @@ fn reasoning_report(label: &str, items: &[TurnItem], deltas: usize) {
         })
         .collect();
     eprintln!(
-        "{label}: ThinkingDelta events {deltas}, reasoning blob {blob}, \
+        "{label}: ThinkingDelta events {deltas}, reasoning blob length {blob:?}, \
          tool-call thought_signature present {:?} (lengths {signatures:?})",
         signatures.iter().map(|len| *len > 0).collect::<Vec<_>>()
     );
@@ -279,13 +280,25 @@ async fn a_real_tool_turn_its_replay_and_a_picture() {
     let first_deltas = deltas(&events);
     reasoning_report("first turn", &first.items, first_deltas);
     let google = live.model.starts_with("gemini");
-    let signed = first.items.iter().any(|item| {
-        matches!(item, TurnItem::ToolCall { thought_signature: Some(sig), .. } if !sig.is_empty())
+    let blob_len = first.items.iter().find_map(|item| match item {
+        TurnItem::Reasoning { blob } => Some(blob.len()),
+        _ => None,
     });
-    if google && !signed {
-        eprintln!(
-            "WARN: {} returned no thought signature on its tool call at effort {}",
-            live.model, live.effort
+    if google {
+        // Leviath replays Gemini's thinking through the sealed reasoning
+        // blob rather than a per-call signature: a blob on turn one must
+        // survive the replay turn below.
+        match blob_len {
+            Some(len) => eprintln!("{} sealed a reasoning blob of {len} bytes", live.model),
+            None => eprintln!(
+                "WARN: {} returned no reasoning blob at effort {}",
+                live.model, live.effort
+            ),
+        }
+        assert!(
+            blob_len.is_some() || live.effort == "low",
+            "Gemini at effort {} returns reasoning details",
+            live.effort
         );
     }
     assert_eq!(first.stop, StopReason::ToolUse);
@@ -319,10 +332,8 @@ async fn a_real_tool_turn_its_replay_and_a_picture() {
         .await
         .expect("the replayed turn");
     eprintln!("second turn: {second:#?}");
-    if google && signed {
-        // The history item the replay was built from carried the signature
-        // (request.rs puts it back on the call), and the provider accepted it.
-        eprintln!("signed replay accepted by {}", live.model);
+    if google && blob_len.is_some() {
+        eprintln!("replay with the reasoning blob accepted by {}", live.model);
     }
     assert_eq!(second.stop, StopReason::EndTurn);
     assert!(

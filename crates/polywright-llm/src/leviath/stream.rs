@@ -168,8 +168,7 @@ impl Turn {
             calls.clear();
         }
         // Leviath reports a declined answer as an unrecognised finish reason,
-        // `refusal` or `content_filter`; its Responses stream is being taught
-        // to send both (the Leviath change after 112d0fce).
+        // `refusal` or `content_filter`, which its Responses stream sends.
         let stop = match (cut_short, calls.is_empty(), &finish) {
             (true, _, _) => StopReason::MaxTokens,
             (false, false, _) => StopReason::ToolUse,

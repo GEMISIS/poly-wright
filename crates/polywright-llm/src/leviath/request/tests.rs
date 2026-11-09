@@ -118,8 +118,17 @@ fn the_history_becomes_messages_with_an_agent_turn_as_one_assistant_message() {
     let roles: Vec<&str> = built.messages.iter().map(|m| m.role.as_str()).collect();
     assert_eq!(roles, ["user", "assistant", "user", "assistant", "user"]);
 
+    // The model is the one named, so a provider that replays reasoning only to
+    // the same concrete model can match it.
+    assert_eq!(built.model, "model-a");
+    // The blob rides on the assistant message that carries the tool calls.
     let calls = &built.messages[1];
     assert_eq!(calls.reasoning.as_deref(), Some("sealed-1"));
+    assert!(
+        blocks(calls)
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ToolUse { .. }))
+    );
     assert_eq!(
         blocks(calls),
         [
