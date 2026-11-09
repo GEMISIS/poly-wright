@@ -13,11 +13,11 @@ fn project() -> Project {
     }
 }
 
-/// A service that answers LoadSetup with `report`.
+/// A service that answers CheckSetup with `report`.
 fn answering(report: SetupReport) -> FakeService {
     FakeService::new(
         move |command| match command {
-            Command::LoadSetup => vec![Event::Setup(report.clone())],
+            Command::CheckSetup => vec![Event::Setup(report.clone())],
             _ => Vec::new(),
         },
         Vec::new(),
@@ -201,14 +201,14 @@ fn the_json_report_carries_a_git_note_and_the_project_level() {
     assert_eq!(value["autonomy_from_project"], true);
 }
 
-/// A service that answers LoadSetup at once with Leviath not checked yet,
+/// A service that answers CheckSetup at once with Leviath not checked yet,
 /// then, at the next wait, with `checked`.
 fn checking(checked: SetupReport) -> FakeService {
     let mut quick = checked.clone();
     quick.backend = BackendStatus::Unknown;
     FakeService::new(
         move |command| match command {
-            Command::LoadSetup => vec![Event::Setup(quick.clone())],
+            Command::CheckSetup => vec![Event::Setup(quick.clone())],
             _ => Vec::new(),
         },
         vec![Step::Emit(vec![Event::Setup(checked)])],
@@ -247,7 +247,7 @@ fn a_settings_wait_takes_the_first_report_and_ends_on_a_refusal() {
     // not: storing a key never checks Leviath again.
     let service = checking(ready_report());
     let link = service.link();
-    headless::send(&link, Command::LoadSetup).unwrap();
+    headless::send(&link, Command::CheckSetup).unwrap();
     let report = await_setup(&link, &|| service.wait(), &mut Vec::new()).unwrap();
     assert_eq!(report.backend, BackendStatus::Unknown);
 
@@ -442,5 +442,12 @@ fn every_key_origin_and_backend_state_has_words() {
             remedy: "restart it with this lev".to_string(),
         }),
         "needs attention: the daemon is a different build; restart it with this lev"
+    );
+    assert_eq!(
+        backend_text(&BackendStatus::NeedsProvider {
+            problem: "No provider is connected.".to_string(),
+            remedy: "Add an OpenRouter key in Settings.".to_string(),
+        }),
+        "needs a provider: No provider is connected. Add an OpenRouter key in Settings."
     );
 }

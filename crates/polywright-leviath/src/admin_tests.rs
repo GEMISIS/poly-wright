@@ -246,3 +246,113 @@ async fn dropping_a_session_kills_its_server() {
     drop(session);
     assert!(handle.child.killed());
 }
+
+/// What [`ADMIN_PROBE`] answers when the types are as given.
+fn types(answer: serde_json::Value) -> AdminTypes {
+    serde_json::from_value(answer).unwrap()
+}
+
+#[test]
+fn only_a_definite_answer_that_a_request_is_absent_is_outdated() {
+    let full = types(json!({
+        "SignOutProviderRequest": { "inputFields": [{ "name": "provider" }] },
+        "ProviderConfigWrite": { "inputFields": [{ "name": "key" }, { "name": "clearKey" }] },
+    }));
+    assert_eq!(has(&full, Need::SignOut), Ok(()));
+    assert_eq!(has(&full, Need::ClearKey), Ok(()));
+    let old = types(json!({
+        "SignOutProviderRequest": null,
+        "ProviderConfigWrite": { "inputFields": [{ "name": "key" }] },
+    }));
+    assert_eq!(
+        has(&old, Need::SignOut),
+        Err(BackendError::Outdated {
+            needs: "sign out of a provider".to_string()
+        })
+    );
+    assert_eq!(
+        has(&old, Need::ClearKey),
+        Err(BackendError::Outdated {
+            needs: "forget a provider's key".to_string()
+        })
+    );
+    // An answer that says nothing about the type is no verdict.
+    assert!(matches!(
+        has(&types(json!({})), Need::SignOut),
+        Err(BackendError::Unavailable(_))
+    ));
+}
+
+/// A rig whose admin probe answers `reply`, or nothing at all.
+async fn probing(reply: Option<crate::mock_tests::Reply>) -> Rig {
+    let mock = crate::mock_tests::Mock::start().await;
+    mock.on("PolywrightProbe", crate::mock_tests::probe_reply(false));
+    if let Some(reply) = reply {
+        mock.on("PolywrightAdminProbe", reply);
+    }
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.healthy();
+    Rig { mock, spawner }
+}
+
+#[tokio::test]
+async fn a_session_asks_the_probe_once_and_only_when_an_operation_needs_it() {
+    let rig = probing(Some(crate::mock_tests::admin_probe_reply())).await;
+    let _handle = rig.serve();
+    let session = AdminSession::open(lev(), &parts(&rig), "w")
+        .await
+        .expect("open");
+    assert!(
+        rig.mock.requests("PolywrightAdminProbe").is_empty(),
+        "opening asks nothing"
+    );
+    assert_eq!(session.require(Need::SignOut).await, Ok(()));
+    assert_eq!(session.require(Need::ClearKey).await, Ok(()));
+    assert_eq!(rig.mock.requests("PolywrightAdminProbe").len(), 1);
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_probe_that_fails_is_an_ordinary_failure_never_outdated() {
+    // The mock answers an unscripted request with an INTERNAL error.
+    let rig = probing(None).await;
+    let _handle = rig.serve();
+    let session = AdminSession::open(lev(), &parts(&rig), "w")
+        .await
+        .expect("open");
+    let failed = session.require(Need::SignOut).await;
+    assert!(
+        matches!(failed, Err(BackendError::Unavailable(_))),
+        "{failed:?}"
+    );
+    // Not kept: the next operation asks again.
+    let _ = session.require(Need::SignOut).await;
+    assert_eq!(rig.mock.requests("PolywrightAdminProbe").len(), 2);
+    session.close().await;
+
+    let rig = probing(Some(data(json!({ "ProviderConfigWrite": 5 })))).await;
+    let _handle = rig.serve();
+    let session = AdminSession::open(lev(), &parts(&rig), "w")
+        .await
+        .expect("open");
+    let odd = session.require(Need::ClearKey).await;
+    assert!(matches!(odd, Err(BackendError::Unavailable(_))), "{odd:?}");
+    session.close().await;
+}
+
+#[tokio::test]
+async fn a_lev_without_a_request_is_outdated_for_that_operation_only() {
+    let old = data(json!({ "SignOutProviderRequest": null, "ProviderConfigWrite": null }));
+    let rig = probing(Some(old)).await;
+    let _handle = rig.serve();
+    let session = AdminSession::open(lev(), &parts(&rig), "w")
+        .await
+        .expect("an old lev still opens a settings session");
+    assert_eq!(
+        session.require(Need::SignOut).await,
+        Err(BackendError::Outdated {
+            needs: Need::SignOut.needs().to_string()
+        })
+    );
+    session.close().await;
+}

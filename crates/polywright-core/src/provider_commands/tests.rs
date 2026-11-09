@@ -66,54 +66,93 @@ fn the_texts_name_only_shown_providers() {
 /// Leviath and a store, scripted, remembering where keys went.
 struct Ops {
     ready: bool,
-    share: Result<PreferenceChange, String>,
+    share: Result<PreferenceChange, LeviathError>,
     store: Result<(), String>,
-    calls: RefCell<Vec<&'static str>>,
+    own: Vec<&'static str>,
+    calls: RefCell<Vec<String>>,
+    remembered: RefCell<Vec<BackendStatus>>,
+}
+
+impl Ops {
+    fn call(&self, what: &str) {
+        self.calls.borrow_mut().push(what.to_string());
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.borrow().clone()
+    }
 }
 
 impl ProviderOps for Ops {
-    fn leviath_ready(&self) -> bool {
+    fn leviath_can_serve(&self) -> bool {
         self.ready
     }
-    fn share_key(&self, _provider: &str, _key: &Secret) -> Result<PreferenceChange, String> {
-        self.calls.borrow_mut().push("share");
+    fn own_only_key(&self, provider: &str) -> Option<Secret> {
+        self.call(&format!("own {provider}"));
+        self.own
+            .contains(&provider)
+            .then(|| key("sk-or-v1-old0123456789"))
+    }
+    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, LeviathError> {
+        self.call(&format!("share {provider} {}", key.expose()));
         self.share.clone()
     }
     fn store_own(&self, _provider: &str, _key: &Secret) -> Result<(), String> {
-        self.calls.borrow_mut().push("store");
+        self.call("store");
         self.store.clone()
+    }
+    fn took(&self, _change: &PreferenceChange) {
+        self.call("took");
+    }
+    fn remember(&self, status: BackendStatus) {
+        self.remembered.borrow_mut().push(status);
+    }
+    fn recheck(&self) {
+        self.call("recheck");
     }
 }
 
-fn ops(ready: bool, share: Result<(), &str>, store: Result<(), &str>) -> Ops {
+fn ops(ready: bool, share: Result<(), LeviathError>, store: Result<(), &str>) -> Ops {
     Ops {
         ready,
-        share: share
-            .map(|()| PreferenceChange::unchanged(ProviderPreference::NotSetUp))
-            .map_err(str::to_string),
+        share: share.map(|()| PreferenceChange::unchanged(ProviderPreference::NotSetUp)),
         store: store.map_err(str::to_string),
+        own: Vec::new(),
         calls: RefCell::new(Vec::new()),
+        remembered: RefCell::new(Vec::new()),
     }
 }
+
+fn gone() -> LeviathError {
+    LeviathError::from("lev is gone")
+}
+
+fn outdated() -> LeviathError {
+    LeviathError::Outdated {
+        needs: "sign out of a provider".to_string(),
+    }
+}
+
+const NEW: &str = "sk-or-v1-0123456789";
 
 #[test]
 fn a_key_goes_to_leviath_first_and_to_polywright_s_item_otherwise() {
     let openrouter = entry("openrouter");
-    let k = key("sk-or-v1-0123456789");
+    let k = key(NEW);
     let leviath = ops(true, Ok(()), Ok(()));
     let stored = store_key(&leviath, "openrouter", &k);
     assert!(matches!(stored, KeyStored::InLeviath(_)));
     assert_eq!(stored.problem(openrouter), None);
     assert!(stored.errors().is_empty());
-    assert_eq!(*leviath.calls.borrow(), ["share"]);
+    assert_eq!(leviath.calls(), [format!("share openrouter {NEW}")]);
 
     let not_ready = ops(false, Ok(()), Ok(()));
     let stored = store_key(&not_ready, "openrouter", &k);
     assert_eq!(stored, KeyStored::Own { refused: None });
     assert_eq!(stored.problem(openrouter), None);
-    assert_eq!(*not_ready.calls.borrow(), ["store"]);
+    assert_eq!(not_ready.calls(), ["store"]);
 
-    let refused = ops(true, Err("lev is gone"), Ok(()));
+    let refused = ops(true, Err(gone()), Ok(()));
     let stored = store_key(&refused, "openrouter", &k);
     let said = stored.problem(openrouter).unwrap();
     assert!(
@@ -122,9 +161,8 @@ fn a_key_goes_to_leviath_first_and_to_polywright_s_item_otherwise() {
     );
     assert!(said.contains("saved for the Project Agent"), "it was saved");
     assert_eq!(stored.errors(), ["lev is gone"]);
-    assert_eq!(*refused.calls.borrow(), ["share", "store"]);
 
-    let lost = ops(true, Err("lev is gone"), Err("locked"));
+    let lost = ops(true, Err(gone()), Err("locked"));
     let stored = store_key(&lost, "openrouter", &k);
     let said = stored.problem(openrouter).unwrap();
     assert!(
@@ -150,4 +188,117 @@ fn letting_specialists_use_a_provider_names_it_and_asks_first() {
         "{why}"
     );
     assert!(why.ends_with("OpenRouter isn’t one of them."), "{why}");
+}
+
+#[test]
+fn a_leviath_too_old_for_a_change_is_a_typed_refusal_and_a_setup_item() {
+    let openrouter = entry("openrouter");
+    assert_eq!(
+        outdated().to_string(),
+        "Leviath (lev) is too old to sign out of a provider"
+    );
+    assert_eq!(gone().to_string(), "lev is gone");
+    assert_eq!(
+        LeviathError::from("x".to_string()),
+        LeviathError::Failed("x".to_string())
+    );
+    let BackendStatus::NeedsAttention { problem, remedy } = outdated_status() else {
+        panic!("an update is a setup item");
+    };
+    assert_eq!(problem, LEVIATH_OUTDATED);
+    assert_eq!(remedy, LEVIATH_UPDATE_REMEDY);
+    assert_eq!(
+        outdated_message("sign out of a provider"),
+        format!(
+            "{LEVIATH_OUTDATED}: this lev is too old to sign out of a provider. \
+             {LEVIATH_UPDATE_REMEDY}"
+        )
+    );
+    let stored = KeyStored::Own {
+        refused: Some(outdated()),
+    };
+    let said = stored.problem(openrouter).unwrap();
+    assert!(said.starts_with(LEVIATH_OUTDATED), "{said}");
+    assert!(said.contains("saved for the Project Agent"), "{said}");
+
+    // Only the typed refusal is remembered; its text decides nothing.
+    let leviath = ops(true, Ok(()), Ok(()));
+    let failed = LeviathError::Failed(LEVIATH_OUTDATED.to_string());
+    assert_eq!(
+        refusal_text(&leviath, &failed, "generic".to_string()),
+        "generic"
+    );
+    assert!(leviath.remembered.borrow().is_empty());
+    let said = refusal_text(&leviath, &outdated(), "generic".to_string());
+    assert_eq!(said, outdated_message("sign out of a provider"));
+    assert_eq!(*leviath.remembered.borrow(), [outdated_status()]);
+}
+
+#[test]
+fn keys_only_polywright_keeps_are_offered_to_a_leviath_that_can_serve() {
+    let _trace = polywright_testkit::tracing_guard();
+    let mut serving = ops(true, Ok(()), Ok(()));
+    serving.own = vec!["openrouter", "meta", "codex"];
+    assert!(offer_own_keys(&serving, None));
+    assert_eq!(
+        serving.calls(),
+        [
+            "own openrouter".to_string(),
+            "share openrouter sk-or-v1-old0123456789".to_string(),
+            "took".to_string()
+        ],
+        "shown key providers only"
+    );
+    offer_and_recheck(&serving, None);
+    assert_eq!(serving.calls().last().unwrap(), "recheck");
+
+    let mut refusing = ops(true, Err(outdated()), Ok(()));
+    refusing.own = vec!["openrouter"];
+    assert!(!offer_own_keys(&refusing, None));
+    assert_eq!(*refusing.remembered.borrow(), [outdated_status()]);
+    offer_and_recheck(&refusing, None);
+    assert!(!refusing.calls().contains(&"recheck".to_string()));
+
+    let nothing_kept = ops(true, Ok(()), Ok(()));
+    assert!(!offer_own_keys(&nothing_kept, None));
+    assert_eq!(nothing_kept.calls(), ["own openrouter"]);
+
+    let mut not_serving = ops(false, Ok(()), Ok(()));
+    not_serving.own = vec!["openrouter"];
+    assert!(!offer_own_keys(&not_serving, None));
+    assert!(not_serving.calls().is_empty(), "nothing asked");
+}
+
+#[test]
+fn a_new_key_replaces_the_old_one_never_offering_it_first() {
+    let _trace = polywright_testkit::tracing_guard();
+    let mut leviath = ops(true, Ok(()), Ok(()));
+    leviath.own = vec!["openrouter"];
+    let stored = store_new_key(&leviath, "openrouter", &key(NEW));
+    assert!(matches!(stored, KeyStored::InLeviath(_)));
+    assert_eq!(
+        leviath.calls(),
+        [
+            format!("share openrouter {NEW}"),
+            "took".to_string(),
+            "recheck".to_string()
+        ],
+        "the old key is never looked up or sent; one check at the end"
+    );
+
+    let refusing = ops(true, Err(outdated()), Ok(()));
+    let stored = store_new_key(&refusing, "openrouter", &key(NEW));
+    assert!(matches!(stored, KeyStored::Own { refused: Some(_) }));
+    assert_eq!(*refusing.remembered.borrow(), [outdated_status()]);
+    assert!(!refusing.calls().contains(&"recheck".to_string()));
+
+    let lost = ops(true, Err(outdated()), Err("locked"));
+    let stored = store_new_key(&lost, "openrouter", &key(NEW));
+    assert!(matches!(stored, KeyStored::Lost { .. }));
+    assert_eq!(*lost.remembered.borrow(), [outdated_status()]);
+
+    let not_serving = ops(false, Ok(()), Ok(()));
+    let stored = store_new_key(&not_serving, "openrouter", &key(NEW));
+    assert_eq!(stored, KeyStored::Own { refused: None });
+    assert_eq!(not_serving.calls(), ["store"]);
 }

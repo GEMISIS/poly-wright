@@ -24,6 +24,7 @@ mod evidence;
 mod existing;
 mod explore;
 mod flow;
+mod fresh_install;
 pub(crate) mod jobs_first;
 mod jobs_resume;
 mod jobs_unit;

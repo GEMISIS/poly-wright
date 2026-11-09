@@ -9,7 +9,7 @@ use crate::capability::ProviderAuth;
 use crate::provider_view;
 use crate::providers::{self, ProviderEntry};
 use crate::secret::Secret;
-use crate::setup::PreferenceChange;
+use crate::setup::{BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange};
 
 /// Why a provider command names a provider PolyWright does not offer.
 pub const UNKNOWN_PROVIDER: &str =
@@ -144,14 +144,137 @@ pub fn filled_notice(change: &PreferenceChange) -> Option<String> {
     ))
 }
 
-/// Where keys go: Leviath's own settings, and PolyWright's own item.
+/// Why Leviath did not take a provider change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LeviathError {
+    /// Its `lev` is too old for the change: it lacks what `needs` names,
+    /// such as "sign out of a provider". The user's remedy is updating
+    /// Leviath, a setup item of its own.
+    Outdated {
+        /// What it could not do, as "too old to …" ends.
+        needs: String,
+    },
+    /// Anything else, for the log.
+    Failed(String),
+}
+
+impl std::fmt::Display for LeviathError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Outdated { needs } => write!(f, "Leviath (lev) is too old to {needs}"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl From<String> for LeviathError {
+    fn from(why: String) -> Self {
+        Self::Failed(why)
+    }
+}
+
+impl From<&str> for LeviathError {
+    fn from(why: &str) -> Self {
+        Self::Failed(why.to_string())
+    }
+}
+
+/// The setup item a Leviath too old for PolyWright's provider settings
+/// shows until it is checked again: a window's own check cannot see that,
+/// since Leviath shows its settings requests only to a settings server.
+pub fn outdated_status() -> BackendStatus {
+    BackendStatus::NeedsAttention {
+        problem: LEVIATH_OUTDATED.to_string(),
+        remedy: LEVIATH_UPDATE_REMEDY.to_string(),
+    }
+}
+
+/// What the user is told when a change needed a newer `lev` than theirs:
+/// what it could not do, and how to update.
+pub fn outdated_message(needs: &str) -> String {
+    format!("{LEVIATH_OUTDATED}: this lev is too old to {needs}. {LEVIATH_UPDATE_REMEDY}")
+}
+
+/// Where keys go: Leviath's own settings, and PolyWright's own item; and
+/// what the caller remembers of Leviath.
 pub trait ProviderOps {
-    /// Whether Leviath was ready at its last check.
-    fn leviath_ready(&self) -> bool;
+    /// Whether Leviath, at its last check, can start a settings server:
+    /// installed, new enough and its daemon this `lev`'s build. It need not
+    /// be ready: a Leviath with no provider gets its first one this way.
+    fn leviath_can_serve(&self) -> bool;
     /// Give Leviath `key` for `provider`, filling an empty preference.
-    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, String>;
+    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, LeviathError>;
     /// Keep `key` for `provider` in PolyWright's own item.
     fn store_own(&self, provider: &str, key: &Secret) -> Result<(), String>;
+    /// The key PolyWright's own item keeps for `provider` when Leviath holds
+    /// none for it, or `None`.
+    fn own_only_key(&self, provider: &str) -> Option<Secret>;
+    /// Record what giving Leviath a key added to its preference.
+    fn took(&self, change: &PreferenceChange);
+    /// Remember `status` as Leviath's until it is checked again.
+    fn remember(&self, status: BackendStatus);
+    /// Check Leviath again, and remember what it says.
+    fn recheck(&self);
+}
+
+/// Remember a Leviath too old for a change as a setup item, when `error`
+/// says so. Whether it did.
+pub fn note_refusal(ops: &dyn ProviderOps, error: &LeviathError) -> bool {
+    let outdated = matches!(error, LeviathError::Outdated { .. });
+    if outdated {
+        ops.remember(outdated_status());
+    }
+    outdated
+}
+
+/// What to tell the user when Leviath refused a change with `error`: how to
+/// update it when it is too old (and that is remembered as a setup item),
+/// otherwise `otherwise`.
+pub fn refusal_text(ops: &dyn ProviderOps, error: &LeviathError, otherwise: String) -> String {
+    note_refusal(ops, error);
+    match error {
+        LeviathError::Outdated { needs } => outdated_message(needs),
+        LeviathError::Failed(_) => otherwise,
+    }
+}
+
+/// Give Leviath every shown key provider's key that only PolyWright's own
+/// item keeps, when Leviath can serve: a key stored before Leviath could
+/// take it. Runs only from the user's gesture (a provider command, Check
+/// again, `polywright setup` or `polywright key`), never on a passive load.
+/// `except` is a provider the command deals with itself, left out. What
+/// Leviath added is recorded, and a refusal only logged (and remembered,
+/// when Leviath is too old). Whether Leviath took any.
+pub fn offer_own_keys(ops: &dyn ProviderOps, except: Option<&str>) -> bool {
+    if !ops.leviath_can_serve() {
+        return false;
+    }
+    let mut took = false;
+    let offered = providers::shown()
+        .filter(|entry| entry.auth == ProviderAuth::ApiKey && Some(entry.id) != except);
+    for entry in offered {
+        let Some(key) = ops.own_only_key(entry.id) else {
+            continue;
+        };
+        match ops.share_key(entry.id, &key) {
+            Ok(change) => {
+                ops.took(&change);
+                took = true;
+            }
+            Err(error) => {
+                tracing::warn!(provider = entry.id, %error, "Leviath did not take a key PolyWright keeps");
+                note_refusal(ops, &error);
+            }
+        }
+    }
+    took
+}
+
+/// [`offer_own_keys`], checking Leviath again when it took any.
+pub fn offer_and_recheck(ops: &dyn ProviderOps, except: Option<&str>) {
+    if offer_own_keys(ops, except) {
+        ops.recheck();
+    }
 }
 
 /// What storing a key came to.
@@ -160,16 +283,16 @@ pub enum KeyStored {
     /// Leviath keeps it, in its own store, with what it added to the
     /// preference.
     InLeviath(PreferenceChange),
-    /// PolyWright keeps it, in its own item: Leviath was not ready, or it
+    /// PolyWright keeps it, in its own item: Leviath could not serve, or it
     /// refused the key (why, then).
     Own {
         /// Why Leviath refused it, when it was asked.
-        refused: Option<String>,
+        refused: Option<LeviathError>,
     },
     /// Neither kept it.
     Lost {
         /// Why Leviath refused it, when it was asked.
-        refused: Option<String>,
+        refused: Option<LeviathError>,
         /// Why PolyWright's own item refused it.
         store: String,
     },
@@ -182,7 +305,15 @@ impl KeyStored {
     pub fn problem(&self, entry: &ProviderEntry) -> Option<String> {
         match self {
             Self::InLeviath(_) | Self::Own { refused: None } => None,
-            Self::Own { refused: Some(_) } => Some(format!(
+            Self::Own {
+                refused: Some(LeviathError::Outdated { .. }),
+            } => Some(format!(
+                "{LEVIATH_OUTDATED}: specialists can’t use your {} key until then. It is saved for the Project Agent.",
+                entry.name
+            )),
+            Self::Own {
+                refused: Some(LeviathError::Failed(_)),
+            } => Some(format!(
                 "Leviath didn’t take your {} key, so specialists can’t use it yet. It is saved for the Project Agent; check Leviath, then save it again.",
                 entry.name
             )),
@@ -197,18 +328,29 @@ impl KeyStored {
     pub fn errors(&self) -> Vec<String> {
         match self {
             Self::InLeviath(_) => Vec::new(),
-            Self::Own { refused } => refused.iter().cloned().collect(),
-            Self::Lost { refused, store } => {
-                refused.iter().cloned().chain([store.clone()]).collect()
-            }
+            Self::Own { refused } => refused.iter().map(ToString::to_string).collect(),
+            Self::Lost { refused, store } => refused
+                .iter()
+                .map(ToString::to_string)
+                .chain([store.clone()])
+                .collect(),
+        }
+    }
+
+    /// Why Leviath refused it, when it was asked and refused.
+    fn refused(&self) -> Option<&LeviathError> {
+        match self {
+            Self::InLeviath(_) => None,
+            Self::Own { refused } | Self::Lost { refused, .. } => refused.as_ref(),
         }
     }
 }
 
-/// Store `key` for `provider`: in Leviath's own store when it is ready,
-/// otherwise, or when Leviath refuses it, in PolyWright's own item.
+/// Store `key` for `provider`: in Leviath's own store when it can serve,
+/// ready or not, otherwise, or when Leviath refuses it, in PolyWright's own
+/// item.
 pub fn store_key(ops: &dyn ProviderOps, provider: &str, key: &Secret) -> KeyStored {
-    let refused = match ops.leviath_ready() {
+    let refused = match ops.leviath_can_serve() {
         true => match ops.share_key(provider, key) {
             Ok(change) => return KeyStored::InLeviath(change),
             Err(why) => Some(why),
@@ -219,6 +361,34 @@ pub fn store_key(ops: &dyn ProviderOps, provider: &str, key: &Secret) -> KeyStor
         Ok(()) => KeyStored::Own { refused },
         Err(store) => KeyStored::Lost { refused, store },
     }
+}
+
+/// The StoreProviderKey command after its key was checked: first give
+/// Leviath every other provider's key only PolyWright keeps (never
+/// `provider`'s old one, which the new key replaces), then store the new
+/// key ([`store_key`]), recording what Leviath added and remembering a
+/// Leviath too old for it; Leviath is checked again once at the end, when
+/// it took anything.
+pub fn store_new_key(ops: &dyn ProviderOps, provider: &str, key: &Secret) -> KeyStored {
+    let others = offer_own_keys(ops, Some(provider));
+    let stored = store_key(ops, provider, key);
+    for error in stored.errors() {
+        tracing::warn!(%error, "a key did not go where it was meant to");
+    }
+    if let Some(error) = stored.refused() {
+        note_refusal(ops, error);
+    }
+    let shared = match &stored {
+        KeyStored::InLeviath(change) => {
+            ops.took(change);
+            true
+        }
+        KeyStored::Own { .. } | KeyStored::Lost { .. } => false,
+    };
+    if others || shared {
+        ops.recheck();
+    }
+    stored
 }
 
 #[cfg(test)]

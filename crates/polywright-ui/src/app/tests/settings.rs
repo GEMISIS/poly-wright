@@ -220,7 +220,7 @@ fn the_advanced_section_shows_debugging_timing_cues_the_task_runner_and_storage(
     assert!(rig.has_label(RUNNER));
     assert!(rig.has_label("Ready, lev 0.6.4"));
     rig.reveal_and_click("Check again");
-    assert_eq!(rig.commands(), [Command::LoadSetup]);
+    assert_eq!(rig.commands(), [Command::CheckSetup]);
     rig.reveal_and_click(&format!("Play {}", Cue::Done.label()));
     rig.harness.run();
     assert_eq!(rig.played(), [Cue::Done], "auditioned, whatever the chime");
@@ -461,6 +461,17 @@ fn words_for_levels_layers_runners_and_places() {
         (
             "Not installed".to_string(),
             Some("brew install lev".to_string()),
+            Tone::Warning
+        )
+    );
+    assert_eq!(
+        runner_text(&BackendStatus::NeedsProvider {
+            problem: "No provider.".to_string(),
+            remedy: "Connect one.".to_string(),
+        }),
+        (
+            "Needs a provider".to_string(),
+            Some("No provider. Connect one.".to_string()),
             Tone::Warning
         )
     );

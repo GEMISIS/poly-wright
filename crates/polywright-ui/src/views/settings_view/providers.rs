@@ -135,7 +135,7 @@ fn provider(
         project.out.outbox.push(command);
     }
     if check {
-        project.out.outbox.push(Command::LoadSetup);
+        project.out.outbox.push(Command::CheckSetup);
     }
     let entry = providers::entry(&row.id).filter(|_| form);
     if let Some(entry) = entry {

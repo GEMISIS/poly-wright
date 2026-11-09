@@ -112,6 +112,8 @@ async fn probe_reports_the_given_status() {
     let backend = FakeBackend::new(ready(), vec![]);
     assert_eq!(backend.probe().await, ready());
     assert_eq!(backend.calls(), vec![FakeBackendCall::Probe]);
+    backend.set_status(BackendStatus::Unknown);
+    assert_eq!(backend.probe().await, BackendStatus::Unknown);
 }
 
 #[tokio::test]
@@ -902,4 +904,20 @@ async fn mime_rows_and_row_writes_play_in_order_and_are_recorded() {
         }
     );
     assert_eq!(calls.len(), 6);
+}
+
+#[tokio::test]
+async fn reading_providers_fails_when_either_read_fails() {
+    let down = BackendError::Unavailable("down".to_string());
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert_eq!(
+        backend.read_providers().await,
+        Ok(((Vec::new(), Vec::new()), Vec::new())),
+        "the default reads both in turn"
+    );
+    backend.on_providers(Err(down.clone()));
+    assert_eq!(backend.read_providers().await, Err(down.clone()));
+    let backend = FakeBackend::new(ready(), vec![]);
+    backend.on_provider_states(Err(down.clone()));
+    assert_eq!(backend.read_providers().await, Err(down));
 }

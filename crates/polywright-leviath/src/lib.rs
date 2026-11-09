@@ -748,6 +748,21 @@ impl Backend for LeviathBackend {
         Box::pin(async move { self.states().await })
     }
 
+    /// On the window's sidecar when it is up; otherwise on one settings
+    /// server without admin rights, which needs only the checks a settings
+    /// server needs (no doctor), so a Leviath short of a provider is read
+    /// too, without starting the window's sidecar.
+    fn read_providers(
+        &self,
+    ) -> BoxFuture<'_, Result<(Providers, Vec<ProviderState>), BackendError>> {
+        Box::pin(async move {
+            match self.sidecar.phase() {
+                Phase::Up(_) => Ok((self.providers().await?, self.states().await?)),
+                _ => user::read_providers(self.lev.as_deref(), &self.parts).await,
+            }
+        })
+    }
+
     fn install_web_tools(
         &self,
         brave_key: Option<Secret>,

@@ -987,6 +987,9 @@ fn connect_name(how: &ConnectHow) -> &str {
 pub(crate) fn plain(error: &BackendError) -> String {
     match error {
         BackendError::Rejected(why) | BackendError::NotFound(why) => why.clone(),
+        BackendError::Outdated { needs } => {
+            polywright_core::provider_commands::outdated_message(needs)
+        }
         BackendError::Unavailable(_) | BackendError::Transport(_) => {
             "the task runner couldn't be reached. Make sure it's running, then try again."
                 .to_string()

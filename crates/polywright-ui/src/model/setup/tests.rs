@@ -90,6 +90,27 @@ fn everything_missing_is_listed_in_the_order_to_fix_it() {
             detail: "Old daemon. Restart it.".to_string(),
         }]
     );
+    let short = SetupReport {
+        backend: BackendStatus::NeedsProvider {
+            problem: "Leviath doesn’t run specialists on OpenRouter yet.".to_string(),
+            remedy: "Let specialists use it.".to_string(),
+        },
+        ..ready_report()
+    };
+    assert_eq!(
+        missing(&short),
+        [Missing {
+            what: "The task runner needs a provider before specialists can work.",
+            detail: "Leviath doesn’t run specialists on OpenRouter yet. Let specialists use it."
+                .to_string(),
+        }]
+    );
+    // With nothing connected, connecting a model is the one thing missing.
+    let nothing = SetupReport {
+        connected: false,
+        ..short
+    };
+    assert_eq!(missing(&nothing).len(), 1);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Tests for finding `lev`.
 
 use std::io::ErrorKind;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
@@ -154,4 +155,123 @@ async fn a_login_shell_that_finds_nothing_falls_back_to_plain_lev() {
             PathBuf::from("lev")
         );
     }
+}
+
+/// `host` as the sandbox sees it, with its own Leviath home.
+fn sandboxed(host: FakeHost) -> Arc<dyn Host> {
+    let parts = crate::LeviathParts {
+        host: Arc::new(host),
+        spawner: Arc::new(FakeSpawner::default()),
+        timings: crate::Timings::default(),
+    };
+    let isolation = crate::Isolation {
+        home: abs("sandbox-home"),
+        remove: Vec::new(),
+    };
+    parts.isolated(Some(isolation)).host
+}
+
+#[tokio::test]
+async fn polywright_lev_wins_over_everything_when_it_is_absolute() {
+    let _trace = polywright_testkit::tracing_guard();
+    let mut host = with_daemon("macos");
+    host.vars
+        .insert(LEV_OVERRIDE.into(), abs("built-lev").into_os_string());
+    let spawner = FakeSpawner::default();
+    let path = lev_path(Some(Path::new("/opt/lev")), &host, &spawner, T).await;
+    assert_eq!(path, abs("built-lev"));
+    assert!(spawner.args().is_empty(), "nothing else is asked");
+
+    // A relative one is ignored.
+    let mut host = FakeHost::plain();
+    host.vars.insert(LEV_OVERRIDE.into(), "lev-dev".into());
+    let path = lev_path(None, &host, &spawner, T).await;
+    assert_eq!(path, PathBuf::from("lev"));
+}
+
+#[tokio::test]
+async fn the_sandbox_prefers_path_and_never_adopts_the_real_install_s_daemon() {
+    let mut host = with_daemon("macos");
+    host.vars.insert("SHELL".into(), "/bin/zsh".into());
+    let dirs = std::env::join_paths([abs("empty"), abs("bin")]).unwrap();
+    host.vars.insert("PATH".into(), dirs);
+    let on_path = abs("bin").join(format!("lev{}", std::env::consts::EXE_SUFFIX));
+    host.existing.push(on_path.clone());
+    host.existing.push(abs("cargo-lev"));
+    let spawner = FakeSpawner::default();
+    spawner
+        .on(
+            "-o comm= -p 7",
+            ok(&format!("{}\n", text(&abs("cargo-lev")))),
+        )
+        .on(
+            "-l -c command -v lev",
+            ok(&format!("{}\n", text(&abs("cargo-lev")))),
+        );
+    let sandbox = sandboxed(host);
+    assert!(sandbox.sandboxed());
+    assert_eq!(lev_path(None, sandbox.as_ref(), &spawner, T).await, on_path);
+    assert!(
+        spawner.args().is_empty(),
+        "neither the real daemon nor the shell was asked"
+    );
+}
+
+#[tokio::test]
+async fn the_sandbox_falls_back_to_the_login_shell_then_plain_lev() {
+    let mut host = with_daemon("macos");
+    host.vars.insert("SHELL".into(), "/bin/zsh".into());
+    host.existing.push(abs("brew-lev"));
+    let spawner = FakeSpawner::default();
+    spawner
+        .on(
+            "-o comm= -p 7",
+            ok(&format!("{}\n", text(&abs("cargo-lev")))),
+        )
+        .on(
+            "-l -c command -v lev",
+            ok(&format!("{}\n", text(&abs("brew-lev")))),
+        )
+        .on("-l -c command -v lev", ok("lev: not found\n"));
+    let sandbox = sandboxed(host);
+    assert_eq!(
+        lev_path(None, sandbox.as_ref(), &spawner, T).await,
+        abs("brew-lev")
+    );
+    assert_eq!(
+        lev_path(None, sandbox.as_ref(), &spawner, T).await,
+        PathBuf::from("lev")
+    );
+    let calls = spawner.calls.lock().expect("calls").clone();
+    assert!(calls.iter().all(|call| call.program != "/bin/ps"));
+    assert!(!FakeHost::plain().sandboxed(), "the real machine is not");
+}
+
+#[tokio::test]
+async fn the_sandbox_adopts_its_own_daemon_s_lev_before_path() {
+    // The sandbox's daemon was started by another build; the real install
+    // runs a daemon too, which is never looked at.
+    let mut host = with_daemon("macos");
+    let sandbox_pid = abs("sandbox-home").join(".leviath").join("daemon.pid");
+    host.files.insert(sandbox_pid, "9\n".into());
+    let dirs = std::env::join_paths([abs("bin")]).unwrap();
+    host.vars.insert("PATH".into(), dirs);
+    let on_path = abs("bin").join(format!("lev{}", std::env::consts::EXE_SUFFIX));
+    host.existing.push(on_path);
+    host.existing.push(abs("other-build-lev"));
+    let spawner = FakeSpawner::default();
+    spawner.on(
+        "-o comm= -p 9",
+        ok(&format!("{}\n", text(&abs("other-build-lev")))),
+    );
+    let sandbox = sandboxed(host);
+    assert_eq!(
+        lev_path(None, sandbox.as_ref(), &spawner, T).await,
+        abs("other-build-lev")
+    );
+    assert_eq!(
+        spawner.args(),
+        ["-o comm= -p 9"],
+        "only the sandbox's daemon"
+    );
 }

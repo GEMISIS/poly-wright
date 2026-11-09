@@ -339,6 +339,7 @@ fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
             fields: vec![Named {
                 name: "rollup".into(),
             }],
+            input_fields: Vec::new(),
         }),
     );
     old.config

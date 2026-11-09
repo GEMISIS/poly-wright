@@ -98,6 +98,13 @@ fn only_a_ready_backend_runs_specialists() {
             .unwrap()
             .contains("has not been checked")
     );
+    let short = backend_problem(&BackendStatus::NeedsProvider {
+        problem: "default_provider = 'anthropic' is not configured".to_string(),
+        remedy: "Run `lev setup`".to_string(),
+    })
+    .unwrap();
+    assert!(short.contains("no model provider"), "{short}");
+    assert!(!short.contains("lev setup"), "{short}");
 }
 
 fn interaction(kind: InteractionKind, options: &[&str]) -> Interaction {

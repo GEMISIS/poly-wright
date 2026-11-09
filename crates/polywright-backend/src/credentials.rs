@@ -117,11 +117,56 @@ pub trait CredentialProvider: Send + Sync {
     }
 }
 
+/// The key PolyWright's own item keeps for `provider` when Leviath holds
+/// none for it: what `credentials` finds is PolyWright's own item, so
+/// Leviath's settings had nothing. `None` otherwise.
+pub fn own_only_key(credentials: &dyn CredentialProvider, provider: &str) -> Option<Secret> {
+    let own = matches!(
+        credentials.provider_status(provider),
+        ProviderCredential::Key {
+            origin: KeyOrigin::PolyWrightKeychain
+        }
+    );
+    own.then(|| credentials.provider_key(provider).ok())
+        .flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     struct Quiet;
+
+    /// Holds one key, found where `origin` says.
+    struct Holding(KeyOrigin, bool);
+
+    impl CredentialProvider for Holding {
+        fn provider_status(&self, _provider: &str) -> ProviderCredential {
+            ProviderCredential::Key {
+                origin: self.0.clone(),
+            }
+        }
+        fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+            match self.1 {
+                true => Ok(Secret::new("sk-own".to_string())),
+                false => Err(CredentialError::Missing(provider.to_string())),
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_key_polywright_alone_keeps_is_its_own_only() {
+        let own = Holding(KeyOrigin::PolyWrightKeychain, true);
+        assert_eq!(
+            own_only_key(&own, "openrouter").map(|key| key.expose().to_string()),
+            Some("sk-own".to_string())
+        );
+        let unreadable = Holding(KeyOrigin::PolyWrightKeychain, false);
+        assert_eq!(own_only_key(&unreadable, "openrouter"), None);
+        let leviath = Holding(KeyOrigin::LeviathKeychain, true);
+        assert_eq!(own_only_key(&leviath, "openrouter"), None);
+        assert_eq!(own_only_key(&Quiet, "openrouter"), None);
+    }
 
     impl CredentialProvider for Quiet {}
 

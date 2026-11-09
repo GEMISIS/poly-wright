@@ -224,7 +224,7 @@ fn next<T: Clone>(queue: &mut VecDeque<T>, default: T) -> T {
 
 /// A [`Backend`] that plays scripted events and records every call.
 pub struct FakeBackend {
-    status: BackendStatus,
+    status: Mutex<BackendStatus>,
     scripts: Mutex<VecDeque<FakeTaskScript>>,
     calls: Mutex<Vec<FakeBackendCall>>,
     sinks: Mutex<BTreeMap<TaskId, TaskSink>>,
@@ -249,7 +249,7 @@ impl FakeBackend {
     /// none, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
         Self {
-            status,
+            status: Mutex::new(status),
             scripts: Mutex::new(scripts.into()),
             calls: Mutex::new(Vec::new()),
             sinks: Mutex::new(BTreeMap::new()),
@@ -259,6 +259,13 @@ impl FakeBackend {
 
     fn replies(&self) -> std::sync::MutexGuard<'_, Replies> {
         self.replies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Report `status` from the next probe on, as a backend does once the
+    /// user set it up.
+    pub fn set_status(&self, status: BackendStatus) -> &Self {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
+        self
     }
 
     /// Queue an answer to `models`.
@@ -437,7 +444,11 @@ impl FakeBackend {
 impl Backend for FakeBackend {
     fn probe(&self) -> BoxFuture<'_, BackendStatus> {
         self.record(FakeBackendCall::Probe);
-        let status = self.status.clone();
+        let status = self
+            .status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         Box::pin(async move { status })
     }
 

@@ -24,7 +24,7 @@ use polywright_core::capability::{ConnectHow, ProviderState};
 use polywright_core::provider_commands::SIGN_IN_UNFINISHED;
 use polywright_core::setup::{PreferenceChange, ProviderPreference};
 
-use crate::admin::AdminSession;
+use crate::admin::{AdminSession, Need};
 use crate::catalog::Written;
 use crate::preflight::{lev_command, tail};
 use crate::{LeviathParts, catalog, preference, resolve, sign_ins};
@@ -238,7 +238,10 @@ pub async fn sign_out(
     provider: &str,
 ) -> Result<(), BackendError> {
     let session = AdminSession::open(lev, parts, "sign-out").await?;
-    let done = sign_ins::sign_out(session.client(), provider, parts.timings.request).await;
+    let done = match session.require(Need::SignOut).await {
+        Ok(()) => sign_ins::sign_out(session.client(), provider, parts.timings.request).await,
+        Err(error) => Err(error),
+    };
     session.close().await;
     done
 }
@@ -256,7 +259,10 @@ pub async fn forget_key(
     provider: &str,
 ) -> Result<(), BackendError> {
     let session = AdminSession::open(lev, parts, "forget").await?;
-    let done = sign_ins::forget_key(session.client(), provider, parts.timings.request).await;
+    let done = match session.require(Need::ClearKey).await {
+        Ok(()) => sign_ins::forget_key(session.client(), provider, parts.timings.request).await,
+        Err(error) => Err(error),
+    };
     session.close().await;
     done
 }

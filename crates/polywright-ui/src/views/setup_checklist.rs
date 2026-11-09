@@ -336,6 +336,11 @@ fn runner_row(backend: &BackendStatus) -> Row {
             "Needs attention",
             format!("{problem} {remedy}"),
         ),
+        BackendStatus::NeedsProvider { problem, remedy } => (
+            RowState::NotReady,
+            "Needs a provider",
+            format!("{problem} {remedy}"),
+        ),
     };
     Row {
         item: Item::TaskRunner,
@@ -432,7 +437,7 @@ pub(crate) fn show(
         Variant::Full => full(ui, setup, &rows, primary, ui_state, &mut chosen),
     };
     if check {
-        out.outbox.push(Command::LoadSetup);
+        out.outbox.push(Command::CheckSetup);
     }
     match chosen {
         Some(Item::Model) => ui_state.open_settings = Some(SettingsSection::Model),

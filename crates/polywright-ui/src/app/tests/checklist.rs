@@ -58,7 +58,7 @@ fn the_full_checklist_leads_with_one_primary_action_and_keeps_details_folded() {
     rig.harness.step();
     assert_eq!(opened(&rig).as_deref(), Some(RUNNER_URL));
     rig.reveal_and_click("Check again");
-    assert_eq!(rig.commands(), [Command::LoadSetup]);
+    assert_eq!(rig.commands(), [Command::CheckSetup]);
 
     rig.reveal_and_click("Connect");
     rig.harness.run();

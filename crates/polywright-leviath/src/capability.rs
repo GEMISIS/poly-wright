@@ -2,8 +2,14 @@
 //! the writes go to a short-lived [`AdminSession`], and the catalog is
 //! refreshed on the window's own sidecar, which never runs with
 //! `--allow-admin`.
+//!
+//! A provider write never depends on the window's sidecar: a Leviath with
+//! no provider yet cannot start one (its doctor fails), and giving it its
+//! first provider is the point. The sidecar is tried before the write, and
+//! again after it when it was not up; when it still cannot start, the write
+//! stands and only the catalog refresh is skipped.
 
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 
 use leviath_core::mime::registry::MimeRow;
 use polywright_backend::BackendError;
@@ -11,7 +17,7 @@ use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ProviderState};
 use polywright_core::setup::PreferenceChange;
 
-use crate::admin::AdminSession;
+use crate::admin::{AdminSession, Need};
 use crate::catalog::{self, Written};
 use crate::sidecar::Live;
 use crate::{LeviathBackend, preference, sign_ins};
@@ -30,7 +36,7 @@ impl LeviathBackend {
         key: Option<&Secret>,
     ) -> Result<ConnectOutcome, BackendError> {
         catalog::check_key(how, key)?;
-        let live = self.live().await?;
+        let live = self.live().await.ok();
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
         let written = catalog::write_provider(session.client(), how, key, timeout).await;
@@ -41,7 +47,7 @@ impl LeviathBackend {
             }
             Ok(Written::Connected { provider }) => {
                 session.close().await;
-                catalog::refresh(&live.client, &provider, timeout).await?;
+                self.refresh_after(live, &provider).await?;
                 Ok(ConnectOutcome::Done)
             }
             Err(error) => {
@@ -59,14 +65,37 @@ impl LeviathBackend {
         provider: &str,
         key: &Secret,
     ) -> Result<PreferenceChange, BackendError> {
-        let live = self.live().await?;
+        let live = self.live().await.ok();
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
         let shared = preference::share(session.client(), provider, key, timeout).await;
         session.close().await;
         let standing = shared?;
-        catalog::refresh(&live.client, provider, timeout).await?;
+        self.refresh_after(live, provider).await?;
         Ok(standing)
+    }
+
+    /// Refresh `provider`'s models on `live`, the window's sidecar as it
+    /// was before a write, or, when it was not up, on one started now. One
+    /// that still cannot start (Leviath has no provider it can run on)
+    /// leaves the write standing, said in the log; a refresh that fails is
+    /// the caller's error.
+    async fn refresh_after(
+        &self,
+        live: Option<Arc<Live>>,
+        provider: &str,
+    ) -> Result<(), BackendError> {
+        let live = match live {
+            Some(live) => Ok(live),
+            None => self.live().await,
+        };
+        match live {
+            Ok(live) => catalog::refresh(&live.client, provider, self.parts.timings.request).await,
+            Err(error) => {
+                tracing::info!(%error, "the window's Leviath server is not up to list the models");
+                Ok(())
+            }
+        }
     }
 
     /// [`polywright_backend::Backend::prefer_provider`].
@@ -97,27 +126,31 @@ impl LeviathBackend {
     /// refreshed on the window's own sidecar, as after sharing one, so the
     /// provider's models stop being offered.
     pub(crate) async fn forget(&self, provider: &str) -> Result<(), BackendError> {
-        let live = self.live().await?;
+        let live = self.live().await.ok();
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
-        let forgotten = sign_ins::forget_key(session.client(), provider, timeout).await;
+        let forgotten = match session.require(Need::ClearKey).await {
+            Ok(()) => sign_ins::forget_key(session.client(), provider, timeout).await,
+            Err(error) => Err(error),
+        };
         session.close().await;
         forgotten?;
-        catalog::refresh(&live.client, provider, timeout)
-            .await
-            .map_err(|_| {
-                BackendError::Unavailable(format!(
-                    "the key for {} is gone, but Leviath could not list the models again yet",
-                    preference::named(provider)
-                ))
-            })
+        self.refresh_after(live, provider).await.map_err(|_| {
+            BackendError::Unavailable(format!(
+                "the key for {} is gone, but Leviath could not list the models again yet",
+                preference::named(provider)
+            ))
+        })
     }
 
     /// [`polywright_backend::Backend::sign_out`].
     pub(crate) async fn signed_out(&self, provider: &str) -> Result<(), BackendError> {
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
-        let done = sign_ins::sign_out(session.client(), provider, timeout).await;
+        let done = match session.require(Need::SignOut).await {
+            Ok(()) => sign_ins::sign_out(session.client(), provider, timeout).await,
+            Err(error) => Err(error),
+        };
         session.close().await;
         done
     }
@@ -145,9 +178,10 @@ impl LeviathBackend {
 
     /// Keep `session` up while the user signs in to `provider` in their
     /// browser (the sign-in listens inside it), then close it and refresh
-    /// the catalog on `live`.
-    fn await_sign_in(&self, session: AdminSession, live: std::sync::Arc<Live>, provider: String) {
+    /// the catalog on the window's sidecar, starting it if need be.
+    fn await_sign_in(&self, session: AdminSession, live: Option<Arc<Live>>, provider: String) {
         let timings = self.parts.timings.clone();
+        let sidecar = Arc::clone(&self.sidecar);
         let waiting = tokio::spawn(async move {
             let signed_in = catalog::wait_for_sign_in(
                 session.client(),
@@ -158,9 +192,20 @@ impl LeviathBackend {
             )
             .await;
             session.close().await;
-            if signed_in
-                && let Err(error) = catalog::refresh(&live.client, &provider, timings.request).await
-            {
+            if !signed_in {
+                return;
+            }
+            let live = match live {
+                Some(live) => Ok(live),
+                None => sidecar.ensure().await,
+            };
+            let refreshed = match live {
+                Ok(live) => catalog::refresh(&live.client, &provider, timings.request).await,
+                Err(status) => Err(BackendError::Unavailable(crate::preflight::describe(
+                    &status,
+                ))),
+            };
+            if let Err(error) = refreshed {
                 tracing::warn!(%error, "signed in, but the model list was not refreshed");
             }
         });

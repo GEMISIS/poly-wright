@@ -704,6 +704,7 @@ pub fn mask(error: BackendError, key: Option<&Secret>) -> BackendError {
         BackendError::Rejected(text) => BackendError::Rejected(hide(text)),
         BackendError::NotFound(text) => BackendError::NotFound(hide(text)),
         BackendError::Transport(text) => BackendError::Transport(hide(text)),
+        outdated @ BackendError::Outdated { .. } => outdated,
     }
 }
 

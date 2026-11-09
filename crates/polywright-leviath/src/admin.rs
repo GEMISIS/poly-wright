@@ -18,17 +18,21 @@
 //! nothing the user did not already have running: with the daemon stopped,
 //! it is refused rather than started.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+
+use tokio::sync::OnceCell;
 
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::setup::BackendStatus;
 
 use crate::LeviathParts;
-use crate::gql::{Client, Endpoint};
+use crate::gql::{Client, Endpoint, backend_error, decode};
 use crate::host::new_token;
+use crate::ops::TypeShape;
 use crate::preflight::{self, attention, lev_command};
 use crate::resolve;
 use crate::sidecar::{SERVE_ARGS, Tail, check, drain_stderr, drain_stdout, ready, serve_name};
@@ -47,6 +51,11 @@ pub struct AdminSession {
     client: Client,
     process: Arc<dyn ChildProcess>,
     grace: Duration,
+    /// How long one request may take.
+    request: Duration,
+    /// [`ADMIN_PROBE`]'s answer, once an operation needed it: at most one
+    /// round trip per session. A probe that failed is not kept.
+    schema: OnceCell<AdminTypes>,
 }
 
 impl AdminSession {
@@ -118,6 +127,8 @@ impl AdminSession {
             }),
             process: spawned.child,
             grace: timings.grace,
+            request: timings.request,
+            schema: OnceCell::new(),
         };
         let tail = Tail::default();
         let stderr = tokio::spawn(drain_stderr(spawned.stderr, tail.clone()));
@@ -160,6 +171,25 @@ impl AdminSession {
     /// Its GraphQL client.
     pub(crate) fn client(&self) -> &Client {
         &self.client
+    }
+
+    /// Whether this server's `lev` has what `need` names, asking
+    /// [`ADMIN_PROBE`] the first time an operation needs it. Only a definite
+    /// answer that it is absent is [`BackendError::Outdated`]; a probe that
+    /// could not be sent or read is an ordinary failure, worth trying again.
+    pub async fn require(&self, need: Need) -> Result<(), BackendError> {
+        let types = self
+            .schema
+            .get_or_try_init(|| async {
+                let answer = self
+                    .client
+                    .request(ADMIN_PROBE, serde_json::json!({}), self.request)
+                    .await
+                    .map_err(backend_error)?;
+                decode::<AdminTypes>(answer).map_err(backend_error)
+            })
+            .await?;
+        has(types, need)
     }
 
     /// Stop it, and wait at most the grace period for it to exit.
@@ -207,6 +237,66 @@ pub fn serve_spec(
     let mut spec = lev_command(lev, host, &args);
     spec.env.push(("LEVIATH_API_TOKEN".into(), token.into()));
     spec
+}
+
+/// What a settings server with admin rights is asked when an operation
+/// needs a request a `lev` may be too old for. Leviath shows its admin
+/// requests only to an `--allow-admin` server, so a window's own sidecar
+/// cannot ask, and the first such operation is where an outdated `lev`
+/// shows.
+pub const ADMIN_PROBE: &str = "query PolywrightAdminProbe {
+  SignOutProviderRequest: __type(name: \"SignOutProviderRequest\") { inputFields { name } }
+  ProviderConfigWrite: __type(name: \"ProviderConfigWrite\") { inputFields { name } }
+}";
+
+/// An admin request an operation sends that an older `lev` lacks. Other
+/// operations (giving a key, signing in, filling or changing the
+/// preference) need none of these, and are never probed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Signing out of a provider: `signOutProvider`.
+    SignOut,
+    /// Taking a key out of the config: `updateConfig` with `clearKey`.
+    ClearKey,
+}
+
+impl Need {
+    /// The input type and field [`ADMIN_PROBE`] finds it by.
+    pub fn field(self) -> (&'static str, &'static str) {
+        match self {
+            Self::SignOut => ("SignOutProviderRequest", "provider"),
+            Self::ClearKey => ("ProviderConfigWrite", "clearKey"),
+        }
+    }
+
+    /// What a `lev` without it is too old to do.
+    pub fn needs(self) -> &'static str {
+        match self {
+            Self::SignOut => "sign out of a provider",
+            Self::ClearKey => "forget a provider's key",
+        }
+    }
+}
+
+/// The types [`ADMIN_PROBE`] asked about, by name; `None` for one the
+/// schema does not have.
+pub type AdminTypes = BTreeMap<String, Option<TypeShape>>;
+
+/// Whether `types`, a definite answer to [`ADMIN_PROBE`], has what `need`
+/// names: `Err` with [`BackendError::Outdated`] when it says the type or
+/// field is absent, or [`BackendError::Unavailable`] when it says nothing
+/// about the type at all.
+pub fn has(types: &AdminTypes, need: Need) -> Result<(), BackendError> {
+    let (ty, field) = need.field();
+    match types.get(ty) {
+        None => Err(BackendError::Unavailable(format!(
+            "Leviath's settings server said nothing about {ty}"
+        ))),
+        Some(Some(shape)) if shape.has(field) => Ok(()),
+        Some(_) => Err(BackendError::Outdated {
+            needs: need.needs().to_string(),
+        }),
+    }
 }
 
 /// The error for a Leviath that is not ready.

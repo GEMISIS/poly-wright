@@ -153,6 +153,7 @@ impl Launcher {
             LauncherCommand::SetProjectsFolder(path) => vec![self.set_projects_folder(path)],
             LauncherCommand::LoadUserSetup => vec![self.user_setup()],
             LauncherCommand::CheckTaskRunner => self.check_task_runner(),
+            LauncherCommand::CheckAgain => self.check_again(),
             LauncherCommand::SetAutonomy(level) => self.set_autonomy(level),
             LauncherCommand::SetRunWithoutAsking(on) => self.set_run_without_asking(on),
             LauncherCommand::SetOnboarding(version) => self.set_onboarding(version),
@@ -488,6 +489,7 @@ fn bug_subject(command: &LauncherCommand) -> Option<LauncherSubject> {
         | C::LetSpecialistsUse(provider) => S::Provider(provider.clone()),
         C::LoadUserSetup
         | C::CheckTaskRunner
+        | C::CheckAgain
         | C::SetAutonomy(_)
         | C::SetRunWithoutAsking(_)
         | C::SetOnboarding(_) => S::UserSetup,

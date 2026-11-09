@@ -31,6 +31,7 @@ use polywright::{
 use polywright_core::capability::ConnectHow;
 use polywright_core::evidence::Surroundings;
 use polywright_core::profile::{BaseDirs, Profile};
+use polywright_core::provider_commands::LeviathError;
 use polywright_core::provider_view::LeviathView;
 use polywright_core::settings::FileSettingsStore;
 use polywright_core::setup::PreferenceChange;
@@ -247,32 +248,40 @@ impl launcher::ProviderSettings for LeviathSettings {
         })
     }
 
-    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, String> {
-        polywright_leviath::share_key_now(&self.parts(), provider, key).map_err(|e| e.to_string())
+    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, LeviathError> {
+        polywright_leviath::share_key_now(&self.parts(), provider, key).map_err(LeviathError::from)
     }
 
-    fn fill_default(&self, provider: &str) -> Result<PreferenceChange, String> {
-        polywright_leviath::fill_default_now(&self.parts(), provider).map_err(|e| e.to_string())
+    fn fill_default(&self, provider: &str) -> Result<PreferenceChange, LeviathError> {
+        polywright_leviath::fill_default_now(&self.parts(), provider).map_err(LeviathError::from)
     }
 
-    fn prefer(&self, provider: &str, by_polywright: &[String]) -> Result<PreferenceChange, String> {
+    fn prefer(
+        &self,
+        provider: &str,
+        by_polywright: &[String],
+    ) -> Result<PreferenceChange, LeviathError> {
         polywright_leviath::prefer_now(&self.parts(), provider, by_polywright)
-            .map_err(|e| e.to_string())
+            .map_err(LeviathError::from)
     }
 
-    fn sign_in(&self, provider: &str, open: &dyn Fn(String)) -> Result<PreferenceChange, String> {
+    fn sign_in(
+        &self,
+        provider: &str,
+        open: &dyn Fn(String),
+    ) -> Result<PreferenceChange, LeviathError> {
         let how = ConnectHow::SignIn {
             provider: provider.to_string(),
         };
-        polywright_leviath::connect_now(&self.parts(), &how, None, open).map_err(|e| e.to_string())
+        polywright_leviath::connect_now(&self.parts(), &how, None, open).map_err(LeviathError::from)
     }
 
-    fn sign_out(&self, provider: &str) -> Result<(), String> {
-        polywright_leviath::sign_out_now(&self.parts(), provider).map_err(|e| e.to_string())
+    fn sign_out(&self, provider: &str) -> Result<(), LeviathError> {
+        polywright_leviath::sign_out_now(&self.parts(), provider).map_err(LeviathError::from)
     }
 
-    fn forget_key(&self, provider: &str) -> Result<(), String> {
-        polywright_leviath::forget_key_now(&self.parts(), provider).map_err(|e| e.to_string())
+    fn forget_key(&self, provider: &str) -> Result<(), LeviathError> {
+        polywright_leviath::forget_key_now(&self.parts(), provider).map_err(LeviathError::from)
     }
 }
 

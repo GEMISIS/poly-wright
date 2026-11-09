@@ -745,6 +745,13 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
         );
     }
     match error {
+        // Nothing connected at all says it twice: the sentence alone.
+        ReasonerError::NoCredentials(detail) if detail == polywright_backend::NOT_CONNECTED => {
+            format!(
+                "The Project Agent has no model connected. {}",
+                polywright_core::providers::connect_sentence()
+            )
+        }
         ReasonerError::NoCredentials(detail) => format!(
             "The Project Agent has no model connected ({detail}). {}",
             polywright_core::providers::connect_sentence()

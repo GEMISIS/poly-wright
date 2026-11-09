@@ -60,10 +60,8 @@ const REDACTED: &str = "[redacted]";
 /// under.
 const STAGE: &str = "project agent";
 
-/// What a turn says when no provider holds a key or a sign-in. The words
-/// that say how to connect one are the caller's to add, from the providers
-/// the UI shows.
-pub(crate) const NOT_CONNECTED: &str = "no model provider is connected";
+/// What a turn says when no provider holds a key or a sign-in.
+pub(crate) use polywright_backend::NOT_CONNECTED;
 
 /// What a turn runs on: the registry, the user's model defaults, every
 /// secret the user's credentials hold, and whether any provider is really
@@ -263,13 +261,29 @@ async fn attempt(
         let driven = stream::drive(provider.as_ref(), &inference, sink, turn).await;
         let started = turn.started();
         let error = match driven.and_then(|()| std::mem::take(turn).finished()) {
-            Ok(outcome) => return Ok(outcome),
+            Ok(outcome) => {
+                tracing::info!(
+                    provider = %candidate.provider,
+                    model = %candidate.model,
+                    "a model served the Project Agent's turn"
+                );
+                return Ok(outcome);
+            }
             Err(error) => error,
         };
         *rejected |= error.unavailable_reason() == Some(UnavailableReason::AuthFailed);
         let route = route_name(&candidate);
         match (moves_on(&error), started) {
             (true, false) => {
+                // Never the error's text: only what kind of failure it was.
+                let (reason, kind) = (error.unavailable_reason(), error.failure_kind());
+                tracing::debug!(
+                    provider = %candidate.provider,
+                    model = %candidate.model,
+                    ?reason,
+                    ?kind,
+                    "a route could not serve the turn; trying the next"
+                );
                 first.get_or_insert_with(|| reasoner_error(&error, &route));
             }
             (true, true) => {
@@ -402,14 +416,17 @@ fn moves_on(error: &ProviderError) -> bool {
         || error.is_transient()
 }
 
-/// `error` from the candidate `route` names, as the reasoner reports it.
+/// `error` from the candidate `route` names, as the reasoner reports it. A
+/// rejected key is said with the provider's own answer (its HTTP status and
+/// message) and none of Leviath's own advice, which names `lev` commands
+/// that mean nothing in PolyWright: the remedy is the caller's to add.
 fn reasoner_error(error: &ProviderError, route: &str) -> ReasonerError {
     let text = format!("{route}: {error}");
     match error {
         ProviderError::Unavailable {
             reason: UnavailableReason::AuthFailed,
-            ..
-        } => ReasonerError::Unauthorized(text),
+            detail,
+        } => ReasonerError::Unauthorized(format!("{route}: {detail}")),
         _ if error.retry_advice().capacity => ReasonerError::RateLimited(text),
         ProviderError::TokenLimitExceeded { .. } => ReasonerError::Protocol(format!(
             "the conversation no longer fits the model's context window ({text})"

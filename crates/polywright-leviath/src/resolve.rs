@@ -1,10 +1,20 @@
 //! Which `lev` to run.
 //!
-//! Any `lev` of a build other than the running daemon's replaces that daemon
-//! the moment it talks to it (Leviath gap G5), restarting the user's agents.
-//! So the daemon's own executable comes first; then whatever the user's login
-//! shell finds, since a GUI app's `PATH` is not the terminal's; then plain
-//! `lev` on this process's `PATH`.
+//! [`LEV_OVERRIDE`] (`POLYWRIGHT_LEV`), an absolute path, wins over
+//! everything: it is how a developer points PolyWright at the `lev` they
+//! just built.
+//!
+//! Otherwise, any `lev` of a build other than the running daemon's replaces
+//! that daemon the moment it talks to it (Leviath gap G5), restarting the
+//! user's agents. So the daemon's own executable comes first; then whatever
+//! the user's login shell finds, since a GUI app's `PATH` is not the
+//! terminal's; then plain `lev` on this process's `PATH`.
+//!
+//! The sandbox has a daemon of its own, in its own Leviath home: its pid
+//! file is the one read there ([`crate::isolate`]), so the daemon adopted is
+//! always the sandbox's, never the real install's. Without one running, the
+//! `lev` on this process's `PATH` comes first there (the one `polywright
+//! --sandbox` was started beside), then the login shell's.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -13,24 +23,55 @@ use std::time::Duration;
 use crate::host::{Host, data_dir};
 use crate::spawn::{ProcessSpec, Spawner};
 
-/// The `lev` to run: `configured` when given, otherwise the running daemon's
-/// own executable, then the login shell's `lev`, then `lev` on `PATH`.
+/// The environment variable naming the `lev` to run, as an absolute path.
+pub const LEV_OVERRIDE: &str = "POLYWRIGHT_LEV";
+
+/// The `lev` to run: [`LEV_OVERRIDE`] when it names an absolute path,
+/// `configured` when given, otherwise the running daemon's own executable
+/// (in the sandbox, the sandbox's own daemon's), then, in the sandbox, `lev`
+/// on `PATH`, then the login shell's `lev`, then plain `lev`.
 pub async fn lev_path(
     configured: Option<&Path>,
     host: &dyn Host,
     spawner: &dyn Spawner,
     timeout: Duration,
 ) -> PathBuf {
+    if let Some(path) = overridden(host) {
+        return path;
+    }
     if let Some(path) = configured {
         return path.to_path_buf();
     }
-    if let Some(path) = daemon_exe(host, spawner, timeout).await {
-        return path;
+    let found = match daemon_exe(host, spawner, timeout).await {
+        Some(path) => Some(path),
+        None if host.sandboxed() => match path_lev(host) {
+            Some(path) => Some(path),
+            None => login_shell_lev(host, spawner, timeout).await,
+        },
+        None => login_shell_lev(host, spawner, timeout).await,
+    };
+    found.unwrap_or_else(|| PathBuf::from("lev"))
+}
+
+/// The path [`LEV_OVERRIDE`] names, when it is absolute; one that is not
+/// is ignored, and the log says so.
+fn overridden(host: &dyn Host) -> Option<PathBuf> {
+    let path = PathBuf::from(host.var(LEV_OVERRIDE)?);
+    if !path.is_absolute() {
+        let named = path.to_string_lossy();
+        tracing::warn!(path = %named, "{LEV_OVERRIDE} is not an absolute path, so it was ignored");
+        return None;
     }
-    if let Some(path) = login_shell_lev(host, spawner, timeout).await {
-        return path;
-    }
-    PathBuf::from("lev")
+    Some(path)
+}
+
+/// The first `lev` file in a folder this process's `PATH` names.
+fn path_lev(host: &dyn Host) -> Option<PathBuf> {
+    let name = format!("lev{}", std::env::consts::EXE_SUFFIX);
+    let path = host.var("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(&name))
+        .find(|candidate| candidate.is_absolute() && host.is_file(candidate))
 }
 
 /// The executable of the daemon `~/.leviath/daemon.pid` names, while that
