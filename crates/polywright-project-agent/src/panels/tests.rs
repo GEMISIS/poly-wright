@@ -725,6 +725,43 @@ fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
 }
 
 #[test]
+fn a_plan_that_hands_the_request_on_for_kinds_leaves_nothing_out() {
+    // Live run B2's summary listed "the model-designer approval flow was
+    // not started", false a moment later: the request goes on through the
+    // model designer, so nothing of it is left out.
+    let said = vec![
+        entry(Some("enemies"), "Enemies panel", "no plan was written"),
+        entry(
+            None,
+            "enemy kind",
+            "the model-designer approval flow was not started",
+        ),
+    ];
+    let handed_on = Gathered {
+        no_plan: Some(crate::context_mcp::NoPlan {
+            missing_kinds: vec!["enemy".to_string()],
+            why: "No enemy kind.".to_string(),
+        }),
+        ..Gathered::default()
+    };
+    let summary = summarized(&handed_on, said.clone());
+    assert!(
+        summary.starts_with(&format!("{NEEDS_KINDS} the enemy kind.")),
+        "{summary}"
+    );
+    assert!(!summary.contains(LEFT_OUT), "{summary}");
+    // Nothing to add, what it says it left out is still said.
+    let covered = Gathered {
+        no_plan: Some(crate::context_mcp::NoPlan {
+            missing_kinds: Vec::new(),
+            why: "Enemies covers it.".to_string(),
+        }),
+        ..Gathered::default()
+    };
+    assert!(summarized(&covered, said).contains(LEFT_OUT));
+}
+
+#[test]
 fn a_thing_left_out_is_said_once_and_polish_keeps_every_note() {
     // A Files panel asked for name, size and owner: the `file` kind has no
     // owner, and the item-board parts were dropped.

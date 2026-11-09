@@ -440,3 +440,12 @@ fn a_backend_that_keeps_no_blueprints_says_nothing_of_installed_agents() {
     assert_eq!(unit.service.turn_leviath_agents(), Some(Vec::new()));
     assert_eq!(reads(&unit.rig), 0);
 }
+
+#[test]
+fn opening_the_session_reads_what_leviath_has_installed() {
+    let (rig, _) = rig();
+    let h = rig.start();
+    h.send(Command::LoadSetup);
+    wait_until("the first read", &mut || reads(&h.rig) == 1);
+    h.stop();
+}

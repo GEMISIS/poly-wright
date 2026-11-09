@@ -370,7 +370,13 @@ impl Gathered {
             .flat_map(|designed| designed.left_out.iter().cloned())
             .collect();
         let said = left_out::merge(&self.left_out, &summary_said);
-        if !said.is_empty() {
+        // A plan stage that planned nothing for want of kinds hands the
+        // request on (the model designer designs them, then the request runs
+        // again): nothing of it is left out, and a line saying so would be
+        // about the hand-off itself (live run B2's "the model-designer
+        // approval flow was not started").
+        let handed_on = self.no_plan.as_ref().and_then(needs_kinds).is_some();
+        if !said.is_empty() && !handed_on {
             let lines: Vec<String> = said.iter().map(|line| format!("- {line}")).collect();
             parts.push(format!("{LEFT_OUT}\n{}", lines.join("\n")));
         }

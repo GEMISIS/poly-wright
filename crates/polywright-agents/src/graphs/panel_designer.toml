@@ -414,7 +414,11 @@ writer submitted as written goes in panels, with the jobs its plan entry
 lists; each planned panel no writer submitted, or one submitted with
 written false, goes in failed, with why in a plain sentence. When there is
 no plan, `no_plan` holds the plan stage's reason: leave panels and failed
-empty and put its why in notes. If `error_report` says a stage failed, say
+empty and put its why in notes. When it names missing kinds, leave
+left_out empty too: PolyWright carries the request on (the model designer
+designs those kinds, the user adds them, and the request runs again), so
+nothing of it is left out, and never say the kinds, the model designer or
+an approval were not started or not done. If `error_report` says a stage failed, say
 so in notes. Every `left_out` a writer reported goes in left_out, as it
 said, with its panel; and anything `task` asked for that no written panel
 includes and no writer reported goes there too, with panel (when one), what
