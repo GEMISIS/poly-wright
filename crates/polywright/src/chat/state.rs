@@ -43,7 +43,7 @@ use polywright_core::conversation::{
 };
 use polywright_core::decision::{DecisionRecord, Door};
 use polywright_core::setup::SetupReport;
-use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK};
+use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK, scope_covers};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{
@@ -70,6 +70,8 @@ Type a message and press Enter. While a question is waiting, a plain message
 answers it in your own words.
   /answer N|TEXT   answer the waiting question with option N, or in words
   /approve [NOTE]  let a task do what it asked to, once
+  /approve WORD    answer a task's question with one of its listed words,
+                   such as /approve keep; a bare /approve takes the first
   /approve step    ... and the same for the rest of the task's step
   /approve task    ... and the same for the rest of the task
   /approve all     let agents run commands without asking from now on
@@ -138,8 +140,15 @@ const STATE_READY: &str = "PolyWright now keeps this project's state in .polywri
      (conversations and task records are git-ignored).\n";
 const KEEP_HINT: &str = "  Type /keep to keep this project's state in .polywright/; \
      specialist tasks need it.\n";
-const LAND_HINT: &str =
-    "  It didn't land: /land brings in what it changed; /discard throws it away.\n";
+
+/// How to land or discard task `id`, which didn't land: it names its
+/// task, so it reads alone too.
+fn land_hint(id: &TaskId) -> String {
+    format!(
+        "Task {} didn't land: /land brings in what it changed; /discard throws it away.\n",
+        render::short_id(&id.0)
+    )
+}
 
 /// A reply the session is waiting for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,6 +231,14 @@ impl PendingInput {
     fn offers(&self, id: &str) -> bool {
         self.options.iter().any(|option| option.id == id)
     }
+
+    /// What the backend says the answer with word `id` covers, when that
+    /// is narrower than the scope: "npm test" from "Allow npm test for
+    /// this run" ([`scope_covers`]).
+    fn reach(&self, id: &str) -> Option<&str> {
+        let option = self.options.iter().find(|option| option.id == id);
+        option.and_then(|option| scope_covers(&option.label))
+    }
 }
 
 /// Everything the session knows.
@@ -239,8 +256,13 @@ pub struct ChatState {
     /// Tasks asking for input, oldest first.
     inputs: Vec<PendingInput>,
     tasks: BTreeMap<TaskId, TaskRecord>,
+    /// How each task's finished line said it ended, so its status line
+    /// does not say it again.
+    finished: BTreeMap<TaskId, TaskStatus>,
     /// Tasks that reported in this session: only these hold a wait open.
     live: BTreeSet<TaskId>,
+    /// Tasks whose agent was said, once.
+    ran_as: BTreeSet<TaskId>,
     turn_running: bool,
     awaiting_turn: bool,
     awaiting: Option<Reply>,
@@ -298,8 +320,15 @@ impl ChatState {
     }
 
     /// Whether the Project Agent has nothing in hand, or needs the user.
+    ///
+    /// A task asking for approval does not hold up the Project Agent's own
+    /// turn, which keeps streaming its reply: while that turn runs, the
+    /// approval is printed on a line of its own and the wait goes on, so the
+    /// rest of the reply is not cut up by prompts. Only the turn's own
+    /// needs (its question, a model request) end the wait mid-turn.
     fn settled(&self) -> bool {
-        self.needs_user()
+        self.turn_needs_user()
+            || (!self.inputs.is_empty() && !self.turn_running)
             || !(self.turn_running
                 || self.awaiting_turn
                 || self.tasks_active()
@@ -307,8 +336,10 @@ impl ChatState {
                 || self.requests.busy())
     }
 
-    fn needs_user(&self) -> bool {
-        !self.questions.is_empty() || !self.inputs.is_empty() || self.requests.need_user()
+    /// Whether the Project Agent's turn itself waits on the user: its own
+    /// question, or a model request.
+    fn turn_needs_user(&self) -> bool {
+        !self.questions.is_empty() || self.requests.need_user()
     }
 
     /// Whether the project is being set up.
@@ -382,6 +413,11 @@ impl ChatState {
                 &prompt,
                 door,
             ),
+            Event::TaskInputSettled { interaction, .. } => {
+                self.inputs
+                    .retain(|pending| pending.interaction != interaction);
+                String::new()
+            }
             Event::Decisions(records) => self.decisions_listed(&records),
             Event::Notice { level, text } => self.notice(level, &text),
             Event::CreationProgress(progress) => {
@@ -418,6 +454,9 @@ impl ChatState {
                 let text = self.requests.scout_finished(&request, finding, unconnected);
                 self.block(text)
             }
+            Event::OpenInBrowser { url } => {
+                self.block(format!("Finish signing in in your browser: {url}\n"))
+            }
             Event::CapabilitySignIn { request, url, code } => {
                 let text = self.requests.sign_in(&request, &url, code.as_deref());
                 self.block(text)
@@ -452,13 +491,15 @@ impl ChatState {
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
+            | Event::AgentBlueprints { .. }
             | Event::TaskTakesMessages { .. }
             | Event::TaskAgents { .. }
             | Event::AgentDetail { .. }
             | Event::FileOpened { .. }
             | Event::FileChanged { .. }
             | Event::FileSaved { .. }
-            | Event::FileCompared { .. } => String::new(),
+            | Event::FileCompared { .. }
+            | Event::ProviderDone { .. } => String::new(),
         }
     }
 
@@ -550,7 +591,8 @@ impl ChatState {
             | Subject::Activity(_)
             | Subject::Specialist(_)
             | Subject::BugReport
-            | Subject::File(_) => {}
+            | Subject::File(_)
+            | Subject::Provider(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {
@@ -660,12 +702,20 @@ impl ChatState {
                 status,
                 summary,
                 ..
-            } => self.block(format!(
-                "task {} finished, {}: {}\n",
-                render::short_id(&task.0),
-                render::status(&status),
-                shown_summary(&summary).0
-            )),
+            } => {
+                let more = finished_line(&status, &shown_summary(&summary).0);
+                let said = self.tasks.get(&task).map(|known| &known.status) == Some(&status);
+                self.finished.insert(task.clone(), status.clone());
+                match (said, more) {
+                    // Its status line said all of it already.
+                    (true, None) => String::new(),
+                    (_, more) => self.block(format!(
+                        "task {} finished, {}\n",
+                        render::short_id(&task.0),
+                        more.unwrap_or_else(|| render::status(&status))
+                    )),
+                }
+            }
             MessageContent::Notice { text, .. } => {
                 self.end_waits();
                 self.block(format!("notice: {text}\n"))
@@ -703,19 +753,42 @@ impl ChatState {
         let id = record.id.clone();
         self.take_reply(&Reply::Task(id.clone()));
         self.live.insert(id.clone());
-        if record.status.is_terminal() {
+        // A task waits on the user for as long as any request of its is
+        // open: one that no longer needs attention has none left.
+        if !matches!(record.status, TaskStatus::NeedsAttention { .. }) {
             self.inputs.retain(|input| input.task != id);
+        }
+        // Running again, it may end the same way again, and that is said.
+        if !record.status.is_terminal() {
+            self.finished.remove(&id);
         }
         let changed = self.tasks.get(&id).is_none_or(|previous| {
             previous.status != record.status || previous.disposition != record.disposition
         });
+        // One line per request: the request itself was printed, with how
+        // to answer it, so its "needs attention" says nothing new; nor
+        // does a status its finished line already gave.
+        let asked = matches!(record.status, TaskStatus::NeedsAttention { .. })
+            && self.inputs.iter().any(|input| input.task == id);
+        let finished = self.finished.get(&id) == Some(&record.status)
+            && record.disposition == TaskDisposition::Pending;
         let mut text = String::new();
+        // Which agent it runs as, said once, when it becomes known.
+        if let Some(line) = render::runs_as(&record).filter(|_| self.ran_as.insert(id.clone())) {
+            text.push_str(&line);
+        }
         if changed {
-            text = render::task(&record);
-            if waits_to_land(&record) {
-                text.push_str(LAND_HINT);
+            if !(asked || finished) {
+                text.push_str(&render::task(&record));
             }
-            text = self.block(text);
+            if waits_to_land(&record) {
+                // Under its task's line, or alone: it names its task.
+                let indent = if text.is_empty() { "" } else { "  " };
+                text.push_str(&format!("{indent}{}", land_hint(&id)));
+            }
+            if !text.is_empty() {
+                text = self.block(text);
+            }
         }
         self.tasks.insert(id, record);
         text
@@ -723,6 +796,10 @@ impl ChatState {
 
     fn tasks_listed(&mut self, records: Vec<TaskRecord>) -> String {
         for record in records {
+            // The listing says each task's agent already.
+            if record.runs_as.is_some() {
+                self.ran_as.insert(record.id.clone());
+            }
             self.tasks.insert(record.id.clone(), record);
         }
         if self.take_reply(&Reply::Tasks) {
@@ -734,29 +811,57 @@ impl ChatState {
         }
     }
 
+    /// A task's request, printed once and kept by its id until it is
+    /// answered or settled: shown again (the next of a task's requests,
+    /// say), it is neither kept twice nor printed again.
     fn needs_input(&mut self, pending: PendingInput, prompt: &str, door: Door) -> String {
+        if self
+            .inputs
+            .iter()
+            .any(|known| known.interaction == pending.interaction)
+        {
+            return String::new();
+        }
         let door = match door {
             Door::OneWay => " (a one-way door: hard to undo)",
             Door::TwoWay => "",
         };
-        let mut wider: Vec<&str> = [(ALLOW_STEP, "/approve step"), (ALLOW_TASK, "/approve task")]
+        // Each scope with what the backend says it covers, so the user sees
+        // exactly what "step" or "task" allows: for a compound command it
+        // may be only part of the line.
+        let mut wider: Vec<String> = [(ALLOW_STEP, "/approve step"), (ALLOW_TASK, "/approve task")]
             .iter()
             .filter(|(id, _)| pending.offers(id))
-            .map(|(_, command)| *command)
+            .map(|(id, command)| match pending.reach(id) {
+                Some(reach) => format!("{command} (covers: {reach})"),
+                None => (*command).to_string(),
+            })
             .collect();
         let tool = pending.offers(ALLOW_ONCE);
         if tool {
-            wider.push("/approve all");
+            wider.push("/approve all".to_string());
         }
         let more = if wider.is_empty() {
             String::new()
         } else {
             format!("\n  For longer: {}.", wider.join(", "))
         };
+        let words = render::answer_words(&pending.options);
+        let prompt = match words.is_empty() {
+            true => prompt,
+            // The words below say what its option lines would.
+            false => prompt.split("\nOptions:").next().unwrap_or(prompt),
+        };
+        let how = match words.is_empty() {
+            true => format!(
+                "/approve [NOTE] lets it go ahead{once}; /deny [NOTE] refuses.",
+                once = if tool { " once" } else { "" }
+            ),
+            false => words,
+        };
         let text = format!(
-            "task {} needs your input{door}: {prompt}\n  /approve [NOTE] lets it go ahead{once}; /deny [NOTE] refuses.{more}\n",
+            "task {} needs your input{door}: {prompt}\n  {how}{more}\n",
             render::short_id(&pending.task.0),
-            once = if tool { " once" } else { "" },
         );
         self.inputs.push(pending);
         self.block(text)
@@ -1048,8 +1153,35 @@ fn waits_to_land(record: &TaskRecord) -> bool {
         .landing
         .as_ref()
         .is_some_and(|landing| landing.problem.is_some());
-    record.disposition == TaskDisposition::Pending
-        && (matches!(record.status, TaskStatus::Failed { .. }) || problem)
+    // A failed task has something to land or discard when it changed
+    // files, or when what it changed could not be read (no result, or one
+    // with problems collecting it): never when it surely changed nothing.
+    let changed = record
+        .result
+        .as_ref()
+        .is_none_or(|result| !result.changed_files.is_empty() || !result.notes.is_empty());
+    let failed = matches!(record.status, TaskStatus::Failed { .. });
+    record.disposition == TaskDisposition::Pending && (problem || (failed && changed))
+}
+
+/// How a finished task ended with what its summary adds, or `None` when
+/// the summary adds nothing to its status: empty, or the failure's own
+/// message again (a failed task's summary is often just that). A summary
+/// that says the message and more stands for it.
+fn finished_line(status: &TaskStatus, summary: &str) -> Option<String> {
+    let said = render::status(status);
+    let summary = summary.trim();
+    if summary.is_empty() || said.contains(summary) {
+        return None;
+    }
+    Some(match status {
+        TaskStatus::Failed { message }
+            if !message.trim().is_empty() && summary.contains(message.trim()) =>
+        {
+            format!("failed: {summary}")
+        }
+        _ => format!("{said}: {summary}"),
+    })
 }
 
 #[cfg(test)]

@@ -93,6 +93,7 @@ fn agent(id: &str) -> AgentDefinition {
 
 fn specialist(id: &str) -> polywright_backend::SpecialistDefinition {
     polywright_backend::SpecialistDefinition {
+        roles: Vec::new(),
         id: id.to_string(),
         name: id.to_string(),
         description: String::new(),
@@ -188,11 +189,7 @@ fn the_launcher_answers_on_its_own_thread_and_is_joined_with_the_rest() {
         now: std::time::SystemTime::now,
         credentials: Arc::new(polywright_backend::fake::FakeCredentials::new(None)),
         task_runner: Arc::new(|| polywright_core::setup::BackendStatus::Unknown),
-        share_key: Arc::new(|_key: &polywright_core::Secret| {
-            Ok(polywright_core::setup::ProviderPreference::Unknown)
-        }),
-        meta_preference: Arc::new(|| polywright_core::setup::ProviderPreference::Unknown),
-        prefer_meta: Arc::new(|| Ok(polywright_core::setup::ProviderPreference::Unknown)),
+        providers: Arc::new(crate::launcher::FakeLeviath::default()),
         profile: polywright_core::profile::Profile::real(Default::default()),
         report: crate::report::tests::idle(),
     };

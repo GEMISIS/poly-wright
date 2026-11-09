@@ -190,11 +190,14 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     ))
     .unwrap();
     // The report stage also has tools, so the blueprint explicitly gives it
-    // the same configured text capable model.
-    blueprint["graph"]["stages"][1]["model"]["models"] =
-        json!([{"provider": "acme", "model": "mesh-1"}]);
+    // the same configured text capable model, which the user asked for.
+    let report = &mut blueprint["graph"]["stages"][1];
+    report["model"]["models"] = json!([{"provider": "acme", "model": "mesh-1"}]);
+    report
+        .as_object_mut()
+        .map(|stage| stage.remove("model_role"));
     blueprint["graph"]["stages"][0]["tools"] = json!(["read_file", "write_file"]);
-    let mut h = designed(rig, &blueprint.to_string());
+    let mut h = designed_saying(rig, "Fix my meshes with mesh-1", &blueprint.to_string());
     let (proposal, specialist, issues) = proposed(&mut h);
     assert_eq!(issues, Vec::<String>::new());
     assert!(!specialist.read_only);
@@ -208,8 +211,8 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     assert_eq!(
         specialist.model_reason,
         "PolyWright named acme/mesh-1 as mesh-1 by bare name: Leviath picks the provider, in \
-         your order. PolyWright kept mesh-1 on the inspect stage: no Muse model handles its \
-         text. PolyWright kept mesh-1 on the report stage: no Muse model handles its text."
+         your order. PolyWright kept mesh-1 on the inspect stage: you asked for it. PolyWright \
+         kept mesh-1 on the report stage: you asked for it."
     );
     assert_eq!(
         specialist.graph["stages"][0]["model"]["models"][0],
@@ -384,7 +387,11 @@ fn a_run_whose_designs_are_refused_the_most_times_is_stopped_and_fails_with_the_
 fn on_models(id: &str, models: serde_json::Value, reason: &str) -> String {
     let mut design: serde_json::Value =
         serde_json::from_str(&draft(id, true, &["read_file"])).unwrap();
-    design["graph"]["stages"][0]["model"] = json!({"models": models});
+    let stage = &mut design["graph"]["stages"][0];
+    stage["model"] = json!({"models": models});
+    stage
+        .as_object_mut()
+        .map(|stage| stage.remove("model_role"));
     design["model_reason"] = json!(reason);
     design.to_string()
 }
@@ -413,7 +420,10 @@ fn a_created_specialist_keeps_the_ordered_model_choices_from_its_blueprint() {
         );
         assert_eq!(
             stages[1]["model"]["models"],
-            json!([{"model": "muse-spark-1.3"}]),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Fast)
+            ),
             "output-stage choices are not copied from another stage"
         );
         assert_eq!(stages[0]["model"].get("allow_user_default"), None);
@@ -795,7 +805,7 @@ fn a_project_specialist_is_dispatched_with_its_own_graph() {
         assert!(declared.contains(&name), "{name} declared: {declared:?}");
         assert!(regions.contains(&name), "{name} has a region: {regions:?}");
     }
-    let mut asked = graph(&["read_file"]);
+    let mut asked = saved_graph(&["read_file"]);
     crate::self_check::hold(&mut asked);
     for graph in [&mut sent, &mut asked] {
         let graph = graph.as_object_mut().unwrap();

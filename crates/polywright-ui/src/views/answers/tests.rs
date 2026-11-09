@@ -31,10 +31,33 @@ fn only_the_scopes_a_request_offers_are_listed_in_order() {
     let every = request(&["allow", "allow-run", "allow-stage", "deny"]);
     assert_eq!(
         scopes(&every),
-        [(ALLOW_STEP, FOR_STEP), (ALLOW_TASK, FOR_TASK)]
+        [
+            (ALLOW_STEP, FOR_STEP.to_string()),
+            (ALLOW_TASK, FOR_TASK.to_string())
+        ]
     );
-    assert_eq!(scopes(&request(&["allow-run"])), [(ALLOW_TASK, FOR_TASK)]);
+    assert_eq!(
+        scopes(&request(&["allow-run"])),
+        [(ALLOW_TASK, FOR_TASK.to_string())]
+    );
     assert!(scopes(&request(&[])).is_empty());
+    // What the backend says the scope covers is added when narrower: for
+    // a compound command it may cover only part of the line. A generic
+    // label keeps PolyWright's words alone.
+    let compound = NeedsInput {
+        options: vec![
+            AnswerChoice::new("allow-stage", "Allow for this stage"),
+            AnswerChoice::new("allow-run", "Allow npm test for this run"),
+        ],
+        ..request(&[])
+    };
+    assert_eq!(
+        scopes(&compound),
+        [
+            (ALLOW_STEP, FOR_STEP.to_string()),
+            (ALLOW_TASK, format!("{FOR_TASK} · covers npm test"))
+        ]
+    );
 }
 
 #[test]

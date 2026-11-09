@@ -7,15 +7,18 @@ authors.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
-description = "PolyWright's model client (Meta's Model API, streaming) and credential store"
+description = "PolyWright's model client (the Project Agent on Leviath's providers, in process) and credential store"
 
 [dependencies]
 polywright-core = { workspace = true }
 polywright-backend = { workspace = true }
 leviath-core = { workspace = true }
+# The providers the Project Agent's turns run on, and the registry and
+# model defaults they are routed by.
+leviath-providers = { workspace = true }
+leviath-runtime = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
-reqwest = { workspace = true }
 futures-util = { workspace = true }
 keyring = { workspace = true }
 keyring-core = { workspace = true }
@@ -24,6 +27,12 @@ tracing = { workspace = true }
 [dev-dependencies]
 polywright-testkit = { workspace = true }
 temp-env = { workspace = true }
+# A scripted provider for the reasoner's tests implements Leviath's
+# `Provider`, an async trait.
+async-trait = { workspace = true }
+tempfile = { workspace = true }
+# The live test's picture.
+image = { workspace = true }
 
 [lints]
 workspace = true

@@ -166,6 +166,7 @@ fn the_project_agent_drafts_a_report_for_the_dialog_and_files_nothing() {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     };
     rig.store.inner.save_task(&record).unwrap();
     let (result, drafts) = drafted(
@@ -252,14 +253,19 @@ fn setup_says_whether_the_task_runner_has_a_github_server() {
     assert!(!integrations(&mut h));
     h.stop();
 
-    let rig = Rig::new(Vec::new());
-    rig.backend
-        .inner
-        .on_mcp_servers(Err(BackendError::Transport("reset".to_string())));
-    let mut h = rig.start();
-    h.send(Command::LoadSetup);
-    assert!(!integrations(&mut h));
-    h.stop();
+    // A server not serving yet (right after a key is stored) and one that
+    // refuses read the same: no GitHub server, said quietly for the first.
+    for error in [
+        BackendError::Transport("connection refused: /graphql".to_string()),
+        BackendError::Rejected("no such query".to_string()),
+    ] {
+        let rig = Rig::new(Vec::new());
+        rig.backend.inner.on_mcp_servers(Err(error));
+        let mut h = rig.start();
+        h.send(Command::LoadSetup);
+        assert!(!integrations(&mut h));
+        h.stop();
+    }
 
     let rig = Rig::with(
         Vec::new(),

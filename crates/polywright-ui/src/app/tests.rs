@@ -9,6 +9,7 @@ mod agent_advanced;
 mod agent_editing;
 mod agent_page;
 mod agents;
+mod agents_in_leviath;
 mod attachments;
 mod attention;
 mod background;
@@ -28,6 +29,7 @@ mod menus;
 mod panel_files;
 mod panels;
 mod permissions;
+mod providers;
 mod refusals;
 mod release;
 mod report;
@@ -629,6 +631,14 @@ impl Rig {
     /// The project screen.
     pub(crate) fn project_screen(&self) -> &crate::screens::project::ProjectScreen {
         match &self.app().screen {
+            crate::screens::Screen::Project(project) => project,
+            crate::screens::Screen::Start(_) => panic!("no project is open"),
+        }
+    }
+
+    /// The project screen, to change what it remembers.
+    pub(crate) fn project_screen_mut(&mut self) -> &mut crate::screens::project::ProjectScreen {
+        match &mut self.harness.state_mut().screen {
             crate::screens::Screen::Project(project) => project,
             crate::screens::Screen::Start(_) => panic!("no project is open"),
         }

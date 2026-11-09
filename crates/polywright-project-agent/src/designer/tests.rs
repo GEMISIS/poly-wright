@@ -38,6 +38,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 
@@ -45,6 +46,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
 /// and its output.
 fn designer() -> SpecialistDefinition {
     SpecialistDefinition {
+        roles: Vec::new(),
         id: PANEL_DESIGNER.to_string(),
         name: "Panel designer".to_string(),
         description: "designs panels".to_string(),

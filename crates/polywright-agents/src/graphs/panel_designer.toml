@@ -33,10 +33,10 @@
 # Its writers' output schema is `{id, title}` and the summary's is
 # `PanelsDesigned`; PolyWright adds both when it builds the catalog.
 #
-# Stages name models and no provider (Muse models too: the provider route is
-# Leviath's), so Leviath starts each one on the user's own provider
-# preference. Planning is open work (Wonder, with Spark behind it); writing,
-# checking and reporting are defined (Spark).
+# Stages carry a role; PolyWright fills each one's ranked models from it when
+# it loads the graph, naming no provider, so Leviath starts each one on the
+# user's own provider preference. Planning and writing a panel are design work;
+# the write coordinator is defined; the summary is a fast step.
 
 [graph]
 title = "PolyWright panel designer"
@@ -44,7 +44,10 @@ description = "Plans which panels serve the project's jobs, then writes each one
 entry = "plan"
 
 # It writes no file of its own: panels are written by the context tools.
-tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+# The store's writes this graph lets run unasked: staged on the run's desk
+# and reversible; and the look, which only draws and judges a preview.
+# Leviath lets a graph only tighten, so PolyWright allows these at launch.
+tool_permissions = { read_file = "allow", read_files = "allow", list_dir = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", install_self_tool = "deny", install_global_tool = "deny", items__write_panel_spec = "allow", items__look_panel = "allow", items__no_plan = "allow" }
 
 [[graph.inputs]]
 name = "task"
@@ -172,6 +175,8 @@ regions = [
     # The writers' answers, and why one failed.
     { name = "panel_reports", kind = "clearable", budget = { percent = "6%", max = 16000 } },
     { name = "error_report", kind = "pinned", budget = "1%" },
+    # Why the plan stage planned nothing, as items__no_plan noted it.
+    { name = "no_plan", kind = "pinned", budget = "1%" },
     # What the context tools answered: the catalog, the registry, items,
     # checks and looks.
     { name = "reading", kind = "clearable", budget = { percent = "18%", max = 24000 } },
@@ -182,13 +187,14 @@ regions = [
 [[graph.stages]]
 name = "plan"
 description = "Decide which panels serve which jobs, and brief each one's writer"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+model_role = "design"
+model = { allow_user_default = false, effort = "medium" }
 # Planning only reads the items: it names the context tools it uses, so it
 # is given no others (never the writers' write_panel_spec or look_panel).
-tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item"]
+tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "list_dir", "context_write", "context_read", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__no_plan"]
 allow_blocking_tools = true
 max_iterations = 10
-tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading" }, keep_results = true }
+tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", list_dir = "reading", items__no_plan = "no_plan" }, keep_results = true }
 system_prompt = """
 You plan PolyWright's workspace panels. A panel is a small spec of
 components bound to the project's items, described in `guide`. `task` says
@@ -228,6 +234,16 @@ Then decide:
   item editor or sample rows. Software gets task-board (bound to the built-in
   `coder`) and check-runner, only for the command items `workflow`
   lists; a project that is not code (writing, notes, a channel) gets neither.
+
+A panel can only bind kinds the project keeps. When `task` or `request`
+needs a kind of item that items__describe_registry does not list (levels
+in a project with no level kind, say), do not plan a panel for it, and
+never invent the kind: making kinds is the model designer's work. If no
+panel can be planned without it, write no plan: call items__no_plan
+{"missing_kinds": [<each missing kind>], "why": "<a sentence>"} and end
+your turn. When the panels `task` asks for exist already, so there is
+nothing to add, call items__no_plan {"missing_kinds": [], "why": "<which
+panels already cover it>"} and end your turn.
 
 First settle what each panel shows, where its data comes from, and what its
 controls do. When `task` or `request` leaves one of these unclear in a way
@@ -278,7 +294,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "write"
 description = "Hand each planned panel to a writer, all at once"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "defined"
+model = { allow_user_default = false, effort = "low" }
 hide = ["guide", "reading"]
 system_prompt = """
 Hand the panels in `plan` to the writers."""
@@ -309,13 +326,18 @@ when = "error"
 [[graph.stages]]
 name = "write_panel"
 description = "Write one panel's spec, check it, look at it, then submit it"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
-tools = ["context_read", "submit_output"]
+model_role = "design"
+model = { allow_user_default = false, effort = "medium" }
+# Every store tool a designer run is granted, named, since Leviath calls
+# only a validator the stage is given (and naming one names them all).
+tools = ["context_read", "submit_output", "items__describe_registry", "items__describe_catalog", "items__find_items", "items__read_item", "items__read_asset", "items__describe_part", "items__check_made", "items__check_model", "items__check_panel_spec", "items__write_panel_spec", "items__look_panel", "items__check_written"]
 # Room for its check rounds and up to three looks, each a write and a look.
 max_iterations = 20
 allow_as_worker = true
 require_output = true
-output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them." }
+# The validator refuses an answer naming a panel no write went through
+# (live run 17 submitted one after every write was refused).
+output = { format = "json", instructions = "One JSON object: id and title, as `task` gives them; with written false and why (the errors left, in a sentence) when no write of it went through; and left_out, each thing the brief asked for that the panel does not include, with why, when there is any.", validator_tool = { tool = "items__check_written", content_arg = "submission" } }
 system_prompt = """
 You write one panel's spec for PolyWright. `task` is its brief: id, title,
 what it is for, the preset it starts from and the items it binds. `guide`
@@ -330,7 +352,8 @@ is the format, the catalog in brief and the presets.
    answers with errors, each says where, and its `suggestions` hold the
    exact edit that fixes it. Make exactly those edits, all of them, and
    write again. `rounds_left` says how many rounds of fixes you have left
-   (three in all); at 0, write once more and then submit. `notes` are
+   (three in all); at 0, write once more and then submit. An answer with
+   errors wrote nothing. `notes` are
    suggestions on a spec that works (a selection nothing picks, a button
    with no label, say): apply each that fits the brief, with the edit its
    `suggestions` hold, in your next write, as `next` says; they never hold
@@ -345,15 +368,23 @@ is the format, the catalog in brief and the presets.
    when it still finds some, repair them and look once more, up to three
    looks in all. Polish never holds it back. A panel submitted with
    problems left is added flagged as unrepaired.
-4. Submit {"id", "title"} with submit_output, once. When it is accepted,
-   you are done: end your turn with a short reply and no tool call. Never
-   submit the same answer again."""
+4. Submit {"id", "title"} with submit_output, once, only after a write
+   answered "written": true. When the brief asked for something the panel
+   does not include (a column, a field, a control), never drop it
+   silently: add "left_out", one short line each with why, such as "a
+   type column: the item kind has no type field". It is kept on the run's
+   desk when the answer is accepted. When no write of it went through, submit
+   {"id", "title", "written": false, "why"} instead, why being the errors
+   left in a sentence. When it is accepted, you are done: end your turn
+   with a short reply and no tool call. Never submit the same answer
+   again."""
 
 # ─── Final output ────────────────────────────────────────────────────────────
 [[graph.stages]]
 name = "summary"
 description = "Report which panels were written"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 6
@@ -361,12 +392,17 @@ allow_complete = true
 require_output = true
 hide = ["guide", "reading"]
 reset = ["conversation"]
-output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why) and notes (a sentence or two, or empty)." }
+output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why), left_out (everything the request asked for that no panel includes, one line each with why, or empty) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Report what was written, from `panel_reports` and `plan`: each panel a
-writer submitted goes in panels, with the jobs its plan entry lists; each
-planned panel no writer submitted goes in failed, with why in a plain
-sentence. If `error_report` says a stage failed, say so in notes.
+writer submitted as written goes in panels, with the jobs its plan entry
+lists; each planned panel no writer submitted, or one submitted with
+written false, goes in failed, with why in a plain sentence. When there is
+no plan, `no_plan` holds the plan stage's reason: leave panels and failed
+empty and put its why in notes. If `error_report` says a stage failed, say
+so in notes. Every `left_out` a writer reported goes in left_out, as it
+said; and anything `task` asked for that no written panel includes and no
+writer reported goes there too, with why. Never leave it out silently.
 
 Call submit_output once. When it is accepted, you are done: end your turn
 with a short reply and no tool call. Never submit the same answer again."""

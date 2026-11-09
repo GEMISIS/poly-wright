@@ -49,6 +49,11 @@ pub(crate) fn runner_text(backend: &BackendStatus) -> (String, Option<String>, T
             Some(format!("{problem} {remedy}")),
             Tone::Warning,
         ),
+        BackendStatus::NeedsProvider { problem, remedy } => (
+            "Needs a provider".to_string(),
+            Some(format!("{problem} {remedy}")),
+            Tone::Warning,
+        ),
     }
 }
 
@@ -60,7 +65,9 @@ pub(crate) fn show(ui: &mut Ui, user: &mut UserCtx<'_>, project: Option<&mut Pro
         timing(ui, user.stats);
         cues(ui, user);
     }
-    task_runner(ui, project);
+    let mut project = project;
+    task_runner(ui, project.as_deref_mut());
+    super::agents::show(ui, project);
     storage(ui, user);
 }
 
@@ -155,7 +162,7 @@ fn task_runner(ui: &mut Ui, project: Option<&mut ProjectCtx<'_, '_>>) {
             });
         }
         if check {
-            project.out.outbox.push(Command::LoadSetup);
+            project.out.outbox.push(Command::CheckSetup);
         }
     });
 }
@@ -195,7 +202,7 @@ fn path_row(ui: &mut Ui, label: &str, path: &str) {
 }
 
 /// Contents with a row's padding.
-fn inset(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+pub(crate) fn inset(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     inset_boxed(ui, Box::new(add));
 }
 

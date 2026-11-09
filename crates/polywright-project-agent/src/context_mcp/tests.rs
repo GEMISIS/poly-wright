@@ -254,7 +254,8 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
         "a media stage stays"
     );
     assert_eq!(graph["stages"][2]["tools"], json!(["submit_output"]));
-    assert_eq!(graph["tool_permissions"]["items__read_item"], "allow");
+    // Which may go unasked is the launch's to say, never a blanket "allow".
+    assert_eq!(graph["tool_permissions"]["items__read_item"], Value::Null);
     // A stage that names the store's tools it uses keeps only those the
     // run was granted, and gets no others.
     let mut planned = json!({
@@ -802,7 +803,10 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     assert_eq!(written["written"], true, "{written}");
     assert_eq!(written["notes"][0]["severity"], "note", "{written}");
     let both = unpicked.replace("view.field_grid", "view.nothing");
-    let (unwritten, _) = f.call("write_panel_spec", json!({"spec": both}));
+    // A write that wrote nothing is an error, so no writer takes it for a
+    // panel (live run 17's did).
+    let (unwritten, error) = f.call("write_panel_spec", json!({"spec": both}));
+    assert!(error, "{unwritten}");
     assert_eq!(unwritten["written"], false, "{unwritten}");
     assert_eq!(unwritten["notes"][0]["severity"], "note", "{unwritten}");
     // Every answer with notes says to apply them: after its own next step,
@@ -848,6 +852,17 @@ fn panel_specs_are_checked_and_written_only_for_the_runs_panels() {
     let (written, error) = f.call("write_panel_spec", json!({"spec": spec("shots")}));
     assert!(!error, "{written}");
     assert_eq!(written["path"], ".polywright/panels/shots.yaml");
+    // The writer's validator passes an answer naming the panel written,
+    // and refuses one naming a panel no write went through.
+    let answer = |id: &str| json!({"submission": json!({"id": id, "title": "S"}).to_string()});
+    let (passed, _) = f.call("check_written", answer("shots"));
+    assert_eq!(passed, json!({"ok": true}));
+    let (refused, _) = f.call("check_written", answer("never"));
+    assert_eq!(refused["ok"], false, "{refused}");
+    // The plan's way to plan nothing is noted for PolyWright to read.
+    let reason = json!({"missing_kinds": [], "why": "Shots covers it."});
+    let (noted, error) = f.call("no_plan", reason);
+    assert!(!error && noted["noted"] == true, "{noted}");
     assert!(
         f.workspace
             .path()
@@ -1360,4 +1375,36 @@ fn a_writer_s_kind_or_item_in_any_of_its_forms_finds_it_and_a_malformed_one_is_r
     std::fs::write(f.root().join(".polywright/kinds"), "not a folder").unwrap();
     let (broken, error) = f.call("find_items", json!({"kind": "character"}));
     assert!(error, "{broken}");
+}
+
+#[test]
+fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_asks() {
+    let catalog = polywright_agents::catalog();
+    let designer = catalog
+        .specialists
+        .into_iter()
+        .find(|specialist| specialist.id == crate::panels::PANEL_DESIGNER)
+        .expect("the panel designer ships");
+    let mut graph = designer.graph;
+    let site = ContextSite {
+        project: "/p".into(),
+        run: "r".to_owned(),
+    };
+    with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Design);
+    let allow = launch_allows(&graph, Vec::new());
+    let allows = |tool: &str| allow.iter().any(|allowed| allowed == tool);
+    // The fan-out worker's write, and the plan's way to plan nothing, which
+    // the graph allows; the reads, the validator among them.
+    for tool in [
+        "items__write_panel_spec",
+        "items__no_plan",
+        "items__check_written",
+        "items__find_items",
+    ] {
+        assert!(allows(tool), "{tool} in {allow:?}");
+    }
+    // The look, which only draws and judges a preview, as the graph
+    // allows it; never a write the graph does not allow.
+    assert!(allows("items__look_panel"), "{allow:?}");
+    assert!(!allows("items__propose_create"), "{allow:?}");
 }

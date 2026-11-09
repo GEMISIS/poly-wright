@@ -57,6 +57,8 @@ pub(crate) struct Shell {
     pub(crate) crash_answered: bool,
     /// Whether the crash prompt has shown in this window.
     pub(crate) crash_offered: bool,
+    /// Sign-in pages the launcher asked to open, opened on the next frame.
+    pub(crate) urls: Vec<String>,
 }
 
 /// What the shell asks the launcher as a window opens, beside the
@@ -77,6 +79,7 @@ impl Shell {
             crashes: Vec::new(),
             crash_answered: false,
             crash_offered: false,
+            urls: Vec::new(),
         }
     }
 }
@@ -431,6 +434,12 @@ impl PolyWrightApp {
             LauncherEvent::BundleFiles { path, files } => {
                 if let Some(report) = self.shell.report.as_mut() {
                     report.files_read(path, files.clone());
+                }
+                return None;
+            }
+            LauncherEvent::OpenInBrowser { url } => {
+                if crate::views::messages::safe_url(url) {
+                    self.shell.urls.push(url.clone());
                 }
                 return None;
             }

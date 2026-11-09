@@ -201,6 +201,11 @@ pub enum TurnItem {
         name: String,
         /// Its arguments.
         arguments: serde_json::Value,
+        /// The provider's opaque signature for the call, to hand back with
+        /// it on the next turn: a Gemini model refuses a replayed call
+        /// without the one it issued. `None` for every other provider.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thought_signature: Option<String>,
     },
     /// A tool's result, sent back to the agent.
     ToolResult {
@@ -216,6 +221,13 @@ pub enum TurnItem {
     Opaque {
         /// The item, verbatim.
         item: serde_json::Value,
+    },
+    /// A sealed reasoning blob to hand back to the provider that made it on
+    /// the next turn, so its thinking carries across turns. Never edited.
+    #[serde(rename = "reasoning")]
+    Reasoning {
+        /// The blob, verbatim.
+        blob: String,
     },
 }
 
@@ -270,12 +282,11 @@ pub struct TurnRequest {
     pub history: Vec<TurnItem>,
     /// The tools the agent may call.
     pub tools: Vec<ToolSpec>,
-    /// The model to use.
-    pub model: String,
-    /// The mime patterns the model takes, such as `image/*`, as Leviath's
-    /// catalog describes it. A stored part of a type outside them is sent as
-    /// its stand-in text; when this is empty, every one is.
-    pub input_types: Vec<String>,
+    /// The models to try, best first, each bare (`claude-sonnet-5.5`) or
+    /// pinned to a provider (`openrouter/claude-sonnet-5.5`). What each one
+    /// takes, and so whether a stored part goes as its bytes or as its
+    /// stand-in, is the serving provider's to say.
+    pub models: Vec<String>,
     /// Where stored parts' bytes come from.
     pub blobs: BlobSource,
     /// The reasoning effort, such as `low`.
@@ -341,6 +352,11 @@ pub struct TurnOutcome {
     pub usage: Usage,
 }
 
+/// What [`ReasonerError::NoCredentials`] says when no provider holds a key
+/// or a sign-in at all: the words that say how to connect one are the
+/// caller's to add, from the providers the UI shows.
+pub const NOT_CONNECTED: &str = "no model provider is connected";
+
 /// Why a turn failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReasonerError {
@@ -359,6 +375,13 @@ pub enum ReasonerError {
     /// The provider answered with something this client does not understand.
     #[error("unexpected response from the model: {0}")]
     Protocol(String),
+    /// No provider is available to run the turn: none is connected, or every
+    /// connected one failed to start.
+    #[error("no model provider is available: {0}")]
+    Unavailable(String),
+    /// A provider is connected but has no model to run the turn on.
+    #[error("no model is available: {0}")]
+    NoModel(String),
     /// PolyWright hit a bug making the call, which it contained: what the
     /// panic said.
     #[error("PolyWright hit a bug: {0}")]
@@ -409,6 +432,25 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_calls_signature_round_trips_and_is_left_out_when_absent() {
+        let signed = TurnItem::ToolCall {
+            id: "call_1".to_string(),
+            name: "read_file".to_string(),
+            arguments: serde_json::json!({}),
+            thought_signature: Some("sig".to_string()),
+        };
+        let json = serde_json::to_value(&signed).unwrap();
+        assert_eq!(json["thought_signature"], "sig");
+        assert_eq!(serde_json::from_value::<TurnItem>(json).unwrap(), signed);
+        let older: TurnItem = serde_json::from_value(serde_json::json!({
+            "type": "tool_call", "id": "c", "name": "n", "arguments": {}
+        }))
+        .unwrap();
+        let unsigned = serde_json::to_value(&older).unwrap();
+        assert!(unsigned.get("thought_signature").is_none(), "{unsigned}");
+    }
+
+    #[test]
     fn turn_items_round_trip_with_a_type_tag() {
         let items = [
             TurnItem::user("Add a button"),
@@ -423,6 +465,7 @@ mod tests {
                 id: "call_1".to_string(),
                 name: "read_file".to_string(),
                 arguments: serde_json::json!({"path": "index.html"}),
+                thought_signature: None,
             },
             TurnItem::ToolResult {
                 id: "call_1".to_string(),
@@ -609,6 +652,14 @@ mod tests {
             (
                 ReasonerError::Protocol("bad json".to_string()),
                 "unexpected response from the model: bad json",
+            ),
+            (
+                ReasonerError::Unavailable("none connected".to_string()),
+                "no model provider is available: none connected",
+            ),
+            (
+                ReasonerError::NoModel("no ranked model".to_string()),
+                "no model is available: no ranked model",
             ),
             (
                 ReasonerError::Bug("index out of bounds".to_string()),

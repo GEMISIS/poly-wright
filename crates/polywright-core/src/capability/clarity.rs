@@ -1,17 +1,16 @@
 //! Whether a stage's work is already defined or still open, which decides
-//! whether it may run on the deeper Muse Wonder.
+//! whether it runs on the `defined` or the `open` role's models.
 //!
 //! The rule is the work's ambiguity, never its length:
 //!
 //! - **Defined** ([`Clarity::Defined`]): the work is specified, so it runs on
-//!   Muse Spark ([`super::resolve::MUSE_SPARK`]). That includes long
+//!   the `defined` role's models ([`super::roles::Role::Defined`]). That includes long
 //!   execution loops whose work was already planned: implementing, building,
 //!   rendering, reporting, verifying against a spec.
 //! - **Open** ([`Clarity::Open`]): the work needs investigating and
 //!   clarifying before it can be done: unknowns to find out, requirements to
-//!   pin down, a design or plan for an open ask. With the user's "Deeper
-//!   model for ambiguous work" setting on, it runs on Muse Wonder
-//!   ([`super::resolve::MUSE_WONDER`]) with Muse Spark behind it.
+//!   pin down, a design or plan for an open ask. It runs on the `open`
+//!   role's models ([`super::roles::Role::Open`]).
 //! - **By task** ([`Clarity::ByTask`]): planning or investigating that is
 //!   open only when the task is: it runs as open when its dispatch flags the
 //!   task as ambiguous, and as defined otherwise.
@@ -31,11 +30,11 @@ pub const CLARITY: &str = "clarity";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Clarity {
-    /// Specified work: Muse Spark.
+    /// Specified work: the `defined` role's models.
     #[default]
     Defined,
-    /// Work that needs investigating and clarifying: Muse Wonder when the
-    /// user allows it.
+    /// Work that needs investigating and clarifying: the `open` role's
+    /// models.
     Open,
     /// Open only when its task is flagged as ambiguous.
     ByTask,

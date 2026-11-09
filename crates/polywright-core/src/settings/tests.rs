@@ -1,6 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
+use crate::blueprints::{InstalledAgent, KeptAgent};
 use polywright_testkit::{TempProject, with_silenced_panics};
 
 fn poison<T>(mutex: &Mutex<T>) {
@@ -16,7 +17,6 @@ fn poison<T>(mutex: &Mutex<T>) {
 fn custom() -> UserSettings {
     UserSettings {
         autonomy: AutonomyLevel::Autonomous,
-        credentials: CredentialSource::PolyWright,
         model: "muse-spark-1.3-contributor".to_string(),
         effort: "high".to_string(),
         projects_folder: Some(PathBuf::from("/work/projects")),
@@ -58,6 +58,26 @@ fn custom() -> UserSettings {
             ),
         ]
         .into(),
+        default_provider: "codex".to_string(),
+        preferred_by_polywright: vec!["codex".to_string()],
+        installed_agents: [(
+            "polywright-coder".to_string(),
+            InstalledAgent {
+                digest: "d1".to_string(),
+                graph: "g1".to_string(),
+                version: "0.1.0".to_string(),
+                stages: Vec::new(),
+            },
+        )]
+        .into(),
+        kept_agents: [(
+            "polywright-investigator".to_string(),
+            KeptAgent {
+                installed: "mine".to_string(),
+                shipped: "theirs".to_string(),
+            },
+        )]
+        .into(),
     }
 }
 
@@ -68,7 +88,6 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
         settings,
         UserSettings {
             autonomy: AutonomyLevel::Balanced,
-            credentials: CredentialSource::Leviath,
             model: DEFAULT_MODEL.to_string(),
             effort: "low".to_string(),
             projects_folder: None,
@@ -79,8 +98,58 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             routing: Retired::default(),
             purposes: Vec::new(),
             limits: Limits::new(),
+            default_provider: "openrouter".to_string(),
+            preferred_by_polywright: Vec::new(),
+            installed_agents: BTreeMap::new(),
+            kept_agents: BTreeMap::new(),
         }
     );
+}
+
+#[test]
+fn a_kept_agent_holds_while_neither_side_changes() {
+    let settings = custom();
+    assert!(settings.keeps_agent("polywright-investigator", "mine", "theirs"));
+    assert!(!settings.keeps_agent("polywright-investigator", "edited", "theirs"));
+    assert!(!settings.keeps_agent("polywright-investigator", "mine", "newer"));
+    assert!(!settings.keeps_agent("polywright-coder", "mine", "theirs"));
+    let text = toml::to_string(&UserSettings::default()).unwrap();
+    assert!(!text.contains("installed_agents"), "{text}");
+    assert!(!text.contains("kept_agents"), "{text}");
+}
+
+#[test]
+fn a_legacy_default_model_is_no_override() {
+    let legacy: UserSettings = toml::from_str("model = \"muse-spark-1.3\"").unwrap();
+    assert_eq!(legacy.model_override(), None);
+    let blank = UserSettings {
+        model: "  ".to_string(),
+        ..UserSettings::default()
+    };
+    assert_eq!(blank.model_override(), None);
+    assert_eq!(override_of(" openai/gpt-4.1 "), Some("openai/gpt-4.1"));
+    assert_eq!(override_of(DEFAULT_MODEL), None);
+    assert_eq!(
+        custom().model_override(),
+        Some("muse-spark-1.3-contributor")
+    );
+}
+
+#[test]
+fn the_provider_fields_default_and_round_trip() {
+    let old: UserSettings = toml::from_str("autonomy = \"guide_me\"").unwrap();
+    assert_eq!(old.default_provider, "openrouter");
+    assert!(old.preferred_by_polywright.is_empty());
+    let text = toml::to_string(&old).unwrap();
+    assert!(!text.contains("preferred_by_polywright"), "{text}");
+    assert!(!text.contains("default_provider"), "{text}");
+    assert!(
+        toml::to_string(&custom())
+            .unwrap()
+            .contains("default_provider = \"codex\"")
+    );
+    let back: UserSettings = toml::from_str(&toml::to_string(&custom()).unwrap()).unwrap();
+    assert_eq!(back, custom());
 }
 
 #[test]
@@ -91,12 +160,12 @@ fn first_run_setup_is_due_until_this_version_is_finished() {
 }
 
 #[test]
-fn a_stored_key_moves_the_source_to_polywright() {
-    let mut settings = UserSettings::default();
-    assert_eq!(settings.credentials, CredentialSource::Leviath);
-    assert!(settings.use_own_key());
-    assert_eq!(settings.credentials, CredentialSource::PolyWright);
-    assert!(!settings.use_own_key());
+fn the_retired_key_source_still_loads_and_is_never_written() {
+    let settings: UserSettings =
+        toml::from_str("credentials = \"poly_wright\"\nmodel = \"m\"").unwrap();
+    assert_eq!(settings.model, "m");
+    let text = toml::to_string(&settings).unwrap();
+    assert!(!text.contains("credentials"), "{text}");
 }
 
 #[test]
@@ -166,7 +235,6 @@ fn missing_fields_take_their_defaults() {
 fn settings_serialize_in_snake_case() {
     let text = toml::to_string(&custom()).unwrap();
     assert!(text.contains("autonomy = \"autonomous\""), "{text}");
-    assert!(text.contains("credentials = \"poly_wright\""), "{text}");
     assert!(text.contains("run_without_asking = true"), "{text}");
     assert!(text.contains("panel_storage = \"local\""), "{text}");
 }
@@ -185,7 +253,10 @@ fn an_observed_limit_is_kept_by_the_bare_model_and_none_is_not_written() {
         text.contains("[limits.lyria-002.probe]\nasked = 2.0\nmade = 32.5\n"),
         "{text}"
     );
-    assert!(!text.contains("provider"), "{text}");
+    assert!(
+        !text.lines().any(|line| line.starts_with("provider")),
+        "{text}"
+    );
     let text = toml::to_string(&UserSettings::default()).unwrap();
     assert!(!text.contains("limits"), "{text}");
 }
@@ -332,4 +403,17 @@ decided_at = "2027-01-15T08:00:00Z"
     );
     let written = toml::to_string(&settings).unwrap();
     assert!(!written.contains("routing"), "{written}");
+}
+
+#[test]
+fn what_polywright_preferred_is_recorded_once_each() {
+    let mut settings = UserSettings::default();
+    assert!(!settings.record_preferred(&[]));
+    assert!(settings.record_preferred(&["openrouter".to_string()]));
+    assert!(!settings.record_preferred(&["openrouter".to_string()]));
+    assert!(settings.record_preferred(&["codex".to_string(), "openrouter".to_string()]));
+    assert_eq!(settings.preferred_by_polywright, ["openrouter", "codex"]);
+    assert!(settings.drop_preferred("openrouter"));
+    assert!(!settings.drop_preferred("openrouter"));
+    assert_eq!(settings.preferred_by_polywright, ["codex"]);
 }

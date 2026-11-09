@@ -97,6 +97,7 @@ pub(crate) fn composer() -> ProjectSpecialist {
         model_reason: "Lyria makes music.".to_string(),
         graph: composer_graph(),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: chrono::Utc::now(),
     }
 }

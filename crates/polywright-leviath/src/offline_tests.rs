@@ -90,6 +90,7 @@ fn launch(definition: &SpecialistDefinition, dispatched: bool, workdir: &Path) -
         run_without_asking: false,
         allow: Vec::new(),
         attachments: Vec::new(),
+        blueprint: None,
     }
 }
 
@@ -161,6 +162,39 @@ fn every_shipped_graph_resolves_with_what_its_launch_sends() {
         let (graph, env) = with_servers(&definition.graph, workdir.path());
         if let Err(problem) = check_launch_now(&request, &graph, &env) {
             refused.push(format!("{}: {problem}", definition.id));
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n\n"));
+}
+
+/// Every built-in's blueprint, as Leviath reads its manifest, starts by
+/// name with what its launch sends: its `[blueprint]` table holds only what
+/// Leviath's reads, and its `[graph]` resolves as the inline graph does.
+#[test]
+fn every_built_in_blueprint_resolves_as_leviath_reads_its_manifest() {
+    let workdir = tempfile::tempdir().unwrap();
+    let catalog = polywright_agents::catalog();
+    let mut refused = Vec::new();
+    for shipped in catalog.blueprints(polywright_backend::VERSION) {
+        let file: toml::Table = toml::from_str(&shipped.manifest).expect("valid TOML");
+        let head = file["blueprint"].as_table().expect("a [blueprint] table");
+        let keys: Vec<&str> = head.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["description", "name", "version"], "{}", shipped.name);
+        let graph = serde_json::to_value(&file["graph"]).expect("plain values");
+        let definition = catalog
+            .built_ins()
+            .into_iter()
+            .find(|definition| definition.id == shipped.specialist)
+            .expect("a built-in");
+        let dispatched = catalog.specialist(&definition.id).is_some();
+        let mut request = launch(definition, dispatched, workdir.path());
+        request.blueprint = Some(polywright_backend::BlueprintRef {
+            name: shipped.name.clone(),
+            digest: shipped.digest.clone(),
+        });
+        let (graph, env) = with_servers(&graph, workdir.path());
+        if let Err(problem) = check_launch_now(&request, &graph, &env) {
+            refused.push(format!("{}: {problem}", shipped.name));
         }
     }
     assert!(refused.is_empty(), "{}", refused.join("\n\n"));
@@ -245,6 +279,7 @@ fn graph_with(server: &str, tools: &[&str], required: &[&str]) -> Value {
 /// A launch of `graph` with only a task.
 fn own_launch(graph: &Value, workdir: &Path) -> TaskRequest {
     let definition = SpecialistDefinition {
+        roles: Vec::new(),
         id: "own".to_string(),
         name: "Own".to_string(),
         description: String::new(),

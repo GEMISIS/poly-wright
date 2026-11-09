@@ -5,7 +5,6 @@ use polywright_core::capability::{CapabilityStatus, ConnectHow, ModelRoute};
 use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, Role};
 use polywright_core::decision::{AutonomyLevel, Door};
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::settings::CredentialSource;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::TaskDisposition;
 use polywright_core::worker::NoticeLevel;
@@ -307,6 +306,16 @@ fn every_event_reaches_its_part_of_the_model() {
         .collect();
     assert_eq!(summaries, ["Second", "First"]);
     assert_eq!(model.notices.items().len(), 1);
+    // Settled elsewhere: another request's settling leaves it, its own
+    // takes it down.
+    let settled = |interaction: &str| Event::TaskInputSettled {
+        task: running.id.clone(),
+        interaction: interaction.to_string(),
+    };
+    apply_all(&mut model, vec![settled("other")]);
+    assert_eq!(model.tasks.needs_input.len(), 1);
+    apply_all(&mut model, vec![settled("i1")]);
+    assert!(model.tasks.needs_input.is_empty());
 
     apply_all(
         &mut model,
@@ -344,10 +353,9 @@ fn every_command() -> Vec<Command> {
         Command::LoadSetup,
         Command::InitProjectState,
         Command::InitGit,
-        Command::SetCredentialSource(CredentialSource::PolyWright),
-        Command::StoreApiKey {
+        Command::StoreProviderKey {
+            provider: "openrouter".to_string(),
             key: Secret::new("k".to_string()),
-            share_with_leviath: true,
         },
         Command::SetAutonomy(AutonomyLevel::GuideMe),
         Command::SetModel {
@@ -534,6 +542,7 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
                 route: None,
                 graph: "null".parse().expect("json"),
                 stages: Vec::new(),
+                roles: Vec::new(),
                 created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
                 consumes: Vec::new(),
                 produces: Vec::new(),
@@ -578,6 +587,19 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
         1.0,
     );
     assert_eq!(model.agents.take_urls(), ["https://example.com/auth"]);
+    model.apply(
+        Event::OpenInBrowser {
+            url: "https://auth.example/codex".to_string(),
+        },
+        1.0,
+    );
+    model.apply(
+        Event::OpenInBrowser {
+            url: "javascript:alert(1)".to_string(),
+        },
+        1.0,
+    );
+    assert_eq!(model.agents.take_urls(), ["https://auth.example/codex"]);
     model.apply(
         Event::Refused {
             subject: Subject::Capability(capability()),
@@ -660,10 +682,6 @@ fn a_settings_refusal_answers_the_agents_list_when_only_it_waits() {
     // While a settings change waits too, the refusal is the settings'.
     for busy in [
         Command::SetAutonomy(AutonomyLevel::GuideMe),
-        Command::StoreApiKey {
-            key: Secret::new("k".to_string()),
-            share_with_leviath: false,
-        },
         Command::InitProjectState,
         Command::InitGit,
     ] {
@@ -680,6 +698,24 @@ fn a_settings_refusal_answers_the_agents_list_when_only_it_waits() {
         assert_eq!(model.setup.refusal.as_deref(), Some("No."));
         assert_eq!(model.agents.refusal, None);
     }
+
+    // A sign-in waiting on the browser is not a settings change: an
+    // unrelated refusal still answers the agents list.
+    let mut model = Model::default();
+    model.sent(&Command::SignIn("codex".to_string()));
+    model.sent(&Command::RemoveSpecialist("mesh".to_string()));
+    model.apply(
+        Event::Refused {
+            subject: Subject::Settings,
+            message: "No.".to_string(),
+        },
+        0.0,
+    );
+    assert_eq!(model.agents.refusal.as_deref(), Some("No."));
+    assert_eq!(
+        model.setup.pending("codex"),
+        Some(ProviderPending::SigningIn)
+    );
 }
 
 #[test]
@@ -690,6 +726,85 @@ fn stopping_a_task_shows_at_once_and_clears_its_last_refusal() {
     model.sent(&Command::StopTask(t1.clone()));
     assert!(model.tasks.cancelling.contains(&t1));
     assert!(model.tasks.refusals.is_empty());
+}
+
+#[test]
+fn the_provider_commands_show_their_own_pending_state() {
+    let key = Command::StoreProviderKey {
+        provider: "openrouter".to_string(),
+        key: Secret::new("k".to_string()),
+    };
+    let codex = |command: fn(String) -> Command| command("codex".to_string());
+    for (command, provider, pending) in [
+        (key, "openrouter", ProviderPending::SavingKey),
+        (
+            codex(Command::LetSpecialistsUse),
+            "codex",
+            ProviderPending::Preferring,
+        ),
+        (
+            codex(Command::ForgetKey),
+            "codex",
+            ProviderPending::Forgetting,
+        ),
+        (codex(Command::SignIn), "codex", ProviderPending::SigningIn),
+        (
+            codex(Command::SignOut),
+            "codex",
+            ProviderPending::Forgetting,
+        ),
+        (
+            codex(Command::SetDefaultProvider),
+            "codex",
+            ProviderPending::MakingDefault,
+        ),
+    ] {
+        let mut model = Model::default();
+        model.sent(&command);
+        assert_eq!(model.setup.pending(provider), Some(pending), "{command:?}");
+        assert!(!model.setup.saving, "{command:?}");
+    }
+}
+
+#[test]
+fn a_refused_specialist_preference_clears_its_spinner_even_while_agents_load() {
+    let mut model = Model::default();
+    model.sent(&Command::LoadAgents);
+    model.sent(&Command::LetSpecialistsUse("codex".to_string()));
+    assert!(model.agents.loading && model.setup.pending("codex").is_some());
+    model.sent(&Command::StoreProviderKey {
+        provider: "openrouter".to_string(),
+        key: Secret::new("k".to_string()),
+    });
+    apply_all(
+        &mut model,
+        vec![Event::Refused {
+            subject: Subject::Provider("codex".to_string()),
+            message: "Not wired.".to_string(),
+        }],
+    );
+    assert_eq!(model.setup.pending("codex"), None);
+    assert_eq!(
+        model.setup.pending("openrouter"),
+        Some(ProviderPending::SavingKey),
+        "another provider's refusal leaves this one waiting"
+    );
+    assert!(
+        model.agents.loading,
+        "agents still wait on their own answer"
+    );
+    assert_eq!(
+        model.setup.note("codex").map(|note| note.text.as_str()),
+        Some("Not wired.")
+    );
+    apply_all(
+        &mut model,
+        vec![Event::ProviderDone {
+            provider: "openrouter".to_string(),
+            note: None,
+        }],
+    );
+    assert_eq!(model.setup.pending("openrouter"), None);
 }
 
 #[test]
@@ -710,7 +825,7 @@ fn sending_shows_every_pending_state_at_once() {
     assert!(model.activities.items()[0].cancel_requested);
     let setup = &model.setup;
     assert!(setup.loading && setup.initializing_state && setup.initializing_git);
-    assert!(setup.saving && setup.saving_key);
+    assert!(setup.saving && setup.pending("openrouter").is_some());
     let conversation = &model.conversation;
     assert!(conversation.opening && conversation.stopping);
     assert_eq!(conversation.outgoing, ["hi"]);
@@ -817,7 +932,11 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
 
     assert!(!model.activities.items()[0].cancel_requested);
     let setup = &model.setup;
-    assert!(!setup.loading && !setup.saving && !setup.saving_key);
+    assert!(!setup.loading && !setup.saving);
+    assert!(
+        !setup.providers.is_empty(),
+        "only their own outcome ends them"
+    );
     assert!(!setup.initializing_state && !setup.initializing_git);
     assert!(setup.state_refused);
     let conversation = &model.conversation;

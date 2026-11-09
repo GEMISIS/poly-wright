@@ -414,47 +414,6 @@ impl Service {
                 .map(Arc::from)
         })
     }
-
-    /// The input types of the model `model`, as the backend's catalog lists
-    /// them (the row of the provider the user's order puts first), asked
-    /// once per model and kept. Empty, so every stored part goes as its
-    /// stand-in, while the catalog can't be read or doesn't list it; that
-    /// is asked again next time.
-    pub(crate) fn model_inputs(&self, model: &str) -> Vec<String> {
-        let kept = self
-            .model_inputs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(model)
-            .cloned();
-        if let Some(inputs) = kept {
-            return inputs;
-        }
-        let models = self
-            .runtime
-            .block_on(self.backend.models())
-            .unwrap_or_default();
-        let order = self
-            .runtime
-            .block_on(self.backend.providers())
-            .map(|(_, order)| order)
-            .unwrap_or_default();
-        let mut rows: Vec<_> = models.iter().filter(|row| row.model == model).collect();
-        rows.sort_by_key(|row| {
-            order
-                .iter()
-                .position(|named| *named == row.provider)
-                .unwrap_or(order.len())
-        });
-        let Some(row) = rows.first() else {
-            return Vec::new();
-        };
-        self.model_inputs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(model.to_string(), row.input_types.clone());
-        row.input_types.clone()
-    }
 }
 
 #[cfg(test)]

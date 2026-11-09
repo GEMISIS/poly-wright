@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use polywright_backend::tools::{BUG_FILER_STAGE, BugFiled, DispatchArgs, ReportBugArgs};
-use polywright_backend::{McpServer, github_server};
+use polywright_backend::{BackendError, McpServer, github_server};
 use polywright_core::TaskId;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::diagnostics::{
@@ -118,6 +118,14 @@ impl Service {
             BackendStatus::Ready { .. } => {
                 match self.runtime.block_on(self.backend.mcp_servers()) {
                     Ok(servers) => github_server(&servers).cloned(),
+                    // Right after a key is stored, Leviath reads ready
+                    // before its server answers (`polywright setup` saw
+                    // /graphql refuse): a server not serving yet is no
+                    // fault, and the next check reads it again.
+                    Err(error @ (BackendError::Unavailable(_) | BackendError::Transport(_))) => {
+                        tracing::debug!(%error, "the task runner's server is not serving yet");
+                        None
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "the task runner's MCP servers could not be read");
                         None

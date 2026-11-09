@@ -7,9 +7,10 @@
 //! - everything it saves lives under the sandbox's root
 //!   ([`polywright_core::profile`]), and with no sandbox every path is the
 //!   one PolyWright has always used;
-//! - its own key is a keychain item of its own, and it never reads or writes
-//!   Leviath's item; keys in the environment are ignored
-//!   ([`polywright_llm::KeyScope`]);
+//! - its own keys are keychain items of its own, it reads only its own
+//!   Leviath home's settings, never Leviath's keychain, and keys in the
+//!   environment are ignored
+//!   ([`polywright_llm::CredsScope`]);
 //! - every `lev` it runs gets the sandbox's own `LEVIATH_HOME`, so it has a
 //!   daemon, config and credential store of its own and never contacts the
 //!   user's daemon; the environment's API keys and tokens are kept from it
@@ -26,7 +27,7 @@ use std::io::Write;
 use anyhow::Context;
 use polywright_core::profile::{BaseDirs, Profile, SANDBOX_ENV, Sandbox};
 use polywright_leviath::Isolation;
-use polywright_llm::KeyScope;
+use polywright_llm::CredsScope;
 
 use crate::Env;
 
@@ -150,7 +151,9 @@ fn stop_and_forget(
             "- stopped its Leviath daemon (LEVIATH_HOME={home}): {said}"
         ));
     }
-    let service = KeyScope::for_profile(profile).own_service().to_string();
+    let service = CredsScope::for_profile(profile, os)
+        .own_service()
+        .to_string();
     let deleted = tools.forget_key(profile).map_err(|error| {
         anyhow::anyhow!("could not delete the sandbox's key, so its folders were kept: {error}")
     })?;

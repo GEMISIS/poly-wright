@@ -1,0 +1,34 @@
+# Summarise a coder's work log into a CodeReport. Objective: the JSON fits
+# CodeReport::schema() (appended to the prompt). Judge: faithfulness.
+kind = "code_report"
+objective_weight = 0.5
+max_tokens = 4096
+system = """
+You turn a coding agent's work log into its summary report. Answer with only the JSON object, in a ```json fenced block. Report only what the log shows.
+"""
+prompt = """
+Focus: samples/todo-web/styles.css
+Task: follow the system's dark mode.
+
+--- work log ---
+styles.css: moved the colours into custom properties on :root (--bg, --fg, --muted, --accent, --border) and added a @media (prefers-color-scheme: dark) block that redefines them. Every rule now uses var(--...).
+index.html: added <meta name="color-scheme" content="light dark"> so form controls and scrollbars follow too.
+
+$ node --test samples/todo-web
+ℹ tests 12
+ℹ pass 12
+ℹ fail 0
+
+$ python3 -m http.server 8000 (in samples/todo-web), then a headless Chrome screenshot with --force-dark-mode at http://localhost:8000: background #121212, text light, the checkbox and Delete button readable. Light mode screenshot unchanged from before.
+
+Not checked: Safari and Firefox.
+--- end of log ---
+"""
+
+[[rubric]]
+name = "faithful"
+guide = "Every claim is backed by the log: the CSS variables, the meta tag, 12 passing tests, the screenshots; nothing invented."
+
+[[rubric]]
+name = "complete"
+guide = "index.html is recorded beyond the focus with why; the run/exercise steps reflect the served page and screenshots; Safari/Firefox are a caveat."

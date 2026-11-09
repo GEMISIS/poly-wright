@@ -79,7 +79,7 @@ pub const NO_WEB_TOOLS: &str = "This Leviath does not ship the web tools PolyWri
      Leviath, or skip web research";
 
 /// Run `query` with `variables` on `client` and read its answer as `T`.
-async fn ask<T: serde::de::DeserializeOwned>(
+pub(crate) async fn ask<T: serde::de::DeserializeOwned>(
     client: &Client,
     query: &str,
     variables: Value,
@@ -704,6 +704,8 @@ pub fn mask(error: BackendError, key: Option<&Secret>) -> BackendError {
         BackendError::Rejected(text) => BackendError::Rejected(hide(text)),
         BackendError::NotFound(text) => BackendError::NotFound(hide(text)),
         BackendError::Transport(text) => BackendError::Transport(hide(text)),
+        BackendError::Blueprint(text) => BackendError::Blueprint(hide(text)),
+        outdated @ BackendError::Outdated { .. } => outdated,
     }
 }
 

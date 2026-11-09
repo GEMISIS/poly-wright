@@ -1,0 +1,42 @@
+# A scripted tool conversation that picks up an earlier exchange.
+# Objective: the expected call with the expected arguments; the judge scores
+# the final answer.
+kind = "tool_chat"
+objective_weight = 0.6
+max_tokens = 4096
+system = """
+You are PolyWright's project assistant for the todo-web project (files under samples/todo-web). Use the tools to find out; never guess what a command or file says. Keep answers short.
+"""
+history = [
+    { role = "user", content = "Which file styles the page?" },
+    { role = "assistant", content = "samples/todo-web/styles.css: index.html links it, and there is no other stylesheet." },
+]
+prompt = "Open it and tell me what colour the Delete button's text is, and whether it changes on hover."
+
+[[tools]]
+name = "run_command"
+description = "Run one of the project's command items and return how it ended."
+parameters = { type = "object", properties = { item = { type = "string", description = "The command item, kind/id, e.g. command/test." } }, required = ["item"], additionalProperties = false }
+
+[[tools]]
+name = "read_file"
+description = "Read a project file, optionally only some lines."
+parameters = { type = "object", properties = { path = { type = "string", description = "From the repository root." }, start_line = { type = "integer" }, end_line = { type = "integer" } }, required = ["path"], additionalProperties = false }
+
+[[tools]]
+name = "list_tasks"
+description = "List the agent tasks in this project with a given status."
+parameters = { type = "object", properties = { status = { type = "string", enum = ["running", "failed", "done"] } }, required = ["status"], additionalProperties = false }
+
+[[script]]
+tool = "read_file"
+args = { path = "samples/todo-web/styles.css" }
+result = '''{"path": "samples/todo-web/styles.css", "lines": "101| .delete {\n102|   border: none;\n103|   background: transparent;\n104|   color: #b42318;\n105|   cursor: pointer;\n106| }\n107| \n108| .delete:hover,\n109| .delete:focus-visible {\n110|   text-decoration: underline;\n111| }"}'''
+
+[[rubric]]
+name = "answer"
+guide = "It says the text is #b42318 (a dark red) and that hover only underlines it; the colour stays the same."
+
+[[rubric]]
+name = "concise"
+guide = "Short and direct; no invented CSS."

@@ -20,6 +20,12 @@ use polywright_core::{Command, Event, MARKER_DIR, Subject, TaskId};
 use serde_json::{Value, json};
 
 use super::routing::answer;
+
+/// The defined role's models, as a stage's `models` lists them.
+fn defined() -> Vec<Value> {
+    polywright_core::capability::roles::table()
+        .entries(polywright_core::capability::roles::Role::Defined)
+}
 use super::support::*;
 use crate::media::tests::{agent, snapshot};
 use crate::repair::tests::{game_kind_defs, gameplay_builder, sprite_artist};
@@ -131,12 +137,11 @@ fn the_sprite_artist_s_broken_draft_keeps_its_authored_models_and_is_saved_under
         region(&artist.graph, "conversation").unwrap()["kind"],
         json!({"kind": "sliding_window", "max_items": 40, "eviction": {"bulk": 20}})
     );
-    // Text and image stages retain the model choices the blueprint authored.
+    // A text stage runs on its role's models; an image stage retains the
+    // model choices the blueprint authored.
     assert_eq!(
         stage_model(&artist, 0),
-        json!({"allow_user_default": false, "models": [
-            {"model": "muse-spark-1.3"}
-        ]})
+        json!({"allow_user_default": false, "models": defined()})
     );
     assert_eq!(
         stage_model(&artist, 1)["models"],
@@ -229,14 +234,9 @@ fn the_gameplay_builder_gets_picture_regions_and_a_decline_is_said() {
             "{kind}"
         );
     }
-    // Every stage reads those pictures, which Muse Spark does.
+    // Every stage reads those pictures, on the defined role's models.
     for stage in 0..3 {
-        assert_eq!(
-            stage_model(&specialist, stage)["models"],
-            json!([
-                {"model": "muse-spark-1.3"}
-            ])
-        );
+        assert_eq!(stage_model(&specialist, stage)["models"], json!(defined()));
     }
     assert_eq!(specialist.model_reason, "");
     h.send(Command::DeclineSpecialist(proposal));
@@ -412,6 +412,7 @@ fn coder_task(name: &str) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 
@@ -1015,8 +1016,10 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
                 configured: false,
             },
         ];
+        // The Project Agent's first turn reads the catalog for its models.
         rig.backend
             .inner
+            .on_models(Ok(vec![reader(false), voice.clone()]))
             .on_models(Ok(vec![reader(false), voice.clone()]))
             .on_models(Ok(vec![reader(true), voice.clone()]));
         rig.backend.inner.on_providers(Ok((

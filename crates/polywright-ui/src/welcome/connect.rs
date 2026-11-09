@@ -2,41 +2,44 @@
 //! on, each as one calm card. First-run setup shows them as its last step,
 //! and the start-up check shows the ones that are missing.
 //!
-//! - **Model connection.** A key already on the computer is offered as is
-//!   ("We found your Meta API key", Use it). Otherwise one field to paste
-//!   a key into, a link to get one, and "Also use it for specialists", on
-//!   by default. Connect sends the key to the launcher as a secret, which
-//!   stores it and looks for it again: the card then says it is connected,
-//!   or why not.
+//! - **Model connection.** A connection already on the computer is offered
+//!   as is ("We found your OpenRouter key", "You're signed in to ChatGPT",
+//!   Use it). Otherwise each provider PolyWright shows is a choice: a field
+//!   to paste an OpenRouter key into (the default), with a link to get one,
+//!   and "Sign in with ChatGPT", which opens the browser and waits there.
+//!   A key goes to the launcher as a secret, which stores it and looks
+//!   again: the card then says it is connected, or why not.
 //! - **Task runner.** When it is missing: what it is for in one sentence,
 //!   the command that installs it with a Copy button, Check again, and a
 //!   quiet way to carry on without specialists.
-//! - **Specialists and the Meta key.** Only while Leviath's provider
-//!   preference leaves Meta out: "Specialists can't use your Meta key yet",
-//!   and "Let specialists use Meta", confirmed first, which adds Meta at the
-//!   end of that preference. When sharing the key made Meta Leviath's
-//!   default (it was the only provider), the model's card says so instead.
+//! - **Specialists.** One card for each connected provider Leviath's
+//!   provider preference leaves out: "Specialists can't use OpenRouter
+//!   yet", and "Let specialists use OpenRouter", confirmed first, which adds
+//!   it at the end of that preference.
 //!
-//! Technical details (where the key lives, the task runner's name and what
-//! its check said) stay in a collapsed Details.
+//! A provider PolyWright does not show is never named: when it is the only
+//! connection, the card just says "You're connected". Technical details
+//! (where the key lives, the task runner's name and what its check said)
+//! stay in a collapsed Details.
 
-use eframe::egui::{self, Align, Key, Layout, Margin, OpenUrl, Rect, Ui, vec2};
-use polywright_core::Secret;
+mod state;
+
+use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, vec2};
+use polywright_core::capability::ProviderAuth;
 use polywright_core::launcher::{LauncherCommand, UserSetup};
-use polywright_core::setup::{BackendStatus, ProviderPreference};
+use polywright_core::provider_commands::{let_specialists_use, let_specialists_use_confirm};
+use polywright_core::providers::{self, ProviderEntry};
+use polywright_core::setup::{BackendStatus, SpecialistStanding};
 
 use crate::icons::{self, Icon};
 use crate::prefs::Prefs;
 use crate::screens::creator::frame::problem;
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::views::settings_view::model::origin_text;
-use crate::views::setup_checklist::{LET_SPECIALISTS_USE_META, META_CONFIRM};
-use crate::widgets::{
-    self, Button, CardOpts, Size, card, checkbox, disclosure, link, secret_field,
-};
+use crate::views::key_form::{KeyFormAction, KeyFormOpts, key_form};
+use crate::views::provider_words::{connection_lines, found_title, preference_details};
+use crate::widgets::{self, Button, CardOpts, Size, card, disclosure, spinner};
 
-/// Where to get a Meta API key.
-pub(crate) const KEY_URL: &str = "https://dev.meta.ai";
+pub(crate) use state::ConnectUi;
 
 /// The command that installs the task runner on macOS and Linux: Leviath's
 /// own installer, which needs no Rust toolchain.
@@ -53,98 +56,16 @@ pub(crate) fn install_command(os: egui::os::OperatingSystem) -> &'static str {
     }
 }
 
-/// What the key field is called.
-pub(crate) const KEY_FIELD: &str = "API key";
+/// What a provider's sign-in button says, such as "Sign in with ChatGPT".
+pub(crate) fn sign_in_label(entry: &ProviderEntry) -> String {
+    format!("Sign in with {}", entry.account_name)
+}
+
+/// What the card says while the user signs in, in the browser.
+pub(crate) const WAITING_FOR_SIGN_IN: &str = "Waiting for you to finish signing in…";
 
 /// How long "Copied" shows after the command is copied, in seconds.
 const COPIED_FOR: f64 = 2.0;
-
-/// What the connection cards remember between frames.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ConnectUi {
-    /// The key being pasted. Sent as a secret and cleared at once.
-    pub(crate) key: String,
-    /// Whether specialists use the key too.
-    pub(crate) share: bool,
-    /// Whether the user asked to paste a different key than the one found.
-    pub(crate) replacing: bool,
-    /// Whether a key is being stored.
-    pub(crate) saving: bool,
-    /// Whether the user took the key found, or one was stored.
-    pub(crate) connected: bool,
-    /// Whether the key was stored here, rather than found.
-    pub(crate) saved: bool,
-    /// Why the last key was not taken.
-    pub(crate) refusal: Option<String>,
-    /// Whether the task runner is being checked again.
-    pub(crate) checking: bool,
-    /// When the install command was copied.
-    pub(crate) copied: Option<f64>,
-    /// Whether the task runner's card showed while it was not ready, so
-    /// it stays to say when it is.
-    pub(crate) show_runner: bool,
-    /// Whether "Let specialists use Meta" is asking to be confirmed.
-    pub(crate) confirming_meta: bool,
-    /// Whether Meta is being added to Leviath's provider preference.
-    pub(crate) preferring: bool,
-    /// Why Leviath did not take that change.
-    pub(crate) prefer_refusal: Option<String>,
-}
-
-impl Default for ConnectUi {
-    fn default() -> Self {
-        Self {
-            key: String::new(),
-            share: true,
-            replacing: false,
-            saving: false,
-            connected: false,
-            saved: false,
-            refusal: None,
-            checking: false,
-            copied: None,
-            show_runner: false,
-            confirming_meta: false,
-            preferring: false,
-            prefer_refusal: None,
-        }
-    }
-}
-
-impl ConnectUi {
-    /// A new report came: a key being stored is connected if it is found
-    /// now, and a check in flight is done.
-    pub(crate) fn settle(&mut self, setup: &UserSetup) {
-        if self.saving {
-            self.saving = false;
-            if setup.credentials.found.is_some() {
-                self.connected = true;
-                self.saved = true;
-                self.replacing = false;
-                self.refusal = None;
-            }
-        }
-        self.checking = false;
-        self.preferring = false;
-    }
-
-    /// The key was not taken, for `message`.
-    pub(crate) fn refused(&mut self, message: String) {
-        self.saving = false;
-        self.refusal = Some(message);
-    }
-
-    /// Leviath did not let specialists use Meta, for `message`.
-    pub(crate) fn prefer_refused(&mut self, message: String) {
-        self.preferring = false;
-        self.prefer_refusal = Some(message);
-    }
-
-    /// Whether the model is connected: a key is found and the user took it.
-    pub(crate) fn key_ready(&self, setup: Option<&UserSetup>) -> bool {
-        self.connected && setup.is_some_and(|setup| setup.credentials.found.is_some())
-    }
-}
 
 /// Whether specialists are taken care of: the task runner is ready, or the
 /// user chose to carry on without it.
@@ -158,7 +79,8 @@ pub(crate) fn runner_found(setup: Option<&UserSetup>) -> bool {
         BackendStatus::Ready { .. } => true,
         BackendStatus::Unknown
         | BackendStatus::NotInstalled { .. }
-        | BackendStatus::NeedsAttention { .. } => false,
+        | BackendStatus::NeedsAttention { .. }
+        | BackendStatus::NeedsProvider { .. } => false,
     })
 }
 
@@ -249,175 +171,282 @@ fn mark_tile(ui: &mut Ui, mark: Mark) {
 /// The model connection's card.
 pub(crate) fn model_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
     let Some(setup) = ctx.setup else {
-        let body = "Looking for an API key on this computer…";
+        let body = "Looking for a model connection on this computer…";
         plain(ui, Mark::Checking, "Model connection", body);
         return;
     };
-    let found = setup.credentials.found.is_some();
-    if found && ctx.state.connected {
-        let made_default = setup.meta_preference == MADE_DEFAULT;
-        connected(ui, ctx.state.saved, made_default);
-    } else if found && !ctx.state.replacing {
-        found_key(ui, setup, ctx.state);
+    // While a key or a sign-in is under way, its choice stays on screen.
+    let busy = ctx.state.saving.is_some() || ctx.state.signing_in.is_some();
+    if setup.connected && ctx.state.connected {
+        connected(ui, ctx.state.saved);
+    } else if setup.connected && !ctx.state.replacing && !busy {
+        found(ui, setup, ctx.state);
     } else {
-        key_form(ui, setup, ctx, found);
+        choices(ui, setup, ctx);
     }
 }
 
-/// The model is connected; `made_default` says sharing the key made Meta
-/// Leviath's default provider.
-fn connected(ui: &mut Ui, saved: bool, made_default: bool) {
-    let body = if saved {
-        "Your key is saved. The Project Agent is ready to talk with you."
-    } else {
-        "Using the key already on this computer. The Project Agent is ready to talk with you."
+/// The model is connected.
+fn connected(ui: &mut Ui, saved: bool) {
+    let body = match saved {
+        true => "You’re connected. The Project Agent is ready to talk with you.",
+        false => {
+            "Using the connection already on this computer. The Project Agent is ready to talk \
+             with you."
+        }
     };
-    let body = match made_default {
-        true => format!("{body} {META_ONLY}"),
-        false => body.to_string(),
-    };
-    plain(ui, Mark::Done, "Model connected", &body);
+    plain(ui, Mark::Done, "Model connected", body);
 }
 
-/// Where Meta stands once sharing the key made it Leviath's default.
-const MADE_DEFAULT: ProviderPreference = ProviderPreference::Preferred { made_default: true };
+/// A connection was found: use it, or connect another way.
+fn found(ui: &mut Ui, setup: &UserSetup, state: &mut ConnectUi) {
+    let body = "It’s already set up on this computer, so the Project Agent can use it right \
+                away.";
+    let title = found_title(&setup.providers);
+    item(ui, Mark::Done, &title, body, &mut |ui| {
+        ui.horizontal(|ui| {
+            if Button::primary("Use it").show(ui).clicked() {
+                state.connected = true;
+            }
+            if Button::ghost("Connect another way").show(ui).clicked() {
+                state.replacing = true;
+            }
+        });
+        connection_details(ui, setup);
+    });
+}
 
-/// What the user is told when sharing the key made Meta Leviath's default.
-pub(crate) const META_ONLY: &str = "Specialists will use Meta, your only provider.";
+/// Each shown provider's status, for the Details.
+fn connection_details(ui: &mut Ui, setup: &UserSetup) {
+    disclosure(ui, "Details", |ui| {
+        let p = colors(ui);
+        for line in connection_lines(setup.connected, &setup.providers) {
+            ui.add(egui::Label::new(Text::Caption.color(line, p.text_tertiary)).wrap());
+        }
+        let note = "A key you paste here is saved where Leviath, the task runner, reads it, so \
+                    specialists can use it too.";
+        ui.add(egui::Label::new(Text::Caption.color(note, p.text_tertiary)).wrap());
+    });
+}
 
-/// What the specialists' card is called.
-pub(crate) const SPECIALISTS_TITLE: &str = "Specialists can’t use your Meta key yet";
+/// The ways to connect: one choice for each provider PolyWright shows, best
+/// first, so OpenRouter's key leads.
+fn choices(ui: &mut Ui, setup: &UserSetup, ctx: &mut ConnectCtx<'_>) {
+    let body = "Choose how the Project Agent reaches a model. You can add another way later in \
+                Settings.";
+    let state = &mut *ctx.state;
+    let mut sent = None;
+    item(ui, Mark::Todo, "Connect a model", body, &mut |ui| {
+        for (index, entry) in providers::shown().enumerate() {
+            if index > 0 {
+                or_divider(ui);
+            }
+            let command = match entry.auth {
+                ProviderAuth::SignIn => sign_in_choice(ui, entry, state),
+                ProviderAuth::ApiKey | ProviderAuth::None | ProviderAuth::Other => {
+                    key_choice(ui, entry, state)
+                }
+            };
+            sent = sent.take().or(command);
+        }
+        if let Some(notice) = &state.notice {
+            ui.add_space(space::S12);
+            ui.add(egui::Label::new(Text::Callout.color(notice, colors(ui).text_secondary)).wrap());
+            ui.add_space(space::S4);
+            let again = Button::secondary("Check again")
+                .size(Size::Small)
+                .loading(state.rechecking)
+                .name("Check the connection again");
+            if again.show(ui).clicked() && !state.rechecking {
+                state.rechecking = true;
+                sent = sent.take().or(Some(LauncherCommand::CheckAgain));
+            }
+        }
+        if setup.connected && state.saving.is_none() && state.signing_in.is_none() {
+            ui.add_space(space::S8);
+            if Button::ghost("Cancel").size(Size::Small).show(ui).clicked() {
+                state.replacing = false;
+                state.keys.clear();
+                state.trying();
+            }
+        }
+        ui.add_space(space::S8);
+        connection_details(ui, setup);
+    });
+    if let Some(command) = sent {
+        ctx.launcher.push(command);
+    }
+}
 
-/// The specialists' card, while Leviath's provider preference leaves Meta
-/// out: what that means, and "Let specialists use Meta", confirmed first,
-/// since it changes the user's Leviath setup. Nothing otherwise.
+/// The quiet "or" between two ways to connect.
+fn or_divider(ui: &mut Ui) {
+    let p = colors(ui);
+    ui.add_space(space::S12);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), egui::Sense::hover());
+    let painter = ui.painter();
+    let word = painter.layout_no_wrap("or".to_string(), Text::Caption.font(), p.text_tertiary);
+    let gap = word.size().x / 2.0 + space::S8;
+    let middle = rect.center();
+    let stroke = egui::Stroke::new(1.0, p.hairline);
+    painter.hline(rect.left()..=middle.x - gap, middle.y, stroke);
+    painter.hline(middle.x + gap..=rect.right(), middle.y, stroke);
+    painter.galley(middle - word.size() / 2.0, word, p.text_tertiary);
+    ui.add_space(space::S12);
+}
+
+/// An API-key provider's choice: the shared key form, which checks the key
+/// as it is pasted. Returns the command Connect sends; the field is
+/// cleared at once.
+fn key_choice(
+    ui: &mut Ui,
+    entry: &ProviderEntry,
+    state: &mut ConnectUi,
+) -> Option<LauncherCommand> {
+    let busy = state.saving.is_some() || state.signing_in.is_some();
+    let saving = state.saving.as_deref() == Some(entry.id);
+    let save_name = format!("Connect {}", entry.name);
+    let refusal = state.refusal.clone();
+    let draft = state.keys.entry(entry.id.to_string()).or_default();
+    let opts = KeyFormOpts {
+        save: "Connect",
+        save_name: &save_name,
+        saving,
+        enabled: !busy,
+        cancel: false,
+        heading: true,
+        refusal: refusal.as_deref(),
+    };
+    let Some(KeyFormAction::Save(key)) = key_form(ui, entry, draft, opts) else {
+        return None;
+    };
+    draft.clear();
+    state.saving = Some(entry.id.to_string());
+    state.trying();
+    Some(LauncherCommand::StoreProviderKey {
+        provider: entry.id.to_string(),
+        key,
+    })
+}
+
+/// A sign-in provider's choice: "Sign in with ChatGPT", and while the user
+/// signs in, a spinner, what it waits for, and Cancel, which stops waiting
+/// (the browser may still finish, and Check again shows it). Returns the
+/// command the button sends; the browser opens when the launcher says
+/// where.
+fn sign_in_choice(
+    ui: &mut Ui,
+    entry: &ProviderEntry,
+    state: &mut ConnectUi,
+) -> Option<LauncherCommand> {
+    let p = colors(ui);
+    let waiting = state.signing_in.as_deref() == Some(entry.id);
+    let busy = state.saving.is_some() || state.signing_in.is_some();
+    let mut send = false;
+    let mut stop = false;
+    ui.horizontal(|ui| {
+        let clicked = Button::secondary(sign_in_label(entry))
+            .enabled(!busy)
+            .show(ui)
+            .clicked();
+        send = clicked && !busy;
+        if waiting {
+            ui.add_space(space::S8);
+            spinner(ui, 12.0);
+            ui.label(Text::Callout.color(WAITING_FOR_SIGN_IN, p.text_secondary));
+            stop = Button::ghost("Cancel")
+                .size(Size::Small)
+                .name(format!("Stop waiting for {}", entry.account_name))
+                .show(ui)
+                .clicked();
+        }
+    });
+    if let Some(why) = &state.sign_in_refusal {
+        ui.add_space(space::S4);
+        problem(ui, why);
+    }
+    if stop {
+        state.stop_waiting();
+    }
+    if !send {
+        return None;
+    }
+    state.signing_in = Some(entry.id.to_string());
+    state.trying();
+    Some(LauncherCommand::SignIn(entry.id.to_string()))
+}
+
+/// The specialists' cards: one for each connected provider Leviath's
+/// provider preference leaves out, saying what that means, with "Let
+/// specialists use …", confirmed first, since it changes the user's Leviath
+/// setup. Nothing otherwise.
 pub(crate) fn specialists_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
-    let Some(preference) = ctx.setup.and_then(|setup| setup.meta_preference.left_out()) else {
+    let Some(setup) = ctx.setup else {
         return;
     };
-    let body = "Leviath only runs specialists on the providers it prefers, and Meta isn’t one of \
-                them. Adding Meta at the end keeps your own order first.";
-    let details = format!(
-        "Leviath’s provider preference, best first: {}.",
-        preference.join(", ")
+    for standing in &setup.specialists {
+        specialist(ui, standing, ctx.state, ctx.launcher);
+    }
+}
+
+/// One specialists' card, for a provider the preference leaves out.
+fn specialist(
+    ui: &mut Ui,
+    standing: &SpecialistStanding,
+    state: &mut ConnectUi,
+    launcher: &mut Vec<LauncherCommand>,
+) {
+    let Some(preference) = standing.standing.left_out() else {
+        return;
+    };
+    let Some(name) = providers::display_name(&standing.provider) else {
+        return;
+    };
+    let id = standing.provider.as_str();
+    let title = format!("Specialists can’t use {name} yet");
+    let body = format!(
+        "Leviath only runs specialists on the providers it prefers, and {name} isn’t one of \
+         them. Adding {name} at the end keeps your own order first."
     );
-    let state = &mut *ctx.state;
+    let details = preference_details(preference, name);
+    let action = let_specialists_use(name);
     let mut send = false;
     ui.add_space(space::S12);
-    item(ui, Mark::Attention, SPECIALISTS_TITLE, body, &mut |ui| {
-        if let Some(why) = &state.prefer_refusal {
+    item(ui, Mark::Attention, &title, &body, &mut |ui| {
+        if let Some((_, why)) = state
+            .prefer_refusal
+            .as_ref()
+            .filter(|(about, _)| about == id)
+        {
             problem(ui, why);
             ui.add_space(space::S8);
         }
-        let button = Button::primary(LET_SPECIALISTS_USE_META)
-            .loading(state.preferring)
-            .show(ui);
-        if button.clicked() {
-            state.confirming_meta = true;
+        let preferring = state.preferring.as_deref() == Some(id);
+        let button = Button::primary(&action).loading(preferring).show(ui);
+        if button.clicked() && !preferring {
+            state.confirming = Some(id.to_string());
         }
+        let mut open = state.confirming.as_deref() == Some(id);
+        let question = format!("Let specialists use {name}?");
+        let body = let_specialists_use_confirm(name);
         let ask = widgets::Confirm {
-            title: "Let specialists use Meta?",
-            body: META_CONFIRM,
-            confirm: LET_SPECIALISTS_USE_META,
+            title: &question,
+            body: &body,
+            confirm: &action,
             destructive: false,
         };
-        send = widgets::confirm_popover(&button, &mut state.confirming_meta, ask) == Some(true);
+        send = widgets::confirm_popover(&button, &mut open, ask) == Some(true);
+        if !open && state.confirming.as_deref() == Some(id) {
+            state.confirming = None;
+        }
         disclosure(ui, "Details", |ui| {
             let p = colors(ui);
             ui.add(egui::Label::new(Text::Caption.color(&details, p.text_tertiary)).wrap());
         });
     });
     if send {
-        ctx.launcher.push(LauncherCommand::LetSpecialistsUseMeta);
-        state.preferring = true;
+        launcher.push(LauncherCommand::LetSpecialistsUse(id.to_string()));
+        state.preferring = Some(id.to_string());
         state.prefer_refusal = None;
-    }
-}
-
-/// A key was found: use it, or paste another.
-fn found_key(ui: &mut Ui, setup: &UserSetup, state: &mut ConnectUi) {
-    let body = "It’s already on this computer, so the Project Agent can use it right away.";
-    item(
-        ui,
-        Mark::Done,
-        "We found your Meta API key",
-        body,
-        &mut |ui| {
-            ui.horizontal(|ui| {
-                if Button::primary("Use it").show(ui).clicked() {
-                    state.connected = true;
-                }
-                if Button::ghost("Use a different key").show(ui).clicked() {
-                    state.replacing = true;
-                }
-            });
-            key_details(ui, setup);
-        },
-    );
-}
-
-/// Where the key is, for the Details.
-fn key_details(ui: &mut Ui, setup: &UserSetup) {
-    disclosure(ui, "Details", |ui| {
-        let p = colors(ui);
-        let status = &setup.credentials;
-        let origin = origin_text(status.found.as_ref());
-        ui.label(Text::Caption.color(origin, p.text_tertiary));
-        let note = "PolyWright keeps the key in this computer’s password storage. Shared with \
-                    specialists, it is also saved where Leviath, the task runner, reads it.";
-        ui.add(egui::Label::new(Text::Caption.color(note, p.text_tertiary)).wrap());
-        if !status.detail.is_empty() {
-            let detail = Text::Caption.color(&status.detail, p.text_tertiary);
-            ui.add(egui::Label::new(detail).wrap());
-        }
-    });
-}
-
-/// The field to paste a key into, with sharing, where to get one, and
-/// Connect.
-fn key_form(ui: &mut Ui, setup: &UserSetup, ctx: &mut ConnectCtx<'_>, found: bool) {
-    let body = "The Project Agent needs a Meta API key to talk with you. Paste yours below.";
-    let state = &mut *ctx.state;
-    let mut send = false;
-    item(ui, Mark::Todo, "Connect a model", body, &mut |ui| {
-        let field = secret_field(ui, &mut state.key, KEY_FIELD, "Paste your Meta API key");
-        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        ui.add_space(space::S4);
-        checkbox(ui, &mut state.share, "Also use it for specialists");
-        if let Some(why) = &state.refusal {
-            ui.add_space(space::S4);
-            problem(ui, why);
-        }
-        ui.add_space(space::S8);
-        ui.horizontal(|ui| {
-            let ready = !state.key.trim().is_empty() && !state.saving;
-            let connect = Button::primary("Connect")
-                .loading(state.saving)
-                .enabled(ready)
-                .show(ui);
-            send = ready && (connect.clicked() || entered);
-            if found && !state.saving && Button::ghost("Cancel").show(ui).clicked() {
-                state.replacing = false;
-                state.key.clear();
-                state.refusal = None;
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                icons::show(ui, Icon::External, 12.0, colors(ui).accent_text);
-                if link(ui, "Get a key").clicked() {
-                    ui.ctx().open_url(OpenUrl::new_tab(KEY_URL));
-                }
-            });
-        });
-        key_details(ui, setup);
-    });
-    if send {
-        let key = std::mem::take(&mut state.key).trim().to_string();
-        ctx.launcher.push(LauncherCommand::StoreApiKey {
-            key: Secret::new(key),
-            share: state.share,
-        });
-        state.saving = true;
-        state.refusal = None;
     }
 }
 
@@ -448,6 +477,21 @@ pub(crate) fn runner_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
             );
         }
         Some(BackendStatus::NotInstalled { hint }) => install(ui, ctx, hint),
+        Some(BackendStatus::NeedsProvider { problem, remedy }) => {
+            let body = "It’s installed, and ready once it has a model provider. Connect one \
+                        below, and PolyWright gives it to the task runner too.";
+            let details = format!("{problem} {remedy}");
+            item(
+                ui,
+                Mark::Attention,
+                "The task runner needs a provider",
+                body,
+                &mut |ui| {
+                    check_again(ui, ctx.state, ctx.launcher, false);
+                    runner_details(ui, &details);
+                },
+            );
+        }
         Some(BackendStatus::NeedsAttention { problem, remedy }) => {
             let body = "It’s installed but not ready yet. Details says what to do, then check \
                         again.";
@@ -548,7 +592,7 @@ fn check_again(
     };
     if button.loading(state.checking).show(ui).clicked() && !state.checking {
         state.checking = true;
-        launcher.push(LauncherCommand::CheckTaskRunner);
+        launcher.push(LauncherCommand::CheckAgain);
     }
 }
 
@@ -561,3 +605,6 @@ fn runner_details(ui: &mut Ui, text: &str) {
         ui.add(egui::Label::new(Text::Caption.color(text, p.text_tertiary)).wrap());
     });
 }
+
+#[cfg(test)]
+mod tests;

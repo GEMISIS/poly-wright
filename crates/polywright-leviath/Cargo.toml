@@ -37,6 +37,8 @@ polywright-testkit = { workspace = true }
 polywright-agents = { workspace = true }
 tempfile = { workspace = true }
 apollo-compiler = { workspace = true }
+# Reading a built-in blueprint's manifest back, as Leviath reads it.
+toml = { workspace = true }
 
 [lints]
 workspace = true

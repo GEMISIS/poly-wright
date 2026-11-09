@@ -339,6 +339,7 @@ fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
             fields: vec![Named {
                 name: "rollup".into(),
             }],
+            input_fields: Vec::new(),
         }),
     );
     old.config
@@ -359,6 +360,26 @@ fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
         verdict(&bare),
         Err(outdated("its API lacks ConfigOutput.toolCredentials"))
     );
+}
+
+#[test]
+fn a_server_without_the_blueprint_api_is_used_and_keeps_none() {
+    // A Leviath from before blueprints were written over GraphQL: no
+    // blueprint mutations, and blueprints without a digest.
+    let mut old = probe(&["graphql"], true, None);
+    assert!(old.keeps_blueprints());
+    old.types.insert(
+        "Mutation".into(),
+        Some(TypeShape {
+            fields: vec![Named {
+                name: "spawnRun".into(),
+            }],
+            input_fields: Vec::new(),
+        }),
+    );
+    old.types.insert("BlueprintOutput".into(), None);
+    assert_eq!(verdict(&old), Ok(false), "usable, as before");
+    assert!(!old.keeps_blueprints());
 }
 
 /// A probe answer from a server that has not heard who its daemon is yet:

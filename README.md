@@ -21,7 +21,7 @@ The aim is for these pieces to fit together without making users learn the machi
 ## What it does
 
 - **Project Agent.**
-  - The judgment layer of every project. It runs on Meta's Model API and streams its replies.
+  - The judgment layer of every project. It runs on Leviath's provider implementations, in-process, and streams its replies.
   - Before asking you anything, it reads and searches the project itself: confined to the project folder, never `.git/` or `.polywright/`.
   - It dispatches specialists for the work.
 - **Decisions you control.**
@@ -33,7 +33,7 @@ The aim is for these pieces to fit together without making users learn the machi
   - **Every decision and assumption is recorded** in the Decisions view. You can change an assumption from the conversation.
 - **Specialists on Leviath.**
   - There are three: `coder` (one bounded change, with tests), `investigator` (read-only questions about the code) and `scaffolder` (a new project's first structure).
-  - They are sent to Leviath as inline graphs, so nothing is installed into your Leviath.
+  - **Installed in your Leviath as blueprints.** Each built-in specialist ships as a versioned Leviath blueprint (`polywright-coder`, `polywright-investigator` and so on), installed over Leviath's GraphQL API the first time it runs. Nothing is replaced without you: when a newer PolyWright changes an agent (a new version alone changes nothing), or the copy in Leviath was changed outside PolyWright, the task asks first on its card (or in `polywright chat`: `/approve`, `/approve keep`, `/deny` cancels), once for every task of that agent, and can update every out-of-date agent at once; a "keep" is remembered until either side changes. A run whose graph is exactly the installed blueprint's starts by its name; one that PolyWright adjusts for the task (a review re-ordered for your connected providers, the context tools server bound to one task) is sent inline, and each task records which it was. Settings > Advanced > PolyWright's agents in Leviath checks them and installs, updates or replaces each. A Leviath without the blueprint API runs everything inline. Your project's own agents stay inline.
   - Each graph is the source of truth for its stages, ordered model choices, tools and user questions. PolyWright designs and validates the blueprint, supplies its declared project inputs and required integration schemas/tools, then Leviath runs the graph as written; PolyWright does not silently reroute a stage to another model.
   - Each task works on its own git branch in its own worktree. It may edit files there without asking. **Every shell command it wants to run comes back to you** as an approval.
   - **Run without asking** (off by default) lets specialists run commands and use tools without stopping for approval. It's fastest, but a mistaken command runs too. Answering "Just get it done" in first-run setup turns it on, and Settings > Decisions & autonomy has the switch, marked Risky, which asks you to confirm before turning it on. It applies to tasks started afterwards. One-way doors still come to you, and every task's changes still wait for you to apply them.
@@ -68,12 +68,12 @@ Opened from Finder, the Start Menu or a desktop entry, PolyWright opens its star
 
 - **To build from source:** [rustup](https://rustup.rs). `rust-toolchain.toml` pins the compiler. On Linux, see [Linux](#linux).
 - **git.** Tasks run on branches, so a project folder must be the root of its own repository. PolyWright offers to run `git init` when it isn't; it asks first, since that is a one-way door.
-- **[Leviath](https://leviath.dev)** (`lev`) on your PATH. It runs the specialists. PolyWright's first-run setup shows how to install it and passes your key through to it.
+- **[Leviath](https://leviath.dev)** (`lev`) on your PATH. It runs the specialists. PolyWright's first-run setup shows how to install it and hands it your provider key.
   - PolyWright starts its own `lev serve` for each window: loopback only, with a random token passed in the environment.
   - It never replaces or stops your Leviath daemon. If your daemon is a different build from `lev`, Setup tells you to restart it yourself.
   - A task keeps running in Leviath if you close the window, and is followed again the next time you open the project.
-- **A Meta API key** for the Project Agent, which calls Meta's API directly. See [The API key](#the-api-key).
-  - Specialist blueprints declare the ordered model choices for each stage. Leviath executes those choices using the providers configured in Leviath; PolyWright does not silently replace a stage's model.
+- **A model provider.** The default is [OpenRouter](https://openrouter.ai) (an API key from <https://openrouter.ai/keys>); you can instead sign in with ChatGPT through Leviath's `codex` provider, and any other provider you have set up in Leviath keeps working through Leviath's provider order. See [Providers and keys](#providers-and-keys).
+  - Each stage of a specialist blueprint names a model role, and each role is a ranked list of models (see [Models by role](#models-by-role)). Models are bare names; Leviath's provider order picks the route.
 - Node.js, only to run the sample's tests (`node --test`).
 
 ## Quick start
@@ -94,22 +94,25 @@ Then:
 2. If the toolbar says Needs setup, open Settings (⌘, on a Mac, Ctrl+, elsewhere) and follow Setup.
 3. Ask for something vague on purpose, such as "Let people clean up their list". Watch it ask, dispatch the `coder`, count the agents in the toolbar, and report the diff in Changes.
 
-## The API key
+## Providers and keys
 
-By default PolyWright **shares Leviath's key** through the OS credential store (Keychain, Credential Manager or Secret Service). It looks for:
-- the item `dev.leviath.lev` / `provider/meta`;
-- otherwise, the `META_AI_API_KEY` environment variable.
+PolyWright does not assume one provider or one key. **OpenRouter** is the default: create a key at <https://openrouter.ai/keys> and paste it into first-run setup or Settings, pipe it to `polywright key`, or set `OPENROUTER_API_KEY`; `polywright key --forget` removes it from Leviath and PolyWright again. **ChatGPT sign-in** is offered through Leviath's `codex` provider. Any other provider you configured in Leviath keeps working, in the order Leviath's provider order gives.
 
-Leviath keeps its keys in its own config file unless `[security] credential_store = "keychain"` is set. `lev auth migrate` moves them into the OS store, where both can read them.
+PolyWright reads your Leviath credentials the way Leviath is configured: its config file, the environment, or the OS credential store (Keychain, Credential Manager or Secret Service). It can also keep its own keychain item (`dev.polywright.app`) as a fallback. A key stored from PolyWright goes to Leviath whenever Leviath is installed and can start, even a fresh one with no provider yet, so specialists can use it too; otherwise it stays in PolyWright's own item, and PolyWright gives it to Leviath the next time you press Check again, run `polywright setup` or `polywright key`, or change a provider (never the old key of a provider you are replacing). `polywright key` says where the key went.
 
 | To | Do |
 |---|---|
-| Share a new key with Leviath | `polywright key --share < keyfile`, or tick "Also share with Leviath" in Settings. The key is stored as PolyWright's own and given to Leviath through Leviath's own settings (`updateConfig`, on a short-lived `lev serve --allow-admin`), so it works whichever credential store Leviath uses. |
-| Keep a separate key for PolyWright | `polywright key < keyfile`, or choose "Separate" in Settings. This stores `dev.polywright.app` / `provider/meta` and switches the source. `POLYWRIGHT_META_AI_API_KEY` also works. |
+| Store an OpenRouter key | `polywright key < keyfile`, or Settings |
+| Store another provider's key | `polywright key --provider ID < keyfile`, for a provider the catalog shows |
+| Remove a key | `polywright key --forget [--provider ID]`, or Settings |
 
 Keys are read only off the UI thread, never logged, and never written to project files. On macOS, the first read of Leviath's item may ask you to "Always Allow" PolyWright.
 
-`-contributor` models (Meta trains on what you send) are refused unless you confirm data sharing in Settings, because that is a one-way door.
+`-contributor` models (the maker trains on what you send) are refused unless you confirm data sharing in Settings, because that is a one-way door.
+
+### Models by role
+
+Agents do not hard-code a model. Each stage in a built-in agent graph declares a `model_role`: `defined` (well-specified work), `open` (open-ended investigation), `review`, `design`, `vision` or `fast`; the Project Agent uses `chat`. `crates/polywright-core/src/capability/roles.toml` holds a ranked list of models for each role. An adversarial review stage (one that `reviews` another stage) is re-ordered when it is dispatched so its model family differs from the author's. A list falls back across models, and across providers, when one is unavailable. A model you set in Settings still wins.
 
 ## Command line
 
@@ -124,7 +127,7 @@ One binary, `polywright`, is both the GUI and the CLI.
 | `polywright … --foreground` | Any of the three above, holding the terminal until the window closes (alias `--wait`) |
 | `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve` (once, or `step`, `task` or `all`), `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
 | `polywright setup [DIR] [--json]` | What is ready and what is missing: key, Leviath, git, project state, autonomy |
-| `polywright key [--share]` | Store a key read from stdin |
+| `polywright key [--provider ID] [--forget]` | Store a provider's API key read from stdin (default `openrouter`), or with `--forget` remove it from Leviath and PolyWright and say what could not be removed |
 | `polywright info [DIR] [--json]` | A project summary, with no window and no services |
 | `polywright -V`, `polywright -h` | Version and help |
 
@@ -159,7 +162,7 @@ Panels can also show files from the rest of the project, such as `docs/architect
 
 Tasks also create `polywright/<task>` branches. PolyWright's own commits on those branches skip your hooks and signing, so no prompt can stall a task. Apply's merge uses your normal git configuration.
 
-Per-user settings (autonomy default, run without asking, credential source, model) live in your OS config directory, under `dev.polywright.app/settings.toml`.
+Per-user settings (autonomy default, run without asking, credential source, model, and which of PolyWright's agents it installed in Leviath) live in your OS config directory, under `dev.polywright.app/settings.toml`.
 
 Crash reports go in a `crashes/` folder beside the log file (`~/Library/Logs/PolyWright/crashes/` on macOS), and bug reports you create go to your Downloads folder. Nothing is ever uploaded for you.
 
@@ -204,6 +207,14 @@ cargo xtask install                          # install from source, as the insta
 
 The sandbox keeps its own settings, key, projects folder and Leviath daemon, ignores API keys in your environment, never touches your installed copy or Leviath, and says "Sandbox" in the window. It keeps its state between runs until you reset it. `POLYWRIGHT_SANDBOX=1` works like `--sandbox`. Release builds accept both too, but don't list them in `--help`.
 
+### Environment
+
+| Variable | Effect |
+|---|---|
+| `POLYWRIGHT_SANDBOX=1` | Run in the sandbox, like `--sandbox`. |
+| `POLYWRIGHT_LEV=/abs/path/to/lev` | Run this `lev` and no other. It wins over everything; a relative path is ignored. Without it, PolyWright runs the running daemon's own `lev`, then the one your login shell finds, then `lev` on `PATH`; the sandbox runs its own daemon's `lev` first (never the real install's), then `lev` on `PATH`, then the login shell's. |
+| `OPENROUTER_API_KEY` | An OpenRouter key, read as Leviath reads it (ignored in the sandbox). |
+
 ### Installing from source
 
 `cargo xtask install` builds a release and installs it exactly where the installer would. It replaces an installer-made copy, and prints what went where:
@@ -239,7 +250,7 @@ cargo xtask hooks                         # (re)install the pre-commit hook
 The gate requires 100% of lines, functions and regions for every gated package, on Linux, macOS and Windows. UI tests run headless through `egui_kittest`.
 
 Two live tests are opt-in and spend real tokens or start a real Leviath:
-- `POLYWRIGHT_LIVE_META=1 cargo test -p polywright-llm -- --ignored`, with `META_AI_API_KEY` set;
+- `POLYWRIGHT_LIVE_LEVIATH=1 POLYWRIGHT_LIVE_PROVIDER=openrouter cargo test -p polywright-llm --test live_leviath -- --ignored` (`codex` and `meta` work too), with a throwaway `LEVIATH_HOME` under `/tmp/pwl.*`;
 - `cargo test -p polywright-leviath -- --ignored`, which refuses to run unless `LEVIATH_HOME` points at a throwaway directory.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the full policy.
@@ -252,7 +263,7 @@ Two live tests are opt-in and spend real tokens or start a real Leviath:
 | `polywright-backend` | The interfaces agents run behind (`Backend`, `Reasoner`, `CredentialProvider`, the agent catalog), plus scripted fakes |
 | `polywright-project-agent` | The Project Agent: the turn loop, the decision policy, local tools, tasks, and the Project Creator |
 | `polywright-agents` | The built-in agents' instructions, tools and Leviath graphs |
-| `polywright-llm` | Meta's Responses API with streaming, and the credential store |
+| `polywright-llm` | The Project Agent's reasoner, running on Leviath's provider implementations in-process, and the credential store |
 | `polywright-leviath` | The `lev serve` sidecar and its GraphQL client |
 | `polywright-context` | The model store: kinds, items, typed mutations, the mutation log, change notifications, binding queries, working copies and transforms |
 | `polywright-landing` | Landing a task's changes into the project, and their history |
@@ -278,7 +289,7 @@ To run, PolyWright needs:
 - a Wayland compositor or X11 (libX11, libXcursor, libXrandr, libXi);
 - Vulkan or OpenGL drivers (Mesa on most systems);
 - libasound2 (ALSA) for sound;
-- a Secret Service (GNOME Keyring or KWallet) for keys, or `META_AI_API_KEY`.
+- a Secret Service (GNOME Keyring or KWallet) for keys, or `OPENROUTER_API_KEY`.
 
 Web views and 3D models in panels aren't available on Linux yet: they show as a placeholder card naming the page or file.
 

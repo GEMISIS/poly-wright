@@ -12,8 +12,7 @@ use std::path::PathBuf;
 
 use polywright_core::conversation::{Message, MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
-use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, SetupReport};
+use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::{Command, Event, MessageId, WorkerEndpoint, WorkerLink, channel};
 use polywright_core::{QuestionId, TaskId, TaskStatus};
@@ -175,15 +174,10 @@ impl FakeService {
 /// A report with everything ready.
 pub(crate) fn ready_report() -> SetupReport {
     SetupReport {
-        credentials: CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: Some(KeyOrigin::LeviathKeychain),
-            detail: String::new(),
-        },
         backend: BackendStatus::Ready {
             version: "lev 0.6.4".to_string(),
         },
-        model: "muse-spark-1.3".to_string(),
+        model_override: Some("openai/gpt-4.1".to_string()),
         project_state: true,
         git_repo: true,
         show_version_control: true,
@@ -192,24 +186,22 @@ pub(crate) fn ready_report() -> SetupReport {
         autonomy_from_project: false,
         default_autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
-        meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
         commit_landed: false,
+        connected: true,
+        providers: Vec::new(),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 
 /// A report with nothing ready.
 pub(crate) fn bare_report() -> SetupReport {
     SetupReport {
-        credentials: CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: None,
-            detail: "Leviath has no Meta key.".to_string(),
-        },
         backend: BackendStatus::NotInstalled {
             hint: "install Leviath".to_string(),
         },
-        model: "muse-spark-1.3".to_string(),
+        model_override: None,
         project_state: false,
         git_repo: false,
         show_version_control: true,
@@ -218,9 +210,12 @@ pub(crate) fn bare_report() -> SetupReport {
         autonomy_from_project: false,
         default_autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
-        meta_preference: polywright_core::setup::ProviderPreference::Unknown,
         panel_storage: Default::default(),
         commit_landed: false,
+        connected: false,
+        providers: Vec::new(),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 
@@ -325,5 +320,6 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }

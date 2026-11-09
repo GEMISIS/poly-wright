@@ -147,7 +147,6 @@ pub(crate) fn request(
     asked.saved = routed.saved.clone();
     let sent: BTreeSet<String> = attached(&history).map(|part| part.sha256.clone()).collect();
     let focus = service.focus(&asked, &sent);
-    let media = !focus.paths.is_empty() || !sent.is_empty();
     context.extend(focus.region);
     let (reads, read_pointers) = routed.regions();
     pointers.extend(read_pointers);
@@ -155,11 +154,8 @@ pub(crate) fn request(
     let origin = service.origin(&asked, latest_file(records), focus.left_out);
     context.extend(regions::origin_region(origin));
     let history = trimmed(routed.pointed(history, &context, &pointers));
-    // Asked only when there is something besides text to send.
-    let input_types = match media {
-        true => service.model_inputs(&settings.model),
-        false => Vec::new(),
-    };
+    // The chat role's models, the user's pick first ([`Service::chat_models`]).
+    let models = service.chat_models(&settings);
     let ids: Vec<String> = mine
         .iter()
         .map(|specialist| specialist.id.clone())
@@ -169,8 +165,7 @@ pub(crate) fn request(
         context,
         history,
         tools: dispatchable(&agent.tools, &ids),
-        model: settings.model,
-        input_types,
+        models,
         blobs: service.blob_source(focus.paths),
         effort: Some(settings.effort),
         max_output_tokens: Some(MAX_OUTPUT_TOKENS),
@@ -184,7 +179,7 @@ impl Service {
     /// task_status gave of each task it asked about since then; beside it,
     /// the pointer each of those reports leaves.
     fn tasks_region(&self, routed: &Routed) -> (Region, Pointers) {
-        let tasks = self.store.load_tasks().unwrap_or_default();
+        let tasks = self.stored_tasks().unwrap_or_default();
         let recent = match routed.all_tasks {
             true => ALL_TASKS,
             false => RECENT_TASKS,

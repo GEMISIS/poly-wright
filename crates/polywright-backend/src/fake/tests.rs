@@ -45,6 +45,7 @@ fn request(task: &str) -> TaskRequest {
         run_without_asking: false,
         allow: Vec::new(),
         attachments: Vec::new(),
+        blueprint: None,
     }
 }
 
@@ -86,8 +87,7 @@ fn turn_request(text: &str) -> TurnRequest {
         context: vec![],
         history: vec![TurnItem::user(text)],
         tools: vec![],
-        model: "muse-spark-1.3".to_string(),
-        input_types: vec![],
+        models: vec!["claude-opus-5.5".to_string()],
         blobs: BlobSource::default(),
         effort: Some("low".to_string()),
         max_output_tokens: Some(8192),
@@ -113,6 +113,8 @@ async fn probe_reports_the_given_status() {
     let backend = FakeBackend::new(ready(), vec![]);
     assert_eq!(backend.probe().await, ready());
     assert_eq!(backend.calls(), vec![FakeBackendCall::Probe]);
+    backend.set_status(BackendStatus::Unknown);
+    assert_eq!(backend.probe().await, BackendStatus::Unknown);
 }
 
 #[tokio::test]
@@ -446,17 +448,33 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
         backend.connect(how.clone(), key.clone()).await,
         Ok(ConnectOutcome::Done)
     );
-    let preferred = Ok(ProviderPreference::Preferred {
+    let preferred = Ok(PreferenceChange::unchanged(ProviderPreference::Preferred {
         made_default: false,
-    });
-    let meta_key = Secret::new("sk-meta".to_string());
+    }));
+    let or_key = Secret::new("sk-or".to_string());
     assert_eq!(
         backend
-            .share_key("meta".to_string(), meta_key.clone())
+            .share_key("openrouter".to_string(), or_key.clone())
             .await,
         preferred
     );
-    assert_eq!(backend.prefer_provider("meta".to_string()).await, preferred);
+    assert_eq!(
+        backend.fill_default("openrouter".to_string()).await,
+        preferred
+    );
+    assert_eq!(
+        backend
+            .prefer_provider("codex".to_string(), vec!["openrouter".to_string()])
+            .await,
+        preferred
+    );
+    assert_eq!(
+        backend.withdraw_provider("openrouter".to_string()).await,
+        Ok(Withdrawal::default())
+    );
+    assert_eq!(backend.forget_key("openrouter".to_string()).await, Ok(()));
+    assert_eq!(backend.sign_out("codex".to_string()).await, Ok(()));
+    assert_eq!(backend.provider_states().await, Ok(vec![]));
     assert_eq!(backend.install_web_tools(None).await, Ok(()));
     assert_eq!(backend.validate_graph(graph.clone()).await, Ok(vec![]));
     assert_eq!(backend.mcp_servers().await, Ok(vec![]));
@@ -483,10 +501,18 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
             FakeBackendCall::Providers,
             FakeBackendCall::Connect { how, key },
             FakeBackendCall::ShareKey {
-                provider: "meta".to_string(),
-                key: meta_key,
+                provider: "openrouter".to_string(),
+                key: or_key,
             },
-            FakeBackendCall::PreferProvider("meta".to_string()),
+            FakeBackendCall::FillDefault("openrouter".to_string()),
+            FakeBackendCall::PreferProvider {
+                provider: "codex".to_string(),
+                by_polywright: vec!["openrouter".to_string()],
+            },
+            FakeBackendCall::WithdrawProvider("openrouter".to_string()),
+            FakeBackendCall::ForgetKey("openrouter".to_string()),
+            FakeBackendCall::SignOut("codex".to_string()),
+            FakeBackendCall::ProviderStates,
             FakeBackendCall::InstallWebTools { brave_key: None },
             FakeBackendCall::ValidateGraph(graph),
             FakeBackendCall::McpServers,
@@ -561,7 +587,17 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         .on_share_key(Err(down.clone()))
         .on_share_key(Ok(made_default()))
         .on_prefer_provider(Err(refused.clone()))
-        .on_prefer_provider(Ok(ProviderPreference::NotSetUp))
+        .on_prefer_provider(Ok(not_set_up()))
+        .on_fill_default(Err(down.clone()))
+        .on_fill_default(Ok(made_default()))
+        .on_forget_key(Err(down.clone()))
+        .on_forget_key(Ok(()))
+        .on_withdraw_provider(Err(refused.clone()))
+        .on_withdraw_provider(Ok(Withdrawal::default()))
+        .on_sign_out(Err(refused.clone()))
+        .on_sign_out(Ok(()))
+        .on_provider_states(Err(down.clone()))
+        .on_provider_states(Ok(vec![codex_state()]))
         .on_install_web_tools(Err(refused.clone()))
         .on_install_web_tools(Ok(()))
         .on_validate_graph(Err(down.clone()))
@@ -586,9 +622,16 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         let providers = backend.providers().await;
         let connected = backend.connect(how.clone(), None).await;
         let shared = backend
-            .share_key("meta".to_string(), Secret::new("sk".to_string()))
+            .share_key("openrouter".to_string(), Secret::new("sk".to_string()))
             .await;
-        let preferred = backend.prefer_provider("meta".to_string()).await;
+        let preferred = backend
+            .prefer_provider("openrouter".to_string(), Vec::new())
+            .await;
+        let filled = backend.fill_default("openrouter".to_string()).await;
+        let forgot = backend.forget_key("openrouter".to_string()).await;
+        let withdrawn = backend.withdraw_provider("openrouter".to_string()).await;
+        let signed_out = backend.sign_out("codex".to_string()).await;
+        let states = backend.provider_states().await;
         let brave = Some(Secret::new("brave".to_string()));
         let installed = backend.install_web_tools(brave).await;
         let validated = backend.validate_graph(graph.clone()).await;
@@ -605,6 +648,11 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(connected, Err(refused.clone()));
             assert_eq!(shared, Err(down.clone()));
             assert_eq!(preferred, Err(refused.clone()));
+            assert_eq!(filled, Err(down.clone()));
+            assert_eq!(forgot, Err(down.clone()));
+            assert_eq!(withdrawn, Err(refused.clone()));
+            assert_eq!(signed_out, Err(refused.clone()));
+            assert_eq!(states, Err(down.clone()));
             assert_eq!(installed, Err(refused.clone()));
             assert_eq!(validated, Err(down.clone()));
             assert_eq!(servers, Err(down.clone()));
@@ -617,7 +665,12 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(providers, Ok((vec![acme()], vec!["acme".to_string()])));
             assert_eq!(connected, Ok(signed_in()));
             assert_eq!(shared, Ok(made_default()));
-            assert_eq!(preferred, Ok(ProviderPreference::NotSetUp));
+            assert_eq!(preferred, Ok(not_set_up()));
+            assert_eq!(filled, Ok(made_default()));
+            assert_eq!(forgot, Ok(()));
+            assert_eq!(withdrawn, Ok(Withdrawal::default()));
+            assert_eq!(signed_out, Ok(()));
+            assert_eq!(states, Ok(vec![codex_state()]));
             assert_eq!(installed, Ok(()));
             assert_eq!(validated, Ok(vec!["stages: missing".to_string()]));
             assert_eq!(servers, Ok(vec![github()]));
@@ -627,7 +680,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(times, Ok(vec![plan_time()]));
         }
     }
-    assert_eq!(backend.calls().len(), 36);
+    assert_eq!(backend.calls().len(), 51);
     // Set, it drops what was queued and repeats.
     backend
         .on_worker_outputs(Err(down.clone()))
@@ -640,8 +693,25 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
     }
 }
 
-fn made_default() -> ProviderPreference {
-    ProviderPreference::Preferred { made_default: true }
+fn made_default() -> PreferenceChange {
+    PreferenceChange {
+        standing: ProviderPreference::Preferred { made_default: true },
+        added: vec!["openrouter".to_string()],
+    }
+}
+
+fn not_set_up() -> PreferenceChange {
+    PreferenceChange::unchanged(ProviderPreference::NotSetUp)
+}
+
+fn codex_state() -> polywright_core::capability::ProviderState {
+    polywright_core::capability::ProviderState {
+        provider: "codex".to_string(),
+        enabled: true,
+        signed_in: true,
+        account: None,
+        plan: None,
+    }
 }
 
 #[tokio::test]
@@ -744,62 +814,55 @@ fn the_scripted_reasoner_counts_forgotten_credentials() {
 }
 
 #[test]
-fn credentials_with_a_key_report_and_return_it() {
+fn fake_credentials_made_with_a_key_hold_it_for_the_default_provider() {
     let key = Secret::new("sk-fake".to_string());
     let credentials = FakeCredentials::new(Some(key.clone()));
-    assert_eq!(
-        credentials.status(CredentialSource::PolyWright),
-        CredentialStatus {
-            source: CredentialSource::PolyWright,
-            found: Some(KeyOrigin::Environment("FAKE_KEY".to_string())),
-            detail: "a fake key".to_string(),
-        }
-    );
-    assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key));
-    assert_eq!(credentials.stored(), vec![]);
+    assert_eq!(credentials.provider_key("openrouter"), Ok(key.clone()));
+    assert_eq!(credentials.all_keys(), vec![key]);
 }
 
 #[test]
-fn credentials_without_a_key_say_it_is_missing() {
+fn fake_credentials_keep_a_key_per_provider() {
+    use polywright_core::setup::ProviderCredential;
     let credentials = FakeCredentials::new(None);
+    assert!(matches!(
+        credentials.provider_status("openrouter"),
+        ProviderCredential::Missing { .. }
+    ));
     assert_eq!(
-        credentials.status(CredentialSource::Leviath),
-        CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: None,
-            detail: "no fake key".to_string(),
+        credentials.provider_key("openrouter"),
+        Err(CredentialError::Missing(
+            "no fake key for openrouter".to_string()
+        ))
+    );
+    assert_eq!(credentials.forget("openrouter"), Ok(false));
+    assert!(credentials.all_keys().is_empty());
+    let key = Secret::new("sk-1".to_string());
+    assert_eq!(
+        credentials.store_for("openrouter", &key),
+        Ok(KeyOrigin::PolyWrightKeychain)
+    );
+    assert_eq!(
+        credentials.provider_status("openrouter"),
+        ProviderCredential::Key {
+            origin: KeyOrigin::PolyWrightKeychain
         }
     );
-    assert_eq!(
-        credentials.key(CredentialSource::Leviath),
-        Err(CredentialError::Missing("no fake key".to_string()))
-    );
-}
-
-#[test]
-fn a_stored_key_is_recorded_and_found_afterwards() {
-    let credentials = FakeCredentials::new(None);
-    let first = Secret::new("sk-1".to_string());
-    let second = Secret::new("sk-2".to_string());
-    credentials.store(&first).unwrap();
-    credentials.store(&second).unwrap();
-    assert_eq!(credentials.stored(), vec![first, second.clone()]);
-    assert_eq!(credentials.key(CredentialSource::PolyWright), Ok(second));
-    assert_eq!(
-        credentials.status(CredentialSource::PolyWright).found,
-        Some(KeyOrigin::Environment("FAKE_KEY".to_string()))
-    );
+    assert!(matches!(
+        credentials.provider_status("codex"),
+        ProviderCredential::Missing { .. }
+    ));
+    assert_eq!(credentials.provider_key("openrouter"), Ok(key.clone()));
+    assert_eq!(credentials.all_keys(), vec![key]);
+    assert_eq!(credentials.forget("openrouter"), Ok(true));
+    assert!(credentials.all_keys().is_empty());
 }
 
 #[test]
 fn the_fake_credentials_survive_poisoned_locks() {
     let credentials = FakeCredentials::new(None);
-    poison(&credentials.key);
-    poison(&credentials.stored);
-    let key = Secret::new("sk-1".to_string());
-    credentials.store(&key).unwrap();
-    assert_eq!(credentials.key(CredentialSource::Leviath), Ok(key.clone()));
-    assert_eq!(credentials.stored(), vec![key]);
+    poison(&credentials.by_provider);
+    assert_eq!(credentials.forget("openrouter"), Ok(false));
     poison(&credentials.announce);
     credentials.announce_slow_reads(Arc::new(|_| {}));
     assert!(credentials.read_slowly("still heard"));
@@ -814,16 +877,6 @@ fn fake_credentials_announce_a_slow_read_once_asked_to() {
     credentials.announce_slow_reads(Arc::new(move |text| sink.lock().unwrap().push(text)));
     assert!(credentials.read_slowly("approve the prompt"));
     assert_eq!(*heard.lock().unwrap(), ["approve the prompt"]);
-}
-
-#[test]
-fn recorded_calls_never_show_a_key() {
-    let credentials = FakeCredentials::new(None);
-    credentials
-        .store(&Secret::new("sk-secret".to_string()))
-        .unwrap();
-    let shown = format!("{:?}", credentials.stored());
-    assert!(!shown.contains("sk-secret"), "{shown}");
 }
 
 #[tokio::test]
@@ -862,4 +915,98 @@ async fn mime_rows_and_row_writes_play_in_order_and_are_recorded() {
         }
     );
     assert_eq!(calls.len(), 6);
+}
+
+#[tokio::test]
+async fn reading_providers_fails_when_either_read_fails() {
+    let down = BackendError::Unavailable("down".to_string());
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert_eq!(
+        backend.read_providers().await,
+        Ok(((Vec::new(), Vec::new()), Vec::new())),
+        "the default reads both in turn"
+    );
+    backend.on_providers(Err(down.clone()));
+    assert_eq!(backend.read_providers().await, Err(down.clone()));
+    let backend = FakeBackend::new(ready(), vec![]);
+    backend.on_provider_states(Err(down.clone()));
+    assert_eq!(backend.read_providers().await, Err(down));
+}
+
+#[tokio::test]
+async fn a_fake_keeps_blueprints_as_leviath_does() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert!(!backend.keeps_blueprints());
+    assert!(backend.keep_blueprints().keeps_blueprints());
+    let coder = || vec!["polywright-coder".to_string()];
+    assert_eq!(backend.blueprints(coder()).await, Ok(Vec::new()));
+    let manifest = "# header\n[blueprint]\nname = \"polywright-coder\"\nversion = \"1.0.0\"\n";
+    let installed = backend
+        .install_blueprint("polywright-coder".into(), manifest.into())
+        .await
+        .expect("installed");
+    assert_eq!(installed.version, "1.0.0");
+    assert_eq!(
+        installed.digest,
+        polywright_core::blueprints::digest(manifest)
+    );
+    // A name already installed is never replaced by an install.
+    let again = backend
+        .install_blueprint("polywright-coder".into(), "other".into())
+        .await;
+    assert!(matches!(again, Err(BackendError::Rejected(_))), "{again:?}");
+    // An update is pinned to the revision it replaces.
+    let stale = backend
+        .update_blueprint("polywright-coder".into(), "old".into(), "new".into())
+        .await;
+    assert!(matches!(stale, Err(BackendError::Rejected(_))), "{stale:?}");
+    let missing = backend
+        .update_blueprint("polywright-nobody".into(), "d".into(), "new".into())
+        .await;
+    assert!(
+        matches!(missing, Err(BackendError::NotFound(_))),
+        "{missing:?}"
+    );
+    let updated = backend
+        .update_blueprint(
+            "polywright-coder".into(),
+            installed.digest.clone(),
+            "new".into(),
+        )
+        .await
+        .expect("updated");
+    assert_eq!(updated.version, "");
+    assert_eq!(backend.installed_blueprints(), vec![updated.clone()]);
+    let seeded = backend.seed_blueprint("polywright-coder", "edited");
+    backend.seed_blueprint("polywright-other", "theirs");
+    assert_eq!(backend.blueprints(coder()).await, Ok(vec![seeded]));
+    // Queued answers come first.
+    let down = BackendError::Unavailable("down".into());
+    backend.on_blueprints(Err(down.clone()));
+    backend.on_install_blueprint(Err(down.clone()));
+    backend.on_update_blueprint(Err(down.clone()));
+    assert_eq!(backend.blueprints(coder()).await, Err(down.clone()));
+    let install = backend.install_blueprint("x".into(), "m".into()).await;
+    assert_eq!(install, Err(down.clone()));
+    let update = backend
+        .update_blueprint("x".into(), "d".into(), "m".into())
+        .await;
+    assert_eq!(update, Err(down));
+    assert_eq!(
+        backend.calls()[..2],
+        [
+            FakeBackendCall::Blueprints(coder()),
+            FakeBackendCall::InstallBlueprint {
+                name: "polywright-coder".into(),
+                manifest: manifest.into(),
+            },
+        ]
+    );
+    assert!(backend.calls().contains(&FakeBackendCall::UpdateBlueprint {
+        name: "x".into(),
+        digest: "d".into(),
+        manifest: "m".into(),
+    }));
+    poison(&backend.store);
+    assert!(backend.keeps_blueprints());
 }

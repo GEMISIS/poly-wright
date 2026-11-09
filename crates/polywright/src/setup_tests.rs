@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use polywright_core::decision::AutonomyLevel;
-use polywright_core::setup::ProviderPreference;
+use polywright_core::setup::{ProviderPreference, SpecialistStanding};
 
 use super::*;
 use crate::fakes::{ClosedPipe, FakeService, Step, bare_report, ready_report};
@@ -13,15 +13,85 @@ fn project() -> Project {
     }
 }
 
-/// A service that answers LoadSetup with `report`.
+/// A service that answers CheckSetup with `report`, and Leviath keeping no
+/// blueprints.
 fn answering(report: SetupReport) -> FakeService {
+    answering_agents(report, Err("Update Leviath".to_string()))
+}
+
+/// A service that answers CheckSetup with `report`, and CheckAgentBlueprints
+/// with `rows`.
+fn answering_agents(report: SetupReport, rows: Result<Vec<AgentBlueprint>, String>) -> FakeService {
     FakeService::new(
         move |command| match command {
-            Command::LoadSetup => vec![Event::Setup(report.clone())],
+            Command::CheckSetup => vec![Event::Setup(report.clone())],
+            // The answer to an install, which nobody asked for, comes first.
+            Command::CheckAgentBlueprints => vec![
+                Event::AgentBlueprints {
+                    rows: Ok(Vec::new()),
+                    installed: Some("polywright-coder".to_string()),
+                },
+                Event::AgentBlueprints {
+                    rows: rows.clone(),
+                    installed: None,
+                },
+            ],
             _ => Vec::new(),
         },
         Vec::new(),
     )
+}
+
+fn blueprint(agent: &str, state: BlueprintState, kept: bool) -> AgentBlueprint {
+    AgentBlueprint {
+        name: format!("polywright-{}", agent.to_lowercase()),
+        agent: agent.to_string(),
+        state,
+        kept,
+        installed_version: None,
+        installed_digest: None,
+        changes: Vec::new(),
+    }
+}
+
+fn standing() -> Vec<AgentBlueprint> {
+    vec![
+        blueprint("Coder", BlueprintState::Modified, true),
+        blueprint("Designer", BlueprintState::Current, false),
+        blueprint("Tester", BlueprintState::Outdated, false),
+        blueprint("Writer", BlueprintState::Missing, false),
+        blueprint("Scout", BlueprintState::Foreign, false),
+    ]
+}
+
+#[test]
+fn setup_says_each_agent_that_is_not_current() {
+    let service = answering_agents(ready_report(), Ok(standing()));
+    let outcome = run_on(&service, false);
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.ends_with(
+            "  Autonomy: Balanced (your default)\n  Agent:    Coder: changed outside PolyWright \
+             (kept)\n  Agent:    Tester: update available\n  Agent:    Scout: not installed by \
+             PolyWright\n"
+        ),
+        "{}",
+        outcome.out
+    );
+    assert!(!outcome.out.contains("Designer") && !outcome.out.contains("Writer"));
+}
+
+#[test]
+fn the_json_report_lists_where_each_agent_stands_when_leviath_says() {
+    let outcome = run_on(&answering_agents(bare_report(), Ok(standing())), true);
+    outcome.result.unwrap();
+    let value: serde_json::Value = serde_json::from_str(&outcome.out).unwrap();
+    assert_eq!(value["agents"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        value["agents"][0],
+        serde_json::json!({"name": "polywright-coder", "state": "modified", "kept": true})
+    );
+    assert_eq!(value["agents"][3]["state"], "missing");
 }
 
 struct Outcome {
@@ -56,8 +126,8 @@ fn the_human_report_says_what_is_ready() {
     assert_eq!(
         outcome.out,
         format!(
-            "todo-web\n  path:     {}\n  API key:  found in Leviath's keychain item\n  \
-             Leviath:  ready (lev 0.6.4)\n  Model:    muse-spark-1.3\n  Git:      a git \
+            "todo-web\n  path:     {}\n  Models:   connected\n  \
+             Leviath:  ready (lev 0.6.4)\n  Model:    openai/gpt-4.1\n  Git:      a git \
              repository\n  State:    kept in .polywright/\n  Autonomy: Balanced (your \
              default)\n",
             root.display()
@@ -66,25 +136,97 @@ fn the_human_report_says_what_is_ready() {
     assert_eq!(outcome.err, "");
 }
 
-#[test]
-fn the_human_report_says_when_specialists_cannot_use_the_meta_key() {
-    let report = SetupReport {
-        meta_preference: ProviderPreference::LeftOut {
-            preference: vec!["anthropic".to_string(), "openai".to_string()],
+fn row(id: &str, name: &str, state: ProviderCredential) -> ProviderReport {
+    ProviderReport {
+        id: id.to_string(),
+        name: name.to_string(),
+        auth: polywright_core::capability::ProviderAuth::ApiKey,
+        state,
+        is_default: false,
+        is_ready_for_specialists: false,
+    }
+}
+
+fn left_out(provider: &str, preference: &[&str]) -> SpecialistStanding {
+    SpecialistStanding {
+        provider: provider.to_string(),
+        name: provider.to_string(),
+        standing: ProviderPreference::LeftOut {
+            preference: preference.iter().map(ToString::to_string).collect(),
         },
+    }
+}
+
+#[test]
+fn the_human_report_has_a_line_per_shown_provider() {
+    let report = SetupReport {
+        providers: vec![
+            ProviderReport {
+                is_default: true,
+                ..row(
+                    "openrouter",
+                    "OpenRouter",
+                    ProviderCredential::Key {
+                        origin: KeyOrigin::LeviathFile,
+                    },
+                )
+            },
+            row(
+                "codex",
+                "ChatGPT (OpenAI)",
+                ProviderCredential::Grant {
+                    account: Some("me@example.com".to_string()),
+                    plan: Some("plus".to_string()),
+                },
+            ),
+            row(
+                "acme",
+                "Acme",
+                ProviderCredential::Grant {
+                    account: None,
+                    plan: None,
+                },
+            ),
+            ProviderReport {
+                is_ready_for_specialists: true,
+                ..row(
+                    "beta",
+                    "Beta",
+                    ProviderCredential::Missing {
+                        detail: "none".to_string(),
+                    },
+                )
+            },
+            row(
+                "gamma",
+                "Gamma",
+                ProviderCredential::StoreUnavailable {
+                    detail: "locked".to_string(),
+                },
+            ),
+        ],
+        specialists: vec![
+            left_out("openrouter", &["anthropic", "openai"]),
+            left_out("acme", &[]),
+        ],
         ..ready_report()
     };
     let outcome = run_on(&answering(report), false);
     outcome.result.unwrap();
     assert!(
         outcome.out.contains(
-            "  Leviath:  ready (lev 0.6.4)\n  Meta:     specialists can't use your key yet; \
-             Leviath sends them to anthropic, openai (the window can add Meta after them)\n  \
-             Model:"
+            "  Leviath:  ready (lev 0.6.4)\n  Provider: OpenRouter, connected (key in Leviath's \
+             credentials file); the Project Agent runs on it; specialists can't use it yet; \
+             Leviath sends them to anthropic, openai (the window can add it after them)\n  \
+             Provider: ChatGPT (OpenAI), signed in as me@example.com (plus)\n  Provider: Acme, \
+             signed in; specialists can't use it yet (the window can add it)\n  Provider: \
+             Beta, not connected; specialists can use it\n  Provider: Gamma, unknown: the \
+             credential store didn't answer (locked)\n  Model:"
         ),
         "{}",
         outcome.out
     );
+    assert!(!outcome.out.contains("Meta"));
 }
 
 #[test]
@@ -98,13 +240,7 @@ fn the_json_report_has_the_documented_fields() {
         serde_json::json!({
             "name": "todo-web",
             "root": PathBuf::from("/work/todo-web").to_string_lossy(),
-            "credentials": {
-                "source": "leviath",
-                "found": null,
-                "detail": "Leviath has no Meta key.",
-            },
             "backend": { "state": "not_installed", "hint": "install Leviath" },
-            "model": "muse-spark-1.3",
             "project_state": false,
             "git_repo": false,
             "show_version_control": true,
@@ -112,9 +248,12 @@ fn the_json_report_has_the_documented_fields() {
             "autonomy_from_project": false,
             "default_autonomy": "balanced",
             "run_without_asking": false,
-            "meta_preference": { "state": "unknown" },
             "panel_storage": "committed",
             "commit_landed": false,
+            "connected": false,
+            "providers": [],
+            "default_provider": "openrouter",
+            "specialists": [],
             "polywright_version": env!("CARGO_PKG_VERSION"),
         })
     );
@@ -126,20 +265,25 @@ fn the_json_report_carries_a_git_note_and_the_project_level() {
     report.git_note = Some("inside the repository at /work".to_string());
     report.autonomy = AutonomyLevel::Autonomous;
     report.autonomy_from_project = true;
-    let value: serde_json::Value = serde_json::from_str(&render_json(&project(), &report)).unwrap();
+    let value: serde_json::Value =
+        serde_json::from_str(&render_json(&project(), &report, None)).unwrap();
     assert_eq!(value["git_note"], "inside the repository at /work");
     assert_eq!(value["autonomy"], "autonomous");
     assert_eq!(value["autonomy_from_project"], true);
 }
 
-/// A service that answers LoadSetup at once with Leviath not checked yet,
+/// A service that answers CheckSetup at once with Leviath not checked yet,
 /// then, at the next wait, with `checked`.
 fn checking(checked: SetupReport) -> FakeService {
     let mut quick = checked.clone();
     quick.backend = BackendStatus::Unknown;
     FakeService::new(
         move |command| match command {
-            Command::LoadSetup => vec![Event::Setup(quick.clone())],
+            Command::CheckSetup => vec![Event::Setup(quick.clone())],
+            Command::CheckAgentBlueprints => vec![Event::AgentBlueprints {
+                rows: Err("Update Leviath".to_string()),
+                installed: None,
+            }],
             _ => Vec::new(),
         },
         vec![Step::Emit(vec![Event::Setup(checked)])],
@@ -156,7 +300,7 @@ fn setup_waits_for_the_report_with_leviath_checked() {
         "{}",
         outcome.out
     );
-    assert_eq!(service.waits.get(), 2);
+    assert_eq!(service.waits.get(), 3);
 }
 
 #[test]
@@ -178,7 +322,7 @@ fn a_settings_wait_takes_the_first_report_and_ends_on_a_refusal() {
     // not: storing a key never checks Leviath again.
     let service = checking(ready_report());
     let link = service.link();
-    headless::send(&link, Command::LoadSetup).unwrap();
+    headless::send(&link, Command::CheckSetup).unwrap();
     let report = await_setup(&link, &|| service.wait(), &mut Vec::new()).unwrap();
     assert_eq!(report.backend, BackendStatus::Unknown);
 
@@ -274,6 +418,39 @@ fn a_stopped_service_fails_before_and_after_the_request() {
 }
 
 #[test]
+fn a_service_that_stops_before_or_while_the_agents_are_read_fails_the_command() {
+    // Stopped while the agents are awaited.
+    let report = ready_report();
+    let service = FakeService::new(
+        move |command| match command {
+            Command::CheckSetup => vec![Event::Setup(report.clone())],
+            _ => Vec::new(),
+        },
+        vec![Step::Stop],
+    );
+    let outcome = run_on(&service, false);
+    assert_eq!(
+        outcome.result.unwrap_err().to_string(),
+        headless::SERVICE_STOPPED
+    );
+    // Stopped right after the report, so the agents cannot even be asked.
+    let service = answering(ready_report());
+    let link = service.link();
+    let err = run(
+        &project(),
+        false,
+        &link,
+        &|| {
+            service.wait();
+            service.stop();
+        },
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(err.unwrap_err().to_string(), headless::SERVICE_STOPPED);
+}
+
+#[test]
 fn a_closed_stdout_fails_the_command() {
     let service = answering(ready_report());
     let link = service.link();
@@ -296,9 +473,9 @@ fn every_missing_piece_says_what_to_do() {
     let text = lines(&bare_report());
     assert_eq!(
         text,
-        "  API key:  missing (PolyWright shares Leviath's key); store one with \
-         `polywright key [--share] < FILE`\n            Leviath has no Meta key.\n  \
-         Leviath:  not installed; install Leviath\n  Model:    muse-spark-1.3\n  \
+        "  Models:   not connected; Add an OpenRouter key or sign in with ChatGPT in Settings. \
+         Or store a key with `polywright key [--provider ID] < FILE`\n  \
+         Leviath:  not installed; install Leviath\n  Model:    chosen by PolyWright\n  \
          Git:      not a git repository; optional: tasks land without it and History \
          undoes each (the window can create one)\n  State:    not kept yet; conversations stay in memory until you agree to \
          .polywright/\n  Autonomy: Balanced (your default)\n"
@@ -353,18 +530,18 @@ fn running_commands_without_asking_is_flagged_only_when_on() {
 }
 
 #[test]
-fn every_key_origin_source_and_backend_state_has_words() {
+fn every_key_origin_and_backend_state_has_words() {
+    assert_eq!(
+        origin_text(&KeyOrigin::LeviathFile),
+        "Leviath's credentials file"
+    );
     assert_eq!(
         origin_text(&KeyOrigin::PolyWrightKeychain),
         "PolyWright's keychain item"
     );
     assert_eq!(
-        origin_text(&KeyOrigin::Environment("META_AI_API_KEY".to_string())),
-        "the environment variable META_AI_API_KEY"
-    );
-    assert_eq!(
-        source_text(CredentialSource::PolyWright),
-        "PolyWright uses its own key"
+        origin_text(&KeyOrigin::Environment("OPENROUTER_API_KEY".to_string())),
+        "the environment variable OPENROUTER_API_KEY"
     );
     assert_eq!(backend_text(&BackendStatus::Unknown), "checking...");
     assert_eq!(
@@ -373,5 +550,12 @@ fn every_key_origin_source_and_backend_state_has_words() {
             remedy: "restart it with this lev".to_string(),
         }),
         "needs attention: the daemon is a different build; restart it with this lev"
+    );
+    assert_eq!(
+        backend_text(&BackendStatus::NeedsProvider {
+            problem: "No provider is connected.".to_string(),
+            remedy: "Add an OpenRouter key in Settings.".to_string(),
+        }),
+        "needs a provider: No provider is connected. Add an OpenRouter key in Settings."
     );
 }

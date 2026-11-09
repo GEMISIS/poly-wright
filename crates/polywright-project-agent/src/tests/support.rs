@@ -29,10 +29,8 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::landing::FileChange as Landed;
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::settings::{
-    CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
-};
-use polywright_core::setup::{BackendStatus, CredentialStatus, ProviderPreference, SetupReport};
+use polywright_core::settings::{MemorySettingsStore, SettingsError, SettingsStore, UserSettings};
+use polywright_core::setup::{BackendStatus, KeyOrigin, PreferenceChange, SetupReport};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{
     ItemStore, MemoryStateStore, StateStore, StoreError, TranscriptRecord,
@@ -447,17 +445,24 @@ pub(crate) struct TestCredentials {
 }
 
 impl CredentialProvider for TestCredentials {
-    fn status(&self, source: CredentialSource) -> CredentialStatus {
-        self.inner.status(source)
+    fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
+        self.inner.provider_status(provider)
     }
-    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
-        self.inner.key(source)
+    fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+        self.inner.provider_key(provider)
     }
-    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
+    fn store_for(&self, provider: &str, key: &Secret) -> Result<KeyOrigin, CredentialError> {
         if self.fail.has("store") {
             return Err(CredentialError::StoreUnavailable("locked".to_string()));
         }
-        self.inner.store(key)
+        self.inner.store_for(provider, key)
+    }
+    fn forget(&self, provider: &str) -> Result<bool, CredentialError> {
+        assert!(!self.fail.has("panic:forget"), "a bug in forgetting a key");
+        if self.fail.has("forget") {
+            return Err(CredentialError::StoreUnavailable("locked".to_string()));
+        }
+        self.inner.forget(provider)
     }
     fn announce_slow_reads(&self, announce: polywright_backend::SlowRead) {
         self.inner.announce_slow_reads(announce);
@@ -514,11 +519,12 @@ fn shipped_graph(id: &str) -> Option<Value> {
 /// declared the way the dispatch declares them.
 fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
     use crate::context_mcp::{Access, ContextSite, tool_name, tool_names, with_context_tools};
-    let granted: BTreeSet<String> = sent["tool_permissions"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(name, _)| name.clone())
+    // The tools its stages were given, the store's among them.
+    let stages = sent["stages"].as_array().into_iter().flatten();
+    let granted: BTreeSet<String> = stages
+        .flat_map(|stage| stage["tools"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .map(str::to_string)
         .collect();
     let program = Path::new("polywright");
     let items: BTreeSet<String> = granted
@@ -526,13 +532,20 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
         .filter(|name| name.starts_with(&tool_name("")))
         .cloned()
         .collect();
-    if !items.is_empty() {
+    // A stub whose stages call no tools shows only the server: the store's
+    // reading access, the model designer's.
+    let served = sent["mcp_servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|server| server["name"] == crate::context_mcp::SERVER);
+    if served {
         let spells = |access: Access| -> BTreeSet<String> {
             tool_names(access).into_iter().map(tool_name).collect()
         };
         let access = [Access::Read, Access::Propose, Access::Slice, Access::Design]
             .into_iter()
-            .find(|access| spells(*access) == items)
+            .find(|access| items.is_empty() || spells(*access) == items)
             .expect("a dispatch grants the context tools of one access");
         let site = ContextSite {
             project: PathBuf::new(),
@@ -797,14 +810,42 @@ impl Backend for TestBackend {
         &self,
         provider: String,
         key: Secret,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
         self.inner.share_key(provider, key)
+    }
+    fn fill_default(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        self.inner.fill_default(provider)
     }
     fn prefer_provider(
         &self,
         provider: String,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
-        self.inner.prefer_provider(provider)
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        self.inner.prefer_provider(provider, by_polywright)
+    }
+    fn withdraw_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<polywright_core::setup::Withdrawal, BackendError>> {
+        self.inner.withdraw_provider(provider)
+    }
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.forget_key(provider)
+    }
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.sign_out(provider)
+    }
+    fn provider_states(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<polywright_core::capability::ProviderState>, BackendError>> {
+        assert!(
+            !self.fail.has("states_panic"),
+            "a test failure while reading sign-ins"
+        );
+        self.inner.provider_states()
     }
     fn install_web_tools(
         &self,
@@ -860,6 +901,48 @@ impl Backend for TestBackend {
         run_id: String,
     ) -> BoxFuture<'_, Result<polywright_core::agents::AgentDetail, BackendError>> {
         self.inner.agent_detail(run_id)
+    }
+    fn keeps_blueprints(&self) -> bool {
+        self.inner.keeps_blueprints()
+    }
+    /// With "gate_blueprints" in `fail`, each read waits for a permit of
+    /// `probes`, the call already recorded.
+    fn blueprints(
+        &self,
+        names: Vec<String>,
+    ) -> BoxFuture<'_, Result<Vec<polywright_backend::InstalledBlueprint>, BackendError>> {
+        let gated = self.fail.has("gate_blueprints");
+        let listed = self.inner.blueprints(names);
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            listed.await
+        })
+    }
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
+        // With "gate_install" in `fail`, it waits for a permit of `probes`,
+        // the call already recorded.
+        let gated = self.fail.has("gate_install");
+        let installed = self.inner.install_blueprint(name, manifest);
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            installed.await
+        })
+    }
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
+        self.inner.update_blueprint(name, digest, manifest)
     }
 }
 
@@ -1008,6 +1091,7 @@ pub(crate) fn call(id: &str, name: &str, arguments: Value) -> TurnItem {
         id: id.to_string(),
         name: name.to_string(),
         arguments,
+        thought_signature: None,
     }
 }
 
@@ -1138,6 +1222,7 @@ pub(crate) const MYSTERY_TOOL: &str = "mystery_tool";
 pub(crate) fn catalog() -> AgentCatalog {
     use polywright_backend::tools::*;
     let specialist = |id: &str, read_only: bool| SpecialistDefinition {
+        roles: Vec::new(),
         id: id.to_string(),
         name: id.to_string(),
         description: format!("does {id} work"),
@@ -1349,7 +1434,7 @@ impl Rig {
                 fail: Failures::default(),
             }),
             credentials: Arc::new(TestCredentials {
-                inner: FakeCredentials::new(Some(Secret::new("sk-test".to_string()))),
+                inner: FakeCredentials::new(None),
                 fail: Failures::default(),
             }),
             backend: Arc::new(TestBackend {
@@ -1744,6 +1829,7 @@ pub(crate) fn result_of(request: &TurnRequest, call: &str) -> (String, bool) {
             id,
             name,
             arguments,
+            ..
         } if id == call => crate::routing::route(name, arguments),
         _ => None,
     });

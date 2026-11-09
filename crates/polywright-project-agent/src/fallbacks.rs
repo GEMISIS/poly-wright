@@ -29,12 +29,12 @@ use std::collections::BTreeSet;
 use leviath_core::mime::MimeRegistry;
 use polywright_core::capability::lookup::{Answer, Query, find_models};
 use polywright_core::capability::resolve::{Catalog, StageNeed, bare_id};
+use polywright_core::capability::roles;
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{Direction, Fitness, ModelInfo};
 use serde_json::{Value, json};
 
 use crate::designing::is_named;
-use crate::muse_first::{is_muse_name, muse_handles};
 
 /// How many fallbacks a stage gets at most.
 pub(crate) const MAX_FALLBACKS: usize = 3;
@@ -48,12 +48,10 @@ fn declared(stage: &Value) -> Vec<String> {
 }
 
 /// Who makes `model` on `provider`: the vendor a gateway names before its
-/// id (`openai` for `openai/sora-2` on OpenRouter), else the provider.
+/// id (`openai` for `openai/sora-2` on OpenRouter), else the maker its name
+/// says, else the provider ([`roles::Roles::maker_of_route`]).
 fn maker(provider: &str, model: &str) -> String {
-    match model.split_once('/') {
-        Some((vendor, _)) => vendor.to_ascii_lowercase(),
-        None => provider.to_ascii_lowercase(),
-    }
+    roles::table().maker_of_route(provider, model)
 }
 
 /// The makers of the models `names` names in `models`.
@@ -95,12 +93,9 @@ pub(crate) fn media_fallbacks(
         };
         let names = declared(stage);
         let makers = makers_of(&names, catalog.models);
-        // A stage that names none is routed; one that spans makers has
-        // somewhere to go; and one on Muse models where one makes what it
-        // makes stays on Muse ([`crate::muse_first`]).
-        let on_muse = names.iter().all(|name| is_muse_name(name))
-            && !muse_handles(need, catalog.models).is_empty();
-        if names.is_empty() || makers.len() > 1 || on_muse {
+        // A stage that names none is routed, and one that spans makers has
+        // somewhere to go.
+        if names.is_empty() || makers.len() > 1 {
             continue;
         }
         let query = Query {

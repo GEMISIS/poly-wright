@@ -518,7 +518,7 @@ impl Service {
             let mut request =
                 context::request(self, self.agent(kind), &records, turn.cancel.clone());
             // The setup interview clarifies what the user wants: open work,
-            // on the deeper Muse model when the user allows it.
+            // on the open role's models.
             if let polywright_core::conversation::ConversationKind::Creator(_) = kind {
                 self.interview(id, &mut request);
             }
@@ -586,6 +586,7 @@ impl Service {
                     id: call,
                     name,
                     arguments,
+                    ..
                 } => calls.push(Call {
                     id: call.clone(),
                     name: name.clone(),
@@ -744,14 +745,20 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
         );
     }
     match error {
+        // Nothing connected at all says it twice: the sentence alone.
+        ReasonerError::NoCredentials(detail) if detail == polywright_backend::NOT_CONNECTED => {
+            format!(
+                "The Project Agent has no model connected. {}",
+                polywright_core::providers::connect_sentence()
+            )
+        }
         ReasonerError::NoCredentials(detail) => format!(
-            "The Project Agent has no API key ({detail}). Add your Meta API key in Settings \
-             (or `polywright key` in a terminal), or set META_AI_API_KEY, then send your \
-             message again."
+            "The Project Agent has no model connected ({detail}). {}",
+            polywright_core::providers::connect_sentence()
         ),
         ReasonerError::Unauthorized(detail) => format!(
-            "The model API rejected the API key ({detail}). Check or replace it in Settings \
-             (or `polywright key` in a terminal)."
+            "The model provider rejected your key or sign-in ({detail}); check it in Settings › \
+             Providers."
         ),
         ReasonerError::RateLimited(detail) => format!(
             "The model API is rate-limiting requests ({detail}). Wait a moment, then send your \
@@ -763,6 +770,14 @@ pub(crate) fn explain(error: &ReasonerError) -> String {
         ReasonerError::Protocol(detail) => format!(
             "The model API answered with something PolyWright did not understand ({detail}). \
              Try again; if it keeps happening, check for a PolyWright update."
+        ),
+        ReasonerError::Unavailable(detail) => format!(
+            "No connected model provider can answer right now ({detail}). Check Settings › \
+             Providers, then send your message again."
+        ),
+        ReasonerError::NoModel(detail) => format!(
+            "The connected provider has no model the Project Agent can run on ({detail}). \
+             Choose another provider in Settings › Providers."
         ),
         ReasonerError::Bug(detail) => format!(
             "PolyWright hit a bug while calling the model ({detail}). Try again; a crash report \

@@ -1,0 +1,48 @@
+[package]
+name = "polywright-bakeoff"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Runs a live model bake-off on OpenRouter and proposes each role's model order"
+
+# A workspace of its own, deliberately outside the root one: it talks HTTP to
+# OpenRouter with the owner's key and spends real money, so none of it may
+# reach the app or its 100%-coverage gate. It has its own lockfile and its own
+# target directory (`tools/bakeoff/target`). Run it with `cargo xtask bakeoff`.
+[workspace]
+
+[dependencies]
+# `CodeReport::schema()`, which the `fast` tasks' answers must validate
+# against.
+polywright-core = { path = "../../crates/polywright-core" }
+# Panel YAML parsing and validation for the `design` tasks, with the
+# in-memory model that stands in for samples/todo-web's items.
+panel-spec = { path = "../../crates/panel-spec", features = ["test-support"] }
+# The panel guide the real designer is told.
+polywright-agents = { path = "../../crates/polywright-agents" }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2"] }
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+sha2 = "0.11"
+base64 = "0.23"
+tempfile = "3"
+
+[dev-dependencies]
+# Draws the `vision` tasks' synthetic screenshots (examples/vision_fixtures.rs).
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# The root workspace's lint tables, restated: `[lints] workspace = true`
+# cannot reach them from outside it.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+string_slice = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"

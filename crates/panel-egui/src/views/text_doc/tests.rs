@@ -353,3 +353,51 @@ fn a_code_file_is_code_without_a_language_and_prose_files_are_markdown() {
     assert!(!is_code_file(&other));
     assert!(!is_code_file(&ModelSlice::Value { value: json!("t") }));
 }
+
+/// Where each text was painted, by its first words.
+fn painted(harness: &egui_kittest::Harness<'static, ViewBench>, text: &str) -> egui::Rect {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(shape) if shape.galley.text().starts_with(text) => {
+                Some(shape.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{text} is painted"))
+}
+
+/// A cell whose text wraps makes its row as tall as the text: the row
+/// starts just under the header and what follows starts under the whole
+/// row (live run: the wrapped cell started half way down its row and ran
+/// out of it, cut off).
+#[test]
+fn a_wrapped_table_cell_grows_its_row() {
+    let long = "a long cell that wraps over several lines because the column is narrow \
+                and the words keep coming until they fill three or four lines at least";
+    let text = format!("| a | b | c |\n|---|---|---|\n| {long} | short | x |\n\nAfter the table\n");
+    let bench = ViewBench::new(doc(json!({"body": text})));
+    let harness = view_harness(TextDoc, bench, size());
+    let header = painted(&harness, "b");
+    let cell = painted(&harness, "a long cell");
+    let short = painted(&harness, "short");
+    let after = painted(&harness, "After the table");
+    assert!(
+        cell.height() > 3.0 * short.height(),
+        "the cell wraps: {cell:?} vs {short:?}"
+    );
+    assert!(
+        cell.top() >= header.bottom() && cell.top() - header.bottom() < 16.0,
+        "the row starts just under the header: {cell:?} under {header:?}"
+    );
+    assert!(
+        short.top() > cell.top() && short.bottom() < cell.bottom(),
+        "a short cell sits within the tall row: {short:?} beside {cell:?}"
+    );
+    assert!(
+        after.top() >= cell.bottom() && after.top() - cell.bottom() < 24.0,
+        "what follows starts just below the whole row: {after:?} vs {cell:?}"
+    );
+}

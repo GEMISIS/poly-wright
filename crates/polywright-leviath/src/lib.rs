@@ -20,12 +20,13 @@ use std::time::Duration;
 
 use leviath_core::mime::registry::MimeRow;
 use polywright_backend::{
-    Backend, BackendError, BackendStatus, BoxFuture, InteractionAnswer, McpServer, MimeRows,
-    Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    Backend, BackendError, BackendStatus, BoxFuture, InstalledBlueprint, InteractionAnswer,
+    McpServer, MimeRows, Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest,
+    TaskSink, WorkerOutput,
 };
 use polywright_core::agents::AgentDetail;
-use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
-use polywright_core::setup::ProviderPreference;
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
+use polywright_core::setup::{PreferenceChange, Withdrawal};
 use polywright_core::task::TaskStatus;
 use polywright_core::{MessageDelivery, Secret, TaskId};
 use serde_json::json;
@@ -39,6 +40,8 @@ pub mod spawn;
 
 mod agent_reads;
 mod agents;
+mod askers;
+mod blueprints;
 mod capability;
 mod catalog;
 mod catalog_ops;
@@ -55,11 +58,13 @@ mod preference;
 mod preflight;
 mod resolve;
 mod sidecar;
+mod sign_ins;
 mod user;
 mod watch;
 mod workers;
 mod ws;
 
+use crate::askers::Askers;
 use crate::gql::{Client, backend_error, decode};
 use crate::inputs::{answer_write, spawn_request};
 use crate::ops::{ANSWER, AnswerData, CANCEL, SPAWN, SpawnData, SpawnOutcome};
@@ -72,8 +77,10 @@ pub use inputs::spawn_inputs;
 pub use isolate::Isolation;
 pub use rage::{Rage, rage, rage_now};
 pub use user::{
-    META_PROVIDER, meta_preference_now, prefer_meta_now, prefer_provider, read_preference,
-    share_key, share_key_now, stop_daemon, stop_daemon_now,
+    connect, connect_now, fill_default, fill_default_now, forget_key, forget_key_now, prefer_now,
+    prefer_provider, provider_states, provider_states_now, read_preference, read_preference_now,
+    read_providers, read_providers_now, share_key, share_key_now, sign_out, sign_out_now,
+    stop_daemon, stop_daemon_now, withdraw_now, withdraw_provider,
 };
 
 /// How to reach Leviath for one project window.
@@ -201,6 +208,8 @@ struct Running {
     cancel: bool,
     /// Follows its run.
     watcher: Option<JoinHandle<()>>,
+    /// Which sub-agent run asked each question its watcher reported.
+    askers: Askers,
 }
 
 /// The [`Backend`] that runs specialists on Leviath.
@@ -274,6 +283,7 @@ impl LeviathBackend {
             run_id,
             cancel: false,
             watcher: None,
+            askers: Askers::default(),
         };
         let replaced = self.tasks().insert(task.clone(), running);
         if let Some(watcher) = replaced.and_then(|replaced| replaced.watcher) {
@@ -327,14 +337,31 @@ impl LeviathBackend {
         socket: Option<Stream>,
     ) {
         let watcher = Watcher::new(Arc::clone(&self.sidecar), sink, task.clone(), run_id);
+        let askers = watcher.askers();
         let watcher = tokio::spawn(watcher.run(socket));
         let mut tasks = self.tasks();
         match tasks
             .get_mut(task)
             .filter(|running| running.serial == serial)
         {
-            Some(running) => running.watcher = Some(watcher),
+            Some(running) => {
+                running.watcher = Some(watcher);
+                running.askers = askers;
+            }
             None => watcher.abort(),
+        }
+    }
+
+    /// The run waiting on question `interaction` of `task`: the sub-agent
+    /// that asked it, or else the task's own run.
+    fn asker(&self, task: &TaskId, interaction: &str) -> Result<String, BackendError> {
+        let raised = self
+            .tasks()
+            .get(task)
+            .and_then(|running| running.askers.get(interaction));
+        match raised {
+            Some(run) => Ok(run),
+            None => self.run_id(task),
         }
     }
 
@@ -469,6 +496,9 @@ impl Drop for LeviathBackend {
     }
 }
 
+/// Where Leviath reports a spawn's installed blueprint it could not use.
+const BLUEPRINT_SOURCE: &str = "source.blueprint";
+
 /// How many times a spawn is sent before a lost answer counts as a failure.
 const SPAWN_TRIES: u32 = 3;
 
@@ -498,13 +528,23 @@ fn accepted(data: serde_json::Value) -> Result<Spawned, BackendError> {
             run_id,
             warnings: warnings.iter().map(ops::Issue::describe).collect(),
         }),
-        SpawnOutcome::SpawnRejectedOutput { issues } => Err(BackendError::Rejected(
-            issues
+        SpawnOutcome::SpawnRejectedOutput { issues } => {
+            let why = issues
                 .iter()
                 .map(ops::Issue::describe)
                 .collect::<Vec<_>>()
-                .join("; "),
-        )),
+                .join("; ");
+            // A blueprint Leviath could not load (not installed, pinned to
+            // another revision, invalid) is refused at `source.blueprint`,
+            // and nothing past it is checked.
+            let named = issues
+                .iter()
+                .any(|issue| issue.path.starts_with(BLUEPRINT_SOURCE));
+            Err(match named {
+                true => BackendError::Blueprint(why),
+                false => BackendError::Rejected(why),
+            })
+        }
     }
 }
 
@@ -603,7 +643,7 @@ impl Backend for LeviathBackend {
         answer: InteractionAnswer,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         Box::pin(async move {
-            let run_id = self.run_id(&task)?;
+            let run_id = self.asker(&task, &interaction)?;
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             let options = match &answer {
@@ -689,18 +729,60 @@ impl Backend for LeviathBackend {
         &self,
         provider: String,
         key: Secret,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
         Box::pin(async move {
             let shared = self.share_provider_key(&provider, &key).await;
             shared.map_err(|error| catalog::mask(error, Some(&key)))
         })
     }
 
+    fn fill_default(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        Box::pin(async move { self.fill(&provider).await })
+    }
+
     fn prefer_provider(
         &self,
         provider: String,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
-        Box::pin(async move { self.prefer(&provider).await })
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        Box::pin(async move { self.prefer(&provider, &by_polywright).await })
+    }
+
+    fn withdraw_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<Withdrawal, BackendError>> {
+        Box::pin(async move { self.unprefer(&provider).await })
+    }
+
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.forget(&provider).await })
+    }
+
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.signed_out(&provider).await })
+    }
+
+    fn provider_states(&self) -> BoxFuture<'_, Result<Vec<ProviderState>, BackendError>> {
+        Box::pin(async move { self.states().await })
+    }
+
+    /// On the window's sidecar when it is up; otherwise on one settings
+    /// server without admin rights, which needs only the checks a settings
+    /// server needs (no doctor), so a Leviath short of a provider is read
+    /// too, without starting the window's sidecar.
+    fn read_providers(
+        &self,
+    ) -> BoxFuture<'_, Result<(Providers, Vec<ProviderState>), BackendError>> {
+        Box::pin(async move {
+            match self.sidecar.phase() {
+                Phase::Up(_) => Ok((self.providers().await?, self.states().await?)),
+                _ => user::read_providers(self.lev.as_deref(), &self.parts).await,
+            }
+        })
     }
 
     fn install_web_tools(
@@ -807,6 +889,52 @@ impl Backend for LeviathBackend {
             let live = self.live().await?;
             let timeout = self.sidecar.timings().request;
             agents::detail(&live.client, &run_id, timeout).await
+        })
+    }
+
+    /// Whether the sidecar that is up serves the blueprint API: a Leviath
+    /// without it runs every task inline, and one that is not up yet keeps
+    /// none until it is.
+    fn keeps_blueprints(&self) -> bool {
+        match self.sidecar.phase() {
+            Phase::Up(live) => live.blueprints,
+            _ => false,
+        }
+    }
+
+    fn blueprints(
+        &self,
+        names: Vec<String>,
+    ) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            blueprints::list(&live.client, &names, timeout).await
+        })
+    }
+
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            blueprints::create(&live.client, &name, &manifest, timeout).await
+        })
+    }
+
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        Box::pin(async move {
+            let live = self.live().await?;
+            let timeout = self.sidecar.timings().request;
+            blueprints::update(&live.client, &name, &digest, &manifest, timeout).await
         })
     }
 }

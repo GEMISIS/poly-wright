@@ -128,16 +128,16 @@ fn the_campaign_video_makers_sora_only_stage_gets_the_grok_video_makers_after_it
 }
 
 #[test]
-fn a_stage_on_a_muse_model_that_makes_its_media_gets_no_other_vendor_s() {
-    // Live run 9's Sprite Artist drew on muse-image-1.0 with
-    // gpt-image-1-mini behind it: where Muse makes the type, the stage
-    // stays on Muse.
+fn a_stage_on_a_muse_model_gets_other_vendors_like_any_other() {
+    // A media stage on Meta's model alone has nowhere to go when Meta stops
+    // serving it, as one on any other maker's: it gets fallbacks too.
     let mut graph = campaign_graph();
     graph["stages"][1]["model"]["models"] = json!([{"model": "muse-video-1.0"}]);
     let mut catalog = models();
     catalog.push(model("meta", "muse-video-1.0", &["video/*"], true));
-    assert!(fallbacks_of(&mut graph, &catalog, &UnfitMarks::default()).is_empty());
-    assert_eq!(names(&graph, 1), ["muse-video-1.0"]);
+    assert!(!fallbacks_of(&mut graph, &catalog, &UnfitMarks::default()).is_empty());
+    assert_eq!(names(&graph, 1)[0], "muse-video-1.0");
+    assert!(names(&graph, 1).len() > 1);
 }
 
 #[test]

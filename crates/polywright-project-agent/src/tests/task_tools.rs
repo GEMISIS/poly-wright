@@ -247,6 +247,33 @@ fn a_task_card_s_stop_reaches_its_run() {
 }
 
 #[test]
+fn a_task_just_stopped_reads_as_cancelled_before_its_run_reports_it() {
+    let (mut h, task) = running(Rig::new(Vec::new()));
+    h.send(Command::StopTask(task.clone()));
+    let backend = h.rig.backend.clone();
+    let cancelled = FakeBackendCall::Cancel(task.clone());
+    wait_until("the stop to reach the backend", &mut || {
+        backend.calls().contains(&cancelled)
+    });
+    // Its run has not ended: the saved record still says it works.
+    assert!(
+        !h.rig.store.inner.load_tasks().unwrap()[0]
+            .status
+            .is_terminal()
+    );
+    let got = ask(
+        &mut h,
+        vec![call(
+            "after",
+            FOLLOW_UP_TASK,
+            json!({"from": task.0, "title": "Fix it", "task": "Fix it"}),
+        )],
+    );
+    assert!(!got[0].0.contains("is still"), "{}", got[0].0);
+    h.stop();
+}
+
+#[test]
 fn follow_up_task_starts_from_a_finished_task_s_result() {
     let (mut h, task) = running(Rig::new(Vec::new()));
     // Still running: there is no result to build on.

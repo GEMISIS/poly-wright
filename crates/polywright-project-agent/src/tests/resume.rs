@@ -75,6 +75,7 @@ pub(crate) fn task(
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

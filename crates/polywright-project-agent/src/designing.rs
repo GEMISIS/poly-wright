@@ -26,6 +26,7 @@ use polywright_core::ConversationId;
 use polywright_core::capability::resolve::{
     Catalog, Scope, StageNeed, StagePick, bare_id, resolve, stand_ins,
 };
+use polywright_core::capability::roles::{self, StageRole};
 use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{CapabilityStatus, Fitness, ModelInfo, ModelRoute, suits_all};
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
@@ -55,12 +56,13 @@ pub(crate) const DESIGN_ROUNDS: u32 = 2;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum By<'a> {
     /// The agent creator, for a request whose user said these words, which
-    /// alone count as asking for a model ([`crate::muse_first`]). Its design
+    /// alone count as asking for a model ([`crate::roles_first`]). Its design
     /// declares each stage.
     Creator(&'a str),
-    /// The user, on an agent's page. An agent saved before stages were
-    /// declared keeps the purposes its saved needs give, as when it runs.
-    User,
+    /// The user, on an agent's page, editing an agent whose stages carry
+    /// these roles. An agent saved before stages were declared keeps the
+    /// purposes its saved needs give, as when it runs.
+    User(&'a [StageRole]),
 }
 
 /// A design, repaired and checked.
@@ -73,21 +75,22 @@ pub(crate) struct Design {
     pub(crate) routing: String,
     /// The stages that wait for a provider, and where each stands.
     pub(crate) waiting: Vec<(StageNeed, CapabilityStatus)>,
-    /// Its models against Meta's Muse first ([`crate::muse_first`]).
-    pub(crate) muse: crate::muse_first::Verdict,
+    /// Its text stages' models against the role lists
+    /// ([`crate::roles_first`]).
+    pub(crate) roles_first: crate::roles_first::Verdict,
 }
 
 impl Design {
-    /// The design as the agent creator's is held: on Muse models where one
-    /// fits, a stage that names another sent back as a problem, and why a
-    /// stage keeps another model said in its `model_reason`. A design the
+    /// The design as the agent creator's is held: a text stage on a role
+    /// list, one that names another list sent back as a problem, and a
+    /// model the user asked for said in its `model_reason`. A design the
     /// user edits on an agent's page isn't: a model the user picks is the
     /// user asking for it.
     pub(crate) fn by_creator(mut self) -> Self {
-        let muse = std::mem::take(&mut self.muse);
-        self.issues.splice(0..0, muse.problems);
+        let verdict = std::mem::take(&mut self.roles_first);
+        self.issues.splice(0..0, verdict.problems);
         let reason = &mut self.specialist.model_reason;
-        for said in muse.reasons {
+        for said in verdict.reasons {
             *reason = format!("{} {said}", reason.trim()).trim().to_string();
         }
         self
@@ -319,6 +322,28 @@ impl Service {
         let consumes = merged_kinds(&args.consumes, &draft.consumes);
         let produces = merged_kinds(&args.produces, &draft.produces);
         let mut graph = draft.graph;
+        // A stage that names a `model_role` gets the role's models, which
+        // Leviath reads; the role is kept so a dispatch can re-partition a
+        // review by what is connected.
+        let expanded = roles::expand(&mut graph).map_err(|error| {
+            Unusable::Design(match by {
+                By::Creator(_) => {
+                    format!("The agent creator's design cannot be used: {error}. {RETRY}")
+                }
+                By::User(_) => format!(
+                    "This agent's stage {} cannot be saved: {error}.",
+                    error.stage()
+                ),
+            })
+        })?;
+        let mut stage_roles = match by {
+            By::User(kept) => kept.to_vec(),
+            By::Creator(_) => Vec::new(),
+        };
+        for role in expanded {
+            stage_roles.retain(|kept| kept.stage != role.stage);
+            stage_roles.push(role);
+        }
         let mut stages = draft.stages;
         repair::region_shapes(&mut graph);
         let bared = crate::bare_names::bare_models(&mut graph);
@@ -358,7 +383,7 @@ impl Service {
         let declared = merged(&args.needs, &draft.needs);
         let mut needs = repair::stage_needs_with(&graph, &registry, &declared);
         let declarations = match (by, stages.is_empty()) {
-            (By::User, true) => {
+            (By::User(_), true) => {
                 let mut known = declared.clone();
                 known.extend(repair::slot_purposes(&produces, &kinds, &registry));
                 repair::known_purposes(&mut needs, &known);
@@ -371,7 +396,7 @@ impl Service {
         };
         let user_words = match by {
             By::Creator(words) => words,
-            By::User => "",
+            By::User(_) => "",
         };
         let unfit = self.unfit_marks();
         let catalog = Catalog {
@@ -391,7 +416,17 @@ impl Service {
             );
             model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
         }
-        let muse = crate::muse_first::check(&graph, &needs, (&snapshot.0, user_words));
+        // Repairs may rename a stage: a role kept for one no longer there,
+        // or reviewing one no longer there, is dropped.
+        let names = repair::stage_names(&graph);
+        stage_roles.retain(|role| {
+            names.contains(&role.stage)
+                && role
+                    .reviews
+                    .as_ref()
+                    .is_none_or(|reviewed| names.contains(reviewed))
+        });
+        let roles_first = crate::roles_first::check(&graph, &needs, &stage_roles, user_words);
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
         let mut model_issues = Vec::new();
@@ -457,6 +492,7 @@ impl Service {
             model_reason,
             graph,
             stages,
+            roles: stage_roles,
             created_at: Utc::now(),
             consumes,
             produces,
@@ -469,7 +505,7 @@ impl Service {
             specialist,
             issues,
             waiting,
-            muse,
+            roles_first,
         })
     }
 
@@ -779,7 +815,7 @@ fn declared_supports(
 }
 
 /// Whether `name`, as a stage's model list writes it, names `model`: a
-/// Muse model by any of its spellings ([`bare_id`]).
+/// model by any of its spellings ([`bare_id`]).
 pub(crate) fn is_named(model: &ModelInfo, name: &str) -> bool {
     match name.split_once('/') {
         Some((provider, id)) if provider == model.provider => bare_id(&model.model) == bare_id(id),
@@ -798,5 +834,7 @@ pub(crate) fn chosen_focus(drafted: Option<&str>, asked: Option<&str>) -> Option
         .find_map(crate::focus::one_line)
 }
 
+#[cfg(test)]
+mod roles_tests;
 #[cfg(test)]
 mod tests;

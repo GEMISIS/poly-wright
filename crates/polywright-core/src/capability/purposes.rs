@@ -50,6 +50,9 @@ struct Family {
     serves: Vec<String>,
     #[serde(default)]
     avoid: Vec<String>,
+    /// Globs of ids the row does not cover, though `pattern` does.
+    #[serde(default)]
+    exclude: Vec<String>,
     provider: String,
     family: String,
     #[serde(default)]
@@ -140,7 +143,7 @@ fn glob(pattern: &str, text: &str) -> bool {
 }
 
 /// The id of `model` without a gateway's `vendor/` prefix, lowercase, a
-/// Muse text model by its one name ([`super::resolve::bare_id`]).
+/// model the role table knows by its one name ([`super::resolve::bare_id`]).
 fn id_of(model: &str) -> String {
     super::resolve::bare_id(model).to_ascii_lowercase()
 }
@@ -152,7 +155,9 @@ pub fn fitness(model: &str, purpose: &str) -> Fitness {
     let kin: Vec<&Family> = PURPOSES
         .family
         .iter()
-        .filter(|family| glob(&family.pattern, &id))
+        .filter(|family| {
+            glob(&family.pattern, &id) && !family.exclude.iter().any(|skip| glob(skip, &id))
+        })
         .collect();
     let listed = |words: &[String]| words.iter().any(|word| normalize(word) == purpose);
     if kin.iter().any(|family| listed(&family.serves)) {

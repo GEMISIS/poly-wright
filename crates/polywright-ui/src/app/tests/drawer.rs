@@ -98,7 +98,7 @@ fn project_start_invites_a_first_panel_and_a_description() {
     rig.click(CLOSE);
     assert!(rig.has_label(NO_DESCRIPTION));
     assert!(rig.has_label(NO_PANELS));
-    assert!(rig.has_label("Model connection: Connected"));
+    assert!(rig.has_label("Model connection: OpenRouter"));
     rig.reveal_and_click("Suggest panels");
     assert_eq!(rig.project_screen().ui_state.composer, SUGGEST_PANELS);
     rig.click(CLOSE);
@@ -136,7 +136,7 @@ fn project_start_lists_the_panels_and_opens_them() {
 fn project_start_stacks_its_status_card_in_a_narrow_window() {
     let _trace = tracing_guard();
     let rig = rig_at(960.0);
-    assert!(rig.has_label("Model connection: Connected"));
+    assert!(rig.has_label("Model connection: OpenRouter"));
 }
 
 #[test]

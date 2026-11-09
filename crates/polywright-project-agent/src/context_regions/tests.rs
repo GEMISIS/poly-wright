@@ -40,6 +40,7 @@ fn mine(id: &str, needs: Vec<ContentNeed>, read_only: bool) -> ProjectSpecialist
         route: None,
         graph: json!({}),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: Utc::now(),
         consumes: Vec::new(),
         produces: Vec::new(),

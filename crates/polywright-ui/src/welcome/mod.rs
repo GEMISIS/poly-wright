@@ -8,13 +8,13 @@
 //!   Onboarding          first-run setup, full window: "Make PolyWright
 //!                       yours" questions, then "Get connected"
 //!   Gate(Needs)         a setup sheet over the screen, for just what is
-//!                       missing: the API key, or the task runner
+//!                       missing: a model connection, or the task runner
 //!   Ready               the screen alone
 //! ```
 //!
-//! The launcher answers `LoadUserSetup` at once (the key, the user's
+//! The launcher answers `LoadUserSetup` at once (the providers, the user's
 //! settings) and `CheckTaskRunner` when its check is done, each with the
-//! whole [`UserSetup`]. A missing key opens the sheet as soon as it is
+//! whole [`UserSetup`]. A missing connection opens the sheet as soon as it is
 //! known; a task runner found missing later opens it then, unless the user
 //! chose to carry on without specialists. Nothing here waits: every answer
 //! arrives as a launcher event.
@@ -53,7 +53,7 @@ pub(crate) enum Stage {
 /// What the setup sheet asks for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Needs {
-    /// The model's API key.
+    /// A model connection.
     pub(crate) key: bool,
     /// The task runner specialists run on.
     pub(crate) runner: bool,
@@ -64,7 +64,7 @@ impl Needs {
     /// chose to carry on without it.
     pub(crate) fn of(setup: &UserSetup, without_specialists: bool) -> Self {
         Self {
-            key: setup.credentials.found.is_none(),
+            key: !setup.connected,
             runner: !without_specialists && runner_missing(&setup.task_runner),
         }
     }
@@ -87,7 +87,9 @@ impl Needs {
 /// Not checked yet is not missing.
 pub(crate) fn runner_missing(status: &BackendStatus) -> bool {
     match status {
-        BackendStatus::NotInstalled { .. } | BackendStatus::NeedsAttention { .. } => true,
+        BackendStatus::NotInstalled { .. }
+        | BackendStatus::NeedsAttention { .. }
+        | BackendStatus::NeedsProvider { .. } => true,
         BackendStatus::Unknown | BackendStatus::Ready { .. } => false,
     }
 }
@@ -152,8 +154,8 @@ impl Welcome {
     }
 
     /// Take the launcher's event if it is the welcome's: the user's setup,
-    /// and refusals about the key, the user's settings, or letting
-    /// specialists use Meta. Anything else is handed back.
+    /// and refusals about a key, a sign-in, the user's settings, or letting
+    /// specialists use a provider. Anything else is handed back.
     pub(crate) fn apply(
         &mut self,
         event: LauncherEvent,
@@ -165,10 +167,10 @@ impl Welcome {
                 None
             }
             LauncherEvent::Refused {
-                about: LauncherSubject::ApiKey,
+                about: LauncherSubject::Provider(provider),
                 message,
             } => {
-                self.connect.refused(message);
+                self.connect.provider_refused(provider, message);
                 None
             }
             LauncherEvent::Refused {
@@ -178,11 +180,9 @@ impl Welcome {
                 self.refusal = Some(message);
                 None
             }
-            LauncherEvent::Refused {
-                about: LauncherSubject::MetaPreference,
-                message,
-            } => {
-                self.connect.prefer_refused(message);
+            LauncherEvent::ProviderDone { provider, note } => {
+                self.connect
+                    .provider_done(&provider, note, self.setup.as_ref());
                 None
             }
             other => Some(other),
@@ -192,7 +192,7 @@ impl Welcome {
     /// A new report of the user's setup: settle what was in flight, then
     /// move on from checking, or open the setup sheet for what is missing.
     fn update(&mut self, setup: UserSetup, prefs: &mut Prefs) {
-        self.connect.settle(&setup);
+        self.connect.settle();
         if let BackendStatus::Ready { .. } = setup.task_runner {
             prefs.without_specialists = false;
         }

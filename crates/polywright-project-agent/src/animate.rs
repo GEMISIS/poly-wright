@@ -9,7 +9,7 @@
 //!
 //! ```mermaid
 //! flowchart LR
-//!   plan["plan (design's text model)"] -->|brief| key_pose["key_pose (image model)"]
+//!   plan["plan (open role)"] -->|brief| key_pose["key_pose (image model)"]
 //!   key_pose -->|key_pose| keep_key["keep_key: export key.png"]
 //!   keep_key --> states["states: fan out, one worker a state"]
 //!   states --> load_walk_1["load_walk_1: attach key.png"]
@@ -31,8 +31,8 @@
 //! starts; its keep step exports that picture as the frame's file. A frame
 //! the image step doesn't draw skips its keep step, so an old picture is
 //! never saved as a new frame. Only the plan, the one open step, runs on
-//! the design's text model; every other text step is defined in full by
-//! its prompt and runs on Spark ([`step_model`]), sees no picture and none
+//! the open role's models ([`plan_model`]); every other text step is defined in full by
+//! its prompt and runs on the defined role's models ([`step_model`]), sees no picture and none
 //! of the task's context beyond what it needs, gets none of the store's
 //! tools ([`OWN_TOOLS`]), and starts its turn afresh, so a frame costs two
 //! small steps and its picture, never a re-read of the whole task. Gates
@@ -60,7 +60,7 @@ use serde_json::{Value, json};
 
 use crate::context_mcp::OWN_TOOLS;
 use crate::job_graph::{
-    Kept, hidden, image_model, kept, permissions, routing, step_model, text_model,
+    Kept, hidden, image_model, kept, permissions, plan_model, routing, step_model, text_model,
 };
 use crate::outputs::aimed;
 
@@ -350,7 +350,7 @@ pub(crate) fn graph(design: &Value, job: &AnimationJob) -> Option<Value> {
     let mut stages = vec![json!({
         "name": "plan",
         "description": "Plan the key pose and every frame's pose",
-        "model": text,
+        "model": plan_model(text),
         "tools": ["read_file", "read_files", "list_dir", "context_write"],
         "max_iterations": 12,
         "max_revisits": 2,

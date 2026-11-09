@@ -761,13 +761,34 @@ fn creating() -> FakeService {
     )
 }
 
-/// A service for `setup` and `key`: every request gets the ready report.
+/// The ready report with OpenRouter's key in Leviath's keychain item.
+fn keyed_report() -> polywright_core::setup::SetupReport {
+    let mut report = ready_report();
+    report.providers = vec![polywright_core::setup::ProviderReport {
+        id: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+        auth: polywright_core::capability::ProviderAuth::ApiKey,
+        state: polywright_core::setup::ProviderCredential::Key {
+            origin: KeyOrigin::LeviathKeychain,
+        },
+        is_default: true,
+        is_ready_for_specialists: true,
+    }];
+    report
+}
+
+/// A service for `setup` and `key`: every request gets the ready report,
+/// with OpenRouter's key found.
 fn reporting() -> FakeService {
     FakeService::new(
         |command| match command {
-            Command::LoadSetup | Command::StoreApiKey { .. } | Command::SetCredentialSource(_) => {
-                vec![Event::Setup(ready_report())]
+            Command::CheckSetup | Command::StoreProviderKey { .. } => {
+                vec![Event::Setup(keyed_report())]
             }
+            Command::CheckAgentBlueprints => vec![Event::AgentBlueprints {
+                rows: Err("Update Leviath".to_string()),
+                installed: None,
+            }],
             _ => Vec::new(),
         },
         Vec::new(),
@@ -879,10 +900,14 @@ fn setup_json_prints_the_service_report() {
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     let value: serde_json::Value = serde_json::from_str(&outcome.out).unwrap();
     assert_eq!(value["name"], "demo");
-    assert_eq!(value["model"], "muse-spark-1.3");
+    assert_eq!(value["model_override"], "openai/gpt-4.1");
     assert_eq!(value["backend"]["state"], "ready");
-    assert_eq!(value["credentials"]["found"], "leviath_keychain");
-    assert_eq!(outcome.commands, [Command::LoadSetup]);
+    assert_eq!(value["connected"], true);
+    assert_eq!(value["providers"][0]["id"], "openrouter");
+    assert_eq!(
+        outcome.commands,
+        [Command::CheckSetup, Command::CheckAgentBlueprints]
+    );
     assert_eq!(outcome.err, "");
 }
 
@@ -929,25 +954,78 @@ fn key_stores_the_key_from_stdin_through_the_service() {
         service: reporting(),
         ..Seams::default()
     };
-    let outcome = run_with(&["key", "--share"], &FakeEnv::at(temp.path()), seams);
+    let outcome = run_with(
+        &["key", "--provider", "openrouter"],
+        &FakeEnv::at(temp.path()),
+        seams,
+    );
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert_eq!(
         outcome.commands,
-        [Command::StoreApiKey {
+        [Command::StoreProviderKey {
+            provider: "openrouter".to_string(),
             key: Secret::new("sk-test".to_string()),
-            share_with_leviath: true,
         }]
     );
     assert_eq!(outcome.started[0].name, "here");
-    assert!(
-        outcome.out.ends_with(&format!(
-            "PolyWright finds a key in {}.\n",
-            crate::setup::origin_text(&KeyOrigin::LeviathKeychain)
-        )),
-        "{}",
-        outcome.out
+    assert_eq!(
+        outcome.out,
+        "Stored the OpenRouter key in Leviath; specialists can use it.\n"
     );
     assert!(!outcome.out.contains("sk-test"), "the key is never printed");
+}
+
+#[test]
+fn key_forget_removes_the_key_through_the_service_reading_no_stdin() {
+    let temp = TempProject::named("here");
+    let forgetting = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(keyed_report())],
+            Command::ForgetKey(provider) => vec![
+                Event::Setup(polywright_core::setup::SetupReport {
+                    providers: Vec::new(),
+                    ..keyed_report()
+                }),
+                Event::ProviderDone {
+                    provider: provider.clone(),
+                    note: None,
+                },
+            ],
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    );
+    let seams = Seams {
+        terminal: true,
+        service: forgetting,
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key", "--forget"], &FakeEnv::at(temp.path()), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(
+        outcome.commands,
+        [
+            Command::LoadSetup,
+            Command::ForgetKey("openrouter".to_string())
+        ]
+    );
+    assert_eq!(
+        outcome.out,
+        "Removed the OpenRouter key from Leviath and PolyWright.\n"
+    );
+    // Without a working directory, nothing starts.
+    let outcome = run_with(&["key", "--forget"], &FakeEnv::default(), Seams::default());
+    assert_eq!(outcome.code, EXIT_FAILURE);
+    assert!(outcome.started.is_empty());
+    // A sign-in provider has no key to forget.
+    let outcome = run(&["key", "--forget", "--provider", "codex"]);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert!(
+        outcome.err.contains("connects with a sign-in"),
+        "{}",
+        outcome.err
+    );
+    assert!(outcome.started.is_empty());
 }
 
 #[test]
@@ -956,6 +1034,18 @@ fn key_without_a_key_on_stdin_is_a_usage_error() {
     assert_eq!(outcome.code, EXIT_USAGE);
     assert_eq!(outcome.err, format!("error: {}\n", key::KEY_USAGE));
     assert!(outcome.started.is_empty(), "nothing starts without a key");
+}
+
+#[test]
+fn key_for_a_provider_not_offered_is_a_usage_error() {
+    let seams = Seams {
+        stdin: b"sk-test\n",
+        ..Seams::default()
+    };
+    let outcome = run_with(&["key", "--provider", "meta"], &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_USAGE);
+    assert!(outcome.started.is_empty(), "nothing starts for it");
+    assert!(!outcome.err.contains("meta"), "{}", outcome.err);
 }
 
 #[test]
@@ -1260,7 +1350,8 @@ fn the_new_commands_have_help() {
         ("chat", "/research [N] [key]"),
         ("new", "/script approve|decline [N]"),
         ("setup", "--json"),
-        ("key", "--share"),
+        ("key", "--provider"),
+        ("key", "--forget"),
         ("new", "<DIR>"),
     ] {
         let outcome = run(&[command, "--help"]);
@@ -1302,7 +1393,7 @@ fn chat_in_a_terminal_reads_stdin_on_its_own_thread() {
 }
 
 #[test]
-fn key_never_asks_the_service_to_check_leviath() {
+fn key_sends_only_the_store_never_a_check_again() {
     let temp = TempProject::named("here");
     let seams = Seams {
         stdin: b"sk-test\n",
@@ -1312,7 +1403,8 @@ fn key_never_asks_the_service_to_check_leviath() {
     let outcome = run_with(&["key"], &FakeEnv::at(temp.path()), seams);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert!(
-        !outcome.commands.contains(&Command::LoadSetup),
+        !outcome.commands.contains(&Command::LoadSetup)
+            && !outcome.commands.contains(&Command::CheckSetup),
         "{:?}",
         outcome.commands
     );

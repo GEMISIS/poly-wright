@@ -399,3 +399,149 @@ fn balanced_still_asks_before_every_command() {
     assert_eq!(answers_to(&h, "i1"), 0);
     h.stop();
 }
+
+fn settle(h: &Harness, task: &TaskId, interaction: &str) {
+    h.rig.backend.emit(
+        task,
+        TaskEvent::InputSettled {
+            task: task.clone(),
+            interaction: interaction.to_string(),
+        },
+    );
+}
+
+#[test]
+fn sub_agents_asking_at_once_are_shown_one_after_another_and_a_settled_one_goes() {
+    let (mut h, task) = coding(false);
+    // Two workers ask at once; the later shows.
+    ask(&h, &task, approval("w1", Some("shell: command -v node")));
+    ask(&h, &task, approval("w2", Some("shell: npm test")));
+    h.next(
+        "the second request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "w2"),
+    );
+    // Answered here: the other is shown next.
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "w2".to_string(),
+        answer: TaskAnswer::option("allow"),
+    });
+    reaches(&h, &answered(&task, "w2", option("allow")));
+    h.next(
+        "the first request, shown again",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "w1"),
+    );
+    // Its answer is already gone when Leviath says it settled: nothing more.
+    settle(&h, &task, "w2");
+    // Answered elsewhere: its prompt goes and the task runs again.
+    settle(&h, &task, "w1");
+    h.next(
+        "the running task",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
+    );
+    assert_eq!(answers_to(&h, "w1"), 0);
+    // The backend saying the task runs leaves a waiting request shown;
+    // settled, the task runs again.
+    ask(&h, &task, approval("w3", Some("shell: npm i")));
+    h.next(
+        "the third request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "w3"),
+    );
+    let write = || TaskStatus::Running {
+        stage: Some("write".to_string()),
+    };
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Status {
+            task: task.clone(),
+            status: write(),
+        },
+    );
+    h.next(
+        "the task, still waiting",
+        &|e| matches!(e, Event::TaskUpdated(r) if matches!(r.status, TaskStatus::NeedsAttention { .. })),
+    );
+    settle(&h, &task, "w3");
+    h.next(
+        "the task, running again",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
+    );
+    h.stop();
+}
+
+#[test]
+fn a_waiting_request_stays_shown_while_a_sibling_is_allowed_or_the_task_moves_on() {
+    let (mut h, task) = coding_with(UserSettings {
+        autonomy: AutonomyLevel::Autonomous,
+        ..UserSettings::default()
+    });
+    // A asks a one-way action: shown.
+    ask(&h, &task, approval("a", Some("shell: git push")));
+    h.next(
+        "the one-way request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "a"),
+    );
+    // B, another worker's, stays in the workspace: allowed unasked. A
+    // still waits, so the task still needs attention.
+    ask(&h, &task, approval("b", Some("shell: npm test")));
+    reaches(&h, &answered(&task, "b", option("allow")));
+    let allowed = h.next(
+        "the record of the allowed call",
+        &|e| matches!(e, Event::TaskUpdated(r) if !r.auto_approved.is_empty()),
+    );
+    let Event::TaskUpdated(record) = allowed else {
+        unreachable!()
+    };
+    assert!(
+        matches!(&record.status, TaskStatus::NeedsAttention { reason } if reason.contains("git push")),
+        "{:?}",
+        record.status
+    );
+    // Nor does the backend saying it runs, or moving to another stage.
+    h.rig.backend.emit(
+        &task,
+        TaskEvent::Status {
+            task: task.clone(),
+            status: TaskStatus::Running {
+                stage: Some("write".to_string()),
+            },
+        },
+    );
+    let moved = h.next("the task's record", &|e| matches!(e, Event::TaskUpdated(_)));
+    let Event::TaskUpdated(record) = moved else {
+        unreachable!()
+    };
+    assert!(
+        matches!(record.status, TaskStatus::NeedsAttention { .. }),
+        "{:?}",
+        record.status
+    );
+    // A is still answerable.
+    h.send(Command::AnswerTask {
+        task: task.clone(),
+        interaction: "a".to_string(),
+        answer: TaskAnswer::option("allow"),
+    });
+    reaches(&h, &answered(&task, "a", option("allow")));
+    h.next(
+        "the running task",
+        &|e| matches!(e, Event::TaskUpdated(r) if r.status == TaskStatus::Running { stage: None }),
+    );
+    h.stop();
+}
+
+#[test]
+fn a_read_past_the_workspace_is_a_one_way_door_and_says_so() {
+    let (mut h, task) = coding(false);
+    ask(&h, &task, approval("r", Some("read_file: /etc/passwd")));
+    let shown = h.next(
+        "the request",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if interaction == "r"),
+    );
+    let Event::TaskNeedsInput { prompt, door, .. } = shown else {
+        unreachable!()
+    };
+    assert_eq!(door, polywright_core::decision::Door::OneWay);
+    assert!(prompt.contains(crate::policy::READS_OUTSIDE), "{prompt}");
+    h.stop();
+}

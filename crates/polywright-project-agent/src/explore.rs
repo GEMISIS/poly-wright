@@ -4,7 +4,7 @@
 //! empty, PolyWright reads the folder before the Project Creator says a word.
 //! First its scan walks every folder and counts every file, reading none
 //! ([`polywright_core::project_map`]); then the explorer, a read-only Leviath
-//! graph on Muse, reads what matters in every top-level area and hands back
+//! graph on the role lists, reads what matters in every top-level area and hands back
 //! its map, which is merged with the scan's. When the explorer can't run
 //! (the task runner is missing, or it fails), the scan's map stands alone.
 //!
@@ -237,6 +237,7 @@ impl Service {
             unattended: false,
             run_without_asking: false,
             allow: Vec::new(),
+            blueprint: None,
         };
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {

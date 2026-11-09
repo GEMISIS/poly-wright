@@ -43,7 +43,7 @@ pub(crate) struct DesignAsk {
     pub(crate) id: Option<String>,
     /// The user's own latest words in the conversation that asked for it:
     /// what alone counts as the user asking for a model
-    /// ([`crate::muse_first`]).
+    /// ([`crate::roles_first`]).
     pub(crate) said: String,
     /// The tool call that asked for it, which its task answers.
     pub(crate) call: String,

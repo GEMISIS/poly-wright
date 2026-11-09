@@ -11,6 +11,8 @@
 //! | `demo [--dir PATH]` | Copy `samples/todo-web` into a fresh git repository to try PolyWright on ([`demo`]) |
 //! | `gallery [--scene NAME] [--out DIR]` | Render the screenshot gallery of the real shell ([`gallery`]) |
 //! | `render PROJECT [--sizes WxH,..] [--out DIR]` | Draw every panel of a real project, with a listing of what each shows ([`render`]) |
+//! | `bakeoff [--roles r,..] [--dry-run] ..` | Run the live model bake-off on OpenRouter and propose each role's model order ([`bakeoff`]) |
+//! | `agents [--out FILE]` | Write every built-in agent's graph, drawn, as Markdown ([`agents`]) |
 //! | `icons` | Regenerate the app icon from the logo mark ([`icons`]) |
 //! | `package [--target T] [--out DIR] [--no-build]` | Build this platform's installer ([`package`]) |
 //! | `install [--dest DIR]` | Build and install where the installer would ([`install`]) |
@@ -22,6 +24,8 @@
 //! [`runner::Runner`], and the logic they wrap is pure functions over text
 //! that has already been read.
 
+pub mod agents;
+pub mod bakeoff;
 pub mod coverage;
 pub mod debug;
 pub mod demo;
@@ -39,6 +43,8 @@ pub mod workspace;
 
 use anyhow::Result;
 
+use agents::AgentsMode;
+use bakeoff::BakeoffMode;
 use coverage::CoverageMode;
 use debug::DebugMode;
 use demo::DemoMode;
@@ -78,6 +84,18 @@ Commands:
                             Draw every panel of the project at PROJECT (tools/render) to
                             PNGs, each tab and scrolled, with a listing of what each
                             shows; by default at 1200x800 and 1400x900 into target/render/
+  bakeoff [--roles r,..] [--models m,..] [--runs N] [--max-spend USD] [--out DIR]
+          [--dry-run] [--no-cache] [--judge MODEL] [--refresh-ids] [--jobs N] [--timeout S]
+          [--check-timeout S] [--keep N] [--max-failure-rate R]
+          [--from-report FILE]
+                            Run the live model bake-off (tools/bakeoff) on OpenRouter with
+                            OPENROUTER_API_KEY: score every candidate per role, then write
+                            report.md, report.json and roles.proposed.toml into
+                            target/bakeoff/<date>/; --dry-run estimates the cost offline; --from-report
+                            re-scores a past report.json with no network calls
+  agents [--out FILE]       Write every built-in agent's graph (a Mermaid flowchart and a
+                            stage table with each stage's models in priority order) as
+                            Markdown, by default to target/agent-graphs.md
   icons                     Regenerate the app icon (packaging/icons) from the logo mark,
                             through the gallery; the .icns only on macOS
   package [--target T] [--out DIR] [--no-build]
@@ -97,21 +115,38 @@ Commands:
 pub fn dispatch(args: &[String]) -> Result<()> {
     route_linux(args, linux_test::run, |args| {
         route_render(args, render::run, |args| {
-            route(args, gallery::run, |args| {
-                route_release(args, icons::run, package::run, install::run, |args| {
-                    dispatch_with(
-                        args,
-                        coverage::run,
-                        structure::run,
-                        version::run,
-                        debug::run,
-                        hooks::run,
-                        demo::run,
-                    )
+            route_bakeoff(args, bakeoff::run, |args| {
+                route_agents(args, agents::run, |args| {
+                    route(args, gallery::run, |args| {
+                        route_release(args, icons::run, package::run, install::run, |args| {
+                            dispatch_with(
+                                args,
+                                coverage::run,
+                                structure::run,
+                                version::run,
+                                debug::run,
+                                hooks::run,
+                                demo::run,
+                            )
+                        })
+                    })
                 })
             })
         })
     })
+}
+
+/// Send `agents` to its handler with its parsed mode, and every other
+/// command to `rest`.
+pub fn route_agents(
+    args: &[String],
+    run_agents: impl FnOnce(AgentsMode) -> Result<()>,
+    rest: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<()> {
+    match args.split_first() {
+        Some((command, more)) if command == "agents" => run_agents(AgentsMode::parse(more)?),
+        _ => rest(args),
+    }
 }
 
 /// Send `render` to its handler with its parsed mode, and every other
@@ -123,6 +158,19 @@ pub fn route_render(
 ) -> Result<()> {
     match args.split_first() {
         Some((command, more)) if command == "render" => run_render(RenderMode::parse(more)?),
+        _ => rest(args),
+    }
+}
+
+/// Send `bakeoff` to its handler with its parsed mode, and every other
+/// command to `rest`.
+pub fn route_bakeoff(
+    args: &[String],
+    run_bakeoff: impl FnOnce(BakeoffMode) -> Result<()>,
+    rest: impl FnOnce(&[String]) -> Result<()>,
+) -> Result<()> {
+    match args.split_first() {
+        Some((command, more)) if command == "bakeoff" => run_bakeoff(BakeoffMode::parse(more)?),
         _ => rest(args),
     }
 }
@@ -268,6 +316,8 @@ mod tests {
             "package",
             "install",
             "linux-test",
+            "bakeoff",
+            "agents",
         ] {
             assert!(HELP.contains(command), "{command}");
         }
@@ -469,6 +519,72 @@ mod tests {
                 dir: Some(std::path::PathBuf::from("/tmp/todo-demo")),
             })
         );
+    }
+
+    #[test]
+    fn bakeoff_gets_its_parsed_mode_and_everything_else_passes_on() {
+        let mut got = None;
+        route_bakeoff(
+            &args(&["bakeoff", "--dry-run", "--roles", "fast"]),
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            |_| anyhow::bail!("not the bake-off"),
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            Some(BakeoffMode {
+                flags: args(&["--dry-run", "--roles", "fast"]),
+            })
+        );
+        let mut passed = None;
+        route_bakeoff(
+            &args(&["gallery"]),
+            |_| anyhow::bail!("not the gallery"),
+            |rest| {
+                passed = Some(rest.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(passed, Some(args(&["gallery"])));
+        let ok = |_: &[String]| Ok(());
+        assert!(route_bakeoff(&args(&["bakeoff", "--bogus"]), |_| Ok(()), ok).is_err());
+    }
+
+    #[test]
+    fn agents_gets_its_parsed_mode_and_everything_else_passes_on() {
+        let mut got = None;
+        route_agents(
+            &args(&["agents", "--out", "g.md"]),
+            |mode| {
+                got = Some(mode);
+                Ok(())
+            },
+            |_| anyhow::bail!("not the agents"),
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            Some(AgentsMode {
+                out: Some(std::path::PathBuf::from("g.md")),
+            })
+        );
+        let mut passed = None;
+        route_agents(
+            &args(&["gallery"]),
+            |_| anyhow::bail!("not the gallery"),
+            |rest| {
+                passed = Some(rest.to_vec());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(passed, Some(args(&["gallery"])));
+        let ok = |_: &[String]| Ok(());
+        assert!(route_agents(&args(&["agents", "--bogus"]), |_| Ok(()), ok).is_err());
     }
 
     #[test]

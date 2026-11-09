@@ -1,27 +1,19 @@
 //! Per-user settings, kept outside every project in the OS config directory.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::blueprints::{InstalledAgent, KeptAgent};
 use crate::capability::limits::Limits;
 use crate::capability::purposes::Learned;
 use crate::capability::routing::Retired;
 use crate::decision::AutonomyLevel;
 use crate::files;
 use crate::panel::PanelStorage;
-
-/// Where the API key comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CredentialSource {
-    /// Share Leviath's key through the OS credential store (the default).
-    #[default]
-    Leviath,
-    /// Keep a separate key for PolyWright.
-    PolyWright,
-}
+use crate::providers;
 
 /// The model PolyWright's own agents use by default.
 pub const DEFAULT_MODEL: &str = "muse-spark-1.3";
@@ -43,9 +35,6 @@ pub struct UserSettings {
     /// The default autonomy level for projects that do not set their own.
     #[serde(default)]
     pub autonomy: AutonomyLevel,
-    /// Where the API key comes from.
-    #[serde(default)]
-    pub credentials: CredentialSource,
     /// The model the Project Agent uses.
     #[serde(default = "default_model")]
     pub model: String,
@@ -93,6 +82,36 @@ pub struct UserSettings {
     /// this machine. Only landing writes it, only on such a shortfall.
     #[serde(default, skip_serializing_if = "Limits::is_empty")]
     pub limits: Limits,
+    /// The provider the Project Agent runs on when more than one is
+    /// connected (see [`crate::providers`]).
+    #[serde(
+        default = "default_provider",
+        skip_serializing_if = "is_default_provider"
+    )]
+    pub default_provider: String,
+    /// The providers PolyWright itself put in Leviath's provider preference,
+    /// so it can take back only what it added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preferred_by_polywright: Vec<String>,
+    /// The built-in agents PolyWright installed into Leviath as
+    /// blueprints, by blueprint name: what it installed, so it can tell
+    /// its own copy from one changed since ([`crate::blueprints`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub installed_agents: BTreeMap<String, InstalledAgent>,
+    /// The installed blueprints the user chose to keep rather than replace
+    /// with PolyWright's, by blueprint name, until either side changes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub kept_agents: BTreeMap<String, KeptAgent>,
+}
+
+pub(crate) fn default_provider() -> String {
+    providers::DEFAULT_PROVIDER.to_string()
+}
+
+/// Whether `provider` is the built-in default, which is then not written, so
+/// an untouched setting is never kept as an explicit choice.
+fn is_default_provider(provider: &String) -> bool {
+    provider == providers::DEFAULT_PROVIDER
 }
 
 fn default_model() -> String {
@@ -107,7 +126,6 @@ impl Default for UserSettings {
     fn default() -> Self {
         Self {
             autonomy: AutonomyLevel::default(),
-            credentials: CredentialSource::default(),
             model: default_model(),
             effort: default_effort(),
             projects_folder: None,
@@ -118,6 +136,10 @@ impl Default for UserSettings {
             routing: Retired::default(),
             purposes: Vec::new(),
             limits: Limits::new(),
+            default_provider: default_provider(),
+            preferred_by_polywright: Vec::new(),
+            installed_agents: BTreeMap::new(),
+            kept_agents: BTreeMap::new(),
         }
     }
 }
@@ -129,18 +151,48 @@ impl UserSettings {
         self.projects_folder.clone().unwrap_or(default)
     }
 
-    /// Look for the key where it was just stored: PolyWright's own item,
-    /// where every stored key goes. A key shared with specialists also goes
-    /// to Leviath, through Leviath's own settings, where PolyWright does not
-    /// read it, so the source switches to PolyWright's item either way.
-    /// Returns whether the settings changed and need saving.
-    pub fn use_own_key(&mut self) -> bool {
-        let switch = self.credentials == CredentialSource::Leviath;
-        if switch {
-            self.credentials = CredentialSource::PolyWright;
-        }
-        switch
+    /// The model the user picked to override the ranked defaults, or `None`
+    /// when [`UserSettings::model`] is empty or still the legacy
+    /// [`DEFAULT_MODEL`] every older install carries.
+    pub fn model_override(&self) -> Option<&str> {
+        override_of(&self.model)
     }
+
+    /// Note that PolyWright put `added` into Leviath's provider preference,
+    /// each once, so a later change may move them and nothing else.
+    /// Returns whether the settings changed and need saving.
+    pub fn record_preferred(&mut self, added: &[String]) -> bool {
+        let before = self.preferred_by_polywright.len();
+        for provider in added {
+            if !self.preferred_by_polywright.contains(provider) {
+                self.preferred_by_polywright.push(provider.clone());
+            }
+        }
+        self.preferred_by_polywright.len() != before
+    }
+
+    /// Whether the user chose to keep the blueprint `name` while Leviath
+    /// has the revision `installed` and PolyWright ships `shipped`.
+    pub fn keeps_agent(&self, name: &str, installed: &str, shipped: &str) -> bool {
+        self.kept_agents
+            .get(name)
+            .is_some_and(|kept| kept.installed == installed && kept.shipped == shipped)
+    }
+
+    /// Note that PolyWright took `provider` back out of Leviath's provider
+    /// preference. Returns whether the settings changed and need saving.
+    pub fn drop_preferred(&mut self, provider: &str) -> bool {
+        let before = self.preferred_by_polywright.len();
+        self.preferred_by_polywright.retain(|name| name != provider);
+        self.preferred_by_polywright.len() != before
+    }
+}
+
+/// The override `model` names, as typed or stored: `None` when it is
+/// empty or the legacy [`DEFAULT_MODEL`], which mean PolyWright picks.
+pub fn override_of(model: &str) -> Option<&str> {
+    let model = model.trim();
+    (!model.is_empty() && model != DEFAULT_MODEL).then_some(model)
 }
 
 /// Whether first-run setup is still to do for a user who finished version

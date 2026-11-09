@@ -86,6 +86,10 @@ fn a_failure_says_what_to_do() {
             BackendError::NotFound("No such provider".to_string()),
             "No such provider",
         ),
+        (
+            BackendError::Blueprint("No such revision".to_string()),
+            "No such revision",
+        ),
     ] {
         assert_eq!(plain(&error), text);
     }
@@ -95,6 +99,13 @@ fn a_failure_says_what_to_do() {
     ] {
         assert!(plain(&error).starts_with("the task runner couldn't be reached"));
     }
+    let outdated = BackendError::Outdated {
+        needs: "sign out of a provider".to_string(),
+    };
+    assert_eq!(
+        plain(&outdated),
+        polywright_core::provider_commands::outdated_message("sign out of a provider")
+    );
 }
 
 #[test]

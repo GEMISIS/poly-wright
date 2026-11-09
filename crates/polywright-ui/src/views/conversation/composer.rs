@@ -191,7 +191,7 @@ pub(crate) fn model_connected(model: &Model) -> bool {
         .setup
         .report
         .as_ref()
-        .is_none_or(|report| report.credentials.found.is_some())
+        .is_none_or(|report| report.connected)
 }
 
 /// The conversation's composer: the last refusal over it, then the card,

@@ -756,3 +756,30 @@ fn the_new_project_page_keeps_continue_in_reach_in_a_short_window() {
     assert!(button.bottom() <= 620.0, "Continue is at {button:?}");
     assert!(button.top() >= 0.0);
 }
+
+#[test]
+fn a_sign_in_page_the_launcher_asks_for_opens_in_the_browser() {
+    let mut rig = start(false);
+    rig.launcher_commands();
+    let opened = |rig: &Rig| -> Vec<String> {
+        rig.harness
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    for url in ["javascript:alert(1)", "https://auth.example/codex"] {
+        assert!(rig.launcher.emit(LauncherEvent::OpenInBrowser {
+            url: url.to_string(),
+        }));
+    }
+    rig.harness.step();
+    assert_eq!(opened(&rig), ["https://auth.example/codex"]);
+    rig.harness.step();
+    assert!(opened(&rig).is_empty(), "opened once");
+}

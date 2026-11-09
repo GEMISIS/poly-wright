@@ -159,6 +159,22 @@ pub struct ProviderInfo {
     pub configured: bool,
 }
 
+/// Where one browser sign-in provider stands in Leviath: what its
+/// `providers` query answers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProviderState {
+    /// The provider's id, such as `codex`.
+    pub provider: String,
+    /// Whether Leviath's config has it turned on.
+    pub enabled: bool,
+    /// Whether a sign-in is stored for it.
+    pub signed_in: bool,
+    /// The signed-in account, when the sign-in names one.
+    pub account: Option<String>,
+    /// The subscription plan, when the sign-in names one.
+    pub plan: Option<String>,
+}
+
 /// One model on one provider: what a stage's model list names first.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelRoute {
@@ -355,16 +371,12 @@ pub const BROWSING_CONTEXT: u32 = 64_000;
 
 /// Whether `model` can drive a stage that works with tools: it takes tool
 /// definitions, and its context window, when Leviath reports one, is at
-/// least [`BROWSING_CONTEXT`]. Muse Spark, the shipped default, is exempt
-/// from the window floor: a small or fallback figure for it never makes
-/// the Muse-only graphs unrunnable.
+/// least [`BROWSING_CONTEXT`].
 pub fn can_browse(model: &ModelInfo) -> bool {
-    let spark = resolve::bare_id(&model.model) == resolve::MUSE_SPARK;
     model.supports_tools
-        && (spark
-            || model
-                .context_window
-                .is_none_or(|window| window >= BROWSING_CONTEXT))
+        && model
+            .context_window
+            .is_none_or(|window| window >= BROWSING_CONTEXT)
 }
 
 /// Whether `model` can handle every one of `needs`: it takes and puts out
@@ -552,6 +564,7 @@ pub mod limits;
 pub mod lookup;
 pub mod purposes;
 pub mod resolve;
+pub mod roles;
 pub mod routing;
 
 pub use purposes::Fitness;

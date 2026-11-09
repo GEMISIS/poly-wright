@@ -111,7 +111,10 @@ fn the_setup_prints_when_asked_for_or_changed() {
     state.expect(Wait::Reply(Reply::Setup));
     assert!(!state.done());
     let first = state.apply(Event::Setup(ready_report()));
-    assert!(first.starts_with("Setup:\n  API key:  found"), "{first}");
+    assert!(
+        first.starts_with("Setup:\n  Models:   connected"),
+        "{first}"
+    );
     assert!(!first.contains("/keep"), "{first}");
     assert!(state.done());
 
@@ -597,6 +600,79 @@ fn a_task_streams_its_status_until_it_ends() {
 }
 
 #[test]
+fn a_question_with_its_own_options_says_how_to_answer_each() {
+    let mut state = open();
+    let printed = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "polywright.blueprint.polywright-coder".to_string(),
+        prompt: "The Coder agent was changed. Replace it, or keep yours?\nDeny cancels the \
+                 task.\nOptions:\n- Replace\n- Keep mine\nApprove chooses \"Replace\""
+            .to_string(),
+        door: Door::OneWay,
+        options: vec![
+            AnswerChoice::new("replace", "Replace"),
+            AnswerChoice::new("keep", "Keep mine"),
+        ],
+    });
+    assert_eq!(
+        printed,
+        "task #abc123 needs your input (a one-way door: hard to undo): The Coder agent was \
+         changed. Replace it, or keep yours?\nDeny cancels the task.\n  Answer with one of these \
+         (/approve alone is /approve replace):\n    /approve replace — Replace\n    /approve keep \
+         — Keep mine\n    /deny — cancel the task\n"
+    );
+    // A word is sent as the note, which the service reads as the answer.
+    let request = sent(state.plan(Input::Approve(Some("keep".to_string()))));
+    assert!(matches!(
+        request.command,
+        Command::AnswerTask {
+            answer: TaskAnswer::Allow { note: Some(_) },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn the_agent_a_task_runs_as_is_said_once() {
+    let mut state = open();
+    let mut record = running("task_abc123");
+    assert!(
+        !state
+            .apply(Event::TaskUpdated(Box::new(record.clone())))
+            .contains("runs")
+    );
+    record.runs_as = Some("installed blueprint polywright-coder@b78931f5477e".to_string());
+    let said = state.apply(Event::TaskUpdated(Box::new(record.clone())));
+    assert!(
+        said.starts_with(
+            "task #abc123 runs as installed blueprint polywright-coder@b78931f5477e\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        !state
+            .apply(Event::TaskUpdated(Box::new(record)))
+            .contains("runs")
+    );
+    let mut inline = running("task_other1");
+    inline.runs_as = Some("inline: its graph was adjusted".to_string());
+    let said = state.apply(Event::TaskUpdated(Box::new(inline.clone())));
+    assert!(
+        said.starts_with("task #other1 runs inline: its graph was adjusted\n"),
+        "{said}"
+    );
+    // Listed tasks already said it with their list.
+    let mut listed = running("task_listed");
+    listed.runs_as = Some("inline: x".to_string());
+    state.apply(Event::Tasks(vec![listed.clone()]));
+    assert!(
+        !state
+            .apply(Event::TaskUpdated(Box::new(listed)))
+            .contains("runs")
+    );
+}
+
+#[test]
 fn a_task_asking_for_input_needs_the_user() {
     let mut state = open();
     state.expect(Wait::Settle);
@@ -784,6 +860,20 @@ fn a_two_way_request_says_no_door_and_a_finished_task_drops_its_requests() {
     );
 }
 
+/// `record` with one file changed in its copy.
+fn changed_one(mut record: TaskRecord) -> TaskRecord {
+    record.result = Some(TaskResult {
+        changed_files: vec![polywright_core::task::ChangedFile {
+            path: "app.js".to_string(),
+            change: polywright_core::task::FileChange::Modified,
+        }],
+        ..TaskResult::default()
+    });
+    record
+}
+
+const HINT: &str = "didn't land: /land brings in what it changed; /discard throws it away.\n";
+
 #[test]
 fn a_task_that_did_not_land_says_how_to_land_or_discard_it() {
     let mut state = open();
@@ -794,24 +884,84 @@ fn a_task_that_did_not_land_says_how_to_land_or_discard_it() {
         },
         TaskDisposition::Pending,
     );
+    // What it changed could not be read: it may hold something.
+    let text = state.apply(Event::TaskUpdated(Box::new(failed.clone())));
+    assert!(
+        text.ends_with(&format!("\n  Task #abc123 {HINT}")),
+        "{text}"
+    );
+    // Surely nothing changed: nothing to land or discard.
+    let mut nothing = failed.clone();
+    nothing.id = TaskId("task_abc125".to_string());
+    nothing.result = Some(TaskResult::default());
+    let text = state.apply(Event::TaskUpdated(Box::new(nothing.clone())));
+    assert!(!text.contains(HINT), "{text}");
+    // Its changes could not be collected: it may hold something.
+    nothing.id = TaskId("task_abc126".to_string());
+    nothing.result = Some(TaskResult {
+        notes: vec!["git was busy".to_string()],
+        ..TaskResult::default()
+    });
+    let text = state.apply(Event::TaskUpdated(Box::new(nothing)));
+    assert!(text.contains(HINT), "{text}");
+    let mut failed = changed_one(failed);
+    failed.id = TaskId("task_abc124".to_string());
     let text = state.apply(Event::TaskUpdated(Box::new(failed)));
-    assert!(text.ends_with(LAND_HINT), "{text}");
-    let mut stuck = record(
+    assert!(text.ends_with(&format!("Task #abc124 {HINT}")), "{text}");
+    let mut stuck = changed_one(record(
         "task_def456",
         TaskStatus::Succeeded,
         TaskDisposition::Pending,
-    );
+    ));
     stuck.landing = Some(polywright_core::task::TaskLanding {
         problem: Some("It couldn't land.".to_string()),
         ..polywright_core::task::TaskLanding::default()
     });
     let text = state.apply(Event::TaskUpdated(Box::new(stuck.clone())));
-    assert!(text.ends_with(LAND_HINT), "{text}");
+    assert!(text.ends_with(&format!("Task #def456 {HINT}")), "{text}");
     // On its way to landing: no hint.
     stuck.id = TaskId("task_ghi789".to_string());
     stuck.landing = None;
     let text = state.apply(Event::TaskUpdated(Box::new(stuck)));
-    assert!(!text.contains(LAND_HINT), "{text}");
+    assert!(!text.contains(HINT), "{text}");
+}
+
+#[test]
+fn a_land_hint_after_a_finished_line_names_its_task_alone() {
+    let mut state = open();
+    let failed = changed_one(failed("task_abc123"));
+    let text = feed(
+        &mut state,
+        vec![
+            failed_finished("tests failed"),
+            Event::TaskUpdated(Box::new(failed)),
+        ],
+    );
+    assert_eq!(
+        text,
+        format!("task #abc123 finished, failed: tests failed\nTask #abc123 {HINT}")
+    );
+}
+
+#[test]
+fn a_task_that_runs_again_and_fails_the_same_way_says_so_again() {
+    let mut state = open();
+    let first = feed(
+        &mut state,
+        vec![
+            failed_finished("tests failed"),
+            Event::TaskUpdated(Box::new(failed("task_abc123"))),
+        ],
+    );
+    assert!(first.contains("tests failed"), "{first}");
+    let again = feed(
+        &mut state,
+        vec![
+            Event::TaskUpdated(Box::new(running("task_abc123"))),
+            Event::TaskUpdated(Box::new(failed("task_abc123"))),
+        ],
+    );
+    assert!(again.contains("failed: tests failed"), "{again}");
 }
 
 #[test]
@@ -1562,4 +1712,222 @@ fn a_sign_in_and_a_met_request_print_their_lines() {
         "model request 1 met: gpt-image.\n"
     );
     assert!(state.done());
+}
+
+#[test]
+fn a_sign_in_says_where_to_finish_it() {
+    let mut state = open();
+    let shown = state.apply(Event::OpenInBrowser {
+        url: "https://auth.example/codex".to_string(),
+    });
+    assert!(
+        shown.ends_with("Finish signing in in your browser: https://auth.example/codex\n"),
+        "{shown:?}"
+    );
+}
+
+/// A task's approval arriving mid-reply is printed on a line of its own,
+/// but the wait goes on until the reply ends, so the rest of the reply is
+/// not cut up by prompts.
+#[test]
+fn an_approval_mid_reply_waits_for_the_reply_to_end() {
+    let mut state = open();
+    state.expect(Wait::Turn);
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            Event::TaskUpdated(Box::new(running("task_abc123"))),
+            delta("Working on "),
+            needs_input("task_abc123"),
+        ],
+    );
+    assert!(
+        printed.contains("Working on \ntask #abc123 needs your input"),
+        "{printed}"
+    );
+    assert!(!state.done(), "the reply is still streaming");
+    state.apply(delta("it."));
+    assert!(!state.done());
+    state.apply(finished());
+    assert!(
+        state.done(),
+        "the approval needs the user once the reply ends"
+    );
+}
+
+/// Two workers' requests: answering the later one shows the earlier one
+/// again, which is neither kept twice nor printed twice, and is answered
+/// next.
+#[test]
+fn a_request_shown_again_is_kept_and_printed_once() {
+    let mut state = open();
+    assert!(!state.apply(approval("task_abc123", "w1", &[])).is_empty());
+    assert!(!state.apply(approval("task_abc123", "w2", &[])).is_empty());
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w2", TaskAnswer::Allow { note: None })
+    );
+    // The Project Agent shows the next waiting request: w1, again.
+    assert_eq!(state.apply(approval("task_abc123", "w1", &[])), "");
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w1", TaskAnswer::Allow { note: None })
+    );
+    assert_eq!(
+        state.plan(Input::Approve(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
+/// A request settled elsewhere (answered in Leviath, timed out) is no
+/// longer answerable here, and no longer holds the chat; a task that runs
+/// again has none left.
+#[test]
+fn a_request_settled_elsewhere_goes() {
+    let mut state = open();
+    state.apply(approval("task_abc123", "w1", &[]));
+    state.apply(approval("task_abc123", "w2", &[]));
+    assert!(state.done(), "two requests wait on the user");
+    let settled = state.apply(Event::TaskInputSettled {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "w2".to_string(),
+    });
+    assert_eq!(settled, "");
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "w1", TaskAnswer::Allow { note: None })
+    );
+    state.apply(approval("task_abc123", "w3", &[]));
+    // Still waiting on the user, it keeps its request.
+    let waiting = record(
+        "task_abc123",
+        TaskStatus::NeedsAttention {
+            reason: "shell: npm test".to_string(),
+        },
+        TaskDisposition::Pending,
+    );
+    state.apply(Event::TaskUpdated(Box::new(waiting)));
+    assert!(state.done(), "w3 still waits");
+    state.apply(Event::TaskUpdated(Box::new(running("task_abc123"))));
+    assert_eq!(
+        state.plan(Input::Approve(None)),
+        Plan::Say(NO_TASK_INPUT.to_string())
+    );
+}
+
+#[test]
+fn each_scope_says_what_the_backend_says_it_covers() {
+    // A compound line: Leviath's run scope covers only `npm test`, and the
+    // user sees that before choosing /approve task.
+    let mut state = open();
+    let options = vec![
+        polywright_core::AnswerChoice::new("allow", "Allow once"),
+        polywright_core::AnswerChoice::new("allow-stage", "Allow npm test for this stage"),
+        polywright_core::AnswerChoice::new(
+            "allow-run",
+            "Allow for this run (nothing reusable - it will ask again)",
+        ),
+        polywright_core::AnswerChoice::new("deny", "Deny"),
+    ];
+    let printed = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "i1".to_string(),
+        prompt: "shell: node --check app.js && npm test".to_string(),
+        door: Door::TwoWay,
+        options,
+    });
+    assert!(
+        printed
+            .contains("For longer: /approve step (covers: npm test), /approve task, /approve all."),
+        "{printed}"
+    );
+}
+
+fn failed_finished(summary: &str) -> Event {
+    added(message(
+        Role::System,
+        MessageContent::TaskFinished {
+            task: TaskId("task_abc123".to_string()),
+            status: TaskStatus::Failed {
+                message: "tests failed".to_string(),
+            },
+            summary: summary.to_string(),
+            details: None,
+        },
+    ))
+}
+
+/// A failed task that changed nothing.
+fn failed(id: &str) -> TaskRecord {
+    let mut failed = record(
+        id,
+        TaskStatus::Failed {
+            message: "tests failed".to_string(),
+        },
+        TaskDisposition::Pending,
+    );
+    failed.result = Some(TaskResult::default());
+    failed
+}
+
+#[test]
+fn a_failed_task_s_message_is_printed_once() {
+    // Its status line first: the finished line repeats nothing.
+    let mut state = open();
+    let text = feed(
+        &mut state,
+        vec![
+            Event::TaskUpdated(Box::new(failed("task_abc123"))),
+            failed_finished("tests failed"),
+        ],
+    );
+    assert_eq!(
+        text,
+        "task #abc123 (coder: Add due dates): failed: tests failed\n"
+    );
+    // Its finished line first: the status line is not printed again.
+    let mut state = open();
+    let text = feed(
+        &mut state,
+        vec![
+            failed_finished("tests failed"),
+            Event::TaskUpdated(Box::new(failed("task_abc123"))),
+        ],
+    );
+    assert_eq!(text, "task #abc123 finished, failed: tests failed\n");
+    // A summary that says more is kept, once.
+    let mut state = open();
+    let text = state.apply(failed_finished("tests failed: 2 of 9 in app.test.js"));
+    assert_eq!(
+        text,
+        "task #abc123 finished, failed: tests failed: 2 of 9 in app.test.js\n"
+    );
+    let text = state.apply(failed_finished("The build broke."));
+    assert_eq!(
+        text,
+        "task #abc123 finished, failed: tests failed: The build broke.\n"
+    );
+}
+
+#[test]
+fn an_approval_is_printed_once() {
+    let mut state = open();
+    let asked = state.apply(approval("task_abc123", "i1", &[]));
+    assert!(asked.contains("needs your input"), "{asked}");
+    let waiting = record(
+        "task_abc123",
+        TaskStatus::NeedsAttention {
+            reason: "shell: npm test".to_string(),
+        },
+        TaskDisposition::Pending,
+    );
+    assert_eq!(
+        state.apply(Event::TaskUpdated(Box::new(waiting.clone()))),
+        ""
+    );
+    // Waiting on nothing it printed, it still says so.
+    let mut state = open();
+    let text = state.apply(Event::TaskUpdated(Box::new(waiting)));
+    assert!(text.contains("needs attention: shell: npm test"), "{text}");
 }

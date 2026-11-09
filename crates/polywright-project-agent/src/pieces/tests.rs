@@ -87,6 +87,7 @@ pub(crate) fn sprite_artist() -> ProjectSpecialist {
             {"name": "deliver", "role": "report", "purpose": "prose", "outputs": []}
         ]))
         .unwrap(),
+        roles: Vec::new(),
         created_at: Utc::now(),
     }
 }
@@ -347,7 +348,14 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
     );
     assert_eq!(models("plan")[0]["model"], "muse-spark-1.3");
     for name in ["keep_1", "report"] {
-        assert_eq!(models(name), json!([{"model": "muse-spark-1.3"}]), "{name}");
+        assert_eq!(
+            models(name),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Defined)
+            ),
+            "{name}"
+        );
         assert_eq!(stage(&graph, name)[crate::context_mcp::OWN_TOOLS], true);
     }
     // A piece is prompted with PolyWright's word that it draws that one

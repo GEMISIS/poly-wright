@@ -131,6 +131,7 @@ fn designer_task(conversation: Option<&str>, title: &str) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 
@@ -208,6 +209,7 @@ fn launch(specialist: &str) -> Launch {
             missing: false,
         },
         definition: polywright_backend::SpecialistDefinition {
+            roles: Vec::new(),
             id: specialist.to_string(),
             name: specialist.to_string(),
             description: String::new(),

@@ -4,14 +4,15 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use polywright_core::capability::ProviderAuth;
 use polywright_core::conversation::{Message, MessageContent, Question, QuestionOption, Role};
 use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::landing::{self, LandRecord};
-use polywright_core::settings::CredentialSource;
 use polywright_core::setup::{
-    BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference, SetupReport,
+    BackendStatus, KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport, SetupReport,
+    SpecialistStanding,
 };
 use polywright_core::task::{
     ChangedFile, FileChange, OpenConflict, TaskDisposition, TaskLanding, TaskRecord, TaskResult,
@@ -114,6 +115,7 @@ pub fn task(
         auto_approved: Vec::new(),
         landing: None,
         resolves: None,
+        runs_as: None,
     }
 }
 
@@ -328,18 +330,61 @@ pub fn decisions() -> Vec<DecisionRecord> {
     ]
 }
 
-/// A setup report with everything ready.
+/// Nothing set up for a provider.
+pub fn not_connected() -> ProviderCredential {
+    ProviderCredential::Missing {
+        detail: "Add a key in Settings.".to_string(),
+    }
+}
+
+/// An OpenRouter key in Leviath's own settings.
+pub fn openrouter_key() -> ProviderCredential {
+    ProviderCredential::Key {
+        origin: KeyOrigin::LeviathKeychain,
+    }
+}
+
+/// A ChatGPT sign-in, with its account and plan.
+pub fn chatgpt_signed_in() -> ProviderCredential {
+    ProviderCredential::Grant {
+        account: Some("maya@northstar.app".to_string()),
+        plan: Some("Plus".to_string()),
+    }
+}
+
+/// The two shown providers' rows: OpenRouter in `openrouter` (the
+/// default), ChatGPT in `chatgpt`.
+pub fn provider_rows(
+    openrouter: ProviderCredential,
+    chatgpt: ProviderCredential,
+) -> Vec<ProviderReport> {
+    vec![
+        ProviderReport {
+            id: "openrouter".to_string(),
+            name: "OpenRouter".to_string(),
+            auth: ProviderAuth::ApiKey,
+            state: openrouter,
+            is_default: true,
+            is_ready_for_specialists: true,
+        },
+        ProviderReport {
+            id: "codex".to_string(),
+            name: "ChatGPT (OpenAI)".to_string(),
+            auth: ProviderAuth::SignIn,
+            state: chatgpt,
+            is_default: false,
+            is_ready_for_specialists: false,
+        },
+    ]
+}
+
+/// A setup report with everything ready: an OpenRouter key.
 pub fn ready_report() -> SetupReport {
     SetupReport {
-        credentials: CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: Some(KeyOrigin::LeviathKeychain),
-            detail: String::new(),
-        },
         backend: BackendStatus::Ready {
             version: "lev 0.6.4".to_string(),
         },
-        model: "muse-spark-1.3".to_string(),
+        model_override: None,
         project_state: true,
         git_repo: true,
         show_version_control: true,
@@ -348,26 +393,47 @@ pub fn ready_report() -> SetupReport {
         autonomy_from_project: false,
         default_autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
-        meta_preference: ProviderPreference::Preferred {
-            made_default: false,
-        },
         panel_storage: Default::default(),
         commit_landed: false,
+        connected: true,
+        providers: provider_rows(openrouter_key(), not_connected()),
+        default_provider: "openrouter".to_string(),
+        specialists: Vec::new(),
     }
 }
 
-/// Where Meta stands when the user's Leviath prefers Anthropic and OpenAI,
-/// leaving Meta out.
-pub fn meta_left_out() -> ProviderPreference {
-    ProviderPreference::LeftOut {
-        preference: vec!["anthropic".to_string(), "openai".to_string()],
+/// A provider set up in Leviath that its preference, Anthropic then
+/// OpenAI, leaves out.
+pub fn left_out(provider: &str, name: &str) -> SpecialistStanding {
+    SpecialistStanding {
+        provider: provider.to_string(),
+        name: name.to_string(),
+        standing: ProviderPreference::LeftOut {
+            preference: vec!["anthropic".to_string(), "openai".to_string()],
+        },
     }
 }
 
-/// A ready project whose Leviath leaves Meta out of its preference.
-pub fn meta_left_out_report() -> SetupReport {
+/// A ready project whose Leviath leaves OpenRouter out of its preference.
+pub fn left_out_report() -> SetupReport {
     SetupReport {
-        meta_preference: meta_left_out(),
+        specialists: vec![left_out("openrouter", "OpenRouter")],
+        ..ready_report()
+    }
+}
+
+/// A project with an OpenRouter key from the environment, a ChatGPT
+/// sign-in, and ChatGPT the default.
+pub fn both_connected_report() -> SetupReport {
+    let key = ProviderCredential::Key {
+        origin: KeyOrigin::Environment("OPENROUTER_API_KEY".to_string()),
+    };
+    let mut providers = provider_rows(key, chatgpt_signed_in());
+    providers[0].is_default = false;
+    providers[1].is_default = true;
+    SetupReport {
+        providers,
+        default_provider: "codex".to_string(),
         ..ready_report()
     }
 }
@@ -393,11 +459,8 @@ pub fn fresh_report() -> SetupReport {
 /// A setup report with no key and no task runner.
 pub fn missing_report() -> SetupReport {
     SetupReport {
-        credentials: CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: None,
-            detail: "No key in the credential store or META_AI_API_KEY.".to_string(),
-        },
+        connected: false,
+        providers: provider_rows(not_connected(), not_connected()),
         backend: BackendStatus::NotInstalled {
             hint: "Install the task runner with `cargo install leviath`.".to_string(),
         },
@@ -473,12 +536,14 @@ pub fn workspace() -> WorkspaceManifest {
 pub fn ready_user() -> polywright_core::launcher::UserSetup {
     let report = ready_report();
     polywright_core::launcher::UserSetup {
-        credentials: report.credentials,
         task_runner: report.backend,
         autonomy: AutonomyLevel::Balanced,
         run_without_asking: false,
         onboarding: Some(polywright_core::settings::ONBOARDING_VERSION),
-        meta_preference: report.meta_preference,
+        connected: report.connected,
+        providers: report.providers,
+        default_provider: report.default_provider,
+        specialists: report.specialists,
     }
 }
 
@@ -486,12 +551,8 @@ pub fn ready_user() -> polywright_core::launcher::UserSetup {
 /// yet, and first-run setup to do.
 pub fn new_user() -> polywright_core::launcher::UserSetup {
     polywright_core::launcher::UserSetup {
-        credentials: CredentialStatus {
-            source: CredentialSource::Leviath,
-            found: None,
-            detail: "No key in Leviath's credential store item, and META_AI_API_KEY is not set."
-                .to_string(),
-        },
+        connected: false,
+        providers: provider_rows(not_connected(), not_connected()),
         task_runner: BackendStatus::Unknown,
         onboarding: None,
         ..ready_user()

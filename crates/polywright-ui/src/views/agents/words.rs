@@ -14,6 +14,7 @@
 use polywright_core::capability::clarity::{Clarity, marked};
 use polywright_core::capability::{ContentNeed, Direction, ModelInfo, ModelRoute};
 use polywright_core::kind::KindRef;
+use polywright_core::providers;
 use polywright_core::specialist::{Continuation, RegionChoice, stage_models};
 use serde_json::Value;
 
@@ -225,25 +226,30 @@ pub(crate) fn abilities(graph: &Value) -> String {
     }
 }
 
-/// A service's name to show, from its id: `OpenAI` for `openai`, and the
-/// id in title case for one PolyWright does not know.
-pub(crate) fn service_name(id: &str) -> String {
+/// A service's name to show, from its id: the provider catalog's name for
+/// one PolyWright offers, `OpenAI` for `openai`, and the id in title case
+/// for one PolyWright does not know; `None` for a provider the UI never
+/// names.
+pub(crate) fn service_name(id: &str) -> Option<String> {
+    if let Some(entry) = providers::entry(id) {
+        return providers::display_name(entry.id).map(str::to_string);
+    }
     let known = [
         ("anthropic", "Anthropic"),
         ("openai", "OpenAI"),
         ("openrouter", "OpenRouter"),
         ("google", "Google"),
         ("gemini", "Google"),
-        ("meta", "Meta"),
         ("mistral", "Mistral"),
         ("ollama", "Ollama"),
         ("xai", "xAI"),
         ("deepseek", "DeepSeek"),
     ];
     if let Some((_, name)) = known.iter().find(|(known, _)| *known == id) {
-        return (*name).to_string();
+        return Some((*name).to_string());
     }
-    id.split(['-', '_'])
+    let words = id
+        .split(['-', '_'])
         .filter(|word| !word.is_empty())
         .map(|word| {
             let mut chars = word.chars();
@@ -252,12 +258,17 @@ pub(crate) fn service_name(id: &str) -> String {
             })
         })
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    Some(words)
 }
 
-/// The model a route names, and its service: `gpt-4o · OpenAI`.
+/// The model a route names, and its service: `gpt-4o · OpenAI`, or the
+/// model alone on a provider the UI never names.
 pub(crate) fn route_text(route: &ModelRoute) -> String {
-    format!("{} · {}", route.model, service_name(&route.provider))
+    match service_name(&route.provider) {
+        Some(service) => format!("{} · {service}", route.model),
+        None => route.model.clone(),
+    }
 }
 
 /// The kinds a specialist consumes or produces, such as `shot (its frame),
@@ -277,8 +288,8 @@ pub(crate) fn kinds_phrase(kinds: &[KindRef]) -> String {
 }
 
 /// Each stage of `graph` with the models it names, such as
-/// `render: muse-image-1.0`; a stage that names none says so. A stage whose work is open says why it may run on
-/// Muse Wonder ([`deeper_note`]).
+/// `render: muse-image-1.0`; a stage that names none says so. A stage whose
+/// work is open says it runs on the open role's models ([`deeper_note`]).
 pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
     let stages = graph["stages"].as_array().cloned().unwrap_or_default();
     stage_models(graph)
@@ -294,13 +305,12 @@ pub(crate) fn stage_lines(graph: &Value) -> Vec<String> {
         .collect()
 }
 
-/// What a stage of `clarity` says about Muse Wonder: an open stage runs on
-/// it first, and one open by its task does when the task is ambiguous,
-/// both when Muse Wonder is available.
+/// What a stage of `clarity` says about the open role: an open stage runs
+/// on its models, and one open by its task does when the task is ambiguous.
 pub(crate) fn deeper_note(clarity: Option<Clarity>) -> &'static str {
     match clarity {
-        Some(Clarity::Open) => " (open work: Muse Wonder first when available)",
-        Some(Clarity::ByTask) => " (Muse Wonder first for an ambiguous task, when available)",
+        Some(Clarity::Open) => " (open work: the open role's models)",
+        Some(Clarity::ByTask) => " (the open role's models for an ambiguous task)",
         Some(Clarity::Defined) | None => "",
     }
 }

@@ -203,7 +203,7 @@ fn muse_spark_is_verified_for_code_and_prose_and_others_are_unverified() {
         assert_eq!(fitness("muse-spark-1.3", purpose), Fitness::Verified);
         assert_eq!(fitness("meta/muse-spark-1.3", purpose), Fitness::Verified);
     }
-    assert_eq!(fitness("claude-opus-5", "code"), Fitness::Unverified);
+    assert_eq!(fitness("mystery-model", "code"), Fitness::Unverified);
     assert_eq!(fitness("muse-spark-1.3", "music"), Fitness::Unverified);
     assert_eq!(makers("code")[0].provider, "meta");
     assert_eq!(makers("prose")[0].family, "Muse Spark");
@@ -282,4 +282,63 @@ fn grok_imagine_video_models_are_verified_for_video_and_grok_makes_video() {
     assert_eq!(fitness("grok-4.7", "video"), Fitness::Unverified);
     let video: Vec<String> = makers("video").into_iter().map(|m| m.provider).collect();
     assert_eq!(video, ["google", "openai", "grok"]);
+}
+
+#[test]
+fn the_text_makers_of_the_role_lists_are_verified_for_code_and_prose() {
+    for model in [
+        "claude-opus-5.5",
+        "anthropic/claude-sonnet-5.5",
+        "gpt-5.1",
+        "gpt-6.1-sol",
+        "gemini-4-argon",
+        "kimi-k3.1-pro",
+        "grok-4.7",
+        "deepseek-v4",
+        "glm-5",
+        "qwen3-max",
+    ] {
+        for purpose in ["code", "prose"] {
+            assert_eq!(fitness(model, purpose), Fitness::Verified, "{model}");
+        }
+        assert_eq!(fitness(model, "music"), Fitness::Unverified, "{model}");
+    }
+    // The audio and realtime GPT rows still match first.
+    assert_eq!(fitness("gpt-audio-1", "music"), Fitness::Unfit);
+    assert_eq!(fitness("gpt-realtime-2", "soundtrack"), Fitness::Unfit);
+    // Meta stays the first maker listed for text.
+    assert_eq!(makers("prose")[0].provider, "meta");
+    let providers: Vec<_> = makers("code").into_iter().map(|m| m.provider).collect();
+    for provider in ["anthropic", "openai", "google", "moonshot", "grok"] {
+        assert!(providers.contains(&provider.to_string()), "{provider}");
+    }
+}
+
+#[test]
+fn no_media_model_of_the_snapshot_is_verified_for_code_or_prose() {
+    let ids = include_str!("../roles/openrouter_ids.txt");
+    let media = [
+        "image",
+        "omni",
+        "audio",
+        "realtime",
+        "banana",
+        "transcribe",
+        "tts",
+        "lyria",
+        "veo",
+        "imagen",
+    ];
+    let mut seen = 0;
+    for id in ids.lines() {
+        let bare = id.rsplit('/').next().unwrap_or(id);
+        if media.iter().any(|word| bare.contains(word)) {
+            seen += 1;
+            for purpose in ["code", "prose"] {
+                assert_ne!(fitness(bare, purpose), Fitness::Verified, "{bare}");
+            }
+        }
+    }
+    assert!(seen > 10);
+    assert_eq!(fitness("gemini-3.1-pro-preview", "code"), Fitness::Verified);
 }

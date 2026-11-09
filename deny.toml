@@ -25,10 +25,13 @@ all-features = true
 version = 2
 yanked = "deny"
 ignore = [
-    # smartstring is unmaintained, with no patched release. It is reached
-    # only through the test-only leviath-runtime -> leviath-scripting -> rhai
-    # graph validator, not the shipped app. Revisit when Rhai replaces it.
-    { id = "RUSTSEC-2026-0249", reason = "unmaintained, no vulnerability; test-only via leviath-runtime's Rhai graph validator, no safe upgrade (checked 2026-10-23)" },
+    # smartstring is unmaintained, with no patched release. It ships in the
+    # app: Leviath's Rhai engine (rhai, through leviath-providers' script
+    # providers and leviath-runtime's graph validator) depends on it, and the
+    # Project Agent runs on leviath-providers in process. It holds strings
+    # Rhai scripts make; there is no vulnerability, only no maintainer.
+    # Revisit when Rhai replaces it.
+    { id = "RUSTSEC-2026-0249", reason = "unmaintained, no vulnerability; shipped through Leviath's Rhai engine (leviath-providers, leviath-runtime), no safe upgrade (checked 2026-11-08)" },
     # Format:
     #   { id = "RUSTSEC-0000-0000", reason = "why it does not affect PolyWright (checked YYYY-MM-DD)" },
     # Every entry needs a reason. An ignore with no justification is a silent

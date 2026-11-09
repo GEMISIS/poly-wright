@@ -98,6 +98,7 @@ fn task(id: &str, created: i64) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 
@@ -900,6 +901,7 @@ fn specialist(id: &str) -> ProjectSpecialist {
         }),
         graph: serde_json::json!({"entry": "check", "stages": [{"name": "check"}], "n": null}),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: at(5),
         consumes: Vec::new(),
         produces: Vec::new(),

@@ -4,9 +4,9 @@
 //! for as JSON. Not dispatchable: a person's Refresh of a binding with such
 //! a step starts it.
 //!
-//! PolyWright picks its model from Leviath's catalog, a model that reads
-//! the file's type, and names it bare, so Leviath routes it on the user's
-//! own providers ([`media_reader`]).
+//! PolyWright picks its models from Leviath's catalog, models that read
+//! the file's type, and names them bare, so Leviath routes them on the
+//! user's own providers ([`media_reader`]).
 
 use polywright_backend::SpecialistDefinition;
 use serde_json::{Value, json};
@@ -16,9 +16,9 @@ use crate::MEDIA_READER_ID;
 /// The media reader's graph, as written.
 const MEDIA_READER: &str = include_str!("graphs/media_reader.toml");
 
-/// The media reader, its one stage on `model` (a bare model name), its
-/// answer held to `schema`.
-pub fn media_reader(model: &str, schema: Value) -> SpecialistDefinition {
+/// The media reader, its one stage on `models` (bare model names, best
+/// first), its answer held to `schema`.
+pub fn media_reader(models: &[String], schema: Value) -> SpecialistDefinition {
     let mut definition = crate::specialists::specialist(
         MEDIA_READER_ID,
         "Media reader",
@@ -30,8 +30,9 @@ pub fn media_reader(model: &str, schema: Value) -> SpecialistDefinition {
         .as_array_mut()
         .into_iter()
         .flatten();
+    let entries: Vec<Value> = models.iter().map(|model| json!({"model": model})).collect();
     for stage in stages {
-        stage["model"]["models"] = json!([{"model": model}]);
+        stage["model"]["models"] = Value::Array(entries.clone());
     }
     crate::specialists::set_schema(&mut definition.graph, schema);
     definition
@@ -42,9 +43,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_reader_runs_on_the_model_it_is_given_and_answers_to_its_schema() {
+    fn the_reader_runs_on_the_models_it_is_given_and_answers_to_its_schema() {
         let schema = json!({"type": "object", "properties": {"text": {"type": "string"}}});
-        let reader = media_reader("muse-spark-1.3", schema.clone());
+        let models = ["gemini-4-argon".to_string(), "muse-spark-1.3".to_string()];
+        let reader = media_reader(&models, schema.clone());
         assert_eq!(reader.id, MEDIA_READER_ID);
         assert!(reader.read_only);
         let graph = &reader.graph;
@@ -52,7 +54,7 @@ mod tests {
         let stage = &graph["stages"][0];
         assert_eq!(
             stage["model"]["models"],
-            json!([{"model": "muse-spark-1.3"}])
+            json!([{"model": "gemini-4-argon"}, {"model": "muse-spark-1.3"}])
         );
         assert_eq!(stage["model"]["allow_user_default"], false);
         assert_eq!(stage["tools"], json!(["submit_output"]));

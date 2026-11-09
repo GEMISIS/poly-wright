@@ -111,7 +111,7 @@ components:
 /// The panel format: what a spec is, its layout and selection syntax, every
 /// component, pack and transform in a line, and the presets to start from,
 /// each with its params and the spec it makes.
-pub(crate) fn panel_guide() -> String {
+pub fn panel_guide() -> String {
     let catalog = Catalog::builtin();
     let mut guide = format!("{FORMAT}\n\n{LAYOUT}\n\n{BUTTONS}\n\n# Components\n");
     for component in catalog.components.values() {

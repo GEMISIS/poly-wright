@@ -8,7 +8,8 @@
 //! | `polywright chat [DIR]` | Talk to the Project Agent in the terminal ([`crate::chat`]) |
 //! | `polywright info [DIR] [--json]` | Print a project summary without a window |
 //! | `polywright setup [DIR] [--json]` | Print what PolyWright needs and what is missing ([`crate::setup`]) |
-//! | `polywright key [--share] < FILE` | Store the model API key read from stdin ([`crate::key`]) |
+//! | `polywright key [--provider ID] < FILE` | Store a provider's API key read from stdin ([`crate::key`]) |
+//! | `polywright key --forget [--provider ID]` | Remove a provider's API key from Leviath and PolyWright ([`crate::key`]) |
 //! | `polywright sandbox reset` | Start the dev sandbox over: stop its Leviath daemon, delete its key, remove its folders ([`crate::profile`]) |
 //! | `polywright surface-test [--size WxH] [--frames N] [--echo] [--limits] [--profile NAME] [--png FILE] -- <ARGV>` | Check an app's live view client against the protocol ([`crate::surface_test`]) |
 //!
@@ -100,10 +101,13 @@ const KEY_HELP: &str = "\
 The key is read from stdin, which must be a pipe or a file, never the
 terminal, so it is not echoed: `polywright key < key.txt`.
 
-The key is always stored as PolyWright's own, and PolyWright reads its own key
-from then on. With --share, it is also given to Leviath through Leviath's own
-settings (`lev serve --allow-admin`, briefly), so specialists can use it
-whichever credential store Leviath keeps its keys in.";
+The key goes to Leviath's own settings when Leviath is ready, so specialists
+can use it too, and to PolyWright's own item in this computer's password
+storage otherwise.
+
+`polywright key --forget` removes the key from both, as Settings does, reads
+no stdin, and says what could not be removed, such as a key an environment
+variable still sets.";
 
 /// Shown after the options in `polywright surface-test --help`.
 const SURFACE_TEST_HELP: &str = "\
@@ -207,7 +211,7 @@ pub enum CliCommand {
     /// Print what PolyWright needs (API key, Leviath, git, project state) and
     /// what is missing
     Setup(SetupArgs),
-    /// Store the model API key, read from stdin
+    /// Store the model API key, read from stdin, or remove it with --forget
     #[command(after_help = KEY_HELP)]
     Key(KeyArgs),
     /// Manage the dev sandbox that --sandbox runs in
@@ -328,12 +332,15 @@ pub struct SetupArgs {
 }
 
 /// Arguments to `polywright key`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Args)]
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct KeyArgs {
-    /// Also give the key to Leviath, through its own settings, so
-    /// specialists can use it (this changes your Leviath setup)
+    /// The provider the key is for
+    #[arg(long, value_name = "ID", default_value = polywright_core::providers::DEFAULT_PROVIDER)]
+    pub provider: String,
+    /// Remove the provider's key from Leviath and PolyWright instead of
+    /// storing one
     #[arg(long)]
-    pub share: bool,
+    pub forget: bool,
 }
 
 /// Arguments to `polywright sandbox`.

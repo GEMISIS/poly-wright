@@ -15,6 +15,7 @@ use crate::activity::{ActivityIds, ActivityKind, ActivityOutcome};
 use crate::agent_page::{AgentPageCommand, AgentPageEvent};
 use crate::agents::{AgentDetail, AgentTree};
 use crate::attachment::{AttachmentSource, StagedAttachment};
+use crate::blueprints::AgentBlueprint;
 use crate::capability::{CapabilityStatus, ConnectHow, ContentNeed, ModelRoute, ScoutFinding};
 use crate::conversation::{Answer, ConversationKind, CreatorMode, FileContext, Message};
 use crate::decision::{AutonomyLevel, DecisionRecord, Door};
@@ -26,7 +27,6 @@ use crate::panel_versions::PanelVersion;
 use crate::progress::Doing;
 use crate::project_file::{FileContent, PictureLoad};
 use crate::secret::Secret;
-use crate::settings::CredentialSource;
 use crate::setup::SetupReport;
 use crate::specialist::{AgentSummary, ProjectSpecialist};
 use crate::task::{AnswerChoice, ConflictChoice, MessageDelivery, TaskAnswer, TaskRecord};
@@ -64,23 +64,55 @@ pub enum Command {
     /// Check what PolyWright needs (API key, Leviath, git, project state) and
     /// answer with [`Event::Setup`].
     LoadSetup,
+    /// The user asked to check again (Check again, `polywright setup`,
+    /// `polywright key`): [`Command::LoadSetup`], and, once Leviath can
+    /// serve, give it every key only PolyWright's own item keeps. Never sent
+    /// on a passive load.
+    CheckSetup,
     /// The user agreed to let PolyWright keep state in `.polywright/`.
     InitProjectState,
     /// The user agreed to make the project a git repository (a one-way door).
     InitGit,
-    /// Choose where the API key comes from.
-    SetCredentialSource(CredentialSource),
-    /// Store an API key, for PolyWright only or shared with Leviath.
-    StoreApiKey {
-        /// The key.
+    /// Store `key` for `provider` where Leviath reads it, then answer with
+    /// [`Event::Setup`]. Like every provider command, it ends with [`Event::ProviderDone`] after its report, or a refusal
+    /// about [`Subject::Provider`] when nothing changed.
+    StoreProviderKey {
+        /// The provider's id.
+        provider: String,
+        /// The key, which is never logged.
         key: Secret,
-        /// Store it where Leviath reads it too.
-        share_with_leviath: bool,
     },
-    /// The user confirmed letting specialists use their Meta key: add Meta
-    /// to the end of Leviath's provider preference (a one-way door that
-    /// changes their Leviath setup), then answer with [`Event::Setup`].
-    LetSpecialistsUseMeta,
+    /// Forget the key or sign-in stored for the provider, then answer with
+    /// [`Event::Setup`].
+    ForgetKey(String),
+    /// Sign in to the provider in the browser, then answer with
+    /// [`Event::Setup`].
+    SignIn(String),
+    /// Sign out of the provider, then answer with [`Event::Setup`].
+    SignOut(String),
+    /// Make the provider the one the Project Agent runs on, then answer
+    /// with [`Event::Setup`].
+    SetDefaultProvider(String),
+    /// The user confirmed letting specialists use the provider: add it to
+    /// the end of Leviath's provider preference (a one-way door that changes
+    /// their Leviath setup), then answer with [`Event::Setup`].
+    LetSpecialistsUse(String),
+    /// Read where each of PolyWright's built-in agents stands in Leviath,
+    /// where it is installed as a blueprint, and answer with
+    /// [`Event::AgentBlueprints`]. Reading installs and changes nothing.
+    CheckAgentBlueprints,
+    /// The user asked to install, update or replace the built-in agent
+    /// installed in Leviath as the blueprint `name` with this build's (a
+    /// one-way door they confirmed when it replaces a copy), then answer
+    /// with [`Event::AgentBlueprints`].
+    InstallAgentBlueprint {
+        /// The blueprint's name, such as `polywright-coder`.
+        name: String,
+        /// The digest of the copy the user saw installed, which the update
+        /// is pinned to; `None` when none was. A copy changed since is
+        /// never replaced.
+        installed: Option<String>,
+    },
     /// Change the default autonomy level.
     SetAutonomy(AutonomyLevel),
     /// Let specialists run commands without asking, or stop them: a user
@@ -90,8 +122,8 @@ pub enum Command {
     /// questions and the Project Agent's own decisions still go to the
     /// user. Answers with [`Event::Setup`].
     SetRunWithoutAsking(bool),
-    /// Change the Project Agent's model. A `-contributor` model lets Meta
-    /// train on what is sent (a one-way door), so the service refuses one
+    /// Change the Project Agent's model. A `-contributor` model lets its
+    /// provider train on what is sent (a one-way door), so the service refuses one
     /// unless `allow_data_sharing` records the user's explicit consent.
     SetModel {
         /// The model id.
@@ -485,6 +517,10 @@ pub enum Subject {
     BugReport,
     /// Opening or saving a project file in the editor, by its path.
     File(String),
+    /// A provider command about the provider with this id: storing or
+    /// forgetting its key, signing in or out, making it the default, or
+    /// letting specialists use it. Nothing changed.
+    Provider(String),
 }
 
 /// Something the worker reports back to the UI.
@@ -524,6 +560,15 @@ pub enum Event {
     Actions(u32),
     /// What PolyWright needs, and what is missing.
     Setup(SetupReport),
+    /// Where each of PolyWright's built-in agents stands in Leviath, or
+    /// why that could not be read.
+    AgentBlueprints {
+        /// Each agent, or why they could not be read.
+        rows: Result<Vec<AgentBlueprint>, String>,
+        /// The blueprint whose [`Command::InstallAgentBlueprint`] this
+        /// answers; `None` for [`Command::CheckAgentBlueprints`].
+        installed: Option<String>,
+    },
     /// `.polywright/` now exists.
     ProjectStateReady,
     /// The project's own configuration, or `None` when the project has no
@@ -661,6 +706,16 @@ pub enum Event {
         /// them.
         options: Vec<AnswerChoice>,
     },
+    /// A request a task sent as [`Event::TaskNeedsInput`] is no longer
+    /// open: answered elsewhere, timed out or cancelled, or allowed without
+    /// asking. Its prompt goes; the task's next waiting request, if any,
+    /// comes as its own [`Event::TaskNeedsInput`].
+    TaskInputSettled {
+        /// The task.
+        task: TaskId,
+        /// The backend's id for the request.
+        interaction: String,
+    },
     /// Every landed task, newest first, for History.
     History(Vec<LandRecord>),
     /// A task's changes as a unified diff, or why they could not be read.
@@ -760,6 +815,23 @@ pub enum Event {
         /// what it found, and why it couldn't connect it. `None` with a
         /// finding, whose summary says it, and when it said nothing.
         unconnected: Option<String>,
+    },
+    /// Signing in to a provider, as the user asked from Settings, goes on
+    /// in their browser: open `url` there. Sent only in answer to
+    /// [`Command::SignIn`], a user gesture.
+    OpenInBrowser {
+        /// Where the user signs in.
+        url: String,
+    },
+    /// A provider command finished, after the setup report that shows what
+    /// it did. Every provider command ends with this or with a refusal about
+    /// [`Subject::Provider`].
+    ProviderDone {
+        /// The provider's id.
+        provider: String,
+        /// What the user should know although the change took, such as a
+        /// key kept for PolyWright that Leviath refused, in plain words.
+        note: Option<String>,
     },
     /// Connecting a provider needs the user to sign in in their browser.
     CapabilitySignIn {

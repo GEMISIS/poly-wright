@@ -1,5 +1,7 @@
 use super::*;
-use crate::capability::resolve::META;
+
+/// Meta's provider id in Leviath.
+const META: &str = "meta";
 use crate::capability::{ModelRoute, ProviderAuth, ProviderInfo};
 
 fn model(provider: &str, id: &str, inputs: &[&str], outputs: &[&str], on: bool) -> ModelInfo {
@@ -81,7 +83,7 @@ fn route(provider: &str, model: &str) -> StagePick {
 fn with<T>(run: impl FnOnce(&Catalog<'_>) -> T) -> T {
     let models = models();
     let providers = providers();
-    let order = vec!["openai".to_string(), META.to_string()];
+    let order = vec![META.to_string(), "openai".to_string()];
     run(&Catalog {
         models: &models,
         providers: &providers,
@@ -127,30 +129,11 @@ fn candidates_are_every_model_that_handles_the_type() {
     with(|catalog| {
         let ids = |list: Vec<ModelInfo>| list.into_iter().map(|m| m.model).collect::<Vec<_>>();
         assert_eq!(
-            ids(candidates(
-                "image/png",
-                Direction::Write,
-                Scope::Agent,
-                catalog
-            )),
-            vec!["gpt-image-2", "muse-image-1.0"]
+            ids(candidates("image/png", Direction::Write, catalog)),
+            vec!["muse-image-1.0", "gpt-image-2"]
         );
         assert_eq!(
-            ids(candidates(
-                "image/png",
-                Direction::Write,
-                Scope::InApp,
-                catalog
-            )),
-            vec!["muse-image-1.0"]
-        );
-        assert_eq!(
-            ids(candidates(
-                "video/*",
-                Direction::Write,
-                Scope::Agent,
-                catalog
-            )),
+            ids(candidates("video/*", Direction::Write, catalog)),
             vec!["veo-3.1-fast"]
         );
     });

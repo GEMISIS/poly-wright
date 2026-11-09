@@ -104,9 +104,9 @@ pub struct ProjectSpecialist {
     /// The model its stages try first, chosen by the capability check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<ModelRoute>,
-    /// Why a stage runs on a model other than Meta's Muse Spark, the model
+    /// Why a stage runs on models other than PolyWright's role lists, which
     /// every specialist runs on otherwise: the user asked for it, or its
-    /// content needs one. Empty when it runs on Muse alone.
+    /// content needs one. Empty when it runs on the role lists alone.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model_reason: String,
     /// Its Leviath run graph, sent inline with the spawn request. Stored as
@@ -119,6 +119,13 @@ pub struct ProjectSpecialist {
     /// agent saved before stages were declared.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stages: Vec<StageDecl>,
+    /// The role each stage's models were chosen for, where its design named
+    /// one (`model_role`), and the stage a review stage judges: a dispatch
+    /// re-partitions a review's models by what is connected
+    /// ([`crate::capability::roles::repartition`]). Empty for an agent saved
+    /// before roles, or one whose stages name their own models.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<crate::capability::roles::StageRole>,
     /// When it was accepted.
     pub created_at: DateTime<Utc>,
 }
@@ -333,6 +340,7 @@ mod tests {
                 "ratio": 0.5,
             }),
             stages: Vec::new(),
+            roles: Vec::new(),
             created_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
         }
     }

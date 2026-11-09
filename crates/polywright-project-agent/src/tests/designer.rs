@@ -29,6 +29,7 @@ use crate::panels::{OUTSIDE, PANEL_DESIGNER};
 /// The catalog's panel designer, as the fakes run it.
 pub(crate) fn designer() -> SpecialistDefinition {
     SpecialistDefinition {
+        roles: Vec::new(),
         id: PANEL_DESIGNER.to_string(),
         name: "Panel designer".to_string(),
         description: "designs panels".to_string(),
@@ -189,6 +190,13 @@ fn a_new_project_s_designer_writes_its_starting_panels_which_land_with_its_task(
     );
     // Its graph serves it the context tools.
     assert_eq!(request.graph["mcp_servers"][0]["name"], "items");
+    // The store's reads go unasked. This rig's stub graph allows no write
+    // and no look, so neither is in its launch's allow; the shipped graph
+    // allows the look, which never asks (held to it in context_mcp's
+    // tests).
+    let allows = |tool: &str| request.allow.iter().any(|allowed| allowed == tool);
+    assert!(allows("items__find_items"), "{:?}", request.allow);
+    assert!(!allows("items__look_panel"), "{:?}", request.allow);
     // The Panels step follows its stages.
     for stage in ["write", "summary"] {
         h.rig.backend.emit(

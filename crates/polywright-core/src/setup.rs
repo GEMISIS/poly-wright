@@ -2,15 +2,16 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::capability::ProviderInfo;
+use crate::capability::{ProviderAuth, ProviderInfo};
 use crate::decision::AutonomyLevel;
 use crate::panel::PanelStorage;
-use crate::settings::CredentialSource;
 
 /// Where an API key was found.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum KeyOrigin {
+    /// Leviath's own credentials file.
+    LeviathFile,
     /// Leviath's item in the OS credential store.
     LeviathKeychain,
     /// PolyWright's own item in the OS credential store.
@@ -19,15 +20,62 @@ pub enum KeyOrigin {
     Environment(String),
 }
 
-/// Whether the model API key is available.
+/// What PolyWright found for one provider's credential. Lives here, in the
+/// lower crate, so the report and the backend's credential provider share it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum ProviderCredential {
+    /// Nothing is set up for the provider.
+    Missing {
+        /// What the user can do about it.
+        detail: String,
+    },
+    /// An API key is available.
+    Key {
+        /// Where it was found.
+        origin: KeyOrigin,
+    },
+    /// A browser sign-in is granted.
+    Grant {
+        /// The signed-in account, when Leviath knows it.
+        account: Option<String>,
+        /// The subscription plan, when Leviath knows it.
+        plan: Option<String>,
+    },
+    /// The credential store refused or is locked.
+    StoreUnavailable {
+        /// What the store said.
+        detail: String,
+    },
+}
+
+/// One provider as the Setup panel shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CredentialStatus {
-    /// Where PolyWright looks for the key.
-    pub source: CredentialSource,
-    /// Where the key was found, or `None` when there is none.
-    pub found: Option<KeyOrigin>,
-    /// What the user can do about a missing key, or a note about the one found.
-    pub detail: String,
+pub struct ProviderReport {
+    /// Leviath's id for the provider.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
+    /// How it proves who the user is.
+    pub auth: ProviderAuth,
+    /// Whether it is connected.
+    pub state: ProviderCredential,
+    /// Whether it is the provider the Project Agent runs on.
+    pub is_default: bool,
+    /// Whether it is connected and in Leviath's provider preference, so
+    /// specialists can run on it.
+    pub is_ready_for_specialists: bool,
+}
+
+/// Where one provider stands in Leviath's preference for specialists.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SpecialistStanding {
+    /// Leviath's id for the provider.
+    pub provider: String,
+    /// The name to show.
+    pub name: String,
+    /// Where it stands.
+    pub standing: ProviderPreference,
 }
 
 /// Whether Leviath is installed and usable.
@@ -55,7 +103,31 @@ pub enum BackendStatus {
         /// What to do about it.
         remedy: String,
     },
+    /// Installed and able to start its servers, but with no provider it can
+    /// run specialists on yet. PolyWright can still hand it a key or a
+    /// sign-in, which is how a fresh Leviath gets its first provider.
+    NeedsProvider {
+        /// What is missing, in PolyWright's words once the report is built.
+        problem: String,
+        /// What to do about it.
+        remedy: String,
+    },
 }
+
+impl BackendStatus {
+    /// Whether the backend can start a settings server: it is ready, or it
+    /// only lacks a provider. A key or a sign-in can reach it then.
+    pub fn serves(&self) -> bool {
+        matches!(self, Self::Ready { .. } | Self::NeedsProvider { .. })
+    }
+}
+
+/// The problem a Leviath too old for PolyWright's provider settings shows
+/// as, a setup item of its own.
+pub const LEVIATH_OUTDATED: &str = "Update Leviath (lev) to use providers in PolyWright";
+
+/// What to do about a `lev` too old for PolyWright.
+pub const LEVIATH_UPDATE_REMEDY: &str = "Update Leviath from main: in your Leviath checkout, run `git pull && cargo install --path crates/leviath-cli --locked`, then check again.";
 
 /// Where a provider stands in Leviath's provider preference, which decides
 /// what a specialist's bare model name (one with no provider) runs on. The
@@ -117,15 +189,52 @@ impl ProviderPreference {
     }
 }
 
+/// What one change to Leviath's provider preference came to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PreferenceChange {
+    /// Where the provider asked about stands afterwards.
+    pub standing: ProviderPreference,
+    /// The providers PolyWright put into the preference in this change,
+    /// which the caller records in
+    /// [`UserSettings::preferred_by_polywright`](crate::settings::UserSettings::preferred_by_polywright)
+    /// so a later change may reorder them, and only them.
+    pub added: Vec<String>,
+}
+
+impl PreferenceChange {
+    /// A change that added nothing and left the provider at `standing`.
+    pub fn unchanged(standing: ProviderPreference) -> Self {
+        Self {
+            standing,
+            added: Vec::new(),
+        }
+    }
+}
+
+/// What taking a provider out of Leviath's provider preference came to,
+/// decided from Leviath's state after its key or sign-in was taken away.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Withdrawal {
+    /// The provider is gone from Leviath (no key from any source, not
+    /// signed in), so it left the preference. `false` when Leviath can
+    /// still use it, such as a key an environment variable gives, and
+    /// nothing changed.
+    pub removed: bool,
+    /// The provider PolyWright made the default in its place, which the
+    /// caller records as PolyWright's.
+    pub promoted: Option<String>,
+}
+
 /// Everything the Setup panel shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupReport {
-    /// The model API key.
-    pub credentials: CredentialStatus,
     /// Leviath, which runs specialist tasks.
     pub backend: BackendStatus,
-    /// The model the Project Agent uses.
-    pub model: String,
+    /// The model the user chose for every job, or `None` when PolyWright
+    /// picks (see
+    /// [`UserSettings::model_override`](crate::settings::UserSettings::model_override)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<String>,
     /// Whether the project has a `.polywright/` directory yet.
     pub project_state: bool,
     /// Whether the project folder is the root of a git repository: optional,
@@ -158,10 +267,6 @@ pub struct SetupReport {
     /// [`UserSettings::run_without_asking`](crate::settings::UserSettings::run_without_asking)).
     #[serde(default)]
     pub run_without_asking: bool,
-    /// Where the user's Meta key stands in Leviath's provider preference,
-    /// which decides whether specialists can run on it.
-    #[serde(default)]
-    pub meta_preference: ProviderPreference,
     /// Where the user keeps new panels' files by default (see
     /// [`UserSettings::panel_storage`](crate::settings::UserSettings::panel_storage)).
     #[serde(default)]
@@ -170,6 +275,19 @@ pub struct SetupReport {
     /// [`UserSettings::commit_landed`](crate::settings::UserSettings::commit_landed)).
     #[serde(default)]
     pub commit_landed: bool,
+    /// Whether any provider is connected, hidden ones included, so the
+    /// Project Agent can talk. It never says which.
+    #[serde(default)]
+    pub connected: bool,
+    /// Every provider PolyWright shows, with what was found for each.
+    #[serde(default)]
+    pub providers: Vec<ProviderReport>,
+    /// The provider the Project Agent runs on.
+    #[serde(default = "crate::settings::default_provider")]
+    pub default_provider: String,
+    /// Where each shown provider stands for specialists.
+    #[serde(default)]
+    pub specialists: Vec<SpecialistStanding>,
 }
 
 /// What a report from before a field was known says: show it.
@@ -181,17 +299,40 @@ fn shown() -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_backend_serves_when_ready_or_only_short_of_a_provider() {
+        let ready = BackendStatus::Ready {
+            version: "lev 1.0.0".to_string(),
+        };
+        let needs_provider = BackendStatus::NeedsProvider {
+            problem: "none".to_string(),
+            remedy: "connect one".to_string(),
+        };
+        let attention = BackendStatus::NeedsAttention {
+            problem: "old".to_string(),
+            remedy: "update".to_string(),
+        };
+        let missing = BackendStatus::NotInstalled {
+            hint: "install".to_string(),
+        };
+        assert!(ready.serves());
+        assert!(needs_provider.serves());
+        assert!(!attention.serves());
+        assert!(!missing.serves());
+        assert!(!BackendStatus::Unknown.serves());
+        assert_eq!(
+            LEVIATH_UPDATE_REMEDY,
+            "Update Leviath from main: in your Leviath checkout, run `git pull && cargo install \
+             --path crates/leviath-cli --locked`, then check again."
+        );
+    }
+
     fn report() -> SetupReport {
         SetupReport {
-            credentials: CredentialStatus {
-                source: CredentialSource::Leviath,
-                found: Some(KeyOrigin::Environment("META_AI_API_KEY".to_string())),
-                detail: "found in the environment".to_string(),
-            },
             backend: BackendStatus::Ready {
                 version: "lev 0.6.4".to_string(),
             },
-            model: "muse-spark-1.3".to_string(),
+            model_override: Some("openai/gpt-4.1".to_string()),
             project_state: true,
             git_repo: false,
             show_version_control: true,
@@ -200,11 +341,28 @@ mod tests {
             autonomy_from_project: true,
             default_autonomy: AutonomyLevel::Autonomous,
             run_without_asking: true,
-            meta_preference: ProviderPreference::LeftOut {
-                preference: vec!["anthropic".to_string()],
-            },
             panel_storage: PanelStorage::Local,
             commit_landed: true,
+            connected: true,
+            providers: vec![ProviderReport {
+                id: "codex".to_string(),
+                name: "ChatGPT (OpenAI)".to_string(),
+                auth: ProviderAuth::SignIn,
+                state: ProviderCredential::Grant {
+                    account: Some("me@example.com".to_string()),
+                    plan: None,
+                },
+                is_default: false,
+                is_ready_for_specialists: true,
+            }],
+            default_provider: "codex".to_string(),
+            specialists: vec![SpecialistStanding {
+                provider: "codex".to_string(),
+                name: "ChatGPT (OpenAI)".to_string(),
+                standing: ProviderPreference::Preferred {
+                    made_default: false,
+                },
+            }],
         }
     }
 
@@ -238,10 +396,14 @@ mod tests {
             "autonomy_from_project",
             "default_autonomy",
             "run_without_asking",
-            "meta_preference",
             "panel_storage",
             "commit_landed",
             "show_version_control",
+            "connected",
+            "model_override",
+            "providers",
+            "default_provider",
+            "specialists",
         ] {
             fields.remove(field);
         }
@@ -253,11 +415,53 @@ mod tests {
                 autonomy_from_project: false,
                 default_autonomy: AutonomyLevel::Balanced,
                 run_without_asking: false,
-                meta_preference: ProviderPreference::Unknown,
                 panel_storage: PanelStorage::Committed,
                 commit_landed: false,
+                connected: false,
+                model_override: None,
+                providers: Vec::new(),
+                default_provider: "openrouter".to_string(),
+                specialists: Vec::new(),
                 ..report()
             }
+        );
+    }
+
+    #[test]
+    fn an_unchanged_preference_added_nothing() {
+        let change = PreferenceChange::unchanged(ProviderPreference::NotSetUp);
+        assert_eq!(change.standing, ProviderPreference::NotSetUp);
+        assert!(change.added.is_empty());
+    }
+
+    #[test]
+    fn every_credential_state_reads_as_its_state() {
+        let all = [
+            ProviderCredential::Missing {
+                detail: "add a key".to_string(),
+            },
+            ProviderCredential::Key {
+                origin: KeyOrigin::LeviathFile,
+            },
+            ProviderCredential::Grant {
+                account: None,
+                plan: Some("plus".to_string()),
+            },
+            ProviderCredential::StoreUnavailable {
+                detail: "locked".to_string(),
+            },
+        ];
+        for state in all {
+            let json = serde_json::to_value(&state).unwrap();
+            assert!(json["state"].is_string());
+            assert_eq!(
+                serde_json::from_value::<ProviderCredential>(json).unwrap(),
+                state
+            );
+        }
+        assert_eq!(
+            serde_json::to_value(KeyOrigin::LeviathFile).unwrap(),
+            "leviath_file"
         );
     }
 

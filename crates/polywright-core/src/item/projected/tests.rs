@@ -53,6 +53,7 @@ fn specialist() -> ProjectSpecialist {
         model_reason: "its content needs one".to_string(),
         graph: json!({"entry": "check"}),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: at(5),
         consumes: Vec::new(),
         produces: Vec::new(),
@@ -80,6 +81,7 @@ fn task(id: &str) -> TaskRecord {
         landing: None,
         resolves: None,
         ambiguous: false,
+        runs_as: None,
     }
 }
 

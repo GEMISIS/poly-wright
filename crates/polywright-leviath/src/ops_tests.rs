@@ -31,12 +31,17 @@ fn every_document_is_valid_against_leviath_s_schema() {
         ("refresh", catalog_ops::REFRESH),
         ("sign in", catalog_ops::SIGN_IN),
         ("provider", catalog_ops::PROVIDER),
+        ("sign out", crate::sign_ins::SIGN_OUT),
+        ("provider states", crate::sign_ins::PROVIDERS),
         ("bundled tools", catalog_ops::BUNDLED_TOOLS),
         ("install tool", catalog_ops::INSTALL_TOOL),
         ("mcp servers", catalog_ops::MCP_SERVERS),
         ("mime rows", catalog_ops::MIME_ROWS),
         ("upsert mime row", catalog_ops::UPSERT_MIME_ROW),
         ("workers", crate::workers::WORKERS),
+        ("blueprints", crate::blueprints::BLUEPRINTS),
+        ("create blueprint", crate::blueprints::CREATE_BLUEPRINT),
+        ("update blueprint", crate::blueprints::UPDATE_BLUEPRINT),
         ("region", crate::inspect::REGION),
         ("stage times", crate::inspect::STAGE_TIMES),
         ("send message", crate::messages::SEND),
@@ -139,7 +144,16 @@ fn the_runs_below_a_run_read_with_it() {
         read.below,
         Some(Below {
             total: 3,
-            results: vec![RunId { id: "r2".into() }, RunId { id: "r3".into() }],
+            results: vec![
+                RunId {
+                    id: "r2".into(),
+                    open_interaction: None
+                },
+                RunId {
+                    id: "r3".into(),
+                    open_interaction: None
+                }
+            ],
         })
     );
 }

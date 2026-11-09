@@ -62,7 +62,7 @@ pub(crate) fn overview(ui: &mut Ui, draft: &mut ProjectSpecialist) {
         ui.add_space(space::S12);
         label(ui, "WHY THESE MODELS");
         TextArea::new(&mut draft.model_reason, "Why it uses its models")
-            .placeholder("Why a stage runs on a model other than Muse Spark")
+            .placeholder("Why a stage runs on models other than PolyWright's role lists")
             .rows(2, 5)
             .show(ui);
     });

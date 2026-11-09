@@ -132,15 +132,7 @@ fn the_conflict_resolver_is_a_well_formed_inline_graph() {
     // Model order and effort are authored in the graph; nothing names a
     // provider, a compaction model or a file, and every name is ASCII.
     for stage in stages(graph) {
-        assert_eq!(
-            stage["model"],
-            expected_stage_model(
-                CONFLICT_RESOLVER_ID,
-                stage["name"].as_str().expect("a stage name")
-            ),
-            "{}",
-            stage["name"]
-        );
+        assert_stage_model(&catalog.conflict_resolver, stage);
         let cap = match &stage["mode"]["fan_out"] {
             Value::Null => &stage["max_iterations"],
             fan_out => &fan_out["max_attempts"],

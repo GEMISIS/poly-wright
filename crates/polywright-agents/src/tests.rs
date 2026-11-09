@@ -17,6 +17,7 @@ use polywright_backend::tools::{
     TASK_STATUS, TaskStatusArgs, WorkflowStep,
 };
 use polywright_backend::{AgentCatalog, SpecialistDefinition, ToolSpec};
+use polywright_core::capability::roles::{Role, StageRole};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use polywright_core::report::{Outcome, Verified};
@@ -26,6 +27,7 @@ use serde_json::{Map, Value, json};
 
 use super::*;
 
+mod blueprints;
 mod caps;
 mod explorer;
 mod resolver;
@@ -1328,55 +1330,166 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
 
 // ── Specialists ──────────────────────────────────────────────────────────────
 
-/// Model order is authored in each bundled blueprint: hard reasoning stages
-/// prefer Wonder, with Spark as the explicit fallback; straightforward stages
-/// use Spark alone. No stage allows an implicit user default.
-fn expected_stage_model(id: &str, name: &str) -> Value {
-    let wonder = match id {
-        AGENT_CREATOR_ID => ["study", "plan", "review"].contains(&name),
-        CODER_ID => ["discover", "review", "error_recovery"].contains(&name),
-        CONFLICT_RESOLVER_ID => [
-            "resolve",
-            "resolve_file",
-            "review",
-            "resolve_stale",
-            "resolve_held",
-            "error_recovery",
-        ]
-        .contains(&name),
-        INVESTIGATOR_ID => name == "investigate",
-        PANEL_DESIGNER_ID => name == "plan",
-        PROJECT_EXPLORER_ID => name == "explore",
-        PROVIDER_SCOUT_ID => name == "research",
-        SCAFFOLDER_ID => ["plan", "verify", "error_recovery"].contains(&name),
-        MODEL_DESIGNER_ID => ["design", "review"].contains(&name),
-        _ => false,
-    };
-    let effort = match id {
-        CODER_ID if ["review", "error_recovery"].contains(&name) => "high",
-        CONFLICT_RESOLVER_ID
-            if [
-                "resolve",
-                "resolve_file",
-                "review",
-                "resolve_stale",
-                "resolve_held",
-                "error_recovery",
-            ]
-            .contains(&name) =>
-        {
-            "high"
+/// How one stage of a built-in graph is set up: the role its models come
+/// from, the stage it reviews when it is a review, its effort, and the
+/// context settings that shape what its model is sent.
+struct StageSetup {
+    role: Role,
+    reviews: Option<&'static str>,
+    effort: &'static str,
+    hide: &'static [&'static str],
+    reset: &'static [&'static str],
+}
+
+/// A stage with no context settings.
+const fn setup(role: Role, reviews: Option<&'static str>, effort: &'static str) -> StageSetup {
+    StageSetup {
+        role,
+        reviews,
+        effort,
+        hide: &[],
+        reset: &[],
+    }
+}
+
+/// Every stage of every built-in graph, in one table: strong models and more
+/// effort where a stage's output decides the result or guards it, fast ones
+/// where a stage only copies structured regions into its answer.
+fn expected_stage(id: &str, name: &str) -> StageSetup {
+    use Role::{Defined, Design, Fast, Open, Review};
+    match (id, name) {
+        (AGENT_CREATOR_ID, "study" | "plan") => setup(Open, None, "medium"),
+        (AGENT_CREATOR_ID, "review") => setup(Review, Some("plan"), "medium"),
+        // One whole SpecialistDraft, read from regions alone.
+        (AGENT_CREATOR_ID, "design") => StageSetup {
+            reset: &["conversation"],
+            ..setup(Defined, None, "medium")
+        },
+        (BUG_FILER_ID, "file") => setup(Defined, None, "low"),
+        (BUG_FILER_ID, "report") => setup(Fast, None, "low"),
+        (CODER_ID, "discover" | "plan") => setup(Open, None, "medium"),
+        (CODER_ID, "implement") => setup(Defined, None, "low"),
+        // discover's probes are settled into `discovery` and `workflow`;
+        // `test_results` stays in view as the evidence implement's claims
+        // are checked against.
+        (CODER_ID, "review") => StageSetup {
+            hide: &["scratch"],
+            ..setup(Review, Some("implement"), "high")
+        },
+        (CODER_ID, "reassess" | "error_recovery") => setup(Open, None, "high"),
+        // Its bindings and verified fields are extracted, not summarised.
+        (CODER_ID, "summary") => setup(Defined, None, "low"),
+        (CONFLICT_RESOLVER_ID, "triage" | "split") => setup(Defined, None, "low"),
+        (CONFLICT_RESOLVER_ID, "resolve" | "resolve_file" | "resolve_stale" | "resolve_held") => {
+            setup(Open, None, "high")
         }
-        SCAFFOLDER_ID if ["plan", "verify", "error_recovery"].contains(&name) => "high",
-        _ if wonder => "medium",
-        _ => "low",
+        // The one stage that reads each worker's merged file before it lands.
+        (CONFLICT_RESOLVER_ID, "review") => setup(Review, Some("resolve_file"), "medium"),
+        (CONFLICT_RESOLVER_ID, "error_recovery") => setup(Open, None, "medium"),
+        (CONFLICT_RESOLVER_ID, "report") => setup(Fast, None, "low"),
+        (INVESTIGATOR_ID, "investigate") => setup(Open, None, "medium"),
+        (INVESTIGATOR_ID, "report") => setup(Fast, None, "low"),
+        (JOB_DERIVER_ID, "study") => setup(Open, None, "medium"),
+        (JOB_DERIVER_ID, "jobs") => setup(Fast, None, "low"),
+        (MODEL_DESIGNER_ID, "design") => setup(Open, None, "medium"),
+        (MODEL_DESIGNER_ID, "review") => StageSetup {
+            reset: &["findings"],
+            ..setup(Review, Some("design"), "medium")
+        },
+        (MODEL_DESIGNER_ID, "done") => setup(Fast, None, "low"),
+        (PANEL_DESIGNER_ID, "plan" | "write_panel") => setup(Design, None, "medium"),
+        (PANEL_DESIGNER_ID, "write") => StageSetup {
+            hide: &["guide", "reading"],
+            ..setup(Defined, None, "low")
+        },
+        (PANEL_DESIGNER_ID, "summary") => StageSetup {
+            hide: &["guide", "reading"],
+            reset: &["conversation"],
+            ..setup(Fast, None, "low")
+        },
+        (PROJECT_EXPLORER_ID, "explore") => setup(Open, None, "medium"),
+        (PROJECT_EXPLORER_ID, "map") => setup(Defined, None, "low"),
+        (PROVIDER_SCOUT_ID, "research") => setup(Open, None, "medium"),
+        // Its report can carry a whole provider script the user then runs.
+        (PROVIDER_SCOUT_ID, "report") => setup(Defined, None, "medium"),
+        (SCAFFOLDER_ID, "plan") => setup(Open, None, "medium"),
+        (SCAFFOLDER_ID, "build") => setup(Defined, None, "low"),
+        (SCAFFOLDER_ID, "verify") => setup(Review, Some("build"), "high"),
+        (SCAFFOLDER_ID, "error_recovery") => setup(Open, None, "high"),
+        (SCAFFOLDER_ID, "summary") => setup(Fast, None, "low"),
+        _ => panic!("{id} {name}: no expected setup"),
+    }
+}
+
+/// `stage` of `definition` holds the models of its role, bare and with no
+/// provider, and nothing of the role words that Leviath would refuse.
+fn assert_stage_model(definition: &SpecialistDefinition, stage: &Value) {
+    let id = definition.id.as_str();
+    let name = stage["name"].as_str().expect("a stage name");
+    let StageSetup {
+        role,
+        reviews,
+        effort,
+        hide,
+        reset,
+    } = expected_stage(id, name);
+    let at = format!("{id} {name}");
+    let table = polywright_core::capability::roles::table();
+    let expected: Vec<Value> = match reviews {
+        None => table.entries(role),
+        Some(reviewed) => {
+            let author = stages(&definition.graph)
+                .iter()
+                .find(|other| other["name"] == reviewed)
+                .expect("the reviewed stage");
+            let head = author["model"]["models"][0]["model"]
+                .as_str()
+                .expect("a head");
+            table
+                .reviewer_list(table.family_of(head))
+                .iter()
+                .map(|model| json!({"model": model.id}))
+                .collect()
+        }
     };
-    let models = if wonder {
-        json!([{"model": "muse-wonder-1.0"}, {"model": MUSE_MODEL}])
-    } else {
-        json!([{"model": MUSE_MODEL}])
+    assert_eq!(stage["model"]["models"], json!(expected), "{at}");
+    for entry in expected {
+        let model = entry["model"].as_str().expect("a bare model");
+        assert_eq!(
+            entry.as_object().map(Map::len),
+            Some(1),
+            "{at}: only a model"
+        );
+        assert!(
+            !model.contains('/') && !model.starts_with("meta"),
+            "{at}: {model}"
+        );
+        assert!(!model.contains("-contributor"), "{at}: {model}");
+    }
+    assert_eq!(stage["model"]["allow_user_default"], false, "{at}");
+    assert_eq!(stage["model"]["effort"], effort, "{at}");
+    let listed = |key: &str| -> Vec<&str> {
+        stage
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default()
     };
-    json!({"models": models, "allow_user_default": false, "effort": effort})
+    assert_eq!(listed("hide"), hide, "{at}: hide");
+    assert_eq!(listed("reset"), reset, "{at}: reset");
+    assert!(
+        stage.get("role").is_none()
+            && stage.get("model_role").is_none()
+            && stage.get("reviews").is_none(),
+        "{at}"
+    );
+    let recorded = StageRole {
+        stage: name.to_string(),
+        role,
+        reviews: reviews.map(str::to_string),
+    };
+    assert!(definition.roles.contains(&recorded), "{at}: not in roles");
+    assert!(!stage["model"].to_string().contains("provider"), "{at}");
 }
 
 fn specialist<'a>(catalog: &'a AgentCatalog, id: &str) -> &'a SpecialistDefinition {
@@ -1620,13 +1733,7 @@ fn every_graph_is_a_well_formed_inline_graph() {
         // The blueprint authors its exact model preference order, with no
         // implicit user default standing in behind it.
         for stage in stages(graph) {
-            assert_eq!(
-                stage["model"],
-                expected_stage_model(&s.id, stage["name"].as_str().expect("a stage name")),
-                "{id}: {} names {}",
-                stage["name"],
-                stage["model"]
-            );
+            assert_stage_model(s, stage);
             // A fan-out stage is capped by how often it is asked to fan
             // out; Leviath ignores its max_iterations.
             let cap = match &stage["mode"]["fan_out"] {
@@ -2384,7 +2491,27 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
             .expect("a literal seed"),
     )
     .expect("the example is JSON");
-    assert_eq!(example, specialist(&catalog, INVESTIGATOR_ID).graph);
+    // The example shows the role form, which expands to the shipped graph.
+    let investigator = specialist(&catalog, INVESTIGATOR_ID);
+    assert!(
+        stages(&example)
+            .iter()
+            .all(|stage| stage.get("model_role").is_some())
+    );
+    let mut expanded = example;
+    let roles = polywright_core::capability::roles::expand(&mut expanded).expect("expands");
+    assert_eq!(expanded, investigator.graph);
+    assert_eq!(roles, investigator.roles);
+    let given = graph["layout"]["regions"]
+        .as_array()
+        .expect("regions")
+        .iter()
+        .find(|r| r["name"] == "roles")
+        .expect("a roles region");
+    assert_eq!(
+        given["seed"]["literal"],
+        polywright_core::capability::roles::table().words()
+    );
     let prompt = terminal(graph)["system_prompt"].as_str().expect("a prompt");
     let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
     for phrase in [
@@ -2392,7 +2519,7 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         "Never \"allow\" the shell",
         "Leviath's built-in tools only",
         "task (also \"required\": true), constraints, acceptance, project, request, autonomy",
-        "explicitly order the models each stage may use",
+        "give each text stage a role and let PolyWright fill in its ranked models",
         "model_reason: briefly explain why the ordered models and effort fit the",
         "declare the ordered candidates and effort explicitly in the stage's `model` block",
         "stages that build, change files or report never ask",
@@ -2830,6 +2957,11 @@ fn the_working_agents_report_what_they_changed_beyond_their_focus() {
     let summary = terminal(coder);
     let prompt = summary["system_prompt"].as_str().expect("a prompt");
     assert!(prompt.contains("- beyond_focus: each file you changed outside `focus`"));
+    // Caveats are about this change only, never the discussion again.
+    assert!(prompt.contains("- caveats: only what the user must act on or know about THIS change"));
+    assert!(
+        prompt.contains("Never restate the request, the\n  task, the discussion or earlier chat")
+    );
     let fields = &summary["output"]["schema"]["properties"];
     assert_eq!(
         fields["beyond_focus"]["items"]["required"],
@@ -3009,19 +3141,14 @@ fn every_stage_of_every_graph_uses_its_authored_model_order() {
                 s.id,
                 stage["name"]
             );
-            assert_eq!(
-                stage["model"],
-                expected_stage_model(&s.id, stage["name"].as_str().expect("a stage name")),
-                "{} {}: names {}",
-                s.id,
-                stage["name"],
-                stage["model"]
-            );
+            assert_stage_model(s, stage);
         }
-        let words = serde_json::to_string(&s.graph).expect("a graph serializes");
-        for vendor in ["claude", "gpt-", "gemini"] {
-            assert!(!words.contains(vendor), "{}: mentions {vendor}", s.id);
-        }
+        assert_eq!(
+            s.roles.len(),
+            stages(&s.graph).len(),
+            "{}: every stage has a role",
+            s.id
+        );
     }
 }
 
@@ -3551,6 +3678,7 @@ fn every_agent_creator_run_of_a_project_shares_its_stable_head() {
             "architecture",
             "tree",
             "examples",
+            "roles",
         ]
     );
     // What one run is for follows the head, ahead of what the run writes.
@@ -3601,11 +3729,21 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     ] {
         assert!(words.contains(phrase), "{phrase:?} in {words}");
     }
-    // Its answer is the panel's id and title, never its spec.
+    // Its answer is the panel's id and title, never its spec, with what
+    // its brief asked for that the panel leaves out.
     let schema = &writer["output"]["schema"];
     assert_eq!(
         properties(schema),
-        BTreeSet::from(["id".to_string(), "title".to_string()])
+        BTreeSet::from([
+            "id".to_string(),
+            "title".to_string(),
+            "left_out".to_string()
+        ])
+    );
+    let words = writer["system_prompt"].as_str().unwrap();
+    assert!(
+        words.contains("never drop it\n   silently: add \"left_out\""),
+        "{words}"
     );
     check(
         schema,
@@ -3616,6 +3754,8 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     assert_eq!(schema["properties"]["id"]["pattern"], "^[a-z0-9-]{1,64}$");
     // It writes no file of its own, and only the plan stage asks the user.
     assert_eq!(graph["tool_permissions"]["write_file"], "deny");
+    // Its look only draws and judges a preview, so it never asks.
+    assert_eq!(graph["tool_permissions"]["items__look_panel"], "allow");
     assert!(tools_of(designer_stage(graph, "plan")).contains(&"ask_user_choice"));
     assert!(
         !tools_of(writer)

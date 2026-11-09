@@ -802,7 +802,10 @@ fn listing(total: u32, ids: &[&str]) -> Below {
         total,
         results: ids
             .iter()
-            .map(|id| crate::ops::RunId { id: id.to_string() })
+            .map(|id| crate::ops::RunId {
+                id: id.to_string(),
+                open_interaction: None,
+            })
             .collect(),
     }
 }
@@ -901,4 +904,246 @@ fn only_a_refused_submission_is_reported() {
             keys: Vec::new()
         }]
     );
+}
+
+fn worker_spawn(run: &str, parent: &str) -> Frame {
+    Frame::RunSpawnedEvent {
+        run_id: run.into(),
+        parent_id: Some(parent.into()),
+        blueprint_name: "write_panel".into(),
+        at: None,
+        run: None,
+    }
+}
+
+fn settled(run: &str, id: &str) -> Frame {
+    Frame::InteractionSettledEvent {
+        run_id: run.into(),
+        settled: crate::ops::Settled { id: id.into() },
+    }
+}
+
+#[test]
+fn a_sub_agent_s_question_reaches_the_task_naming_who_asked_and_goes_once_settled() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    feed(&mut tracker, &[worker_spawn("r2", "r1")]);
+    let child_ask = Ask {
+        id: "r2-approve-1".into(),
+        ..ask(AskKind::ToolApproval)
+    };
+    let asked = Frame::InteractionOpenedEvent {
+        run_id: "r2".into(),
+        interaction: Some(child_ask.clone()),
+    };
+    // Asked twice (a replay): reported once.
+    let out = feed(&mut tracker, &[asked.clone(), asked]);
+    let shown = Ask {
+        prompt: "Sub-agent write_panel asks: May I?".into(),
+        ..child_ask
+    };
+    assert_eq!(
+        out,
+        vec![TaskEvent::NeedsInput {
+            task: task(),
+            interaction: interaction(&shown),
+        }]
+    );
+    // The answer goes to the worker's run, not the task's.
+    assert_eq!(tracker.askers().get("r2-approve-1").as_deref(), Some("r2"));
+    assert_eq!(tracker.askers().get("i1"), None);
+    // Settled (twice, and an unknown one): the prompt goes once.
+    let out = feed(
+        &mut tracker,
+        &[
+            settled("r2", "r2-approve-1"),
+            settled("r2", "r2-approve-1"),
+            settled("r2", "never-asked"),
+        ],
+    );
+    assert_eq!(
+        out,
+        vec![TaskEvent::InputSettled {
+            task: task(),
+            interaction: "r2-approve-1".into(),
+        }]
+    );
+    assert_eq!(tracker.askers().get("r2-approve-1"), None);
+    // A question this build cannot read says nothing for a worker.
+    let unreadable = Frame::InteractionOpenedEvent {
+        run_id: "r2".into(),
+        interaction: None,
+    };
+    assert_eq!(feed(&mut tracker, &[unreadable]), Vec::new());
+}
+
+#[test]
+fn a_question_of_a_run_outside_the_task_is_left_out() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let asked = Frame::InteractionOpenedEvent {
+        run_id: "x9".into(),
+        interaction: Some(ask(AskKind::ToolApproval)),
+    };
+    assert_eq!(
+        feed(&mut tracker, &[asked, settled("x9", "i1")]),
+        Vec::new()
+    );
+}
+
+#[test]
+fn the_task_s_own_settled_question_goes_and_is_never_asked_again() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let asked = Frame::InteractionOpenedEvent {
+        run_id: "r1".into(),
+        interaction: Some(ask(AskKind::ToolApproval)),
+    };
+    let out = feed(&mut tracker, &[asked.clone(), settled("r1", "i1"), asked]);
+    assert_eq!(
+        out,
+        vec![
+            TaskEvent::NeedsInput {
+                task: task(),
+                interaction: interaction(&ask(AskKind::ToolApproval)),
+            },
+            TaskEvent::InputSettled {
+                task: task(),
+                interaction: "i1".into(),
+            },
+        ]
+    );
+}
+
+fn reading_stage(stage: &str) -> RunState {
+    RunState {
+        current_stage: Some(StageName { name: stage.into() }),
+        ..record(RunStatus::Running)
+    }
+}
+
+#[test]
+fn a_re_read_that_lags_a_stage_change_never_replays_the_stage_before_it() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let moved = |from: &str, to: &str| Frame::StageTransitionedEvent {
+        run_id: "r1".into(),
+        from: from.into(),
+        to: to.into(),
+    };
+    let running = |stage: &str| TaskEvent::Status {
+        task: task(),
+        status: TaskStatus::Running {
+            stage: Some(stage.into()),
+        },
+    };
+    assert_eq!(
+        tracker.frame(&moved("plan", "discover"), &mut out),
+        Next::Reread
+    );
+    assert_eq!(
+        tracker.frame(&moved("discover", "plan"), &mut out),
+        Next::Reread
+    );
+    // The re-read the change asked for still names the stage before it.
+    tracker.snapshot(&reading_stage("discover"), None, &mut out);
+    let statuses: Vec<&TaskEvent> = out
+        .iter()
+        .filter(|event| matches!(event, TaskEvent::Status { .. }))
+        .collect();
+    assert_eq!(statuses, [&running("discover"), &running("plan")]);
+    // Once frames may have been missed, the read says the stage.
+    out.clear();
+    let dropped = Frame::EventsDroppedEvent { count: 1 };
+    assert_eq!(tracker.frame(&dropped, &mut out), Next::Reread);
+    tracker.snapshot(&reading_stage("write"), None, &mut out);
+    assert_eq!(out, [running("write")]);
+    // And a status frame's stage is a frame's too.
+    out.clear();
+    let status = status_frame("r1", RunStatus::Running, "summary");
+    assert_eq!(tracker.frame(&status, &mut out), Next::Continue);
+    tracker.snapshot(&reading_stage("write"), None, &mut out);
+    assert_eq!(out, [running("summary")]);
+    // A lost stream forgets it.
+    out.clear();
+    tracker.set_stream_lost(true);
+    tracker.set_stream_lost(false);
+    tracker.snapshot(&reading_stage("write"), None, &mut out);
+    assert_eq!(out, [running("write")]);
+}
+
+#[test]
+fn a_framed_stage_stands_in_for_one_read_and_never_past_a_reconnect() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let moved = |to: &str| Frame::StageTransitionedEvent {
+        run_id: "r1".into(),
+        from: "plan".into(),
+        to: to.into(),
+    };
+    let running = |stage: &str| TaskEvent::Status {
+        task: task(),
+        status: TaskStatus::Running {
+            stage: Some(stage.into()),
+        },
+    };
+    tracker.frame(&moved("write"), &mut out);
+    // The read the change asked for lags it; the one after is newer.
+    tracker.snapshot(&reading_stage("plan"), None, &mut out);
+    tracker.snapshot(&reading_stage("review"), None, &mut out);
+    let statuses: Vec<&TaskEvent> = out
+        .iter()
+        .filter(|event| matches!(event, TaskEvent::Status { .. }))
+        .collect();
+    assert_eq!(statuses, [&running("write"), &running("review")]);
+    // plan -> write, then the socket drops once: the read after the
+    // reconnect is newer than the frame, and says where the run got to.
+    out.clear();
+    tracker.frame(&moved("write"), &mut out);
+    tracker.reconnected();
+    tracker.snapshot(&reading_stage("summary"), None, &mut out);
+    assert_eq!(out.last(), Some(&running("summary")), "{out:?}");
+    // A frame naming no stage names none for the read.
+    out.clear();
+    tracker.frame(&moved(""), &mut out);
+    tracker.snapshot(&reading_stage("check"), None, &mut out);
+    assert_eq!(out.last(), Some(&running("check")), "{out:?}");
+}
+
+#[test]
+fn a_sub_agent_s_request_is_learned_from_a_read_when_no_frame_told_of_it() {
+    let mut tracker = Tracker::new(task(), "r1".into());
+    let mut out = Vec::new();
+    let child_ask = Ask {
+        id: "r9-approve-1".into(),
+        ..ask(AskKind::ToolApproval)
+    };
+    // Polling, or a watcher started again: the worker's spawn was never
+    // heard, and its question is only in the read.
+    let below = Below {
+        total: 1,
+        results: vec![crate::ops::RunId {
+            id: "r9".into(),
+            open_interaction: Some(child_ask.clone()),
+        }],
+    };
+    let mut quiet = record(RunStatus::Running);
+    quiet.open_interaction = None;
+    tracker.snapshot(&quiet, Some(&below), &mut out);
+    let shown = Ask {
+        prompt: "Sub-agent r9 asks: May I?".into(),
+        ..child_ask
+    };
+    let needs = TaskEvent::NeedsInput {
+        task: task(),
+        interaction: interaction(&shown),
+    };
+    assert!(out.contains(&needs), "{out:?}");
+    assert_eq!(tracker.askers().get("r9-approve-1").as_deref(), Some("r9"));
+    // Read again: not asked twice; settled, never raised again.
+    out.clear();
+    tracker.snapshot(&quiet, Some(&below), &mut out);
+    assert!(!out.contains(&needs), "{out:?}");
+    feed(&mut tracker, &[settled("r9", "r9-approve-1")]);
+    out.clear();
+    tracker.snapshot(&quiet, Some(&below), &mut out);
+    assert!(!out.contains(&needs), "{out:?}");
+    assert_eq!(tracker.askers().get("r9-approve-1"), None);
 }

@@ -8,16 +8,16 @@
 //! ([`PanelCamera`]): with its bindings
 //! resolved against the project's items as they are, and with every binding
 //! empty. The picture with items is kept as the panel's preview
-//! ([`PREVIEWS_DIR`]). Both go to Muse, with the panel's brief and a
+//! ([`PREVIEWS_DIR`]). Both go to the vision model, with the panel's brief and a
 //! usability rubric ([`RUBRIC`]): layout and hierarchy, the primary action
 //! visible without scrolling, nothing stretched, clipped or overlapping,
 //! guidance when empty, clear labels, and the native editor the brief asks
 //! for.
 //!
-//! Muse answers in fields, by calling a tool whose schema closes them
+//! The vision model answers in fields, by calling a tool whose schema closes them
 //! ([`critique`]): whether the panel is `ok`, and each finding's severity,
 //! the component it is about, what it asks for and what to change. A
-//! critique that doesn't hold to it is refused back to Muse and asked
+//! critique that doesn't hold to it is refused back to the vision model and asked
 //! again. A blocking finding (content missing or wrong, an empty or broken
 //! area, something unreadable or overlapping, a control missing, or a
 //! table where an editor belongs) sends the panel back to its writer with
@@ -25,7 +25,7 @@
 //! alignment or naming) is kept with the panel in its task's summary for a
 //! later pass.
 //!
-//! Muse is told what each component on screen takes, by the catalog
+//! The vision model is told what each component on screen takes, by the catalog
 //! ([`shapes`]), and which states are the runtime's: a blocking finding
 //! that asks for what the catalog can't do (a tile map bound to a file, an
 //! agent's status made "live", a pack the component carries already) is
@@ -52,6 +52,7 @@ use panel_spec::presets::PresetLayers;
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, Layout, PanelSpec};
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
+use polywright_core::capability::roles::Role;
 use polywright_core::contain;
 use polywright_core::panel::{PanelStorage, panel_path};
 use polywright_core::worker::ModelSnapshot;
@@ -181,7 +182,7 @@ pub trait PanelCamera: Send + Sync {
     fn shoot(&self, scene: &Scene<'_>, size: [u32; 2]) -> Result<Vec<u8>, String>;
 }
 
-/// The most tokens Muse may spend on a critique, its reasoning included:
+/// The most tokens the vision model may spend on a critique, its reasoning included:
 /// it reasons over two screenshots at length before it answers, and a
 /// budget it spends thinking leaves no answer.
 pub(crate) const LOOK_TOKENS: u32 = 8_000;
@@ -200,7 +201,7 @@ pub(crate) const UNREADABLE: &str = "its spec couldn't be read, so it couldn't b
 /// What a verdict says when there is no camera to draw with.
 pub(crate) const NO_CAMERA: &str = "PolyWright has no camera to draw it with";
 
-/// What Muse is told to look for.
+/// What the vision model is told to look for.
 pub(crate) const RUBRIC: &str = "You review a screenshot of one panel of a desktop app in a \
 1200x800-point window, which the panel fits: what doesn't fit scrolls inside its component. \
 First with the project's items, then with no items. The panel already passed \
@@ -300,18 +301,18 @@ pub(crate) fn shapes(spec: &PanelSpec, catalog: &Catalog) -> String {
     lines.join("\n")
 }
 
-/// What a look says when Muse took longer than its budget.
-pub(crate) const TOO_SLOW: &str = "Muse didn't answer in time";
+/// What a look says when the vision model took longer than its budget.
+pub(crate) const TOO_SLOW: &str = "The vision model didn't answer in time";
 
 /// The most of a reply that isn't a critique a verdict quotes.
 const QUOTED: usize = 160;
 
-/// Why Muse's reply `text` is no critique, quoting its start.
+/// Why the vision model's reply `text` is no critique, quoting its start.
 pub(crate) fn unparsed(text: &str) -> String {
     let text = text.trim();
     if text.is_empty() {
         return format!(
-            "Muse answered with no text: its {LOOK_TOKENS} tokens may have gone to its reasoning"
+            "The vision model answered with no text: its {LOOK_TOKENS} tokens may have gone to its reasoning"
         );
     }
     let quoted: String = text.chars().take(QUOTED).collect();
@@ -320,7 +321,7 @@ pub(crate) fn unparsed(text: &str) -> String {
     } else {
         ""
     };
-    format!("Muse's answer wasn't a critique: \"{quoted}{more}\"")
+    format!("The vision model's answer wasn't a critique: \"{quoted}{more}\"")
 }
 
 /// The most parts not made yet a look is told of.
@@ -355,12 +356,12 @@ pub(crate) struct Look {
     service: Arc<Service>,
     /// Draws the panel.
     camera: Arc<dyn PanelCamera>,
-    /// Asks Muse.
+    /// Asks the vision model.
     reasoner: Arc<dyn Reasoner>,
-    /// The model Muse is, as the user chose it.
-    model: String,
-    /// The types it takes.
-    inputs: Vec<String>,
+    /// The models it runs on, best first: the user's pick, then the vision
+    /// role's models a configured provider serves
+    /// ([`crate::own_model::role_models`]).
+    models: Vec<String>,
     /// The project.
     root: PathBuf,
     /// The designer's copy of the project.
@@ -371,7 +372,7 @@ pub(crate) struct Look {
     spec: PanelSpec,
     /// What its writer asked, with the hash of the file to judge.
     request: LookRequest,
-    /// How long asking Muse may take.
+    /// How long asking the vision model may take.
     budget: Duration,
     /// The parts of the project's items not made yet, as
     /// `tileset/pond's tiles` ([`Service::unmade_parts`]).
@@ -380,7 +381,7 @@ pub(crate) struct Look {
 
 impl Service {
     /// Judge the panel `id` a writer asked about with `request`, kept in
-    /// `storage` in the copy at `work`: draw it and ask Muse, on a thread of
+    /// `storage` in the copy at `work`: draw it and ask the vision model, on a thread of
     /// its own. Said at once when there is no camera, or its spec can't be
     /// read.
     pub(crate) fn judge_panel(
@@ -398,14 +399,13 @@ impl Service {
         let Ok(spec) = panel_spec::yaml::parse_panel(&text) else {
             return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, UNREADABLE));
         };
-        let model = self.user_settings().model;
+        let models = self.turn_models(&self.user_settings(), Role::Vision);
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
         let look = Look {
             service: Arc::clone(self),
             camera,
             reasoner: Arc::clone(&self.reasoner),
-            inputs: self.model_inputs(&model),
-            model,
+            models,
             root: self.project.root.clone(),
             work: work.to_path_buf(),
             id: id.to_owned(),
@@ -459,7 +459,7 @@ impl Shots {
         populated.chain([empty]).collect()
     }
 
-    /// What the screenshots are, in order, for Muse.
+    /// What the screenshots are, in order, for the vision model.
     fn said(&self) -> String {
         let tabs: Vec<String> = self
             .populated
@@ -581,7 +581,7 @@ impl Look {
         Ok(Shots { populated, empty })
     }
 
-    /// Muse's verdict on the panel file its request names, drawn as
+    /// The vision model's verdict on the panel file its request names, drawn as
     /// `shots`, within the look's budget; or why there is none.
     fn judge(
         &self,
@@ -612,7 +612,7 @@ impl Look {
         Ok(verdict)
     }
 
-    /// Muse's critique of `shots`, against the panel's brief, as a call of
+    /// The vision model's critique of `shots`, against the panel's brief, as a call of
     /// [`SUBMIT_CRITIQUE`] that holds to its fields; asked again with why,
     /// up to [`CRITIQUE_TRIES`] times, when it doesn't; or why it can't be
     /// had.
@@ -677,8 +677,7 @@ impl Look {
                 context: Vec::new(),
                 history: history.clone(),
                 tools: vec![tool.clone()],
-                model: self.model.clone(),
-                input_types: self.inputs.clone(),
+                models: self.models.clone(),
                 blobs: blobs.clone(),
                 effort: Some("low".to_string()),
                 max_output_tokens: Some(LOOK_TOKENS),
@@ -686,7 +685,8 @@ impl Look {
             };
             let sink = Arc::new(|_| {});
             let outcome = self.reasoner.turn(request, sink).await;
-            let outcome = outcome.map_err(|error| format!("Muse couldn't be asked: {error}"))?;
+            let outcome =
+                outcome.map_err(|error| format!("The vision model couldn't be asked: {error}"))?;
             let (reply, call) = answered(&outcome.items);
             history.extend(outcome.items);
             let Some((id, arguments)) = call else {
@@ -697,7 +697,7 @@ impl Look {
             match critique::read(&arguments, &self.spec, &catalog) {
                 Ok(critique) => return Ok(critique),
                 Err(wrong) => {
-                    why = format!("Muse's critique didn't hold to its fields: {wrong}");
+                    why = format!("The vision model's critique didn't hold to its fields: {wrong}");
                     history.push(TurnItem::ToolResult {
                         id,
                         output: format!(
@@ -713,7 +713,7 @@ impl Look {
     }
 }
 
-/// What Muse's turn `items` said, and its call of [`SUBMIT_CRITIQUE`] with
+/// What the vision model's turn `items` said, and its call of [`SUBMIT_CRITIQUE`] with
 /// the call's id, when it made one.
 fn answered(items: &[TurnItem]) -> (String, Option<(String, serde_json::Value)>) {
     let mut reply = String::new();
@@ -725,6 +725,7 @@ fn answered(items: &[TurnItem]) -> (String, Option<(String, serde_json::Value)>)
                 id,
                 name,
                 arguments,
+                ..
             } if name == SUBMIT_CRITIQUE => call = Some((id.clone(), arguments.clone())),
             _ => {}
         }

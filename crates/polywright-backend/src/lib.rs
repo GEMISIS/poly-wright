@@ -19,18 +19,21 @@ pub mod fake;
 pub mod reasoner;
 pub mod tools;
 
-pub use agent::{AgentCatalog, AgentDefinition, SpecialistDefinition};
+pub use agent::{AgentCatalog, AgentDefinition, ShippedBlueprint, SpecialistDefinition, VERSION};
 pub use backend::{
-    AttachmentContent, Backend, BackendError, Interaction, InteractionAnswer, InteractionKind,
-    McpServer, MimeRows, Parameters, Providers, RunFile, StageTime, TaskAttachment, TaskEvent,
-    TaskRequest, TaskSink, WorkerOutput, github_server,
+    AttachmentContent, Backend, BackendError, BlueprintRef, InstalledBlueprint, Interaction,
+    InteractionAnswer, InteractionKind, McpServer, MimeRows, Parameters, Providers, RunFile,
+    StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput, github_server,
 };
-pub use credentials::{CredentialError, CredentialProvider, SlowRead};
-pub use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin};
+pub use credentials::{
+    CredentialError, CredentialProvider, ProviderSecret, ProviderSecrets, RoutingDefaults,
+    SlowRead, own_only_key,
+};
+pub use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderCredential};
 pub use reasoner::{
-    BlobSource, CancelToken, FetchBlob, Reasoner, ReasonerError, StopReason, ToolSpec, TurnEvent,
-    TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, keyed_region, pinned_region, put,
-    region_text, route,
+    BlobSource, CancelToken, FetchBlob, NOT_CONNECTED, Reasoner, ReasonerError, StopReason,
+    ToolSpec, TurnEvent, TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, keyed_region,
+    pinned_region, put, region_text, route,
 };
 
 /// A boxed, sendable future: what every trait method that can take time returns.

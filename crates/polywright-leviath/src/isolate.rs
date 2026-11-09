@@ -100,6 +100,10 @@ impl Host for IsolatedHost {
     fn make_dir(&self, path: &Path) -> io::Result<()> {
         self.inner.make_dir(path)
     }
+
+    fn sandboxed(&self) -> bool {
+        true
+    }
 }
 
 /// A [`Spawner`] that starts every child in the sandbox's Leviath home.

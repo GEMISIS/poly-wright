@@ -31,6 +31,7 @@ mod about;
 mod agent_editing;
 mod agent_page;
 mod agents;
+mod blueprints;
 mod buttons;
 mod catalog;
 mod common;
@@ -152,6 +153,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(agent_page::scenes());
     scenes.extend(agent_editing::scenes());
     scenes.extend(settings::scenes());
+    scenes.extend(blueprints::scenes());
     scenes.extend(about::scenes());
     scenes.extend(report::scenes());
     scenes.extend(onboarding::scenes());

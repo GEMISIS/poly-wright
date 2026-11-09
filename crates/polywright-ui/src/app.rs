@@ -614,6 +614,10 @@ impl eframe::App for PolyWrightApp {
         self.measure(frame_number, frame.info().cpu_usage);
         web::begin(&ctx, self.services.web_panels.is_some());
         self.launcher_events(now);
+        for url in std::mem::take(&mut self.shell.urls) {
+            // A sign-in the user started finishes in the browser.
+            ctx.open_url(egui::OpenUrl::new_tab(url));
+        }
         let menus = self.menus(&ctx);
         for action in self.commands(&ctx, &menus) {
             self.apply_action(&ctx, action);

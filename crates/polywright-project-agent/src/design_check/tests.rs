@@ -136,15 +136,21 @@ fn only_the_user_s_own_words_ask_for_a_model_never_the_request_s_purpose() {
         .on_models(Ok(vec![crate::tests::kinds::muse()]));
     let mut design: serde_json::Value =
         serde_json::from_str(&draft("mesh-checker", true, &["read_file"])).unwrap();
-    design["graph"]["stages"][0]["model"] =
-        json!({"models": [{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]});
+    let stage = &mut design["graph"]["stages"][0];
+    stage["model"] = json!({"models": [{"model": "muse-spark-1.3"}, {"model": "gpt-5.5"}]});
+    stage
+        .as_object_mut()
+        .map(|stage| stage.remove("model_role"));
     let design = design.to_string();
     let mut asked = asked();
     asked.args.purpose = "Check the game's meshes for holes, on gpt-5.5".to_owned();
     let verdict = unit.service.check_design(&asked, &design);
     assert_eq!(verdict["ok"], false, "{verdict}");
     let reason = verdict["reason"].as_str().unwrap();
-    assert!(reason.contains("Stage 'inspect' names gpt-5.5"), "{reason}");
+    assert!(
+        reason.contains("inspect names muse-spark-1.3, gpt-5.5"),
+        "{reason}"
+    );
     // The user's own words do.
     asked.said = "Check my meshes, on GPT-5.5 please".to_owned();
     let verdict = unit.service.check_design(&asked, &design);

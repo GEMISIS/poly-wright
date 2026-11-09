@@ -106,6 +106,12 @@ pub const PANEL_TOOLS: [&str; 2] = ["check_panel_spec", "write_panel_spec"];
 /// The tool that has a written panel drawn and judged.
 pub const LOOK_TOOL: &str = "look_panel";
 
+/// The panel writer's validator: whether its answer names a panel written.
+pub const WRITTEN_TOOL: &str = "check_written";
+
+/// The panel designer's plan stage's way to plan nothing, saying why.
+pub const NO_PLAN_TOOL: &str = "no_plan";
+
 /// The slice run's one write.
 pub const REPLACE_TOOL: &str = "propose_replacement";
 
@@ -157,7 +163,10 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
         Access::Read => {}
         Access::Slice => names.extend([REPLACE_TOOL, "propose_annotate"]),
         Access::Propose => names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS)),
-        Access::Design => names.extend(PANEL_TOOLS.iter().chain([&LOOK_TOOL])),
+        Access::Design => {
+            let own = [&NO_PLAN_TOOL, &WRITTEN_TOOL, &LOOK_TOOL];
+            names.extend(PANEL_TOOLS.iter().chain(own));
+        }
     }
     names
 }
@@ -186,8 +195,8 @@ pub fn unmark(graph: &mut Value) {
 
 /// `graph` with the store's tools for a run with `access`: the server,
 /// started as `program` for `site`, beside any it declares; each tool
-/// allowed without asking (the desk is the fence) and given to every
-/// stage that already calls tools, but an output stage and one marked to
+/// given to every stage that already calls tools (which may go without
+/// asking is the launch's to say: [`launch_allows`]), but an output stage and one marked to
 /// keep its own ([`OWN_TOOLS`], a mark taken off here). A stage given no
 /// tools (a media model's, which takes none) stays as it is. A stage that
 /// names some of the store's tools gets only those of them.
@@ -202,9 +211,6 @@ pub fn with_context_tools(graph: &mut Value, program: &Path, site: &ContextSite,
         None => graph["mcp_servers"] = json!([server]),
     }
     let names: Vec<String> = tool_names(access).into_iter().map(tool_name).collect();
-    for name in &names {
-        graph["tool_permissions"][name] = json!("allow");
-    }
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     let open = |stage: &&mut Value| stage["mode"] != "output" && stage[OWN_TOOLS] != true;
     for stage in stages.filter(open) {
@@ -422,6 +428,8 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
             answered(notes_next(answer))
         }),
         "write_panel_spec" => write_panel(&run, args),
+        WRITTEN_TOOL => Ok(answered(written::check_written(run.staged.dir(), args))),
+        NO_PLAN_TOOL => Ok(answered(written::no_plan(run.staged.dir(), args))),
         LOOK_TOOL => look_panel(&run, args, LOOK_WAIT),
         REPLACE_TOOL => crate::slice_dispatch::replacement(&run, args)
             .and_then(|(mutations, region, note)| stage_all(&run, mutations, Some(region), note)),
@@ -1037,13 +1045,15 @@ fn write_panel(run: &Run, args: &Value) -> Result<Value, PanelError> {
         return Err(refused);
     }
     if !errors.is_empty() {
+        // Nothing was written: an error, so no writer takes it for a panel.
         let mut answer = json!({"written": false, "errors": errors});
         with_notes(&mut answer, notes);
         let answer = Rounds::new(run.staged.dir()).answer(&file.id, answer, false);
-        return Ok(answered(notes_next(answer)));
+        return Ok(text(notes_next(answer).to_string(), true));
     }
     let path =
         polywright_core::panel::write_panel(root, storage(&run.desk), &file).map_err(failed)?;
+    written::mark(run.staged.dir(), &file.id);
     let shown = path
         .strip_prefix(root)
         .unwrap_or(&path)
@@ -1167,6 +1177,9 @@ mod args;
 mod model;
 mod parts;
 mod specs;
+mod written;
+pub use specs::{is_read_tool, is_two_way_tool, launch_allows};
+pub use written::{NoPlan, left_out_of, no_plan_of, was_written};
 
 #[cfg(test)]
 pub(crate) mod tests;

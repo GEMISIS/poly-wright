@@ -749,7 +749,7 @@ fn found(
     ui.add_space(space::S8);
     let service = match &finding.how {
         ConnectHow::ApiKey { provider, .. } | ConnectHow::SignIn { provider } => {
-            words::service_name(provider)
+            words::service_name(provider).unwrap_or_else(|| "this provider".to_string())
         }
         ConnectHow::Endpoint { name, .. } | ConnectHow::Script { name, .. } => name.clone(),
     };

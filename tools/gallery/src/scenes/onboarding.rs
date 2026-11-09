@@ -4,7 +4,7 @@
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::launcher::{LauncherEvent, LauncherSubject, UserSetup};
-use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderPreference};
+use polywright_core::setup::BackendStatus;
 
 use super::{Launch, Scene};
 use crate::fixtures::{self, new_user, ready_user, runner_missing};
@@ -43,9 +43,23 @@ pub fn scenes() -> Vec<Scene> {
             view_commands,
         ),
         Scene::app("onboarding-key-found", Launch::FirstRun, key_found),
-        Scene::app("onboarding-key-paste", Launch::FirstRun, key_paste),
+        Scene::app(
+            "onboarding-signed-in-found",
+            Launch::FirstRun,
+            signed_in_found,
+        ),
+        Scene::app("onboarding-connect", Launch::FirstRun, key_paste),
         Scene::app("onboarding-key-invalid", Launch::FirstRun, key_invalid),
-        Scene::app("onboarding-key-saved", Launch::FirstRun, key_saved),
+        Scene::app("onboarding-key-refused", Launch::FirstRun, key_refused),
+        Scene::app("onboarding-key-saving", Launch::FirstRun, key_saving),
+        Scene::app("onboarding-signing-in", Launch::FirstRun, signing_in),
+        Scene::app(
+            "onboarding-sign-in-stopped",
+            Launch::FirstRun,
+            sign_in_stopped,
+        ),
+        Scene::app("onboarding-key-not-found", Launch::FirstRun, key_not_found),
+        Scene::app("onboarding-connected", Launch::FirstRun, key_saved),
         Scene::app("onboarding-runner-missing", Launch::FirstRun, runner),
         Scene::app(
             "onboarding-runner-checked",
@@ -53,9 +67,12 @@ pub fn scenes() -> Vec<Scene> {
             runner_checked,
         ),
         Scene::app("onboarding-done", Launch::FirstRun, done),
-        Scene::app("onboarding-meta-left-out", Launch::FirstRun, meta_left_out),
-        Scene::app("onboarding-meta-confirm", Launch::FirstRun, meta_confirm),
-        Scene::app("onboarding-meta-default", Launch::FirstRun, meta_default),
+        Scene::app("onboarding-left-out", Launch::FirstRun, left_out),
+        Scene::app(
+            "onboarding-left-out-confirm",
+            Launch::FirstRun,
+            left_out_confirm,
+        ),
         Scene::app("gate-key", Launch::Returning, gate_key),
         Scene::app("gate-runner", Launch::Returning, gate_runner),
     ]
@@ -178,11 +195,13 @@ fn view_commands(stage: &mut Stage) {
     stage.settle();
 }
 
-/// The user's setup with a key found and the task runner as `runner`.
+/// The user's setup with an OpenRouter key found and the task runner as
+/// `runner`.
 fn with_key(runner: BackendStatus) -> UserSetup {
     UserSetup {
         task_runner: runner,
-        credentials: ready_user().credentials,
+        connected: true,
+        providers: ready_user().providers,
         ..new_user()
     }
 }
@@ -206,25 +225,83 @@ fn key_paste(stage: &mut Stage) {
     connect(stage, user);
 }
 
+/// A ChatGPT sign-in found on the computer.
+fn signed_in_found(stage: &mut Stage) {
+    let user = UserSetup {
+        providers: fixtures::provider_rows(
+            fixtures::not_connected(),
+            fixtures::chatgpt_signed_in(),
+        ),
+        ..with_key(ready_user().task_runner)
+    };
+    connect(stage, user);
+}
+
+/// A pasted key with spaces in it, caught before it is sent.
 fn key_invalid(stage: &mut Stage) {
     key_paste(stage);
-    stage.type_into(Role::PasswordInput, "API key", "sk live 1234");
-    stage.click("Connect");
+    stage.type_into(Role::PasswordInput, "OpenRouter API key", "sk live 1234");
+}
+
+/// A key Leviath refused.
+fn key_refused(stage: &mut Stage) {
+    key_saving(stage);
     stage.launcher_says(LauncherEvent::Refused {
-        about: LauncherSubject::ApiKey,
-        message: "That doesn’t look like an API key — it has spaces in it. Copy just the key \
-                  and paste it again."
+        about: LauncherSubject::Provider("openrouter".to_string()),
+        message: "Couldn’t save your OpenRouter key — this computer’s password storage didn’t \
+                  answer. Unlock it and try again."
             .to_string(),
     });
 }
 
-fn key_saved(stage: &mut Stage) {
+/// A key on its way to the launcher.
+fn key_saving(stage: &mut Stage) {
     key_paste(stage);
-    stage.type_into(Role::PasswordInput, "API key", "mai-4f9c2e7a1b3d5f80");
-    stage.click("Connect");
-    let mut user = with_key(ready_user().task_runner);
-    user.credentials.found = Some(KeyOrigin::PolyWrightKeychain);
+    stage.type_into(
+        Role::PasswordInput,
+        "OpenRouter API key",
+        "sk-or-v1-4f9c2e7a1b3d5f80",
+    );
+    stage.click("Connect OpenRouter");
+}
+
+/// Waiting for the user to finish signing in to ChatGPT in the browser.
+fn signing_in(stage: &mut Stage) {
+    key_paste(stage);
+    stage.click("Sign in with ChatGPT");
+}
+
+/// The launcher's word that `provider`'s command finished.
+fn finished(provider: &str) -> LauncherEvent {
+    LauncherEvent::ProviderDone {
+        provider: provider.to_string(),
+        note: None,
+    }
+}
+
+/// The key saved: the model is connected.
+fn key_saved(stage: &mut Stage) {
+    key_saving(stage);
+    stage.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
+    stage.launcher_says(finished("openrouter"));
+}
+
+/// The user stopped waiting for the browser: Check again shows the
+/// sign-in once it lands.
+fn sign_in_stopped(stage: &mut Stage) {
+    signing_in(stage);
+    stage.click("Stop waiting for ChatGPT");
+}
+
+/// A key saved that the launcher could not find afterwards.
+fn key_not_found(stage: &mut Stage) {
+    key_saving(stage);
+    let user = UserSetup {
+        task_runner: ready_user().task_runner,
+        ..new_user()
+    };
     stage.launcher_says(LauncherEvent::UserSetup(user));
+    stage.launcher_says(finished("openrouter"));
 }
 
 fn runner(stage: &mut Stage) {
@@ -239,32 +316,20 @@ fn runner_checked(stage: &mut Stage) {
 }
 
 /// "Get connected" with the key found and used, while the user's Leviath
-/// leaves Meta out of its provider preference.
-fn meta_left_out(stage: &mut Stage) {
+/// leaves OpenRouter out of its provider preference.
+fn left_out(stage: &mut Stage) {
     let user = UserSetup {
-        meta_preference: fixtures::meta_left_out(),
+        specialists: vec![fixtures::left_out("openrouter", "OpenRouter")],
         ..with_key(ready_user().task_runner)
     };
     connect(stage, user);
     walk(stage, &["Use it", "Details"]);
 }
 
-/// The same, asking to confirm "Let specialists use Meta".
-fn meta_confirm(stage: &mut Stage) {
-    meta_left_out(stage);
-    stage.click("Let specialists use Meta");
-}
-
-/// A key pasted and shared into a fresh Leviath, which made Meta the
-/// default provider.
-fn meta_default(stage: &mut Stage) {
-    key_paste(stage);
-    stage.type_into(Role::PasswordInput, "API key", "mai-4f9c2e7a1b3d5f80");
-    stage.click("Connect");
-    let mut user = with_key(ready_user().task_runner);
-    user.credentials.found = Some(KeyOrigin::PolyWrightKeychain);
-    user.meta_preference = ProviderPreference::Preferred { made_default: true };
-    stage.launcher_says(LauncherEvent::UserSetup(user));
+/// The same, asking to confirm "Let specialists use OpenRouter".
+fn left_out_confirm(stage: &mut Stage) {
+    left_out(stage);
+    stage.click("Let specialists use OpenRouter");
 }
 
 fn done(stage: &mut Stage) {
@@ -274,8 +339,11 @@ fn done(stage: &mut Stage) {
 
 /// The start-up check with just the key missing.
 fn gate_key(stage: &mut Stage) {
-    let mut user = ready_user();
-    user.credentials = new_user().credentials;
+    let user = UserSetup {
+        connected: false,
+        providers: new_user().providers,
+        ..ready_user()
+    };
     stage.launcher_says(LauncherEvent::UserSetup(user));
 }
 

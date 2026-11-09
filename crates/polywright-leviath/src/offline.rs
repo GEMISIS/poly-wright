@@ -288,8 +288,11 @@ pub fn offline_request(
     window: &str,
     key: &str,
 ) -> Result<SpawnRequest, String> {
+    // Checked as the graph itself, even for a request that names an
+    // installed blueprint: that blueprint's graph is exactly this one.
     let request = TaskRequest {
         graph: graph.clone(),
+        blueprint: None,
         ..request.clone()
     };
     let spawn = spawn_request(&request, window, key)?;

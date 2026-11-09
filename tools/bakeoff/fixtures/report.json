@@ -1,0 +1,146 @@
+{
+  "started": "2026-11-08 09:00",
+  "runs_per_task": 1,
+  "max_spend": 5.0,
+  "spent": 1.0,
+  "aborted": null,
+  "roles": [
+    {
+      "role": "chat",
+      "scores": [
+        {
+          "model": "anthropic/claude-opus-5.5",
+          "quality": 79.2,
+          "p50_latency_ms": 20000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.9,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "anthropic/claude-fable-5.1",
+          "quality": 79.2,
+          "p50_latency_ms": 20000,
+          "tokens_per_sec": 50.0,
+          "cost": 1.5,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "anthropic/claude-sonnet-5.5",
+          "quality": 78.3,
+          "p50_latency_ms": 20000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.4,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "openai/gpt-6.1-terra",
+          "quality": 73.3,
+          "p50_latency_ms": 20000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.2,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "x-ai/grok-4.7",
+          "quality": 73.3,
+          "p50_latency_ms": 20000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.3,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "meta/muse-wonder",
+          "quality": 72.5,
+          "p50_latency_ms": 20000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.1,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "openai/gpt-6.1-sol",
+          "quality": 71.7,
+          "p50_latency_ms": 20000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.5,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        }
+      ],
+      "choice": {
+        "order": [
+          "anthropic/claude-opus-5.5",
+          "openai/gpt-6.1-terra"
+        ],
+        "swaps": [],
+        "warnings": []
+      },
+      "judges": {},
+      "runs": {}
+    },
+    {
+      "role": "mystery",
+      "scores": [
+        {
+          "model": "openai/head",
+          "quality": 90.0,
+          "p50_latency_ms": 10000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.5,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "openai/zeta",
+          "quality": 80.0,
+          "p50_latency_ms": 10000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.5,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "openai/alpha",
+          "quality": 80.0,
+          "p50_latency_ms": 10000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.5,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        },
+        {
+          "model": "meta/muse-wonder",
+          "quality": 70.0,
+          "p50_latency_ms": 10000,
+          "tokens_per_sec": 50.0,
+          "cost": 0.1,
+          "failures": 0,
+          "ungraded": 0,
+          "runs": 4
+        }
+      ],
+      "choice": {
+        "order": [],
+        "swaps": [],
+        "warnings": []
+      },
+      "judges": {},
+      "runs": {}
+    }
+  ]
+}

@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use leviath_core::mime::registry::MimeRow;
 use polywright_core::agents::{AgentDetail, AgentTree};
-use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
-use polywright_core::setup::{BackendStatus, ProviderPreference};
+use polywright_core::capability::{
+    ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo, ProviderState,
+};
+use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
 
@@ -54,6 +56,32 @@ pub struct TaskRequest {
     /// allows: only for a call the user already confirmed exactly, such as
     /// the bug filer's issue on GitHub.
     pub allow: Vec<String>,
+    /// The installed blueprint to start it by name, pinned to one
+    /// revision, when that blueprint's graph is exactly `graph`; `None`
+    /// sends `graph` inline. `graph` is the graph either way, which the
+    /// request's inputs are checked against.
+    pub blueprint: Option<BlueprintRef>,
+}
+
+/// An installed blueprint, by the name it is installed under and the
+/// revision meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlueprintRef {
+    /// The name, such as `polywright-coder`.
+    pub name: String,
+    /// The revision's digest, the SHA-256 of its manifest.
+    pub digest: String,
+}
+
+/// A blueprint installed in the backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledBlueprint {
+    /// The name it is installed under.
+    pub name: String,
+    /// Its revision's digest: the lowercase hex SHA-256 of its manifest.
+    pub digest: String,
+    /// Its `[blueprint] version`.
+    pub version: String,
 }
 
 /// One file handed to a task, for its agents to see.
@@ -166,6 +194,15 @@ pub enum TaskEvent {
         /// What it needs.
         interaction: Interaction,
     },
+    /// A request it sent as [`TaskEvent::NeedsInput`] is no longer open:
+    /// answered (here or elsewhere), timed out or cancelled. Its prompt
+    /// should go.
+    InputSettled {
+        /// The task.
+        task: TaskId,
+        /// The request's id, as [`Interaction::id`] gave it.
+        interaction: String,
+    },
     /// Whether it takes messages ([`Backend::send_message`]) where it
     /// stands now, as its current step decides; `None` when the backend
     /// cannot say. Sent when that changes.
@@ -268,6 +305,28 @@ pub enum BackendError {
     /// The connection failed; the request may or may not have taken effect.
     #[error("could not reach the backend: {0}")]
     Transport(String),
+    /// The backend is too old for the request: it lacks what `needs` names,
+    /// such as "sign out of a provider". Nothing changed; updating it is
+    /// the remedy.
+    #[error("Leviath (lev) is too old to {needs}")]
+    Outdated {
+        /// What it could not do, as "too old to …" ends.
+        needs: String,
+    },
+    /// The installed blueprint a start named could not be used: it is not
+    /// installed, it is at another revision than the one pinned, or it does
+    /// not load. The same graph sent inline would not meet this.
+    #[error("the installed agent could not be used: {0}")]
+    Blueprint(String),
+}
+
+impl From<BackendError> for polywright_core::provider_commands::LeviathError {
+    fn from(error: BackendError) -> Self {
+        match error {
+            BackendError::Outdated { needs } => Self::Outdated { needs },
+            other => Self::Failed(other.to_string()),
+        }
+    }
 }
 
 /// One MCP server the backend has configured, as its settings name it.
@@ -426,24 +485,62 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>>;
     /// Give the backend PolyWright's own key for `provider`, so specialists
     /// can use it, the way [`Backend::connect`] passes a key through. In the
-    /// same settings session it then fills an empty preference: when
-    /// `provider` is the only provider set up, nothing is in the provider
-    /// order, and the default provider is not set up, `provider` becomes the
-    /// default. A preference the user has is never changed. Answers where
-    /// `provider` stands in the preference afterwards.
+    /// same settings session it then fills an empty preference, as
+    /// [`Backend::fill_default`] does. A preference the user has is never
+    /// changed. Answers where `provider` stands afterwards, and what was
+    /// added to the preference.
     fn share_key(
         &self,
         provider: String,
         key: Secret,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>>;
-    /// Put `provider` at the end of the user's provider preference, after
-    /// every provider they already prefer (a one-way door the user
-    /// confirmed). A provider already preferred is left where it is.
-    /// Answers where it stands afterwards.
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
+    /// Fill an empty preference: when nothing but PolyWright's own
+    /// providers is set up, the provider order is empty and the default
+    /// provider is not set up, the best connected one becomes the default
+    /// and the whole order.
+    /// A preference the user has is never changed. Answers where `provider`
+    /// stands afterwards, and what was added.
+    fn fill_default(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
+    /// Add `provider` to the user's provider preference (a one-way door the
+    /// user confirmed). Entries PolyWright did not add (those not in
+    /// `by_polywright`) keep their place, first; PolyWright's own follow,
+    /// best first. A provider already preferred is left where it is.
+    /// Answers where it stands afterwards, and what was added.
     fn prefer_provider(
         &self,
         provider: String,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>>;
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
+    /// Take `provider`, whose key or sign-in was just taken away, out of
+    /// the user's provider preference when the backend can no longer use
+    /// it: out of the order, and, when it was the default, the default
+    /// moved to the best provider left. Only for a provider PolyWright
+    /// added to the preference, which the caller checks; nothing else
+    /// moves. Answers what it came to.
+    fn withdraw_provider(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<Withdrawal, BackendError>>;
+    /// Take the key the backend holds for `provider` out of its settings.
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Forget the sign-in the backend holds for `provider`, leaving its
+    /// config alone.
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Where each browser sign-in provider stands: signed in or not, and
+    /// for which account.
+    fn provider_states(&self) -> BoxFuture<'_, Result<Vec<ProviderState>, BackendError>>;
+    /// [`Backend::providers`] and [`Backend::provider_states`] together,
+    /// as the setup report reads them. A backend that can read them while
+    /// it cannot yet run anything (Leviath short of a provider) answers
+    /// them that way; the default asks the two in turn.
+    fn read_providers(
+        &self,
+    ) -> BoxFuture<'_, Result<(Providers, Vec<ProviderState>), BackendError>> {
+        Box::pin(async move { Ok((self.providers().await?, self.provider_states().await?)) })
+    }
     /// Make web search and fetch tools available to every agent (a one-way
     /// door the user consented to). A backend that cannot pass a Brave
     /// Search key on refuses one rather than dropping it.
@@ -506,6 +603,34 @@ pub trait Backend: Send + Sync {
         run_id: String,
         file: RunFile,
     ) -> BoxFuture<'_, Result<Vec<u8>, BackendError>>;
+    /// Whether the backend keeps installed blueprints, which a task can be
+    /// started by name ([`TaskRequest::blueprint`]). One that does not runs
+    /// every graph inline, and the blueprint methods are never called.
+    fn keeps_blueprints(&self) -> bool;
+    /// The blueprints installed in the backend under any of `names`, each
+    /// once; a name nothing is installed under is left out.
+    fn blueprints(
+        &self,
+        names: Vec<String>,
+    ) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>>;
+    /// Install `manifest` as the blueprint `name`. A name already installed
+    /// is refused ([`BackendError::Rejected`]): this never replaces
+    /// anything. Answers the blueprint as installed.
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>>;
+    /// Replace the installed blueprint `name`, whose revision must still be
+    /// `digest`, with `manifest` (a one-way door the user confirmed). A
+    /// revision changed since is refused, so nothing the user has not seen
+    /// is overwritten. Answers the blueprint as it now stands.
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>>;
 }
 
 #[cfg(test)]
@@ -589,9 +714,32 @@ mod tests {
                 BackendError::Transport("reset".to_string()),
                 "could not reach the backend: reset",
             ),
+            (
+                BackendError::Blueprint("no such revision".to_string()),
+                "the installed agent could not be used: no such revision",
+            ),
+            (
+                BackendError::Outdated {
+                    needs: "sign out of a provider".to_string(),
+                },
+                "Leviath (lev) is too old to sign out of a provider",
+            ),
         ];
         for (error, text) in cases {
             assert_eq!(error.to_string(), text);
         }
+        use polywright_core::provider_commands::LeviathError;
+        assert_eq!(
+            LeviathError::from(BackendError::Outdated {
+                needs: "x".to_string()
+            }),
+            LeviathError::Outdated {
+                needs: "x".to_string()
+            }
+        );
+        assert_eq!(
+            LeviathError::from(BackendError::NotFound("run".to_string())),
+            LeviathError::Failed("not found: run".to_string())
+        );
     }
 }

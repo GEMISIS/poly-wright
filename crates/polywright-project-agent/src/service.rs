@@ -33,7 +33,7 @@ use polywright_core::landing::Lander;
 use polywright_core::manifest::ProjectManifest;
 use polywright_core::panel_versions::ChangedBy;
 use polywright_core::settings::{SettingsStore, UserSettings};
-use polywright_core::setup::{BackendStatus, ProviderPreference};
+use polywright_core::setup::BackendStatus;
 use polywright_core::store::{StateStore, StoreError, TranscriptRecord};
 use polywright_core::task::TaskRecord;
 use polywright_core::vcs::Vcs;
@@ -147,9 +147,9 @@ pub(crate) struct State {
     /// How long the explorer may run; [`crate::explore::EXPLORE_WAIT`]
     /// unless a test says otherwise.
     pub(crate) explore_wait: Option<std::time::Duration>,
-    /// The model each setup interview runs on, chosen at its first turn
-    /// ([`crate::deeper`]).
-    pub(crate) interview_models: BTreeMap<ConversationId, String>,
+    /// The models each setup interview runs on, best first, chosen at its
+    /// first turn ([`crate::deeper`]).
+    pub(crate) interview_models: BTreeMap<ConversationId, Vec<String>>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -190,9 +190,9 @@ pub(crate) struct Service {
     pub(crate) pending_lock: Mutex<()>,
     /// The backend's status at its last probe.
     pub(crate) backend_status: Mutex<BackendStatus>,
-    /// Where the user's Meta key stood in Leviath's provider preference when
-    /// it was last read or changed.
-    pub(crate) meta_preference: Mutex<ProviderPreference>,
+    /// What Leviath said about providers when it was last read: every
+    /// provider it knows, its preference, and each sign-in's state.
+    pub(crate) leviath: Mutex<polywright_core::provider_view::LeviathView>,
     /// How often a browser sign-in is checked for, in milliseconds.
     pub(crate) sign_in_every_ms: AtomicU64,
     /// How many times a browser sign-in is checked for.
@@ -214,7 +214,7 @@ pub(crate) struct Service {
     /// How often a running panel designer's look desk is read, in
     /// milliseconds ([`crate::designer`]).
     pub(crate) looks_poll_ms: AtomicU64,
-    /// How long one look at a panel may take, drawing and asking Muse, in
+    /// How long one look at a panel may take, drawing and asking the vision model, in
     /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
     pub(crate) look_budget_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for
@@ -243,9 +243,6 @@ pub(crate) struct Service {
     /// How long a Project Agent turn may work inline before it is told to
     /// hand the rest to a task, in milliseconds.
     pub(crate) inline_ms: AtomicU64,
-    /// The input types of the Project Agent's model, by model id, once the
-    /// backend's catalog has said ([`crate::selector`]).
-    pub(crate) model_inputs: Mutex<BTreeMap<String, Vec<String>>>,
     /// What Leviath reported the last time it was read: its models,
     /// providers and provider order ([`crate::deeper`]).
     pub(crate) known_models: Mutex<Option<Arc<crate::capabilities::Snapshot>>>,
@@ -253,6 +250,16 @@ pub(crate) struct Service {
     /// rows layer over ([`Service::base_registry`]); `None` until it is.
     pub(crate) leviath_mime: Mutex<Option<leviath_core::mime::MimeRegistry>>,
     settings_warned: AtomicBool,
+    /// The built-ins this build ships, as blueprints, once worked out
+    /// ([`crate::agent_blueprints`]).
+    pub(crate) shipped: crate::agent_blueprints::Shipped,
+    /// Each built-in's installed copy being worked out, by blueprint name
+    /// ([`crate::agent_blueprints::session`]).
+    pub(crate) blueprint_sessions: crate::agent_blueprints::session::Sessions,
+    /// Held across every read, change and write of the user's settings
+    /// that must not lose another's ([`Service::change_settings`],
+    /// [`Service::record_in_settings`]).
+    pub(crate) settings_lock: Mutex<()>,
     state: Mutex<State>,
 }
 
@@ -302,7 +309,7 @@ impl Service {
             resumed: AtomicBool::new(false),
             pending_lock: Mutex::new(()),
             backend_status: Mutex::new(BackendStatus::Unknown),
-            meta_preference: Mutex::new(ProviderPreference::Unknown),
+            leviath: Mutex::new(polywright_core::provider_view::LeviathView::default()),
             sign_in_every_ms: AtomicU64::new(SIGN_IN_EVERY_MS),
             sign_in_tries: AtomicU32::new(SIGN_IN_TRIES),
             panels,
@@ -321,10 +328,12 @@ impl Service {
             advancing: Mutex::new(()),
             panel_offer: Mutex::new(crate::gaps::Offer::default()),
             inline_ms: AtomicU64::new(INLINE_MS),
-            model_inputs: Mutex::new(BTreeMap::new()),
             known_models: Mutex::new(None),
             leviath_mime: Mutex::new(None),
             settings_warned: AtomicBool::new(false),
+            shipped: std::sync::OnceLock::new(),
+            blueprint_sessions: Mutex::new(BTreeMap::new()),
+            settings_lock: Mutex::new(()),
             state: Mutex::new(State::default()),
         })
     }
@@ -430,21 +439,23 @@ impl Service {
         match command {
             Command::LoadSummary => self.load_summary(),
             Command::Cancel(id) => self.cancel(id),
-            Command::LoadSetup => {
+            Command::LoadSetup | Command::CheckSetup => {
                 self.retry_follows();
                 self.spawn(Box::new(|service| service.retire_routing()));
-                self.load_setup();
+                self.load_setup(command == Command::CheckSetup);
             }
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),
-            Command::LetSpecialistsUseMeta => self.let_specialists_use_meta(),
-            Command::SetCredentialSource(source) => {
-                self.change_settings(&mut |settings| settings.credentials = source);
+            Command::StoreProviderKey { provider, key } => self.store_provider_key(provider, key),
+            Command::ForgetKey(provider) => self.forget_provider(provider),
+            Command::SignIn(provider) => self.sign_in(provider),
+            Command::SignOut(provider) => self.sign_out(provider),
+            Command::SetDefaultProvider(provider) => self.set_default_provider(provider),
+            Command::LetSpecialistsUse(provider) => self.let_specialists_use(provider),
+            Command::CheckAgentBlueprints => self.check_agent_blueprints(),
+            Command::InstallAgentBlueprint { name, installed } => {
+                self.install_agent_blueprint(name, installed);
             }
-            Command::StoreApiKey {
-                key,
-                share_with_leviath,
-            } => self.store_key(key, share_with_leviath),
             Command::SetAutonomy(level) => {
                 self.change_settings(&mut |settings| settings.autonomy = level);
             }

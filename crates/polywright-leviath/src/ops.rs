@@ -20,6 +20,8 @@ pub const PROBE: &str = "query PolywrightProbe {
   RunTreeStatusOutput: __type(name: \"RunTreeStatusOutput\") { fields { name } }
   ConfigOutput: __type(name: \"ConfigOutput\") { fields { name } }
   OutputShapeOutput: __type(name: \"OutputShapeOutput\") { fields { name } }
+  BlueprintOutput: __type(name: \"BlueprintOutput\") { fields { name } }
+  Mutation: __type(name: \"Mutation\") { fields { name } }
 }";
 
 /// The fields PolyWright reads that the oldest Leviath it works with
@@ -32,6 +34,17 @@ pub const REQUIRED_FIELDS: [(&str, &str); 5] = [
     ("RunTreeStatusOutput", "cost"),
     ("ConfigOutput", "toolCredentials"),
     ("OutputShapeOutput", "validatorTool"),
+];
+
+/// The fields installing PolyWright's own agents as blueprints needs, by
+/// type: a blueprint's digest and version, and the mutations that install
+/// and replace one. Optional: a Leviath without them runs every task's
+/// graph inline, as PolyWright always did.
+pub const BLUEPRINT_FIELDS: [(&str, &str); 4] = [
+    ("BlueprintOutput", "digest"),
+    ("BlueprintOutput", "version"),
+    ("Mutation", "createBlueprint"),
+    ("Mutation", "updateBlueprint"),
 ];
 
 /// Start a run.
@@ -56,7 +69,17 @@ pub const RUN: &str = "query PolywrightRun($id: ID!, $below: RunInput!) {
       toolCall { toolName rawArguments }
     }
   }
-  below: runs(filter: $below, first: 200) { total results { id } }
+  below: runs(filter: $below, first: 200) {
+    total
+    results {
+      id
+      openInteraction {
+        id kind prompt options toolName
+        answerOptions { id label }
+        toolCall { toolName rawArguments }
+      }
+    }
+  }
 }";
 
 /// A finished run's answer, artifacts and cost, and the parts its media
@@ -125,6 +148,7 @@ pub const EVENTS: &str = "subscription PolywrightEvents(
         toolCall { toolName rawArguments }
       }
     }
+    ... on InteractionSettledEvent { runId settled: interaction { id } }
     ... on RunCompletedEvent { runId status error at }
     ... on DaemonLinkChangedEvent { connected restarted restartAdvised }
     ... on EventsDroppedEvent { count }
@@ -133,13 +157,14 @@ pub const EVENTS: &str = "subscription PolywrightEvents(
 
 /// The frame types [`EVENTS`] asks for. The link, lost-events and opening
 /// frames arrive whatever this says.
-pub const EVENT_TYPES: [&str; 7] = [
+pub const EVENT_TYPES: [&str; 8] = [
     "RUN_SPAWNED",
     "RUN_STATUS_CHANGED",
     "STAGE_TRANSITIONED",
     "TOOL_CALL_STARTED",
     "TOOL_CALL_FINISHED",
     "INTERACTION_OPENED",
+    "INTERACTION_SETTLED",
     "RUN_COMPLETED",
 ];
 
@@ -255,6 +280,13 @@ pub struct Ask {
     pub tool_call: Option<ToolCallData>,
 }
 
+/// A settled question, by id.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Settled {
+    /// The id it was asked under.
+    pub id: String,
+}
+
 /// A stage, by name.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct StageName {
@@ -286,11 +318,17 @@ pub struct RunState {
     pub open_interaction: Option<Ask>,
 }
 
-/// A run, by id alone.
+/// A run below a task's, by id, with the question it waits on.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RunId {
     /// Its id.
     pub id: String,
+    /// The question it is parked on, when it is: a sub-agent's request
+    /// learned on a re-read, when no frame told of it (polling, frames
+    /// lost, a watcher started again).
+    #[serde(default)]
+    pub open_interaction: Option<Ask>,
 }
 
 /// The runs below a run that are still going, as [`RUN`] reads them.
@@ -582,12 +620,19 @@ pub struct ProbeData {
 }
 
 impl ProbeData {
+    /// Whether the server serves every one of [`BLUEPRINT_FIELDS`].
+    pub fn keeps_blueprints(&self) -> bool {
+        BLUEPRINT_FIELDS
+            .iter()
+            .all(|(ty, field)| self.has_field(ty, field))
+    }
+
     /// Whether the served type `ty` has a field `field`.
     pub fn has_field(&self, ty: &str, field: &str) -> bool {
         self.types
             .get(ty)
             .and_then(Option::as_ref)
-            .is_some_and(|shape| shape.fields.iter().any(|known| known.name == field))
+            .is_some_and(|shape| shape.has(field))
     }
 }
 
@@ -597,6 +642,20 @@ pub struct TypeShape {
     /// Its fields; none for a type that has none.
     #[serde(default)]
     pub fields: Vec<Named>,
+    /// An input type's fields; none for a type that is not one, or was not
+    /// asked for them.
+    #[serde(default, rename = "inputFields")]
+    pub input_fields: Vec<Named>,
+}
+
+impl TypeShape {
+    /// Whether it has the field, or input field, `name`.
+    pub fn has(&self, name: &str) -> bool {
+        self.fields
+            .iter()
+            .chain(&self.input_fields)
+            .any(|known| known.name == name)
+    }
 }
 
 /// Anything introspection names.
@@ -685,6 +744,14 @@ pub enum Frame {
         run_id: String,
         /// The question, when this build can read it.
         interaction: Option<Ask>,
+    },
+    /// A question a run asked was settled: answered, here or anywhere
+    /// else, timed out, or cancelled.
+    InteractionSettledEvent {
+        /// The run.
+        run_id: String,
+        /// The question.
+        settled: Settled,
     },
     /// A run finished.
     RunCompletedEvent {

@@ -7,15 +7,17 @@ use std::sync::{Mutex, PoisonError};
 use leviath_core::mime::registry::MimeRow;
 use polywright_core::Secret;
 use polywright_core::agents::AgentDetail;
-use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
-use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference};
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
+use polywright_core::setup::{
+    BackendStatus, KeyOrigin, PreferenceChange, ProviderPreference, Withdrawal,
+};
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
-    Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InteractionAnswer,
-    McpServer, MimeRows, Providers, Reasoner, ReasonerError, RunFile, StageTime, TaskAttachment,
-    TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
+    Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InstalledBlueprint,
+    InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError, RunFile, StageTime,
+    TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest,
+    TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -84,8 +86,24 @@ pub enum FakeBackendCall {
         /// The key.
         key: Secret,
     },
-    /// `prefer_provider`, with the provider.
-    PreferProvider(String),
+    /// `fill_default`, with the provider.
+    FillDefault(String),
+    /// `prefer_provider`, with the provider and what PolyWright added
+    /// before.
+    PreferProvider {
+        /// The provider.
+        provider: String,
+        /// What PolyWright had added to the preference.
+        by_polywright: Vec<String>,
+    },
+    /// `withdraw_provider`, with the provider.
+    WithdrawProvider(String),
+    /// `forget_key`, with the provider.
+    ForgetKey(String),
+    /// `sign_out`, with the provider.
+    SignOut(String),
+    /// `provider_states`.
+    ProviderStates,
     /// `install_web_tools`, with the Brave key it was given.
     InstallWebTools {
         /// The key.
@@ -126,6 +144,25 @@ pub enum FakeBackendCall {
     },
     /// `agent_detail`, with the run.
     AgentDetail(String),
+    /// `blueprints`, with the names asked about.
+    Blueprints(Vec<String>),
+    /// `install_blueprint`, with the name and the manifest.
+    InstallBlueprint {
+        /// The name.
+        name: String,
+        /// The manifest.
+        manifest: String,
+    },
+    /// `update_blueprint`, with the name, the pinned revision and the
+    /// manifest.
+    UpdateBlueprint {
+        /// The name.
+        name: String,
+        /// The revision it was pinned to.
+        digest: String,
+        /// The manifest.
+        manifest: String,
+    },
 }
 
 /// What `models` answers.
@@ -134,8 +171,10 @@ pub type ModelsReply = Result<Vec<ModelInfo>, BackendError>;
 pub type ProvidersReply = Result<Providers, BackendError>;
 /// What `connect` answers.
 pub type ConnectReply = Result<ConnectOutcome, BackendError>;
-/// What `share_key` and `prefer_provider` answer.
-pub type PreferenceReply = Result<ProviderPreference, BackendError>;
+/// What `share_key`, `fill_default` and `prefer_provider` answer.
+pub type PreferenceReply = Result<PreferenceChange, BackendError>;
+/// What `provider_states` answers.
+pub type StatesReply = Result<Vec<ProviderState>, BackendError>;
 /// What `install_web_tools` answers.
 pub type DoneReply = Result<(), BackendError>;
 /// What `validate_graph` answers: the issues found.
@@ -158,13 +197,20 @@ pub type AgentDetailReply = Result<AgentDetail, BackendError>;
 pub type MessageReply = Result<MessageDelivery, BackendError>;
 /// What `progress` answers.
 pub type ProgressReply = Result<String, BackendError>;
+/// What `withdraw_provider` answers.
+pub type WithdrawalReply = Result<Withdrawal, BackendError>;
 /// What `run_file` answers.
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
+/// What `blueprints` answers.
+pub type BlueprintsReply = Result<Vec<InstalledBlueprint>, BackendError>;
 
-/// What `share_key` and `prefer_provider` answer when nothing was queued.
-const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
-    made_default: false,
-};
+/// What `share_key`, `fill_default` and `prefer_provider` answer when
+/// nothing was queued: the provider is preferred, and nothing was added.
+fn preferred() -> PreferenceChange {
+    PreferenceChange::unchanged(ProviderPreference::Preferred {
+        made_default: false,
+    })
+}
 
 /// The scripted answers to the capability methods, each in order with the
 /// last one repeating.
@@ -175,6 +221,11 @@ struct Replies {
     connect: VecDeque<ConnectReply>,
     share: VecDeque<PreferenceReply>,
     prefer: VecDeque<PreferenceReply>,
+    fill: VecDeque<PreferenceReply>,
+    forget: VecDeque<DoneReply>,
+    withdraw: VecDeque<WithdrawalReply>,
+    sign_out: VecDeque<DoneReply>,
+    states: VecDeque<StatesReply>,
     install: VecDeque<DoneReply>,
     validate: VecDeque<IssuesReply>,
     mcp: VecDeque<McpServersReply>,
@@ -188,6 +239,9 @@ struct Replies {
     messages: VecDeque<MessageReply>,
     progress: VecDeque<ProgressReply>,
     files: VecDeque<RunFileReply>,
+    blueprints: VecDeque<BlueprintsReply>,
+    install_blueprint: VecDeque<DoneReply>,
+    update_blueprint: VecDeque<DoneReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -202,11 +256,12 @@ fn next<T: Clone>(queue: &mut VecDeque<T>, default: T) -> T {
 
 /// A [`Backend`] that plays scripted events and records every call.
 pub struct FakeBackend {
-    status: BackendStatus,
+    status: Mutex<BackendStatus>,
     scripts: Mutex<VecDeque<FakeTaskScript>>,
     calls: Mutex<Vec<FakeBackendCall>>,
     sinks: Mutex<BTreeMap<TaskId, TaskSink>>,
     replies: Mutex<Replies>,
+    store: Mutex<blueprints::Store>,
 }
 
 impl FakeBackend {
@@ -221,20 +276,30 @@ impl FakeBackend {
     /// was given, `cancel_run` succeeds,
     /// `send_message` delivers, `progress` has nothing to say, `connect`
     /// answers
-    /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
-    /// that the provider is preferred, and `install_web_tools` succeeds.
+    /// [`ConnectOutcome::Done`], `share_key`, `fill_default` and
+    /// `prefer_provider` answer that the provider is preferred with nothing
+    /// added, `forget_key` and `sign_out` succeed, `provider_states` finds
+    /// none, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
         Self {
-            status,
+            status: Mutex::new(status),
             scripts: Mutex::new(scripts.into()),
             calls: Mutex::new(Vec::new()),
             sinks: Mutex::new(BTreeMap::new()),
             replies: Mutex::new(Replies::default()),
+            store: Mutex::new(blueprints::Store::default()),
         }
     }
 
     fn replies(&self) -> std::sync::MutexGuard<'_, Replies> {
         self.replies.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Report `status` from the next probe on, as a backend does once the
+    /// user set it up.
+    pub fn set_status(&self, status: BackendStatus) -> &Self {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
+        self
     }
 
     /// Queue an answer to `models`.
@@ -264,6 +329,36 @@ impl FakeBackend {
     /// Queue an answer to `prefer_provider`.
     pub fn on_prefer_provider(&self, reply: PreferenceReply) -> &Self {
         self.replies().prefer.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `fill_default`.
+    pub fn on_fill_default(&self, reply: PreferenceReply) -> &Self {
+        self.replies().fill.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `withdraw_provider`.
+    pub fn on_withdraw_provider(&self, reply: WithdrawalReply) -> &Self {
+        self.replies().withdraw.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `forget_key`.
+    pub fn on_forget_key(&self, reply: DoneReply) -> &Self {
+        self.replies().forget.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `sign_out`.
+    pub fn on_sign_out(&self, reply: DoneReply) -> &Self {
+        self.replies().sign_out.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `provider_states`.
+    pub fn on_provider_states(&self, reply: StatesReply) -> &Self {
+        self.replies().states.push_back(reply);
         self
     }
 
@@ -355,6 +450,49 @@ impl FakeBackend {
         self
     }
 
+    fn store(&self) -> std::sync::MutexGuard<'_, blueprints::Store> {
+        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keep blueprints from now on: until this is called the backend
+    /// keeps none, and every task runs inline.
+    pub fn keep_blueprints(&self) -> &Self {
+        self.store().keeps = true;
+        self
+    }
+
+    /// Install `manifest` as the blueprint `name`, whatever was there, as
+    /// the user or another tool would: the calls record nothing.
+    pub fn seed_blueprint(&self, name: &str, manifest: &str) -> InstalledBlueprint {
+        self.store().put(name.to_string(), manifest)
+    }
+
+    /// The blueprints installed now, by name.
+    pub fn installed_blueprints(&self) -> Vec<InstalledBlueprint> {
+        self.store().installed.values().cloned().collect()
+    }
+
+    /// Queue an answer to `blueprints`, in place of what is installed
+    /// under the names asked about.
+    pub fn on_blueprints(&self, reply: BlueprintsReply) -> &Self {
+        self.replies().blueprints.push_back(reply);
+        self
+    }
+
+    /// Queue whether `install_blueprint` goes ahead: an error refuses it
+    /// with that error, and `Ok` installs as usual.
+    pub fn on_install_blueprint(&self, reply: DoneReply) -> &Self {
+        self.replies().install_blueprint.push_back(reply);
+        self
+    }
+
+    /// Queue whether `update_blueprint` goes ahead, as
+    /// [`FakeBackend::on_install_blueprint`] does for installing.
+    pub fn on_update_blueprint(&self, reply: DoneReply) -> &Self {
+        self.replies().update_blueprint.push_back(reply);
+        self
+    }
+
     /// Every call so far.
     pub fn calls(&self) -> Vec<FakeBackendCall> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -389,7 +527,11 @@ impl FakeBackend {
 impl Backend for FakeBackend {
     fn probe(&self) -> BoxFuture<'_, BackendStatus> {
         self.record(FakeBackendCall::Probe);
-        let status = self.status.clone();
+        let status = self
+            .status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         Box::pin(async move { status })
     }
 
@@ -498,13 +640,50 @@ impl Backend for FakeBackend {
 
     fn share_key(&self, provider: String, key: Secret) -> BoxFuture<'_, PreferenceReply> {
         self.record(FakeBackendCall::ShareKey { provider, key });
-        let reply = next(&mut self.replies().share, Ok(PREFERRED));
+        let reply = next(&mut self.replies().share, Ok(preferred()));
         Box::pin(async move { reply })
     }
 
-    fn prefer_provider(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
-        self.record(FakeBackendCall::PreferProvider(provider));
-        let reply = next(&mut self.replies().prefer, Ok(PREFERRED));
+    fn fill_default(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::FillDefault(provider));
+        let reply = next(&mut self.replies().fill, Ok(preferred()));
+        Box::pin(async move { reply })
+    }
+
+    fn prefer_provider(
+        &self,
+        provider: String,
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::PreferProvider {
+            provider,
+            by_polywright,
+        });
+        let reply = next(&mut self.replies().prefer, Ok(preferred()));
+        Box::pin(async move { reply })
+    }
+
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, WithdrawalReply> {
+        self.record(FakeBackendCall::WithdrawProvider(provider));
+        let reply = next(&mut self.replies().withdraw, Ok(Withdrawal::default()));
+        Box::pin(async move { reply })
+    }
+
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::ForgetKey(provider));
+        let reply = next(&mut self.replies().forget, Ok(()));
+        Box::pin(async move { reply })
+    }
+
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::SignOut(provider));
+        let reply = next(&mut self.replies().sign_out, Ok(()));
+        Box::pin(async move { reply })
+    }
+
+    fn provider_states(&self) -> BoxFuture<'_, StatesReply> {
+        self.record(FakeBackendCall::ProviderStates);
+        let reply = next(&mut self.replies().states, Ok(Vec::new()));
         Box::pin(async move { reply })
     }
 
@@ -573,6 +752,49 @@ impl Backend for FakeBackend {
     fn agent_detail(&self, run_id: String) -> BoxFuture<'_, AgentDetailReply> {
         self.record(FakeBackendCall::AgentDetail(run_id));
         let reply = next(&mut self.replies().details, Ok(AgentDetail::default()));
+        Box::pin(async move { reply })
+    }
+
+    fn keeps_blueprints(&self) -> bool {
+        self.store().keeps
+    }
+
+    fn blueprints(&self, names: Vec<String>) -> BoxFuture<'_, BlueprintsReply> {
+        let mut installed = self.installed_blueprints();
+        installed.retain(|blueprint| names.contains(&blueprint.name));
+        self.record(FakeBackendCall::Blueprints(names));
+        let installed = Ok(installed);
+        let reply = next(&mut self.replies().blueprints, installed);
+        Box::pin(async move { reply })
+    }
+
+    fn install_blueprint(
+        &self,
+        name: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        self.record(FakeBackendCall::InstallBlueprint {
+            name: name.clone(),
+            manifest: manifest.clone(),
+        });
+        let allowed = next(&mut self.replies().install_blueprint, Ok(()));
+        let reply = allowed.and_then(|()| self.store().install(name, &manifest));
+        Box::pin(async move { reply })
+    }
+
+    fn update_blueprint(
+        &self,
+        name: String,
+        digest: String,
+        manifest: String,
+    ) -> BoxFuture<'_, Result<InstalledBlueprint, BackendError>> {
+        self.record(FakeBackendCall::UpdateBlueprint {
+            name: name.clone(),
+            digest: digest.clone(),
+            manifest: manifest.clone(),
+        });
+        let allowed = next(&mut self.replies().update_blueprint, Ok(()));
+        let reply = allowed.and_then(|()| self.store().update(name, &digest, &manifest));
         Box::pin(async move { reply })
     }
 }
@@ -661,21 +883,34 @@ impl Reasoner for ScriptedReasoner {
     }
 }
 
-/// A [`CredentialProvider`] holding one key in memory.
+/// A [`CredentialProvider`] holding keys in memory, by provider.
 pub struct FakeCredentials {
-    key: Mutex<Option<Secret>>,
-    stored: Mutex<Vec<Secret>>,
     announce: Mutex<Option<crate::SlowRead>>,
+    by_provider: Mutex<std::collections::BTreeMap<String, Secret>>,
 }
 
 impl FakeCredentials {
-    /// Credentials that find `key`, or none.
+    /// Credentials that hold `key` for the default provider, or nothing.
     pub fn new(key: Option<Secret>) -> Self {
+        let by_provider = key
+            .map(|key| {
+                (
+                    polywright_core::providers::DEFAULT_PROVIDER.to_string(),
+                    key,
+                )
+            })
+            .into_iter()
+            .collect();
         Self {
-            key: Mutex::new(key),
-            stored: Mutex::new(Vec::new()),
             announce: Mutex::new(None),
+            by_provider: Mutex::new(by_provider),
         }
+    }
+
+    fn per_provider(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, Secret>> {
+        self.by_provider.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Play a slow read from the OS credential store: tell whoever asked
@@ -691,49 +926,40 @@ impl FakeCredentials {
             .map(|announce| announce(text.to_string()))
             .is_some()
     }
-
-    /// Every key stored so far.
-    pub fn stored(&self) -> Vec<Secret> {
-        self.stored
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    fn current(&self) -> Option<Secret> {
-        self.key.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
 }
 
 impl CredentialProvider for FakeCredentials {
-    fn status(&self, source: CredentialSource) -> CredentialStatus {
-        match self.current() {
-            Some(_) => CredentialStatus {
-                source,
-                found: Some(KeyOrigin::Environment("FAKE_KEY".to_string())),
-                detail: "a fake key".to_string(),
+    fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
+        use polywright_core::setup::ProviderCredential;
+        match self.per_provider().contains_key(provider) {
+            true => ProviderCredential::Key {
+                origin: KeyOrigin::PolyWrightKeychain,
             },
-            None => CredentialStatus {
-                source,
-                found: None,
-                detail: "no fake key".to_string(),
+            false => ProviderCredential::Missing {
+                detail: format!("no fake key for {provider}"),
             },
         }
     }
 
-    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
-        let _ = source;
-        self.current()
-            .ok_or_else(|| CredentialError::Missing("no fake key".to_string()))
+    fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+        self.per_provider()
+            .get(provider)
+            .cloned()
+            .ok_or_else(|| CredentialError::Missing(format!("no fake key for {provider}")))
     }
 
-    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
-        self.stored
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(key.clone());
-        *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
-        Ok(())
+    fn store_for(&self, provider: &str, key: &Secret) -> Result<KeyOrigin, CredentialError> {
+        self.per_provider()
+            .insert(provider.to_string(), key.clone());
+        Ok(KeyOrigin::PolyWrightKeychain)
+    }
+
+    fn forget(&self, provider: &str) -> Result<bool, CredentialError> {
+        Ok(self.per_provider().remove(provider).is_some())
+    }
+
+    fn all_keys(&self) -> Vec<Secret> {
+        self.per_provider().values().cloned().collect()
     }
 
     fn announce_slow_reads(&self, announce: crate::SlowRead) {
@@ -741,6 +967,7 @@ impl CredentialProvider for FakeCredentials {
     }
 }
 
+mod blueprints;
 mod lander;
 
 pub use lander::FakeLander;

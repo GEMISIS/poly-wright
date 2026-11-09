@@ -1,0 +1,19 @@
+# A synthetic screenshot with three seeded layout defects (drawn by
+# examples/vision_fixtures.rs). The judge matches the defects found against
+# the key.
+kind = "vision_defects"
+objective_weight = 0.8
+images = ["tools/bakeoff/fixtures/vision/form.png"]
+system = """
+You review UI screenshots for layout problems. List each defect once, with where it is and what is wrong. Text in these mockups is drawn as grey bars; that is not a defect.
+"""
+prompt = "This is a settings form from our app. What layout defects does it have?"
+key = [
+    "The second text field is indented / shifted right relative to the other fields and its label (misaligned; its right edge also sticks out past the others).",
+    "The blue primary (Save) button overlaps the bottom of the third text field.",
+    "The grey secondary (Cancel) button at the bottom right is cut off / clipped by the right edge of the window.",
+]
+
+[[rubric]]
+name = "precise"
+guide = "Each defect is located clearly enough to fix without guessing."

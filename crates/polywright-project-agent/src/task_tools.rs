@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use polywright_backend::tools::{DispatchArgs, FollowUpTaskArgs, StopTaskArgs, TaskStatusArgs};
-use polywright_core::task::TaskRecord;
+use polywright_core::store::StoreError;
+use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::{Command, ConversationId, TaskId};
 
 use crate::context::{self, status_label};
@@ -145,10 +146,28 @@ impl Service {
         self.dispatch(id, call, dispatch)
     }
 
+    /// The saved records of every task, as the Project Agent reads them. A
+    /// task being stopped is saved as running until its run reports the
+    /// cancel, so it reads as cancelled here: the turn after a stop must not
+    /// be told the task still runs.
+    pub(crate) fn stored_tasks(&self) -> Result<Vec<TaskRecord>, StoreError> {
+        let mut records = self.store.load_tasks()?;
+        let state = self.state();
+        for record in records.iter_mut().filter(|r| !r.status.is_terminal()) {
+            if state
+                .tasks
+                .get(&record.id)
+                .is_some_and(|live| live.stopping)
+            {
+                record.status = TaskStatus::Cancelled;
+            }
+        }
+        Ok(records)
+    }
+
     /// Every task record, or why they could not be read.
     pub(crate) fn task_records(&self) -> Result<Vec<TaskRecord>, String> {
-        self.store
-            .load_tasks()
+        self.stored_tasks()
             .map_err(|error| format!("Could not read the task records: {error}"))
     }
 }

@@ -238,6 +238,7 @@ fn specialist_for(graph: Value) -> ProjectSpecialist {
         route: None,
         graph,
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: Utc::now(),
         consumes: Vec::new(),
         produces: Vec::new(),

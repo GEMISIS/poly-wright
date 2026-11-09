@@ -170,7 +170,7 @@ fn stage(flow: &CreatorFlow, ctx: &Ctx<'_>) -> Stage {
         .setup
         .report
         .as_ref()
-        .is_some_and(|report| report.credentials.found.is_none());
+        .is_some_and(|report| !report.connected);
     if !creation.steps.is_empty() || creation.finished {
         Stage::Generating
     } else if no_model {
@@ -208,7 +208,7 @@ fn send_brief(flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) {
         .setup
         .report
         .as_ref()
-        .is_some_and(|report| report.credentials.found.is_some());
+        .is_some_and(|report| report.connected);
     if ready
         && ctx.model.conversation.id.is_some()
         && let Some(text) = flow.brief.take()

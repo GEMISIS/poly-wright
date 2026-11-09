@@ -1,0 +1,166 @@
+//! `check_written`: whether a panel writer's answer names a panel this run
+//! actually wrote.
+//!
+//! `write_panel_spec` writes only a clean spec, and notes each panel it
+//! wrote in the run's staged folder ([`mark`]). The writer's stage hands
+//! its answer (`{"submission": "<json>"}`) to this tool as its validator, so
+//! an answer that says a panel is written when no write of it went through
+//! is refused with what to do instead: fix the spec and write it, or say it
+//! was not written (`"written": false`, with why). Live run 17's writer
+//! submitted `{id, title}` after every write was refused, and its task
+//! "succeeded" with no panel.
+//!
+//! An accepted answer's `left_out`, what its brief asked for that the panel
+//! does not include, with why, is kept on the run's desk too
+//! ([`left_out_of`]), so the task's result says it whatever the summary
+//! stage repeats.
+
+use std::path::Path;
+
+use polywright_context::stage::StagedRun;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+/// The folder of the staged run that notes the panels written.
+const WRITTEN_DIR: &str = "written";
+
+/// The folder of the staged run that keeps, by panel, what its writer said
+/// the panel leaves out.
+const LEFT_OUT_DIR: &str = "left_out";
+
+/// The file of the staged run that holds why its plan stage planned
+/// nothing ([`no_plan`]).
+const NO_PLAN_FILE: &str = "no_plan.json";
+
+/// Why a panel designer's plan stage planned no panel, as it said it with
+/// `no_plan`: the kinds the request needs that the project lacks (none
+/// when the panels it asks for exist already), and why in a sentence.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoPlan {
+    /// The kinds the request needs that the project keeps none of: the
+    /// model designer's to add first. Empty when there is simply nothing
+    /// to add.
+    pub missing_kinds: Vec<String>,
+    /// Why, in a sentence.
+    pub why: String,
+}
+
+/// `no_plan`: note why the run whose staged folder is `staged` plans no
+/// panel, where PolyWright reads it when the task ends ([`no_plan_of`]),
+/// and say to end the turn.
+pub(super) fn no_plan(staged: &Path, args: &Value) -> Value {
+    let said: NoPlan = serde_json::from_value(args.clone()).unwrap_or_default();
+    let text = serde_json::to_string(&said).expect("a reason serializes");
+    let kept = std::fs::create_dir_all(staged)
+        .and_then(|()| std::fs::write(staged.join(NO_PLAN_FILE), text));
+    if let Err(error) = kept {
+        tracing::warn!(%error, "a plan's reason for planning nothing could not be kept");
+    }
+    json!({"noted": true, "next": "Write no plan: end your turn now with one sentence saying why."})
+}
+
+/// Why the panel designer run `run` of the project at `root` planned no
+/// panel, when its plan stage said so.
+pub fn no_plan_of(root: &Path, run: &str) -> Option<NoPlan> {
+    let path = StagedRun::new(root, run).dir().join(NO_PLAN_FILE);
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// Whether the panel designer run `run` of the project at `root` wrote the
+/// panel `id`: a write of it went through, whatever it changed.
+pub fn was_written(root: &Path, run: &str, id: &str) -> bool {
+    let dir = StagedRun::new(root, run).dir().join(WRITTEN_DIR);
+    is_panel_id(id) && dir.join(id).is_file()
+}
+
+/// Note that the run whose staged folder is `staged` wrote the panel `id`.
+/// A note that can't be kept is only logged: the writer's answer is then
+/// refused, and it writes again.
+pub(super) fn mark(staged: &Path, id: &str) {
+    let dir = staged.join(WRITTEN_DIR);
+    let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(id), ""));
+    if let Err(error) = kept {
+        tracing::warn!(%error, panel = id, "a written panel could not be noted");
+    }
+}
+
+/// What the writers of the panel designer run `run` of the project at
+/// `root` said their panels leave out of what was asked, each as the
+/// panel's id, a colon and what it leaves out with why, in panel order.
+pub fn left_out_of(root: &Path, run: &str) -> Vec<String> {
+    let dir = StagedRun::new(root, run).dir().join(LEFT_OUT_DIR);
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    files.sort();
+    let mut said = Vec::new();
+    for path in files {
+        let id = path.file_stem().unwrap_or_default().to_string_lossy();
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let items: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+        said.extend(items.iter().map(|what| format!("{id}: {}", what.trim())));
+    }
+    said
+}
+
+/// Keep what the writer of the panel `id` said it leaves out (`answer`'s
+/// `left_out`), on the desk at `staged`. Nothing is kept when it said
+/// nothing; a note that can't be kept is only logged.
+fn keep_left_out(staged: &Path, id: &str, answer: &Value) {
+    let said: Vec<String> = serde_json::from_value(answer["left_out"].clone()).unwrap_or_default();
+    let said: Vec<&String> = said.iter().filter(|what| !what.trim().is_empty()).collect();
+    if said.is_empty() {
+        return;
+    }
+    let dir = staged.join(LEFT_OUT_DIR);
+    let text = serde_json::to_string(&said).expect("strings serialize");
+    let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(id), text));
+    if let Err(error) = kept {
+        tracing::warn!(%error, panel = id, "what a panel leaves out could not be kept");
+    }
+}
+
+/// The verdict on a writer's answer `args["submission"]`, for the run whose
+/// staged folder is `staged`: `{"ok": true}`, or `{"ok": false, "reason"}`.
+/// An accepted answer's `left_out` is kept ([`left_out_of`]).
+pub(super) fn check_written(staged: &Path, args: &Value) -> Value {
+    let text = args["submission"].as_str().unwrap_or_default();
+    let answer: Value = serde_json::from_str(text).unwrap_or_default();
+    let Some(id) = answer["id"].as_str().filter(|id| is_panel_id(id)) else {
+        return refused("the answer is one JSON object with the panel's id and title".into());
+    };
+    let why = answer["why"].as_str().unwrap_or_default().trim();
+    match (
+        answer["written"] == false,
+        staged.join(WRITTEN_DIR).join(id).is_file(),
+    ) {
+        (true, _) if why.is_empty() => refused(format!(
+            "say why the panel {id} was not written: add \"why\", the errors left, in a sentence"
+        )),
+        (true, _) | (false, true) => {
+            keep_left_out(staged, id, &answer);
+            json!({"ok": true})
+        }
+        (false, false) => refused(format!(
+            "the panel {id} was not written in this run: items__write_panel_spec never answered \
+             \"written\": true for it. Make the edits its errors suggest and write it again; if \
+             it still can't be written, submit {{\"id\", \"title\", \"written\": false, \"why\"}}"
+        )),
+    }
+}
+
+/// Whether `id` can name a panel's file: never a path.
+fn is_panel_id(id: &str) -> bool {
+    polywright_core::panel::valid_panel_id(id)
+}
+
+/// A refusal, saying `reason`.
+fn refused(reason: String) -> Value {
+    json!({"ok": false, "reason": reason})
+}
+
+#[cfg(test)]
+mod tests;
