@@ -16,6 +16,7 @@ use polywright_core::specialist::EDGE_CONDITIONS;
 use serde_json::{Value, json};
 
 mod first_step;
+mod installed;
 mod kinds;
 pub(crate) use kinds::proposed_kind;
 mod model;
@@ -415,10 +416,7 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "type": "boolean",
                     "description": "With slot, for a part that keeps many files: make only the files it lacks (of count, or of the pieces its item names), keeping those it has. For a task reported short."
                 },
-                "inputs": {
-                    "type": "object", "additionalProperties": { "type": "string" },
-                    "description": "Only for an agent the specialists context marks as installed in Leviath: values for the inputs it declares, by name, as that line lists them. Its work still goes in task. Leave it out for every other agent."
-                },
+                "inputs": installed::inputs(false),
                 "new_panels": {
                     "type": "array",
                     "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
@@ -498,7 +496,8 @@ fn follow_up_task(specialists: &[&str]) -> ToolSpec {
                     "items": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
                     "maxItems": 6,
                     "description": NEW_PANELS_HELP
-                }
+                },
+                "inputs": installed::inputs(true)
             },
             "required": ["from", "title", "task"],
             "additionalProperties": false

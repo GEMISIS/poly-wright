@@ -3,7 +3,7 @@
 //! and project agents saved there, and removed, from the agent's page.
 
 use polywright_backend::fake::FakeBackendCall;
-use polywright_backend::tools::{DISPATCH_SPECIALIST, DispatchArgs};
+use polywright_backend::tools::{DISPATCH_SPECIALIST, DispatchArgs, FOLLOW_UP_TASK};
 use polywright_backend::{BackendError, BlueprintRef};
 use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent};
 use polywright_core::blueprints;
@@ -28,7 +28,7 @@ fn lint_graph() -> Value {
             { "name": "task", "required": true },
             { "name": "project", "required": false },
             { "name": "topic", "required": true, "description": "What to lint for." },
-            { "name": "strict", "required": false },
+            { "name": "strict", "required": false, "type": { "kind": "bool" } },
         ],
     })
 }
@@ -170,7 +170,7 @@ fn nothing_installed_is_listed_or_offered_without_the_blueprint_api_or_leviath()
         .unwrap();
     rig.backend.inner.seed_blueprint("lint", "[graph]");
     let unit = rig.unit();
-    assert!(unit.service.installed_summaries().is_empty());
+    assert!(unit.service.installed_agents().is_empty());
     assert!(unit.service.installed_agent("lint").is_none());
     let page = unit.service.agent_page_now("tidy").unwrap();
     assert!(!page.can_save && page.saved_as.is_none());
@@ -366,7 +366,7 @@ fn only_what_the_user_saved_is_removed_and_a_refusal_says_why() {
     let mut h = rig.start();
     h.send(uninstall("coder", "polywright-coder", "d"));
     assert_eq!(refused(&mut h), NOT_SAVED);
-    h.send(uninstall("lint", "lint", "stale"));
+    h.send(uninstall("lint", "lint", &digest));
     assert!(refused(&mut h).contains("couldn't remove"));
     // One Leviath no longer has is gone already.
     h.send(uninstall("ghost", "ghost", "g"));
@@ -389,9 +389,10 @@ fn a_project_agent_s_page_shows_the_copy_it_was_saved_as() {
         },
     );
     let unit = rig.settings(recorded).unit();
-    let saved = unit.service.saved_as("tidy").unwrap();
+    let listed = unit.service.leviath_agents();
+    let saved = unit.service.saved_as("tidy", &listed).unwrap();
     assert_eq!((saved.name.as_str(), saved.saved), ("lint", true));
-    assert!(unit.service.saved_as("other").is_none());
+    assert!(unit.service.saved_as("other", &listed).is_none());
 }
 
 #[test]
@@ -466,11 +467,51 @@ fn an_installed_agent_is_dispatched_by_name_with_its_inputs_as_installed() {
         calls(vec![call("d", DISPATCH_SPECIALIST, dispatched)]),
         reply("Started it."),
     ];
-    let (rig, _, digest) = rig_with(steps);
+    let (mut rig, _, digest) = rig_with(steps);
+    // The Project Agent's own dispatching tools, with their schemas.
+    let real = polywright_agents::catalog().project_agent.tools;
+    for spec in rig.catalog.project_agent.tools.iter_mut() {
+        if let Some(own) = real.iter().find(|own| {
+            own.name == spec.name
+                && [DISPATCH_SPECIALIST, FOLLOW_UP_TASK].contains(&own.name.as_str())
+        }) {
+            *spec = own.clone();
+        }
+    }
     let mut h = rig.start();
+    // Listed once, the turn knows it without asking Leviath, and its
+    // tools may name it.
+    h.send(Command::LoadAgents);
+    agents(&mut h);
     let conversation = h.open();
     h.say(&conversation, "Lint it");
     let task = h.task_started();
+    let turn = &h.requests(1)[0];
+    for tool in [DISPATCH_SPECIALIST, FOLLOW_UP_TASK] {
+        let spec = turn.tools.iter().find(|t| t.name == tool).unwrap();
+        let named = spec.parameters["properties"]["specialist"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(named.contains(&json!("lint")), "{tool}: {named:?}");
+        assert!(
+            spec.parameters["properties"]["inputs"].is_object(),
+            "{tool}"
+        );
+    }
+    let region = turn
+        .context
+        .iter()
+        .find(|r| r.name == "specialists")
+        .unwrap();
+    let listed = format!("{region:?}");
+    assert!(
+        listed.contains("topic (required: What to lint for.)"),
+        "{listed}"
+    );
+    assert!(
+        !listed.contains("strict"),
+        "a bool input isn't offered: {listed}"
+    );
     let request = h.rig.backend.started_task(&task);
     assert_eq!(
         request.blueprint,
@@ -489,7 +530,7 @@ fn an_installed_agent_is_dispatched_by_name_with_its_inputs_as_installed() {
     assert!(
         request
             .graph
-            .get(crate::leviath_agents::INSTALLED_KEY)
+            .get(crate::leviath_agents::dispatch::INSTALLED_KEY)
             .is_none()
     );
     let record = h.next(

@@ -2,10 +2,16 @@
 //! removing one the user saved: each only from a gesture on the agent's
 //! page.
 //!
-//! A save installs the agent's graph as it runs (its dialogue kept, its
-//! report holding a verdict, the inputs PolyWright gives it declared, its
-//! models by bare name) under the name the user chose, which is never one
-//! of PolyWright's own. Leviath refuses a name already installed, so
+//! A save installs the agent's graph after the repairs every launch
+//! applies that don't depend on the project (region shapes, the inputs
+//! PolyWright sends declared with their regions, media stages briefed, its
+//! dialogue kept, its report holding a verdict, its models by bare name)
+//! under the name the user chose, which is never one of PolyWright's own.
+//! What a launch adds for one project (the project's items and the context
+//! tools that reach them, routing by kind, models re-routed for a run) the
+//! saved copy doesn't carry, and the page says so; an agent that can't run
+//! without them (one that works on the project's items) is refused, as is
+//! one whose output workflow a launch would refuse. Leviath refuses a name already installed, so
 //! nothing is replaced silently: the page is told what holds the name
 //! ([`AgentPageEvent::NameTaken`]) and asks whether to replace it (pinned
 //! to the revision the user saw), keep it, or choose another name.
@@ -109,6 +115,9 @@ impl Service {
         if self.catalog.specialist(name).is_some() {
             return Answer::Refused(BUILT_IN_NAME.to_string());
         }
+        if let Some(why) = bound_to_project(&specialist) {
+            return Answer::Refused(why);
+        }
         let manifest = match self.saved_manifest(&specialist, name) {
             Ok(manifest) => manifest,
             Err(problem) => {
@@ -126,6 +135,7 @@ impl Service {
                 manifest,
             )),
         };
+        self.forget_leviath();
         match (written, replace) {
             (Ok(installed), _) => {
                 self.saved(
@@ -144,11 +154,27 @@ impl Service {
         }
     }
 
-    /// The manifest `specialist` is saved as, as `name`: its graph as it
-    /// runs, the inputs PolyWright gives every task declared, every model
-    /// by its bare name.
+    /// The manifest `specialist` is saved as, as `name`: its graph after
+    /// the repairs every launch applies that don't depend on the project
+    /// ([`Service::ready`]'s and the launch's), every model by its bare
+    /// name; or why it can't run.
     fn saved_manifest(&self, specialist: &ProjectSpecialist, name: &str) -> Result<String, String> {
         let mut graph = as_definition(specialist).graph;
+        crate::repair::region_shapes(&mut graph);
+        let facts = crate::regions::Facts {
+            read_only: specialist.read_only,
+            drawing: false,
+        };
+        crate::regions::declare_inputs(&mut graph, &facts);
+        let registry = leviath_core::mime::MimeRegistry::builtin();
+        crate::repair::media_stages(&mut graph, &registry);
+        let problems = crate::repair::workflow_problems(&graph);
+        if expects_output(&graph) && !problems.is_empty() {
+            return Err(format!(
+                "its output workflow is invalid ({}), so it wouldn't run",
+                problems.join("; ")
+            ));
+        }
         crate::regions::keep_dialogue(&mut graph);
         crate::self_check::hold(&mut graph);
         let given = |name: &str| (name.to_string(), name.to_string());
@@ -171,9 +197,9 @@ impl Service {
         let holder = listed.ok().into_iter().flatten().find(|b| b.name == name);
         match holder {
             Some(holder) => Answer::Taken(NameTaken {
+                saved: self.still_saved(name, &holder.digest),
                 name: holder.name,
                 digest: holder.digest,
-                saved: self.user_settings().saved_agents.contains_key(name),
             }),
             None => Answer::Refused(format!("Leviath couldn't save this agent ({error}).")),
         }
@@ -213,13 +239,14 @@ impl Service {
     /// Remove `name` at `digest`, which the user saved, from `agent`'s
     /// page. One Leviath no longer has is gone already.
     fn remove_saved(&self, agent: &str, name: &str, digest: &str) -> Answer {
-        if !self.user_settings().saved_agents.contains_key(name) {
+        if !self.still_saved(name, digest) {
             return Answer::Refused(NOT_SAVED.to_string());
         }
         let removed = self.runtime.block_on(
             self.backend
                 .remove_blueprint(name.to_string(), digest.to_string()),
         );
+        self.forget_leviath();
         match removed {
             Ok(()) | Err(BackendError::NotFound(_)) => {}
             Err(error) => {
@@ -247,8 +274,13 @@ impl Service {
         }
     }
 
-    /// The copy the project agent `id` was saved as, while Leviath has it.
-    pub(crate) fn saved_as(&self, id: &str) -> Option<polywright_core::saved_agents::LeviathCopy> {
+    /// The copy the project agent `id` was saved as, among `listed`, while
+    /// Leviath has the revision saved.
+    pub(crate) fn saved_as(
+        &self,
+        id: &str,
+        listed: &[polywright_backend::BlueprintAgent],
+    ) -> Option<polywright_core::saved_agents::LeviathCopy> {
         let root = self.project.root.display().to_string();
         let settings = self.user_settings();
         let mine = |name: &String| {
@@ -257,8 +289,56 @@ impl Service {
                 .get(name)
                 .is_some_and(|saved| saved.agent == id && saved.project == root)
         };
-        let listed = self.leviath_agents();
         let agent = listed.iter().find(|agent| mine(&agent.name))?;
-        Some(self.copy_of(agent))
+        Some(self.copy_of(agent)).filter(|copy| copy.saved)
     }
+
+    /// Whether PolyWright saved the revision `digest` installed as `name`.
+    /// A record of another revision is stale (something else was
+    /// installed there since), and is dropped now the user acts on it.
+    fn still_saved(&self, name: &str, digest: &str) -> bool {
+        let Some(saved) = self.user_settings().saved_agents.get(name).cloned() else {
+            return false;
+        };
+        if saved.digest == digest {
+            return true;
+        }
+        self.record_in_settings(&format!("that {name} changed"), &mut |settings| {
+            settings.saved_agents.remove(name);
+        });
+        false
+    }
+}
+
+/// Why `specialist` can't run outside its project, if it can't: it works
+/// on the project's items, which reach it through tools only its own
+/// project's runs get.
+fn bound_to_project(specialist: &ProjectSpecialist) -> Option<String> {
+    let mut kinds: Vec<String> = specialist
+        .consumes
+        .iter()
+        .chain(&specialist.produces)
+        .map(|kind| kind.kind.to_string())
+        .collect();
+    kinds.sort();
+    kinds.dedup();
+    (!kinds.is_empty()).then(|| {
+        format!(
+            "It works on this project's {} items, which reach it through tools only this              project's runs get, so it can't run in other projects.",
+            kinds.join(", ")
+        )
+    })
+}
+
+/// Whether `graph` hands an answer back, which is when a launch checks its
+/// output workflow.
+pub(crate) fn expects_output(graph: &serde_json::Value) -> bool {
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    stages.into_iter().any(|stage| {
+        stage["mode"] == "output"
+            || stage["require_output"] == true
+            || stage["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|tool| tool == "submit_output"))
+    })
 }

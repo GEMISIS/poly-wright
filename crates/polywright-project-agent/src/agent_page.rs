@@ -114,8 +114,10 @@ impl Service {
     /// otherwise.
     pub(crate) fn agent_page_now(&self, id: &str) -> Result<AgentPage, Vec<String>> {
         let missing = || vec![gone(id)];
+        // What Leviath has installed, read once for the whole page.
+        let listed = self.leviath_agents();
         let summary = self
-            .agent_summaries()
+            .agent_summaries_with(&listed)
             .into_iter()
             .find(|summary| summary.id == id);
         let page = match (self.catalog.specialist(id), self.project_specialist(id)) {
@@ -137,9 +139,9 @@ impl Service {
                 summary,
                 installed: None,
                 can_save: self.backend.keeps_blueprints(),
-                saved_as: self.saved_as(id),
+                saved_as: self.saved_as(id, &listed),
             }),
-            (None, None) => self.installed_page(id),
+            (None, None) => self.installed_page(id, &listed),
         };
         page.ok_or_else(missing)
     }

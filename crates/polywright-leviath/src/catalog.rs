@@ -52,7 +52,6 @@ use crate::catalog_ops::{
     UpsertMimeRowData, VALIDATE, ValidateData, ValidateOutcome,
 };
 use crate::gql::{Client, backend_error, decode};
-use crate::inputs::declared_inputs;
 use crate::ops::Issue;
 
 /// The most pages of models read: past it, a server whose cursor never ends
@@ -677,7 +676,7 @@ pub async fn validate(
     workdir: &str,
     timeout: Duration,
 ) -> Result<Vec<String>, BackendError> {
-    let inputs: Vec<Value> = declared_inputs(&graph)
+    let inputs: Vec<Value> = polywright_core::graph_inputs::names(&graph)
         .iter()
         .map(|name| json!({ "name": name, "value": { "text": format!("the {name} input") } }))
         .collect();

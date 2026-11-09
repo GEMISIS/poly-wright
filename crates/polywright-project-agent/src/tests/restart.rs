@@ -49,6 +49,7 @@ fn record(
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 

@@ -411,6 +411,7 @@ impl Service {
             resolves: resolving.map(|resolving| resolving.task),
             ambiguous: args.ambiguous,
             runs_as: None,
+            inputs: args.inputs.clone(),
         };
         if let Err(error) = self.keep_task(&record, scout.is_some()) {
             return Err(self.abandon(&workspace, &error));

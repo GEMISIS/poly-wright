@@ -944,10 +944,19 @@ impl Backend for TestBackend {
     ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
         self.inner.update_blueprint(name, digest, manifest)
     }
+    /// With "gate_installed" in `fail`, each read waits for a permit of
+    /// `probes`, the call already recorded.
     fn installed_agents(
         &self,
     ) -> BoxFuture<'_, Result<Vec<polywright_backend::BlueprintAgent>, BackendError>> {
-        self.inner.installed_agents()
+        let gated = self.fail.has("gate_installed");
+        let listed = self.inner.installed_agents();
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            listed.await
+        })
     }
     fn remove_blueprint(
         &self,

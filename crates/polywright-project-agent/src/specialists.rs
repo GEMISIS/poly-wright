@@ -363,6 +363,15 @@ impl Service {
     /// it routes to and whether its needs are met now, then those installed
     /// in Leviath.
     pub(crate) fn agent_summaries(&self) -> Vec<AgentSummary> {
+        self.agent_summaries_with(&self.leviath_agents())
+    }
+
+    /// [`Service::agent_summaries`], with what Leviath has installed as
+    /// `listed`.
+    pub(crate) fn agent_summaries_with(
+        &self,
+        listed: &[polywright_backend::BlueprintAgent],
+    ) -> Vec<AgentSummary> {
         let mut list: Vec<AgentSummary> = self
             .catalog
             .specialists
@@ -441,7 +450,7 @@ impl Service {
             };
             summary
         }));
-        list.extend(self.installed_summaries());
+        list.extend(self.installed_summaries(listed));
         list
     }
 

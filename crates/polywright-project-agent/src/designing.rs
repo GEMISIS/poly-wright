@@ -572,18 +572,7 @@ impl Service {
         // A check stage measures what the run made, whenever the agent was
         // saved.
         repair::check_made(&mut definition.graph, &specialist.stages);
-        let expects_output = definition.graph["stages"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|stage| {
-                stage["mode"] == "output"
-                    || stage["require_output"] == true
-                    || stage["tools"]
-                        .as_array()
-                        .is_some_and(|tools| tools.iter().any(|tool| tool == "submit_output"))
-            });
-        if expects_output {
+        if crate::leviath_agents::save::expects_output(&definition.graph) {
             let problems = repair::workflow_problems(&definition.graph);
             if !problems.is_empty() {
                 return Err(format!(

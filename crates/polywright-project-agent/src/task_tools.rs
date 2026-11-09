@@ -125,6 +125,14 @@ impl Service {
         let target = plan
             .and_then(|plan| plan.target.as_ref())
             .map(ToString::to_string);
+        // The same installed agent again takes the inputs it was given,
+        // those named now replacing them; it takes nothing else.
+        let mut inputs = match earlier.specialist == specialist {
+            true => earlier.inputs.clone(),
+            false => Default::default(),
+        };
+        inputs.extend(args.inputs);
+        let installed = self.installed_agent(&specialist).is_some();
         let dispatch = DispatchArgs {
             specialist,
             title: args.title,
@@ -132,17 +140,17 @@ impl Service {
             constraints: args.constraints,
             acceptance: args.acceptance,
             live_view: args.live_view,
-            items,
-            target,
+            items: if installed { Vec::new() } else { items },
+            target: target.filter(|_| !installed),
             new_panels: args.new_panels,
             focus: None,
             // A follow-up on an ambiguous task is still part of that work.
-            ambiguous: earlier.ambiguous,
+            ambiguous: earlier.ambiguous && !installed,
             animation: None,
             slot: None,
             count: None,
             missing: false,
-            inputs: Default::default(),
+            inputs,
         };
         self.dispatch(id, call, dispatch)
     }

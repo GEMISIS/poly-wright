@@ -262,6 +262,7 @@ impl Service {
     /// `digest`, which any earlier choice to keep another one no longer
     /// concerns.
     pub(crate) fn record_installed(&self, shipped: &ShippedBlueprint, digest: &str) {
+        self.forget_leviath();
         let what = format!("that it installed the {} agent", shipped.agent);
         self.record_in_settings(&what, &mut |settings| {
             settings.kept_agents.remove(&shipped.name);

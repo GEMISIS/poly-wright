@@ -167,6 +167,7 @@ fn the_project_agent_drafts_a_report_for_the_dialog_and_files_nothing() {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     };
     rig.store.inner.save_task(&record).unwrap();
     let (result, drafts) = drafted(

@@ -226,6 +226,7 @@ fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     };
     unit.service.state().tasks.insert(
         task.clone(),

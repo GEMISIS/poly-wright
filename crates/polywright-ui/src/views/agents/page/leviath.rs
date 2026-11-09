@@ -32,7 +32,8 @@ pub(crate) const SECTION: &str = "In every project";
 
 /// What a project agent's card says before it is saved.
 pub(crate) const SAVE_INTRO: &str = "Save this agent in Leviath so every project can use it. \
-    This project keeps its own copy, and changes here don’t reach the saved one.";
+    The saved copy runs as saved: it doesn’t get this project’s items or the tools that reach \
+    them, PolyWright doesn’t re-route its models for each run, and changes here don’t reach it.";
 
 /// What the Save button says.
 pub(crate) const SAVE: &str = "Save to Leviath";

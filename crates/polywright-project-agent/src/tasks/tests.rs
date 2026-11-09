@@ -169,6 +169,7 @@ fn reports_say_what_happened() {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     };
     let empty = TaskResult {
         notes: vec!["git was busy".to_string()],
@@ -233,6 +234,7 @@ fn a_report_says_what_became_of_the_changes() {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     };
     let conflict = polywright_core::task::OpenConflict {
         path: "a.js".to_string(),

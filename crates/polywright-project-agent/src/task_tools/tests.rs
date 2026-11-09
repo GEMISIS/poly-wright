@@ -30,6 +30,7 @@ fn record(status: TaskStatus, result: Option<TaskResult>) -> TaskRecord {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 
