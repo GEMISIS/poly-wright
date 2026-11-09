@@ -42,6 +42,28 @@ impl ModelInfo {
     }
 }
 
+impl ModelInfo {
+    /// Whether both prices are real. OpenRouter lists a router with a
+    /// negative sentinel price, which means the price is not known.
+    pub fn priced(&self) -> bool {
+        self.prompt_price >= 0.0 && self.completion_price >= 0.0
+    }
+}
+
+/// The highest prompt and completion price among the priced `models`: what
+/// to reserve for a model whose own price is unknown.
+pub fn worst_prices(models: &std::collections::BTreeMap<String, ModelInfo>) -> (f64, f64) {
+    models
+        .values()
+        .filter(|info| info.priced())
+        .fold((0.0, 0.0), |(prompt, completion), info| {
+            (
+                prompt.max(info.prompt_price),
+                completion.max(info.completion_price),
+            )
+        })
+}
+
 /// Every model in a `GET /models` body.
 pub fn parse_models(body: &Value) -> Vec<ModelInfo> {
     let price = |model: &Value, key: &str| {
@@ -240,6 +262,10 @@ pub struct Reply {
     /// Whether it came from the cache (its cost was not spent again).
     #[serde(default, skip_serializing)]
     pub cached: bool,
+    /// The model that answered, as the response's `model` field names it:
+    /// a router answers with the model it chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 impl Reply {
@@ -296,6 +322,7 @@ pub fn parse_reply(body: &Value, latency_ms: u64) -> Reply {
         latency_ms,
         error: None,
         cached: false,
+        model: body["model"].as_str().map(str::to_owned),
     }
 }
 
@@ -401,6 +428,24 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_price_is_unknown_and_the_worst_price_skips_it() {
+        let body = json!({"data": [
+            {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}},
+            {"id": "a/cheap", "pricing": {"prompt": "0.000001", "completion": "0.000002"}},
+            {"id": "a/dear", "pricing": {"prompt": "0.000005", "completion": "0.00001"}}
+        ]});
+        let models = parse_models(&body);
+        let text = ids_file_text(&models);
+        let back = parse_ids_file(&text);
+        assert!(!back["openrouter/auto"].priced());
+        assert!(back["a/cheap"].priced());
+        let (prompt, completion) = worst_prices(&back);
+        assert!((prompt - 0.000005).abs() < 1e-12, "{prompt}");
+        assert!((completion - 0.00001).abs() < 1e-12, "{completion}");
+        assert_eq!(worst_prices(&Default::default()), (0.0, 0.0));
+    }
+
+    #[test]
     fn the_body_asks_for_usage_and_carries_tools() {
         let mut request = Request {
             model: "a/b".into(),
@@ -426,6 +471,13 @@ mod tests {
         assert_eq!(reply.completion_tokens, 7);
         assert!((reply.cost - 0.25).abs() < 1e-12);
         assert_eq!(reply.failure(), None);
+        assert_eq!(reply.model, None);
+        let routed = parse_reply(
+            &json!({"model": "anthropic/claude-opus-5.5",
+                "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}),
+            1,
+        );
+        assert_eq!(routed.model.as_deref(), Some("anthropic/claude-opus-5.5"));
 
         let error = parse_reply(&json!({"error": {"message": "no credits"}}), 3);
         assert!(error.failure().unwrap().contains("no credits"));

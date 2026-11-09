@@ -117,6 +117,8 @@ fn with_only_meta_connected_the_user_is_told() {
 
 #[test]
 fn a_gateway_route_is_judged_by_its_vendor() {
+    // The open list's first served model is Sol, so the author is OpenAI's
+    // although both arrive through OpenRouter.
     let (graph, same) = run(&[
         text("openrouter", "openai/gpt-6.1-sol"),
         text("openrouter", "anthropic/claude-sonnet-5.5"),
@@ -124,7 +126,7 @@ fn a_gateway_route_is_judged_by_its_vendor() {
     let names = review(&graph);
     assert_eq!(
         families(&names[names.len() - 2..]),
-        vec!["anthropic", "anthropic"]
+        vec!["openai", "openai"]
     );
     assert!(same.is_empty());
 }

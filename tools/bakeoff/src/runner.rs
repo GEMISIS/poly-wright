@@ -181,16 +181,23 @@ struct Ctx {
 
 /// What `request` may cost at most: its prompt (characters ÷ 4, plus a flat
 /// amount per image) and its whole completion cap, at `info`'s prices; 0
-/// when the model's prices are unknown.
-pub fn reservation(request: &Request, info: Option<&ModelInfo>) -> f64 {
+/// when the model is not in the catalog. A model whose price is unknown (a
+/// router's negative sentinel) reserves at `worst`, the most expensive
+/// candidate's prices, never at a negative amount.
+pub fn reservation(request: &Request, info: Option<&ModelInfo>, worst: (f64, f64)) -> f64 {
     let Some(info) = info else {
         return 0.0;
+    };
+    let (prompt_price, completion_price) = if info.priced() {
+        (info.prompt_price, info.completion_price)
+    } else {
+        worst
     };
     let text = serde_json::to_string(&request.messages).unwrap_or_default();
     let images = text.matches("data:image/").count() as u64;
     let tools: usize = request.tools.iter().map(|t| t.to_string().len()).sum();
     let prompt = ((text.len() + tools) / 4) as u64 + estimate::IMAGE_TOKENS * images;
-    prompt as f64 * info.prompt_price + f64::from(request.max_tokens) * info.completion_price
+    prompt as f64 * prompt_price + f64::from(request.max_tokens) * completion_price
 }
 
 impl Ctx {
@@ -200,7 +207,11 @@ impl Ctx {
         if let Some(reply) = self.cache.get(request) {
             return Some(reply);
         }
-        let estimate = reservation(request, self.models.get(&request.model));
+        let estimate = reservation(
+            request,
+            self.models.get(&request.model),
+            crate::openrouter::worst_prices(&self.models),
+        );
         if !self.budget.reserve(estimate) {
             return None;
         }
@@ -252,6 +263,8 @@ struct Attempt {
     failure: Option<String>,
     /// Whether the cap stopped it partway, after some of it was paid for.
     capped: bool,
+    /// The model that answered, when the response names one.
+    answered_by: Option<String>,
 }
 
 impl Attempt {
@@ -260,6 +273,9 @@ impl Attempt {
         self.latency_ms += reply.latency_ms;
         self.completion_tokens += reply.completion_tokens;
         self.cost += reply.cost;
+        if reply.model.is_some() {
+            self.answered_by.clone_from(&reply.model);
+        }
     }
 }
 
@@ -533,6 +549,7 @@ async fn run_unit(ctx: Arc<Ctx>, unit: Unit, runs: u32) -> Vec<TaskRun> {
                     .map(|o| o.detail.clone())
                     .unwrap_or_default(),
                 answer: done.answer.clone(),
+                answered_by: done.answered_by.clone(),
                 judged: task.judged(),
                 ..TaskRun::default()
             };
@@ -882,7 +899,7 @@ mod tests {
             max_tokens: 1000,
             sample: 0,
         };
-        assert_eq!(reservation(&request, None), 0.0);
+        assert_eq!(reservation(&request, None, (1.0, 1.0)), 0.0);
         let info = ModelInfo {
             id: "a/b".into(),
             prompt_price: 1e-6,
@@ -890,9 +907,18 @@ mod tests {
             context: 0,
             input_modalities: vec![],
         };
-        let usd = reservation(&request, Some(&info));
+        let usd = reservation(&request, Some(&info), (1.0, 1.0));
         // ~1000 prompt tokens at $1/M and 1000 completion tokens at $10/M.
         assert!((usd - 0.011).abs() < 0.0002, "{usd}");
+        // A router's negative sentinel price is unknown: reserve at the
+        // worst candidate's prices ($2/M and $20/M), never below zero.
+        let router = ModelInfo {
+            prompt_price: -1.0,
+            completion_price: -1.0,
+            ..info
+        };
+        let usd = reservation(&request, Some(&router), (2e-6, 2e-5));
+        assert!((usd - 0.022).abs() < 0.0004, "{usd}");
     }
 
     #[test]
