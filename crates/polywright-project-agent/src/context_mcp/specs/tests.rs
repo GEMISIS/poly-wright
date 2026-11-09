@@ -4,7 +4,7 @@
 use panel_spec::schema;
 use serde_json::{Value, json};
 
-use super::{all_specs, definition, input_schema};
+use super::{all_specs, allow_reads, definition, input_schema, is_read_tool};
 
 /// Every object schema inside `schema`, at its pointer.
 fn objects<'a>(schema: &'a Value, at: &str, out: &mut Vec<(String, &'a Value)>) {
@@ -73,4 +73,27 @@ fn a_definition_takes_every_key_a_kinds_file_does() {
         typo[0].message.contains("did you mean \"identity\""),
         "{typo:?}"
     );
+}
+
+#[test]
+fn the_tools_that_only_read_are_marked_so_and_a_launch_allows_just_those_a_stage_is_given() {
+    let marked = |name: &str| {
+        let spec = all_specs().into_iter().find(|spec| spec["name"] == name);
+        spec.expect(name)["annotations"]["readOnlyHint"].clone()
+    };
+    assert_eq!(marked("find_items"), json!(true));
+    assert_eq!(marked("check_panel_spec"), json!(true));
+    assert_eq!(marked("write_panel_spec"), json!(false));
+    assert_eq!(marked("propose_create"), json!(false));
+    assert!(is_read_tool("items__describe_registry"));
+    assert!(!is_read_tool("describe_registry"));
+    assert!(!is_read_tool("items__look_panel"));
+    let graph = json!({"stages": [
+        {"tools": ["read_file", "items__find_items", "items__propose_create"]},
+        {"tools": ["items__find_items", "items__read_item", 7]},
+        {"mode": "output"},
+    ]});
+    let allow = allow_reads(&graph, vec!["write_file".into(), "items__read_item".into()]);
+    assert_eq!(allow, ["write_file", "items__read_item", "items__find_items"]);
+    assert_eq!(allow_reads(&json!({}), Vec::new()), Vec::<String>::new());
 }

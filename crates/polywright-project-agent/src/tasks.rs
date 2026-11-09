@@ -559,6 +559,7 @@ impl Service {
         crate::bare_names::bare_models(&mut graph);
         self.partition_reviews(&definition.roles, &mut graph);
         self.note_output(&task, &graph);
+        let allow = crate::context_mcp::allow_reads(&graph, allow);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,

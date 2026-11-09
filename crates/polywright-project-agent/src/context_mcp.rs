@@ -186,7 +186,9 @@ pub fn unmark(graph: &mut Value) {
 
 /// `graph` with the store's tools for a run with `access`: the server,
 /// started as `program` for `site`, beside any it declares; each tool
-/// allowed without asking (the desk is the fence) and given to every
+/// marked allowed (the desk is the fence, though Leviath lets a graph only
+/// tighten, so a launch allows the readers: [`allow_reads`]) and given to every
+
 /// stage that already calls tools, but an output stage and one marked to
 /// keep its own ([`OWN_TOOLS`], a mark taken off here). A stage given no
 /// tools (a media model's, which takes none) stays as it is. A stage that
@@ -1167,6 +1169,7 @@ mod args;
 mod model;
 mod parts;
 mod specs;
+pub use specs::{allow_reads, is_read_tool};
 
 #[cfg(test)]
 pub(crate) mod tests;

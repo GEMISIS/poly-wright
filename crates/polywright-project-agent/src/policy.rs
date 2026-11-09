@@ -9,12 +9,16 @@
 //! overrides the autonomy level, and the autonomy level decides the rest.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use polywright_core::command::CommandCategory;
 use polywright_core::decision::{
     AutonomyLevel, CategoryRule, DecisionCategory, Door, Impact, Preferences,
 };
 use polywright_core::settings::UserSettings;
+
+use crate::context_mcp::is_read_tool;
+use crate::shell_command::{classify, shell_of};
 
 /// The preferences in effect for one project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,11 +206,30 @@ pub fn accept_specialist(preferences: &EffectivePreferences, changes_things: boo
     assumption(preferences, DecisionCategory::Code, Door::TwoWay, impact) == Verdict::Proceed
 }
 
-/// The door of anything a specialist still asks the user about, such as a tool
-/// approval: always one-way, since it is outside the task's unattended
-/// envelope, so the user decides.
-pub fn interaction_door() -> Door {
-    Door::OneWay
+/// Leviath's tools that only read the project.
+const FILE_READERS: [&str; 4] = ["read_file", "read_files", "list_dir", "search_files"];
+
+/// The door of a request a specialist still asks the user about, by what
+/// its `tool` (a call in one line, such as `shell: npm test`) would do: a
+/// shell command by its category, in the task's `workdir` (one-way only
+/// when it reaches outside, spends or destroys); a tool that only reads
+/// (the file readers, the store's readers) two-way; and anything else, a
+/// question with no tool included, one-way, so the user decides.
+pub fn interaction_door(tool: Option<&str>, workdir: &Path) -> Door {
+    let Some(tool) = tool else {
+        return Door::OneWay;
+    };
+    let reads = match shell_of(tool) {
+        Some(command) => !classify(command, workdir).is_one_way(),
+        None => {
+            let name = tool.split_once(':').map_or(tool, |(name, _)| name).trim();
+            FILE_READERS.contains(&name) || is_read_tool(name)
+        }
+    };
+    match reads {
+        true => Door::TwoWay,
+        false => Door::OneWay,
+    }
 }
 
 /// A category's name in words, such as `dependencies`.

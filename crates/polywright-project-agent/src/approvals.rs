@@ -60,17 +60,27 @@ impl Service {
         })
     }
 
-    /// Show the request to the user: always a one-way door.
+    /// Show the request to the user, as a one-way door unless its tool
+    /// only reads or runs a command that stays in the task's workspace
+    /// ([`policy::interaction_door`]).
     fn ask_user(&self, task: &TaskId, interaction: &Interaction) {
         let asked = match &interaction.tool {
             Some(tool) => format!("{}\n{tool}", interaction.prompt),
             None => interaction.prompt.clone(),
         };
+        let workdir = self
+            .state()
+            .tasks
+            .get(task)
+            .map(|live| live.record.workdir.clone());
+        let door =
+            policy::interaction_door(interaction.tool.as_deref(), &workdir.unwrap_or_default());
         self.emit(Event::TaskNeedsInput {
             task: task.clone(),
             interaction: interaction.id.clone(),
             prompt: format!("{asked}{}", answer_help(interaction)),
-            door: policy::interaction_door(),
+            door,
+
             options: interaction.answer_options.clone(),
         });
         self.update_task(task, &mut |live| {

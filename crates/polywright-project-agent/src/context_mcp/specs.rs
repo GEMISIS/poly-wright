@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 
-use super::{ITEM_FORMS, LOOK_TOOL, REPLACE_TOOL};
+use super::{ITEM_FORMS, LOOK_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL, tool_name};
 
 /// What `find_items`'s `kind` names.
 const KIND_OR_ITEM: &str = "A kind (\"level\"), or with id one item";
@@ -131,8 +131,54 @@ pub(super) fn definition() -> Value {
     )
 }
 
-/// Every tool's spec.
+/// Whether the tool `name` only reads: it describes, finds, reads or
+/// checks, and changes nothing, in the project or on the run's desk. A
+/// proposal, a panel write and a look (which draws and spends) do not.
+fn reads_only(name: &str) -> bool {
+    READ_TOOLS.contains(&name) || name == PANEL_TOOLS[0]
+}
+
+/// Whether `tool`, as a stage names it (`items__find_items`), is one of
+/// the store's tools that only reads.
+pub fn is_read_tool(tool: &str) -> bool {
+    let prefix = tool_name("");
+    tool.strip_prefix(&prefix).is_some_and(reads_only)
+}
+
+/// `allow` with every store tool a stage of `graph` is given that only
+/// reads, as `tools/list` marks it (`readOnlyHint`): for a spawn's launch
+/// to allow. Leviath asks before any MCP tool by default and lets a
+/// graph's `tool_permissions` only tighten that, so a launch's allow is
+/// the one way to let them through; a fan-out's workers inherit it.
+pub fn allow_reads(graph: &Value, mut allow: Vec<String>) -> Vec<String> {
+    let reads: Vec<String> = all_specs()
+        .iter()
+        .filter(|spec| spec["annotations"]["readOnlyHint"] == true)
+        .filter_map(|spec| spec["name"].as_str().map(tool_name))
+        .collect();
+    let stages = graph["stages"].as_array().into_iter().flatten();
+    let given = stages.flat_map(|stage| stage["tools"].as_array().into_iter().flatten());
+    for tool in given.filter_map(Value::as_str) {
+        if reads.iter().any(|read| read == tool) && !allow.iter().any(|known| known == tool) {
+            allow.push(tool.to_string());
+        }
+    }
+    allow
+}
+
+/// Every tool's spec, each marked (`annotations.readOnlyHint`) by whether
+/// it only reads.
 pub(super) fn all_specs() -> Vec<Value> {
+    let mut specs = every_spec();
+    for spec in &mut specs {
+        let read = reads_only(spec["name"].as_str().unwrap_or_default());
+        spec["annotations"] = json!({ "readOnlyHint": read });
+    }
+    specs
+}
+
+/// Every tool's spec, unmarked.
+fn every_spec() -> Vec<Value> {
     let slot = || json!({"type": "string"});
     let link = || proposal(json!({"from": key(), "link": {"type": "string"}, "to": key()}));
     vec![
