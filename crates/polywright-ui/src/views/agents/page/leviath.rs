@@ -87,8 +87,9 @@ pub(crate) fn taken_words(taken: &NameTaken) -> String {
     }
 }
 
-/// The section for `page`'s agent `id`, while it has one: a project agent
-/// on a task runner that keeps installed agents, or an installed agent.
+/// The section for `page`'s agent `id`, which the page shows for a project
+/// agent on a task runner that keeps installed agents, or an installed
+/// agent.
 /// `names` holds the name being typed for each agent. Returns what was
 /// asked.
 pub(crate) fn show(
@@ -98,9 +99,6 @@ pub(crate) fn show(
     state: &PageState,
     names: &mut BTreeMap<String, String>,
 ) -> Option<Asked> {
-    if !page.can_save && page.installed.is_none() {
-        return None;
-    }
     section_label(ui, SECTION);
     ui.add_space(space::S8);
     let mut asked = None;
