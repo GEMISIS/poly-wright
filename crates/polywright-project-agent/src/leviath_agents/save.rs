@@ -16,7 +16,7 @@
 //! user's decision.
 
 use polywright_backend::BackendError;
-use polywright_core::agent_page::{AgentPage, AgentPageEvent};
+use polywright_core::agent_page::AgentPageEvent;
 use polywright_core::agent_versions;
 use polywright_core::blueprints;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
@@ -44,8 +44,8 @@ pub(crate) const UNSAVE: &str = "Remove it from Leviath on the agent's page.";
 
 /// What a page's request about Leviath came to.
 pub(crate) enum Answer {
-    /// The page as it is now.
-    Page(Box<AgentPage>),
+    /// Show the page as it is now.
+    Page,
     /// The name is taken: ask.
     Taken(NameTaken),
     /// The installed agent the page showed is gone.
@@ -75,9 +75,9 @@ impl Service {
     fn answer_leviath(&self, agent: &str, answer: Answer) {
         let agent = agent.to_string();
         let event = match answer {
-            Answer::Page(page) => {
+            Answer::Page => {
                 self.emit(Event::Agents(self.agent_summaries()));
-                AgentPageEvent::Loaded(page)
+                return self.emit_page(&agent);
             }
             Answer::Taken(taken) => AgentPageEvent::NameTaken { agent, taken },
             Answer::Removed => {
@@ -134,7 +134,7 @@ impl Service {
                     &installed.digest,
                     replace.is_some(),
                 );
-                self.page_answer(agent)
+                Answer::Page
             }
             (Err(error), None) => self.taken_or(&name, &error),
             (Err(error), Some(_)) => Answer::Refused(format!(
@@ -242,16 +242,8 @@ impl Service {
         );
         self.record_decision(&mut self.state(), record);
         match self.project_specialist(agent) {
-            Some(_) => self.page_answer(agent),
+            Some(_) => Answer::Page,
             None => Answer::Removed,
-        }
-    }
-
-    /// The page of `agent` as it is now, or why it can't be read.
-    fn page_answer(&self, agent: &str) -> Answer {
-        match self.agent_page_now(agent) {
-            Ok(page) => Answer::Page(Box::new(page)),
-            Err(problems) => Answer::Refused(problems.join(" ")),
         }
     }
 
