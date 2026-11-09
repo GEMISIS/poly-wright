@@ -44,6 +44,26 @@ impl Service {
         empty
     }
 
+    /// Of the kinds `listed`, the project's own that have no items yet, by
+    /// id: what a panel's look is told shows empty, rightly. None when the
+    /// kinds can't be read.
+    pub(crate) fn itemless_kinds(&self, listed: &[String]) -> Vec<String> {
+        let own = self.store.load_kinds().unwrap_or_default();
+        own.into_iter()
+            .map(|kind| kind.id)
+            .filter(|id| listed.iter().any(|kind| kind == id.as_str()))
+            .filter(|id| self.live_items(id) == 0)
+            .map(String::from)
+            .collect()
+    }
+
+    /// How many items of the kind `id` there are, not deleted; none when
+    /// they can't be read.
+    fn live_items(&self, id: &polywright_core::kind::KindId) -> usize {
+        let items = self.model().backend().load_items(id).unwrap_or_default();
+        items.iter().filter(|item| item.tombstone.is_none()).count()
+    }
+
     /// The parts of the items of `kind` that break their contracts, a line
     /// each ([`Self::part_problems`]).
     pub(super) fn stub_parts_of(

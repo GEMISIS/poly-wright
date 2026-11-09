@@ -113,14 +113,20 @@ fn story(picture: Result<Vec<u8>, String>, steps: Vec<Step>) -> (Unit, Arc<FakeC
 /// A writer's copy, holding the board panel's file when `file`, and its
 /// look asked for.
 fn asked(file: bool) -> (TempDir, LookRequest) {
+    asked_of(file.then_some(BOARD))
+}
+
+/// A writer's copy, holding the board panel's file as `yaml` says when
+/// there is one, and its look asked for.
+fn asked_of(yaml: Option<&str>) -> (TempDir, LookRequest) {
     let work = tempfile::tempdir().unwrap();
-    if file {
+    if let Some(yaml) = yaml {
         let path = panel_path(work.path(), PanelStorage::Committed, "board");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, BOARD).unwrap();
+        std::fs::write(path, yaml).unwrap();
     }
     let request = LookRequest {
-        hash: look_desk::panel_hash(BOARD),
+        hash: look_desk::panel_hash(yaml.unwrap_or(BOARD)),
         title: "Board".to_owned(),
         description: "Every shot.".to_owned(),
         brief: "Show every shot, with New.".to_owned(),
@@ -619,6 +625,60 @@ fn the_judge_is_told_which_parts_are_not_made_yet() {
     // Kinds that can't be read leave nothing to tell.
     unit.rig.store.fail.set("load_kinds");
     assert!(unit.service.unmade_parts().is_empty());
+}
+
+/// What the vision model was told in its `at`th request.
+fn told(unit: &Unit, at: usize) -> String {
+    match &unit.rig.reasoner.requests()[at].history[0] {
+        TurnItem::User { text, .. } => text.clone(),
+        _ => String::new(),
+    }
+}
+
+#[test]
+fn the_judge_is_told_which_kinds_the_panel_lists_have_no_items_yet() {
+    // Live run B1's Levels panel, over a level kind just added, was sent
+    // back for showing "No levels yet" and no rows: the empty state, right
+    // for a kind with no items.
+    let steps = vec![critiqued(good()), critiqued(good())];
+    let (unit, _) = story(Ok(b"png".to_vec()), steps);
+    // The board lists the shots, and the opening shot is one: nothing said.
+    let (work, request) = asked(true);
+    judged(&unit, work.path(), &request);
+    assert!(
+        !told(&unit, 0).contains("No items yet"),
+        "{}",
+        told(&unit, 0)
+    );
+    // Listing the locations, of which the story keeps none: said.
+    let docks = BOARD.replace("items: [shot]", "items: [location]");
+    let (work, request) = asked_of(Some(&docks));
+    judged(&unit, work.path(), &request);
+    let text = told(&unit, 1);
+    assert!(
+        text.contains("No items yet: the project keeps no location items, so the screenshot"),
+        "{text}"
+    );
+    assert!(
+        text.contains("never ask for a binding or columns to change"),
+        "{text}"
+    );
+    // Each kind once, named bindings too; a kind the project doesn't keep,
+    // or kinds that can't be read, say nothing.
+    let named = format!("bindings:\n  all: {{ items: [location] }}\n{docks}");
+    let spec = panel_spec::yaml::parse_panel(&named).unwrap();
+    assert_eq!(listed_kinds(&spec), ["location"]);
+    let listed = [
+        "location".to_owned(),
+        "nothing".to_owned(),
+        "shot".to_owned(),
+    ];
+    assert_eq!(unit.service.itemless_kinds(&listed), ["location"]);
+    assert_eq!(itemless_words(&[]), None);
+    let two = itemless_words(&["level".to_owned(), "enemy".to_owned()]).unwrap();
+    assert!(two.contains("keeps no level and enemy items"), "{two}");
+    unit.rig.store.fail.set("load_kinds");
+    assert!(unit.service.itemless_kinds(&listed).is_empty());
 }
 
 #[test]

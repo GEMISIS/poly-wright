@@ -34,7 +34,11 @@
 //! at again, up to [`crate::look_desk::MOST_LOOKS`] times, told what it was
 //! to fix, and counts as repaired only when a later look finds it gone.
 //! The look is told which parts of the project's items are not made yet
-//! ([`unmade_words`]): a view bound to one shows a placeholder.
+//! ([`unmade_words`]): a view bound to one shows a placeholder. It is told
+//! too which kinds the panel lists have no items yet ([`itemless_words`]):
+//! the screenshot with items then shows their empty states, which are right
+//! (live run B1's Levels panel, over a level kind just added, was sent back
+//! for showing "No levels yet").
 //!
 //! The look runs off the designer's polling thread, so a slow model never
 //! holds up the other writers. A bug in it, the camera's or another, is
@@ -350,6 +354,42 @@ pub(crate) fn unmade_words(unmade: &[String]) -> Option<String> {
     })
 }
 
+/// The kinds `spec` lists every item of (a binding to `items: [kind]`,
+/// named or on a component), each once, in order.
+pub(crate) fn listed_kinds(spec: &PanelSpec) -> Vec<String> {
+    let bound = spec.header.iter().chain(&spec.components);
+    let bound = bound.filter_map(|instance| instance.bind.as_ref());
+    let mut kinds: Vec<String> = Vec::new();
+    for binding in spec.bindings.values().chain(bound) {
+        if let panel_spec::Source::Items { kind, .. } = &binding.source
+            && !kinds.contains(kind)
+        {
+            kinds.push(kind.clone());
+        }
+    }
+    kinds
+}
+
+/// What the judge is told of the kinds the panel lists that have no items
+/// yet, `itemless`: the screenshot with items shows their empty states,
+/// which are right, and never a binding, a column or a row to change.
+/// `None` when each has items.
+pub(crate) fn itemless_words(itemless: &[String]) -> Option<String> {
+    let kinds: Vec<&str> = itemless.iter().map(String::as_str).collect();
+    (!kinds.is_empty()).then(|| {
+        format!(
+            "\n\nNo items yet: the project keeps no {} items, so the screenshot with items shows \
+             each view of them empty, as the one without items does. That is right, not a \
+             defect: an empty table or list, its message (such as \"No levels yet\") and its New \
+             button are what it shows until an item is made. Never report it, or rows, columns \
+             or values not drawn for want of items, as missing, wrong or empty, and never ask for \
+             a binding or columns to change for it; judge the headers, controls and layout that \
+             are drawn.",
+            crate::panels::join(&kinds)
+        )
+    })
+}
+
 /// What one look needs, gathered on the polling thread so the look itself
 /// runs on its own.
 pub(crate) struct Look {
@@ -379,6 +419,9 @@ pub(crate) struct Look {
     /// The parts of the project's items not made yet, as
     /// `tileset/pond's tiles` ([`Service::unmade_parts`]).
     unmade: Vec<String>,
+    /// The kinds the panel lists that have no items yet
+    /// ([`Service::itemless_kinds`]).
+    itemless: Vec<String>,
 }
 
 impl Service {
@@ -401,6 +444,7 @@ impl Service {
         let Ok(spec) = panel_spec::yaml::parse_panel(&text) else {
             return look_desk::write_verdict(work, id, &LookVerdict::unjudged(hash, UNREADABLE));
         };
+        let itemless = self.itemless_kinds(&listed_kinds(&spec));
         let models = self.turn_models(&self.user_settings(), Role::Vision);
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
         let look = Look {
@@ -415,6 +459,7 @@ impl Service {
             request: request.clone(),
             budget,
             unmade: self.unmade_parts(),
+            itemless,
         };
         self.busy.fetch_add(1, Ordering::SeqCst);
         let guard = BusyGuard(Arc::clone(&self.busy));
@@ -650,6 +695,7 @@ impl Look {
             shapes(&self.spec, &Catalog::builtin())
         );
         text.push_str(&unmade_words(&self.unmade).unwrap_or_default());
+        text.push_str(&itemless_words(&self.itemless).unwrap_or_default());
         if !self.request.repairing.is_empty() {
             let listed: Vec<String> = self
                 .request
