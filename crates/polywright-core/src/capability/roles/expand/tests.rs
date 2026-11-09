@@ -135,6 +135,13 @@ fn an_unknown_role_word_is_refused_with_the_known_ones() {
 }
 
 #[test]
+fn the_chat_role_is_refused_for_a_stage() {
+    let mut graph = json!({"stages": [{"name": "a", "model_role": "chat", "model": {}}]});
+    let text = expand(&mut graph).expect_err("refused").to_string();
+    assert!(text.contains("Project Agent"), "{text}");
+}
+
+#[test]
 fn the_old_role_key_is_refused_so_a_stale_draft_fails_loudly() {
     let mut graph = json!({"stages": [{"name": "a", "role": "open", "model": {}}]});
     let error = expand(&mut graph).expect_err("refused");
@@ -215,6 +222,7 @@ fn every_error_names_its_stage() {
             stage: s(),
             found: "3".to_string(),
         },
+        ExpandError::ChatRole(s()),
         ExpandError::UnknownRole {
             stage: s(),
             role: "deep".to_string(),

@@ -119,7 +119,7 @@ fn the_vision_list_keeps_only_models_that_see() {
 }
 
 #[test]
-fn the_chat_runs_on_the_open_role_once_leviath_is_read() {
+fn the_chat_runs_on_the_chat_role_once_leviath_is_read() {
     let unit = unit("openai", vec![text("openai", "gpt-6.1-sol")]);
     let settings = UserSettings::default();
     assert_eq!(unit.service.chat_models(&settings), names(&["gpt-6.1-sol"]));
@@ -144,7 +144,7 @@ fn a_turn_reads_leviath_when_nothing_was_read_yet() {
     let unit = rig.unit();
     assert_eq!(
         unit.service.chat_models(&settings),
-        roles::table().names(Role::Open)
+        roles::table().names(Role::Chat)
     );
 }
 

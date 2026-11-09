@@ -77,9 +77,9 @@ pub(crate) fn role_models(
 
 impl Service {
     /// The models the Project Agent's chat runs on: the user's pick, then
-    /// the open role's models a configured provider serves ([`role_models`]).
+    /// the chat role's models a configured provider serves ([`role_models`]).
     pub(crate) fn chat_models(&self, settings: &UserSettings) -> Vec<String> {
-        self.turn_models(settings, Role::Open)
+        self.turn_models(settings, Role::Chat)
     }
 
     /// The models a turn of PolyWright's own on `role` runs on: the user's

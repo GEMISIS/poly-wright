@@ -38,17 +38,20 @@ pub enum Role {
     Vision,
     /// Small, quick steps.
     Fast,
+    /// The Project Agent's own conversation turns. Not for agent stages.
+    Chat,
 }
 
 impl Role {
     /// Every role, in the table's order.
-    pub const ALL: [Role; 6] = [
+    pub const ALL: [Role; 7] = [
         Role::Defined,
         Role::Open,
         Role::Review,
         Role::Design,
         Role::Vision,
         Role::Fast,
+        Role::Chat,
     ];
 
     /// The role a word names (`review`, case and spaces aside).
@@ -66,6 +69,7 @@ impl Role {
             Self::Design => "design",
             Self::Vision => "vision",
             Self::Fast => "fast",
+            Self::Chat => "chat",
         }
     }
 
@@ -78,6 +82,10 @@ impl Role {
             Self::Design => "designing structure, interfaces, look and feel",
             Self::Vision => "reading images and other visual input",
             Self::Fast => "small, quick steps",
+            Self::Chat => {
+                "the Project Agent's own conversation turns: tool calling, short planning, \
+                 answering about the project"
+            }
         }
     }
 
@@ -309,22 +317,27 @@ impl Roles {
     }
 
     /// The role whose list `names` is, as it stands or as a reviewer
-    /// partition of it.
+    /// partition of it. Never chat, whose list an agent stage does not use.
     pub fn is_role_list(&self, names: &[String]) -> Option<Role> {
-        Role::ALL.into_iter().find(|role| {
-            let list = self.list(*role);
-            names == ids(&list).as_slice()
-                || list.iter().any(|model| {
-                    let moved = author_last(&list, Some(&model.family));
-                    names == ids(&moved).as_slice()
-                })
-        })
+        Role::ALL
+            .into_iter()
+            .filter(|role| *role != Role::Chat)
+            .find(|role| {
+                let list = self.list(*role);
+                names == ids(&list).as_slice()
+                    || list.iter().any(|model| {
+                        let moved = author_last(&list, Some(&model.family));
+                        names == ids(&moved).as_slice()
+                    })
+            })
     }
 
-    /// Each role, what it is for and its models, as text for a prompt.
+    /// Each role an agent stage may use (every one but chat), what it is
+    /// for and its models, as text for a prompt.
     pub fn words(&self) -> String {
         Role::ALL
             .iter()
+            .filter(|role| **role != Role::Chat)
             .map(|role| {
                 format!(
                     "- {} ({}): {}",

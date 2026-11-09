@@ -82,7 +82,12 @@ pub(crate) fn check(
         verdict.problems.push(format!(
             "Text stages carry a `model_role` ({}) or name exactly one of the role lists; {} \
              names {}.",
-            roles::Role::ALL.map(roles::Role::word).join("/"),
+            roles::Role::ALL
+                .into_iter()
+                .filter(|role| *role != roles::Role::Chat)
+                .map(roles::Role::word)
+                .collect::<Vec<_>>()
+                .join("/"),
             stage.stage,
             stage.models.join(", ")
         ));

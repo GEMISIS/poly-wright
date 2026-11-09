@@ -155,9 +155,14 @@ fn a_reviewer_list_puts_the_authors_maker_last() {
 #[test]
 fn a_role_list_is_recognized_whole_or_partitioned() {
     let table = table();
-    for role in Role::ALL {
+    for role in Role::ALL.into_iter().filter(|role| *role != Role::Chat) {
         assert_eq!(table.is_role_list(&table.names(role)), Some(role));
     }
+    // The chat list is never an agent stage's role.
+    assert_ne!(
+        table.is_role_list(&table.names(Role::Chat)),
+        Some(Role::Chat)
+    );
     let partitioned: Vec<String> = table
         .reviewer_list(Some("anthropic"))
         .iter()
@@ -170,10 +175,12 @@ fn a_role_list_is_recognized_whole_or_partitioned() {
 #[test]
 fn words_name_every_role_once() {
     let words = table().words();
-    for role in Role::ALL {
+    for role in Role::ALL.into_iter().filter(|role| *role != Role::Chat) {
         assert_eq!(words.matches(&format!("- {} (", role.word())).count(), 1);
         assert!(words.contains(role.purpose()));
     }
+    // Chat is the Project Agent's own, never offered to an agent stage.
+    assert!(!words.contains("- chat ("));
     assert!(words.contains("claude-haiku-5.5"));
 }
 
@@ -184,6 +191,11 @@ fn roles_parse_from_their_words() {
         assert_eq!(Role::parse(&spelled), Some(role));
     }
     assert_eq!(Role::parse("nonsense"), None);
+    assert!(
+        Role::Chat
+            .purpose()
+            .starts_with("the Project Agent's own conversation turns")
+    );
 }
 
 #[test]
@@ -192,6 +204,11 @@ fn a_stages_role_follows_its_clarity() {
     assert_eq!(Role::for_clarity(Clarity::Open, false), Role::Open);
     assert_eq!(Role::for_clarity(Clarity::ByTask, true), Role::Open);
     assert_eq!(Role::for_clarity(Clarity::ByTask, false), Role::Defined);
+    for clarity in [Clarity::Defined, Clarity::Open, Clarity::ByTask] {
+        for ambiguous in [false, true] {
+            assert_ne!(Role::for_clarity(clarity, ambiguous), Role::Chat);
+        }
+    }
 }
 
 #[test]

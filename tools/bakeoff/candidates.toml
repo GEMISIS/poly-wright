@@ -15,6 +15,11 @@ judge_order = [
     "moonshotai/kimi-k3.1-pro",
 ]
 
+# Measured and reported, but proposed only when one beats every other candidate
+# of a role by more than 3 quality points; otherwise the report says "measured,
+# not proposed (cost)".
+candidate_only = ["anthropic/claude-fable-5.1", "openai/gpt-6-astra"]
+
 [roles]
 # Well-defined coding: fix a failing test.
 defined = [

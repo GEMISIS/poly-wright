@@ -12,6 +12,10 @@ pub struct Candidates {
     /// Judges, first choice first; a candidate gets the first of another
     /// family.
     pub judge_order: Vec<String>,
+    /// Full ids measured and reported but proposed only when they beat every
+    /// other candidate by a clear margin (they cost too much to be a default).
+    #[serde(default)]
+    pub candidate_only: Vec<String>,
     /// Role → its candidates' full OpenRouter ids.
     pub roles: BTreeMap<String, Vec<String>>,
 }
@@ -34,7 +38,11 @@ impl Candidates {
             if !crate::ROLES.contains(&role.as_str()) {
                 bail!("unknown role `{role}`");
             }
-            for id in ids.iter().chain(&candidates.judge_order) {
+            for id in ids
+                .iter()
+                .chain(&candidates.judge_order)
+                .chain(&candidates.candidate_only)
+            {
                 if !id.contains('/') {
                     bail!("`{id}` is not a full OpenRouter id (vendor/model)");
                 }

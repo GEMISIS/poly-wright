@@ -7,8 +7,18 @@
 //! [`choose`] orders a role: sort by quality; the best is the first; any
 //! later model less than [`QUALITY_MARGIN`] points behind the best that is
 //! at least [`SPEED_FACTOR`] times faster (median latency) replaces it,
-//! repeated to a fixed point. The rest follow by quality, alternating
-//! family where they can, with at least two OpenAI ids present and exactly
+//! repeated to a fixed point. The rest follow in tie bands: runs of models
+//! whose quality is within [`TIE_BAND`] points of the band's best. Bands
+//! keep their quality order; only inside a band is the order loosened, and
+//! there it goes by the swap rule first (a model at least
+//! [`SPEED_FACTOR`] times faster than the head takes it), then by cost
+//! ascending, then by the candidate list's order, alternating family where
+//! the band lets it (never lifting a model over one that scored more than
+//! [`TIE_BAND`] points higher). Models named `candidate_only` are measured
+//! and reported, but are proposed only when they beat every other model by
+//! more than [`CANDIDATE_ONLY_LEAD`] points. A model with any failed task
+//! goes after every model without one. The list is trimmed to
+//! [`Rules::keep`] entries with at least two OpenAI ids present and exactly
 //! one Meta id, last.
 
 use std::collections::BTreeMap;
@@ -22,6 +32,17 @@ pub const QUALITY_MARGIN: f64 = 1.0;
 
 /// How much faster (best's latency ÷ alt's) an alternative must be.
 pub const SPEED_FACTOR: f64 = 1.5;
+
+/// Models whose quality is within this many points of a band's best are a
+/// tie: speed, cost and family may reorder them.
+pub const TIE_BAND: f64 = 1.0;
+
+/// A `candidate_only` model is proposed only when it beats every other
+/// model by more than this many points.
+pub const CANDIDATE_ONLY_LEAD: f64 = 3.0;
+
+/// How many entries a proposed list keeps by default.
+pub const DEFAULT_KEEP: usize = 7;
 
 /// How many OpenAI ids each order should carry (Codex can reach them).
 pub const MIN_OPENAI: usize = 2;
@@ -166,6 +187,54 @@ pub struct Choice {
     pub swaps: Vec<String>,
     /// What the order could not satisfy.
     pub warnings: Vec<String>,
+    /// Models measured but left out of the order on purpose.
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+/// What shapes one role's proposed order besides the scores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rules {
+    /// How many entries the list keeps, the Meta id included.
+    pub keep: usize,
+    /// Full ids measured but proposed only on a clear lead.
+    pub candidate_only: Vec<String>,
+    /// The role's candidates in `candidates.toml` order, the last tie-break.
+    pub order: Vec<String>,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            keep: DEFAULT_KEEP,
+            candidate_only: Vec::new(),
+            order: Vec::new(),
+        }
+    }
+}
+
+impl Rules {
+    /// The rules for `role` under `candidates`, keeping `keep` entries.
+    pub fn for_role(candidates: &crate::candidates::Candidates, role: &str, keep: usize) -> Self {
+        Self {
+            keep,
+            candidate_only: candidates.candidate_only.clone(),
+            order: candidates.roles.get(role).cloned().unwrap_or_default(),
+        }
+    }
+
+    /// Whether `id` is proposed only on a clear lead.
+    fn is_candidate_only(&self, id: &str) -> bool {
+        self.candidate_only.iter().any(|named| named == id)
+    }
+
+    /// Where `id` stands in the candidate list; last when absent.
+    fn place(&self, id: &str) -> usize {
+        self.order
+            .iter()
+            .position(|named| named == id)
+            .unwrap_or(usize::MAX)
+    }
 }
 
 impl Choice {
@@ -180,8 +249,13 @@ fn is_meta(id: &str) -> bool {
     family(id) == "meta"
 }
 
-/// The order for one role's `scores`.
+/// The order for one role's `scores` under the default rules.
 pub fn choose(scores: &[ModelScore]) -> Choice {
+    choose_with(scores, &Rules::default())
+}
+
+/// The order for one role's `scores` under `rules`.
+pub fn choose_with(scores: &[ModelScore], rules: &Rules) -> Choice {
     let mut choice = Choice::default();
     for s in scores.iter().filter(|s| !s.graded()) {
         choice.warnings.push(format!(
@@ -210,16 +284,15 @@ pub fn choose(scores: &[ModelScore]) -> Choice {
         metas.sort_by(|a, b| b.quality.total_cmp(&a.quality));
         metas
     };
-    if let Some(&first) = ranked.first() {
-        let best = fixed_point_best(&ranked, first, &mut choice.swaps);
-        let rest: Vec<&ModelScore> = ranked
-            .iter()
-            .copied()
-            .filter(|s| s.model != best.model)
-            .collect();
-        choice.order.push(best.model.clone());
-        choice.order.extend(alternate(best, rest));
-    }
+    let proposed = proposable(ranked, rules, &mut choice.notes);
+    let (clean, failed): (Vec<&ModelScore>, Vec<&ModelScore>) =
+        proposed.into_iter().partition(|s| s.failures == 0);
+    let mut order: Vec<&ModelScore> = Vec::new();
+    arrange(clean, rules, &mut order, &mut choice.swaps);
+    arrange(failed, rules, &mut order, &mut choice.swaps);
+    let room = rules.keep.saturating_sub(usize::from(!metas.is_empty()));
+    let order = trim(order, room);
+    choice.order.extend(order.iter().map(|s| s.model.clone()));
     ensure_openai(&mut choice);
     match metas.first() {
         Some(meta) => choice.order.push(meta.model.clone()),
@@ -235,6 +308,112 @@ pub fn choose(scores: &[ModelScore]) -> Choice {
         ));
     }
     choice
+}
+
+/// `ranked` without the `candidate_only` models that did not lead the rest
+/// by more than [`CANDIDATE_ONLY_LEAD`] points, each of those noted.
+fn proposable<'a>(
+    ranked: Vec<&'a ModelScore>,
+    rules: &Rules,
+    notes: &mut Vec<String>,
+) -> Vec<&'a ModelScore> {
+    let best_other = ranked
+        .iter()
+        .filter(|s| !rules.is_candidate_only(&s.model))
+        .map(|s| s.quality)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let mut kept = Vec::new();
+    for s in ranked {
+        if rules.is_candidate_only(&s.model) && s.quality <= best_other + CANDIDATE_ONLY_LEAD {
+            notes.push(format!(
+                "{} measured, not proposed (cost): quality {:.1} does not lead the others \
+                 ({:.1}) by more than {CANDIDATE_ONLY_LEAD} points",
+                bare(&s.model),
+                s.quality,
+                best_other
+            ));
+        } else {
+            kept.push(s);
+        }
+    }
+    kept
+}
+
+/// Append `group` (best quality first) to `order`. The first of `order`
+/// is the group's best after the swap rule; the rest go band by band, each
+/// band by [`pick`]. A group that follows another has no head of its own.
+fn arrange<'a>(
+    group: Vec<&'a ModelScore>,
+    rules: &Rules,
+    order: &mut Vec<&'a ModelScore>,
+    swaps: &mut Vec<String>,
+) {
+    let mut rest = group;
+    if order.is_empty() && !rest.is_empty() {
+        let best = fixed_point_best(&rest, rest[0], swaps);
+        rest.retain(|s| s.model != best.model);
+        order.push(best);
+    }
+    while !rest.is_empty() {
+        let anchor = rest[0].quality;
+        let size = rest
+            .iter()
+            .take_while(|s| anchor - s.quality <= TIE_BAND + 1e-9)
+            .count();
+        let mut band: Vec<&ModelScore> = rest.drain(..size).collect();
+        band.sort_by(|a, b| {
+            a.cost
+                .total_cmp(&b.cost)
+                .then_with(|| rules.place(&a.model).cmp(&rules.place(&b.model)))
+                .then_with(|| b.quality.total_cmp(&a.quality))
+                .then_with(|| a.model.cmp(&b.model))
+        });
+        while !band.is_empty() {
+            let previous = order.last().map(|s| family(&s.model));
+            let next = pick(&band, previous.as_deref(), swaps);
+            band.retain(|s| s.model != next.model);
+            order.push(next);
+        }
+    }
+}
+
+/// The next of a tie `band` (cost, then candidate order): the swap rule's
+/// winner among the models of a family other than `previous`, or of all
+/// when every one is of it.
+fn pick<'a>(
+    band: &[&'a ModelScore],
+    previous: Option<&str>,
+    swaps: &mut Vec<String>,
+) -> &'a ModelScore {
+    let other: Vec<&ModelScore> = band
+        .iter()
+        .copied()
+        .filter(|s| Some(family(&s.model).as_str()) != previous)
+        .collect();
+    let pool: &[&ModelScore] = if other.is_empty() { band } else { &other };
+    fixed_point_best(pool, pool[0], swaps)
+}
+
+/// `order` cut to `room` entries, keeping its first ones; when that leaves
+/// fewer than [`MIN_OPENAI`] OpenAI ids, the best OpenAI ids that were cut
+/// replace the last kept ones of other makers.
+fn trim(order: Vec<&ModelScore>, room: usize) -> Vec<&ModelScore> {
+    if order.len() <= room {
+        return order;
+    }
+    let openai = |at: usize| family(&order[at].model) == "openai";
+    let mut kept: Vec<usize> = (0..room).collect();
+    let mut cut = (room..order.len()).filter(|&at| openai(at));
+    while kept.iter().filter(|&&at| openai(at)).count() < MIN_OPENAI {
+        let Some(add) = cut.next() else { break };
+        let Some(out) = kept.iter().rposition(|&at| !openai(at)) else {
+            break;
+        };
+        kept.remove(out);
+        kept.push(add);
+    }
+    kept.sort_unstable();
+    kept.into_iter().map(|at| order[at]).collect()
 }
 
 /// The best after every swap the rule allows, recording each swap.
@@ -275,23 +454,6 @@ fn fixed_point_best<'a>(
             return best;
         }
     }
-}
-
-/// `rest` (by quality) after `first`, each next one the best of a family
-/// other than the previous one's when there is one.
-fn alternate(first: &ModelScore, mut rest: Vec<&ModelScore>) -> Vec<String> {
-    let mut order = Vec::new();
-    let mut previous = family(&first.model);
-    while !rest.is_empty() {
-        let at = rest
-            .iter()
-            .position(|s| family(&s.model) != previous)
-            .unwrap_or(0);
-        let next = rest.remove(at);
-        previous = family(&next.model);
-        order.push(next.model.clone());
-    }
-    order
 }
 
 /// Warn when the order holds fewer than [`MIN_OPENAI`] OpenAI ids.
@@ -464,11 +626,13 @@ mod tests {
         ];
         let choice = choose(&scores);
         assert_eq!(choice.order[0], "google/c");
-        assert_eq!(choice.swaps.len(), 2);
+        // Two for the head, and b (9s / 6s = 1.5x) over a inside their band.
+        assert_eq!(choice.swaps.len(), 3);
+        assert_eq!(choice.bare_order(), ["c", "b", "a", "d"]);
     }
 
     #[test]
-    fn the_rest_alternate_family_and_meta_is_last_once() {
+    fn the_rest_alternate_family_within_a_band_and_meta_is_last_once() {
         let scores = vec![
             score("anthropic/a1", 95.0, 10.0),
             score("anthropic/a2", 94.0, 10.0),
@@ -479,7 +643,8 @@ mod tests {
             score("meta/m2", 85.0, 10.0),
         ];
         let choice = choose(&scores);
-        assert_eq!(choice.bare_order(), ["a1", "o1", "a2", "g1", "a3", "m2"]);
+        // a2/a3 are one point apart (a band, all one family), o1/g1 another.
+        assert_eq!(choice.bare_order(), ["a1", "a2", "a3", "o1", "g1", "m2"]);
         assert_eq!(choice.warnings.len(), 2, "{:?}", choice.warnings);
         assert!(choice.warnings.iter().any(|w| w.contains("only 1 OpenAI")));
         assert!(choice.warnings.iter().any(|w| w.contains("2 Meta ids")));
@@ -495,6 +660,197 @@ mod tests {
         let empty = choose(&[]);
         assert!(empty.order.is_empty());
         assert_eq!(empty.warnings.len(), 2);
+    }
+
+    fn full(model: &str, quality: f64, latency_s: f64, cost: f64, failures: u32) -> ModelScore {
+        ModelScore {
+            cost,
+            failures,
+            runs: 4,
+            ..score(model, quality, latency_s)
+        }
+    }
+
+    fn real_case() -> Vec<ModelScore> {
+        vec![
+            full("anthropic/claude-opus-5.5", 79.2, 20.0, 0.9, 0),
+            full("anthropic/claude-fable-5.1", 79.2, 20.0, 1.5, 0),
+            full("anthropic/claude-sonnet-5.5", 78.3, 20.0, 0.4, 0),
+            full("openai/gpt-6.1-terra", 73.3, 20.0, 0.2, 0),
+            full("x-ai/grok-4.7", 73.3, 20.0, 0.3, 0),
+            full("meta/muse-spark-1.3", 72.5, 20.0, 0.1, 0),
+            full("openai/gpt-6.1-sol", 71.7, 20.0, 0.5, 0),
+        ]
+    }
+
+    #[test]
+    fn alternation_never_lifts_a_model_over_one_that_scored_more_than_a_point_higher() {
+        let rules = Rules {
+            candidate_only: vec!["anthropic/claude-fable-5.1".into()],
+            ..Rules::default()
+        };
+        let choice = choose_with(&real_case(), &rules);
+        assert_eq!(
+            choice.bare_order(),
+            [
+                "claude-opus-5.5",
+                "claude-sonnet-5.5",
+                "gpt-6.1-terra",
+                "grok-4.7",
+                "gpt-6.1-sol",
+                "muse-spark-1.3"
+            ]
+        );
+        assert_eq!(choice.notes.len(), 1);
+        assert!(choice.notes[0].contains("claude-fable-5.1 measured, not proposed (cost)"));
+        // Without the candidate-only rule, fable sits in the top band; terra
+        // is still never second or third.
+        let all = choose_with(&real_case(), &Rules::default());
+        let order = all.bare_order();
+        let terra = order.iter().position(|m| m == "gpt-6.1-terra").unwrap();
+        assert!(terra >= 3, "{order:?}");
+        assert!(all.notes.is_empty());
+    }
+
+    #[test]
+    fn a_tie_band_goes_by_cost_then_candidate_order() {
+        let scores = vec![
+            full("anthropic/lead", 90.0, 10.0, 1.0, 0),
+            full("openai/dear", 80.0, 10.0, 0.9, 0),
+            full("google/cheap", 79.6, 10.0, 0.1, 0),
+            full("openai/same-a", 79.5, 10.0, 0.5, 0),
+            full("openai/same-b", 79.4, 10.0, 0.5, 0),
+        ];
+        let rules = Rules {
+            order: vec!["openai/same-b".into(), "openai/same-a".into()],
+            ..Rules::default()
+        };
+        let choice = choose_with(&scores, &rules);
+        // Alternation: after lead (anthropic) the cheapest is google, then
+        // the other makers by cost, then candidate order for the equal pair.
+        assert_eq!(
+            choice.bare_order(),
+            ["lead", "cheap", "same-b", "same-a", "dear"]
+        );
+    }
+
+    #[test]
+    fn a_faster_model_leads_its_band_before_cost_does() {
+        let scores = vec![
+            full("anthropic/lead", 90.0, 10.0, 1.0, 0),
+            full("openai/slow-cheap", 80.0, 30.0, 0.1, 0),
+            full("google/fast-dear", 79.5, 10.0, 0.9, 0),
+        ];
+        let choice = choose_with(&scores, &Rules::default());
+        assert_eq!(
+            choice.bare_order()[..3],
+            ["lead", "fast-dear", "slow-cheap"]
+        );
+        assert!(
+            choice
+                .swaps
+                .iter()
+                .any(|s| s.contains("fast-dear replaced"))
+        );
+    }
+
+    #[test]
+    fn a_candidate_only_model_needs_a_clear_lead() {
+        let rules = Rules {
+            candidate_only: vec!["anthropic/dear".into()],
+            ..Rules::default()
+        };
+        let mut scores = vec![
+            full("anthropic/dear", 83.0, 10.0, 5.0, 0),
+            full("openai/a", 80.0, 10.0, 0.1, 0),
+            full("openai/b", 70.0, 10.0, 0.1, 0),
+        ];
+        assert_eq!(choose_with(&scores, &rules).bare_order(), ["a", "b"]);
+        scores[0].quality = 83.5;
+        let choice = choose_with(&scores, &rules);
+        assert_eq!(choice.bare_order(), ["dear", "a", "b"]);
+        assert!(choice.notes.is_empty());
+        // Alone, it is proposed.
+        let alone = choose_with(&scores[..1], &rules);
+        assert_eq!(alone.bare_order(), ["dear"]);
+    }
+
+    #[test]
+    fn failures_go_after_every_clean_model() {
+        let scores = vec![
+            full("anthropic/best-failed", 90.0, 10.0, 1.0, 1),
+            full("openai/clean-a", 70.0, 10.0, 1.0, 0),
+            full("google/clean-b", 60.0, 10.0, 1.0, 0),
+            full("openai/failed", 85.0, 10.0, 1.0, 2),
+        ];
+        let choice = choose_with(&scores, &Rules::default());
+        assert_eq!(
+            choice.bare_order(),
+            ["clean-a", "clean-b", "best-failed", "failed"]
+        );
+        // Every model failed: the best still leads.
+        let all = [
+            full("anthropic/x", 50.0, 1.0, 1.0, 1),
+            full("openai/y", 60.0, 1.0, 1.0, 1),
+        ];
+        assert_eq!(
+            choose_with(&all, &Rules::default()).bare_order(),
+            ["y", "x"]
+        );
+    }
+
+    #[test]
+    fn keep_trims_but_holds_two_openai_ids_and_the_meta_id_last() {
+        let scores = vec![
+            full("anthropic/a1", 95.0, 10.0, 1.0, 0),
+            full("google/g1", 90.0, 10.0, 1.0, 0),
+            full("anthropic/a2", 85.0, 10.0, 1.0, 0),
+            full("google/g2", 80.0, 10.0, 1.0, 0),
+            full("openai/o1", 75.0, 10.0, 1.0, 0),
+            full("openai/o2", 70.0, 10.0, 1.0, 0),
+            full("meta/m", 60.0, 10.0, 1.0, 0),
+        ];
+        let rules = Rules {
+            keep: 5,
+            ..Rules::default()
+        };
+        let choice = choose_with(&scores, &rules);
+        assert_eq!(choice.bare_order(), ["a1", "g1", "o1", "o2", "m"]);
+        assert!(choice.warnings.is_empty(), "{:?}", choice.warnings);
+        // Room enough: nothing is cut. Too few OpenAI ids to cut: kept as is.
+        let wide = Rules {
+            keep: 7,
+            ..Rules::default()
+        };
+        assert_eq!(choose_with(&scores, &wide).order.len(), 7);
+        let few = [
+            full("anthropic/a1", 95.0, 10.0, 1.0, 0),
+            full("google/g1", 90.0, 10.0, 1.0, 0),
+            full("anthropic/a2", 85.0, 10.0, 1.0, 0),
+        ];
+        let narrow = Rules {
+            keep: 2,
+            ..Rules::default()
+        };
+        let choice = choose_with(&few, &narrow);
+        assert_eq!(choice.bare_order(), ["a1", "g1"]);
+        assert!(choice.warnings.iter().any(|w| w.contains("only 0 OpenAI")));
+        // A single OpenAI id is added when only one is cut.
+        let one = [
+            full("anthropic/a1", 95.0, 10.0, 1.0, 0),
+            full("google/g1", 90.0, 10.0, 1.0, 0),
+            full("openai/o1", 80.0, 10.0, 1.0, 0),
+        ];
+        assert_eq!(choose_with(&one, &narrow).bare_order(), ["a1", "o1"]);
+        let only_openai = [
+            full("openai/o1", 95.0, 10.0, 1.0, 0),
+            full("openai/o2", 90.0, 10.0, 1.0, 0),
+            full("openai/o3", 80.0, 10.0, 1.0, 0),
+        ];
+        assert_eq!(
+            choose_with(&only_openai, &narrow).bare_order(),
+            ["o1", "o2"]
+        );
     }
 
     #[test]

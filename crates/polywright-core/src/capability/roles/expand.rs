@@ -60,6 +60,12 @@ pub enum ExpandError {
         /// The roles there are.
         known: String,
     },
+    /// A stage names the chat role, which is the Project Agent's own.
+    #[error(
+        "stage `{0}` names the role `chat`, which is for the Project Agent's own conversation \
+         only, never an agent stage"
+    )]
+    ChatRole(String),
 }
 
 impl ExpandError {
@@ -70,6 +76,7 @@ impl ExpandError {
             | Self::NoReviewed(stage)
             | Self::OldRoleKey(stage)
             | Self::SelfReview(stage)
+            | Self::ChatRole(stage)
             | Self::UnknownReviewed { stage, .. }
             | Self::BadModelShape { stage, .. }
             | Self::BadReviews { stage, .. }
@@ -100,10 +107,18 @@ fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError
     let word = word
         .as_str()
         .map_or_else(|| word.to_string(), str::to_string);
+    if Role::parse(&word) == Some(Role::Chat) {
+        return Err(ExpandError::ChatRole(name));
+    }
     let role = Role::parse(&word).ok_or_else(|| ExpandError::UnknownRole {
         stage: name.clone(),
         role: word,
-        known: Role::ALL.map(Role::word).join(", "),
+        known: Role::ALL
+            .into_iter()
+            .filter(|role| *role != Role::Chat)
+            .map(Role::word)
+            .collect::<Vec<_>>()
+            .join(", "),
     })?;
     let model = &stage["model"];
     if !model.is_null() && !model.is_object() {

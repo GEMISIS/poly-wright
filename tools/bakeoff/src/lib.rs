@@ -7,7 +7,7 @@
 //! cargo xtask bakeoff [--roles r,..] [--models m,..] [--runs N] [--max-spend USD]
 //!                     [--out DIR] [--dry-run] [--no-cache] [--judge MODEL]
 //!                     [--refresh-ids] [--jobs N] [--timeout SECS]
-//!                     [--check-timeout SECS]
+//!                     [--check-timeout SECS] [--keep N] [--from-report FILE]
 //! ```
 //!
 //! The key comes from `OPENROUTER_API_KEY` only. `--dry-run` prints the task
@@ -63,6 +63,8 @@ Usage: cargo xtask bakeoff [options]
   --refresh-ids      Rewrite tools/bakeoff/openrouter_ids.txt from OpenRouter and exit
   --jobs N           (role, model) pairs run at once (default 6)
   --timeout SECS     Per-request timeout; a timeout is a failure (default 180)
+  --keep N           Entries a proposed list keeps, Meta included (default 7)
+  --from-report FILE Re-score FILE (a report.json) into --out: no network calls
   --check-timeout S  Wall-clock limit on one cargo test of candidate code; the
                      process group is killed and the run fails (default 120)
 
@@ -98,6 +100,10 @@ pub struct Options {
     /// The wall-clock limit on one `cargo test` of a candidate's code, in
     /// seconds.
     pub check_timeout_secs: u64,
+    /// How many entries a proposed list keeps, the Meta id included.
+    pub keep: usize,
+    /// A `report.json` to re-score instead of running anything.
+    pub from_report: Option<PathBuf>,
     /// Print the usage and exit.
     pub help: bool,
 }
@@ -117,6 +123,8 @@ impl Default for Options {
             jobs: DEFAULT_JOBS,
             timeout_secs: DEFAULT_TIMEOUT_SECS,
             check_timeout_secs: DEFAULT_CHECK_TIMEOUT_SECS,
+            keep: score::DEFAULT_KEEP,
+            from_report: None,
             help: false,
         }
     }
@@ -134,7 +142,7 @@ impl Options {
                 "--refresh-ids" => options.refresh_ids = true,
                 "--help" | "-h" => options.help = true,
                 "--roles" | "--models" | "--runs" | "--max-spend" | "--out" | "--judge"
-                | "--jobs" | "--timeout" | "--check-timeout" => {
+                | "--jobs" | "--timeout" | "--check-timeout" | "--keep" | "--from-report" => {
                     let Some(value) = rest.next() else {
                         bail!("`{flag}` needs a value");
                     };
@@ -175,6 +183,13 @@ impl Options {
                     bail!("`--max-spend` must be above 0");
                 }
             }
+            "--keep" => {
+                self.keep = value.parse().context("`--keep` takes a whole number")?;
+                if self.keep < score::MIN_OPENAI + 1 {
+                    bail!("`--keep` must be at least {}", score::MIN_OPENAI + 1);
+                }
+            }
+            "--from-report" => self.from_report = Some(PathBuf::from(value)),
             "--out" => self.out = Some(PathBuf::from(value)),
             "--judge" => self.judge = Some(value.to_owned()),
             "--jobs" => {
@@ -240,11 +255,36 @@ pub fn tool_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// Re-score the report at `path` under the current `candidates.toml` and
+/// `options`, writing the outputs, with no network calls.
+pub fn rescore(options: &Options, path: &Path) -> Result<()> {
+    let candidates = candidates::Candidates::load(&tool_dir().join("candidates.toml"))?;
+    let mut report = report::read(path)?;
+    report::rescore(&mut report, &candidates, options.keep);
+    let out = options.out.clone().unwrap_or_else(|| {
+        repo_root().join("target/bakeoff").join(
+            chrono::Local::now()
+                .format("%Y-%m-%d-%H%M-rescored")
+                .to_string(),
+        )
+    });
+    report::write(&out, &report)?;
+    println!(
+        "Re-scored {}. Report: {}",
+        path.display(),
+        out.join("report.md").display()
+    );
+    Ok(())
+}
+
 /// Do what `options` asks.
 pub fn run(options: Options) -> Result<()> {
     if options.help {
         print!("{HELP}");
         return Ok(());
+    }
+    if let Some(path) = &options.from_report {
+        return rescore(&options, path);
     }
     let tokio = tokio::runtime::Runtime::new()?;
     if options.refresh_ids {
@@ -300,10 +340,16 @@ mod tests {
             "30",
             "--check-timeout",
             "45",
+            "--keep",
+            "5",
+            "--from-report",
+            "r.json",
             "-h",
         ]))
         .unwrap();
         assert_eq!(options.check_timeout_secs, 45);
+        assert_eq!(options.keep, 5);
+        assert_eq!(options.from_report, Some(PathBuf::from("r.json")));
         assert!(options.help);
         assert_eq!(options.roles, ["fast", "chat"]);
         assert_eq!(options.selected_roles(), ["fast", "chat"]);
@@ -319,6 +365,47 @@ mod tests {
     }
 
     #[test]
+    fn a_past_report_is_re_scored_without_the_network() {
+        let out = tempfile::tempdir().unwrap();
+        let fixture = tool_dir().join("fixtures/report.json");
+        let options = Options {
+            out: Some(out.path().to_path_buf()),
+            from_report: Some(fixture.clone()),
+            ..Options::default()
+        };
+        run(options.clone()).unwrap();
+        let roles = std::fs::read_to_string(out.path().join("roles.proposed.toml")).unwrap();
+        // The stale order is replaced; fable is measured, not proposed; the
+        // Meta id is spelled as roles.toml spells it.
+        assert!(
+            roles.contains(
+                "chat = [\"claude-opus-5.5\", \"claude-sonnet-5.5\", \"gpt-6.1-terra\", \
+                 \"grok-4.7\", \"gpt-6.1-sol\", \"muse-wonder-1.0\"]"
+            ),
+            "{roles}"
+        );
+        let md = std::fs::read_to_string(out.path().join("report.md")).unwrap();
+        assert!(
+            md.contains("claude-fable-5.1 measured, not proposed (cost)"),
+            "{md}"
+        );
+        // No --out: a dated folder under target/bakeoff.
+        let dated = Options {
+            out: None,
+            ..options.clone()
+        };
+        let report = report::read(&fixture).unwrap();
+        assert_eq!(report.roles.len(), 1);
+        assert!(rescore(&dated, &fixture).is_ok());
+        // A missing file is named.
+        let missing = Options {
+            from_report: Some(out.path().join("none.json")),
+            ..options
+        };
+        assert!(run(missing).is_err());
+    }
+
+    #[test]
     fn bad_arguments_are_named() {
         for bad in [
             &["--bogus"][..],
@@ -329,6 +416,8 @@ mod tests {
             &["--timeout", "0"],
             &["--check-timeout", "0"],
             &["--timeout", "soon"],
+            &["--keep", "2"],
+            &["--keep", "many"],
         ] {
             assert!(Options::parse(&args(bad)).is_err(), "{bad:?}");
         }

@@ -155,7 +155,7 @@ pub(crate) fn request(
     let origin = service.origin(&asked, latest_file(records), focus.left_out);
     context.extend(regions::origin_region(origin));
     let history = trimmed(routed.pointed(history, &context, &pointers));
-    // The open role's models, the user's pick first ([`Service::chat_models`]).
+    // The chat role's models, the user's pick first ([`Service::chat_models`]).
     let models = service.chat_models(&settings);
     let model = models.first().cloned().unwrap_or_default();
     // Asked only when there is something besides text to send.

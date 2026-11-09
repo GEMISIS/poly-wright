@@ -34,6 +34,8 @@ pub const VALUE_FLAGS: &[&str] = &[
     "--jobs",
     "--timeout",
     "--check-timeout",
+    "--keep",
+    "--from-report",
 ];
 
 /// The flags the bake-off takes alone.
@@ -145,6 +147,10 @@ mod tests {
             "--refresh-ids",
             "--check-timeout",
             "60",
+            "--keep",
+            "6",
+            "--from-report",
+            "r.json",
             "-h",
         ]);
         let mode = BakeoffMode::parse(&given).unwrap();
