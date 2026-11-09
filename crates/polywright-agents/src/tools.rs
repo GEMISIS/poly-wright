@@ -416,8 +416,7 @@ fn dispatch_specialist(specialists: &[&str]) -> ToolSpec {
                     "description": "With slot, for a part that keeps many files: make only the files it lacks (of count, or of the pieces its item names), keeping those it has. For a task reported short."
                 },
                 "inputs": {
-                    "type": "object",
-                    "additionalProperties": { "type": "string" },
+                    "type": "object", "additionalProperties": { "type": "string" },
                     "description": "Only for an agent the specialists context marks as installed in Leviath: values for the inputs it declares, by name, as that line lists them. Its work still goes in task. Leave it out for every other agent."
                 },
                 "new_panels": {
