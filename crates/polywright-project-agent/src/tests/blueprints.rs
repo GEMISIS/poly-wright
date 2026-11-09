@@ -876,3 +876,114 @@ fn every_built_in_already_names_its_models_bare() {
         assert_eq!(graph, definition.graph, "{}", definition.id);
     }
 }
+
+/// Wait until the backend was asked `count` times what is installed.
+fn read_times(h: &Harness, count: usize) {
+    let backend = h.rig.backend.clone();
+    polywright_testkit::wait_until("the agent to be read", &mut || {
+        let calls = backend.calls().into_iter();
+        calls
+            .filter(|call| matches!(call, FakeBackendCall::Blueprints(_)))
+            .count()
+            >= count
+    });
+}
+
+#[test]
+fn a_task_behind_one_stopped_mid_read_works_its_agent_out_itself() {
+    let rig = dispatching_each(&[&["coder", "coder"]], Vec::new());
+    let shipped = shipped(&rig, "coder");
+    rig.backend.fail.set("gate_blueprints");
+    let (mut h, tasks) = started_all(rig, 2);
+    read_times(&h, 1);
+    // The second waits behind the first, which is reading.
+    let waiting = tasks.iter().find(|task| {
+        let records = h.rig.store.inner.load_tasks().unwrap();
+        let record = records.into_iter().find(|r| r.id == **task);
+        record.is_some_and(|r| matches!(r.status, TaskStatus::NeedsAttention { .. }))
+    });
+    let waiting = match waiting {
+        Some(task) => task.clone(),
+        None => {
+            let other = tasks[1].clone();
+            record_when(&mut h, &other, &|r| {
+                matches!(r.status, TaskStatus::NeedsAttention { .. })
+            });
+            other
+        }
+    };
+    let reader = tasks.iter().find(|task| **task != waiting).unwrap().clone();
+    h.send(Command::StopTask(reader.clone()));
+    h.sync();
+    h.rig.backend.probes.add_permits(2);
+    let ended = record_when(&mut h, &reader, &|r| r.status.is_terminal());
+    assert_eq!(ended.status, TaskStatus::Cancelled);
+    let request = h.rig.backend.started_task(&waiting);
+    assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
+    assert_eq!(h.rig.backend.started().len(), 1);
+    assert_eq!(blueprint_writes(&h).len(), 1);
+    h.stop();
+}
+
+#[test]
+fn a_task_stopped_while_its_agent_installs_ends_unstarted() {
+    let rig = dispatching(Vec::new());
+    rig.backend.fail.set("gate_install");
+    let (mut h, task) = started(rig);
+    let backend = h.rig.backend.clone();
+    polywright_testkit::wait_until("the install", &mut || {
+        let calls = backend.calls().into_iter();
+        calls
+            .filter(|call| matches!(call, FakeBackendCall::InstallBlueprint { .. }))
+            .count()
+            > 0
+    });
+    h.send(Command::StopTask(task.clone()));
+    h.sync();
+    h.rig.backend.probes.add_permits(1);
+    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
+    assert_eq!(ended.status, TaskStatus::Cancelled);
+    assert!(h.rig.backend.started().is_empty());
+    // Installed all the same, for the runs to come.
+    assert!(settings(&h).installed_agents.contains_key(CODER));
+    h.stop();
+}
+
+#[test]
+fn a_task_stopped_before_its_question_is_shown_never_asks() {
+    let rig = dispatching(Vec::new());
+    let (rig, _) = outdated_coder(rig);
+    rig.backend.fail.set("gate_blueprints");
+    // Its own copy is read; the other agents' copies, for updating them
+    // all, wait.
+    rig.backend.probes.add_permits(1);
+    let (mut h, task) = started(rig);
+    read_times(&h, 2);
+    h.send(Command::StopTask(task.clone()));
+    h.sync();
+    h.rig.backend.probes.add_permits(1);
+    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
+    assert_eq!(ended.status, TaskStatus::Cancelled);
+    assert_eq!(questions(&mut h), 0);
+    assert!(h.rig.backend.started().is_empty());
+    h.stop();
+}
+
+#[test]
+fn other_agents_that_cannot_be_read_are_left_out_of_updating_them_all() {
+    let rig = dispatching(Vec::new());
+    let (rig, old) = outdated_coder(rig);
+    let installed = polywright_backend::InstalledBlueprint {
+        name: CODER.to_string(),
+        digest: old,
+        version: String::new(),
+    };
+    rig.backend.inner.on_blueprints(Ok(vec![installed]));
+    rig.backend
+        .inner
+        .on_blueprints(Err(BackendError::Unavailable("busy".into())));
+    let (mut h, _) = started(rig);
+    let (_, _, options) = asked(&mut h);
+    assert_eq!(options, ["Update", "Keep the installed one"]);
+    h.stop();
+}

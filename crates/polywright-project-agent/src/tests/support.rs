@@ -919,7 +919,16 @@ impl Backend for TestBackend {
         name: String,
         manifest: String,
     ) -> BoxFuture<'_, Result<polywright_backend::InstalledBlueprint, BackendError>> {
-        self.inner.install_blueprint(name, manifest)
+        // With "gate_install" in `fail`, it waits for a permit of `probes`,
+        // the call already recorded.
+        let gated = self.fail.has("gate_install");
+        let installed = self.inner.install_blueprint(name, manifest);
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            installed.await
+        })
     }
     fn update_blueprint(
         &self,

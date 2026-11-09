@@ -75,6 +75,21 @@ pub fn manifest(
     description: &str,
     graph: &Value,
 ) -> Result<String, String> {
+    written(name, version, description, graph).map(|(manifest, _)| manifest)
+}
+
+/// [`manifest`], and the digest of its graph alone ([`graph_digest`]),
+/// the graph written once for both.
+///
+/// # Errors
+///
+/// A graph that TOML cannot hold, as [`manifest`] says.
+pub fn written(
+    name: &str,
+    version: &str,
+    description: &str,
+    graph: &Value,
+) -> Result<(String, String), String> {
     let mut head = toml::Table::new();
     head.insert("description".into(), description.trim().into());
     head.insert("name".into(), name.into());
@@ -85,10 +100,11 @@ pub fn manifest(
         toml::Value::Table(table) => table,
         _ => return Err("graph: a graph is a table".to_string()),
     };
+    // Built of TOML values alone, so both always write.
+    let graph_text = toml::to_string(&graph).expect("a TOML table always serializes");
     file.insert("graph".into(), toml::Value::Table(graph));
-    // Built of TOML values alone, so it always writes.
     let text = toml::to_string_pretty(&file).expect("a TOML table always serializes");
-    Ok(format!("{MANIFEST_HEADER}{text}"))
+    Ok((format!("{MANIFEST_HEADER}{text}"), digest(&graph_text)))
 }
 
 /// `value` as TOML, every table's keys sorted; `at` says where it is, for
@@ -136,9 +152,7 @@ pub fn digest(text: &str) -> String {
 ///
 /// A graph that TOML cannot hold, as [`manifest`] says.
 pub fn graph_digest(graph: &Value) -> Result<String, String> {
-    let graph = to_toml(graph, "graph")?;
-    let text = toml::to_string(&graph).map_err(|_| "graph: a graph is a table".to_string())?;
-    Ok(digest(&text))
+    written("", "", "", graph).map(|(_, graph)| graph)
 }
 
 /// The first [`SHORT_DIGEST`] characters of `digest`, for showing.

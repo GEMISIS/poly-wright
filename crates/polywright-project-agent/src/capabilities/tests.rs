@@ -86,6 +86,10 @@ fn a_failure_says_what_to_do() {
             BackendError::NotFound("No such provider".to_string()),
             "No such provider",
         ),
+        (
+            BackendError::Blueprint("No such revision".to_string()),
+            "No such revision",
+        ),
     ] {
         assert_eq!(plain(&error), text);
     }

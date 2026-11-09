@@ -167,3 +167,90 @@ fn the_notice_for_unread_blueprints_names_the_agent() {
     assert!(text.contains("the Coder task"), "{text}");
     assert!(text.contains("down"), "{text}");
 }
+
+#[test]
+fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
+    use polywright_core::task::{TaskDisposition, TaskRecord};
+
+    let rig = crate::tests::support::Rig::new(Vec::new());
+    rig.backend.inner.keep_blueprints();
+    let unit = rig.unit();
+    let shipped = Arc::new(unit.rig.catalog.shipped("coder", VERSION).expect("ships"));
+    let task = TaskId("t1".to_string());
+    unit.service.blueprint_sessions.lock().unwrap().insert(
+        shipped.name.clone(),
+        session::Session {
+            owner: TaskId("t0".to_string()),
+            asked: None,
+            waiters: Vec::new(),
+        },
+    );
+    let record = TaskRecord {
+        id: task.clone(),
+        conversation: None,
+        specialist: "coder".to_string(),
+        title: "Code".to_string(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        workdir: std::path::PathBuf::new(),
+        branch: None,
+        base: None,
+        created_at: chrono::Utc::now(),
+        status: polywright_core::TaskStatus::Queued,
+        run_id: None,
+        result: None,
+        disposition: TaskDisposition::Pending,
+        sub_agents: 0,
+        auto_approved: Vec::new(),
+        landing: None,
+        resolves: None,
+        ambiguous: false,
+        runs_as: None,
+    };
+    unit.service.state().tasks.insert(
+        task.clone(),
+        crate::tasks::LiveTask {
+            record,
+            activity: polywright_core::ActivityId(1),
+            caller: None,
+            scout: None,
+            filing: false,
+            interactions: std::collections::BTreeMap::new(),
+            doing: Default::default(),
+            stopping: true,
+            accepts: None,
+            refused: crate::refusals::Refused::default(),
+            blueprint: Some(Planned {
+                shipped: Arc::clone(&shipped),
+                inline: None,
+            }),
+            waiting: None,
+            resolving: false,
+            retry: crate::retired::Retry::Never,
+        },
+    );
+    let request = TaskRequest {
+        task: task.clone(),
+        specialist: "coder".to_string(),
+        title: "Code".to_string(),
+        instructions: String::new(),
+        constraints: Vec::new(),
+        acceptance: Vec::new(),
+        workdir: std::path::PathBuf::new(),
+        graph: shipped.graph.clone(),
+        context: Vec::new(),
+        attachments: Vec::new(),
+        metadata: std::collections::BTreeMap::new(),
+        unattended: false,
+        run_without_asking: false,
+        allow: Vec::new(),
+        blueprint: None,
+    };
+    let resolved = unit.service.resolve_blueprint(&task, request);
+    assert!(
+        matches!(resolved, session::Resolved::Cancelled),
+        "{resolved:?}"
+    );
+    let sessions = unit.service.blueprint_sessions.lock().unwrap();
+    assert!(sessions[&shipped.name].waiters.is_empty(), "it never waits");
+}

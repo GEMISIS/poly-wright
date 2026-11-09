@@ -129,16 +129,15 @@ impl Service {
             self.runs_as(task, blueprints::inline_words(why));
             return Resolved::Go(Box::new(request));
         }
+        // From here a stop is the resolver's to see, at its next step.
+        self.set_resolving(task, true);
         let reason = blueprints::waiting_words(&planned.shipped.agent);
         request = match self.join(&name, task, request, &reason) {
             Joined::Owner(request) => *request,
             Joined::Waiting => return Resolved::Waiting,
             Joined::Stopped => return Resolved::Cancelled,
         };
-        self.set_resolving(task, true);
-        let settled = self.settle_copy(task, &planned);
-        self.set_resolving(task, false);
-        match settled {
+        match self.settle_copy(task, &planned) {
             Settled::Ready(ready) => {
                 self.close_session(&name, &ready);
                 if self.is_stopping(task) {
@@ -191,6 +190,8 @@ impl Service {
                 return None;
             }
             live.waiting = request.take();
+            // A stop now finds it waiting, not working.
+            live.resolving = false;
             live.record.status = TaskStatus::NeedsAttention {
                 reason: reason.to_string(),
             };
@@ -201,10 +202,10 @@ impl Service {
     }
 
     /// Mark `task` as working its agent's copy out, or done with it.
-    fn set_resolving(&self, task: &TaskId, on: bool) {
-        if let Some(live) = self.state().tasks.get_mut(task) {
-            live.resolving = on;
-        }
+    pub(crate) fn set_resolving(&self, task: &TaskId, on: bool) {
+        let mut state = self.state();
+        let live = state.tasks.get_mut(task).into_iter();
+        live.for_each(|live| live.resolving = on);
     }
 
     /// Whether `task` was stopped, or is gone.
@@ -368,23 +369,24 @@ impl Service {
     pub(crate) fn leave(self: &Arc<Self>, name: &str, task: &TaskId) {
         let next = {
             let mut sessions = self.sessions();
-            let Some(session) = sessions.get_mut(name) else {
-                return;
-            };
-            session.waiters.retain(|waiter| waiter != task);
-            if session.owner != *task {
-                return;
-            }
-            if session.waiters.is_empty() {
+            let left = sessions.get_mut(name).and_then(|session| {
+                session.waiters.retain(|waiter| waiter != task);
+                (session.owner == *task).then(|| {
+                    let next = (!session.waiters.is_empty()).then(|| session.waiters.remove(0));
+                    next.map(|next| {
+                        session.owner = next.clone();
+                        (next, session.asked.clone())
+                    })
+                })
+            });
+            // Its owner left, with nobody behind it.
+            if matches!(left, Some(None)) {
                 sessions.remove(name);
-                return;
             }
-            let next = session.waiters.remove(0);
-            session.owner = next.clone();
-            (next, session.asked.clone())
+            left.flatten()
         };
         match next {
-            (next, Some(question)) => {
+            Some((next, Some(question))) => {
                 self.update_task(&next, &mut |live| {
                     live.record.status = TaskStatus::NeedsAttention {
                         reason: question.reason.clone(),
@@ -393,30 +395,33 @@ impl Service {
                 });
                 self.show_question(&next, &question);
             }
-            (next, None) => {
+            Some((next, None)) => {
                 let request = self
                     .state()
                     .tasks
                     .get_mut(&next)
                     .and_then(|l| l.waiting.take());
-                if let Some(request) = request {
-                    self.watch(next, Begin::Start(request));
-                }
+                request
+                    .into_iter()
+                    .for_each(|request| self.watch(next.clone(), Begin::Start(request)));
             }
+            None => {}
         }
     }
 
     /// End the session of the blueprint `name`, if there is one: every task
     /// in it that waits starts from `ready`.
     pub(crate) fn close_session(self: &Arc<Self>, name: &str, ready: &Ready) {
-        let Some(session) = self.sessions().remove(name) else {
-            return;
-        };
-        for task in std::iter::once(session.owner).chain(session.waiters) {
+        let session = self.sessions().remove(name);
+        let tasks = session
+            .into_iter()
+            .flat_map(|session| std::iter::once(session.owner).chain(session.waiters));
+        for task in tasks {
+            // The task resolving it now is not parked, nor is one stopped.
             let parked = {
                 let mut state = self.state();
                 let live = state.tasks.get_mut(&task);
-                live.and_then(|live| Some((live.waiting.take()?, live.blueprint.clone()?)))
+                live.and_then(|live| live.waiting.take().zip(live.blueprint.clone()))
             };
             let Some((request, planned)) = parked else {
                 continue;
@@ -450,10 +455,12 @@ impl Service {
         interaction: &str,
         answer: TaskAnswer,
     ) {
-        let question = self.sessions().values().find_map(|session| {
-            let question = session.asked.as_ref()?;
-            (session.owner == *task && question.id == interaction).then(|| question.clone())
-        });
+        let question = self
+            .sessions()
+            .values()
+            .filter(|session| session.owner == *task)
+            .filter_map(|session| session.asked.clone())
+            .find(|question| question.id == interaction);
         let Some(question) = question else {
             let subject = Subject::Task(task.clone());
             return self.refuse_with(NoticeLevel::Warning, subject, NOT_RUNNING.to_string());
@@ -480,9 +487,10 @@ impl Service {
         }
         // Answered: a second answer finds nothing to answer.
         let name = question.shipped.name.clone();
-        if let Some(session) = self.sessions().get_mut(&name) {
-            session.asked = None;
-        }
+        let mut sessions = self.sessions();
+        let session = sessions.get_mut(&name).into_iter();
+        session.for_each(|session| session.asked = None);
+        drop(sessions);
         self.spawn(Box::new(move |service| {
             let ready = service.decide_copy(&question, picked);
             service.close_session(&name, &ready);
@@ -520,9 +528,10 @@ impl Service {
             .get_mut(task)
             .and_then(|l| l.waiting.take());
         self.leave(&question.shipped.name, task);
-        if parked.is_some() {
-            self.cancelled_unstarted(task, &question.shipped.agent);
-        }
+        // A task stopped meanwhile ended already.
+        parked
+            .into_iter()
+            .for_each(|_| self.cancelled_unstarted(task, &question.shipped.agent));
     }
 
     /// `task`, which never started, ends cancelled, saying so.
@@ -554,14 +563,13 @@ impl Service {
             let name = live.blueprint.as_ref().map(|p| Arc::clone(&p.shipped));
             (live.waiting.take(), live.resolving, name)
         });
-        match found {
-            Some((Some(_), _, Some(shipped))) => {
+        match found.unwrap_or_default() {
+            (Some(_), _, Some(shipped)) => {
                 self.leave(&shipped.name, task);
                 self.cancelled_unstarted(task, &shipped.agent);
                 true
             }
-            Some((_, resolving, _)) => resolving,
-            None => false,
+            (_, resolving, _) => resolving,
         }
     }
 }

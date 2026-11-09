@@ -162,9 +162,10 @@ impl SpecialistDefinition {
     /// A graph that TOML cannot hold, saying where.
     pub fn blueprint(&self, version: &str) -> Result<ShippedBlueprint, String> {
         let name = blueprints::blueprint_name(&self.id);
-        let manifest = blueprints::manifest(&name, version, &self.description, &self.graph)?;
+        let (manifest, graph_digest) =
+            blueprints::written(&name, version, &self.description, &self.graph)?;
         Ok(ShippedBlueprint {
-            graph_digest: blueprints::graph_digest(&self.graph)?,
+            graph_digest,
             specialist: self.id.clone(),
             agent: self.name.clone(),
             digest: blueprints::digest(&manifest),
