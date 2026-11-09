@@ -373,6 +373,7 @@ fn a_server_that_cannot_install_polywright_s_agents_is_one_to_update() {
             fields: vec![Named {
                 name: "spawnRun".into(),
             }],
+            input_fields: Vec::new(),
         }),
     );
     old.types.insert("BlueprintOutput".into(), None);
