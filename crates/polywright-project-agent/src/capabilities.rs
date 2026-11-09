@@ -221,7 +221,7 @@ impl Service {
         // The model an agent's stage would run on: the user's order
         // decides the provider, as for every agent's stages.
         let status = self.status_for(&args.needs, &snapshot);
-        let own = self.own_words(&args.needs, &snapshot.0);
+        let own = self.own_words(&args.needs, &snapshot);
         let makers = self.maker_line(&args.needs);
         let words = format!("{own} {}", status_words(&args.needs, &status));
         let words = match makers.is_empty() {

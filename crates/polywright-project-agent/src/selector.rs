@@ -30,6 +30,7 @@ use leviath_core::region::{EntryContent, Region};
 use panel_spec::path::ProjectPath;
 use panel_spec::{PanelSpec, Source};
 use polywright_backend::{BlobSource, keyed_region};
+use polywright_core::capability::resolve::{bare_id, place};
 use polywright_core::conversation::{Message, MessageContent, Role};
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindCatalog, KindId};
@@ -416,10 +417,12 @@ impl Service {
     }
 
     /// The input types of the model `model`, as the backend's catalog lists
-    /// them (the row of the provider the user's order puts first), asked
-    /// once per model and kept. Empty, so every stored part goes as its
-    /// stand-in, while the catalog can't be read or doesn't list it; that
-    /// is asked again next time.
+    /// them: the row whose bare name is `model`'s (a gateway's
+    /// `anthropic/claude-sonnet-5.5` row is `claude-sonnet-5.5`'s), of the
+    /// provider the user's order puts first. Asked once per model and kept,
+    /// a model the catalog doesn't list too (empty, so every stored part
+    /// goes as its stand-in). While the catalog can't be read, empty, and
+    /// asked again next time.
     pub(crate) fn model_inputs(&self, model: &str) -> Vec<String> {
         let kept = self
             .model_inputs
@@ -430,30 +433,21 @@ impl Service {
         if let Some(inputs) = kept {
             return inputs;
         }
-        let models = self
-            .runtime
-            .block_on(self.backend.models())
-            .unwrap_or_default();
-        let order = self
-            .runtime
-            .block_on(self.backend.providers())
-            .map(|(_, order)| order)
-            .unwrap_or_default();
-        let mut rows: Vec<_> = models.iter().filter(|row| row.model == model).collect();
-        rows.sort_by_key(|row| {
-            order
-                .iter()
-                .position(|named| *named == row.provider)
-                .unwrap_or(order.len())
-        });
-        let Some(row) = rows.first() else {
+        let Ok((models, _, order)) = self.snapshot() else {
             return Vec::new();
         };
+        let wanted = bare_id(model);
+        let inputs = models
+            .iter()
+            .filter(|row| bare_id(&row.model) == wanted)
+            .min_by_key(|row| place(&order, &row.provider))
+            .map(|row| row.input_types.clone())
+            .unwrap_or_default();
         self.model_inputs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(model.to_string(), row.input_types.clone());
-        row.input_types.clone()
+            .insert(model.to_string(), inputs.clone());
+        inputs
     }
 }
 

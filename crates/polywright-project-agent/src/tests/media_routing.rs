@@ -1015,8 +1015,10 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
                 configured: false,
             },
         ];
+        // The Project Agent's first turn reads the catalog for its models.
         rig.backend
             .inner
+            .on_models(Ok(vec![reader(false), voice.clone()]))
             .on_models(Ok(vec![reader(false), voice.clone()]))
             .on_models(Ok(vec![reader(true), voice.clone()]));
         rig.backend.inner.on_providers(Ok((

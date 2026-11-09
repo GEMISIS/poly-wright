@@ -94,12 +94,28 @@ fn a_browsing_turn_keeps_only_models_that_browse() {
 }
 
 #[test]
-fn the_effective_head_is_the_first_served() {
-    let models = [text("openai", "openai/gpt-6.1-sol")];
-    let list = names(&["claude-opus-5.5", "gpt-6.1-sol"]);
-    assert_eq!(effective_head(&list, &models), "gpt-6.1-sol");
-    assert_eq!(effective_head(&list, &[]), "claude-opus-5.5");
-    assert_eq!(effective_head(&[], &models), "");
+fn the_vision_list_keeps_only_models_that_see() {
+    // gpt-6.1-sol is on the vision list but reads no pictures here; the
+    // cross-role fallback brings none in that can't either.
+    let models = [
+        text("openai", "gpt-6.1-sol"),
+        seeing(text("openai", "gpt-6.1-terra")),
+    ];
+    assert_eq!(
+        role_models(None, Role::Vision, Some(&models), false),
+        names(&["gpt-6.1-terra"])
+    );
+    let blind = [text("meta", "muse-wonder-1.0")];
+    assert_eq!(
+        role_models(None, Role::Vision, Some(&blind), false),
+        roles::table().names(Role::Vision)
+    );
+    // A model that sees, on another role's list alone, stands in.
+    let other = [seeing(text("anthropic", "claude-opus-5.5"))];
+    assert_eq!(
+        role_models(None, Role::Vision, Some(&other), false),
+        names(&["claude-opus-5.5"])
+    );
 }
 
 #[test]
@@ -110,9 +126,32 @@ fn the_chat_runs_on_the_open_role_once_leviath_is_read() {
 }
 
 #[test]
+fn a_turn_reads_leviath_when_nothing_was_read_yet() {
+    let rig = Rig::new(Vec::new());
+    rig.backend
+        .inner
+        .on_models(Ok(vec![text("openai", "gpt-6.1-sol")]));
+    let unit = rig.unit();
+    let settings = UserSettings::default();
+    assert_eq!(unit.service.chat_models(&settings), names(&["gpt-6.1-sol"]));
+    // Unreadable: the role's whole list.
+    let rig = Rig::new(Vec::new());
+    rig.backend
+        .inner
+        .on_models(Err(polywright_backend::BackendError::Transport(
+            "reset".to_owned(),
+        )));
+    let unit = rig.unit();
+    assert_eq!(
+        unit.service.chat_models(&settings),
+        roles::table().names(Role::Open)
+    );
+}
+
+#[test]
 fn the_project_agent_says_what_its_own_model_can_and_cannot_do() {
     let unit = unit("openai", vec![seeing(text("openai", "gpt-6.1-sol"))]);
-    let models = unit.service.cached_snapshot().expect("kept").0.clone();
+    let models = (*unit.service.cached_snapshot().expect("kept")).clone();
     let can = unit.service.own_words(&[read("image/png")], &models);
     assert!(
         can.starts_with("gpt-6.1-sol, which the Project Agent runs on, can "),
@@ -124,6 +163,14 @@ fn the_project_agent_says_what_its_own_model_can_and_cannot_do() {
         "{cannot}"
     );
     assert!(cannot.contains(NO_SPECIALIST_CAN), "{cannot}");
+    // Nothing on its list served: named by its list's head, able to do
+    // nothing beyond text.
+    let none = (Vec::new(), Vec::new(), Vec::new());
+    let unread = unit.service.own_words(&[read("image/png")], &none);
+    assert!(
+        unread.starts_with("gpt-6.1-sol, which the Project Agent runs on, can't "),
+        "{unread}"
+    );
 }
 
 #[test]

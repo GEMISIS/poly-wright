@@ -18,7 +18,9 @@
 use std::fmt::Write as _;
 
 use leviath_core::mime::MimeRegistry;
-use polywright_core::capability::resolve::{Catalog, Scope, StageNeed, StagePick, bare_id};
+use polywright_core::capability::resolve::{
+    Catalog, Scope, StageNeed, StagePick, bare_id, in_app_pool,
+};
 use polywright_core::capability::routing::{self, UnfitMarks};
 use polywright_core::capability::{ConnectHow, ContentNeed, Direction, guide, overlaps, purposes};
 use polywright_core::kind::{KindCatalog, KindRef};
@@ -152,12 +154,22 @@ fn pick_words(pick: &StagePick) -> String {
 
 /// The section's text for `uses`, as `snapshot` says, passing over what
 /// `unfit` marks.
-pub(crate) fn section(uses: &[MediaUse], snapshot: &Snapshot, unfit: &UnfitMarks) -> String {
+pub(crate) fn section(
+    uses: &[MediaUse],
+    (snapshot, asked): (&Snapshot, Option<&str>),
+    unfit: &UnfitMarks,
+) -> String {
     let (models, providers, order) = snapshot;
     let catalog = Catalog {
         models,
         providers,
         order,
+    };
+    // PolyWright reads only on the Project Agent's own lists.
+    let own = in_app_pool(models, asked);
+    let own = Catalog {
+        models: &own,
+        ..catalog
     };
     let mut text = String::from(
         "Models and media, from what Leviath offers. Use these capabilities as evidence when \
@@ -183,7 +195,7 @@ pub(crate) fn section(uses: &[MediaUse], snapshot: &Snapshot, unfit: &UnfitMarks
             clarity: Default::default(),
         };
         let made = routing::resolve_routed(&need(Direction::Write), &catalog, Scope::Agent, unfit);
-        let read = routing::resolve_routed(&need(Direction::Read), &catalog, Scope::InApp, unfit);
+        let read = routing::resolve_routed(&need(Direction::Read), &own, Scope::InApp, unfit);
         let reader = match &read.pick {
             StagePick::Model { .. } => format!("PolyWright reads it {}", pick_words(&read.pick)),
             _ => "PolyWright can't read it itself; an agent does".to_string(),
@@ -269,7 +281,11 @@ impl Service {
             return None;
         }
         Some(match self.snapshot() {
-            Ok(snapshot) => section(&uses, &snapshot, &self.unfit_marks()),
+            Ok(snapshot) => {
+                let settings = self.user_settings();
+                let asked = settings.model_override();
+                section(&uses, (&snapshot, asked), &self.unfit_marks())
+            }
             Err(problem) => format!("{problem}\n{MEDIA_RULE}"),
         })
     }

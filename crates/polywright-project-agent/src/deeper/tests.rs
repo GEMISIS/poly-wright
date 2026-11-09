@@ -113,11 +113,17 @@ fn the_setup_interview_runs_on_the_open_role_and_keeps_its_list() {
         .inner
         .on_models(Err(polywright_backend::BackendError::Transport(
             "reset".to_owned(),
-        )));
+        )))
+        .on_models(Ok(vec![text(META, MUSE_WONDER)]));
     let unit = rig.unit();
     let raw = unit.service.interview_models(&talk("a"), &on);
     assert_eq!(raw.first().map(String::as_str), Some(OPUS));
     assert_eq!(raw.last().map(String::as_str), Some(MUSE_WONDER));
+    // That list is not kept: once Leviath can be read, the interview's is.
+    assert_eq!(
+        unit.service.interview_models(&talk("a"), &on),
+        vec![MUSE_WONDER.to_string()]
+    );
 }
 
 #[test]

@@ -494,3 +494,46 @@ fn an_agent_whose_id_is_not_one_cannot_be_changed() {
     assert!(problems[0].contains("is not kebab-case"), "{problems:?}");
     h.stop();
 }
+
+#[test]
+fn a_stage_whose_models_the_user_changed_names_its_own_from_then_on() {
+    use polywright_core::capability::roles::{Role, StageRole};
+    let rig = Rig::new(Vec::new());
+    let mut tidy = mine("tidy", Vec::new(), true);
+    tidy.roles = vec![
+        StageRole {
+            stage: "inspect".to_string(),
+            role: Role::Defined,
+            reviews: None,
+        },
+        StageRole {
+            stage: "report".to_string(),
+            role: Role::Review,
+            reviews: Some("inspect".to_string()),
+        },
+    ];
+    rig.store.inner.save_specialist(&tidy).unwrap();
+    let mut h = rig.start();
+    let mut edited = tidy.clone();
+    edited.graph["stages"][1]["model"]["models"] = serde_json::json!([{"model": "gpt-6.1-sol"}]);
+    h.send(save(edited, "Report on GPT"));
+    let shown = saved(&mut h);
+    assert_eq!(shown.specialist.roles, tidy.roles[..1]);
+    h.stop();
+}
+
+#[test]
+fn an_edit_whose_role_cannot_be_expanded_is_refused_in_the_users_words() {
+    let (rig, tidy) = with_tidy();
+    let mut h = rig.start();
+    let mut edited = tidy;
+    edited.graph["stages"][0]["model_role"] = serde_json::json!("deep");
+    h.send(save(edited, "A deep role"));
+    let problems = refused(&mut h);
+    assert!(
+        problems[0].starts_with("This agent's stage inspect cannot be saved: "),
+        "{problems:?}"
+    );
+    assert!(!problems[0].contains("create_specialist"), "{problems:?}");
+    h.stop();
+}

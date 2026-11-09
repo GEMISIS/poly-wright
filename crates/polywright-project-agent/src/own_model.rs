@@ -7,21 +7,35 @@
 //! configured provider serves, best first ([`role_models`]). The turn's
 //! `model` is the list's head; its `models` the whole list.
 
-use polywright_core::capability::resolve::bare_id;
+use polywright_core::capability::resolve::{Catalog, StageNeed, bare_id};
 use polywright_core::capability::roles::{self, Role};
-use polywright_core::capability::{self, ContentNeed, ModelInfo, can_browse};
+use polywright_core::capability::{self, ContentNeed, Direction, ModelInfo, can_browse};
 use polywright_core::settings::UserSettings;
 
-use crate::capabilities::{NO_SPECIALIST_CAN, uncovered};
+use crate::capabilities::{NO_SPECIALIST_CAN, Snapshot, uncovered};
 use crate::service::Service;
 use crate::specialists::describe_needs;
 
+/// What a model on `role`'s list must read beyond text: pictures, for the
+/// vision role.
+fn role_needs(role: Role) -> Vec<ContentNeed> {
+    match role {
+        Role::Vision => vec![ContentNeed {
+            mime: "image/*".to_string(),
+            direction: Direction::Read,
+            why: "it is on the vision role's list".to_string(),
+            purpose: None,
+        }],
+        _ => Vec::new(),
+    }
+}
+
 /// The models a turn of `role` runs on, best first: `asked` (the model the
 /// user picked) first, then the role's models that some configured model
-/// of `models` serves, and that can browse when `browse`. With none of the
-/// role's models served, the other roles' models that are, in the table's
-/// order; with none of those either, or no catalog read yet, the role's
-/// whole list.
+/// of `models` serves, reading what the role reads ([`role_needs`]) and
+/// able to browse when `browse`. With none of the role's models served,
+/// the other roles' models that are, as able, in the table's order; with
+/// none of those either, or no catalog read, the role's whole list.
 pub(crate) fn role_models(
     asked: Option<&str>,
     role: Role,
@@ -30,10 +44,14 @@ pub(crate) fn role_models(
 ) -> Vec<String> {
     let table = roles::table();
     let listed = table.names(role);
+    let needs = role_needs(role);
     let served = |id: &String| {
         models.is_none_or(|models| {
             models.iter().any(|model| {
-                model.configured && bare_id(&model.model) == id && (!browse || can_browse(model))
+                model.configured
+                    && bare_id(&model.model) == id
+                    && capability::handles(model, &needs)
+                    && (!browse || can_browse(model))
             })
         })
     };
@@ -57,35 +75,19 @@ pub(crate) fn role_models(
     chosen
 }
 
-/// The first of `names` that a configured model of `models` serves, else
-/// the first of them.
-pub(crate) fn effective_head(names: &[String], models: &[ModelInfo]) -> String {
-    let served = |name: &&String| {
-        models
-            .iter()
-            .any(|model| model.configured && bare_id(&model.model) == bare_id(name))
-    };
-    names
-        .iter()
-        .find(served)
-        .or(names.first())
-        .cloned()
-        .unwrap_or_default()
-}
-
 impl Service {
     /// The models the Project Agent's chat runs on: the user's pick, then
-    /// the open role's models a configured provider serves, as Leviath was
-    /// last read ([`role_models`]).
+    /// the open role's models a configured provider serves ([`role_models`]).
     pub(crate) fn chat_models(&self, settings: &UserSettings) -> Vec<String> {
         self.turn_models(settings, Role::Open)
     }
 
     /// The models a turn of PolyWright's own on `role` runs on: the user's
     /// pick, then the role's models a configured provider serves, as Leviath
-    /// was last read ([`role_models`]).
+    /// was last read, or is read now when it hasn't been; the role's whole
+    /// list when it can't be read ([`role_models`]).
     pub(crate) fn turn_models(&self, settings: &UserSettings, role: Role) -> Vec<String> {
-        let snapshot = self.cached_snapshot();
+        let snapshot = self.models_known();
         let models = snapshot.as_ref().map(|snapshot| snapshot.0.as_slice());
         role_models(settings.model_override(), role, models, false)
     }
@@ -112,22 +114,27 @@ impl Service {
     }
 
     /// Whether the model the Project Agent runs on (the head of its chat
-    /// list that `models` serves, [`effective_head`]) handles `needs`, in
-    /// words for the Project Agent: what it can't handle is never the
+    /// list `snapshot` serves, [`roles::effective_head`]) handles `needs`,
+    /// in words for the Project Agent: what it can't handle is never the
     /// Project Agent's to do, so the words name the project specialists
     /// whose models can, or say to propose one.
-    pub(crate) fn own_words(&self, needs: &[ContentNeed], models: &[ModelInfo]) -> String {
+    pub(crate) fn own_words(&self, needs: &[ContentNeed], snapshot: &Snapshot) -> String {
+        let (models, providers, order) = snapshot;
         let chat = self.chat_models(&self.user_settings());
-        let head = effective_head(&chat, models);
-        let own: Vec<&ModelInfo> = models
-            .iter()
-            .filter(|model| model.configured && bare_id(&model.model) == bare_id(&head))
-            .collect();
+        let catalog = Catalog {
+            models,
+            providers,
+            order,
+        };
+        let own = roles::effective_head(&chat, &StageNeed::default(), &catalog);
+        let head = own.map_or_else(
+            || chat.first().cloned().unwrap_or_default(),
+            |model| bare_id(&model.model).to_string(),
+        );
         let unhandled: Vec<ContentNeed> = needs
             .iter()
             .filter(|need| {
-                !own.iter()
-                    .any(|model| capability::handles(model, std::slice::from_ref(need)))
+                !own.is_some_and(|model| capability::handles(model, std::slice::from_ref(need)))
             })
             .cloned()
             .collect();

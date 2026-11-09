@@ -326,9 +326,15 @@ impl Service {
         // Leviath reads; the role is kept so a dispatch can re-partition a
         // review by what is connected.
         let expanded = roles::expand(&mut graph).map_err(|error| {
-            Unusable::Design(format!(
-                "The agent creator's design cannot be used: {error}. {RETRY}"
-            ))
+            Unusable::Design(match by {
+                By::Creator(_) => {
+                    format!("The agent creator's design cannot be used: {error}. {RETRY}")
+                }
+                By::User(_) => format!(
+                    "This agent's stage {} cannot be saved: {error}.",
+                    error.stage()
+                ),
+            })
         })?;
         let mut stage_roles = match by {
             By::User(kept) => kept.to_vec(),

@@ -50,7 +50,8 @@ impl Service {
     /// way through: the model the user picked, then the open role's models
     /// that a provider Leviath (as last read, or read now when it hasn't
     /// been) has set up serves, taking tools with room to browse
-    /// ([`role_models`]).
+    /// ([`role_models`]). A list made while Leviath can't be read (the
+    /// role's whole list) is not kept, so the next turn reads it again.
     pub(crate) fn interview_models(
         &self,
         id: &ConversationId,
@@ -62,14 +63,16 @@ impl Service {
         let known = self.models_known();
         let models = known.as_ref().map(|snapshot| snapshot.0.as_slice());
         let chosen = role_models(settings.model_override(), Role::Open, models, true);
-        let mut state = self.state();
-        state.interview_models.insert(id.clone(), chosen.clone());
+        if known.is_some() {
+            let mut state = self.state();
+            state.interview_models.insert(id.clone(), chosen.clone());
+        }
         chosen
     }
 
     /// What Leviath reported last, or, when it hasn't been read yet, what
     /// it reports now; `None` when it can't be read.
-    fn models_known(&self) -> Option<Arc<Snapshot>> {
+    pub(crate) fn models_known(&self) -> Option<Arc<Snapshot>> {
         self.cached_snapshot()
             .or_else(|| self.snapshot().ok().map(Arc::new))
     }

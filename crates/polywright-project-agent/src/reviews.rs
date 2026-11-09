@@ -7,8 +7,6 @@
 //! review by that model's maker before it starts, and tells the user once
 //! when only the author's family is connected.
 
-use std::sync::Arc;
-
 use leviath_core::mime::MimeRegistry;
 use polywright_core::capability::resolve::Catalog;
 use polywright_core::capability::roles::{self, Role, StageRole};
@@ -19,9 +17,10 @@ use crate::service::Service;
 
 impl Service {
     /// Re-partition each review stage of `graph` that `stage_roles` names
-    /// by what Leviath (as last read, or read now) has connected, and say
-    /// once when a review still runs on its author's family. A graph with
-    /// no review stage, or a catalog that can't be read, is left as it is.
+    /// by what Leviath has connected, read now as the dispatch's capability
+    /// checks read it, and say once when a review still runs on its
+    /// author's family. A graph with no review stage, or a catalog that
+    /// can't be read, is left as it is.
     pub(crate) fn partition_reviews(&self, stage_roles: &[StageRole], graph: &mut Value) {
         let reviews = stage_roles
             .iter()
@@ -29,10 +28,7 @@ impl Service {
         if !reviews {
             return;
         }
-        let snapshot = self
-            .cached_snapshot()
-            .or_else(|| self.snapshot().ok().map(Arc::new));
-        let Some(snapshot) = snapshot else {
+        let Ok(snapshot) = self.snapshot() else {
             return;
         };
         let needs = crate::repair::stage_needs(graph, &MimeRegistry::builtin());

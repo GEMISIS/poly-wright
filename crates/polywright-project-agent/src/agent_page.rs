@@ -27,7 +27,9 @@ use polywright_core::agent_versions::{self, AgentChange};
 use polywright_core::capability::choices::stage_options;
 use polywright_core::capability::lookup::ModelSnapshot;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
-use polywright_core::specialist::{ProjectSpecialist, SPECIALIST_SCHEMA};
+use polywright_core::specialist::{
+    ProjectSpecialist, SPECIALIST_SCHEMA, StageModels, stage_models,
+};
 use polywright_core::worker::Event;
 
 use crate::designing::{By, Unusable};
@@ -183,6 +185,17 @@ impl Service {
         let Some(current) = self.project_specialist(&id) else {
             return Err(vec![gone(&id)]);
         };
+        // A stage whose models the user changed names its own from now on.
+        let mut agent = agent;
+        let before = stage_models(&current.graph);
+        let after = stage_models(&agent.graph);
+        agent.roles.retain(|role| {
+            let models = |stages: &[StageModels]| {
+                let stage = stages.iter().find(|stage| stage.stage == role.stage);
+                stage.map(|stage| stage.models.clone())
+            };
+            models(&before) == models(&after)
+        });
         let checked = ProjectSpecialist {
             stages: Vec::new(),
             created_at: current.created_at,
