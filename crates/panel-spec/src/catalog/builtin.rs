@@ -135,7 +135,8 @@ pub fn components() -> Vec<ComponentSpec> {
         component(
             "view.table",
             "Items (or a grid) as rows; columns may show part_status:<slot>; extensions keeps \
-             only files of those types (the code's own)",
+             only files of those types (the code's own); caption is a constant note shown \
+             under the table",
             one_of(vec![records(), Shape::Grid]),
             object(
                 json!({
@@ -143,7 +144,14 @@ pub fn components() -> Vec<ComponentSpec> {
                         "column",
                         "The bound kind's fields, key, kind, title or part_status:<slot>"
                     ),
-                    "extensions": strings()
+                    "extensions": strings(),
+                    "caption": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300,
+                        "description": "A constant note shown under the table, such as what it \
+                                        could not include: not a field, never computed"
+                    }
                 }),
                 &[],
             ),

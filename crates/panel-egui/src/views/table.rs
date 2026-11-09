@@ -65,6 +65,9 @@ pub struct Column {
     pub header: String,
     /// What its numbers count, from its field's `format` of `unit:<unit>`.
     pub unit: Option<String>,
+    /// Whether it counts or measures (a number or size): narrow, and its
+    /// header and cells right-aligned, so the digits line up.
+    pub numeric: bool,
 }
 
 /// `columns` with the unit each field's schema says its numbers count in
@@ -76,12 +79,35 @@ pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
     let fields = from_schema(schema);
     columns
         .into_iter()
-        .map(|column| Column {
-            unit: fields
+        .map(|column| {
+            let field = fields.iter().find(|field| field.key == column.spec);
+            Column {
+                unit: field.and_then(|field| field.unit.clone()),
+                numeric: field.is_some_and(|field| {
+                    matches!(field.kind, FieldKind::Number | FieldKind::Integer)
+                }),
+                ..column
+            }
+        })
+        .collect()
+}
+
+/// `columns` marking numeric each whose `items` values are all numbers
+/// (at least one), for the fields no schema says.
+pub fn with_numbers(columns: Vec<Column>, items: &[SliceItem]) -> Vec<Column> {
+    columns
+        .into_iter()
+        .map(|column| {
+            let mut values = items
                 .iter()
-                .find(|field| field.key == column.spec)
-                .and_then(|field| field.unit.clone()),
-            ..column
+                .take(200)
+                .filter_map(|item| item.fields.get(&column.spec))
+                .peekable();
+            let numbers = values.peek().is_some() && values.all(Value::is_number);
+            Column {
+                numeric: column.numeric || numbers,
+                ..column
+            }
         })
         .collect()
 }
@@ -136,12 +162,13 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             },
             spec,
             unit: None,
+            numeric: false,
         })
         .collect();
     let schema = items
         .first()
         .and_then(|first| cx.host.kind_schema(&first.kind));
-    with_units(columns, schema.as_ref())
+    with_numbers(with_units(columns, schema.as_ref()), items)
 }
 
 /// Whether the column `spec` says which item a row is.
@@ -342,12 +369,29 @@ impl ViewComponent for Table {
                         }
                     });
             });
+        if let Some(note) = props.str("caption").map(str::trim) {
+            caption(ui, theme, note);
+        }
         if let Some(column) = header_hit {
             let descending = sort.is_some_and(|(have, down)| have == column && !down);
             state["sort"] = json!([column, descending]);
         }
         out
     }
+}
+
+/// The table's caption: a constant note under it, in secondary text,
+/// wrapped to the table's width.
+fn caption(ui: &mut Ui, theme: &crate::Theme, note: &str) {
+    ui.add_space(INSET);
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(note)
+                .font(theme.font(theme.caption_size))
+                .color(theme.text_secondary),
+        )
+        .wrap(),
+    );
 }
 
 /// The most and least height of the rows under the header, `room` being
@@ -400,8 +444,34 @@ fn widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Column]) -> 
         .map(|column| fit::natural(ui, &column.header, caption.clone()) + 2.0 * PAD + 2.0)
         .collect();
     let natural = natural_widths(ui, cx, items, columns);
-    let shared = share_leading(&natural, ui.available_width(), MIN_COLUMN);
+    let numeric: Vec<bool> = columns.iter().map(|column| column.numeric).collect();
+    let shared = share_numeric(&natural, &numeric, ui.available_width(), MIN_COLUMN);
     keep_floors(&shared, &floors)
+}
+
+/// [`share_leading`], except that when every column fits, the `numeric`
+/// ones keep their natural width (they are narrow) and the text columns
+/// take the rest of `room`, in proportion.
+pub fn share_numeric(natural: &[f32], numeric: &[bool], room: f32, least: f32) -> Vec<f32> {
+    let total: f32 = natural.iter().sum();
+    let of = |wanted: bool| -> f32 {
+        natural
+            .iter()
+            .zip(numeric)
+            .filter(|(_, numeric)| **numeric == wanted)
+            .map(|(width, _)| width)
+            .sum()
+    };
+    let (counts, texts) = (of(true), of(false));
+    if total > room || counts == 0.0 || texts == 0.0 {
+        return share_leading(natural, room, least);
+    }
+    let scale = (room - counts) / texts;
+    natural
+        .iter()
+        .zip(numeric)
+        .map(|(width, numeric)| if *numeric { *width } else { width * scale })
+        .collect()
 }
 
 /// Each column's natural width: its widest text (of the first 200 rows,
@@ -476,6 +546,16 @@ pub fn least_width(natural: &[f32]) -> f32 {
     readable.max(whole) + 2.0 * (INSET + 1.0) + 1.0
 }
 
+/// Where a text of `text_width` starts in `column`'s cell of `width` at
+/// `left`: after its padding, or, for a numeric column, flush right.
+pub fn aligned(column: &Column, left: f32, width: f32, text_width: f32) -> f32 {
+    if column.numeric {
+        (left + width - PAD - text_width).max(left + PAD)
+    } else {
+        left + PAD
+    }
+}
+
 /// The header row; the column clicked, to sort by.
 fn header(
     ui: &mut Ui,
@@ -504,8 +584,9 @@ fn header(
             width - 2.0 * PAD,
         );
         let top = cell.center().y - galley.size().y / 2.0;
+        let x = aligned(column, cell.left(), *width, galley.size().x);
         ui.painter()
-            .galley(pos2(cell.left() + PAD, top), galley, theme.text_secondary);
+            .galley(pos2(x, top), galley, theme.text_secondary);
         let name = column.header.clone();
         response
             .widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, true, name.clone()));
@@ -577,8 +658,8 @@ fn row(
             cut.push(place);
         }
         let top = rect.center().y - galley.size().y / 2.0;
-        ui.painter()
-            .galley(pos2(left + PAD, top), galley, theme.text);
+        let x = aligned(column, left, *width, galley.size().x);
+        ui.painter().galley(pos2(x, top), galley, theme.text);
         left += width;
     }
     let mut label = columns

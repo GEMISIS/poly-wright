@@ -143,11 +143,13 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             spec: "n".into(),
             header: "N".into(),
             unit: None,
+            numeric: false,
         },
         Column {
             spec: "t".into(),
             header: "T".into(),
             unit: None,
+            numeric: false,
         },
     ];
     assert_eq!(sorted(&rows, &columns, None), [0, 1, 2]);
@@ -451,6 +453,7 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         spec: (*spec).to_owned(),
         header: (*spec).to_owned(),
         unit: None,
+        numeric: false,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -532,6 +535,7 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             spec: (*spec).to_owned(),
             header: (*spec).to_owned(),
             unit: None,
+            numeric: false,
         })
         .collect()
 }
@@ -562,6 +566,7 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 spec: spec.to_owned(),
                 header: humanize(spec),
                 unit: None,
+                numeric: false,
             })
             .to_vec(),
         Some(&schema),
@@ -623,4 +628,100 @@ fn tasks_are_listed_newest_first_until_sorted() {
     let mut mixed = tasks.clone();
     mixed.push(item("file", "a", json!({"title": "A"})));
     assert_eq!(sorted(&mixed, &columns, None), [0, 1, 2, 3]);
+}
+
+fn files_table() -> ModelSlice {
+    ModelSlice::Collection {
+        items: vec![
+            item("file", "a", json!({"title": "main.gd", "size": 2752})),
+            item("file", "b", json!({"title": "player.gd", "size": 417})),
+        ],
+    }
+}
+
+#[test]
+fn a_number_or_size_column_is_numeric_by_its_field_or_its_values() {
+    let schema = json!({"type": "object", "properties": {
+        "title": {"type": "string"},
+        "size": {"type": "integer", "format": "unit:bytes"},
+        "speed": {"type": "number"},
+        "owner": {"type": "string"},
+    }});
+    let columns = with_units(
+        columns_of(&["title", "size", "speed", "owner"]),
+        Some(&schema),
+    );
+    let flags: Vec<bool> = columns.iter().map(|c| c.numeric).collect();
+    assert_eq!(flags, [false, true, true, false]);
+    // With no schema, a column of numbers only is numeric; a gap is not.
+    let ModelSlice::Collection { items } = files_table() else {
+        unreachable!()
+    };
+    let marked = with_numbers(columns_of(&["title", "size", "gone"]), &items);
+    let flags: Vec<bool> = marked.iter().map(|c| c.numeric).collect();
+    assert_eq!(flags, [false, true, false]);
+}
+
+#[test]
+fn numeric_columns_keep_their_width_and_text_takes_the_rest() {
+    // Name 100 and size 60 in 400: the size stays 60.
+    let widths = share_numeric(&[100.0, 60.0], &[false, true], 400.0, 56.0);
+    assert_eq!(widths, [340.0, 60.0]);
+    // All text, or all numbers: shared as before.
+    assert_eq!(
+        share_numeric(&[100.0, 100.0], &[false, false], 400.0, 56.0),
+        [200.0, 200.0]
+    );
+    assert_eq!(
+        share_numeric(&[100.0, 100.0], &[true, true], 400.0, 56.0),
+        [200.0, 200.0]
+    );
+    // Crowded: the usual sharing.
+    assert_eq!(
+        share_numeric(&[300.0, 60.0], &[false, true], 200.0, 56.0),
+        share_leading(&[300.0, 60.0], 200.0, 56.0)
+    );
+}
+
+#[test]
+fn a_numeric_cell_is_flush_right_and_a_text_cell_after_its_padding() {
+    let mut column = columns_of(&["size"]).remove(0);
+    assert_eq!(aligned(&column, 10.0, 100.0, 30.0), 10.0 + PAD);
+    column.numeric = true;
+    assert_eq!(
+        aligned(&column, 10.0, 100.0, 30.0),
+        10.0 + 100.0 - PAD - 30.0
+    );
+    // Wider than the cell: no further left than its padding.
+    assert_eq!(aligned(&column, 10.0, 100.0, 300.0), 10.0 + PAD);
+}
+
+#[test]
+fn a_files_table_shows_a_narrow_right_aligned_size_column_and_its_caption() {
+    let bench = ViewBench::new(files_table()).props(json!({
+        "columns": ["title", "size"],
+        "caption": "Owner unavailable: the file kind has no owner field"
+    }));
+    let harness = view_harness(Table, bench, size());
+    let name = harness
+        .get_by_role_and_label(Role::Button, "main.gd")
+        .rect();
+    let header = harness.get_by_role_and_label(Role::Button, "Size").rect();
+    // The size column is narrow: it starts well right of the middle, and
+    // the name column is the wide one.
+    assert!(header.left() > name.left() + 300.0, "{header:?}");
+    assert!(header.width() < 120.0, "{header:?}");
+    assert!(
+        harness
+            .query_by_label_contains("Owner unavailable: the file kind has no owner field")
+            .is_some()
+    );
+    // Without a caption, no note.
+    let bare = ViewBench::new(files_table()).props(json!({"columns": ["title", "size"]}));
+    let harness = view_harness(Table, bare, size());
+    assert!(
+        harness
+            .query_by_label_contains("Owner unavailable")
+            .is_none()
+    );
 }

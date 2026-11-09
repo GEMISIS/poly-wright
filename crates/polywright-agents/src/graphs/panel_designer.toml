@@ -358,6 +358,15 @@ is the format, the catalog in brief and the presets.
    with no label, say): apply each that fits the brief, with the edit its
    `suggestions` hold, in your next write, as `next` says; they never hold
    the panel back.
+   In a view.table, the columns size themselves (a number or size column is
+   narrow and right-aligned, the text columns take the rest): show sizes in
+   one unit (a field with `format: unit:bytes` is read as KB or MB; never
+   mix bytes and KB in text), and give the panel a `title` that says what
+   it lists. When the panel cannot include something the brief asked for,
+   set the table's `caption` prop (constant text shown under it, such as
+   "Owner unavailable: the file kind has no owner field") so the note is
+   visible on the panel, not only in `description`; the same line also goes
+   in left_out.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, its
    `required` findings come before submitting: each names the `component`
