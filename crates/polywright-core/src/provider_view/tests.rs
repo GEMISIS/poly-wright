@@ -174,3 +174,79 @@ fn only_shown_providers_are_offered() {
     assert!(!signs_in("openrouter"));
     assert!(!signs_in("meta"));
 }
+
+#[test]
+fn a_leviath_short_of_a_provider_is_said_in_polywright_s_words() {
+    let raw = || BackendStatus::NeedsProvider {
+        problem: "default_provider = 'anthropic' is not configured".to_string(),
+        remedy: "Run `lev setup`".to_string(),
+    };
+    let view = LeviathView::default();
+    let said = |found: &dyn Fn(&str) -> ProviderCredential| {
+        let BackendStatus::NeedsProvider { problem, remedy } =
+            leviath_status(raw(), &reports(found, "openrouter", &view))
+        else {
+            panic!("still short of a provider");
+        };
+        assert!(!problem.contains("anthropic"), "{problem}");
+        assert!(!remedy.contains("lev setup"), "{remedy}");
+        (problem, remedy)
+    };
+
+    let (problem, remedy) = said(&|_| missing());
+    assert_eq!(problem, NO_PROVIDER);
+    assert_eq!(remedy, providers::connect_sentence());
+
+    let own = |id: &str| match id {
+        "openrouter" => ProviderCredential::Key {
+            origin: KeyOrigin::PolyWrightKeychain,
+        },
+        _ => missing(),
+    };
+    let (problem, remedy) = said(&own);
+    assert!(problem.contains("your OpenRouter key"), "{problem}");
+    assert_eq!(remedy, GIVE_KEY_REMEDY);
+
+    let leviath = |id: &str| match id {
+        "openrouter" => key(),
+        _ => missing(),
+    };
+    let (problem, remedy) = said(&leviath);
+    assert!(problem.contains("OpenRouter"), "{problem}");
+    assert!(
+        remedy.contains("Let specialists use OpenRouter"),
+        "{remedy}"
+    );
+
+    let ready = BackendStatus::Ready {
+        version: "lev 1.0.0".to_string(),
+    };
+    let any = reports(&|_| missing(), "openrouter", &view);
+    assert_eq!(leviath_status(ready.clone(), &any), ready, "left as it is");
+}
+
+#[test]
+fn a_leviath_left_without_a_provider_is_short_of_one_not_ready() {
+    let ready = BackendStatus::Ready {
+        version: "lev 1.0.0".to_string(),
+    };
+    let unread = LeviathView::default();
+    assert!(unread.runs_specialists());
+    assert_eq!(after_removal(ready.clone(), &unread), ready);
+    let serving = LeviathView::of(vec![info("openrouter", true)], names(&["openrouter"]));
+    assert!(serving.runs_specialists());
+    assert_eq!(after_removal(ready.clone(), &serving), ready);
+    let emptied = LeviathView::of(
+        vec![info("openrouter", false), info("anthropic", true)],
+        names(&["openrouter"]),
+    );
+    assert!(!emptied.runs_specialists());
+    assert!(matches!(
+        after_removal(ready, &emptied),
+        BackendStatus::NeedsProvider { .. }
+    ));
+    let missing = BackendStatus::NotInstalled {
+        hint: "install".to_string(),
+    };
+    assert_eq!(after_removal(missing.clone(), &emptied), missing);
+}

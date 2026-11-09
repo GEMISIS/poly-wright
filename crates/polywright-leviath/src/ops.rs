@@ -612,7 +612,7 @@ impl ProbeData {
         self.types
             .get(ty)
             .and_then(Option::as_ref)
-            .is_some_and(|shape| shape.fields.iter().any(|known| known.name == field))
+            .is_some_and(|shape| shape.has(field))
     }
 }
 
@@ -622,6 +622,20 @@ pub struct TypeShape {
     /// Its fields; none for a type that has none.
     #[serde(default)]
     pub fields: Vec<Named>,
+    /// An input type's fields; none for a type that is not one, or was not
+    /// asked for them.
+    #[serde(default, rename = "inputFields")]
+    pub input_fields: Vec<Named>,
+}
+
+impl TypeShape {
+    /// Whether it has the field, or input field, `name`.
+    pub fn has(&self, name: &str) -> bool {
+        self.fields
+            .iter()
+            .chain(&self.input_fields)
+            .any(|known| known.name == name)
+    }
 }
 
 /// Anything introspection names.

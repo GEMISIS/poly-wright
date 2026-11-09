@@ -1071,6 +1071,14 @@ fn a_key_is_masked_out_of_every_kind_of_error() {
             BackendError::Transport(said.into()),
             BackendError::Transport(masked),
         ),
+        (
+            BackendError::Outdated {
+                needs: "sign out of a provider".into(),
+            },
+            BackendError::Outdated {
+                needs: "sign out of a provider".into(),
+            },
+        ),
     ];
     for (error, expected) in cases {
         assert_eq!(mask(error.clone(), None), error);

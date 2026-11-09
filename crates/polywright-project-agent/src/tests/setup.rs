@@ -458,21 +458,28 @@ fn unreadable_settings_fall_back_to_defaults_with_one_warning() {
 }
 
 #[test]
-fn a_key_or_settings_change_refreshes_setup_exactly_once_without_a_probe() {
+fn a_key_or_settings_change_refreshes_setup_exactly_once_and_only_a_first_key_probes() {
     let mut h = Rig::new(vec![reply("Ready.")]).start();
+    h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
+    // Nothing has probed the backend yet, and a setting needs no probe.
+    assert_eq!(h.setup().backend, BackendStatus::Unknown);
+    assert_eq!(probes(&h), 0);
+    // A key stored before Leviath was ever checked (`polywright key`)
+    // checks it first, so the key goes where Leviath stands.
     h.send(Command::StoreProviderKey {
         provider: "openrouter".to_string(),
         key: Secret::new("sk-or-0123456789".to_string()),
     });
-    // Nothing has probed the backend yet.
-    assert_eq!(h.setup().backend, BackendStatus::Unknown);
-    h.send(Command::SetAutonomy(AutonomyLevel::Autonomous));
-    h.setup();
+    assert!(matches!(h.setup().backend, BackendStatus::Ready { .. }));
     let conversation = h.open();
     h.say(&conversation, "Hi");
     h.turn_finished();
     assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 2);
-    assert_eq!(probes(&h), 0);
+    assert_eq!(
+        probes(&h),
+        2,
+        "checked first, then again once it took the key"
+    );
     h.stop();
 }
 

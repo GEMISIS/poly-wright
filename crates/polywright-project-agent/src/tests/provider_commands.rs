@@ -155,7 +155,10 @@ fn a_key_goes_to_leviath_when_it_is_ready() {
 
 #[test]
 fn a_key_is_polywrights_own_while_leviath_is_not_ready() {
-    let mut h = Rig::new(Vec::new()).start();
+    let missing = polywright_core::setup::BackendStatus::NotInstalled {
+        hint: "install it".to_string(),
+    };
+    let mut h = Rig::with(Vec::new(), Vec::new(), missing).start();
     h.send(store("openrouter"));
     let report = h.setup();
     assert_eq!(
@@ -196,7 +199,10 @@ fn a_key_leviath_refuses_is_kept_as_polywrights_own() {
 
 #[test]
 fn a_key_that_cannot_be_kept_anywhere_is_refused() {
-    let mut h = Rig::new(Vec::new()).start();
+    let missing = polywright_core::setup::BackendStatus::NotInstalled {
+        hint: "install it".to_string(),
+    };
+    let mut h = Rig::with(Vec::new(), Vec::new(), missing).start();
     h.rig.credentials.fail.set("store");
     h.send(store("openrouter"));
     assert_eq!(

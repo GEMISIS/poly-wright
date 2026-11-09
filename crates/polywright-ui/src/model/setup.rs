@@ -123,6 +123,14 @@ pub(crate) fn missing(report: &SetupReport) -> Vec<Missing> {
             what: "The task runner needs attention before specialists can work.",
             detail: format!("{problem} {remedy}"),
         }),
+        // With nothing connected, connecting a model above is the remedy.
+        BackendStatus::NeedsProvider { problem, remedy } if report.connected => {
+            missing.push(Missing {
+                what: "The task runner needs a provider before specialists can work.",
+                detail: format!("{problem} {remedy}"),
+            });
+        }
+        BackendStatus::NeedsProvider { .. } => {}
         BackendStatus::Unknown | BackendStatus::Ready { .. } => {}
     }
     // Git is never missing: tasks land without it, and History undoes each.

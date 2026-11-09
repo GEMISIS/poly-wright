@@ -448,6 +448,9 @@ impl CredentialProvider for TestCredentials {
     fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
         self.inner.provider_status(provider)
     }
+    fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+        self.inner.provider_key(provider)
+    }
     fn store_for(&self, provider: &str, key: &Secret) -> Result<KeyOrigin, CredentialError> {
         if self.fail.has("store") {
             return Err(CredentialError::StoreUnavailable("locked".to_string()));

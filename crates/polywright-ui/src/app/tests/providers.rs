@@ -205,7 +205,7 @@ fn a_saved_key_the_report_does_not_show_says_so_with_check_again() {
     assert!(rig.has_label(KEY_NOT_FOUND));
     rig.commands();
     rig.reveal_and_click("Check OpenRouter again");
-    assert_eq!(rig.commands(), [Command::LoadSetup]);
+    assert_eq!(rig.commands(), [Command::CheckSetup]);
     rig.reveal_and_click("Check OpenRouter again");
     assert!(rig.commands().is_empty(), "not again while it checks");
     rig.emit(Event::Setup(ready_report()));

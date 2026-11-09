@@ -28,6 +28,11 @@ pub trait Host: Send + Sync {
     /// Make the folder `path`, and the folders above it, if they are not
     /// there yet.
     fn make_dir(&self, path: &Path) -> io::Result<()>;
+    /// Whether this is the dev sandbox's machine, whose `lev` runs in a
+    /// Leviath home of its own ([`crate::isolate`]). The real machine is not.
+    fn sandboxed(&self) -> bool {
+        false
+    }
 }
 
 /// The real machine.

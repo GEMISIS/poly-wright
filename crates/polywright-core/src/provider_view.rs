@@ -7,9 +7,11 @@
 //! connected") still counts every connected provider, hidden included.
 
 use crate::capability::{ProviderAuth, ProviderInfo, ProviderState};
+use crate::provider_commands;
 use crate::providers::{self, Visibility};
 use crate::setup::{
-    KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport, SpecialistStanding,
+    BackendStatus, KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport,
+    SpecialistStanding,
 };
 
 /// What Leviath said about providers at its last read.
@@ -51,6 +53,18 @@ impl LeviathView {
             }
             standing => standing,
         }
+    }
+
+    /// Whether Leviath, as read, has a provider it can run specialists on:
+    /// one that is set up and in its preference. True while it was never
+    /// read, since nothing is known then.
+    pub fn runs_specialists(&self) -> bool {
+        !self.read
+            || self.order.iter().any(|name| {
+                self.known
+                    .iter()
+                    .any(|known| &known.id == name && known.configured)
+            })
     }
 
     /// The sign-in Leviath holds for `provider`, when it holds one.
@@ -143,6 +157,62 @@ fn origin(credential: &ProviderCredential) -> Option<KeyOrigin> {
         ProviderCredential::Key { origin } => Some(origin.clone()),
         ProviderCredential::Grant { .. } => Some(KeyOrigin::LeviathFile),
         ProviderCredential::Missing { .. } | ProviderCredential::StoreUnavailable { .. } => None,
+    }
+}
+
+/// What the Leviath line says when Leviath can serve but no provider is
+/// connected at all.
+pub const NO_PROVIDER: &str = "Specialists need a model provider, and none is connected yet.";
+
+/// What to do when Leviath lacks a key only PolyWright keeps.
+pub const GIVE_KEY_REMEDY: &str =
+    "Press Check again, and PolyWright gives Leviath the key it keeps, so specialists can use it.";
+
+/// `status` as the report shows it: a Leviath that only lacks a provider is
+/// said in PolyWright's words, from `reports`, never in Leviath's own (`lev
+/// setup` and its config's default provider mean nothing in PolyWright).
+/// With nothing connected the remedy is connecting one; with a key only
+/// PolyWright keeps, giving it to Leviath; otherwise, letting specialists
+/// use the connected provider. Any other status is shown as it is.
+pub fn leviath_status(status: BackendStatus, reports: &ProviderReports) -> BackendStatus {
+    if !matches!(status, BackendStatus::NeedsProvider { .. }) {
+        return status;
+    }
+    let connected = reports
+        .providers
+        .iter()
+        .find_map(|row| origin(&row.state).map(|found| (row, found)));
+    let (problem, remedy) = match connected {
+        None => (NO_PROVIDER.to_string(), providers::connect_sentence()),
+        Some((row, KeyOrigin::PolyWrightKeychain)) => (
+            format!(
+                "Leviath doesn’t have your {} key yet, so specialists can’t run.",
+                row.name
+            ),
+            GIVE_KEY_REMEDY.to_string(),
+        ),
+        Some((row, _)) => (
+            format!("Leviath doesn’t run specialists on {} yet.", row.name),
+            format!(
+                "Choose “{}” in Settings › Providers.",
+                provider_commands::let_specialists_use(&row.name)
+            ),
+        ),
+    };
+    BackendStatus::NeedsProvider { problem, remedy }
+}
+
+/// `status` once `view` was read after a key or sign-in was taken away: a
+/// Leviath whose server still answers but that has no provider left to run
+/// specialists on is short of a provider, not ready. (A window's server is
+/// checked without Leviath's doctor, so only the view can tell.)
+pub fn after_removal(status: BackendStatus, view: &LeviathView) -> BackendStatus {
+    match status {
+        BackendStatus::Ready { .. } if !view.runs_specialists() => BackendStatus::NeedsProvider {
+            problem: NO_PROVIDER.to_string(),
+            remedy: providers::connect_sentence(),
+        },
+        other => other,
     }
 }
 

@@ -87,7 +87,9 @@ impl Needs {
 /// Not checked yet is not missing.
 pub(crate) fn runner_missing(status: &BackendStatus) -> bool {
     match status {
-        BackendStatus::NotInstalled { .. } | BackendStatus::NeedsAttention { .. } => true,
+        BackendStatus::NotInstalled { .. }
+        | BackendStatus::NeedsAttention { .. }
+        | BackendStatus::NeedsProvider { .. } => true,
         BackendStatus::Unknown | BackendStatus::Ready { .. } => false,
     }
 }

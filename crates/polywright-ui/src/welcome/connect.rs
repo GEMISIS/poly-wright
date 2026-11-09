@@ -79,7 +79,8 @@ pub(crate) fn runner_found(setup: Option<&UserSetup>) -> bool {
         BackendStatus::Ready { .. } => true,
         BackendStatus::Unknown
         | BackendStatus::NotInstalled { .. }
-        | BackendStatus::NeedsAttention { .. } => false,
+        | BackendStatus::NeedsAttention { .. }
+        | BackendStatus::NeedsProvider { .. } => false,
     })
 }
 
@@ -258,7 +259,7 @@ fn choices(ui: &mut Ui, setup: &UserSetup, ctx: &mut ConnectCtx<'_>) {
                 .name("Check the connection again");
             if again.show(ui).clicked() && !state.rechecking {
                 state.rechecking = true;
-                sent = sent.take().or(Some(LauncherCommand::LoadUserSetup));
+                sent = sent.take().or(Some(LauncherCommand::CheckAgain));
             }
         }
         if setup.connected && state.saving.is_none() && state.signing_in.is_none() {
@@ -476,6 +477,21 @@ pub(crate) fn runner_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
             );
         }
         Some(BackendStatus::NotInstalled { hint }) => install(ui, ctx, hint),
+        Some(BackendStatus::NeedsProvider { problem, remedy }) => {
+            let body = "It’s installed, and ready once it has a model provider. Connect one \
+                        below, and PolyWright gives it to the task runner too.";
+            let details = format!("{problem} {remedy}");
+            item(
+                ui,
+                Mark::Attention,
+                "The task runner needs a provider",
+                body,
+                &mut |ui| {
+                    check_again(ui, ctx.state, ctx.launcher, false);
+                    runner_details(ui, &details);
+                },
+            );
+        }
         Some(BackendStatus::NeedsAttention { problem, remedy }) => {
             let body = "It’s installed but not ready yet. Details says what to do, then check \
                         again.";
@@ -576,7 +592,7 @@ fn check_again(
     };
     if button.loading(state.checking).show(ui).clicked() && !state.checking {
         state.checking = true;
-        launcher.push(LauncherCommand::CheckTaskRunner);
+        launcher.push(LauncherCommand::CheckAgain);
     }
 }
 

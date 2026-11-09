@@ -16,3 +16,14 @@ fn a_specialists_row_names_its_provider() {
         "a hidden provider is never named"
     );
 }
+
+#[test]
+fn a_task_runner_short_of_a_provider_says_so() {
+    let row = runner_row(&BackendStatus::NeedsProvider {
+        problem: "No provider is connected.".to_string(),
+        remedy: "Connect one.".to_string(),
+    });
+    assert_eq!(row.state, RowState::NotReady);
+    assert_eq!(row.value, "Needs a provider");
+    assert_eq!(row.details, "No provider is connected. Connect one.");
+}

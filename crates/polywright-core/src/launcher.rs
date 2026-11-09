@@ -65,6 +65,10 @@ pub enum LauncherCommand {
     /// Check the task runner again, off the launcher's command loop since it
     /// runs programs; answers with [`LauncherEvent::UserSetup`].
     CheckTaskRunner,
+    /// The user asked to check again: [`LauncherCommand::CheckTaskRunner`],
+    /// and, once Leviath can serve, give it every key only PolyWright's own
+    /// item keeps. Never sent on a passive load.
+    CheckAgain,
     /// Change the user's default autonomy level; answers with
     /// [`LauncherEvent::UserSetup`].
     SetAutonomy(AutonomyLevel),
@@ -130,6 +134,7 @@ impl LauncherCommand {
         matches!(
             self,
             Self::CheckTaskRunner
+                | Self::CheckAgain
                 | Self::StoreProviderKey { .. }
                 | Self::ForgetKey(_)
                 | Self::SignIn(_)

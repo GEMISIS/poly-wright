@@ -74,6 +74,7 @@ fn an_endpoint_whose_link_is_gone_ends_and_reports_it() {
 #[test]
 fn only_the_task_runner_check_and_the_provider_commands_are_slow() {
     assert!(LauncherCommand::CheckTaskRunner.is_slow());
+    assert!(LauncherCommand::CheckAgain.is_slow());
     assert!(LauncherCommand::LetSpecialistsUse("codex".to_string()).is_slow());
     assert!(LauncherCommand::SignIn("codex".to_string()).is_slow());
     assert!(

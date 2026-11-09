@@ -782,7 +782,7 @@ fn keyed_report() -> polywright_core::setup::SetupReport {
 fn reporting() -> FakeService {
     FakeService::new(
         |command| match command {
-            Command::LoadSetup | Command::StoreProviderKey { .. } => {
+            Command::CheckSetup | Command::StoreProviderKey { .. } => {
                 vec![Event::Setup(keyed_report())]
             }
             _ => Vec::new(),
@@ -900,7 +900,7 @@ fn setup_json_prints_the_service_report() {
     assert_eq!(value["backend"]["state"], "ready");
     assert_eq!(value["connected"], true);
     assert_eq!(value["providers"][0]["id"], "openrouter");
-    assert_eq!(outcome.commands, [Command::LoadSetup]);
+    assert_eq!(outcome.commands, [Command::CheckSetup]);
     assert_eq!(outcome.err, "");
 }
 
@@ -961,13 +961,9 @@ fn key_stores_the_key_from_stdin_through_the_service() {
         }]
     );
     assert_eq!(outcome.started[0].name, "here");
-    assert!(
-        outcome.out.ends_with(&format!(
-            "PolyWright finds it in {}.\n",
-            crate::setup::origin_text(&KeyOrigin::LeviathKeychain)
-        )),
-        "{}",
-        outcome.out
+    assert_eq!(
+        outcome.out,
+        "Stored the OpenRouter key in Leviath; specialists can use it.\n"
     );
     assert!(!outcome.out.contains("sk-test"), "the key is never printed");
 }
@@ -1336,7 +1332,7 @@ fn chat_in_a_terminal_reads_stdin_on_its_own_thread() {
 }
 
 #[test]
-fn key_never_asks_the_service_to_check_leviath() {
+fn key_sends_only_the_store_never_a_check_again() {
     let temp = TempProject::named("here");
     let seams = Seams {
         stdin: b"sk-test\n",
@@ -1346,7 +1342,8 @@ fn key_never_asks_the_service_to_check_leviath() {
     let outcome = run_with(&["key"], &FakeEnv::at(temp.path()), seams);
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     assert!(
-        !outcome.commands.contains(&Command::LoadSetup),
+        !outcome.commands.contains(&Command::LoadSetup)
+            && !outcome.commands.contains(&Command::CheckSetup),
         "{:?}",
         outcome.commands
     );

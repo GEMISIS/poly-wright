@@ -14,7 +14,7 @@ use polywright_core::{LauncherCommand, PickPurpose};
 use polywright_testkit::tracing_guard;
 
 use super::*;
-use polywright_core::provider_commands::{self as commands, KeyStored};
+use polywright_core::provider_commands::{self as commands, KeyStored, LeviathError};
 
 fn entry(id: &str) -> &'static polywright_core::providers::ProviderEntry {
     polywright_core::providers::entry(id).unwrap()
@@ -34,6 +34,8 @@ struct Keys {
     by_provider: Mutex<BTreeMap<String, Secret>>,
     /// Storing fails.
     broken: bool,
+    /// Its keys can be read back, as PolyWright's own item's can.
+    readable: bool,
 }
 
 impl Keys {
@@ -51,6 +53,14 @@ impl CredentialProvider for Keys {
             false => ProviderCredential::Missing {
                 detail: "none".to_string(),
             },
+        }
+    }
+
+    fn provider_key(&self, provider: &str) -> Result<Secret, CredentialError> {
+        let keys = self.by_provider.lock().unwrap();
+        match (self.readable, keys.get(provider)) {
+            (true, Some(key)) => Ok(key.clone()),
+            _ => Err(CredentialError::Missing(provider.to_string())),
         }
     }
 
@@ -124,7 +134,7 @@ pub(crate) const SIGN_IN_PAGE: &str = "https://auth.example/codex";
 
 /// What [`FakeLeviath`] answers a change to the preference with, unless a
 /// test says otherwise: preferred, with nothing added.
-fn unchanged() -> Result<PreferenceChange, String> {
+fn unchanged() -> Result<PreferenceChange, LeviathError> {
     Ok(PreferenceChange::unchanged(preferred()))
 }
 
@@ -136,15 +146,15 @@ pub(crate) struct FakeLeviath {
     /// How many times it was read.
     reads: Mutex<usize>,
     /// What giving it a key answers.
-    share: Result<PreferenceChange, String>,
+    share: Result<PreferenceChange, LeviathError>,
     /// What filling the preference answers.
-    fill: Result<PreferenceChange, String>,
+    fill: Result<PreferenceChange, LeviathError>,
     /// What letting specialists use a provider answers.
-    prefer: Result<PreferenceChange, String>,
+    prefer: Result<PreferenceChange, LeviathError>,
     /// What a sign-in, a sign-out and forgetting a key answer.
-    sign_in: Result<PreferenceChange, String>,
-    sign_out: Result<(), String>,
-    forget: Result<(), String>,
+    sign_in: Result<PreferenceChange, LeviathError>,
+    sign_out: Result<(), LeviathError>,
+    forget: Result<(), LeviathError>,
     /// Every call, in words.
     calls: Mutex<Vec<String>>,
 }
@@ -181,33 +191,41 @@ impl ProviderSettings for FakeLeviath {
         self.view.clone()
     }
 
-    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, String> {
+    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, LeviathError> {
         self.called(format!("share {provider} {}", key.expose()));
         self.share.clone()
     }
 
-    fn fill_default(&self, provider: &str) -> Result<PreferenceChange, String> {
+    fn fill_default(&self, provider: &str) -> Result<PreferenceChange, LeviathError> {
         self.called(format!("fill {provider}"));
         self.fill.clone()
     }
 
-    fn prefer(&self, provider: &str, by_polywright: &[String]) -> Result<PreferenceChange, String> {
+    fn prefer(
+        &self,
+        provider: &str,
+        by_polywright: &[String],
+    ) -> Result<PreferenceChange, LeviathError> {
         self.called(format!("prefer {provider} after {by_polywright:?}"));
         self.prefer.clone()
     }
 
-    fn sign_in(&self, provider: &str, open: &dyn Fn(String)) -> Result<PreferenceChange, String> {
+    fn sign_in(
+        &self,
+        provider: &str,
+        open: &dyn Fn(String),
+    ) -> Result<PreferenceChange, LeviathError> {
         self.called(format!("sign in {provider}"));
         open(SIGN_IN_PAGE.to_string());
         self.sign_in.clone()
     }
 
-    fn sign_out(&self, provider: &str) -> Result<(), String> {
+    fn sign_out(&self, provider: &str) -> Result<(), LeviathError> {
         self.called(format!("sign out {provider}"));
         self.sign_out.clone()
     }
 
-    fn forget_key(&self, provider: &str) -> Result<(), String> {
+    fn forget_key(&self, provider: &str) -> Result<(), LeviathError> {
         self.called(format!("forget {provider}"));
         self.forget.clone()
     }
@@ -225,7 +243,7 @@ fn left_out() -> ProviderPreference {
     }
 }
 
-fn added(provider: &str) -> Result<PreferenceChange, String> {
+fn added(provider: &str) -> Result<PreferenceChange, LeviathError> {
     Ok(PreferenceChange {
         standing: ProviderPreference::Preferred { made_default: true },
         added: vec![provider.to_string()],
@@ -513,7 +531,7 @@ fn a_provider_key_is_polywrights_own_while_the_task_runner_is_not_ready() {
 fn a_provider_key_leviath_refuses_is_kept_as_polywrights_own() {
     let _trace = tracing_guard();
     let leviath = Arc::new(FakeLeviath {
-        share: Err("lev is gone".to_string()),
+        share: Err("lev is gone".into()),
         ..FakeLeviath::default()
     });
     let keys = Arc::new(Keys::default());
@@ -524,7 +542,7 @@ fn a_provider_key_leviath_refuses_is_kept_as_polywrights_own() {
     );
     let events = launcher.handle(store("openrouter"));
     let note = stored_problem(KeyStored::Own {
-        refused: Some(String::new()),
+        refused: Some(LeviathError::from("")),
     });
     assert_eq!(
         events[1],
@@ -587,7 +605,7 @@ fn forgetting_a_key_takes_leviath_s_copy_too_when_it_can() {
 
     let kept = &commands::leviath_keeps_key(entry("openrouter"));
     let refusing = Arc::new(FakeLeviath {
-        forget: Err("lev is gone".to_string()),
+        forget: Err("lev is gone".into()),
         ..FakeLeviath::default()
     });
     let refused = checked(
@@ -665,8 +683,8 @@ fn a_sign_in_sends_its_page_first_then_reports_once_the_grant_is_in() {
 fn a_sign_in_or_out_that_does_not_go_through_is_refused() {
     let _trace = tracing_guard();
     let leviath = Arc::new(FakeLeviath {
-        sign_in: Err("timed out".to_string()),
-        sign_out: Err("lev is gone".to_string()),
+        sign_in: Err("timed out".into()),
+        sign_out: Err("lev is gone".into()),
         ..FakeLeviath::default()
     });
     let launcher = sharing(
@@ -677,8 +695,8 @@ fn a_sign_in_or_out_that_does_not_go_through_is_refused() {
     let codex = entry("codex");
     let events = launcher.handle(LauncherCommand::SignIn("codex".to_string()));
     assert_eq!(
-        events[1],
-        refusal(about("codex"), &commands::sign_in_failed(codex))
+        events.last(),
+        Some(&refusal(about("codex"), &commands::sign_in_failed(codex)))
     );
     let events = launcher.handle(LauncherCommand::SignOut("codex".to_string()));
     assert_eq!(
@@ -727,7 +745,7 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference_when_ready() {
     );
     // A preference Leviath will not fill is only logged.
     let unfilled = Arc::new(FakeLeviath {
-        fill: Err("lev is gone".to_string()),
+        fill: Err("lev is gone".into()),
         ..FakeLeviath::default()
     });
     let launcher = checked(
@@ -781,7 +799,7 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
     );
     let _trace = tracing_guard();
     let refusing = Arc::new(FakeLeviath {
-        prefer: Err("lev is gone".to_string()),
+        prefer: Err("lev is gone".into()),
         ..FakeLeviath::default()
     });
     let launcher = checked(
@@ -895,4 +913,249 @@ fn settings_that_cannot_be_read_or_saved_are_refused_and_left_alone() {
             ))
             .is_empty()
     );
+}
+
+/// What a fresh Leviath's check says: it serves, but has no provider.
+fn fresh() -> BackendStatus {
+    BackendStatus::NeedsProvider {
+        problem: "default_provider = 'anthropic' is not configured".to_string(),
+        remedy: "Run `lev setup` to configure a model provider, then check again.".to_string(),
+    }
+}
+
+/// A task runner whose check says what `status` holds, counting checks.
+struct Runner {
+    status: Arc<Mutex<BackendStatus>>,
+    checks: Arc<Mutex<usize>>,
+}
+
+impl Runner {
+    fn new(status: BackendStatus) -> Self {
+        Self {
+            status: Arc::new(Mutex::new(status)),
+            checks: Arc::new(Mutex::new(0)),
+        }
+    }
+
+    fn set(&self, status: BackendStatus) {
+        *self.status.lock().unwrap() = status;
+    }
+
+    fn checks(&self) -> usize {
+        *self.checks.lock().unwrap()
+    }
+}
+
+/// A launcher on `runner`, whose keys can be read back.
+fn on_runner(keys: Arc<Keys>, leviath: Arc<FakeLeviath>, runner: &Runner) -> Launcher {
+    let (status, checks) = (Arc::clone(&runner.status), Arc::clone(&runner.checks));
+    Launcher::new(LauncherParts {
+        recents: Arc::new(MemoryRecentsStore::default()),
+        settings: Arc::new(MemorySettingsStore::default()),
+        picker: Arc::new(NoPicker),
+        spawner: Arc::new(NoSpawner),
+        exe: "polywright".into(),
+        os: "linux",
+        now: SystemTime::now,
+        credentials: keys,
+        task_runner: Arc::new(move || {
+            *checks.lock().unwrap() += 1;
+            status.lock().unwrap().clone()
+        }),
+        providers: leviath,
+        profile: polywright_core::profile::Profile::real(Default::default()),
+        report: crate::report::tests::idle(),
+    })
+}
+
+/// Keys that hold OpenRouter's key, which can be read back.
+fn holding_openrouter() -> Arc<Keys> {
+    let keys = Arc::new(Keys {
+        readable: true,
+        ..Keys::default()
+    });
+    keys.store_for("openrouter", &key()).unwrap();
+    keys
+}
+
+#[test]
+fn a_fresh_task_runner_gets_the_key_and_reads_ready_without_a_restart() {
+    let leviath = Arc::new(FakeLeviath {
+        share: added("openrouter"),
+        ..FakeLeviath::default()
+    });
+    let runner = Runner::new(fresh());
+    let launcher = on_runner(Arc::new(Keys::default()), Arc::clone(&leviath), &runner);
+    let events = launcher.handle(LauncherCommand::CheckTaskRunner);
+    let BackendStatus::NeedsProvider { problem, remedy } = &setup_of(&events).task_runner else {
+        panic!("a fresh task runner only lacks a provider");
+    };
+    assert_eq!(problem, polywright_core::provider_view::NO_PROVIDER);
+    assert!(!remedy.contains("lev setup"), "{remedy}");
+    runner.set(ready());
+    let events = launcher.handle(store("openrouter"));
+    assert_eq!(leviath.calls(), ["share openrouter sk-or-v1-0123456789"]);
+    assert_eq!(runner.checks(), 2, "checked again once Leviath took it");
+    assert_eq!(setup_of(&events).task_runner, ready());
+}
+
+#[test]
+fn a_key_only_polywright_keeps_is_offered_on_check_again_never_on_the_start_check() {
+    let leviath = Arc::new(FakeLeviath {
+        share: added("openrouter"),
+        ..FakeLeviath::default()
+    });
+    let runner = Runner::new(fresh());
+    let launcher = on_runner(holding_openrouter(), Arc::clone(&leviath), &runner);
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    assert!(
+        leviath.calls().is_empty(),
+        "the start page's check changes nothing"
+    );
+    runner.set(ready());
+    let events = launcher.handle(LauncherCommand::CheckAgain);
+    assert_eq!(leviath.calls(), ["share openrouter sk-or-v1-0123456789"]);
+    assert_eq!(runner.checks(), 3, "checked, offered, checked again");
+    assert_eq!(setup_of(&events).task_runner, ready());
+    // A refusal is only logged, and nothing is checked again for it.
+    let refusing = Arc::new(FakeLeviath {
+        share: Err("lev is gone".into()),
+        ..FakeLeviath::default()
+    });
+    let runner = Runner::new(fresh());
+    let launcher = on_runner(holding_openrouter(), Arc::clone(&refusing), &runner);
+    launcher.handle(LauncherCommand::CheckAgain);
+    assert_eq!(refusing.calls().len(), 1);
+    assert_eq!(runner.checks(), 1);
+}
+
+#[test]
+fn a_lev_too_old_for_provider_settings_is_a_setup_item_until_checked_again() {
+    let _trace = tracing_guard();
+    let outdated = || LeviathError::Outdated {
+        needs: "forget a provider's key".to_string(),
+    };
+    let leviath = Arc::new(FakeLeviath {
+        share: Err(outdated()),
+        fill: Err(outdated()),
+        prefer: Err(outdated()),
+        sign_in: Err(outdated()),
+        sign_out: Err(outdated()),
+        forget: Err(outdated()),
+        ..FakeLeviath::default()
+    });
+    let runner = Runner::new(fresh());
+    let launcher = on_runner(Arc::new(Keys::default()), Arc::clone(&leviath), &runner);
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    let events = launcher.handle(store("openrouter"));
+    let is_outdated = |events: &[LauncherEvent]| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                LauncherEvent::UserSetup(UserSetup {
+                    task_runner: BackendStatus::NeedsAttention { problem, .. },
+                    ..
+                }) if problem == polywright_core::setup::LEVIATH_OUTDATED
+            )
+        })
+    };
+    assert!(is_outdated(&events), "{events:?}");
+    let note = stored_problem(KeyStored::Own {
+        refused: Some(outdated()),
+    });
+    assert_eq!(events[1], done("openrouter", Some(&note)));
+    // Filling the preference says the same.
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    let events = launcher.handle(LauncherCommand::SetDefaultProvider("codex".to_string()));
+    assert!(is_outdated(&events), "{events:?}");
+    // The start page's check goes back to what Leviath says.
+    let events = launcher.handle(LauncherCommand::CheckTaskRunner);
+    assert!(!is_outdated(&events));
+    // Every other change says how to update, and keeps the setup item.
+    let update = commands::outdated_message("forget a provider's key");
+    let refusal = |provider: &str| refusal(about(provider), &update);
+    for command in [
+        LauncherCommand::LetSpecialistsUse("openrouter".to_string()),
+        LauncherCommand::SignIn("codex".to_string()),
+        LauncherCommand::SignOut("codex".to_string()),
+    ] {
+        launcher.handle(LauncherCommand::CheckTaskRunner);
+        let provider = match &command {
+            LauncherCommand::LetSpecialistsUse(id)
+            | LauncherCommand::SignIn(id)
+            | LauncherCommand::SignOut(id) => id.clone(),
+            _ => unreachable!(),
+        };
+        let events = launcher.handle(command);
+        assert!(is_outdated(&events), "{events:?}");
+        assert_eq!(events.last(), Some(&refusal(&provider)));
+    }
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    let events = launcher.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
+    assert!(is_outdated(&events), "{events:?}");
+    assert_eq!(events[1], done("openrouter", Some(&update)));
+}
+
+#[test]
+fn taking_a_key_or_sign_in_away_checks_the_task_runner_again() {
+    let leviath = Arc::new(FakeLeviath::default());
+    let runner = Runner::new(ready());
+    let launcher = on_runner(Arc::new(Keys::default()), Arc::clone(&leviath), &runner);
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    // Leviath has no provider left once the key is gone.
+    runner.set(fresh());
+    let events = launcher.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
+    assert!(matches!(
+        setup_of(&events).task_runner,
+        BackendStatus::NeedsProvider { .. }
+    ));
+    runner.set(ready());
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    runner.set(fresh());
+    let events = launcher.handle(LauncherCommand::SignOut("codex".to_string()));
+    assert!(matches!(
+        setup_of(&events).task_runner,
+        BackendStatus::NeedsProvider { .. }
+    ));
+    assert_eq!(runner.checks(), 4);
+}
+
+#[test]
+fn a_new_key_never_sends_the_old_one_first() {
+    let leviath = Arc::new(FakeLeviath::default());
+    let runner = Runner::new(fresh());
+    let launcher = on_runner(holding_openrouter(), Arc::clone(&leviath), &runner);
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    launcher.handle(LauncherCommand::StoreProviderKey {
+        provider: "openrouter".to_string(),
+        key: Secret::new("sk-or-v1-new0123456789".to_string()),
+    });
+    assert_eq!(leviath.calls(), ["share openrouter sk-or-v1-new0123456789"]);
+    assert_eq!(runner.checks(), 2, "one check at the end");
+}
+
+#[test]
+fn every_provider_gesture_offers_the_keys_only_polywright_keeps() {
+    let leviath = Arc::new(FakeLeviath::default());
+    let runner = Runner::new(fresh());
+    let launcher = on_runner(holding_openrouter(), Arc::clone(&leviath), &runner);
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    launcher.handle(LauncherCommand::SignIn("codex".to_string()));
+    launcher.handle(LauncherCommand::LetSpecialistsUse("openrouter".to_string()));
+    launcher.handle(LauncherCommand::SetDefaultProvider(
+        "openrouter".to_string(),
+    ));
+    let shared = leviath
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("share openrouter"))
+        .count();
+    assert_eq!(shared, 3, "{:?}", leviath.calls());
+    assert!(leviath.calls().contains(&"fill openrouter".to_string()));
+    // Storing another provider's key offers the rest; never its own twice.
+    let leviath = Arc::new(FakeLeviath::default());
+    let launcher = on_runner(holding_openrouter(), Arc::clone(&leviath), &runner);
+    launcher.handle(LauncherCommand::CheckTaskRunner);
+    launcher.handle(store("openrouter"));
+    assert_eq!(leviath.calls(), ["share openrouter sk-or-v1-0123456789"]);
 }

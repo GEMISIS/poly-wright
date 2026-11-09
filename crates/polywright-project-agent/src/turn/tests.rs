@@ -128,4 +128,13 @@ fn model_failures_say_what_to_do() {
         assert!(text.contains(hint), "{text}");
         assert!(!text.contains("Meta"), "{text}");
     }
+    // Nothing connected at all is said once, not twice.
+    let none = explain(&ReasonerError::NoCredentials(
+        polywright_backend::NOT_CONNECTED.to_string(),
+    ));
+    assert_eq!(
+        none,
+        "The Project Agent has no model connected. Add an OpenRouter key or sign in with \
+         ChatGPT in Settings."
+    );
 }

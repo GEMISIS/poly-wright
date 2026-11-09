@@ -49,6 +49,11 @@ pub(crate) fn runner_text(backend: &BackendStatus) -> (String, Option<String>, T
             Some(format!("{problem} {remedy}")),
             Tone::Warning,
         ),
+        BackendStatus::NeedsProvider { problem, remedy } => (
+            "Needs a provider".to_string(),
+            Some(format!("{problem} {remedy}")),
+            Tone::Warning,
+        ),
     }
 }
 
@@ -155,7 +160,7 @@ fn task_runner(ui: &mut Ui, project: Option<&mut ProjectCtx<'_, '_>>) {
             });
         }
         if check {
-            project.out.outbox.push(Command::LoadSetup);
+            project.out.outbox.push(Command::CheckSetup);
         }
     });
 }

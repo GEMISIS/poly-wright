@@ -103,7 +103,31 @@ pub enum BackendStatus {
         /// What to do about it.
         remedy: String,
     },
+    /// Installed and able to start its servers, but with no provider it can
+    /// run specialists on yet. PolyWright can still hand it a key or a
+    /// sign-in, which is how a fresh Leviath gets its first provider.
+    NeedsProvider {
+        /// What is missing, in PolyWright's words once the report is built.
+        problem: String,
+        /// What to do about it.
+        remedy: String,
+    },
 }
+
+impl BackendStatus {
+    /// Whether the backend can start a settings server: it is ready, or it
+    /// only lacks a provider. A key or a sign-in can reach it then.
+    pub fn serves(&self) -> bool {
+        matches!(self, Self::Ready { .. } | Self::NeedsProvider { .. })
+    }
+}
+
+/// The problem a Leviath too old for PolyWright's provider settings shows
+/// as, a setup item of its own.
+pub const LEVIATH_OUTDATED: &str = "Update Leviath (lev) to use providers in PolyWright";
+
+/// What to do about a `lev` too old for PolyWright.
+pub const LEVIATH_UPDATE_REMEDY: &str = "Update Leviath from main: in your Leviath checkout, run `git pull && cargo install --path crates/leviath-cli --locked`, then check again.";
 
 /// Where a provider stands in Leviath's provider preference, which decides
 /// what a specialist's bare model name (one with no provider) runs on. The
@@ -260,6 +284,34 @@ fn shown() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_backend_serves_when_ready_or_only_short_of_a_provider() {
+        let ready = BackendStatus::Ready {
+            version: "lev 1.0.0".to_string(),
+        };
+        let needs_provider = BackendStatus::NeedsProvider {
+            problem: "none".to_string(),
+            remedy: "connect one".to_string(),
+        };
+        let attention = BackendStatus::NeedsAttention {
+            problem: "old".to_string(),
+            remedy: "update".to_string(),
+        };
+        let missing = BackendStatus::NotInstalled {
+            hint: "install".to_string(),
+        };
+        assert!(ready.serves());
+        assert!(needs_provider.serves());
+        assert!(!attention.serves());
+        assert!(!missing.serves());
+        assert!(!BackendStatus::Unknown.serves());
+        assert_eq!(
+            LEVIATH_UPDATE_REMEDY,
+            "Update Leviath from main: in your Leviath checkout, run `git pull && cargo install \
+             --path crates/leviath-cli --locked`, then check again."
+        );
+    }
 
     fn report() -> SetupReport {
         SetupReport {

@@ -95,6 +95,13 @@ fn a_failure_says_what_to_do() {
     ] {
         assert!(plain(&error).starts_with("the task runner couldn't be reached"));
     }
+    let outdated = BackendError::Outdated {
+        needs: "sign out of a provider".to_string(),
+    };
+    assert_eq!(
+        plain(&outdated),
+        polywright_core::provider_commands::outdated_message("sign out of a provider")
+    );
 }
 
 #[test]

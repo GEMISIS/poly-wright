@@ -517,3 +517,32 @@ fn stopping_without_lev_says_so() {
         Err("could not run `lev daemon stop`: scripted failure".to_string())
     );
 }
+
+#[tokio::test]
+async fn an_older_lev_cannot_sign_out_or_forget_a_key_from_the_start_page() {
+    let mock = crate::mock_tests::Mock::start().await;
+    mock.on("PolywrightProbe", crate::mock_tests::probe_reply(false));
+    mock.on(
+        "PolywrightAdminProbe",
+        data(json!({ "SignOutProviderRequest": null, "ProviderConfigWrite": null })),
+    );
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.healthy();
+    let rig = Rig { mock, spawner };
+    let _signing_out = rig.serve();
+    assert_eq!(
+        sign_out(lev(), &rig.parts(fast()), "codex").await,
+        Err(BackendError::Outdated {
+            needs: "sign out of a provider".into()
+        })
+    );
+    let _forgetting = rig.serve();
+    assert_eq!(
+        forget_key(lev(), &rig.parts(fast()), "openrouter").await,
+        Err(BackendError::Outdated {
+            needs: "forget a provider's key".into()
+        })
+    );
+    assert!(writes(&rig).is_empty());
+    assert!(rig.mock.requests("PolywrightSignOut").is_empty());
+}

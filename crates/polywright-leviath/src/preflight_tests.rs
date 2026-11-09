@@ -237,9 +237,10 @@ async fn doctor_failures_are_summarised() {
             failed(DOCTOR_NO_PROVIDER, "Error: doctor failed at: resolve"),
         );
     let status = run(&lev(), &FakeHost::plain(), &spawner, T).await;
+    // Only a provider is missing: Leviath can still serve, so it gets one.
     assert_eq!(
         status,
-        Err(BackendStatus::NeedsAttention {
+        Err(BackendStatus::NeedsProvider {
             problem: "Leviath is not ready: resolve: no configured provider to run on. Run `lev \
                       setup` to add a provider."
                 .into(),
@@ -278,6 +279,12 @@ fn doctor_verdicts() {
         })
     );
     assert!(doctor_remedy("daemon").contains("lev doctor --offline"));
+    // A missing provider beside another failure still needs attention.
+    let both = r#"{"checks":[{"name":"resolve","status":"fail","detail":"none"},{"name":"config","status":"fail","detail":"bad"}],"passed":false}"#;
+    assert!(matches!(
+        doctor_verdict(&output(both, false)),
+        Err(BackendStatus::NeedsAttention { .. })
+    ));
 }
 
 #[tokio::test]

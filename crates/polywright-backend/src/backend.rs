@@ -279,6 +279,23 @@ pub enum BackendError {
     /// The connection failed; the request may or may not have taken effect.
     #[error("could not reach the backend: {0}")]
     Transport(String),
+    /// The backend is too old for the request: it lacks what `needs` names,
+    /// such as "sign out of a provider". Nothing changed; updating it is
+    /// the remedy.
+    #[error("Leviath (lev) is too old to {needs}")]
+    Outdated {
+        /// What it could not do, as "too old to …" ends.
+        needs: String,
+    },
+}
+
+impl From<BackendError> for polywright_core::provider_commands::LeviathError {
+    fn from(error: BackendError) -> Self {
+        match error {
+            BackendError::Outdated { needs } => Self::Outdated { needs },
+            other => Self::Failed(other.to_string()),
+        }
+    }
 }
 
 /// One MCP server the backend has configured, as its settings name it.
@@ -473,6 +490,15 @@ pub trait Backend: Send + Sync {
     /// Where each browser sign-in provider stands: signed in or not, and
     /// for which account.
     fn provider_states(&self) -> BoxFuture<'_, Result<Vec<ProviderState>, BackendError>>;
+    /// [`Backend::providers`] and [`Backend::provider_states`] together,
+    /// as the setup report reads them. A backend that can read them while
+    /// it cannot yet run anything (Leviath short of a provider) answers
+    /// them that way; the default asks the two in turn.
+    fn read_providers(
+        &self,
+    ) -> BoxFuture<'_, Result<(Providers, Vec<ProviderState>), BackendError>> {
+        Box::pin(async move { Ok((self.providers().await?, self.provider_states().await?)) })
+    }
     /// Make web search and fetch tools available to every agent (a one-way
     /// door the user consented to). A backend that cannot pass a Brave
     /// Search key on refuses one rather than dropping it.
@@ -618,9 +644,28 @@ mod tests {
                 BackendError::Transport("reset".to_string()),
                 "could not reach the backend: reset",
             ),
+            (
+                BackendError::Outdated {
+                    needs: "sign out of a provider".to_string(),
+                },
+                "Leviath (lev) is too old to sign out of a provider",
+            ),
         ];
         for (error, text) in cases {
             assert_eq!(error.to_string(), text);
         }
+        use polywright_core::provider_commands::LeviathError;
+        assert_eq!(
+            LeviathError::from(BackendError::Outdated {
+                needs: "x".to_string()
+            }),
+            LeviathError::Outdated {
+                needs: "x".to_string()
+            }
+        );
+        assert_eq!(
+            LeviathError::from(BackendError::NotFound("run".to_string())),
+            LeviathError::Failed("not found: run".to_string())
+        );
     }
 }

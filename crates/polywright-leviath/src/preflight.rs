@@ -34,8 +34,7 @@ pub const BUILD_REMEDY: &str = "Your Leviath daemon is a different build from `l
 pub const OUTDATED: &str = "Your lev is older than PolyWright needs";
 
 /// What to do about a `lev` that is too old.
-pub const UPDATE_REMEDY: &str = "Update Leviath from main: in your Leviath checkout, run `git \
-     pull && cargo install --path crates/leviath-cli --locked`, then check again.";
+pub const UPDATE_REMEDY: &str = polywright_core::setup::LEVIATH_UPDATE_REMEDY;
 
 /// The `lev serve` flags PolyWright starts every server with.
 pub const SERVE_FLAGS: [&str; 3] = ["--exit-on-stdin-eof", "--json", "--daemon"];
@@ -301,24 +300,37 @@ fn doctor_verdict(output: &ProcessOutput) -> Result<(), BackendStatus> {
             "`lev doctor --offline` did not pass".to_string(),
             "Run `lev doctor --offline` in a terminal to see what is wrong.",
         )),
-        Some(first) => Err(attention(
-            format!(
+        Some(first) => {
+            let problem = format!(
                 "Leviath is not ready: {}",
                 failed
                     .iter()
                     .map(|check| format!("{}: {}", check.name, check.detail))
                     .collect::<Vec<_>>()
                     .join("; ")
-            ),
-            doctor_remedy(&first.name),
-        )),
+            );
+            let remedy = doctor_remedy(&first.name);
+            match failed.iter().all(|check| check.name == NO_PROVIDER_CHECK) {
+                // Only a provider is missing: settings servers still start,
+                // so PolyWright can give Leviath its first one.
+                true => Err(BackendStatus::NeedsProvider {
+                    problem,
+                    remedy: remedy.to_string(),
+                }),
+                false => Err(attention(problem, remedy)),
+            }
+        }
     }
 }
+
+/// The doctor check that fails when no configured provider serves the
+/// default model: the one failure a settings server does not mind.
+pub const NO_PROVIDER_CHECK: &str = "resolve";
 
 /// What to do about a failing doctor check.
 fn doctor_remedy(check: &str) -> &'static str {
     match check {
-        "resolve" => "Run `lev setup` to configure a model provider, then check again.",
+        NO_PROVIDER_CHECK => "Run `lev setup` to configure a model provider, then check again.",
         "config" => {
             "Fix Leviath's config file (`lev doctor --offline` says what is wrong), then check \
              again."

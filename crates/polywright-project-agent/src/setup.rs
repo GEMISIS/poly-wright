@@ -1,9 +1,11 @@
 //! Setup and settings: the setup report, the user's settings and API key,
 //! git, project state, and the project's own autonomy level.
 //!
-//! Only LoadSetup probes the backend, which can mean starting Leviath's
-//! sidecar, and reads what Leviath says about providers: every provider it
-//! knows, its provider preference, and each browser sign-in's state. Every
+//! Only LoadSetup and CheckSetup probe the backend, which can mean starting
+//! Leviath's sidecar, and read what Leviath says about providers: every
+//! provider it knows, its provider preference, and each browser sign-in's
+//! state. CheckSetup is the user's own Check again: it also gives Leviath,
+//! once it can serve, every key only PolyWright's own item keeps. Every
 //! other refresh reports the status from the last probe, so a settings
 //! change answers with exactly one report. A provider change that reaches
 //! Leviath (see [`crate::provider_setup`]) reads Leviath's side again
@@ -45,11 +47,19 @@ impl Service {
     /// LoadSetup: report at once with what is cheap to check, the backend as
     /// not checked yet, then probe the backend, read what Leviath says about
     /// providers, and report again, then say whether it has a GitHub MCP
-    /// server.
-    pub(crate) fn load_setup(self: &Arc<Self>) {
-        self.spawn(Box::new(|service| {
+    /// server. With `gesture` (CheckSetup, the user's own Check again), a
+    /// Leviath that can serve is first given every key only PolyWright's own
+    /// item keeps, and probed again when it took one.
+    pub(crate) fn load_setup(self: &Arc<Self>, gesture: bool) {
+        self.spawn(Box::new(move |service| {
             service.emit(Event::Setup(service.setup_report(BackendStatus::Unknown)));
-            let backend = service.probe_backend();
+            service.probe_backend();
+            if gesture && service.offer_own_keys() {
+                service.reasoner.forget_credentials();
+                service.probe_backend();
+            }
+            // What the probe said, or what an offer refused for showed.
+            let backend = service.last_backend();
             service.read_leviath(&backend);
             service.emit(Event::Setup(service.setup_report(backend.clone())));
             service.report_integrations(&backend);
@@ -57,12 +67,14 @@ impl Service {
     }
 
     /// What Leviath says about providers, read with the backend's
-    /// `providers` (Leviath's `config` query, which needs no admin rights)
-    /// and `provider_states` once `backend` is ready, and remembered.
+    /// `read_providers` (Leviath's `config` query and its sign-in states,
+    /// which need no admin rights) once `backend` can serve, and
+    /// remembered. A Leviath short of a provider is read too, on a server
+    /// that needs no doctor, so its standings show.
     pub(crate) fn read_leviath(&self, backend: &BackendStatus) {
-        let view = match backend {
-            BackendStatus::Ready { .. } => self.leviath_view(),
-            _ => LeviathView::default(),
+        let view = match backend.serves() {
+            true => self.leviath_view(),
+            false => LeviathView::default(),
         };
         *self
             .leviath
@@ -70,23 +82,19 @@ impl Service {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
     }
 
-    /// Ask the backend what it knows about providers. A preference that
-    /// cannot be read leaves every standing unknown; sign-in states that
-    /// cannot be read are left out.
+    /// Ask the backend what it knows about providers, in one read. One
+    /// that cannot be made leaves every standing unknown.
     fn leviath_view(&self) -> LeviathView {
-        let (known, order) = match self.runtime.block_on(self.backend.providers()) {
-            Ok(read) => read,
+        match self.runtime.block_on(self.backend.read_providers()) {
+            Ok(((known, order), states)) => LeviathView {
+                states,
+                ..LeviathView::of(known, order)
+            },
             Err(error) => {
-                tracing::warn!(%error, "Leviath's provider preference could not be read");
-                return LeviathView::default();
+                tracing::warn!(%error, "Leviath's providers could not be read");
+                LeviathView::default()
             }
-        };
-        let mut view = LeviathView::of(known, order);
-        match self.runtime.block_on(self.backend.provider_states()) {
-            Ok(states) => view.states = states,
-            Err(error) => tracing::warn!(%error, "Leviath's sign-ins could not be read"),
         }
-        view
     }
 
     /// What Leviath said about providers when it was last read.
@@ -139,7 +147,7 @@ impl Service {
         let view = self.last_leviath();
         let providers = provider_view::reports(&found, &settings.default_provider, &view);
         SetupReport {
-            backend,
+            backend: provider_view::leviath_status(backend, &providers),
             model_override: settings.model_override().map(str::to_string),
             project_state: self.store.exists(),
             git_repo: self.vcs.is_repo(),

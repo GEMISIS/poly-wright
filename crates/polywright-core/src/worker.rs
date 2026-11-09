@@ -63,6 +63,11 @@ pub enum Command {
     /// Check what PolyWright needs (API key, Leviath, git, project state) and
     /// answer with [`Event::Setup`].
     LoadSetup,
+    /// The user asked to check again (Check again, `polywright setup`,
+    /// `polywright key`): [`Command::LoadSetup`], and, once Leviath can
+    /// serve, give it every key only PolyWright's own item keeps. Never sent
+    /// on a passive load.
+    CheckSetup,
     /// The user agreed to let PolyWright keep state in `.polywright/`.
     InitProjectState,
     /// The user agreed to make the project a git repository (a one-way door).

@@ -426,10 +426,10 @@ impl Service {
         match command {
             Command::LoadSummary => self.load_summary(),
             Command::Cancel(id) => self.cancel(id),
-            Command::LoadSetup => {
+            Command::LoadSetup | Command::CheckSetup => {
                 self.retry_follows();
                 self.spawn(Box::new(|service| service.retire_routing()));
-                self.load_setup();
+                self.load_setup(command == Command::CheckSetup);
             }
             Command::InitProjectState => self.init_project_state(),
             Command::InitGit => self.init_git(),

@@ -352,6 +352,11 @@ pub struct TurnOutcome {
     pub usage: Usage,
 }
 
+/// What [`ReasonerError::NoCredentials`] says when no provider holds a key
+/// or a sign-in at all: the words that say how to connect one are the
+/// caller's to add, from the providers the UI shows.
+pub const NOT_CONNECTED: &str = "no model provider is connected";
+
 /// Why a turn failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReasonerError {

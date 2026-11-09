@@ -796,3 +796,236 @@ async fn web_tools_that_cannot_be_planned_start_no_settings_server() {
     assert_eq!(serve_args(&rig).len(), 1);
     backend.shutdown().await;
 }
+
+/// What `lev doctor --offline --json` prints for a Leviath whose default
+/// provider is not set up.
+const DOCTOR_NO_PROVIDER: &str =
+    r#"{"checks":[{"name":"resolve","status":"fail","detail":"no provider"}],"passed":false}"#;
+
+/// A rig whose doctor fails for want of a provider `failures` times, then
+/// passes.
+async fn fresh(failures: usize) -> Rig {
+    let mock = crate::mock_tests::Mock::start().await;
+    mock.on("PolywrightProbe", crate::mock_tests::probe_reply(false));
+    mock.on(
+        "PolywrightAdminProbe",
+        crate::mock_tests::admin_probe_reply(),
+    );
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.capable().on(
+        crate::mock_tests::STATUS,
+        crate::mock_tests::ok(&crate::mock_tests::daemon_status(true, Some("same"))),
+    );
+    for _ in 0..failures {
+        spawner.on("doctor --offline --json", failed(DOCTOR_NO_PROVIDER, ""));
+    }
+    spawner.on(
+        "doctor --offline --json",
+        crate::mock_tests::ok(crate::mock_tests::DOCTOR_OK),
+    );
+    Rig { mock, spawner }
+}
+
+#[tokio::test]
+async fn a_fresh_leviath_takes_its_first_key_then_starts_its_sidecar() {
+    let rig = fresh(1).await;
+    let admin = rig.serve();
+    let _sidecar = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on(
+            "PolywrightConfig",
+            config(&[], "anthropic", &["openrouter"]),
+        )
+        .on("PolywrightRefreshModels", refreshed());
+    let backend = backend(&rig, fast());
+    let shared = backend.share_key("openrouter".into(), key()).await;
+    assert!(shared.is_ok(), "{shared:?}");
+    assert!(admin.child.killed());
+    let serves = serve_args(&rig);
+    assert!(
+        serves[0].ends_with("--allow-admin"),
+        "the write comes first"
+    );
+    assert!(
+        !serves[1].ends_with("--allow-admin"),
+        "then the window's own"
+    );
+    assert_eq!(rig.mock.requests("PolywrightRefreshModels").len(), 1);
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_leviath_that_still_cannot_start_keeps_the_key_without_a_refresh() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = fresh(usize::from(u8::MAX)).await;
+    let _admin = rig.serve();
+    rig.mock.on("PolywrightUpdateConfig", updated()).on(
+        "PolywrightConfig",
+        config(&[], "anthropic", &["openrouter"]),
+    );
+    let backend = backend(&rig, fast());
+    assert!(backend.share_key("openrouter".into(), key()).await.is_ok());
+    assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
+    assert_eq!(serve_args(&rig).len(), 1, "only the settings server");
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_fresh_leviath_s_sign_in_starts_the_sidecar_once_it_lands() {
+    let rig = fresh(1).await;
+    let admin = rig.serve();
+    let _sidecar = rig.serve();
+    rig.mock
+        .on("PolywrightSignIn", sign_in_started())
+        .on("PolywrightProvider", signed(true))
+        .on("PolywrightRefreshModels", refreshed());
+    let backend = backend(&rig, fast());
+    backend.connect(sign_in(), None).await.expect("started");
+    rig.mock.wait_for("PolywrightRefreshModels", 1).await;
+    eventually("the settings server to close", &mut || admin.child.killed()).await;
+    backend.shutdown().await;
+}
+
+/// A rig whose settings servers lack every request an older `lev` lacks.
+async fn outdated_rig() -> Rig {
+    let mock = crate::mock_tests::Mock::start().await;
+    mock.on("PolywrightProbe", crate::mock_tests::probe_reply(false));
+    mock.on(
+        "PolywrightAdminProbe",
+        data(json!({ "SignOutProviderRequest": null, "ProviderConfigWrite": null })),
+    );
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.healthy();
+    Rig { mock, spawner }
+}
+
+#[tokio::test]
+async fn an_older_lev_refuses_only_what_it_lacks() {
+    let rig = outdated_rig().await;
+    let _sidecar = rig.serve();
+    let forgetting = rig.serve();
+    let backend = backend(&rig, fast());
+    assert_eq!(
+        backend.forget_key("openrouter".into()).await,
+        Err(BackendError::Outdated {
+            needs: "forget a provider's key".into()
+        })
+    );
+    assert!(forgetting.child.killed());
+    let _signing_out = rig.serve();
+    assert_eq!(
+        backend.sign_out("codex".into()).await,
+        Err(BackendError::Outdated {
+            needs: "sign out of a provider".into()
+        })
+    );
+    assert!(update_writes(&rig).is_empty(), "nothing was written");
+    // Giving a key needs nothing it lacks, and asks no probe.
+    let asked = rig.mock.requests("PolywrightAdminProbe").len();
+    let _sharing = rig.serve();
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on(
+            "PolywrightConfig",
+            config(&["openrouter"], "openrouter", &["openrouter"]),
+        )
+        .on("PolywrightRefreshModels", refreshed());
+    assert!(backend.share_key("openrouter".into(), key()).await.is_ok());
+    assert_eq!(rig.mock.requests("PolywrightAdminProbe").len(), asked);
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn providers_are_read_on_the_sidecar_when_it_is_up_and_on_a_reader_otherwise() {
+    let states = data(json!({ "providers": { "cursor": null, "results": [
+        { "name": "codex", "enabled": true, "signedIn": true, "account": null, "plan": null }
+    ] } }));
+    // A Leviath short of a provider: no sidecar, one reader.
+    let rig = fresh(usize::from(u8::MAX)).await;
+    let reader = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightConfig",
+            config(&["anthropic"], "anthropic", &["openrouter"]),
+        )
+        .on("PolywrightProviderStates", states.clone());
+    let short = backend(&rig, fast());
+    let ((known, order), read) = short.read_providers().await.expect("read");
+    assert_eq!(order, names(&["anthropic"]));
+    assert!(
+        known
+            .iter()
+            .any(|row| row.id == "openrouter" && row.configured)
+    );
+    assert_eq!(read.len(), 1);
+    assert!(reader.child.killed());
+    let serves = serve_args(&rig);
+    assert_eq!(serves.len(), 1);
+    assert!(serves[0].contains("pw-read-"), "{serves:?}");
+    short.shutdown().await;
+
+    // Ready, with its sidecar up: read there.
+    let rig = Rig::new(false).await;
+    let _sidecar = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightConfig",
+            config(&["openrouter"], "openrouter", &["openrouter"]),
+        )
+        .on("PolywrightProviderStates", states);
+    let backend = backend(&rig, fast());
+    assert!(matches!(
+        backend.probe().await,
+        polywright_core::setup::BackendStatus::Ready { .. }
+    ));
+    assert!(backend.read_providers().await.is_ok());
+    assert_eq!(serve_args(&rig).len(), 1, "no reader beside it");
+    backend.shutdown().await;
+
+    // A failing read on the sidecar is said, whichever half fails.
+    for failing in ["PolywrightConfig", "PolywrightProviderStates"] {
+        let rig = Rig::new(false).await;
+        let _sidecar = rig.serve();
+        rig.mock
+            .on(
+                "PolywrightConfig",
+                config(&["openrouter"], "openrouter", &["openrouter"]),
+            )
+            .on(
+                "PolywrightProviderStates",
+                data(json!({ "providers": { "cursor": null, "results": [] } })),
+            );
+        let failed_read = backend_on(&rig);
+        failed_read.probe().await;
+        rig.mock.on(failing, gql_error("INTERNAL", "lost"));
+        rig.mock.on(failing, gql_error("INTERNAL", "lost"));
+        let _ = failed_read.read_providers().await;
+        assert!(failed_read.read_providers().await.is_err(), "{failing}");
+        failed_read.shutdown().await;
+    }
+}
+
+fn backend_on(rig: &Rig) -> LeviathBackend {
+    backend(rig, fast())
+}
+
+#[tokio::test]
+async fn a_sign_in_on_a_leviath_that_still_cannot_start_ends_quietly() {
+    let _t = polywright_testkit::tracing_guard();
+    let rig = fresh(usize::from(u8::MAX)).await;
+    let admin = rig.serve();
+    rig.mock
+        .on("PolywrightSignIn", sign_in_started())
+        .on("PolywrightProvider", signed(true));
+    let backend = backend(&rig, fast());
+    backend.connect(sign_in(), None).await.expect("started");
+    eventually("the settings server to close", &mut || admin.child.killed()).await;
+    eventually("the sign-in to end", &mut || {
+        let waiting = backend.sign_ins.lock().unwrap();
+        waiting.iter().all(tokio::task::JoinHandle::is_finished)
+    })
+    .await;
+    assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
+    backend.shutdown().await;
+}

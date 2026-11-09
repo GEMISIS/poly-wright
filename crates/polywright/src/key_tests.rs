@@ -1,7 +1,7 @@
 use polywright_core::Event;
 use polywright_core::capability::ProviderAuth;
 use polywright_core::providers;
-use polywright_core::setup::{KeyOrigin, ProviderReport, SetupReport};
+use polywright_core::setup::{BackendStatus, KeyOrigin, ProviderReport, SetupReport};
 use polywright_core::worker::NoticeLevel;
 
 use super::*;
@@ -15,11 +15,11 @@ fn openrouter() -> &'static ProviderEntry {
     providers::entry("openrouter").unwrap()
 }
 
-/// A report after storing, with OpenRouter's row at `state`. Storing never
-/// checks Leviath, so its status is still unknown.
+/// A report after storing, with OpenRouter's row at `state` and Leviath not
+/// checked.
 fn report(state: ProviderCredential) -> SetupReport {
     let mut report = ready_report();
-    report.backend = polywright_core::setup::BackendStatus::Unknown;
+    report.backend = BackendStatus::Unknown;
     report.providers = vec![ProviderReport {
         id: "openrouter".to_string(),
         name: "OpenRouter".to_string(),
@@ -35,15 +35,30 @@ fn found(origin: KeyOrigin) -> ProviderCredential {
     ProviderCredential::Key { origin }
 }
 
-/// A service that answers the store with a Setup refresh in which the key
-/// is at `state`.
-fn refreshing(state: ProviderCredential) -> FakeService {
+/// A service that answers the check with the ready report, and the store
+/// with a Setup refresh in which the key is at `state` and Leviath at
+/// `backend`.
+fn refreshing_with(state: ProviderCredential, backend: BackendStatus) -> FakeService {
     FakeService::new(
         move |command| match command {
-            Command::StoreProviderKey { .. } => vec![Event::Setup(report(state.clone()))],
+            Command::StoreProviderKey { .. } => {
+                let mut stored = report(state.clone());
+                stored.backend = backend.clone();
+                vec![Event::Setup(stored)]
+            }
             _ => Vec::new(),
         },
         Vec::new(),
+    )
+}
+
+/// [`refreshing_with`], Leviath ready.
+fn refreshing(state: ProviderCredential) -> FakeService {
+    refreshing_with(
+        state,
+        BackendStatus::Ready {
+            version: "lev 0.6.4".to_string(),
+        },
     )
 }
 
@@ -128,11 +143,12 @@ fn a_key_is_stored_once_for_its_provider_and_reported() {
         [Command::StoreProviderKey {
             provider: "openrouter".to_string(),
             key: secret(),
-        }]
+        }],
+        "the service checks Leviath itself; nothing else is asked"
     );
     assert_eq!(
         outcome.out,
-        "Stored the OpenRouter key.\nPolyWright finds it in Leviath's credentials file.\n"
+        "Stored the OpenRouter key in Leviath; specialists can use it.\n"
     );
     assert!(!outcome.out.contains("sk-or"), "the key is never printed");
 }
@@ -225,5 +241,44 @@ fn a_closed_stdout_fails_the_command() {
     assert_eq!(
         format!("{:#}", err.unwrap_err()),
         "could not write the output: broken pipe"
+    );
+}
+
+#[test]
+fn a_key_kept_by_polywright_says_why_leviath_did_not_take_it() {
+    let own = || found(KeyOrigin::PolyWrightKeychain);
+    let said = |backend: BackendStatus| {
+        let outcome = store(&refreshing_with(own(), backend));
+        outcome.result.unwrap();
+        outcome.out
+    };
+    assert_eq!(
+        said(BackendStatus::NotInstalled {
+            hint: "install it".to_string()
+        }),
+        "Stored the OpenRouter key in PolyWright's own storage; Leviath is not installed.\n"
+    );
+    assert_eq!(
+        said(BackendStatus::NeedsAttention {
+            problem: "the daemon is another build".to_string(),
+            remedy: "restart it".to_string(),
+        }),
+        "Stored the OpenRouter key in PolyWright's own storage; Leviath could not be started: \
+         the daemon is another build.\n"
+    );
+    assert!(
+        said(BackendStatus::Ready {
+            version: "lev 1.0.0".to_string()
+        })
+        .ends_with("Leviath didn't take it, so specialists can't use it yet.\n")
+    );
+    assert!(said(BackendStatus::Unknown).ends_with("Leviath could not be checked.\n"));
+    let env = store(&refreshing(found(KeyOrigin::Environment(
+        "OPENROUTER_API_KEY".to_string(),
+    ))));
+    assert_eq!(
+        env.out,
+        "Stored the OpenRouter key.\nPolyWright finds it in the environment variable \
+         OPENROUTER_API_KEY.\n"
     );
 }

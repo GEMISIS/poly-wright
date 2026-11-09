@@ -260,6 +260,8 @@ async fn a_failure_the_next_candidate_would_share_ends_the_turn_at_once() {
 
 #[tokio::test]
 async fn when_every_candidate_moves_on_the_first_failure_is_reported() {
+    // Each hop is logged; the subscriber makes its fields count.
+    let _trace = polywright_testkit::tracing_guard();
     let first = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
     let second = Arc::new(FakeProvider::new("codex", &["model-a"]));
     first.script(Script::Refuse(ProviderError::RateLimitExceeded {
@@ -821,4 +823,32 @@ async fn the_fixed_registry_forgets_nothing_and_the_fake_only_streams() {
     assert_eq!(openrouter.count_tokens("four", "model-a").await, 4);
     assert_eq!(openrouter.max_context_tokens("model-a"), 8192);
     assert_eq!(openrouter.name(), "openrouter");
+}
+
+#[tokio::test]
+async fn a_rejected_key_says_the_provider_s_answer_and_no_lev_advice() {
+    let openrouter = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
+    openrouter.script(Script::Refuse(ProviderError::Unavailable {
+        reason: UnavailableReason::AuthFailed,
+        detail: "HTTP 401: No auth credentials found".to_string(),
+    }));
+    let build = Arc::new(Counting {
+        registry: vec![openrouter],
+        ..Counting::default()
+    });
+    let reasoner = LeviathReasoner {
+        build: Arc::clone(&build) as Arc<dyn Build>,
+    };
+    let (sink, _) = recording();
+    let error = reasoner
+        .turn(request(&["model-a"]), sink)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        ReasonerError::Unauthorized(
+            "model-a on OpenRouter: HTTP 401: No auth credentials found".to_string()
+        )
+    );
+    assert!(!error.to_string().contains("lev "), "{error}");
 }

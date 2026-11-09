@@ -430,7 +430,7 @@ fn a_saved_key_the_launcher_cannot_find_says_so_and_checks_again() {
     rig.launched_all();
     rig.click("Check the connection again");
     rig.click("Check the connection again");
-    assert_eq!(rig.launched_all(), [LauncherCommand::LoadUserSetup]);
+    assert_eq!(rig.launched_all(), [LauncherCommand::CheckAgain]);
     rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
     assert!(rig.has_label("We found your OpenRouter key"));
 }
@@ -512,7 +512,7 @@ fn the_task_runner_is_installed_checked_or_set_aside() {
     rig.launched_all();
     rig.click("Check again");
     rig.click("Check again");
-    assert_eq!(rig.launched_all(), [LauncherCommand::CheckTaskRunner]);
+    assert_eq!(rig.launched_all(), [LauncherCommand::CheckAgain]);
     let attention = BackendStatus::NeedsAttention {
         problem: "The daemon is another build".to_string(),
         remedy: "Restart it".to_string(),
@@ -522,10 +522,20 @@ fn the_task_runner_is_installed_checked_or_set_aside() {
     rig.click("Continue without specialists");
     assert!(rig.has_label("Continuing without specialists"));
     rig.click("Check again");
-    assert_eq!(rig.launched_all(), [LauncherCommand::CheckTaskRunner]);
+    assert_eq!(rig.launched_all(), [LauncherCommand::CheckAgain]);
     rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
     assert!(rig.has_label("Task runner ready"));
     assert!(!rig.app().prefs.without_specialists);
+    // A fresh task runner only lacks a provider: it says so, and checks again.
+    let short = BackendStatus::NeedsProvider {
+        problem: "Specialists need a model provider.".to_string(),
+        remedy: "Add an OpenRouter key.".to_string(),
+    };
+    rig.launcher_says(LauncherEvent::UserSetup(with_key(short)));
+    assert!(rig.has_label("The task runner needs a provider"));
+    assert!(rig.has_label_containing("ready once it has a model provider"));
+    rig.click("Check again");
+    assert_eq!(rig.launched_all(), [LauncherCommand::CheckAgain]);
 }
 
 /// A user with an OpenRouter key whose Leviath prefers Anthropic, leaving

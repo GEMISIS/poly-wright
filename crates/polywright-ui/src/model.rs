@@ -454,6 +454,7 @@ impl Model {
             Command::LoadSummary
             | Command::Cancel(_)
             | Command::LoadSetup
+            | Command::CheckSetup
             | Command::LoadProjectConfig
             | Command::OpenConversation
             | Command::LoadTasks
@@ -505,7 +506,7 @@ impl Model {
             Command::Cancel(id) => {
                 self.activities.request_cancel(*id);
             }
-            Command::LoadSetup => self.setup.loading = true,
+            Command::LoadSetup | Command::CheckSetup => self.setup.loading = true,
             Command::InitProjectState => self.setup.initializing_state = true,
             Command::InitGit => self.setup.initializing_git = true,
             Command::StoreProviderKey { provider, .. } => {

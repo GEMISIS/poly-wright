@@ -1,8 +1,10 @@
 //! `polywright setup`: what PolyWright needs, and what is missing, printed
 //! without opening a window.
 //!
-//! It asks the service for its [`SetupReport`], exactly as the window does
-//! on its first frame. The service answers at once with what is cheap to
+//! It asks the service for its [`SetupReport`] as the window's Check again
+//! does ([`Command::CheckSetup`]): running it is the user's own gesture, so
+//! a Leviath that can serve is also given any key only PolyWright's own
+//! item keeps. The service answers at once with what is cheap to
 //! learn, Leviath not checked yet, and again once it has checked Leviath;
 //! the command prints the checked report. The human form says what to do
 //! about each missing piece. `--json` prints one object, the report's fields
@@ -61,7 +63,7 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> anyhow::Result<()> {
-    headless::send(link, Command::LoadSetup)?;
+    headless::send(link, Command::CheckSetup)?;
     let report = await_report(link, wait, err, true)?;
     let text = if json {
         render_json(project, &report)
@@ -369,6 +371,9 @@ pub fn backend_text(status: &BackendStatus) -> String {
         BackendStatus::NotInstalled { hint } => format!("not installed; {hint}"),
         BackendStatus::NeedsAttention { problem, remedy } => {
             format!("needs attention: {problem}; {remedy}")
+        }
+        BackendStatus::NeedsProvider { problem, remedy } => {
+            format!("needs a provider: {problem} {remedy}")
         }
     }
 }

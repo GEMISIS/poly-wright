@@ -98,7 +98,7 @@ Then:
 
 PolyWright does not assume one provider or one key. **OpenRouter** is the default: create a key at <https://openrouter.ai/keys> and paste it into first-run setup or Settings, pipe it to `polywright key`, or set `OPENROUTER_API_KEY`. **ChatGPT sign-in** is offered through Leviath's `codex` provider. Any other provider you configured in Leviath keeps working, in the order Leviath's provider order gives.
 
-PolyWright reads your Leviath credentials the way Leviath is configured: its config file, the environment, or the OS credential store (Keychain, Credential Manager or Secret Service). It can also keep its own keychain item (`dev.polywright.app`) as a fallback. A key stored from PolyWright goes to Leviath when Leviath is installed, so specialists can use it too; otherwise it stays in PolyWright's own item.
+PolyWright reads your Leviath credentials the way Leviath is configured: its config file, the environment, or the OS credential store (Keychain, Credential Manager or Secret Service). It can also keep its own keychain item (`dev.polywright.app`) as a fallback. A key stored from PolyWright goes to Leviath whenever Leviath is installed and can start, even a fresh one with no provider yet, so specialists can use it too; otherwise it stays in PolyWright's own item, and PolyWright gives it to Leviath the next time you press Check again, run `polywright setup` or `polywright key`, or change a provider (never the old key of a provider you are replacing). `polywright key` says where the key went.
 
 | To | Do |
 |---|---|
@@ -205,6 +205,14 @@ cargo xtask install                          # install from source, as the insta
 ```
 
 The sandbox keeps its own settings, key, projects folder and Leviath daemon, ignores API keys in your environment, never touches your installed copy or Leviath, and says "Sandbox" in the window. It keeps its state between runs until you reset it. `POLYWRIGHT_SANDBOX=1` works like `--sandbox`. Release builds accept both too, but don't list them in `--help`.
+
+### Environment
+
+| Variable | Effect |
+|---|---|
+| `POLYWRIGHT_SANDBOX=1` | Run in the sandbox, like `--sandbox`. |
+| `POLYWRIGHT_LEV=/abs/path/to/lev` | Run this `lev` and no other. It wins over everything; a relative path is ignored. Without it, PolyWright runs the running daemon's own `lev`, then the one your login shell finds, then `lev` on `PATH`; the sandbox runs its own daemon's `lev` first (never the real install's), then `lev` on `PATH`, then the login shell's. |
+| `OPENROUTER_API_KEY` | An OpenRouter key, read as Leviath reads it (ignored in the sandbox). |
 
 ### Installing from source
 
