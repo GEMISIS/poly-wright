@@ -152,3 +152,57 @@ fn a_stopped_worker_ends_every_wait_and_says_why() {
     }
     assert!(pages.get("mesh-checker").unwrap().problems.is_empty());
 }
+
+#[test]
+fn saving_into_leviath_waits_then_asks_about_a_name_taken_until_answered() {
+    let mut pages = read();
+    let install = AgentPageCommand::Install {
+        agent: "video-maker".to_string(),
+        name: "clips".to_string(),
+        replace: None,
+    };
+    pages.sent(&install);
+    assert!(pages.get("video-maker").unwrap().leviath_busy);
+    let taken = polywright_core::saved_agents::NameTaken {
+        name: "clips".to_string(),
+        digest: "d".to_string(),
+        saved: false,
+    };
+    pages.apply(AgentPageEvent::NameTaken {
+        agent: "video-maker".to_string(),
+        taken: taken.clone(),
+    });
+    let state = pages.get("video-maker").unwrap();
+    assert!(!state.leviath_busy);
+    assert_eq!(state.taken.as_ref(), Some(&taken));
+    pages.keep_taken("video-maker");
+    assert_eq!(pages.get("video-maker").unwrap().taken, None);
+    pages.keep_taken("nobody");
+    assert_eq!(pages.get("nobody"), None);
+    pages.sent(&install);
+    pages.worker_stopped("Gone.");
+    assert!(!pages.get("video-maker").unwrap().leviath_busy);
+    pages.sent(&install);
+    pages.apply(AgentPageEvent::Refused {
+        agent: "video-maker".to_string(),
+        problems: vec!["No.".to_string()],
+    });
+    assert!(!pages.get("video-maker").unwrap().leviath_busy);
+}
+
+#[test]
+fn an_installed_agent_removed_leaves_its_page_saying_so() {
+    let mut pages = read();
+    pages.sent(&AgentPageCommand::Uninstall {
+        agent: "video-maker".to_string(),
+        name: "video-maker".to_string(),
+        digest: "d".to_string(),
+    });
+    pages.apply(AgentPageEvent::Removed {
+        agent: "video-maker".to_string(),
+    });
+    let state = pages.get("video-maker").unwrap();
+    assert!(state.removed && !state.leviath_busy && state.page.is_none());
+    pages.apply(AgentPageEvent::Loaded(Box::new(agent_page(video_maker()))));
+    assert!(!pages.get("video-maker").unwrap().removed);
+}

@@ -654,6 +654,7 @@ impl Service {
                 slot: None,
                 count: None,
                 missing: false,
+                inputs: Default::default(),
             },
             definition: scout,
             conversation: known.conversation.clone(),

@@ -624,6 +624,7 @@ fn task_record(id: &str) -> TaskRecord {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 

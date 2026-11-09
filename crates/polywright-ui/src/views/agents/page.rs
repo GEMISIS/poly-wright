@@ -35,6 +35,7 @@
 pub(crate) mod actions;
 pub(crate) mod definition;
 pub(crate) mod form;
+pub(crate) mod leviath;
 mod stage;
 pub(crate) mod stage_edit;
 pub(crate) mod versions;
@@ -63,6 +64,10 @@ use crate::widgets::{
 /// What a built-in agent's page says about changing it.
 pub(crate) const BUILT_IN_NOTE: &str =
     "It comes with PolyWright, so you can see how it works here but not change it.";
+
+/// What the page of an installed agent says once it was removed.
+pub(crate) const REMOVED: &str = "No project lists it any more. Runs that used it keep their \
+    history.";
 
 /// What the graph's caption says.
 pub(crate) const PICK_A_STAGE: &str = "Click a stage to see what it does.";
@@ -94,6 +99,8 @@ struct Asked {
     action: Option<actions::Action>,
     /// Show the definition (`true`) or the fields.
     definition: Option<bool>,
+    /// What its place in Leviath asked.
+    leviath: Option<leviath::Asked>,
 }
 
 /// Draw the page of the agent `id`.
@@ -182,9 +189,14 @@ pub(crate) fn show(
                     how_it_works(ui, page, None, ui_state);
                 }
             }
+            if draft.is_none() && (page.can_save || page.installed.is_some()) {
+                ui.add_space(space::S32);
+                let names = &mut ui_state.agents.save_names;
+                asked.leviath = leviath::show(ui, id, page, &state, names);
+            }
             ui.add_space(space::S32);
             runs(ui, &model.tasks.records, id, wall);
-            if !page.built_in {
+            if !page.built_in && page.installed.is_none() {
                 ui.add_space(space::S32);
                 let enabled = !state.saving && draft.is_none();
                 asked.back = versions::show(ui, &page.versions, enabled, wall);
@@ -241,6 +253,11 @@ fn act(
         }
         _ => {}
     }
+    match asked.leviath {
+        Some(leviath::Asked::Send(command)) => out.outbox.push(Command::AgentPage(command)),
+        Some(leviath::Asked::Keep) => pages.keep_taken(id),
+        None => {}
+    }
     if asked.action == Some(actions::Action::Redesign) {
         let name = &page.specialist.name;
         ui_state.ask_agent(Some(&format!("Redesign the {name} agent ({id}) so that ")));
@@ -269,6 +286,16 @@ fn listed_name(model: &Model, id: &str) -> Option<String> {
 /// The page before the agent has arrived: placeholders while it is on its
 /// way, else why it couldn't be read and a way back.
 fn missing(ui: &mut Ui, state: &PageState, ui_state: &mut UiState, out: &mut Out<'_>) {
+    if state.removed {
+        ui.add_space(space::S32);
+        let back = Button::secondary("Back to Agents").size(Size::Small);
+        let title = "Removed from Leviath";
+        if empty_state(ui, Icon::Check, title, REMOVED, Some(back)).is_some_and(|r| r.clicked()) {
+            out.outbox.push(Command::LoadAgents);
+            ui_state.page = Page::Agents;
+        }
+        return;
+    }
     if state.problems.is_empty() {
         skeleton(ui, vec2(ui.available_width().min(420.0), 28.0));
         ui.add_space(space::S12);
@@ -306,7 +333,7 @@ fn hero(
         ui.spacing_mut().item_spacing.x = space::S12;
         icon_tile(ui, specialist_icon(&agent.name), 40.0, Tone::Accent);
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-            if editable && !page.built_in {
+            if editable && !page.built_in && page.installed.is_none() {
                 action = actions::menu(ui, page, enabled);
                 let button = Button::secondary("Edit")
                     .size(Size::Small)
@@ -326,6 +353,9 @@ fn hero(
                     tag(ui, kind, tone);
                     if page.built_in {
                         tag(ui, "built in", Tone::Secondary);
+                    }
+                    if page.installed.is_some() {
+                        tag(ui, "installed", Tone::Secondary);
                     }
                 });
                 if !agent.description.is_empty() {

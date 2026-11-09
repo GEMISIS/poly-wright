@@ -108,6 +108,7 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 
@@ -469,6 +470,9 @@ pub(crate) fn agent_page(
         summary,
         stages: Vec::new(),
         versions: Vec::new(),
+        installed: None,
+        can_save: false,
+        saved_as: None,
     }
 }
 
@@ -485,6 +489,7 @@ pub(crate) fn agent(id: &str, name: &str) -> polywright_core::specialist::AgentS
         route: None,
         status: None,
         stages: Vec::new(),
+        installed: None,
     }
 }
 

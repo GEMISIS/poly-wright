@@ -13,6 +13,7 @@ pub(crate) mod raw;
 use std::collections::BTreeMap;
 
 use polywright_core::agent_page::{AgentPage, AgentPageCommand, AgentPageEvent};
+use polywright_core::saved_agents::NameTaken;
 use polywright_core::specialist::ProjectSpecialist;
 
 /// What the shell knows about agents' pages, by agent id.
@@ -37,6 +38,14 @@ pub(crate) struct PageState {
     pub(crate) draft: Option<ProjectSpecialist>,
     /// Whether a change was sent and has no answer yet.
     pub(crate) saving: bool,
+    /// Whether saving it into Leviath, or removing it from there, was
+    /// asked and has no answer yet.
+    pub(crate) leviath_busy: bool,
+    /// The name it was to be saved into Leviath as, which Leviath already
+    /// has: the page asks what to do, until it is answered.
+    pub(crate) taken: Option<NameTaken>,
+    /// Whether the installed agent it shows was removed from Leviath.
+    pub(crate) removed: bool,
 }
 
 impl PageState {
@@ -79,12 +88,23 @@ impl AgentPages {
         }
     }
 
+    /// Let the name the agent `id` was to be saved as stay with what holds
+    /// it: the question is answered, and nothing is sent.
+    pub(crate) fn keep_taken(&mut self, id: &str) {
+        if let Some(state) = self.pages.get_mut(id) {
+            state.taken = None;
+        }
+    }
+
     /// Apply what the worker said about a page.
     pub(crate) fn apply(&mut self, event: AgentPageEvent) {
         match event {
             AgentPageEvent::Loaded(page) => {
                 let state = self.pages.entry(page.specialist.id.clone()).or_default();
                 state.loading = false;
+                state.leviath_busy = false;
+                state.taken = None;
+                state.removed = false;
                 state.problems.clear();
                 state.page = Some(*page);
             }
@@ -99,7 +119,19 @@ impl AgentPages {
                 let state = self.pages.entry(agent).or_default();
                 state.loading = false;
                 state.saving = false;
+                state.leviath_busy = false;
                 state.problems = problems;
+            }
+            AgentPageEvent::NameTaken { agent, taken } => {
+                let state = self.pages.entry(agent).or_default();
+                state.leviath_busy = false;
+                state.taken = Some(taken);
+            }
+            AgentPageEvent::Removed { agent } => {
+                let state = self.pages.entry(agent).or_default();
+                state.leviath_busy = false;
+                state.page = None;
+                state.removed = true;
             }
         }
     }
@@ -114,6 +146,10 @@ impl AgentPages {
             AgentPageCommand::Save { .. } | AgentPageCommand::Restore { .. } => {
                 state.saving = true;
             }
+            AgentPageCommand::Install { .. } | AgentPageCommand::Uninstall { .. } => {
+                state.leviath_busy = true;
+                state.taken = None;
+            }
         }
     }
 
@@ -122,10 +158,11 @@ impl AgentPages {
         let waiting = self
             .pages
             .values_mut()
-            .filter(|state| state.loading || state.saving);
+            .filter(|state| state.loading || state.saving || state.leviath_busy);
         for state in waiting {
             state.loading = false;
             state.saving = false;
+            state.leviath_busy = false;
             state.problems = vec![message.to_string()];
         }
     }

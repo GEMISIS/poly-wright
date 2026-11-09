@@ -21,9 +21,10 @@ pub mod tools;
 
 pub use agent::{AgentCatalog, AgentDefinition, ShippedBlueprint, SpecialistDefinition, VERSION};
 pub use backend::{
-    AttachmentContent, Backend, BackendError, BlueprintRef, InstalledBlueprint, Interaction,
-    InteractionAnswer, InteractionKind, McpServer, MimeRows, Parameters, Providers, RunFile,
-    StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput, github_server,
+    AttachmentContent, Backend, BackendError, BlueprintAgent, BlueprintRef, InstalledBlueprint,
+    Interaction, InteractionAnswer, InteractionKind, McpServer, MimeRows, Parameters, Providers,
+    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
+    github_server,
 };
 pub use credentials::{
     CredentialError, CredentialProvider, ProviderSecret, ProviderSecrets, RoutingDefaults,

@@ -271,7 +271,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "animation": {"state": "walk", "frame": 2},
             "slot": "frame",
             "count": 6,
-            "missing": true
+            "missing": true,
+            "inputs": {"topic": "tidiness"}
         }),
     );
     // The panel designer's dispatch names its new panels and no items.
@@ -300,7 +301,8 @@ fn every_project_agent_tool_matches_its_argument_type() {
             "constraints": ["Keep the panel's id"],
             "acceptance": ["The preview shows the built app"],
             "live_view": true,
-            "new_panels": ["app-preview"]
+            "new_panels": ["app-preview"],
+            "inputs": {"topic": "paths"}
         }),
     );
     // A dispatch names at most six new panels, each by a panel id.

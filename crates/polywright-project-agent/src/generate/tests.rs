@@ -54,6 +54,7 @@ fn designer_task(conversation: Option<&str>, specialist: &str) -> TaskRecord {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 

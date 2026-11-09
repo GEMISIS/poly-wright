@@ -76,6 +76,7 @@ pub(crate) fn task(
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 

@@ -239,5 +239,6 @@ pub(crate) fn handing(specialist: &str, items: &[&str], target: Option<&str>) ->
         slot: None,
         count: None,
         missing: false,
+        inputs: Default::default(),
     }
 }

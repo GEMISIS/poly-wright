@@ -4,6 +4,8 @@
 //! polywright-project-agent executes them. Both sides use the types here, so
 //! a schema and its handler cannot drift apart unnoticed.
 
+use std::collections::BTreeMap;
+
 use polywright_core::capability::{ConnectHow, ContentNeed};
 use polywright_core::decision::{AutonomyLevel, DecisionCategory, Door, Impact};
 use polywright_core::kind::KindRef;
@@ -285,6 +287,11 @@ pub struct DispatchArgs {
     /// keeping those it has.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub missing: bool,
+    /// For an agent installed in Leviath: values for the inputs it
+    /// declares, by name, beside the task, which goes in its `task` input
+    /// when it declares one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inputs: BTreeMap<String, String>,
 }
 
 /// Arguments of [`TASK_STATUS`].
@@ -338,6 +345,10 @@ pub struct FollowUpTaskArgs {
     /// The new panels it asks for, as for [`DispatchArgs::new_panels`].
     #[serde(default)]
     pub new_panels: Vec<String>,
+    /// For an agent installed in Leviath, inputs that replace the earlier
+    /// task's of the same name; the rest carry on.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub inputs: BTreeMap<String, String>,
 }
 
 /// Arguments of [`READ_PANEL`] and [`PANEL_VERSIONS`].
@@ -1223,6 +1234,7 @@ mod tests {
                 acceptance: vec![],
                 live_view: false,
                 new_panels: Vec::new(),
+                inputs: Default::default(),
             }
         );
     }
@@ -1427,6 +1439,7 @@ mod tests {
                 slot: None,
                 count: None,
                 missing: false,
+                inputs: Default::default(),
             }
         );
     }
@@ -1705,6 +1718,7 @@ mod tests {
             slot: Some("frame".to_string()),
             count: None,
             missing: true,
+            inputs: Default::default(),
         };
         let back: DispatchArgs =
             serde_json::from_value(serde_json::to_value(&args).unwrap()).unwrap();

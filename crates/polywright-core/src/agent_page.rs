@@ -16,6 +16,7 @@
 use crate::agent_versions::AgentVersion;
 use crate::capability::ContentNeed;
 use crate::capability::lookup::Candidate;
+use crate::saved_agents::{LeviathCopy, NameTaken};
 use crate::specialist::{AgentSummary, ProjectSpecialist};
 
 /// What an agent's page shows.
@@ -35,6 +36,15 @@ pub struct AgentPage {
     /// Its kept versions, newest first; empty for a built-in agent and
     /// before it was first changed on this machine.
     pub versions: Vec<AgentVersion>,
+    /// For an agent installed in Leviath, the copy installed there: it can
+    /// be seen here but not changed.
+    pub installed: Option<LeviathCopy>,
+    /// For a project agent, whether it can be saved into Leviath for every
+    /// project: false when the task runner keeps no installed agents.
+    pub can_save: bool,
+    /// For a project agent, the copy it was saved into Leviath as, while
+    /// Leviath still has it.
+    pub saved_as: Option<LeviathCopy>,
 }
 
 /// The models one stage can run on, for the page's model picker.
@@ -73,13 +83,42 @@ pub enum AgentPageCommand {
         /// The version's number.
         seq: u64,
     },
+    /// Save a project agent into Leviath as the blueprint `name`, so every
+    /// project lists it: a name already taken is refused and answered with
+    /// [`AgentPageEvent::NameTaken`], unless `replace` names the revision
+    /// the user chose to replace. Answers with [`AgentPageEvent::Loaded`],
+    /// or [`AgentPageEvent::Refused`] with why not.
+    Install {
+        /// The project agent.
+        agent: String,
+        /// The name to save it under.
+        name: String,
+        /// The installed revision the user chose to replace, if any.
+        replace: Option<String>,
+    },
+    /// Remove the blueprint `name`, at the revision `digest` the user saw,
+    /// which the user saved from PolyWright, from the page of `agent` (the
+    /// project agent saved, or the installed one itself). Answers with
+    /// [`AgentPageEvent::Loaded`] for a project agent, or
+    /// [`AgentPageEvent::Removed`] for the installed one.
+    Uninstall {
+        /// The agent whose page asked.
+        agent: String,
+        /// The blueprint's name.
+        name: String,
+        /// The revision the user saw.
+        digest: String,
+    },
 }
 
 impl AgentPageCommand {
     /// The agent the command is about.
     pub fn agent(&self) -> &str {
         match self {
-            Self::Load(agent) | Self::Restore { agent, .. } => agent,
+            Self::Load(agent)
+            | Self::Restore { agent, .. }
+            | Self::Install { agent, .. }
+            | Self::Uninstall { agent, .. } => agent,
             Self::Save { agent, .. } => &agent.id,
         }
     }
@@ -98,6 +137,20 @@ pub enum AgentPageEvent {
         agent: String,
         /// Why, each in plain words the user can act on.
         problems: Vec<String>,
+    },
+    /// Leviath already has an agent under the name the user chose to save
+    /// this one as: the page asks whether to replace it, keep it, or
+    /// choose another name.
+    NameTaken {
+        /// The project agent.
+        agent: String,
+        /// What is installed under that name.
+        taken: NameTaken,
+    },
+    /// The installed agent whose page this is was removed from Leviath.
+    Removed {
+        /// The agent.
+        agent: String,
     },
 }
 
@@ -122,5 +175,17 @@ mod tests {
             summary: String::new(),
         };
         assert_eq!(save.agent(), "mesh");
+        let install = AgentPageCommand::Install {
+            agent: "tidy".to_string(),
+            name: "tidy".to_string(),
+            replace: None,
+        };
+        assert_eq!(install.agent(), "tidy");
+        let uninstall = AgentPageCommand::Uninstall {
+            agent: "lint".to_string(),
+            name: "lint".to_string(),
+            digest: "d".to_string(),
+        };
+        assert_eq!(uninstall.agent(), "lint");
     }
 }

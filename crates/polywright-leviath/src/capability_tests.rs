@@ -228,6 +228,13 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .await
             .map(drop),
     );
+    unavailable(backend.installed_agents().await.map(drop));
+    unavailable(
+        backend
+            .remove_blueprint("tidy".into(), "d".into())
+            .await
+            .map(drop),
+    );
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
     unavailable(

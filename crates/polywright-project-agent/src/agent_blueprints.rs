@@ -39,6 +39,7 @@ use polywright_core::TaskId;
 use polywright_core::blueprints::{
     self, BlueprintState, Digests, InstalledAgent, KeptAgent, StageSummary,
 };
+use polywright_core::saved_agents;
 use polywright_core::settings::UserSettings;
 use polywright_core::task::{AnswerChoice, DENY, TaskAnswer};
 use serde_json::Value;
@@ -162,7 +163,9 @@ impl Service {
         error: &BackendError,
     ) -> Option<TaskRequest> {
         let named = request.blueprint.as_ref()?;
-        if !matches!(error, BackendError::Blueprint(_)) {
+        // Only a built-in has its own copy: an installed agent's start
+        // fails as it is.
+        if !matches!(error, BackendError::Blueprint(_)) || !saved_agents::is_built_in(&named.name) {
             return None;
         }
         self.warn(format!(
@@ -259,6 +262,7 @@ impl Service {
     /// `digest`, which any earlier choice to keep another one no longer
     /// concerns.
     pub(crate) fn record_installed(&self, shipped: &ShippedBlueprint, digest: &str) {
+        self.forget_leviath();
         let what = format!("that it installed the {} agent", shipped.agent);
         self.record_in_settings(&what, &mut |settings| {
             settings.kept_agents.remove(&shipped.name);

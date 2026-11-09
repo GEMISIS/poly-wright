@@ -12,7 +12,6 @@ use serde_json::json;
 
 use super::*;
 use crate::WEB_TOOL_NAMES;
-use crate::inputs::declared_inputs;
 
 /// The inputs PolyWright gives a task beyond its brief, each only to a
 /// graph that declares it: `declared::KNOWN` in polywright-project-agent,
@@ -55,7 +54,7 @@ fn required(graph: &Value) -> Vec<String> {
 /// `dispatched` (a specialist the Project Agent dispatches) and [`ALWAYS`]
 /// whatever the graph says.
 fn launch(definition: &SpecialistDefinition, dispatched: bool, workdir: &Path) -> TaskRequest {
-    let declared = declared_inputs(&definition.graph);
+    let declared = polywright_core::graph_inputs::names(&definition.graph);
     let takes = |name: &str| declared.contains(name);
     let mut context: Vec<(String, String)> = KNOWN
         .iter()

@@ -120,7 +120,7 @@ pub(crate) fn declare_brief(graph: &mut Value, constraints: &[String], acceptanc
 /// Declare the text input `name` on `graph`, bound to a pinned region of
 /// the same name, unless the graph declares it already.
 fn declare(graph: &mut Value, name: &str) {
-    if declares(&graph["inputs"], name) {
+    if polywright_core::graph_inputs::names(graph).contains(name) {
         return;
     }
     let (share, about) = known(name);
@@ -146,13 +146,6 @@ fn declare(graph: &mut Value, name: &str) {
         Some(inputs) => inputs.push(input),
         None => graph["inputs"] = json!([input]),
     }
-}
-
-/// Whether `inputs`, a graph's input list, has one named `name`.
-pub(crate) fn declares(inputs: &Value, name: &str) -> bool {
-    inputs
-        .as_array()
-        .is_some_and(|inputs| inputs.iter().any(|input| input["name"] == name))
 }
 
 #[cfg(test)]

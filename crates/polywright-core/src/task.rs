@@ -436,6 +436,10 @@ pub struct TaskRecord {
     /// which always runs inline, and for a task that has not started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runs_as: Option<String>,
+    /// For an agent installed in Leviath, the inputs it was given by name,
+    /// which a follow-up carries on.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub inputs: std::collections::BTreeMap<String, String>,
 }
 
 impl TaskRecord {
@@ -768,6 +772,7 @@ mod tests {
             resolves: None,
             ambiguous: true,
             runs_as: None,
+            inputs: Default::default(),
         }
     }
 

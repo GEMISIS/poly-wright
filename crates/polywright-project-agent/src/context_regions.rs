@@ -172,10 +172,12 @@ const ORIGIN_HOLDS: &str = "Where the user's latest message was written: the pan
                             version), the file it is about, and the items focus left out.";
 
 /// The `specialists` region: the built-in specialists, then the project's
-/// own with what their models must handle, a line each.
+/// own with what their models must handle, then those `installed` in
+/// Leviath with the inputs they take, a line each.
 pub(crate) fn specialists_region(
     specialists: &[SpecialistDefinition],
     mine: &[ProjectSpecialist],
+    installed: &[polywright_backend::BlueprintAgent],
 ) -> Region {
     let built_in = specialists.iter().map(|specialist| {
         specialist_line(
@@ -196,7 +198,8 @@ pub(crate) fn specialists_region(
         };
         format!("{line} (designed for this project{needs})")
     });
-    let lines: Vec<String> = built_in.chain(own).collect();
+    let installed = crate::leviath_agents::region_lines(installed);
+    let lines: Vec<String> = built_in.chain(own).chain(installed).collect();
     pinned_region(SPECIALISTS, Stable, SPECIALISTS_TOKENS, lines.join("\n"))
 }
 

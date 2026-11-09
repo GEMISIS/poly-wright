@@ -62,6 +62,7 @@ fn record(name: &str, status: TaskStatus) -> TaskRecord {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 

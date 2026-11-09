@@ -3,12 +3,10 @@
 //! Optional fields are left out rather than sent as `null`: `@oneOf` inputs
 //! refuse an explicit null.
 
-use std::collections::BTreeSet;
-
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use polywright_backend::{AttachmentContent, InteractionAnswer, TaskAttachment, TaskRequest};
-use polywright_core::TaskId;
+use polywright_core::{TaskId, graph_inputs};
 use serde_json::{Map, Value, json};
 
 use crate::ops::{EVENT_TYPES, Resume};
@@ -23,18 +21,6 @@ pub const WINDOW_KEY: &str = "polywright.window";
 /// Everything else, `shell` above all, still asks, and the question reaches
 /// the user as a `NeedsInput`: a command can reach past the task's branch.
 pub const UNATTENDED_TOOLS: [&str; 2] = ["write_file", "edit_file"];
-
-/// The names of the inputs `graph` declares (`[[graph.inputs]]`).
-pub fn declared_inputs(graph: &Value) -> BTreeSet<String> {
-    graph
-        .get("inputs")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|input| input.get("name").and_then(Value::as_str))
-        .map(str::to_string)
-        .collect()
-}
 
 /// A text input entry.
 fn text_input(name: &str, text: &str) -> Value {
@@ -53,7 +39,8 @@ fn lines(items: &[String]) -> String {
 
 /// The `inputs` of a spawn.
 ///
-/// `task` holds the title and the instructions. `constraints` and
+/// `task` holds the title and the instructions, for a graph that declares
+/// it or declares no inputs at all. `constraints` and
 /// `acceptance` hold one item per line, and each context block (`project`,
 /// `request`, `items`...) goes to the input of its own name. Every piece of
 /// context a specialist gets is a declared, named input: nothing is folded
@@ -61,7 +48,7 @@ fn lines(items: &[String]) -> String {
 /// and so does this, before anything starts, naming the graph and the input.
 /// Empty values are left out, declared or not.
 pub fn spawn_inputs(request: &TaskRequest) -> Result<Vec<Value>, String> {
-    let declared = declared_inputs(&request.graph);
+    let declared = graph_inputs::names(&request.graph);
     let task: Vec<String> = [&request.title, &request.instructions]
         .iter()
         .map(|part| part.trim().to_string())
@@ -77,7 +64,12 @@ pub fn spawn_inputs(request: &TaskRequest) -> Result<Vec<Value>, String> {
             .iter()
             .map(|(name, text)| (name.clone(), text.trim().to_string())),
     );
-    let mut inputs = vec![text_input("task", &task.join("\n\n"))];
+    // The task goes in `task`, unless the graph declares inputs and that
+    // is not one of them: an installed agent that takes its work otherwise.
+    let mut inputs = match graph_inputs::takes_task(&request.graph) {
+        true => vec![text_input("task", &task.join("\n\n"))],
+        false => Vec::new(),
+    };
     for (name, text) in parts.into_iter().filter(|(_, text)| !text.is_empty()) {
         if name == "task" || !declared.contains(&name) {
             let graph = request.graph["title"]

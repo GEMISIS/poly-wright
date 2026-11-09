@@ -1010,3 +1010,39 @@ async fn a_fake_keeps_blueprints_as_leviath_does() {
     poison(&backend.store);
     assert!(backend.keeps_blueprints());
 }
+
+#[tokio::test]
+async fn a_fake_lists_its_blueprints_as_agents_and_removes_one_at_the_revision_seen() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    let lint = backend.seed_blueprint(
+        "lint",
+        "[blueprint]\ndescription = \"Lints.\"\n[graph]\ntitle = \"Linter\"\n",
+    );
+    backend.seed_blueprint("odd", "not toml [");
+    let agents = backend.installed_agents().await.expect("listed");
+    assert_eq!(agents.len(), 2);
+    assert_eq!(agents[0].name, "lint");
+    assert_eq!(agents[0].description, "Lints.");
+    assert_eq!(agents[0].graph, serde_json::json!({ "title": "Linter" }));
+    assert_eq!(agents[1].graph, serde_json::json!({ "title": "odd" }));
+    let stale = backend.remove_blueprint("lint".into(), "old".into()).await;
+    assert!(matches!(stale, Err(BackendError::Rejected(_))), "{stale:?}");
+    let gone = backend.remove_blueprint("nobody".into(), "d".into()).await;
+    assert!(matches!(gone, Err(BackendError::NotFound(_))), "{gone:?}");
+    let removed = backend
+        .remove_blueprint("lint".into(), lint.digest.clone())
+        .await;
+    assert_eq!(removed, Ok(()));
+    assert_eq!(backend.installed_blueprints().len(), 1);
+    let down = BackendError::Unavailable("down".into());
+    backend.on_installed_agents(Err(down.clone()));
+    backend.on_remove_blueprint(Err(down.clone()));
+    assert_eq!(backend.installed_agents().await, Err(down.clone()));
+    let refused = backend.remove_blueprint("odd".into(), "d".into()).await;
+    assert_eq!(refused, Err(down));
+    assert!(backend.calls().contains(&FakeBackendCall::InstalledAgents));
+    assert!(backend.calls().contains(&FakeBackendCall::RemoveBlueprint {
+        name: "lint".into(),
+        digest: lint.digest,
+    }));
+}

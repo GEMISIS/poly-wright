@@ -14,10 +14,10 @@ use polywright_core::setup::{
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
-    Backend, BackendError, BoxFuture, CredentialError, CredentialProvider, InstalledBlueprint,
-    InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError, RunFile, StageTime,
-    TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome, TurnRequest,
-    TurnSink, WorkerOutput,
+    Backend, BackendError, BlueprintAgent, BoxFuture, CredentialError, CredentialProvider,
+    InstalledBlueprint, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
+    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome,
+    TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -163,6 +163,15 @@ pub enum FakeBackendCall {
         /// The manifest.
         manifest: String,
     },
+    /// `installed_agents`.
+    InstalledAgents,
+    /// `remove_blueprint`, with the name and the pinned revision.
+    RemoveBlueprint {
+        /// The name.
+        name: String,
+        /// The revision it was pinned to.
+        digest: String,
+    },
 }
 
 /// What `models` answers.
@@ -203,6 +212,8 @@ pub type WithdrawalReply = Result<Withdrawal, BackendError>;
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
 /// What `blueprints` answers.
 pub type BlueprintsReply = Result<Vec<InstalledBlueprint>, BackendError>;
+/// What `installed_agents` answers.
+pub type AgentsReply = Result<Vec<BlueprintAgent>, BackendError>;
 
 /// What `share_key`, `fill_default` and `prefer_provider` answer when
 /// nothing was queued: the provider is preferred, and nothing was added.
@@ -242,6 +253,8 @@ struct Replies {
     blueprints: VecDeque<BlueprintsReply>,
     install_blueprint: VecDeque<DoneReply>,
     update_blueprint: VecDeque<DoneReply>,
+    installed_agents: VecDeque<AgentsReply>,
+    remove_blueprint: VecDeque<DoneReply>,
 }
 
 /// The next of `queue`, keeping the last one to repeat; `default` when none
@@ -490,6 +503,20 @@ impl FakeBackend {
     /// [`FakeBackend::on_install_blueprint`] does for installing.
     pub fn on_update_blueprint(&self, reply: DoneReply) -> &Self {
         self.replies().update_blueprint.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `installed_agents`, in place of what is
+    /// installed.
+    pub fn on_installed_agents(&self, reply: AgentsReply) -> &Self {
+        self.replies().installed_agents.push_back(reply);
+        self
+    }
+
+    /// Queue whether `remove_blueprint` goes ahead, as
+    /// [`FakeBackend::on_install_blueprint`] does for installing.
+    pub fn on_remove_blueprint(&self, reply: DoneReply) -> &Self {
+        self.replies().remove_blueprint.push_back(reply);
         self
     }
 
@@ -795,6 +822,23 @@ impl Backend for FakeBackend {
         });
         let allowed = next(&mut self.replies().update_blueprint, Ok(()));
         let reply = allowed.and_then(|()| self.store().update(name, &digest, &manifest));
+        Box::pin(async move { reply })
+    }
+
+    fn installed_agents(&self) -> BoxFuture<'_, AgentsReply> {
+        self.record(FakeBackendCall::InstalledAgents);
+        let agents = Ok(self.store().agents());
+        let reply = next(&mut self.replies().installed_agents, agents);
+        Box::pin(async move { reply })
+    }
+
+    fn remove_blueprint(&self, name: String, digest: String) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::RemoveBlueprint {
+            name: name.clone(),
+            digest: digest.clone(),
+        });
+        let allowed = next(&mut self.replies().remove_blueprint, Ok(()));
+        let reply = allowed.and_then(|()| self.store().remove(&name, &digest));
         Box::pin(async move { reply })
     }
 }

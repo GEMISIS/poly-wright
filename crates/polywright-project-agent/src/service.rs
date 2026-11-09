@@ -256,6 +256,9 @@ pub(crate) struct Service {
     /// Each built-in's installed copy being worked out, by blueprint name
     /// ([`crate::agent_blueprints::session`]).
     pub(crate) blueprint_sessions: crate::agent_blueprints::session::Sessions,
+    /// What Leviath has installed, as last read
+    /// ([`crate::leviath_agents::listing`]).
+    pub(crate) leviath_listing: crate::leviath_agents::listing::Listing,
     /// Held across every read, change and write of the user's settings
     /// that must not lose another's ([`Service::change_settings`],
     /// [`Service::record_in_settings`]).
@@ -333,6 +336,7 @@ impl Service {
             settings_warned: AtomicBool::new(false),
             shipped: std::sync::OnceLock::new(),
             blueprint_sessions: Mutex::new(BTreeMap::new()),
+            leviath_listing: Default::default(),
             settings_lock: Mutex::new(()),
             state: Mutex::new(State::default()),
         })

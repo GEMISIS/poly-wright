@@ -75,13 +75,17 @@ fn the_fixture_s_stage_setups_are_the_shipped_coders() {
 
 #[test]
 fn the_coder_graph_declares_polywright_s_five_inputs() {
-    let names: Vec<String> = declared_inputs(&coder()).into_iter().collect();
+    let names: Vec<String> = polywright_core::graph_inputs::names(&coder())
+        .into_iter()
+        .collect();
     assert_eq!(
         names,
         ["acceptance", "constraints", "project", "request", "task"]
     );
-    assert!(declared_inputs(&json!({})).is_empty());
-    assert!(declared_inputs(&json!({ "inputs": [{ "type": "x" }] })).is_empty());
+    assert!(polywright_core::graph_inputs::names(&json!({})).is_empty());
+    assert!(
+        polywright_core::graph_inputs::names(&json!({ "inputs": [{ "type": "x" }] })).is_empty()
+    );
 }
 
 #[test]
@@ -109,6 +113,18 @@ fn empty_parts_are_left_out() {
     assert_eq!(
         spawn_inputs(&req).unwrap(),
         vec![json!({ "name": "task", "value": { "text": "Add a clear-done button" } })]
+    );
+}
+
+#[test]
+fn a_graph_whose_inputs_leave_out_task_is_not_sent_one() {
+    let mut req = request(json!({ "inputs": [{ "name": "topic" }] }));
+    req.constraints.clear();
+    req.acceptance.clear();
+    req.context = vec![("topic".into(), "tidiness".into())];
+    assert_eq!(
+        spawn_inputs(&req).unwrap(),
+        vec![json!({ "name": "topic", "value": { "text": "tidiness" } })]
     );
 }
 

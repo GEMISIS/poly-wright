@@ -116,6 +116,7 @@ pub fn task(
         landing: None,
         resolves: None,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 

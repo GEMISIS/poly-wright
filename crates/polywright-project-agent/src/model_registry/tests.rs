@@ -294,6 +294,7 @@ fn creating(unit: &Unit) -> polywright_core::TaskId {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     };
     unit.service.state().tasks.insert(
         task.clone(),

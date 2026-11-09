@@ -39,6 +39,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     }
 }
 
@@ -79,6 +80,7 @@ fn launch(specialist: &str) -> Launch {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         },
         definition,
         conversation: ConversationId("c1".to_string()),

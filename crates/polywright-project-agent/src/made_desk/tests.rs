@@ -132,6 +132,7 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
         resolves: None,
         ambiguous: false,
         runs_as: None,
+        inputs: Default::default(),
     };
     unit.service.state().tasks.insert(
         task.clone(),

@@ -115,6 +115,7 @@ pub(super) fn listed() -> AgentSummary {
         route: Some(sora()),
         status: Some(CapabilityStatus::Available { route: sora() }),
         stages: Vec::new(),
+        installed: None,
     }
 }
 
@@ -167,6 +168,9 @@ fn page(stage: &mut Stage) {
         summary: listed(),
         stages: Vec::new(),
         versions: Vec::new(),
+        installed: None,
+        can_save: false,
+        saved_as: None,
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();
@@ -223,6 +227,7 @@ fn built_in(stage: &mut Stage) {
         route: None,
         status: None,
         stages: Vec::new(),
+        installed: None,
     };
     let page = AgentPage {
         specialist: coder,
@@ -230,6 +235,9 @@ fn built_in(stage: &mut Stage) {
         summary,
         stages: Vec::new(),
         versions: Vec::new(),
+        installed: None,
+        can_save: false,
+        saved_as: None,
     };
     stage.emit(Event::AgentPage(AgentPageEvent::Loaded(Box::new(page))));
     stage.settle();

@@ -115,6 +115,7 @@ impl Service {
             slot: None,
             count: None,
             missing: false,
+            inputs: Default::default(),
         };
         let started = match self.dispatch_problem(CODER) {
             Some(problem) => Err(problem),

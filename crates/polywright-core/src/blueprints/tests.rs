@@ -65,6 +65,25 @@ fn a_manifest_is_the_same_text_every_time_and_reads_back_as_the_graph() {
 }
 
 #[test]
+fn a_saved_agent_s_manifest_says_it_was_saved_and_holds_the_same_graph() {
+    let saved = saved_manifest("tidy", "2", "Tidies.", &graph()).unwrap();
+    assert!(saved.starts_with(SAVED_HEADER), "{saved}");
+    let read: toml::Table = toml::from_str(&saved).unwrap();
+    assert_eq!(read["blueprint"]["name"].as_str(), Some("tidy"));
+    assert_eq!(serde_json::to_value(&read["graph"]).unwrap(), graph());
+    assert!(saved_manifest("tidy", "2", "", &serde_json::json!({ "a": null })).is_err());
+    assert_eq!(
+        read_manifest(&saved),
+        Some(("Tidies.".to_string(), graph()))
+    );
+    assert_eq!(
+        read_manifest("[blueprint]\nname = \"x\""),
+        Some((String::new(), serde_json::json!({})))
+    );
+    assert_eq!(read_manifest("not toml ["), None);
+}
+
+#[test]
 fn a_graph_toml_cannot_hold_is_refused_saying_where() {
     let null = json!({"stages": [{"name": "plan", "seed": null}]});
     assert_eq!(
