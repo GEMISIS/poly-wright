@@ -67,6 +67,10 @@ pub(crate) const NONE_ADDED: &str = "None of the planned panels was added:";
 /// What the summary says before the panels written as they already were.
 pub(crate) const UNCHANGED: &str = "Written as they already were, so nothing changed:";
 
+/// What the summary says before what the request asked for that no panel
+/// includes, each with why, as the designer said.
+pub(crate) const LEFT_OUT: &str = "Not included, though the request asked for it:";
+
 /// What the summary says when the plan stage found nothing to add, before
 /// why.
 pub(crate) const NOTHING_TO_ADD: &str = "Nothing to add:";
@@ -127,6 +131,9 @@ pub(crate) struct Gathered {
     pub(crate) unchanged: Vec<String>,
     /// Why the plan stage planned no panel, when it said so.
     pub(crate) no_plan: Option<crate::context_mcp::NoPlan>,
+    /// What the request asked for that the panels leave out, each with
+    /// why, as their writers said it on the run's desk.
+    pub(crate) left_out: Vec<String>,
     /// The panels the run may own: those in its scope, and the new ones it
     /// had room for.
     pub(crate) owned: BTreeSet<String>,
@@ -221,6 +228,7 @@ impl Service {
         let wrote = |id: &str| crate::context_mcp::was_written(root, run, id);
         (gathered.unlanded, gathered.unchanged) = unlanded(&gathered, &designed, &wrote, unread);
         gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
+        gathered.left_out = crate::context_mcp::left_out_of(root, run);
         for panel in designed
             .panels
             .into_iter()
@@ -354,6 +362,19 @@ impl Gathered {
         });
         if !self.unchanged.is_empty() {
             parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
+        }
+        // What the writers kept on the desk, then whatever else the summary
+        // adds, each once.
+        let summary_said = designed.iter().flat_map(|designed| &designed.left_out);
+        let mut left_out: Vec<String> = Vec::new();
+        for what in self.left_out.iter().chain(summary_said) {
+            let line = format!("- {}", what.trim());
+            if !left_out.contains(&line) {
+                left_out.push(line);
+            }
+        }
+        if !left_out.is_empty() {
+            parts.push(format!("{LEFT_OUT}\n{}", left_out.join("\n")));
         }
         let polish: Vec<String> = self
             .polish

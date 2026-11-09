@@ -9,7 +9,7 @@ use polywright_backend::{CredentialError, CredentialProvider, KeyOrigin};
 use polywright_core::capability::{ProviderAuth, ProviderInfo};
 use polywright_core::recents::MemoryRecentsStore;
 use polywright_core::settings::{MemorySettingsStore, SettingsError, SettingsStore};
-use polywright_core::setup::{ProviderCredential, ProviderPreference};
+use polywright_core::setup::{ProviderCredential, ProviderPreference, Withdrawal};
 use polywright_core::{LauncherCommand, PickPurpose};
 use polywright_testkit::tracing_guard;
 
@@ -155,6 +155,8 @@ pub(crate) struct FakeLeviath {
     sign_in: Result<PreferenceChange, LeviathError>,
     sign_out: Result<(), LeviathError>,
     forget: Result<(), LeviathError>,
+    /// What taking a provider out of the preference answers.
+    withdraw: Result<Withdrawal, LeviathError>,
     /// Every call, in words.
     calls: Mutex<Vec<String>>,
 }
@@ -170,6 +172,10 @@ impl Default for FakeLeviath {
             sign_in: unchanged(),
             sign_out: Ok(()),
             forget: Ok(()),
+            withdraw: Ok(Withdrawal {
+                removed: true,
+                promoted: None,
+            }),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -228,6 +234,11 @@ impl ProviderSettings for FakeLeviath {
     fn forget_key(&self, provider: &str) -> Result<(), LeviathError> {
         self.called(format!("forget {provider}"));
         self.forget.clone()
+    }
+
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
+        self.called(format!("withdraw {provider}"));
+        self.withdraw.clone()
     }
 }
 
@@ -1158,4 +1169,118 @@ fn every_provider_gesture_offers_the_keys_only_polywright_keeps() {
     launcher.handle(LauncherCommand::CheckTaskRunner);
     launcher.handle(store("openrouter"));
     assert_eq!(leviath.calls(), ["share openrouter sk-or-v1-0123456789"]);
+}
+
+/// Settings where PolyWright filled the preference with OpenRouter.
+fn openrouter_filled() -> Arc<MemorySettingsStore> {
+    Arc::new(MemorySettingsStore::with(UserSettings {
+        preferred_by_polywright: vec!["openrouter".to_string()],
+        ..UserSettings::default()
+    }))
+}
+
+#[test]
+fn a_sign_in_after_a_key_joins_polywright_s_own_preference_without_asking() {
+    let leviath = Arc::new(FakeLeviath {
+        sign_in: Ok(PreferenceChange::unchanged(ProviderPreference::LeftOut {
+            preference: vec!["openrouter".to_string()],
+        })),
+        prefer: Ok(PreferenceChange {
+            standing: preferred(),
+            added: vec!["codex".to_string()],
+        }),
+        ..FakeLeviath::default()
+    });
+    let settings = openrouter_filled();
+    let launcher = checked(
+        Arc::new(Keys::default()),
+        settings.clone(),
+        Arc::clone(&leviath),
+    );
+    let events = launcher.handle(LauncherCommand::SignIn("codex".to_string()));
+    assert_eq!(events.last(), Some(&done("codex", None)));
+    assert_eq!(
+        leviath.calls(),
+        ["sign in codex", "prefer codex after [\"openrouter\"]"]
+    );
+    assert_eq!(
+        settings.load().unwrap().preferred_by_polywright,
+        ["openrouter", "codex"]
+    );
+}
+
+#[test]
+fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() {
+    let leviath = Arc::new(FakeLeviath::default());
+    let settings = Arc::new(MemorySettingsStore::with(UserSettings {
+        preferred_by_polywright: vec!["openrouter".to_string(), "codex".to_string()],
+        ..UserSettings::default()
+    }));
+    let launcher = checked(
+        Arc::new(Keys::default()),
+        settings.clone(),
+        Arc::clone(&leviath),
+    );
+    launcher.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
+    launcher.handle(LauncherCommand::SignOut("codex".to_string()));
+    assert_eq!(
+        leviath.calls(),
+        [
+            "forget openrouter",
+            "withdraw openrouter",
+            "sign out codex",
+            "withdraw codex"
+        ]
+    );
+    assert!(settings.load().unwrap().preferred_by_polywright.is_empty());
+}
+
+#[test]
+fn a_removal_is_judged_by_what_leviath_holds_after_it() {
+    let _trace = tracing_guard();
+    // Leviath removed the key but could not list the models again, so it
+    // answered an error: the provider is gone all the same, and leaves.
+    let refreshing = Arc::new(FakeLeviath {
+        forget: Err("the key is gone, but Leviath could not list the models again".into()),
+        withdraw: Ok(Withdrawal {
+            removed: true,
+            promoted: Some("codex".to_string()),
+        }),
+        ..FakeLeviath::default()
+    });
+    let settings = Arc::new(MemorySettingsStore::with(UserSettings {
+        preferred_by_polywright: vec!["openrouter".to_string()],
+        ..UserSettings::default()
+    }));
+    let launcher = checked(
+        Arc::new(Keys::default()),
+        settings.clone(),
+        Arc::clone(&refreshing),
+    );
+    launcher.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
+    assert_eq!(
+        refreshing.calls(),
+        ["forget openrouter", "withdraw openrouter"]
+    );
+    // The default PolyWright moved to codex is now its own.
+    assert_eq!(settings.load().unwrap().preferred_by_polywright, ["codex"]);
+    // Still usable (its key from the environment, or a copy Leviath kept):
+    // nothing is dropped, whatever the forget answered.
+    for forget in [Ok(()), Err("Leviath kept it".into())] {
+        let kept = Arc::new(FakeLeviath {
+            forget,
+            withdraw: Ok(Withdrawal::default()),
+            ..FakeLeviath::default()
+        });
+        let settings = Arc::new(MemorySettingsStore::with(UserSettings {
+            preferred_by_polywright: vec!["openrouter".to_string()],
+            ..UserSettings::default()
+        }));
+        let launcher = checked(Arc::new(Keys::default()), settings.clone(), kept);
+        launcher.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
+        assert_eq!(
+            settings.load().unwrap().preferred_by_polywright,
+            ["openrouter"]
+        );
+    }
 }

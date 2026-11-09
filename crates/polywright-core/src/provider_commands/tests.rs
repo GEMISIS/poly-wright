@@ -61,6 +61,13 @@ fn the_texts_name_only_shown_providers() {
     );
     assert_eq!(filled_notice(&added(&["meta"])), None, "never named");
     assert_eq!(filled_notice(&added(&[])), None);
+    let joined = PreferenceChange {
+        standing: ProviderPreference::Preferred {
+            made_default: false,
+        },
+        added: vec!["codex".to_string()],
+    };
+    assert_eq!(filled_notice(&joined), None, "no fill, no notice");
 }
 
 /// Leviath and a store, scripted, remembering where keys went.
@@ -71,6 +78,10 @@ struct Ops {
     own: Vec<&'static str>,
     calls: RefCell<Vec<String>>,
     remembered: RefCell<Vec<BackendStatus>>,
+    /// What PolyWright recorded as its own in the preference.
+    ours: RefCell<Vec<String>>,
+    prefer: Result<PreferenceChange, LeviathError>,
+    withdraw: Result<Withdrawal, LeviathError>,
 }
 
 impl Ops {
@@ -101,8 +112,36 @@ impl ProviderOps for Ops {
         self.call("store");
         self.store.clone()
     }
-    fn took(&self, _change: &PreferenceChange) {
+    fn took(&self, change: &PreferenceChange) {
         self.call("took");
+        let mut ours = self.ours.borrow_mut();
+        for name in &change.added {
+            if !ours.contains(name) {
+                ours.push(name.clone());
+            }
+        }
+    }
+    fn by_polywright(&self) -> Vec<String> {
+        self.ours.borrow().clone()
+    }
+    fn prefer(
+        &self,
+        provider: &str,
+        by_polywright: &[String],
+    ) -> Result<PreferenceChange, LeviathError> {
+        self.call(&format!(
+            "prefer {provider} after {}",
+            by_polywright.join(",")
+        ));
+        self.prefer.clone()
+    }
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
+        self.call(&format!("withdraw {provider}"));
+        self.withdraw.clone()
+    }
+    fn dropped(&self, provider: &str) {
+        self.call(&format!("dropped {provider}"));
+        self.ours.borrow_mut().retain(|name| name != provider);
     }
     fn remember(&self, status: BackendStatus) {
         self.remembered.borrow_mut().push(status);
@@ -120,7 +159,117 @@ fn ops(ready: bool, share: Result<(), LeviathError>, store: Result<(), &str>) ->
         own: Vec::new(),
         calls: RefCell::new(Vec::new()),
         remembered: RefCell::new(Vec::new()),
+        ours: RefCell::new(Vec::new()),
+        prefer: Ok(PreferenceChange {
+            standing: ProviderPreference::Preferred {
+                made_default: false,
+            },
+            added: vec!["codex".to_string()],
+        }),
+        withdraw: Ok(Withdrawal {
+            removed: true,
+            promoted: None,
+        }),
     }
+}
+
+fn change(standing: ProviderPreference, added: &[&str]) -> PreferenceChange {
+    PreferenceChange {
+        standing,
+        added: added.iter().map(ToString::to_string).collect(),
+    }
+}
+
+fn left_out(preference: &[&str]) -> ProviderPreference {
+    ProviderPreference::LeftOut {
+        preference: preference.iter().map(ToString::to_string).collect(),
+    }
+}
+
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn only_a_preference_polywright_filled_alone_is_added_to_without_asking() {
+    let ours = names(&["openrouter"]);
+    assert!(only_ours(&change(left_out(&["openrouter"]), &[]), &ours));
+    // The user put anthropic there: theirs, so PolyWright asks first.
+    let theirs = left_out(&["anthropic", "openrouter"]);
+    assert!(!only_ours(&change(theirs, &[]), &ours));
+    // An empty preference left the provider out because something foreign
+    // is set up; never added to without asking.
+    assert!(!only_ours(&change(left_out(&[]), &[]), &ours));
+    let preferred = ProviderPreference::Preferred {
+        made_default: false,
+    };
+    assert!(!only_ours(&change(preferred, &[]), &ours));
+}
+
+#[test]
+fn a_key_then_a_sign_in_ends_with_both_preferred_best_first() {
+    // OpenRouter's key filled the empty preference; the ChatGPT sign-in
+    // that follows was left out of it, and is added without asking.
+    let ops = ops(true, Ok(()), Ok(()));
+    let filled = change(
+        ProviderPreference::Preferred { made_default: true },
+        &["openrouter"],
+    );
+    assert_eq!(settle(&ops, "openrouter", filled.clone()), filled);
+    let codex = change(left_out(&["openrouter"]), &[]);
+    let settled = settle(&ops, "codex", codex);
+    assert_eq!(settled.added, ["codex"]);
+    assert_eq!(*ops.ours.borrow(), ["openrouter", "codex"]);
+    assert_eq!(
+        ops.calls(),
+        ["took", "took", "prefer codex after openrouter", "took"]
+    );
+}
+
+#[test]
+fn a_preference_the_user_has_is_only_recorded_and_a_refused_addition_kept() {
+    let mut ops = ops(true, Ok(()), Ok(()));
+    let theirs = change(left_out(&["anthropic"]), &[]);
+    assert_eq!(settle(&ops, "codex", theirs.clone()), theirs);
+    assert_eq!(ops.calls(), ["took"]);
+    // Leviath refuses the addition: the change stands, and a Leviath too
+    // old for it is remembered.
+    ops.ours.borrow_mut().push("openrouter".to_string());
+    ops.prefer = Err(outdated());
+    let ours = change(left_out(&["openrouter"]), &[]);
+    assert_eq!(settle(&ops, "codex", ours.clone()), ours);
+    assert_eq!(*ops.remembered.borrow(), [outdated_status()]);
+}
+
+#[test]
+fn a_provider_taken_away_leaves_the_preference_only_when_polywright_put_it_there() {
+    let mut ops = ops(true, Ok(()), Ok(()));
+    withdraw(&ops, "openrouter");
+    assert!(ops.calls().is_empty(), "the user's own entry stays");
+    ops.ours
+        .borrow_mut()
+        .extend(names(&["openrouter", "codex"]));
+    withdraw(&ops, "openrouter");
+    assert_eq!(ops.calls(), ["withdraw openrouter", "dropped openrouter"]);
+    assert_eq!(*ops.ours.borrow(), ["codex"]);
+    // Leviath can still use it (a key from the environment, a copy it
+    // kept): nothing is dropped.
+    ops.withdraw = Ok(Withdrawal::default());
+    withdraw(&ops, "codex");
+    assert_eq!(*ops.ours.borrow(), ["codex"]);
+    // The default moved to a provider PolyWright now set: recorded as its
+    // own, so a later removal of it is cleaned up too.
+    ops.withdraw = Ok(Withdrawal {
+        removed: true,
+        promoted: Some("openrouter".to_string()),
+    });
+    withdraw(&ops, "codex");
+    assert_eq!(*ops.ours.borrow(), ["openrouter"]);
+    // Refused: still recorded as PolyWright's, so it is tried again.
+    ops.withdraw = Err(outdated());
+    withdraw(&ops, "openrouter");
+    assert_eq!(*ops.ours.borrow(), ["openrouter"]);
+    assert_eq!(*ops.remembered.borrow(), [outdated_status()]);
 }
 
 fn gone() -> LeviathError {

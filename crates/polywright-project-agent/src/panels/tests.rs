@@ -160,6 +160,7 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
             },
         ],
         notes: "The shots fill in as they are made.".to_string(),
+        left_out: vec!["a type column: the shot kind has no type field".to_string()],
     };
     let mut result = TaskResult {
         summary: serde_json::to_string(&designed).unwrap(),
@@ -208,6 +209,7 @@ fn a_designer_s_panels_are_held_to_its_scope_checked_fenced_and_said() {
     let summary = &result.summary;
     for line in [
         "Added Shots.",
+        &format!("{LEFT_OUT}\n- a type column: the shot kind has no type field"),
         &format!("{POLISH}\n- shots: `main`: Say Shots, not Items. Fix: Fix it."),
         &format!("{FIX_THEM}\n- broken: refused: its spec doesn't check: "),
         "- cut: refused: ",
@@ -520,6 +522,7 @@ fn a_designer_whose_reported_panels_never_landed_fails_saying_what_is_missing() 
             why: "said twice".to_string(),
         }],
         notes: String::new(),
+        left_out: Vec::new(),
     };
     let mut result = TaskResult {
         summary: serde_json::to_string(&designed).unwrap(),
@@ -661,5 +664,41 @@ fn a_plan_that_planned_nothing_fails_for_missing_kinds_and_succeeds_with_nothing
     assert_eq!(
         needs_kinds(&one).unwrap(),
         format!("{NEEDS_KINDS} the level kind. x")
+    );
+}
+
+#[test]
+fn what_the_writers_kept_as_left_out_is_said_once_with_what_the_summary_adds() {
+    let gathered = Gathered {
+        left_out: vec!["shots: a type column: the shot kind has no type field".to_string()],
+        ..Gathered::default()
+    };
+    let designed = PanelsDesigned {
+        left_out: vec![
+            "shots: a type column: the shot kind has no type field".to_string(),
+            "a size filter: no item has a size".to_string(),
+        ],
+        ..PanelsDesigned::default()
+    };
+    let mut result = TaskResult {
+        summary: serde_json::to_string(&designed).unwrap(),
+        ..TaskResult::default()
+    };
+    gathered.report(&mut result);
+    assert!(
+        result.summary.contains(&format!(
+            "{LEFT_OUT}\n- shots: a type column: the shot kind has no type field\n- a size \
+             filter: no item has a size"
+        )),
+        "{}",
+        result.summary
+    );
+    // Without the summary's answer, what the writers kept is still said.
+    let mut bare = TaskResult::default();
+    gathered.report(&mut bare);
+    assert!(
+        bare.summary.contains("- shots: a type column"),
+        "{}",
+        bare.summary
     );
 }

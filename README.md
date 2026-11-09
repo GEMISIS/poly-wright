@@ -96,7 +96,7 @@ Then:
 
 ## Providers and keys
 
-PolyWright does not assume one provider or one key. **OpenRouter** is the default: create a key at <https://openrouter.ai/keys> and paste it into first-run setup or Settings, pipe it to `polywright key`, or set `OPENROUTER_API_KEY`. **ChatGPT sign-in** is offered through Leviath's `codex` provider. Any other provider you configured in Leviath keeps working, in the order Leviath's provider order gives.
+PolyWright does not assume one provider or one key. **OpenRouter** is the default: create a key at <https://openrouter.ai/keys> and paste it into first-run setup or Settings, pipe it to `polywright key`, or set `OPENROUTER_API_KEY`; `polywright key --forget` removes it from Leviath and PolyWright again. **ChatGPT sign-in** is offered through Leviath's `codex` provider. Any other provider you configured in Leviath keeps working, in the order Leviath's provider order gives.
 
 PolyWright reads your Leviath credentials the way Leviath is configured: its config file, the environment, or the OS credential store (Keychain, Credential Manager or Secret Service). It can also keep its own keychain item (`dev.polywright.app`) as a fallback. A key stored from PolyWright goes to Leviath whenever Leviath is installed and can start, even a fresh one with no provider yet, so specialists can use it too; otherwise it stays in PolyWright's own item, and PolyWright gives it to Leviath the next time you press Check again, run `polywright setup` or `polywright key`, or change a provider (never the old key of a provider you are replacing). `polywright key` says where the key went.
 
@@ -104,6 +104,7 @@ PolyWright reads your Leviath credentials the way Leviath is configured: its con
 |---|---|
 | Store an OpenRouter key | `polywright key < keyfile`, or Settings |
 | Store another provider's key | `polywright key --provider ID < keyfile`, for a provider the catalog shows |
+| Remove a key | `polywright key --forget [--provider ID]`, or Settings |
 
 Keys are read only off the UI thread, never logged, and never written to project files. On macOS, the first read of Leviath's item may ask you to "Always Allow" PolyWright.
 
@@ -126,7 +127,7 @@ One binary, `polywright`, is both the GUI and the CLI.
 | `polywright … --foreground` | Any of the three above, holding the terminal until the window closes (alias `--wait`) |
 | `polywright chat [DIR]` | Talk to the Project Agent in the terminal. Commands include `/answer N`, `/approve` (once, or `step`, `task` or `all`), `/deny`, `/apply`, `/discard`, `/tasks`, `/stop`, `/keep` (consent to `.polywright/`) and `/quit`; `/help` lists them all. |
 | `polywright setup [DIR] [--json]` | What is ready and what is missing: key, Leviath, git, project state, autonomy |
-| `polywright key [--provider ID]` | Store a provider's API key read from stdin (default `openrouter`) |
+| `polywright key [--provider ID] [--forget]` | Store a provider's API key read from stdin (default `openrouter`), or with `--forget` remove it from Leviath and PolyWright and say what could not be removed |
 | `polywright info [DIR] [--json]` | A project summary, with no window and no services |
 | `polywright -V`, `polywright -h` | Version and help |
 

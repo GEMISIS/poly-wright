@@ -1403,7 +1403,8 @@ fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_
     ] {
         assert!(allows(tool), "{tool} in {allow:?}");
     }
-    // Never the look, nor a write the graph does not allow.
-    assert!(!allows("items__look_panel"), "{allow:?}");
+    // The look, which only draws and judges a preview, as the graph
+    // allows it; never a write the graph does not allow.
+    assert!(allows("items__look_panel"), "{allow:?}");
     assert!(!allows("items__propose_create"), "{allow:?}");
 }

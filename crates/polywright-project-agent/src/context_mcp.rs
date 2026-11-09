@@ -1178,8 +1178,8 @@ mod model;
 mod parts;
 mod specs;
 mod written;
-pub use specs::{is_read_tool, launch_allows};
-pub use written::{NoPlan, no_plan_of, was_written};
+pub use specs::{is_read_tool, is_two_way_tool, launch_allows};
+pub use written::{NoPlan, left_out_of, no_plan_of, was_written};
 
 #[cfg(test)]
 pub(crate) mod tests;

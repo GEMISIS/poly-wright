@@ -468,6 +468,10 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
             .await,
         preferred
     );
+    assert_eq!(
+        backend.withdraw_provider("openrouter".to_string()).await,
+        Ok(Withdrawal::default())
+    );
     assert_eq!(backend.forget_key("openrouter".to_string()).await, Ok(()));
     assert_eq!(backend.sign_out("codex".to_string()).await, Ok(()));
     assert_eq!(backend.provider_states().await, Ok(vec![]));
@@ -505,6 +509,7 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
                 provider: "codex".to_string(),
                 by_polywright: vec!["openrouter".to_string()],
             },
+            FakeBackendCall::WithdrawProvider("openrouter".to_string()),
             FakeBackendCall::ForgetKey("openrouter".to_string()),
             FakeBackendCall::SignOut("codex".to_string()),
             FakeBackendCall::ProviderStates,
@@ -587,6 +592,8 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
         .on_fill_default(Ok(made_default()))
         .on_forget_key(Err(down.clone()))
         .on_forget_key(Ok(()))
+        .on_withdraw_provider(Err(refused.clone()))
+        .on_withdraw_provider(Ok(Withdrawal::default()))
         .on_sign_out(Err(refused.clone()))
         .on_sign_out(Ok(()))
         .on_provider_states(Err(down.clone()))
@@ -622,6 +629,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             .await;
         let filled = backend.fill_default("openrouter".to_string()).await;
         let forgot = backend.forget_key("openrouter".to_string()).await;
+        let withdrawn = backend.withdraw_provider("openrouter".to_string()).await;
         let signed_out = backend.sign_out("codex".to_string()).await;
         let states = backend.provider_states().await;
         let brave = Some(Secret::new("brave".to_string()));
@@ -642,6 +650,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(preferred, Err(refused.clone()));
             assert_eq!(filled, Err(down.clone()));
             assert_eq!(forgot, Err(down.clone()));
+            assert_eq!(withdrawn, Err(refused.clone()));
             assert_eq!(signed_out, Err(refused.clone()));
             assert_eq!(states, Err(down.clone()));
             assert_eq!(installed, Err(refused.clone()));
@@ -659,6 +668,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(preferred, Ok(not_set_up()));
             assert_eq!(filled, Ok(made_default()));
             assert_eq!(forgot, Ok(()));
+            assert_eq!(withdrawn, Ok(Withdrawal::default()));
             assert_eq!(signed_out, Ok(()));
             assert_eq!(states, Ok(vec![codex_state()]));
             assert_eq!(installed, Ok(()));
@@ -670,7 +680,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             assert_eq!(times, Ok(vec![plan_time()]));
         }
     }
-    assert_eq!(backend.calls().len(), 48);
+    assert_eq!(backend.calls().len(), 51);
     // Set, it drops what was queued and repeats.
     backend
         .on_worker_outputs(Err(down.clone()))

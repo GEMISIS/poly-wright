@@ -10,7 +10,9 @@ use polywright_backend::CredentialProvider;
 use polywright_backend::fake::FakeBackendCall;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ProviderState};
 use polywright_core::settings::{SettingsStore, UserSettings};
-use polywright_core::setup::{PreferenceChange, ProviderCredential, ProviderPreference};
+use polywright_core::setup::{
+    BackendStatus, PreferenceChange, ProviderCredential, ProviderPreference,
+};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event, Secret, Subject};
 use polywright_testkit::wait_until;
@@ -254,7 +256,12 @@ fn a_key_is_checked_and_a_sign_in_provider_takes_none() {
 
 #[test]
 fn forgetting_a_key_while_leviath_is_not_ready_says_its_copy_stays() {
-    let mut h = Rig::new(Vec::new()).start();
+    // Never checked, it is checked first (`polywright key --forget`), and
+    // found unable to serve.
+    let not_installed = BackendStatus::NotInstalled {
+        hint: "brew install leviath".to_string(),
+    };
+    let mut h = Rig::with(Vec::new(), Vec::new(), not_installed).start();
     h.rig
         .credentials
         .inner
@@ -628,5 +635,104 @@ fn a_bug_in_a_provider_command_is_refused_about_its_provider() {
         ),
         1
     );
+    h.stop();
+}
+
+fn left_out_of(preference: &[&str]) -> Result<PreferenceChange, BackendError> {
+    Ok(PreferenceChange::unchanged(ProviderPreference::LeftOut {
+        preference: preference.iter().map(ToString::to_string).collect(),
+    }))
+}
+
+fn joined(provider: &str) -> Result<PreferenceChange, BackendError> {
+    Ok(PreferenceChange {
+        standing: ProviderPreference::Preferred {
+            made_default: false,
+        },
+        added: vec![provider.to_string()],
+    })
+}
+
+fn ours(names: &[&str]) -> UserSettings {
+    UserSettings {
+        preferred_by_polywright: names.iter().map(ToString::to_string).collect(),
+        ..UserSettings::default()
+    }
+}
+
+#[test]
+fn a_key_or_sign_in_joins_polywright_s_own_preference_by_tier_without_asking() {
+    // ChatGPT came first; OpenRouter's key joins it, and Leviath puts it
+    // first by tier.
+    let mut h = ready(Rig::new(Vec::new()).settings(ours(&["codex"])));
+    h.rig.backend.inner.on_share_key(left_out_of(&["codex"]));
+    h.rig.backend.inner.on_prefer_provider(joined("openrouter"));
+    h.send(store("openrouter"));
+    h.setup();
+    assert_eq!(done(&mut h, "openrouter"), None);
+    assert!(
+        h.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::PreferProvider {
+                provider: "openrouter".to_string(),
+                by_polywright: vec!["codex".to_string()],
+            })
+    );
+    assert_eq!(
+        h.rig.settings.inner.load().unwrap().preferred_by_polywright,
+        ["codex", "openrouter"]
+    );
+    h.stop();
+
+    // OpenRouter's key came first; the ChatGPT sign-in joins it.
+    let mut h = ready(Rig::new(Vec::new()).settings(ours(&["openrouter"])));
+    h.rig
+        .backend
+        .inner
+        .on_fill_default(left_out_of(&["openrouter"]));
+    h.rig.backend.inner.on_prefer_provider(joined("codex"));
+    h.send(Command::SignIn("codex".to_string()));
+    h.setup();
+    assert_eq!(done(&mut h, "codex"), None);
+    assert_eq!(
+        h.rig.settings.inner.load().unwrap().preferred_by_polywright,
+        ["openrouter", "codex"]
+    );
+    assert_eq!(
+        h.count(&|e| matches!(e, Event::Notice { .. })),
+        0,
+        "joining is not a fill: no notice"
+    );
+    h.stop();
+}
+
+#[test]
+fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() {
+    let mut h = ready(Rig::new(Vec::new()).settings(ours(&["openrouter", "codex"])));
+    let gone = polywright_core::setup::Withdrawal {
+        removed: true,
+        promoted: None,
+    };
+    h.rig.backend.inner.on_withdraw_provider(Ok(gone));
+    // Leviath removed the key, then could not list the models again: it
+    // answers an error, and the provider is gone all the same.
+    h.rig
+        .backend
+        .inner
+        .on_forget_key(Err(BackendError::Unavailable("no refresh".to_string())));
+    h.send(Command::ForgetKey("openrouter".to_string()));
+    h.setup();
+    assert!(done(&mut h, "openrouter").is_some(), "the error is said");
+    h.send(Command::SignOut("codex".to_string()));
+    h.setup();
+    assert_eq!(done(&mut h, "codex"), None);
+    let calls = h.rig.backend.calls();
+    for provider in ["openrouter", "codex"] {
+        let withdrawn = FakeBackendCall::WithdrawProvider(provider.to_string());
+        assert!(calls.contains(&withdrawn), "{calls:?}");
+    }
+    let settings = h.rig.settings.inner.load().unwrap();
+    assert!(settings.preferred_by_polywright.is_empty());
     h.stop();
 }

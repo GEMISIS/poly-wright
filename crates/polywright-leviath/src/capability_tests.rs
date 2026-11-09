@@ -244,6 +244,12 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     );
     unavailable(backend.fill_default("openrouter".into()).await.map(drop));
     unavailable(backend.forget_key("openrouter".into()).await);
+    unavailable(
+        backend
+            .withdraw_provider("openrouter".into())
+            .await
+            .map(drop),
+    );
     unavailable(backend.sign_out("codex".into()).await);
     unavailable(backend.provider_states().await.map(drop));
 }
@@ -403,6 +409,12 @@ async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
     let signing_out = rig.serve();
     assert_eq!(backend.sign_out("codex".into()).await, Ok(()));
     assert!(signing_out.child.killed());
+    // Taking codex out finds nothing to change in this config, so writes
+    // nothing.
+    let withdrawing = rig.serve();
+    let kept = backend.withdraw_provider("codex".into()).await;
+    assert_eq!(kept, Ok(Withdrawal::default()), "codex is still turned on");
+    assert!(withdrawing.child.killed());
     assert_eq!(
         update_writes(&rig),
         vec![json!({ "set": { "defaultProvider": "codex" } })]
@@ -664,6 +676,12 @@ async fn a_sign_in_keeps_its_server_up_until_the_user_finishes() {
     gate.send_replace(true);
     rig.mock.wait_for("PolywrightRefreshModels", 1).await;
     eventually("the settings server to close", &mut || admin.child.killed()).await;
+    // The refresh's answer is read before the window closes.
+    eventually("the sign-in to end", &mut || {
+        let waiting = backend.sign_ins.lock().unwrap();
+        waiting.iter().all(tokio::task::JoinHandle::is_finished)
+    })
+    .await;
     backend.shutdown().await;
 }
 
@@ -897,6 +915,12 @@ async fn a_fresh_leviath_s_sign_in_starts_the_sidecar_once_it_lands() {
     backend.connect(sign_in(), None).await.expect("started");
     rig.mock.wait_for("PolywrightRefreshModels", 1).await;
     eventually("the settings server to close", &mut || admin.child.killed()).await;
+    // The refresh's answer is read before the window closes.
+    eventually("the sign-in to end", &mut || {
+        let waiting = backend.sign_ins.lock().unwrap();
+        waiting.iter().all(tokio::task::JoinHandle::is_finished)
+    })
+    .await;
     backend.shutdown().await;
 }
 

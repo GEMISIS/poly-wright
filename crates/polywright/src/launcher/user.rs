@@ -19,7 +19,7 @@ use polywright_core::decision::AutonomyLevel;
 use polywright_core::provider_commands::{self as commands, KeyStored, LeviathError, ProviderOps};
 use polywright_core::provider_view::{self, LeviathView};
 use polywright_core::settings::UserSettings;
-use polywright_core::setup::{BackendStatus, PreferenceChange};
+use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
 use polywright_core::{LauncherEvent, LauncherSubject, Secret, UserSetup};
 
 use super::{Launcher, refused};
@@ -60,6 +60,10 @@ pub trait ProviderSettings: Send + Sync {
         provider: &str,
         open: &dyn Fn(String),
     ) -> Result<PreferenceChange, LeviathError>;
+    /// Take `provider` out of the preference when Leviath can no longer
+    /// use it, the default moving to the best provider left when it was
+    /// the default; what it came to.
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError>;
     /// Forget `provider`'s sign-in.
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError>;
     /// Take `provider`'s key out of Leviath's settings.
@@ -107,6 +111,27 @@ impl ProviderOps for LauncherOps<'_> {
 
     fn took(&self, change: &PreferenceChange) {
         self.0.took(change);
+    }
+
+    fn by_polywright(&self) -> Vec<String> {
+        self.0.settings_or_default().preferred_by_polywright
+    }
+
+    fn prefer(
+        &self,
+        provider: &str,
+        by_polywright: &[String],
+    ) -> Result<PreferenceChange, LeviathError> {
+        self.0.parts.providers.prefer(provider, by_polywright)
+    }
+
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
+        self.0.parts.providers.withdraw(provider)
+    }
+
+    fn dropped(&self, provider: &str) {
+        self.0
+            .record(&mut |settings| settings.drop_preferred(provider));
     }
 
     fn remember(&self, status: BackendStatus) {
@@ -218,9 +243,16 @@ impl Launcher {
 
     /// Record what PolyWright put into Leviath's provider preference.
     fn took(&self, change: &PreferenceChange) {
+        self.record(&mut |settings| settings.record_preferred(&change.added));
+    }
+
+    /// Save the settings as `change` leaves them, when it says they
+    /// changed: what PolyWright put into or took out of Leviath's provider
+    /// preference.
+    fn record(&self, change: &mut dyn FnMut(&mut UserSettings) -> bool) {
         match self.parts.settings.load() {
             Ok(mut settings) => {
-                if settings.record_preferred(&change.added)
+                if change(&mut settings)
                     && let Err(error) = self.parts.settings.save(&settings)
                 {
                     tracing::warn!(%error, "what PolyWright preferred could not be saved");
@@ -311,6 +343,9 @@ impl Launcher {
         let note = match self.runner_serves() {
             true => {
                 let kept = self.parts.providers.forget_key(provider).err();
+                // Decided from what Leviath holds now, not from the
+                // answer: a key it removed before a refresh failed is gone.
+                commands::withdraw(&LauncherOps(self), provider);
                 self.recheck();
                 kept.map(|error| {
                     tracing::info!(%error, "Leviath kept its copy of a key");
@@ -343,7 +378,7 @@ impl Launcher {
         let open = |url: String| early(LauncherEvent::OpenInBrowser { url });
         match self.parts.providers.sign_in(provider, &open) {
             Ok(change) => {
-                self.took(&change);
+                commands::settle(&LauncherOps(self), provider, change);
                 self.recheck();
                 self.done(provider, None)
             }
@@ -362,7 +397,9 @@ impl Launcher {
             Ok(entry) => entry,
             Err(refusal) => return refusal,
         };
-        match self.parts.providers.sign_out(provider) {
+        let signed_out = self.parts.providers.sign_out(provider);
+        commands::withdraw(&LauncherOps(self), provider);
+        match signed_out {
             Ok(()) => {
                 self.recheck();
                 self.done(provider, None)
@@ -391,7 +428,7 @@ impl Launcher {
             let offered = commands::offer_own_keys(&LauncherOps(self), None);
             let filled = match self.parts.providers.fill_default(provider) {
                 Ok(change) => {
-                    self.took(&change);
+                    commands::settle(&LauncherOps(self), provider, change);
                     true
                 }
                 Err(error) => {

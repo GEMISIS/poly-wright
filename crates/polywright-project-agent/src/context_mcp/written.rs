@@ -9,6 +9,11 @@
 //! was not written (`"written": false`, with why). Live run 17's writer
 //! submitted `{id, title}` after every write was refused, and its task
 //! "succeeded" with no panel.
+//!
+//! An accepted answer's `left_out`, what its brief asked for that the panel
+//! does not include, with why, is kept on the run's desk too
+//! ([`left_out_of`]), so the task's result says it whatever the summary
+//! stage repeats.
 
 use std::path::Path;
 
@@ -18,6 +23,10 @@ use serde_json::{Value, json};
 
 /// The folder of the staged run that notes the panels written.
 const WRITTEN_DIR: &str = "written";
+
+/// The folder of the staged run that keeps, by panel, what its writer said
+/// the panel leaves out.
+const LEFT_OUT_DIR: &str = "left_out";
 
 /// The file of the staged run that holds why its plan stage planned
 /// nothing ([`no_plan`]).
@@ -75,8 +84,48 @@ pub(super) fn mark(staged: &Path, id: &str) {
     }
 }
 
+/// What the writers of the panel designer run `run` of the project at
+/// `root` said their panels leave out of what was asked, each as the
+/// panel's id, a colon and what it leaves out with why, in panel order.
+pub fn left_out_of(root: &Path, run: &str) -> Vec<String> {
+    let dir = StagedRun::new(root, run).dir().join(LEFT_OUT_DIR);
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    files.sort();
+    let mut said = Vec::new();
+    for path in files {
+        let id = path.file_stem().unwrap_or_default().to_string_lossy();
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let items: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+        said.extend(items.iter().map(|what| format!("{id}: {}", what.trim())));
+    }
+    said
+}
+
+/// Keep what the writer of the panel `id` said it leaves out (`answer`'s
+/// `left_out`), on the desk at `staged`. Nothing is kept when it said
+/// nothing; a note that can't be kept is only logged.
+fn keep_left_out(staged: &Path, id: &str, answer: &Value) {
+    let said: Vec<String> = serde_json::from_value(answer["left_out"].clone()).unwrap_or_default();
+    let said: Vec<&String> = said.iter().filter(|what| !what.trim().is_empty()).collect();
+    if said.is_empty() {
+        return;
+    }
+    let dir = staged.join(LEFT_OUT_DIR);
+    let text = serde_json::to_string(&said).expect("strings serialize");
+    let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(id), text));
+    if let Err(error) = kept {
+        tracing::warn!(%error, panel = id, "what a panel leaves out could not be kept");
+    }
+}
+
 /// The verdict on a writer's answer `args["submission"]`, for the run whose
 /// staged folder is `staged`: `{"ok": true}`, or `{"ok": false, "reason"}`.
+/// An accepted answer's `left_out` is kept ([`left_out_of`]).
 pub(super) fn check_written(staged: &Path, args: &Value) -> Value {
     let text = args["submission"].as_str().unwrap_or_default();
     let answer: Value = serde_json::from_str(text).unwrap_or_default();
@@ -91,7 +140,10 @@ pub(super) fn check_written(staged: &Path, args: &Value) -> Value {
         (true, _) if why.is_empty() => refused(format!(
             "say why the panel {id} was not written: add \"why\", the errors left, in a sentence"
         )),
-        (true, _) | (false, true) => json!({"ok": true}),
+        (true, _) | (false, true) => {
+            keep_left_out(staged, id, &answer);
+            json!({"ok": true})
+        }
         (false, false) => refused(format!(
             "the panel {id} was not written in this run: items__write_panel_spec never answered \
              \"written\": true for it. Make the edits its errors suggest and write it again; if \

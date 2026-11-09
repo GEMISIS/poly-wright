@@ -10,8 +10,19 @@ use serde_json::{Value, json};
 /// The JSON Schema dialect of both answers.
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 
+/// What a request asked for that the panels do not include: one line each,
+/// with why, so the asker never finds it missing unsaid.
+fn left_out() -> Value {
+    json!({
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Each thing the request asked for that is not included, with why: \"a type column: the item kind has no type field\"."
+    })
+}
+
 /// A writer's answer: `{id, title}`, its panel's spec being in the run's
-/// copy of the project, never in the answer.
+/// copy of the project, never in the answer; with `left_out` when its
+/// brief asked for something the panel does not include.
 pub(crate) fn panel_written() -> Value {
     let text = |description: &str| json!({"type": "string", "description": description});
     json!({
@@ -23,7 +34,8 @@ pub(crate) fn panel_written() -> Value {
                 "pattern": "^[a-z0-9-]{1,64}$",
                 "description": "The id the brief gives: 1-64 lowercase letters, digits and dashes."
             },
-            "title": text("The title the brief gives, shown in the panel list.")
+            "title": text("The title the brief gives, shown in the panel list."),
+            "left_out": left_out()
         },
         "required": ["id", "title"],
         "additionalProperties": false
@@ -61,6 +73,7 @@ pub(crate) fn panels_designed() -> Value {
                 "items": entry("why"),
                 "description": "Every panel planned but not built, and why."
             },
+            "left_out": left_out(),
             "notes": {
                 "type": "string",
                 "description": "What the user should know, in a sentence or two."
