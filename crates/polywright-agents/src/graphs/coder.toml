@@ -399,8 +399,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "plan"
 description = "Turn the task into a short, verifiable implementation plan"
-model_role = "defined"
-model = { allow_user_default = false, effort = "low" }
+model_role = "open"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_read"]
 max_iterations = 15
 allow_blocking_tools = true
@@ -785,6 +785,9 @@ tools = ["read_file", "read_files", "list_dir", "shell", "context_read", "todo_a
 max_iterations = 20
 max_revisits = 3
 tool_permissions = { shell = "ask" }
+# It runs VERIFY itself, so implement's shell output (`test_results`) and
+# discover's (`scratch`) are not sent again on each of its calls.
+hide = ["scratch", "test_results"]
 # Its shell runs go to `review_run`, which the edge into summary waits on.
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase", shell = "review_run" }, keep_results = true }
 transition_prompt = """
@@ -913,7 +916,7 @@ compact_prompt = "Summarize the review findings as a numbered list of required f
 name = "reassess"
 description = "Step back after no progress: diagnose the dead end and re-plan"
 model_role = "open"
-model = { allow_user_default = false, effort = "medium" }
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 8
 max_revisits = 2
@@ -1018,7 +1021,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "summary"
 description = "Report what changed"
-model_role = "fast"
+model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]

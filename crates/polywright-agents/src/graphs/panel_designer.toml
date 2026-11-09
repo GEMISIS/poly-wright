@@ -36,7 +36,8 @@
 # Stages carry a role; PolyWright fills each one's ranked models from it when
 # it loads the graph, naming no provider, so Leviath starts each one on the
 # user's own provider preference. Planning and writing a panel are design work;
-# the write coordinator is defined; the summary is a fast step.
+# the write coordinator only copies plan entries into a fan-out, so it and
+# the summary are fast steps.
 
 [graph]
 title = "PolyWright panel designer"
@@ -294,7 +295,7 @@ when = "dead_end"
 [[graph.stages]]
 name = "write"
 description = "Hand each planned panel to a writer, all at once"
-model_role = "defined"
+model_role = "fast"
 model = { allow_user_default = false, effort = "low" }
 hide = ["guide", "reading"]
 system_prompt = """

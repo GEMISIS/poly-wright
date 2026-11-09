@@ -1330,7 +1330,8 @@ fn the_existing_project_creator_reads_first_and_proposes_no_starting_setup() {
 // ── Specialists ──────────────────────────────────────────────────────────────
 
 /// The role each stage of each built-in graph runs as, and the stage it
-/// reviews when it is a review.
+/// reviews when it is a review: strong models where a stage's output decides
+/// the result, fast ones where it only routes, copies or reports.
 fn expected_role(id: &str, name: &str) -> (Role, Option<&'static str>) {
     use Role::{Defined, Design, Fast, Open, Review};
     match (id, name) {
@@ -1338,49 +1339,58 @@ fn expected_role(id: &str, name: &str) -> (Role, Option<&'static str>) {
         (AGENT_CREATOR_ID, "review") => (Review, Some("plan")),
         (AGENT_CREATOR_ID, "design") => (Defined, None),
         (BUG_FILER_ID, "file") => (Defined, None),
-        (CODER_ID, "discover" | "reassess" | "error_recovery") => (Open, None),
-        (CODER_ID, "plan" | "implement") => (Defined, None),
+        (CODER_ID, "discover" | "plan" | "reassess" | "error_recovery") => (Open, None),
+        (CODER_ID, "implement" | "summary") => (Defined, None),
         (CODER_ID, "review") => (Review, Some("implement")),
-        (
-            CONFLICT_RESOLVER_ID,
-            "resolve" | "resolve_file" | "resolve_stale" | "resolve_held" | "error_recovery",
-        ) => (Open, None),
-        (CONFLICT_RESOLVER_ID, "review") => (Review, Some("resolve")),
-        (CONFLICT_RESOLVER_ID, "triage" | "split") => (Defined, None),
+        (CONFLICT_RESOLVER_ID, "resolve" | "resolve_file" | "resolve_stale" | "resolve_held") => {
+            (Open, None)
+        }
+        (CONFLICT_RESOLVER_ID, "split" | "review") => (Defined, None),
+        (CONFLICT_RESOLVER_ID, "triage" | "error_recovery") => (Fast, None),
         (INVESTIGATOR_ID, "investigate") => (Open, None),
-        (JOB_DERIVER_ID, "study") => (Defined, None),
+        (JOB_DERIVER_ID, "study") => (Open, None),
         (MODEL_DESIGNER_ID, "design") => (Open, None),
         (MODEL_DESIGNER_ID, "review") => (Review, Some("design")),
         (PANEL_DESIGNER_ID, "plan" | "write_panel") => (Design, None),
-        (PANEL_DESIGNER_ID, "write") => (Defined, None),
+        (PANEL_DESIGNER_ID, "write") => (Fast, None),
         (PROJECT_EXPLORER_ID, "explore") => (Open, None),
         (PROJECT_EXPLORER_ID, "map") => (Defined, None),
         (PROVIDER_SCOUT_ID, "research") => (Open, None),
+        // Its report can carry a whole provider script the user then runs.
+        (PROVIDER_SCOUT_ID, "report") => (Defined, None),
         (SCAFFOLDER_ID, "plan" | "error_recovery") => (Open, None),
         (SCAFFOLDER_ID, "verify") => (Review, Some("build")),
         (SCAFFOLDER_ID, "build") => (Defined, None),
         (
-            BUG_FILER_ID | CODER_ID | CONFLICT_RESOLVER_ID | INVESTIGATOR_ID | JOB_DERIVER_ID
-            | MODEL_DESIGNER_ID | PANEL_DESIGNER_ID | PROVIDER_SCOUT_ID | SCAFFOLDER_ID,
+            BUG_FILER_ID | CONFLICT_RESOLVER_ID | INVESTIGATOR_ID | JOB_DERIVER_ID
+            | MODEL_DESIGNER_ID | PANEL_DESIGNER_ID | SCAFFOLDER_ID,
             "report" | "summary" | "jobs" | "done",
         ) => (Fast, None),
         _ => panic!("{id} {name}: no expected role"),
     }
 }
 
-/// The effort each stage runs at: high where the stage's work is hard and
-/// must hold up, medium for the rest of the open, review and design work,
-/// low for the rest.
+/// The effort each stage runs at: high where a rare stage's work is hard and
+/// decides the run, low where defined work is mechanical, and medium for the
+/// rest of the open, review and design work and for defined work whose one
+/// output must hold up whole.
 fn expected_effort(id: &str, name: &str, role: Role) -> &'static str {
     let hard = match id {
-        CODER_ID => ["review", "error_recovery"].contains(&name),
-        CONFLICT_RESOLVER_ID => !["triage", "split", "report"].contains(&name),
-        SCAFFOLDER_ID => ["plan", "verify", "error_recovery"].contains(&name),
+        CODER_ID => ["review", "reassess", "error_recovery"].contains(&name),
+        CONFLICT_RESOLVER_ID => {
+            ["resolve", "resolve_file", "resolve_stale", "resolve_held"].contains(&name)
+        }
+        SCAFFOLDER_ID => name == "error_recovery",
         _ => false,
     };
+    let whole = matches!(
+        (id, name),
+        (AGENT_CREATOR_ID, "design") | (PROVIDER_SCOUT_ID, "report")
+    );
     match (hard, role) {
         (true, _) => "high",
         (_, Role::Open | Role::Review | Role::Design) => "medium",
+        _ if whole => "medium",
         _ => "low",
     }
 }

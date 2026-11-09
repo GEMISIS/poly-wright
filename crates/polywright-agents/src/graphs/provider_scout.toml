@@ -150,8 +150,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Hand back the one best way to connect a model"
-model_role = "fast"
-model = { allow_user_default = false, effort = "low" }
+model_role = "defined"
+model = { allow_user_default = false, effort = "medium" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

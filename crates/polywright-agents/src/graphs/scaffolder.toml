@@ -154,7 +154,7 @@ regions = [
 name = "plan"
 description = "Check what exists and what is installed, then plan the starting setup"
 model_role = "open"
-model = { allow_user_default = false, effort = "high" }
+model = { allow_user_default = false, effort = "medium" }
 # No shell: a plan stage that can run commands can create the project in one
 # command line, and then build, whose edge needs recorded writes, writes every
 # file again.
@@ -339,7 +339,7 @@ name = "verify"
 description = "Check the setup against the plan, and run its check command when it has one"
 model_role = "review"
 reviews = "build"
-model = { allow_user_default = false, effort = "high" }
+model = { allow_user_default = false, effort = "medium" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
 max_revisits = 3

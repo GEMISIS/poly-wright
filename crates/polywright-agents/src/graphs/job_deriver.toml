@@ -85,8 +85,8 @@ regions = [
 [[graph.stages]]
 name = "study"
 description = "Work backwards from the real files, items and commands to the jobs that recur"
-model_role = "defined"
-model = { allow_user_default = false, effort = "low" }
+model_role = "open"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 16
 max_revisits = 2
