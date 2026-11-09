@@ -117,14 +117,15 @@ PolyWright has to feel fast, and you always have to be able to see what it is do
 
 ## Agents, tools and the decision policy
 
-- **Interfaces belong to PolyWright.** `polywright-backend` owns `Backend`, `Reasoner` and `CredentialProvider`. Leviath and Meta are their first implementations, behind `polywright-leviath` and `polywright-llm`. Nothing outside those two crates talks to either service, and nothing in `polywright-ui` talks to any service at all: the UI sends a `Command` and draws `Event`s.
+- **Interfaces belong to PolyWright.** `polywright-backend` owns `Backend`, `Reasoner` and `CredentialProvider`. Leviath is their first implementation: `polywright-leviath` runs specialists through `lev serve`, and `polywright-llm` runs the Project Agent on Leviath's provider implementations in-process. Nothing outside those two crates talks to either service, and nothing in `polywright-ui` talks to any service at all: the UI sends a `Command` and draws `Event`s.
 - **The one-way floor never moves down.**
   - `DecisionCategory::always_one_way` and `polywright_project_agent::policy` decide what must reach the user.
   - A change that lets a one-way door proceed without the user needs a decision from the maintainer and a test.
   - Anything a specialist asks the backend for comes back as a one-way `TaskNeedsInput`.
 - **A tool is a pair.** Each Project Agent tool has a serde argument type in `polywright_backend::tools` and a JSON Schema in `polywright-agents`, and a test keeps the two in step. Change both together.
 - **Specialist graphs are checked by Leviath itself.** Re-validate a changed graph with `lev validate` in a throwaway Leviath home (`LEVIATH_HOME=$(mktemp -d /tmp/pw.XXXX)`). Never point tests or experiments at your real Leviath home: starting `lev serve` there can replace your daemon.
-- **Live tests are opt-in.** They are `#[ignore]`d; README's Testing section says how to run them. The coverage gate never relies on them.
+- **Live tests are opt-in.** They are `#[ignore]`d and spend real tokens; the coverage gate never relies on them. The Project Agent's live test is `POLYWRIGHT_LIVE_LEVIATH=1 POLYWRIGHT_LIVE_PROVIDER=openrouter|codex|meta cargo test -p polywright-llm --test live_leviath -- --ignored`, with `LEVIATH_HOME` set to a throwaway directory under `/tmp/pwl.*`. Never point it at your real Leviath home.
+- **Model order is measured, then approved.** `cargo xtask bakeoff` runs a live per-role bake-off on OpenRouter (`tools/bakeoff`, a crate outside the workspace, so it never touches the app or the coverage gate). It reads `OPENROUTER_API_KEY` and writes `report.md`, `report.json` and `roles.proposed.toml` under `target/bakeoff/<date>/` (`--out` changes that); it never edits `crates/`. Useful flags: `--roles`, `--models`, `--runs`, `--keep`, `--max-failure-rate`, `--from-report FILE` (re-score a report without network calls) and `--dry-run` (the task matrix and a cost estimate, offline). **Cost guard:** `--max-spend` (USD, default 5) stops the run once the spend reaches it. The repository owner approves any change to a role's order in `roles.toml`; a bake-off only proposes one.
 
 ## Dependencies
 

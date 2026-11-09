@@ -27,7 +27,7 @@ A bypass of any of these, such as opening a folder that makes PolyWright write t
 
 **What comes later, and the rules it will follow:**
 
-- **API keys live only in the OS credential store**: macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. A key exists only in memory while in use, every keychain access runs off the UI thread, logs redact it, and it never goes into `.polywright/`, a settings file, or a log.
+- **API keys live in Leviath's credential storage or the OS credential store**: Leviath's config file, environment or credential store as you have configured Leviath, and PolyWright's own item in macOS Keychain, Windows Credential Manager, or the Secret Service on Linux. A key exists only in memory while in use, every keychain access runs off the UI thread, logs redact it, and it never goes into `.polywright/`, a settings file, or a log.
 - **Anything irreversible needs your confirmation**: deleting or overwriting outside a task's own branch or worktree, pushing, publishing or deploying, sending anything off the machine, spending past a budget, and changing credentials. No setting can lower that floor.
 - **Agents' code changes land on a per-task branch or worktree**, so reverting one is a single step.
 
