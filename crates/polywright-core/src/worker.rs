@@ -68,7 +68,8 @@ pub enum Command {
     /// The user agreed to make the project a git repository (a one-way door).
     InitGit,
     /// Store `key` for `provider` where Leviath reads it, then answer with
-    /// [`Event::Setup`].
+    /// [`Event::Setup`]. Like every provider command, it ends with [`Event::ProviderDone`] after its report, or a refusal
+    /// about [`Subject::Provider`] when nothing changed.
     StoreProviderKey {
         /// The provider's id.
         provider: String,
@@ -494,6 +495,10 @@ pub enum Subject {
     BugReport,
     /// Opening or saving a project file in the editor, by its path.
     File(String),
+    /// A provider command about the provider with this id: storing or
+    /// forgetting its key, signing in or out, making it the default, or
+    /// letting specialists use it. Nothing changed.
+    Provider(String),
 }
 
 /// Something the worker reports back to the UI.
@@ -776,6 +781,16 @@ pub enum Event {
     OpenInBrowser {
         /// Where the user signs in.
         url: String,
+    },
+    /// A provider command finished, after the setup report that shows what
+    /// it did. Every provider command ends with this or with a refusal about
+    /// [`Subject::Provider`].
+    ProviderDone {
+        /// The provider's id.
+        provider: String,
+        /// What the user should know although the change took, such as a
+        /// key kept for PolyWright that Leviath refused, in plain words.
+        note: Option<String>,
     },
     /// Connecting a provider needs the user to sign in in their browser.
     CapabilitySignIn {

@@ -42,10 +42,10 @@ use polywright_core::provider_commands::{
 use polywright_core::providers;
 use polywright_core::setup::{BackendStatus, SetupReport};
 
-use super::provider_words::{connected_names, preference_details, status_text};
+use super::provider_words::{connected_names, connection_lines, preference_details};
 use super::{Confirm, Out, UiState};
 use crate::icons::{self, Icon};
-use crate::model::setup::{ProviderPending, SetupState, git_detail};
+use crate::model::setup::{NoteKind, ProviderPending, SetupState, git_detail};
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::widgets::{
@@ -300,16 +300,13 @@ fn specialists_rows(report: &SetupReport, setup: &SetupState) -> Vec<Row> {
 /// The model connection's row: the connected providers by name, or
 /// "Connected" when the only connection is one the UI does not name.
 fn model_row(report: &SetupReport, connecting: bool) -> Row {
-    let details: Vec<String> = report
-        .providers
-        .iter()
-        .map(|row| format!("{}: {}.", row.name, status_text(row)))
-        .collect();
+    let details = connection_lines(report.connected, &report.providers);
     let names = connected_names(&report.providers).join(", ");
+    // A connection made while another already works leaves the row ready.
     let (state, value) = match (report.connected, connecting) {
-        (_, true) => (RowState::Working, "Connecting…".to_string()),
-        (true, false) if names.is_empty() => (RowState::Ready, "Connected".to_string()),
-        (true, false) => (RowState::Ready, names),
+        (true, _) if names.is_empty() => (RowState::Ready, "Connected".to_string()),
+        (true, _) => (RowState::Ready, names),
+        (false, true) => (RowState::Working, "Connecting…".to_string()),
         (false, false) => (RowState::NotReady, "Not connected".to_string()),
     };
     Row {
@@ -504,6 +501,15 @@ fn full(
     ui.add_space(space::S12);
     if let Some(why) = &setup.refusal {
         super::settings_view::refusal(ui, why);
+    }
+    // A provider command refused from here, such as letting specialists
+    // use one, says why above the rows too.
+    let refused = setup
+        .notes
+        .values()
+        .filter(|said| said.kind == NoteKind::Refused);
+    for said in refused {
+        super::settings_view::refusal(ui, &said.text);
     }
     let opts = CardOpts {
         padding: 0.0,

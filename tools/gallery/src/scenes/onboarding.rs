@@ -53,6 +53,12 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("onboarding-key-refused", Launch::FirstRun, key_refused),
         Scene::app("onboarding-key-saving", Launch::FirstRun, key_saving),
         Scene::app("onboarding-signing-in", Launch::FirstRun, signing_in),
+        Scene::app(
+            "onboarding-sign-in-stopped",
+            Launch::FirstRun,
+            sign_in_stopped,
+        ),
+        Scene::app("onboarding-key-not-found", Launch::FirstRun, key_not_found),
         Scene::app("onboarding-connected", Launch::FirstRun, key_saved),
         Scene::app("onboarding-runner-missing", Launch::FirstRun, runner),
         Scene::app(
@@ -241,7 +247,7 @@ fn key_invalid(stage: &mut Stage) {
 fn key_refused(stage: &mut Stage) {
     key_saving(stage);
     stage.launcher_says(LauncherEvent::Refused {
-        about: LauncherSubject::ApiKey,
+        about: LauncherSubject::Provider("openrouter".to_string()),
         message: "Couldn’t save your OpenRouter key — this computer’s password storage didn’t \
                   answer. Unlock it and try again."
             .to_string(),
@@ -265,10 +271,37 @@ fn signing_in(stage: &mut Stage) {
     stage.click("Sign in with ChatGPT");
 }
 
+/// The launcher's word that `provider`'s command finished.
+fn finished(provider: &str) -> LauncherEvent {
+    LauncherEvent::ProviderDone {
+        provider: provider.to_string(),
+        note: None,
+    }
+}
+
 /// The key saved: the model is connected.
 fn key_saved(stage: &mut Stage) {
     key_saving(stage);
     stage.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
+    stage.launcher_says(finished("openrouter"));
+}
+
+/// The user stopped waiting for the browser: Check again shows the
+/// sign-in once it lands.
+fn sign_in_stopped(stage: &mut Stage) {
+    signing_in(stage);
+    stage.click("Stop waiting for ChatGPT");
+}
+
+/// A key saved that the launcher could not find afterwards.
+fn key_not_found(stage: &mut Stage) {
+    key_saving(stage);
+    let user = UserSetup {
+        task_runner: ready_user().task_runner,
+        ..new_user()
+    };
+    stage.launcher_says(LauncherEvent::UserSetup(user));
+    stage.launcher_says(finished("openrouter"));
 }
 
 fn runner(stage: &mut Stage) {

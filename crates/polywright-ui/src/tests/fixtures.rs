@@ -287,7 +287,7 @@ pub(crate) fn ready_report() -> SetupReport {
         backend: BackendStatus::Ready {
             version: "lev 0.6.4".to_string(),
         },
-        model: "muse-spark-1.3".to_string(),
+        model_override: None,
         project_state: true,
         git_repo: true,
         show_version_control: true,

@@ -57,7 +57,7 @@ fn the_human_report_says_what_is_ready() {
         outcome.out,
         format!(
             "todo-web\n  path:     {}\n  Models:   connected\n  \
-             Leviath:  ready (lev 0.6.4)\n  Model:    muse-spark-1.3\n  Git:      a git \
+             Leviath:  ready (lev 0.6.4)\n  Model:    openai/gpt-4.1\n  Git:      a git \
              repository\n  State:    kept in .polywright/\n  Autonomy: Balanced (your \
              default)\n",
             root.display()
@@ -171,7 +171,6 @@ fn the_json_report_has_the_documented_fields() {
             "name": "todo-web",
             "root": PathBuf::from("/work/todo-web").to_string_lossy(),
             "backend": { "state": "not_installed", "hint": "install Leviath" },
-            "model": "muse-spark-1.3",
             "project_state": false,
             "git_repo": false,
             "show_version_control": true,
@@ -368,7 +367,7 @@ fn every_missing_piece_says_what_to_do() {
         text,
         "  Models:   not connected; Add an OpenRouter key or sign in with ChatGPT in Settings. \
          Or store a key with `polywright key [--provider ID] < FILE`\n  \
-         Leviath:  not installed; install Leviath\n  Model:    muse-spark-1.3\n  \
+         Leviath:  not installed; install Leviath\n  Model:    chosen by PolyWright\n  \
          Git:      not a git repository; optional: tasks land without it and History \
          undoes each (the window can create one)\n  State:    not kept yet; conversations stay in memory until you agree to \
          .polywright/\n  Autonomy: Balanced (your default)\n"

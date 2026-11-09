@@ -62,6 +62,35 @@ pub(crate) fn status_text(row: &ProviderReport) -> String {
     }
 }
 
+/// `text` as a sentence: with a full stop, unless it already ends with
+/// one (or another mark that ends a sentence).
+pub(crate) fn sentence(text: &str) -> String {
+    match text.trim_end().ends_with(['.', '!', '?', '…']) {
+        true => text.trim_end().to_string(),
+        false => format!("{}.", text.trim_end()),
+    }
+}
+
+/// One provider's status as a line of Details: "OpenRouter: Connected
+/// from Leviath’s settings.", never with a doubled full stop.
+pub(crate) fn status_line(row: &ProviderReport) -> String {
+    sentence(&format!("{}: {}", row.name, status_text(row)))
+}
+
+/// What Details say about the connection: each shown provider's line,
+/// or, when the only connection is one the UI does not name, "Connected."
+/// and how to add a shown provider.
+pub(crate) fn connection_lines(connected: bool, rows: &[ProviderReport]) -> Vec<String> {
+    if !connected || rows.iter().any(|row| is_connected(&row.state)) {
+        return rows.iter().map(status_line).collect();
+    }
+    let names: Vec<&str> = rows.iter().map(|row| row.name.as_str()).collect();
+    vec![
+        "Connected.".to_string(),
+        format!("You can add {} in Settings.", names.join(" or ")),
+    ]
+}
+
 /// The names of the connected providers in `rows`, best first.
 pub(crate) fn connected_names(rows: &[ProviderReport]) -> Vec<&str> {
     rows.iter()

@@ -383,7 +383,7 @@ pub fn ready_report() -> SetupReport {
         backend: BackendStatus::Ready {
             version: "lev 0.6.4".to_string(),
         },
-        model: String::new(),
+        model_override: None,
         project_state: true,
         git_repo: true,
         show_version_control: true,

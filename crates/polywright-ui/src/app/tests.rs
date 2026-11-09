@@ -635,6 +635,14 @@ impl Rig {
         }
     }
 
+    /// The project screen, to change what it remembers.
+    pub(crate) fn project_screen_mut(&mut self) -> &mut crate::screens::project::ProjectScreen {
+        match &mut self.harness.state_mut().screen {
+            crate::screens::Screen::Project(project) => project,
+            crate::screens::Screen::Start(_) => panic!("no project is open"),
+        }
+    }
+
     /// The cues played since the last call, without their volume.
     pub(crate) fn played(&self) -> Vec<Cue> {
         self.cues.take().into_iter().map(|(cue, _)| cue).collect()

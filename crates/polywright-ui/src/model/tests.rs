@@ -672,10 +672,6 @@ fn a_settings_refusal_answers_the_agents_list_when_only_it_waits() {
     // While a settings change waits too, the refusal is the settings'.
     for busy in [
         Command::SetAutonomy(AutonomyLevel::GuideMe),
-        Command::StoreProviderKey {
-            provider: "openrouter".to_string(),
-            key: Secret::new("k".to_string()),
-        },
         Command::InitProjectState,
         Command::InitGit,
     ] {
@@ -692,6 +688,24 @@ fn a_settings_refusal_answers_the_agents_list_when_only_it_waits() {
         assert_eq!(model.setup.refusal.as_deref(), Some("No."));
         assert_eq!(model.agents.refusal, None);
     }
+
+    // A sign-in waiting on the browser is not a settings change: an
+    // unrelated refusal still answers the agents list.
+    let mut model = Model::default();
+    model.sent(&Command::SignIn("codex".to_string()));
+    model.sent(&Command::RemoveSpecialist("mesh".to_string()));
+    model.apply(
+        Event::Refused {
+            subject: Subject::Settings,
+            message: "No.".to_string(),
+        },
+        0.0,
+    );
+    assert_eq!(model.agents.refusal.as_deref(), Some("No."));
+    assert_eq!(
+        model.setup.pending("codex"),
+        Some(ProviderPending::SigningIn)
+    );
 }
 
 #[test]
@@ -748,19 +762,39 @@ fn a_refused_specialist_preference_clears_its_spinner_even_while_agents_load() {
     model.sent(&Command::LoadAgents);
     model.sent(&Command::LetSpecialistsUse("codex".to_string()));
     assert!(model.agents.loading && model.setup.pending("codex").is_some());
+    model.sent(&Command::StoreProviderKey {
+        provider: "openrouter".to_string(),
+        key: Secret::new("k".to_string()),
+    });
     apply_all(
         &mut model,
         vec![Event::Refused {
-            subject: Subject::Settings,
+            subject: Subject::Provider("codex".to_string()),
             message: "Not wired.".to_string(),
         }],
     );
     assert_eq!(model.setup.pending("codex"), None);
+    assert_eq!(
+        model.setup.pending("openrouter"),
+        Some(ProviderPending::SavingKey),
+        "another provider's refusal leaves this one waiting"
+    );
     assert!(
         model.agents.loading,
         "agents still wait on their own answer"
     );
-    assert_eq!(model.setup.refusal.as_deref(), Some("Not wired."));
+    assert_eq!(
+        model.setup.note("codex").map(|note| note.text.as_str()),
+        Some("Not wired.")
+    );
+    apply_all(
+        &mut model,
+        vec![Event::ProviderDone {
+            provider: "openrouter".to_string(),
+            note: None,
+        }],
+    );
+    assert_eq!(model.setup.pending("openrouter"), None);
 }
 
 #[test]
@@ -888,7 +922,11 @@ fn refusals_settle_every_pending_state_with_an_error_each() {
 
     assert!(!model.activities.items()[0].cancel_requested);
     let setup = &model.setup;
-    assert!(!setup.loading && !setup.saving && setup.providers.is_empty());
+    assert!(!setup.loading && !setup.saving);
+    assert!(
+        !setup.providers.is_empty(),
+        "only their own outcome ends them"
+    );
     assert!(!setup.initializing_state && !setup.initializing_git);
     assert!(setup.state_refused);
     let conversation = &model.conversation;

@@ -315,6 +315,7 @@ impl Model {
                 self.agents.stepped(&request, step);
             }
             Event::OpenInBrowser { url } => self.agents.open_url(url),
+            Event::ProviderDone { provider, note } => self.setup.provider_done(&provider, note),
             Event::CapabilitySignIn { request, url, code } => {
                 self.agents.sign_in(&request, url, code);
             }
@@ -352,6 +353,7 @@ impl Model {
             Subject::Specialist(proposal) => self.agents.proposal_refused(&proposal, message),
             Subject::BugReport => self.bug_report.refused(message),
             Subject::File(path) => self.files.refused(&path, message),
+            Subject::Provider(provider) => self.setup.provider_refused(&provider, message),
         }
     }
 
@@ -360,10 +362,7 @@ impl Model {
     /// when they wait on the worker and no settings change does.
     fn agents_refused(&self) -> bool {
         let setup = &self.setup;
-        let setup_busy = setup.saving
-            || !setup.providers.is_empty()
-            || setup.initializing_state
-            || setup.initializing_git;
+        let setup_busy = setup.saving || setup.initializing_state || setup.initializing_git;
         self.agents.waiting() && !setup_busy
     }
 
@@ -418,12 +417,7 @@ impl Model {
             | Command::SaveProjectConfig(_)
             | Command::InitGit
             | Command::FindModel(_)
-            | Command::StoreProviderKey { .. }
-            | Command::ForgetKey(_)
-            | Command::SignIn(_)
-            | Command::SignOut(_)
-            | Command::SetDefaultProvider(_)
-            | Command::LetSpecialistsUse(_) => self.setup.clear_refusal(),
+            => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
             | Command::StopTurn(_)
@@ -479,7 +473,14 @@ impl Model {
             | Command::LoadInbox
             | Command::InboxAccept(_)
             | Command::InboxReject(_)
-            | Command::InboxRetarget { .. } => {}
+            | Command::InboxRetarget { .. }
+            // A provider command's own pending state clears its note.
+            | Command::StoreProviderKey { .. }
+            | Command::ForgetKey(_)
+            | Command::SignIn(_)
+            | Command::SignOut(_)
+            | Command::SetDefaultProvider(_)
+            | Command::LetSpecialistsUse(_) => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
             Command::OpenFile(_)

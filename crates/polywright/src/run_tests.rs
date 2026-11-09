@@ -896,7 +896,7 @@ fn setup_json_prints_the_service_report() {
     assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
     let value: serde_json::Value = serde_json::from_str(&outcome.out).unwrap();
     assert_eq!(value["name"], "demo");
-    assert_eq!(value["model"], "muse-spark-1.3");
+    assert_eq!(value["model_override"], "openai/gpt-4.1");
     assert_eq!(value["backend"]["state"], "ready");
     assert_eq!(value["connected"], true);
     assert_eq!(value["providers"][0]["id"], "openrouter");

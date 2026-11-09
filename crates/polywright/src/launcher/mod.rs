@@ -480,13 +480,14 @@ fn bug_subject(command: &LauncherCommand) -> Option<LauncherSubject> {
         C::OpenWindow(_) => S::Window,
         C::Reveal(_) => S::Reveal,
         C::SetProjectsFolder(_) => S::Settings,
-        C::StoreProviderKey { .. } => S::ApiKey,
-        C::SignIn(_) | C::SignOut(_) => S::SignIn,
-        C::LetSpecialistsUse(provider) => S::Preference(provider.clone()),
+        C::StoreProviderKey { provider, .. }
+        | C::SignIn(provider)
+        | C::SignOut(provider)
+        | C::ForgetKey(provider)
+        | C::SetDefaultProvider(provider)
+        | C::LetSpecialistsUse(provider) => S::Provider(provider.clone()),
         C::LoadUserSetup
         | C::CheckTaskRunner
-        | C::ForgetKey(_)
-        | C::SetDefaultProvider(_)
         | C::SetAutonomy(_)
         | C::SetRunWithoutAsking(_)
         | C::SetOnboarding(_) => S::UserSetup,

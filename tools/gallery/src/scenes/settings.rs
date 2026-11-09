@@ -4,6 +4,7 @@
 use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
 use egui_kittest::kittest::{NodeT, Queryable};
+use polywright_core::Event;
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_ui::SettingsSection;
 
@@ -55,6 +56,16 @@ pub fn scenes() -> Vec<Scene> {
             "settings-providers-remove",
             Launch::Project,
             settings_providers_remove,
+        ),
+        Scene::app(
+            "settings-providers-check-again",
+            Launch::Project,
+            settings_providers_check_again,
+        ),
+        Scene::app(
+            "settings-providers-stopped",
+            Launch::Project,
+            settings_providers_stopped,
         ),
         Scene::app(
             "settings-model-contributor",
@@ -217,7 +228,7 @@ fn settings_providers_saving(stage: &mut Stage) {
         "OpenRouter API key",
         "-4f9c2e7a1b3d5f80",
     );
-    stage.click("Save key");
+    stage.click("Save the OpenRouter key");
 }
 
 /// Waiting for the user to finish signing in to ChatGPT in the browser.
@@ -225,6 +236,23 @@ fn settings_providers_signing_in(stage: &mut Stage) {
     project(stage, fixtures::ready_report());
     open(stage, SettingsSection::Model);
     stage.click("Sign in to ChatGPT (OpenAI)");
+}
+
+/// A key saved that the report does not show, with Check again.
+fn settings_providers_check_again(stage: &mut Stage) {
+    settings_providers_saving(stage);
+    stage.emit(Event::Setup(fixtures::missing_report()));
+    stage.emit(Event::ProviderDone {
+        provider: "openrouter".to_string(),
+        note: None,
+    });
+    stage.settle();
+}
+
+/// The user stopped waiting for a ChatGPT sign-in.
+fn settings_providers_stopped(stage: &mut Stage) {
+    settings_providers_signing_in(stage);
+    stage.click("Stop waiting for ChatGPT (OpenAI)");
 }
 
 /// Asking to confirm removing the OpenRouter key.

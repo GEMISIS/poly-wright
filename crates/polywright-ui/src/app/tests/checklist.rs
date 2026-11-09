@@ -290,7 +290,7 @@ fn the_compact_checklist_links_each_missing_item_to_its_action() {
     assert_eq!(harness.state().1.confirm, Some(Confirm::InitGit));
     assert!(harness.query_by_label(GIT_CONFIRM).is_some());
 
-    let mut busy = loaded(ready_report());
+    let mut busy = loaded(missing_report());
     busy.wait_on("openrouter", ProviderPending::SavingKey);
     let mut harness = compact(busy);
     harness.run();
@@ -362,12 +362,48 @@ fn specialists_are_let_use_a_provider_only_once_the_user_confirms() {
     rig.harness.run();
     assert!(rig.has_label("Adding…"));
     rig.emit(Event::Refused {
-        subject: Subject::Settings,
+        subject: Subject::Provider("openrouter".to_string()),
         message: "Leviath didn’t take the change.".to_string(),
     });
     rig.harness.run();
     assert!(rig.has_label("Leviath didn’t take the change."));
     assert!(rig.has_label("Not allowed yet"));
+}
+
+#[test]
+fn a_sign_in_while_a_model_is_connected_leaves_the_row_ready() {
+    let mut setup = loaded(ready_report());
+    setup.wait_on("codex", ProviderPending::SigningIn);
+    let row = &rows(&setup)[0];
+    assert_eq!(row.state, RowState::Ready);
+    assert_eq!(row.value, "OpenRouter");
+}
+
+#[test]
+fn details_never_list_shown_providers_as_missing_under_a_hidden_connection() {
+    let hidden = SetupReport {
+        connected: true,
+        ..missing_report()
+    };
+    let row = &rows(&loaded(hidden))[0];
+    assert_eq!(row.value, "Connected");
+    assert_eq!(
+        row.details,
+        "Connected. You can add OpenRouter or ChatGPT (OpenAI) in Settings."
+    );
+    let locked = SetupReport {
+        providers: vec![crate::tests::fixtures::openrouter_row(
+            polywright_core::setup::ProviderCredential::StoreUnavailable {
+                detail: "Unlock your keychain.".to_string(),
+            },
+        )],
+        ..missing_report()
+    };
+    assert_eq!(
+        rows(&loaded(locked))[0].details,
+        "OpenRouter: Unlock your keychain.",
+        "never a doubled full stop"
+    );
 }
 
 #[test]

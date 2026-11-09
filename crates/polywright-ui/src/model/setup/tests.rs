@@ -15,7 +15,12 @@ fn a_report_settles_everything_waiting_on_one() {
     setup.wait_on("openrouter", ProviderPending::SavingKey);
     setup.loaded(ready_report());
     assert_eq!(setup.report, Some(ready_report()));
-    assert!(!setup.loading && !setup.saving && setup.providers.is_empty());
+    assert!(!setup.loading && !setup.saving);
+    assert_eq!(
+        setup.pending("openrouter"),
+        Some(ProviderPending::SavingKey),
+        "a report a key did not ask for leaves it waiting"
+    );
     assert!(!setup.initializing_state && !setup.initializing_git);
 }
 
@@ -88,21 +93,61 @@ fn everything_missing_is_listed_in_the_order_to_fix_it() {
 }
 
 #[test]
-fn a_sign_in_waits_for_its_grant_or_a_refusal() {
+fn each_provider_waits_for_its_own_outcome() {
     use crate::tests::fixtures::{codex_row, openrouter_row, signed_in, stored_key};
     let mut setup = SetupState::default();
     setup.wait_on("codex", ProviderPending::SigningIn);
     setup.wait_on("openrouter", ProviderPending::MakingDefault);
     setup.loaded(ready_report());
+    setup.refused("Something else.".to_string());
     assert_eq!(setup.pending("codex"), Some(ProviderPending::SigningIn));
+    setup.provider_done("openrouter", None);
     assert_eq!(setup.pending("openrouter"), None);
+    assert_eq!(setup.pending("codex"), Some(ProviderPending::SigningIn));
+    assert_eq!(setup.note("openrouter"), None);
+    setup.provider_refused("codex", "Not finished.".to_string());
+    assert_eq!(setup.pending("codex"), None);
+    assert_eq!(
+        setup.note("codex").map(|note| note.kind),
+        Some(NoteKind::Refused)
+    );
+    setup.wait_on("codex", ProviderPending::SigningIn);
+    assert_eq!(setup.note("codex"), None, "trying again clears it");
     let granted = SetupReport {
         providers: vec![openrouter_row(stored_key()), codex_row(signed_in())],
         ..ready_report()
     };
     setup.loaded(granted);
-    assert_eq!(setup.pending("codex"), None);
+    setup.provider_done("codex", None);
+    assert_eq!(setup.note("codex"), None, "the grant shows");
+    setup.wait_on("codex", ProviderPending::Forgetting);
+    setup.provider_done("codex", None);
+    assert_eq!(
+        setup.note("codex").map(|note| note.text.as_str()),
+        Some("Still signed in to ChatGPT.")
+    );
     setup.wait_on("codex", ProviderPending::SigningIn);
-    setup.refused("Not finished.".to_string());
+    setup.stop_waiting("codex");
     assert_eq!(setup.pending("codex"), None);
+    assert_eq!(
+        setup.note("codex").map(|note| note.kind),
+        Some(NoteKind::CheckAgain)
+    );
+}
+
+#[test]
+fn a_provider_done_with_nothing_to_say_or_no_report_says_nothing() {
+    let mut setup = SetupState::default();
+    setup.wait_on("openrouter", ProviderPending::Forgetting);
+    setup.provider_done("openrouter", None);
+    assert_eq!(setup.note("openrouter"), None);
+    setup.loaded(missing_report());
+    setup.wait_on("openrouter", ProviderPending::Forgetting);
+    setup.provider_done("openrouter", None);
+    assert_eq!(setup.note("openrouter"), None, "no longer connected");
+    setup.provider_done("openrouter", Some("Leviath may keep it.".to_string()));
+    assert_eq!(
+        setup.note("openrouter").map(|note| note.kind),
+        Some(NoteKind::Caution)
+    );
 }

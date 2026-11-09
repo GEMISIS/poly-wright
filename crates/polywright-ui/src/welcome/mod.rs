@@ -165,17 +165,10 @@ impl Welcome {
                 None
             }
             LauncherEvent::Refused {
-                about: LauncherSubject::ApiKey,
+                about: LauncherSubject::Provider(provider),
                 message,
             } => {
-                self.connect.refused(message);
-                None
-            }
-            LauncherEvent::Refused {
-                about: LauncherSubject::SignIn,
-                message,
-            } => {
-                self.connect.sign_in_refused(message);
+                self.connect.provider_refused(provider, message);
                 None
             }
             LauncherEvent::Refused {
@@ -185,11 +178,9 @@ impl Welcome {
                 self.refusal = Some(message);
                 None
             }
-            LauncherEvent::Refused {
-                about: LauncherSubject::Preference(provider),
-                message,
-            } => {
-                self.connect.prefer_refused(provider, message);
+            LauncherEvent::ProviderDone { provider, note } => {
+                self.connect
+                    .provider_done(&provider, note, self.setup.as_ref());
                 None
             }
             other => Some(other),
@@ -199,7 +190,7 @@ impl Welcome {
     /// A new report of the user's setup: settle what was in flight, then
     /// move on from checking, or open the setup sheet for what is missing.
     fn update(&mut self, setup: UserSetup, prefs: &mut Prefs) {
-        self.connect.settle(&setup);
+        self.connect.settle();
         if let BackendStatus::Ready { .. } = setup.task_runner {
             prefs.without_specialists = false;
         }

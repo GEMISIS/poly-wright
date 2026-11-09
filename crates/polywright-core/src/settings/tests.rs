@@ -96,6 +96,8 @@ fn a_legacy_default_model_is_no_override() {
         ..UserSettings::default()
     };
     assert_eq!(blank.model_override(), None);
+    assert_eq!(override_of(" openai/gpt-4.1 "), Some("openai/gpt-4.1"));
+    assert_eq!(override_of(DEFAULT_MODEL), None);
     assert_eq!(
         custom().model_override(),
         Some("muse-spark-1.3-contributor")

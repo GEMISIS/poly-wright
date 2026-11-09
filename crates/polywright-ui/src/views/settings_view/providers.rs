@@ -1,33 +1,28 @@
 //! Providers & model: one row for each provider PolyWright offers, each
-//! connected with an API key or a browser sign-in; which connected one the
-//! Project Agent runs on; and, under them, a model override for people who
-//! want one model for every job. A model that trains on what it is sent is
-//! a one-way door, confirmed first.
+//! connected with an API key or a browser sign-in; which connected one is
+//! tried first; and, under them, the model override
+//! ([`super::model_override`]).
 //!
 //! Every button shows its state at once: a key being saved, a sign-in
-//! waiting on the browser, a key being removed. Nothing here connects on
-//! its own; each change starts from a click.
+//! waiting on the browser (with Cancel, since the browser may never
+//! answer), a key being removed. Each row waits only on its own command,
+//! and says what came of it beside it: a refusal, a caution, or, when the
+//! outcome is not visible yet, Check again. Nothing here connects on its
+//! own; each change starts from a click.
 
-use eframe::egui::{self, Margin, OpenUrl, Ui};
+use eframe::egui::{self, Margin, Ui};
+use polywright_core::Command;
 use polywright_core::capability::ProviderAuth;
-use polywright_core::decision::Door;
 use polywright_core::providers;
-use polywright_core::settings::DEFAULT_MODEL;
-use polywright_core::setup::{ProviderCredential, ProviderReport, SetupReport};
-use polywright_core::{Command, Secret};
+use polywright_core::setup::{KeyOrigin, ProviderCredential, ProviderReport};
 
-use super::{
-    Field, ProjectCtx, WAITING, field_status, group, note, refusal, row_divider, wide_row,
-};
-use crate::icons::{self, Icon};
-use crate::model::setup::ProviderPending;
+use super::{ProjectCtx, WAITING, group, model_override, note, refusal, row_divider};
+use crate::model::setup::{NoteKind, ProviderPending, SetupState};
 use crate::theme::{Text, Tone, colors, control, space};
 use crate::views::Confirm;
-use crate::views::common::door_badge;
+use crate::views::key_form::{KeyFormAction, KeyFormOpts, key_form};
 use crate::views::provider_words::{is_connected, status_text};
-use crate::widgets::{
-    self, Button, Size, link, radio, secret_field, spinner, status_dot, tag, text_field,
-};
+use crate::widgets::{self, Button, Size, radio, spinner, status_dot};
 
 /// The width the default choice keeps at the right of every row.
 const DEFAULT_SLOT: f32 = 92.0;
@@ -50,41 +45,18 @@ pub(crate) const SIGN_OUT: &str = "Sign out";
 /// What a row says while the user finishes signing in, in the browser.
 pub(crate) const WAITING_FOR_SIGN_IN: &str = "Waiting for you to finish signing in…";
 
-/// What the model override says when it is empty.
-pub(crate) const PICKS_MODEL: &str = "PolyWright picks the best model for each job.";
-
-/// What it says when it names a model.
-pub(crate) const USES_MODEL: &str = "The Project Agent uses this model for every job.";
-
 /// What Providers says when the only connection is one it does not list.
 pub(crate) const CONNECTED_ELSEWHERE: &str =
     "The Project Agent is connected through a provider you set up earlier.";
 
-/// The suffix of a model id whose provider may train on what is sent.
-pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
+/// What the default choice means, beside it and under the list.
+pub(crate) const DEFAULT_HINT: &str =
+    "The default provider is tried first when more than one can run a model.";
 
-/// What the data-sharing confirmation says.
-pub(crate) const DATA_SHARING_NOTE: &str = "This model’s provider trains on what you send it. \
-    You can switch back later, but what you sent can’t be taken back.";
-
-/// The button that confirms sharing data with a contributor model.
-pub(crate) const SHARE_DATA: &str = "Use it and share my data";
-
-/// Whether `model` lets its provider train on what is sent to it, which
-/// takes the user's explicit consent.
-pub(crate) fn shares_data(model: &str) -> bool {
-    model.ends_with(CONTRIBUTOR_SUFFIX)
-}
-
-/// The model the user chose to override PolyWright's pick, or empty when
-/// there is none: the reported model, unless it is empty or the legacy
-/// default every older install carries.
-pub(crate) fn model_override(report: &SetupReport) -> &str {
-    let model = report.model.trim();
-    match model == DEFAULT_MODEL {
-        true => "",
-        false => model,
-    }
+/// What a key from an environment variable says instead of Remove: only
+/// unsetting the variable removes it.
+pub(crate) fn env_hint(var: &str) -> String {
+    format!("Set by {var}. Unset it to remove.")
 }
 
 /// Draw Providers & model.
@@ -105,13 +77,30 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>, now: f64) {
             provider(ui, row, any_connected, project);
         }
     });
-    if report.connected && !any_connected {
-        note(ui, CONNECTED_ELSEWHERE);
+    let said = match (any_connected, report.connected) {
+        (true, _) => Some(DEFAULT_HINT),
+        (false, true) => Some(CONNECTED_ELSEWHERE),
+        (false, false) => None,
+    };
+    if let Some(said) = said {
+        // A caption for the card above, closer to it than the next group.
+        ui.add_space(-space::S8);
+        note(ui, said);
         ui.add_space(space::S20);
     }
     group(ui, Some("Model"), |ui| {
-        model(ui, report, project, now);
+        model_override::show(ui, report, project, now);
     });
+}
+
+/// The environment variable `row`'s key comes from, when it does.
+fn env_var(row: &ProviderReport) -> Option<&str> {
+    match &row.state {
+        ProviderCredential::Key {
+            origin: KeyOrigin::Environment(var),
+        } => Some(var),
+        _ => None,
+    }
 }
 
 /// One provider's row: its name and status, what can be done with it, and
@@ -123,9 +112,10 @@ fn provider(
     project: &mut ProjectCtx<'_, '_>,
 ) {
     let pending = project.setup.pending(&row.id);
-    let form = project.ui_state.settings.key_form.as_deref() == Some(row.id.as_str())
-        || pending == Some(ProviderPending::SavingKey);
+    let form = project.ui_state.settings.key_form.as_deref() == Some(row.id.as_str());
+    let setup = project.setup;
     let mut act = None;
+    let mut check = false;
     egui::Frame::NONE
         .inner_margin(Margin::symmetric(space::S16 as i8, space::S12 as i8))
         .show(ui, |ui| {
@@ -137,26 +127,31 @@ fn provider(
                 .spacing(space::S16)
                 .show(
                     ui,
-                    |ui| identity(ui, row, pending),
+                    |ui| check = identity(ui, row, pending, setup),
                     |ui| act = actions(ui, row, (pending, form, any_connected), project),
                 );
         });
     if let Some(command) = act {
         project.out.outbox.push(command);
     }
-    if form {
-        key_form(
-            ui,
-            row,
-            pending == Some(ProviderPending::SavingKey),
-            project,
-        );
+    if check {
+        project.out.outbox.push(Command::LoadSetup);
+    }
+    let entry = providers::entry(&row.id).filter(|_| form);
+    if let Some(entry) = entry {
+        inset(ui, |ui| key_form_for(ui, entry, pending, project));
     }
 }
 
-/// A row's name and, under it, its status: a dot and a short sentence, or
-/// a spinner while something is under way.
-fn identity(ui: &mut Ui, row: &ProviderReport, pending: Option<ProviderPending>) {
+/// A row's name and, under it, its status, or what is under way; where an
+/// environment key comes from; and what came of the row's last command.
+/// Returns whether Check again was pressed.
+fn identity(
+    ui: &mut Ui,
+    row: &ProviderReport,
+    pending: Option<ProviderPending>,
+    setup: &SetupState,
+) -> bool {
     let p = colors(ui);
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = space::S2;
@@ -188,11 +183,41 @@ fn identity(ui: &mut Ui, row: &ProviderReport, pending: Option<ProviderPending>)
             let text = Text::Caption.color(status_text(row), p.text_secondary);
             ui.add(egui::Label::new(text).wrap());
         });
-    });
+        if let Some(var) = env_var(row) {
+            ui.label(Text::Caption.color(env_hint(var), p.text_tertiary));
+        }
+        row_note(ui, row, setup)
+    })
+    .inner
 }
 
-/// A row's buttons, right to left: connect or disconnect, then the
-/// default choice for a connected row. Returns the command a click sends.
+/// What came of the row's last command, in its tone; with Check again
+/// when the outcome is not visible yet. Returns whether that was pressed.
+fn row_note(ui: &mut Ui, row: &ProviderReport, setup: &SetupState) -> bool {
+    let Some(said) = setup.note(&row.id) else {
+        return false;
+    };
+    let p = colors(ui);
+    let color = match said.kind {
+        NoteKind::Refused => p.danger,
+        NoteKind::Caution => p.warning,
+        NoteKind::Info | NoteKind::CheckAgain => p.text_secondary,
+    };
+    ui.add_space(space::S2);
+    ui.add(egui::Label::new(Text::Caption.color(&said.text, color)).wrap());
+    if said.kind != NoteKind::CheckAgain {
+        return false;
+    }
+    let again = Button::secondary("Check again")
+        .size(Size::Small)
+        .loading(setup.loading)
+        .name(format!("Check {} again", row.name));
+    again.show(ui).clicked() && !setup.loading
+}
+
+/// A row's buttons, right to left: the default choice once any provider
+/// is connected, then connect or disconnect. Returns the command a click
+/// sends.
 fn actions(
     ui: &mut Ui,
     row: &ProviderReport,
@@ -217,16 +242,24 @@ fn actions(
         }
         false => None,
     };
+    let idle = pending.is_none();
     let mut command = None;
     match (row.auth, connected) {
+        (ProviderAuth::SignIn, false) if pending == Some(ProviderPending::SigningIn) => {
+            let stop = Button::ghost("Cancel")
+                .size(Size::Small)
+                .name(format!("Stop waiting for {}", row.name));
+            if stop.show(ui).clicked() {
+                project.ui_state.stop_waiting.push(id);
+            }
+        }
         (ProviderAuth::SignIn, false) => {
-            let signing_in = pending == Some(ProviderPending::SigningIn);
             let button = Button::secondary(SIGN_IN)
                 .size(Size::Small)
-                .enabled(!signing_in)
+                .enabled(idle)
                 .name(format!("Sign in to {}", row.name));
-            if button.show(ui).clicked() && !signing_in {
-                command = Some(Command::SignIn(id.clone()));
+            if button.show(ui).clicked() && idle {
+                command = Some(Command::SignIn(id));
             }
         }
         (ProviderAuth::SignIn, true) => {
@@ -234,25 +267,30 @@ fn actions(
                 .size(Size::Small)
                 .loading(pending == Some(ProviderPending::Forgetting))
                 .name(format!("Sign out of {}", row.name));
-            if button.show(ui).clicked() && pending.is_none() {
-                command = Some(Command::SignOut(id.clone()));
+            if button.show(ui).clicked() && idle {
+                command = Some(Command::SignOut(id));
             }
         }
         (_, _) if form => {}
         (_, false) => {
             let button = Button::secondary(ADD_KEY)
                 .size(Size::Small)
+                .enabled(idle)
                 .name(format!("Add a key for {}", row.name));
-            if button.show(ui).clicked() {
-                project.ui_state.settings.key_form = Some(id.clone());
+            if button.show(ui).clicked() && idle {
+                project.ui_state.settings.open_key_form(&id);
             }
         }
+        // A key from the environment is the environment's: only unsetting
+        // the variable removes it, and it is read before a stored key.
+        (_, true) if env_var(row).is_some() => {}
         (_, true) => {
             let replace = Button::secondary(REPLACE_KEY)
                 .size(Size::Small)
+                .enabled(idle)
                 .name(format!("Replace the {} key", row.name));
-            if replace.show(ui).clicked() {
-                project.ui_state.settings.key_form = Some(id.clone());
+            if replace.show(ui).clicked() && idle {
+                project.ui_state.settings.open_key_form(&id);
             }
             command = remove(ui, row, pending, project);
         }
@@ -293,8 +331,8 @@ fn remove(
     (answer == Some(true)).then(|| Command::ForgetKey(row.id.clone()))
 }
 
-/// The radio that makes a connected provider the one the Project Agent
-/// runs on, with a spinner while that is saved.
+/// The radio that makes a connected provider the one tried first, with a
+/// spinner while that is saved.
 fn default_choice(
     ui: &mut Ui,
     row: &ProviderReport,
@@ -304,153 +342,45 @@ fn default_choice(
         spinner(ui, 12.0);
     }
     let name = format!("Use {} by default", row.name);
-    let chosen = radio(ui, row.is_default, "Default", &name).clicked();
+    let chosen = radio(ui, row.is_default, "Default", &name)
+        .on_hover_text(DEFAULT_HINT)
+        .clicked();
     (chosen && !row.is_default && pending.is_none())
         .then(|| Command::SetDefaultProvider(row.id.clone()))
 }
 
-/// The form for a new key, under its row: the masked field, what is wrong
-/// with what was pasted, how to get a key, and Save.
-fn key_form(ui: &mut Ui, row: &ProviderReport, saving: bool, project: &mut ProjectCtx<'_, '_>) {
-    let entry = providers::entry(&row.id);
-    let ui_state = &mut *project.ui_state;
-    let mut save = false;
-    let mut cancel = false;
-    inset(ui, |ui| {
-        let p = colors(ui);
-        ui.spacing_mut().item_spacing.y = space::S8;
-        let hint = format!("Paste your {} API key", row.name);
-        let field = secret_field(
-            ui,
-            &mut ui_state.api_key,
-            &format!("{} API key", row.name),
-            &hint,
-        );
-        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        let key = ui_state.api_key.trim();
-        let problem = providers::key_problem(key);
-        if let Some(problem) = problem.filter(|_| !key.is_empty()) {
-            ui.add(egui::Label::new(Text::Caption.color(problem, p.warning)).wrap());
-        }
-        steps(ui, entry.map_or(&[][..], |entry| entry.steps));
-        ui.horizontal(|ui| {
-            let ready = problem.is_none() && !saving;
-            let button = Button::primary("Save key")
-                .size(Size::Small)
-                .loading(saving)
-                .enabled(ready)
-                .show(ui);
-            save = ready && (button.clicked() || entered);
-            if !saving {
-                cancel = Button::ghost("Cancel").size(Size::Small).show(ui).clicked();
-            }
-            let url = entry.and_then(|entry| entry.key_url);
-            url.iter().for_each(|url| {
-                ui.add_space(space::S8);
-                if link(ui, "Get a key").clicked() {
-                    ui.ctx().open_url(OpenUrl::new_tab(*url));
-                }
-                icons::show(ui, Icon::External, 12.0, p.accent_text);
+/// The key form under its row: the shared form, over this provider's own
+/// draft. Save keeps the draft until the outcome is known, so a refused key
+/// can be tried again; Cancel forgets it.
+fn key_form_for(
+    ui: &mut Ui,
+    entry: &providers::ProviderEntry,
+    pending: Option<ProviderPending>,
+    project: &mut ProjectCtx<'_, '_>,
+) {
+    let saving = pending == Some(ProviderPending::SavingKey);
+    let save_name = format!("Save the {} key", entry.name);
+    let settings = &mut project.ui_state.settings;
+    let draft = settings.key_drafts.entry(entry.id.to_string()).or_default();
+    let opts = KeyFormOpts {
+        save: "Save key",
+        save_name: &save_name,
+        saving,
+        enabled: pending.is_none(),
+        cancel: true,
+        heading: false,
+        refusal: None,
+    };
+    match key_form(ui, entry, draft, opts) {
+        Some(KeyFormAction::Save(key)) => {
+            project.out.outbox.push(Command::StoreProviderKey {
+                provider: entry.id.to_string(),
+                key,
             });
-        });
-    });
-    if save {
-        let key = std::mem::take(&mut ui_state.api_key).trim().to_string();
-        project.out.outbox.push(Command::StoreProviderKey {
-            provider: row.id.clone(),
-            key: Secret::new(key),
-        });
-        ui_state.settings.key_sent = Some(row.id.clone());
-    }
-    if cancel {
-        ui_state.api_key.clear();
-        ui_state.settings.key_form = None;
-    }
-}
-
-/// How to get a key, one numbered step a line.
-fn steps(ui: &mut Ui, steps: &[&str]) {
-    let p = colors(ui);
-    ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = space::S2;
-        for (index, step) in steps.iter().enumerate() {
-            let line = format!("{}. {step}", index + 1);
-            ui.label(Text::Caption.color(line, p.text_tertiary));
+            settings.key_sent = Some(entry.id.to_string());
         }
-    });
-}
-
-/// The model override. Saving one that trains on the user's data is a
-/// one-way door, confirmed first in a popover.
-fn model(ui: &mut Ui, report: &SetupReport, project: &mut ProjectCtx<'_, '_>, now: f64) {
-    let ui_state = &mut *project.ui_state;
-    let field = ui_state.settings.status(Field::Model, now);
-    let current = model_override(report);
-    // The field shows the override until the user edits it, and the edit
-    // until the report catches up with it.
-    let mut draft = ui_state
-        .model_draft
-        .take()
-        .unwrap_or_else(|| current.to_string());
-    let mut save = false;
-    let mut answer = None;
-    let mut closed = false;
-    wide_row(ui, "Model override (advanced)", |ui| {
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 180.0).max(160.0);
-            ui.allocate_ui(egui::vec2(width, control::REGULAR), |ui| {
-                text_field(
-                    ui,
-                    &mut draft,
-                    "Model override",
-                    "Leave empty to let PolyWright choose",
-                );
-            });
-            let name = draft.trim();
-            let button = Button::secondary("Save model")
-                .enabled(name != current)
-                .show(ui);
-            save = button.clicked();
-            field_status(ui, field);
-            let was_open = ui_state.confirm == Some(Confirm::ShareData(name.to_string()));
-            let mut open = was_open;
-            let ask = widgets::Confirm {
-                title: "Use a model that trains on your data?",
-                body: DATA_SHARING_NOTE,
-                confirm: SHARE_DATA,
-                destructive: false,
-            };
-            answer = widgets::confirm_popover(&button, &mut open, ask);
-            closed = was_open && !open;
-        });
-        let p = colors(ui);
-        let says = match draft.trim().is_empty() {
-            true => PICKS_MODEL,
-            false => USES_MODEL,
-        };
-        ui.label(Text::Caption.color(says, p.text_tertiary));
-        if shares_data(draft.trim()) {
-            ui.horizontal(|ui| {
-                tag(ui, "trains on your data", Tone::Warning);
-                door_badge(ui, Door::OneWay);
-            });
-        }
-    });
-    let name = draft.trim().to_string();
-    if closed {
-        ui_state.confirm = None;
-    }
-    if save && shares_data(&name) {
-        ui_state.confirm = Some(Confirm::ShareData(name));
-    } else if save || answer == Some(true) {
-        project.out.outbox.push(Command::SetModel {
-            allow_data_sharing: answer == Some(true),
-            model: name,
-        });
-        ui_state.settings.sent(Field::Model);
-    }
-    if draft != current {
-        ui_state.model_draft = Some(draft);
+        Some(KeyFormAction::Cancel) => settings.close_key_form(),
+        None => {}
     }
 }
 

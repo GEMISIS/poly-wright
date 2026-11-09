@@ -6,15 +6,16 @@
 //! learn, Leviath not checked yet, and again once it has checked Leviath;
 //! the command prints the checked report. The human form says what to do
 //! about each missing piece. `--json` prints one object, the report's fields
-//! between the project's and the version (`git_note` only when there is
-//! one):
+//! between the project's and the version (`git_note` and `model_override`
+//! only when there is one; without a `model_override`, PolyWright picks the
+//! model for each job):
 //!
 //! ```json
 //! {
 //!   "name": "todo-web",
 //!   "root": "/home/me/todo-web",
 //!   "backend": { "state": "ready", "version": "lev 0.6.4" },
-//!   "model": "muse-spark-1.3",
+//!   "model_override": "openai/gpt-4.1",
 //!   "project_state": false,
 //!   "git_repo": false,
 //!   "show_version_control": true,
@@ -121,7 +122,7 @@ impl Listener for SetupWait<'_> {
                 self.reports += 1;
             }
             Event::Refused {
-                subject: Subject::Settings,
+                subject: Subject::Settings | Subject::Provider(_),
                 message,
             } => anyhow::bail!("{message}"),
             Event::Notice {
@@ -207,11 +208,20 @@ pub fn lines(report: &SetupReport) -> String {
         key = connection_line(report.connected),
         backend = backend_text(&report.backend),
         providers = provider_lines(report),
-        model = report.model,
+        model = model_text(report),
         git = git_text(report),
         autonomy = autonomy_text(report),
         commands = commands_line(report),
     )
+}
+
+/// The model the Project Agent uses: the one the user chose, or PolyWright's
+/// pick.
+fn model_text(report: &SetupReport) -> &str {
+    report
+        .model_override
+        .as_deref()
+        .unwrap_or("chosen by PolyWright")
 }
 
 /// A line flagging that agents run commands without asking, when they do;

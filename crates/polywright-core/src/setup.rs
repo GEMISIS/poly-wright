@@ -205,8 +205,11 @@ impl PreferenceChange {
 pub struct SetupReport {
     /// Leviath, which runs specialist tasks.
     pub backend: BackendStatus,
-    /// The model the Project Agent uses.
-    pub model: String,
+    /// The model the user chose for every job, or `None` when PolyWright
+    /// picks (see
+    /// [`UserSettings::model_override`](crate::settings::UserSettings::model_override)).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_override: Option<String>,
     /// Whether the project has a `.polywright/` directory yet.
     pub project_state: bool,
     /// Whether the project folder is the root of a git repository: optional,
@@ -276,7 +279,7 @@ mod tests {
             backend: BackendStatus::Ready {
                 version: "lev 0.6.4".to_string(),
             },
-            model: "muse-spark-1.3".to_string(),
+            model_override: Some("openai/gpt-4.1".to_string()),
             project_state: true,
             git_repo: false,
             show_version_control: true,
@@ -344,6 +347,7 @@ mod tests {
             "commit_landed",
             "show_version_control",
             "connected",
+            "model_override",
             "providers",
             "default_provider",
             "specialists",
@@ -361,6 +365,7 @@ mod tests {
                 panel_storage: PanelStorage::Committed,
                 commit_landed: false,
                 connected: false,
+                model_override: None,
                 providers: Vec::new(),
                 default_provider: "openrouter".to_string(),
                 specialists: Vec::new(),

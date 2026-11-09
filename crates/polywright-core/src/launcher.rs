@@ -74,8 +74,10 @@ pub enum LauncherCommand {
     /// Record that the user finished this version of first-run setup;
     /// answers with [`LauncherEvent::UserSetup`].
     SetOnboarding(u32),
-    /// Store `key` for `provider`; answers with [`LauncherEvent::UserSetup`],
-    /// or a refusal about [`LauncherSubject::ApiKey`].
+    /// Store `key` for `provider`; answers with [`LauncherEvent::UserSetup`].
+    /// Like every provider command, it ends with
+    /// [`LauncherEvent::ProviderDone`] after that report, or a refusal about
+    /// [`LauncherSubject::Provider`] when nothing changed.
     StoreProviderKey {
         /// The provider's id.
         provider: String,
@@ -86,8 +88,7 @@ pub enum LauncherCommand {
     /// [`LauncherEvent::UserSetup`].
     ForgetKey(String),
     /// Sign in to the provider in the browser; answers with
-    /// [`LauncherEvent::UserSetup`], or a refusal about
-    /// [`LauncherSubject::SignIn`].
+    /// [`LauncherEvent::UserSetup`].
     SignIn(String),
     /// Sign out of the provider; answers with [`LauncherEvent::UserSetup`].
     SignOut(String),
@@ -95,8 +96,7 @@ pub enum LauncherCommand {
     /// [`LauncherEvent::UserSetup`].
     SetDefaultProvider(String),
     /// The user confirmed letting specialists use the provider; answers with
-    /// [`LauncherEvent::UserSetup`], and a refusal about
-    /// [`LauncherSubject::Preference`] when Leviath did not take it.
+    /// [`LauncherEvent::UserSetup`].
     LetSpecialistsUse(String),
     /// List what a bug report can hold, with sizes: the system info, the
     /// logs, each crash report, the settings, and, for a project, its
@@ -213,6 +213,15 @@ pub enum LauncherEvent {
         /// Where the user signs in.
         url: String,
     },
+    /// A provider command finished, after the [`LauncherEvent::UserSetup`]
+    /// that shows what it did.
+    ProviderDone {
+        /// The provider's id.
+        provider: String,
+        /// What the user should know although the change took, in plain
+        /// words.
+        note: Option<String>,
+    },
     /// The launcher could not do what was asked.
     Refused {
         /// What it was asked to do.
@@ -242,15 +251,13 @@ pub enum LauncherSubject {
     Reveal,
     /// The launcher's settings, such as the projects folder.
     Settings,
-    /// Storing a provider's API key.
-    ApiKey,
     /// Saving what the user set up: their autonomy level, whether agents
     /// run commands without asking, or that first-run setup is done.
     UserSetup,
-    /// Letting specialists use the named provider.
-    Preference(String),
-    /// Signing in to a provider.
-    SignIn,
+    /// A provider command about the provider with this id: storing or
+    /// forgetting its key, signing in or out, making it the default, or
+    /// letting specialists use it. Nothing changed.
+    Provider(String),
 }
 
 /// What the user has set up, beyond any one project: what the start-up

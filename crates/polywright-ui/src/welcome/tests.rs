@@ -162,16 +162,23 @@ fn checking_gives_up_after_its_timeout() {
     assert_eq!(welcome.stage, Stage::Ready);
 }
 
+/// A refusal about `provider`.
+fn refused(provider: &str, message: &str) -> LauncherEvent {
+    LauncherEvent::Refused {
+        about: LauncherSubject::Provider(provider.to_string()),
+        message: message.to_string(),
+    }
+}
+
 #[test]
-fn refusals_about_the_key_and_settings_are_the_welcome_s() {
+fn refusals_about_a_key_and_settings_are_the_welcome_s() {
     let mut welcome = Welcome::default();
     let mut prefs = Prefs::default();
     welcome.connect.saving = Some("openrouter".to_string());
-    let key = LauncherEvent::Refused {
-        about: LauncherSubject::ApiKey,
-        message: "Not a key.".to_string(),
-    };
-    assert_eq!(welcome.apply(key, &mut prefs), None);
+    assert_eq!(
+        welcome.apply(refused("openrouter", "Not a key."), &mut prefs),
+        None
+    );
     assert_eq!(welcome.connect.saving, None);
     assert_eq!(welcome.connect.refusal.as_deref(), Some("Not a key."));
     let settings = LauncherEvent::Refused {
@@ -185,26 +192,24 @@ fn refusals_about_the_key_and_settings_are_the_welcome_s() {
 }
 
 #[test]
-fn sign_in_and_preference_refusals_are_the_welcome_s_too() {
+fn sign_in_and_preference_refusals_go_beside_what_they_are_about() {
     let mut welcome = Welcome::default();
     let mut prefs = Prefs::default();
     welcome.connect.signing_in = Some("codex".to_string());
-    let sign_in = LauncherEvent::Refused {
-        about: LauncherSubject::SignIn,
-        message: "Not wired.".to_string(),
-    };
-    assert_eq!(welcome.apply(sign_in, &mut prefs), None);
+    assert_eq!(
+        welcome.apply(refused("codex", "Not wired."), &mut prefs),
+        None
+    );
     assert_eq!(welcome.connect.signing_in, None);
     assert_eq!(
         welcome.connect.sign_in_refusal.as_deref(),
         Some("Not wired.")
     );
     welcome.connect.preferring = Some("codex".to_string());
-    let prefer = LauncherEvent::Refused {
-        about: LauncherSubject::Preference("codex".to_string()),
-        message: "Not wired either.".to_string(),
-    };
-    assert_eq!(welcome.apply(prefer, &mut prefs), None);
+    assert_eq!(
+        welcome.apply(refused("codex", "Not wired either."), &mut prefs),
+        None
+    );
     assert_eq!(welcome.connect.preferring, None);
     assert_eq!(
         welcome.connect.prefer_refusal,
@@ -213,22 +218,47 @@ fn sign_in_and_preference_refusals_are_the_welcome_s_too() {
 }
 
 #[test]
-fn a_stored_key_is_connected_once_it_is_found() {
-    let mut ui = ConnectUi {
-        saving: Some("openrouter".to_string()),
-        replacing: true,
-        refusal: Some("old".to_string()),
-        checking: true,
-        ..ConnectUi::default()
+fn a_stored_key_waits_for_its_own_outcome_not_another_report() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    welcome.connect.saving = Some("openrouter".to_string());
+    welcome.connect.replacing = true;
+    welcome.connect.checking = true;
+    answered(&mut welcome, ready_user(), &mut prefs);
+    assert_eq!(
+        welcome.connect.saving.as_deref(),
+        Some("openrouter"),
+        "a task runner check is not the key's answer"
+    );
+    assert!(!welcome.connect.checking);
+    let done = LauncherEvent::ProviderDone {
+        provider: "openrouter".to_string(),
+        note: None,
     };
-    ui.settle(&without_key(ready_user()));
-    assert!(ui.saving.is_none() && !ui.connected && !ui.checking);
-    ui.saving = Some("openrouter".to_string());
-    ui.settle(&ready_user());
-    assert!(ui.connected && ui.saved && !ui.replacing);
-    assert_eq!(ui.refusal, None);
+    assert_eq!(welcome.apply(done, &mut prefs), None);
+    let ui = &welcome.connect;
+    assert!(ui.saving.is_none() && ui.connected && ui.saved && !ui.replacing);
+    assert_eq!(ui.notice, None);
     assert!(ui.key_ready(Some(&ready_user())));
     assert!(!ui.key_ready(None));
+}
+
+#[test]
+fn a_saved_key_the_report_does_not_show_says_so() {
+    let mut welcome = Welcome::default();
+    let mut prefs = Prefs::default();
+    answered(&mut welcome, without_key(ready_user()), &mut prefs);
+    welcome.connect.saving = Some("openrouter".to_string());
+    let done = LauncherEvent::ProviderDone {
+        provider: "openrouter".to_string(),
+        note: None,
+    };
+    welcome.apply(done, &mut prefs);
+    assert!(!welcome.connect.connected);
+    assert_eq!(
+        welcome.connect.notice.as_deref(),
+        Some(crate::model::setup::KEY_NOT_FOUND)
+    );
 }
 
 #[test]

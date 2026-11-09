@@ -945,7 +945,7 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
     let mut signed = Vec::new();
     wait_until("the sign-in", &mut || {
         signed.extend(link.drain());
-        signed.len() == 2
+        signed.len() == 3
     });
     assert_eq!(
         signed[0],
@@ -954,6 +954,7 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         }
     );
     assert!(matches!(signed[1], LauncherEvent::UserSetup(_)));
+    assert!(matches!(signed[2], LauncherEvent::ProviderDone { .. }));
     drop(link);
     thread.join().unwrap();
 }
@@ -1071,16 +1072,28 @@ fn a_failed_command_is_refused_as_what_it_was_about() {
                 provider: "openrouter".to_string(),
                 key: polywright_core::Secret::new("k".to_string()),
             },
-            S::ApiKey,
+            S::Provider("openrouter".to_string()),
         ),
-        (C::SignIn("codex".to_string()), S::SignIn),
-        (C::SignOut("codex".to_string()), S::SignIn),
+        (
+            C::SignIn("codex".to_string()),
+            S::Provider("codex".to_string()),
+        ),
+        (
+            C::SignOut("codex".to_string()),
+            S::Provider("codex".to_string()),
+        ),
         (
             C::LetSpecialistsUse("codex".to_string()),
-            S::Preference("codex".to_string()),
+            S::Provider("codex".to_string()),
         ),
-        (C::ForgetKey("codex".to_string()), S::UserSetup),
-        (C::SetDefaultProvider("codex".to_string()), S::UserSetup),
+        (
+            C::ForgetKey("codex".to_string()),
+            S::Provider("codex".to_string()),
+        ),
+        (
+            C::SetDefaultProvider("codex".to_string()),
+            S::Provider("codex".to_string()),
+        ),
         (C::LoadUserSetup, S::UserSetup),
         (C::CheckTaskRunner, S::UserSetup),
         (

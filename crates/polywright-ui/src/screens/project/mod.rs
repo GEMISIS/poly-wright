@@ -382,6 +382,9 @@ impl ProjectScreen {
     /// undoing it if the worker has stopped.
     pub(crate) fn finish_frame(&mut self) {
         conversation::flush_unsent(&self.model, &mut self.ui_state, &mut self.outbox);
+        for provider in std::mem::take(&mut self.ui_state.stop_waiting) {
+            self.model.setup.stop_waiting(&provider);
+        }
         for command in std::mem::take(&mut self.outbox) {
             self.model.sent(&command);
             if !self.worker.send(command.clone()) {

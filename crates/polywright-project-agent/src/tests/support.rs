@@ -471,6 +471,7 @@ impl CredentialProvider for TestCredentials {
         self.inner.store_for(provider, key)
     }
     fn forget(&self, provider: &str) -> Result<bool, CredentialError> {
+        assert!(!self.fail.has("panic:forget"), "a bug in forgetting a key");
         if self.fail.has("forget") {
             return Err(CredentialError::StoreUnavailable("locked".to_string()));
         }

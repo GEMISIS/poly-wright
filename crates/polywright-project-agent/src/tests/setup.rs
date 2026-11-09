@@ -44,7 +44,10 @@ fn the_setup_report_comes_at_once_then_again_once_the_backend_is_checked() {
     h.send(Command::LoadSetup);
     let first = h.setup();
     assert_eq!(first.backend, BackendStatus::Unknown);
-    assert_eq!(first.model, DEFAULT_MODEL);
+    assert_eq!(
+        first.model_override, None,
+        "the legacy default is no override"
+    );
     assert!(first.project_state);
     assert!(first.git_repo);
     assert_eq!(
@@ -227,11 +230,11 @@ fn a_change_leviath_refuses_is_said_and_the_setup_reported() {
         .inner
         .on_prefer_provider(Err(BackendError::Rejected("no key".to_string())));
     h.send(Command::LetSpecialistsUse("openrouter".to_string()));
+    assert!(h.setup().specialists.is_empty());
     assert_eq!(
-        h.refused(&Subject::Settings),
+        h.refused(&Subject::Provider("openrouter".to_string())),
         polywright_core::provider_commands::not_preferred("openrouter")
     );
-    assert!(h.setup().specialists.is_empty());
     h.stop();
 }
 
@@ -248,7 +251,7 @@ fn settings_changes_are_saved_and_refresh_setup_without_a_probe() {
         allow_data_sharing: false,
     });
     let report = h.setup();
-    assert_eq!(report.model, "muse-spark-2");
+    assert_eq!(report.model_override.as_deref(), Some("muse-spark-2"));
     // The status from the last probe, without probing again.
     assert_eq!(
         report.backend,
@@ -267,6 +270,35 @@ fn settings_changes_are_saved_and_refresh_setup_without_a_probe() {
     );
     assert_eq!(probes(&h), 1);
     assert_eq!(h.count(&|e| matches!(e, Event::DecisionRecorded(_))), 0);
+    h.stop();
+}
+
+#[test]
+fn an_empty_model_clears_the_override() {
+    let mut h = Rig::new(Vec::new())
+        .settings(UserSettings {
+            model: "openai/gpt-4.1".to_string(),
+            ..UserSettings::default()
+        })
+        .start();
+    h.send(Command::LoadSetup);
+    assert_eq!(h.setup().model_override.as_deref(), Some("openai/gpt-4.1"));
+    h.setup();
+    h.send(Command::SetModel {
+        model: "   ".to_string(),
+        allow_data_sharing: false,
+    });
+    assert_eq!(h.setup().model_override, None);
+    assert_eq!(h.rig.settings.inner.load().unwrap().model, "");
+    h.send(Command::SetModel {
+        model: format!(" {DEFAULT_MODEL} "),
+        allow_data_sharing: false,
+    });
+    assert_eq!(
+        h.setup().model_override,
+        None,
+        "the legacy default clears it too"
+    );
     h.stop();
 }
 
@@ -314,7 +346,7 @@ fn a_data_sharing_model_needs_the_users_consent() {
     // The refresh runs on its own task: before or after the decision.
     h.until("the new model's report", &|seen| {
         seen.iter().any(
-            |e| matches!(e, Event::Setup(report) if report.model == "muse-spark-1.3-contributor"),
+            |e| matches!(e, Event::Setup(report) if report.model_override.as_deref() == Some("muse-spark-1.3-contributor")),
         )
     });
     assert_eq!(h.rig.store.inner.load_decisions().unwrap(), vec![decision]);
@@ -404,7 +436,7 @@ fn unreadable_settings_fall_back_to_defaults_with_one_warning() {
                 .to_string(),
         }
     );
-    assert_eq!(h.setup().model, DEFAULT_MODEL);
+    assert_eq!(h.setup().model_override, None);
     h.setup();
     h.send(Command::LoadSetup);
     h.setup();

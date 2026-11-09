@@ -20,8 +20,8 @@ use crate::views::settings_view::autonomy::{
     INTRO, PROJECT_LINK, effective_text, layer_hint, level_name,
 };
 use crate::views::settings_view::general::CHIME;
+use crate::views::settings_view::model_override::{DATA_SHARING_NOTE, SHARE_DATA};
 use crate::views::settings_view::project::{FOLLOW_DEFAULT, NO_CONFIG};
-use crate::views::settings_view::providers::{DATA_SHARING_NOTE, SHARE_DATA};
 use crate::views::settings_view::{Field, FieldStatus, SettingsUi, WAITING};
 
 /// A rig with the Settings dialog open at `section`, whose setup report is

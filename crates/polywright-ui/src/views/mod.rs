@@ -18,6 +18,7 @@ pub(crate) mod editor;
 pub(crate) mod graph;
 pub(crate) mod history;
 pub(crate) mod inbox;
+pub(crate) mod key_form;
 pub(crate) mod landing;
 pub(crate) mod messages;
 pub(crate) mod notices;
@@ -211,8 +212,9 @@ pub(crate) struct UiState {
     pub(crate) conflict: Option<conflict::Sheet>,
     /// The step waiting for its confirmation.
     pub(crate) confirm: Option<Confirm>,
-    /// The API key being entered. Sent as a `Secret` and cleared on save.
-    pub(crate) api_key: String,
+    /// The provider sign-ins, by id, the user stopped waiting for this
+    /// frame; the window applies them to its model after the frame.
+    pub(crate) stop_waiting: Vec<String>,
     /// The model name being edited, once the user has changed it.
     pub(crate) model_draft: Option<String>,
     /// How many pages of earlier messages the user asked to see, beyond the

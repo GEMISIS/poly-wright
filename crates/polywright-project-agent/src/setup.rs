@@ -140,7 +140,7 @@ impl Service {
         let providers = provider_view::reports(&found, &settings.default_provider, &view);
         SetupReport {
             backend,
-            model: settings.model,
+            model_override: settings.model_override().map(str::to_string),
             project_state: self.store.exists(),
             git_repo: self.vcs.is_repo(),
             show_version_control: self.shows_version_control(),
@@ -191,7 +191,9 @@ impl Service {
         if shares && !allow_data_sharing {
             return self.refuse(Subject::Settings, CONTRIBUTOR_REFUSED.to_string());
         }
-        let saved = self.change_settings(&mut |settings| settings.model = model.to_string());
+        // An empty model clears the override: PolyWright picks again.
+        let chosen = model.trim();
+        let saved = self.change_settings(&mut |settings| settings.model = chosen.to_string());
         if saved && shares {
             self.record_decision(&mut self.state(), data_sharing(model));
         }

@@ -22,11 +22,13 @@ pub(crate) mod advanced;
 pub(crate) mod autonomy;
 pub(crate) mod general;
 pub(crate) mod media;
+pub(crate) mod model_override;
 pub(crate) mod notifications;
 pub(crate) mod project;
 pub(crate) mod providers;
 pub(crate) mod workspace;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Margin, Ui, vec2};
@@ -38,7 +40,7 @@ use polywright_core::worker::split_details;
 use super::{Out, UiState, setup_checklist};
 use crate::frame_stats::FrameStats;
 use crate::icons::{self, Icon};
-use crate::model::setup::SetupState;
+use crate::model::setup::{NoteKind, SetupState};
 use crate::prefs::Prefs;
 use crate::screens::settings::SettingsSection;
 use crate::theme::{Text, Tone, colors, space};
@@ -80,6 +82,9 @@ pub(crate) struct SettingsUi {
     /// The provider whose key was just sent, whose form closes once it is
     /// stored and stays open when it is refused.
     pub(crate) key_sent: Option<String>,
+    /// The key being pasted, by provider id: each form has its own, and it
+    /// is forgotten when its form closes. Sent as a `Secret`.
+    pub(crate) key_drafts: BTreeMap<String, String>,
 }
 
 impl SettingsUi {
@@ -89,15 +94,33 @@ impl SettingsUi {
         self.saved = None;
     }
 
+    /// Open `provider`'s key form, closing any other, whose draft is
+    /// forgotten.
+    pub(crate) fn open_key_form(&mut self, provider: &str) {
+        self.close_key_form();
+        self.key_form = Some(provider.to_string());
+    }
+
+    /// Close the open key form and forget its draft.
+    pub(crate) fn close_key_form(&mut self) {
+        if let Some(provider) = self.key_form.take() {
+            self.key_drafts.remove(&provider);
+        }
+    }
+
     /// Settle a pending field once the service has answered: saved, unless
-    /// it refused. A key form whose key was stored closes; one whose key
-    /// was refused stays open to try again.
+    /// it refused. A key form whose key was stored closes, a caution about
+    /// it showing beside its row; one whose key was refused stays open,
+    /// with the key, to try again.
     pub(crate) fn settle(&mut self, setup: &SetupState, now: f64) {
         if let Some(provider) = &self.key_sent
             && setup.pending(provider).is_none()
         {
-            if setup.refusal.is_none() {
-                self.key_form = None;
+            let refused = setup
+                .note(provider)
+                .is_some_and(|note| note.kind == NoteKind::Refused);
+            if !refused {
+                self.close_key_form();
             }
             self.key_sent = None;
         }

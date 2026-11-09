@@ -22,22 +22,24 @@
 //! (where the key lives, the task runner's name and what its check said)
 //! stay in a collapsed Details.
 
-use std::collections::BTreeMap;
+mod state;
 
-use eframe::egui::{self, Align, Key, Layout, Margin, OpenUrl, Rect, Ui, vec2};
-use polywright_core::Secret;
+use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, vec2};
 use polywright_core::capability::ProviderAuth;
 use polywright_core::launcher::{LauncherCommand, UserSetup};
 use polywright_core::provider_commands::{let_specialists_use, let_specialists_use_confirm};
 use polywright_core::providers::{self, ProviderEntry};
-use polywright_core::setup::{BackendStatus, ProviderReport, SpecialistStanding};
+use polywright_core::setup::{BackendStatus, SpecialistStanding};
 
 use crate::icons::{self, Icon};
 use crate::prefs::Prefs;
 use crate::screens::creator::frame::problem;
 use crate::theme::{Text, Tone, colors, radius, space};
-use crate::views::provider_words::{found_title, is_connected, preference_details, status_text};
-use crate::widgets::{self, Button, CardOpts, Size, card, disclosure, link, secret_field, spinner};
+use crate::views::key_form::{KeyFormAction, KeyFormOpts, key_form};
+use crate::views::provider_words::{connection_lines, found_title, preference_details};
+use crate::widgets::{self, Button, CardOpts, Size, card, disclosure, spinner};
+
+pub(crate) use state::ConnectUi;
 
 /// The command that installs the task runner on macOS and Linux: Leviath's
 /// own installer, which needs no Rust toolchain.
@@ -64,106 +66,6 @@ pub(crate) const WAITING_FOR_SIGN_IN: &str = "Waiting for you to finish signing 
 
 /// How long "Copied" shows after the command is copied, in seconds.
 const COPIED_FOR: f64 = 2.0;
-
-/// What the connection cards remember between frames.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct ConnectUi {
-    /// The key being pasted for each API-key provider, by its id. Sent as
-    /// a secret and cleared at once.
-    pub(crate) keys: BTreeMap<String, String>,
-    /// Whether the user asked to connect another way than the one found.
-    pub(crate) replacing: bool,
-    /// The provider whose key is being stored.
-    pub(crate) saving: Option<String>,
-    /// The provider the user is signing in to, in the browser.
-    pub(crate) signing_in: Option<String>,
-    /// Whether the user took the connection found, or made one here.
-    pub(crate) connected: bool,
-    /// Whether the connection was made here, rather than found.
-    pub(crate) saved: bool,
-    /// Why the last key was not taken.
-    pub(crate) refusal: Option<String>,
-    /// Why the last sign-in did not go through.
-    pub(crate) sign_in_refusal: Option<String>,
-    /// Whether the task runner is being checked again.
-    pub(crate) checking: bool,
-    /// When the install command was copied.
-    pub(crate) copied: Option<f64>,
-    /// Whether the task runner's card showed while it was not ready, so
-    /// it stays to say when it is.
-    pub(crate) show_runner: bool,
-    /// The provider whose "Let specialists use" is asking to be confirmed.
-    pub(crate) confirming: Option<String>,
-    /// The provider being added to Leviath's provider preference.
-    pub(crate) preferring: Option<String>,
-    /// Why Leviath did not take that change, and for which provider.
-    pub(crate) prefer_refusal: Option<(String, String)>,
-}
-
-/// Whether `setup` shows `provider` connected.
-fn shows_connected(setup: &UserSetup, provider: &str) -> bool {
-    setup
-        .providers
-        .iter()
-        .any(|row| row.id == provider && is_connected(&row.state))
-}
-
-impl ConnectUi {
-    /// A new report came: a key being stored, or a sign-in under way, is
-    /// connected if the report shows it now, and a check in flight is done.
-    /// A sign-in the report does not show yet keeps waiting, for its grant
-    /// or a refusal.
-    pub(crate) fn settle(&mut self, setup: &UserSetup) {
-        if let Some(provider) = self.saving.take()
-            && shows_connected(setup, &provider)
-        {
-            self.made_here();
-            self.refusal = None;
-        }
-        if let Some(provider) = self.signing_in.take() {
-            match shows_connected(setup, &provider) {
-                true => {
-                    self.made_here();
-                    self.sign_in_refusal = None;
-                }
-                false => self.signing_in = Some(provider),
-            }
-        }
-        self.checking = false;
-        self.preferring = None;
-    }
-
-    /// A connection was made here.
-    fn made_here(&mut self) {
-        self.connected = true;
-        self.saved = true;
-        self.replacing = false;
-    }
-
-    /// The key was not taken, for `message`.
-    pub(crate) fn refused(&mut self, message: String) {
-        self.saving = None;
-        self.refusal = Some(message);
-    }
-
-    /// The sign-in did not go through, for `message`.
-    pub(crate) fn sign_in_refused(&mut self, message: String) {
-        self.signing_in = None;
-        self.sign_in_refusal = Some(message);
-    }
-
-    /// Leviath did not let specialists use `provider`, for `message`.
-    pub(crate) fn prefer_refused(&mut self, provider: String, message: String) {
-        self.preferring = None;
-        self.prefer_refusal = Some((provider, message));
-    }
-
-    /// Whether the model is connected: some provider is, hidden ones
-    /// included, and the user took it.
-    pub(crate) fn key_ready(&self, setup: Option<&UserSetup>) -> bool {
-        self.connected && setup.is_some_and(|setup| setup.connected)
-    }
-}
 
 /// Whether specialists are taken care of: the task runner is ready, or the
 /// user chose to carry on without it.
@@ -272,9 +174,11 @@ pub(crate) fn model_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
         plain(ui, Mark::Checking, "Model connection", body);
         return;
     };
+    // While a key or a sign-in is under way, its choice stays on screen.
+    let busy = ctx.state.saving.is_some() || ctx.state.signing_in.is_some();
     if setup.connected && ctx.state.connected {
         connected(ui, ctx.state.saved);
-    } else if setup.connected && !ctx.state.replacing {
+    } else if setup.connected && !ctx.state.replacing && !busy {
         found(ui, setup, ctx.state);
     } else {
         choices(ui, setup, ctx);
@@ -307,16 +211,15 @@ fn found(ui: &mut Ui, setup: &UserSetup, state: &mut ConnectUi) {
                 state.replacing = true;
             }
         });
-        connection_details(ui, &setup.providers);
+        connection_details(ui, setup);
     });
 }
 
 /// Each shown provider's status, for the Details.
-fn connection_details(ui: &mut Ui, rows: &[ProviderReport]) {
+fn connection_details(ui: &mut Ui, setup: &UserSetup) {
     disclosure(ui, "Details", |ui| {
         let p = colors(ui);
-        for row in rows {
-            let line = format!("{}: {}.", row.name, status_text(row));
+        for line in connection_lines(setup.connected, &setup.providers) {
             ui.add(egui::Label::new(Text::Caption.color(line, p.text_tertiary)).wrap());
         }
         let note = "A key you paste here is saved where Leviath, the task runner, reads it, so \
@@ -345,17 +248,29 @@ fn choices(ui: &mut Ui, setup: &UserSetup, ctx: &mut ConnectCtx<'_>) {
             };
             sent = sent.take().or(command);
         }
+        if let Some(notice) = &state.notice {
+            ui.add_space(space::S12);
+            ui.add(egui::Label::new(Text::Callout.color(notice, colors(ui).text_secondary)).wrap());
+            ui.add_space(space::S4);
+            let again = Button::secondary("Check again")
+                .size(Size::Small)
+                .loading(state.rechecking)
+                .name("Check the connection again");
+            if again.show(ui).clicked() && !state.rechecking {
+                state.rechecking = true;
+                sent = sent.take().or(Some(LauncherCommand::LoadUserSetup));
+            }
+        }
         if setup.connected && state.saving.is_none() && state.signing_in.is_none() {
             ui.add_space(space::S8);
             if Button::ghost("Cancel").size(Size::Small).show(ui).clicked() {
                 state.replacing = false;
                 state.keys.clear();
-                state.refusal = None;
-                state.sign_in_refusal = None;
+                state.trying();
             }
         }
         ui.add_space(space::S8);
-        connection_details(ui, &setup.providers);
+        connection_details(ui, setup);
     });
     if let Some(command) = sent {
         ctx.launcher.push(command);
@@ -378,72 +293,45 @@ fn or_divider(ui: &mut Ui) {
     ui.add_space(space::S12);
 }
 
-/// An API-key provider's choice: the field to paste a key into, what is
-/// wrong with it, where to get one, and Connect. Returns the command
-/// Connect sends.
+/// An API-key provider's choice: the shared key form, which checks the key
+/// as it is pasted. Returns the command Connect sends; the field is
+/// cleared at once.
 fn key_choice(
     ui: &mut Ui,
     entry: &ProviderEntry,
     state: &mut ConnectUi,
 ) -> Option<LauncherCommand> {
-    let p = colors(ui);
-    let saving = state.saving.as_deref() == Some(entry.id);
     let busy = state.saving.is_some() || state.signing_in.is_some();
-    let key = state.keys.entry(entry.id.to_string()).or_default();
-    ui.label(Text::BodyStrong.color(format!("{} API key", entry.name), p.text));
-    let hint = format!("Paste your {} API key", entry.name);
-    let field = secret_field(ui, key, &format!("{} API key", entry.name), &hint);
-    let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-    let trimmed = key.trim().to_string();
-    let wrong = providers::key_problem(&trimmed);
-    if let Some(wrong) = wrong.filter(|_| !trimmed.is_empty()) {
-        ui.add_space(space::S4);
-        ui.add(egui::Label::new(Text::Caption.color(wrong, p.warning)).wrap());
-    }
-    if let Some(why) = &state.refusal {
-        ui.add_space(space::S4);
-        problem(ui, why);
-    }
-    ui.add_space(space::S8);
-    let mut send = false;
-    ui.horizontal(|ui| {
-        let ready = wrong.is_none() && !busy;
-        let connect = Button::primary("Connect")
-            .loading(saving)
-            .enabled(ready || saving)
-            .name(format!("Connect {}", entry.name))
-            .show(ui);
-        send = ready && (connect.clicked() || entered);
-        entry.key_url.iter().for_each(|url| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                icons::show(ui, Icon::External, 12.0, colors(ui).accent_text);
-                if link(ui, "Get a key").clicked() {
-                    ui.ctx().open_url(OpenUrl::new_tab(*url));
-                }
-            });
-        });
-    });
-    disclosure(ui, "How to get a key", |ui| {
-        for (index, step) in entry.steps.iter().enumerate() {
-            let line = format!("{}. {step}", index + 1);
-            ui.label(Text::Caption.color(line, p.text_tertiary));
-        }
-    });
-    if !send {
+    let saving = state.saving.as_deref() == Some(entry.id);
+    let save_name = format!("Connect {}", entry.name);
+    let refusal = state.refusal.clone();
+    let draft = state.keys.entry(entry.id.to_string()).or_default();
+    let opts = KeyFormOpts {
+        save: "Connect",
+        save_name: &save_name,
+        saving,
+        enabled: !busy,
+        cancel: false,
+        heading: true,
+        refusal: refusal.as_deref(),
+    };
+    let Some(KeyFormAction::Save(key)) = key_form(ui, entry, draft, opts) else {
         return None;
-    }
-    let key = std::mem::take(state.keys.entry(entry.id.to_string()).or_default());
+    };
+    draft.clear();
     state.saving = Some(entry.id.to_string());
-    state.refusal = None;
+    state.trying();
     Some(LauncherCommand::StoreProviderKey {
         provider: entry.id.to_string(),
-        key: Secret::new(key.trim().to_string()),
+        key,
     })
 }
 
 /// A sign-in provider's choice: "Sign in with ChatGPT", and while the user
-/// signs in, a spinner and what it waits for. Returns the command the
-/// button sends; the browser opens when the launcher says where.
+/// signs in, a spinner, what it waits for, and Cancel, which stops waiting
+/// (the browser may still finish, and Check again shows it). Returns the
+/// command the button sends; the browser opens when the launcher says
+/// where.
 fn sign_in_choice(
     ui: &mut Ui,
     entry: &ProviderEntry,
@@ -453,6 +341,7 @@ fn sign_in_choice(
     let waiting = state.signing_in.as_deref() == Some(entry.id);
     let busy = state.saving.is_some() || state.signing_in.is_some();
     let mut send = false;
+    let mut stop = false;
     ui.horizontal(|ui| {
         let clicked = Button::secondary(sign_in_label(entry))
             .enabled(!busy)
@@ -463,17 +352,25 @@ fn sign_in_choice(
             ui.add_space(space::S8);
             spinner(ui, 12.0);
             ui.label(Text::Callout.color(WAITING_FOR_SIGN_IN, p.text_secondary));
+            stop = Button::ghost("Cancel")
+                .size(Size::Small)
+                .name(format!("Stop waiting for {}", entry.account_name))
+                .show(ui)
+                .clicked();
         }
     });
     if let Some(why) = &state.sign_in_refusal {
         ui.add_space(space::S4);
         problem(ui, why);
     }
+    if stop {
+        state.stop_waiting();
+    }
     if !send {
         return None;
     }
     state.signing_in = Some(entry.id.to_string());
-    state.sign_in_refusal = None;
+    state.trying();
     Some(LauncherCommand::SignIn(entry.id.to_string()))
 }
 

@@ -160,8 +160,7 @@ impl UserSettings {
     /// when [`UserSettings::model`] is empty or still the legacy
     /// [`DEFAULT_MODEL`] every older install carries.
     pub fn model_override(&self) -> Option<&str> {
-        let model = self.model.trim();
-        (!model.is_empty() && model != DEFAULT_MODEL).then_some(model)
+        override_of(&self.model)
     }
 
     /// Note that PolyWright put `added` into Leviath's provider preference,
@@ -176,6 +175,13 @@ impl UserSettings {
         }
         self.preferred_by_polywright.len() != before
     }
+}
+
+/// The override `model` names, as typed or stored: `None` when it is
+/// empty or the legacy [`DEFAULT_MODEL`], which mean PolyWright picks.
+pub fn override_of(model: &str) -> Option<&str> {
+    let model = model.trim();
+    (!model.is_empty() && model != DEFAULT_MODEL).then_some(model)
 }
 
 /// Whether first-run setup is still to do for a user who finished version

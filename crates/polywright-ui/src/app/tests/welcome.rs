@@ -14,10 +14,12 @@ use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, Rig, Setup, config};
 use crate::detail::{AgentView, DetailLevel};
+use crate::model::setup::{KEY_NOT_FOUND, SIGN_IN_NOT_SEEN, STOPPED_WAITING};
 use crate::tests::fixtures::{
     codex_row, new_user, not_connected, openrouter_left_out, openrouter_row, ready_user, signed_in,
 };
 use crate::theme::Appearance;
+use crate::views::key_form::SAVING_KEY as KEY_SAVING;
 use crate::welcome::connect::{
     INSTALL_COMMAND, INSTALL_COMMAND_WINDOWS, WAITING_FOR_SIGN_IN, install_command,
 };
@@ -376,7 +378,7 @@ fn a_pasted_key_is_checked_sent_as_a_secret_and_connects_once_found() {
     rig.click("Sign in with ChatGPT");
     assert!(rig.launched_all().is_empty(), "one way at a time");
     rig.launcher_says(LauncherEvent::Refused {
-        about: LauncherSubject::ApiKey,
+        about: LauncherSubject::Provider("openrouter".to_string()),
         message: "Leviath didn’t take your OpenRouter key.".to_string(),
     });
     assert!(rig.has_label("Leviath didn’t take your OpenRouter key."));
@@ -391,8 +393,46 @@ fn a_pasted_key_is_checked_sent_as_a_secret_and_connects_once_found() {
         [LauncherCommand::StoreProviderKey { .. }]
     ));
     rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
+    assert!(
+        rig.has_label(KEY_SAVING),
+        "a report alone is not the key's answer"
+    );
+    rig.launcher_says(done("openrouter"));
     assert!(rig.has_label("Model connected"));
     assert!(rig.has_label_containing("You’re connected."));
+}
+
+/// The launcher's word that `provider`'s command finished.
+fn done(provider: &str) -> LauncherEvent {
+    LauncherEvent::ProviderDone {
+        provider: provider.to_string(),
+        note: None,
+    }
+}
+
+#[test]
+fn a_saved_key_the_launcher_cannot_find_says_so_and_checks_again() {
+    let mut rig = connect_step(new_user());
+    rig.type_into(
+        Role::PasswordInput,
+        "OpenRouter API key",
+        "sk-or-v1-0123456789",
+    );
+    rig.click("Connect OpenRouter");
+    rig.launcher_says(LauncherEvent::UserSetup(new_user()));
+    rig.launcher_says(done("openrouter"));
+    assert!(rig.has_label(KEY_NOT_FOUND));
+    assert_eq!(
+        rig.app().welcome.connect.keys["openrouter"],
+        "",
+        "still cleared"
+    );
+    rig.launched_all();
+    rig.click("Check the connection again");
+    rig.click("Check the connection again");
+    assert_eq!(rig.launched_all(), [LauncherCommand::LoadUserSetup]);
+    rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
+    assert!(rig.has_label("We found your OpenRouter key"));
 }
 
 #[test]
@@ -408,7 +448,7 @@ fn signing_in_waits_for_the_browser_and_says_when_it_did_not_finish() {
     rig.launcher_says(LauncherEvent::UserSetup(new_user()));
     assert!(rig.has_label(WAITING_FOR_SIGN_IN), "still waiting");
     rig.launcher_says(LauncherEvent::Refused {
-        about: LauncherSubject::SignIn,
+        about: LauncherSubject::Provider("codex".to_string()),
         message: "The sign-in wasn’t finished.".to_string(),
     });
     assert!(rig.has_label("The sign-in wasn’t finished."));
@@ -421,7 +461,28 @@ fn signing_in_waits_for_the_browser_and_says_when_it_did_not_finish() {
         ..new_user()
     };
     rig.launcher_says(LauncherEvent::UserSetup(signed));
+    rig.launcher_says(done("codex"));
     assert!(rig.has_label("Model connected"));
+}
+
+#[test]
+fn a_sign_in_can_be_stopped_and_one_not_seen_says_so() {
+    let mut rig = connect_step(new_user());
+    rig.click("Sign in with ChatGPT");
+    rig.click("Stop waiting for ChatGPT");
+    assert!(!rig.has_label(WAITING_FOR_SIGN_IN));
+    assert!(rig.has_label(STOPPED_WAITING));
+    assert!(
+        !rig.control("Sign in with ChatGPT")
+            .accesskit_node()
+            .is_disabled(),
+        "never left without a way out"
+    );
+    rig.click("Sign in with ChatGPT");
+    rig.launcher_says(LauncherEvent::UserSetup(new_user()));
+    rig.launcher_says(done("codex"));
+    assert!(rig.has_label(SIGN_IN_NOT_SEEN));
+    assert!(rig.has_label("Check the connection again"));
 }
 
 #[test]
@@ -513,7 +574,7 @@ fn get_connected_lets_specialists_use_a_provider_once_the_user_confirms() {
     );
     rig.launcher_says(LauncherEvent::UserSetup(left_out_user()));
     rig.launcher_says(LauncherEvent::Refused {
-        about: LauncherSubject::Preference("openrouter".to_string()),
+        about: LauncherSubject::Provider("openrouter".to_string()),
         message: "Leviath didn’t take the change.".to_string(),
     });
     assert!(rig.has_label("Leviath didn’t take the change."));
@@ -562,6 +623,7 @@ fn a_missing_key_opens_the_sheet_until_one_is_connected() {
     );
     rig.click("Connect OpenRouter");
     rig.launcher_says(LauncherEvent::UserSetup(ready_user()));
+    rig.launcher_says(done("openrouter"));
     rig.click("Continue");
     assert_eq!(rig.stage(), &Stage::Ready);
 }
