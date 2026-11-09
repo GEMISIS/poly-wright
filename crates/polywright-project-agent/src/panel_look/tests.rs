@@ -591,6 +591,9 @@ fn the_judge_is_told_what_each_component_takes_and_what_a_repair_was_to_fix() {
     assert!(!shapes(&odd, &Catalog::builtin()).contains("view.nothing"));
     assert!(RUBRIC.contains("never ask for it to be made live"));
     assert!(RUBRIC.contains("never to add a pack it carries already"));
+    // Live run A's look argued with a size column's unit, which the table
+    // picks from its largest value on purpose.
+    assert!(RUBRIC.contains("A size column reads in one unit for all its rows"));
 }
 
 #[test]
