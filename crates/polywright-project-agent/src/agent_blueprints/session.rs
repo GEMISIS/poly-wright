@@ -475,9 +475,15 @@ impl Service {
             Some(Choice::Cancel) => return self.cancel_asker(task, &question),
             Some(picked) => picked,
             None => {
-                let message = "That answer isn’t one this question offers; it may have \
-                               changed. Try again."
-                    .to_string();
+                let say: Vec<String> = question
+                    .choices
+                    .iter()
+                    .map(|choice| format!("/approve {}", choice.id))
+                    .collect();
+                let message = format!(
+                    "That answer isn’t one this question offers. Say {}, or /deny to cancel.",
+                    say.join(", ")
+                );
                 self.refuse_with(NoticeLevel::Warning, Subject::Task(task.clone()), message);
                 return self.show_question(task, &question);
             }

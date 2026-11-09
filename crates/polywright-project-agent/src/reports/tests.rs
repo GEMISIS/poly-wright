@@ -65,7 +65,8 @@ fn the_coder_s_answer_is_read_into_its_fields_and_said_in_words() {
         summary: coded(),
         ..TaskResult::default()
     };
-    unit.service.read_report(&record(CODER), &mut result);
+    unit.service
+        .read_report(&record(CODER), &TaskStatus::Succeeded, &mut result);
     let Some(TaskReport::Code(report)) = &result.report else {
         panic!("a code report: {:?}", result.report)
     };
@@ -80,8 +81,24 @@ fn the_coder_s_answer_is_read_into_its_fields_and_said_in_words() {
         summary: prose.to_string(),
         ..TaskResult::default()
     };
-    unit.service.read_report(&record(CODER), &mut plain);
+    unit.service
+        .read_report(&record(CODER), &TaskStatus::Succeeded, &mut plain);
     assert_eq!((plain.summary.as_str(), plain.report), (prose, None));
+}
+
+#[test]
+fn a_cancelled_run_has_no_report_to_read() {
+    let unit = Rig::new(Vec::new()).unit();
+    let mut result = TaskResult {
+        summary: "{\"partial\":".to_string(),
+        ..TaskResult::default()
+    };
+    unit.service
+        .read_report(&record(CODER), &TaskStatus::Cancelled, &mut result);
+    assert_eq!(
+        (result.summary.as_str(), result.report),
+        ("{\"partial\":", None)
+    );
 }
 
 #[test]
@@ -103,7 +120,8 @@ fn a_project_agent_s_answer_is_its_checked_report_and_others_are_left_alone() {
         summary: answer.clone(),
         ..TaskResult::default()
     };
-    unit.service.read_report(&record("tidy"), &mut result);
+    unit.service
+        .read_report(&record("tidy"), &TaskStatus::Succeeded, &mut result);
     assert_eq!(result.summary, "## Tidied");
     assert_eq!(
         result.report,
@@ -114,7 +132,10 @@ fn a_project_agent_s_answer_is_its_checked_report_and_others_are_left_alone() {
         summary: answer.clone(),
         ..TaskResult::default()
     };
-    unit.service
-        .read_report(&record("investigator"), &mut investigated);
+    unit.service.read_report(
+        &record("investigator"),
+        &TaskStatus::Succeeded,
+        &mut investigated,
+    );
     assert_eq!((investigated.summary, investigated.report), (answer, None));
 }

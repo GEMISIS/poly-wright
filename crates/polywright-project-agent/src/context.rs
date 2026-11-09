@@ -179,7 +179,7 @@ impl Service {
     /// task_status gave of each task it asked about since then; beside it,
     /// the pointer each of those reports leaves.
     fn tasks_region(&self, routed: &Routed) -> (Region, Pointers) {
-        let tasks = self.store.load_tasks().unwrap_or_default();
+        let tasks = self.stored_tasks().unwrap_or_default();
         let recent = match routed.all_tasks {
             true => ALL_TASKS,
             false => RECENT_TASKS,

@@ -344,11 +344,13 @@ fn changes(
 
 /// The user's `answer` among `choices`, replacing first: by its word, by its
 /// label, or by the first word of its label (`/approve keep`). Allow
-/// without one of them replaces, a note that names none kept beside it;
-/// Deny cancels.
+/// without a note takes the default, the first; with one, it takes the
+/// option the note starts with (`keep, I edited it`). A note that names none
+/// is no answer, never a replacement. Deny cancels.
 fn choice(choices: &[AnswerChoice], answer: TaskAnswer) -> Option<Choice> {
     let by_word = |word: &str| {
         let word = word.trim().to_lowercase();
+        let word = word.trim_end_matches([',', '.', ':', ';', '!']).to_string();
         choices
             .iter()
             .find(|choice| {
@@ -368,8 +370,11 @@ fn choice(choices: &[AnswerChoice], answer: TaskAnswer) -> Option<Choice> {
         TaskAnswer::Option { id, .. } if id.starts_with(DENY) => Some(Choice::Cancel),
         TaskAnswer::Option { id, .. } => by_word(&id),
         TaskAnswer::Choose { option } => by_word(&option),
-        TaskAnswer::Allow { note: Some(note) } => by_word(&note).or(Some(Choice::Replace)),
-        TaskAnswer::Allow { note: None } => Some(Choice::Replace),
+        TaskAnswer::Allow { note: Some(note) } if !note.trim().is_empty() => {
+            let first = note.split_whitespace().next().unwrap_or_default();
+            by_word(&note).or_else(|| by_word(first))
+        }
+        TaskAnswer::Allow { .. } => Some(Choice::Replace),
     }
 }
 

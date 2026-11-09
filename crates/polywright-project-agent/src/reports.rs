@@ -8,14 +8,24 @@
 //! The fields become the task's [`TaskReport`] and the summary its words.
 
 use polywright_core::report::{CodeReport, TaskReport};
-use polywright_core::task::{TaskRecord, TaskResult};
+use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 
 use crate::live_view::CODER;
 use crate::service::Service;
 
 impl Service {
     /// Read `record`'s answer in `result` into its fields, by its agent.
-    pub(crate) fn read_report(&self, record: &TaskRecord, result: &mut TaskResult) {
+    /// A run that ended in `status` cancelled has no report to read: it was
+    /// stopped before its summary.
+    pub(crate) fn read_report(
+        &self,
+        record: &TaskRecord,
+        status: &TaskStatus,
+        result: &mut TaskResult,
+    ) {
+        if *status == TaskStatus::Cancelled {
+            return;
+        }
         if record.specialist == CODER {
             return read_code(result);
         }

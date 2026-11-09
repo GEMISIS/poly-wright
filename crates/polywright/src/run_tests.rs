@@ -785,6 +785,10 @@ fn reporting() -> FakeService {
             Command::CheckSetup | Command::StoreProviderKey { .. } => {
                 vec![Event::Setup(keyed_report())]
             }
+            Command::CheckAgentBlueprints => vec![Event::AgentBlueprints {
+                rows: Err("Update Leviath".to_string()),
+                installed: None,
+            }],
             _ => Vec::new(),
         },
         Vec::new(),
@@ -900,7 +904,10 @@ fn setup_json_prints_the_service_report() {
     assert_eq!(value["backend"]["state"], "ready");
     assert_eq!(value["connected"], true);
     assert_eq!(value["providers"][0]["id"], "openrouter");
-    assert_eq!(outcome.commands, [Command::CheckSetup]);
+    assert_eq!(
+        outcome.commands,
+        [Command::CheckSetup, Command::CheckAgentBlueprints]
+    );
     assert_eq!(outcome.err, "");
 }
 

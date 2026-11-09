@@ -70,6 +70,8 @@ Type a message and press Enter. While a question is waiting, a plain message
 answers it in your own words.
   /answer N|TEXT   answer the waiting question with option N, or in words
   /approve [NOTE]  let a task do what it asked to, once
+  /approve WORD    answer a task's question with one of its listed words,
+                   such as /approve keep; a bare /approve takes the first
   /approve step    ... and the same for the rest of the task's step
   /approve task    ... and the same for the rest of the task
   /approve all     let agents run commands without asking from now on
@@ -259,6 +261,8 @@ pub struct ChatState {
     finished: BTreeMap<TaskId, TaskStatus>,
     /// Tasks that reported in this session: only these hold a wait open.
     live: BTreeSet<TaskId>,
+    /// Tasks whose agent was said, once.
+    ran_as: BTreeSet<TaskId>,
     turn_running: bool,
     awaiting_turn: bool,
     awaiting: Option<Reply>,
@@ -769,9 +773,13 @@ impl ChatState {
         let finished = self.finished.get(&id) == Some(&record.status)
             && record.disposition == TaskDisposition::Pending;
         let mut text = String::new();
+        // Which agent it runs as, said once, when it becomes known.
+        if let Some(line) = render::runs_as(&record).filter(|_| self.ran_as.insert(id.clone())) {
+            text.push_str(&line);
+        }
         if changed {
             if !(asked || finished) {
-                text = render::task(&record);
+                text.push_str(&render::task(&record));
             }
             if waits_to_land(&record) {
                 // Under its task's line, or alone: it names its task.
@@ -788,6 +796,10 @@ impl ChatState {
 
     fn tasks_listed(&mut self, records: Vec<TaskRecord>) -> String {
         for record in records {
+            // The listing says each task's agent already.
+            if record.runs_as.is_some() {
+                self.ran_as.insert(record.id.clone());
+            }
             self.tasks.insert(record.id.clone(), record);
         }
         if self.take_reply(&Reply::Tasks) {
@@ -834,10 +846,22 @@ impl ChatState {
         } else {
             format!("\n  For longer: {}.", wider.join(", "))
         };
+        let words = render::answer_words(&pending.options);
+        let prompt = match words.is_empty() {
+            true => prompt,
+            // The words below say what its option lines would.
+            false => prompt.split("\nOptions:").next().unwrap_or(prompt),
+        };
+        let how = match words.is_empty() {
+            true => format!(
+                "/approve [NOTE] lets it go ahead{once}; /deny [NOTE] refuses.",
+                once = if tool { " once" } else { "" }
+            ),
+            false => words,
+        };
         let text = format!(
-            "task {} needs your input{door}: {prompt}\n  /approve [NOTE] lets it go ahead{once}; /deny [NOTE] refuses.{more}\n",
+            "task {} needs your input{door}: {prompt}\n  {how}{more}\n",
             render::short_id(&pending.task.0),
-            once = if tool { " once" } else { "" },
         );
         self.inputs.push(pending);
         self.block(text)

@@ -962,7 +962,7 @@ impl Service {
         // next, are not the agent's. What the agent reported in its
         // answer's fields are read before PolyWright adds to its summary.
         self.hold_floor(&mut record, &mut result);
-        self.read_report(&record, &mut result);
+        self.read_report(&record, &status, &mut result);
         // What its agents made only to check their work never lands.
         self.clear_scratch(&record);
         // What its run handed back joins the workspace's changes as items.

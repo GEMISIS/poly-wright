@@ -600,6 +600,79 @@ fn a_task_streams_its_status_until_it_ends() {
 }
 
 #[test]
+fn a_question_with_its_own_options_says_how_to_answer_each() {
+    let mut state = open();
+    let printed = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "polywright.blueprint.polywright-coder".to_string(),
+        prompt: "The Coder agent was changed. Replace it, or keep yours?\nDeny cancels the \
+                 task.\nOptions:\n- Replace\n- Keep mine\nApprove chooses \"Replace\""
+            .to_string(),
+        door: Door::OneWay,
+        options: vec![
+            AnswerChoice::new("replace", "Replace"),
+            AnswerChoice::new("keep", "Keep mine"),
+        ],
+    });
+    assert_eq!(
+        printed,
+        "task #abc123 needs your input (a one-way door: hard to undo): The Coder agent was \
+         changed. Replace it, or keep yours?\nDeny cancels the task.\n  Answer with one of these \
+         (/approve alone is /approve replace):\n    /approve replace — Replace\n    /approve keep \
+         — Keep mine\n    /deny — cancel the task\n"
+    );
+    // A word is sent as the note, which the service reads as the answer.
+    let request = sent(state.plan(Input::Approve(Some("keep".to_string()))));
+    assert!(matches!(
+        request.command,
+        Command::AnswerTask {
+            answer: TaskAnswer::Allow { note: Some(_) },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn the_agent_a_task_runs_as_is_said_once() {
+    let mut state = open();
+    let mut record = running("task_abc123");
+    assert!(
+        !state
+            .apply(Event::TaskUpdated(Box::new(record.clone())))
+            .contains("runs")
+    );
+    record.runs_as = Some("installed blueprint polywright-coder@b78931f5477e".to_string());
+    let said = state.apply(Event::TaskUpdated(Box::new(record.clone())));
+    assert!(
+        said.starts_with(
+            "task #abc123 runs as installed blueprint polywright-coder@b78931f5477e\n"
+        ),
+        "{said}"
+    );
+    assert!(
+        !state
+            .apply(Event::TaskUpdated(Box::new(record)))
+            .contains("runs")
+    );
+    let mut inline = running("task_other1");
+    inline.runs_as = Some("inline: its graph was adjusted".to_string());
+    let said = state.apply(Event::TaskUpdated(Box::new(inline.clone())));
+    assert!(
+        said.starts_with("task #other1 runs inline: its graph was adjusted\n"),
+        "{said}"
+    );
+    // Listed tasks already said it with their list.
+    let mut listed = running("task_listed");
+    listed.runs_as = Some("inline: x".to_string());
+    state.apply(Event::Tasks(vec![listed.clone()]));
+    assert!(
+        !state
+            .apply(Event::TaskUpdated(Box::new(listed)))
+            .contains("runs")
+    );
+}
+
+#[test]
 fn a_task_asking_for_input_needs_the_user() {
     let mut state = open();
     state.expect(Wait::Settle);

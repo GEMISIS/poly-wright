@@ -13,15 +13,85 @@ fn project() -> Project {
     }
 }
 
-/// A service that answers CheckSetup with `report`.
+/// A service that answers CheckSetup with `report`, and Leviath keeping no
+/// blueprints.
 fn answering(report: SetupReport) -> FakeService {
+    answering_agents(report, Err("Update Leviath".to_string()))
+}
+
+/// A service that answers CheckSetup with `report`, and CheckAgentBlueprints
+/// with `rows`.
+fn answering_agents(report: SetupReport, rows: Result<Vec<AgentBlueprint>, String>) -> FakeService {
     FakeService::new(
         move |command| match command {
             Command::CheckSetup => vec![Event::Setup(report.clone())],
+            // The answer to an install, which nobody asked for, comes first.
+            Command::CheckAgentBlueprints => vec![
+                Event::AgentBlueprints {
+                    rows: Ok(Vec::new()),
+                    installed: Some("polywright-coder".to_string()),
+                },
+                Event::AgentBlueprints {
+                    rows: rows.clone(),
+                    installed: None,
+                },
+            ],
             _ => Vec::new(),
         },
         Vec::new(),
     )
+}
+
+fn blueprint(agent: &str, state: BlueprintState, kept: bool) -> AgentBlueprint {
+    AgentBlueprint {
+        name: format!("polywright-{}", agent.to_lowercase()),
+        agent: agent.to_string(),
+        state,
+        kept,
+        installed_version: None,
+        installed_digest: None,
+        changes: Vec::new(),
+    }
+}
+
+fn standing() -> Vec<AgentBlueprint> {
+    vec![
+        blueprint("Coder", BlueprintState::Modified, true),
+        blueprint("Designer", BlueprintState::Current, false),
+        blueprint("Tester", BlueprintState::Outdated, false),
+        blueprint("Writer", BlueprintState::Missing, false),
+        blueprint("Scout", BlueprintState::Foreign, false),
+    ]
+}
+
+#[test]
+fn setup_says_each_agent_that_is_not_current() {
+    let service = answering_agents(ready_report(), Ok(standing()));
+    let outcome = run_on(&service, false);
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.ends_with(
+            "  Autonomy: Balanced (your default)\n  Agent:    Coder: changed outside PolyWright \
+             (kept)\n  Agent:    Tester: update available\n  Agent:    Scout: not installed by \
+             PolyWright\n"
+        ),
+        "{}",
+        outcome.out
+    );
+    assert!(!outcome.out.contains("Designer") && !outcome.out.contains("Writer"));
+}
+
+#[test]
+fn the_json_report_lists_where_each_agent_stands_when_leviath_says() {
+    let outcome = run_on(&answering_agents(bare_report(), Ok(standing())), true);
+    outcome.result.unwrap();
+    let value: serde_json::Value = serde_json::from_str(&outcome.out).unwrap();
+    assert_eq!(value["agents"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        value["agents"][0],
+        serde_json::json!({"name": "polywright-coder", "state": "modified", "kept": true})
+    );
+    assert_eq!(value["agents"][3]["state"], "missing");
 }
 
 struct Outcome {
@@ -195,7 +265,8 @@ fn the_json_report_carries_a_git_note_and_the_project_level() {
     report.git_note = Some("inside the repository at /work".to_string());
     report.autonomy = AutonomyLevel::Autonomous;
     report.autonomy_from_project = true;
-    let value: serde_json::Value = serde_json::from_str(&render_json(&project(), &report)).unwrap();
+    let value: serde_json::Value =
+        serde_json::from_str(&render_json(&project(), &report, None)).unwrap();
     assert_eq!(value["git_note"], "inside the repository at /work");
     assert_eq!(value["autonomy"], "autonomous");
     assert_eq!(value["autonomy_from_project"], true);
@@ -209,6 +280,10 @@ fn checking(checked: SetupReport) -> FakeService {
     FakeService::new(
         move |command| match command {
             Command::CheckSetup => vec![Event::Setup(quick.clone())],
+            Command::CheckAgentBlueprints => vec![Event::AgentBlueprints {
+                rows: Err("Update Leviath".to_string()),
+                installed: None,
+            }],
             _ => Vec::new(),
         },
         vec![Step::Emit(vec![Event::Setup(checked)])],
@@ -225,7 +300,7 @@ fn setup_waits_for_the_report_with_leviath_checked() {
         "{}",
         outcome.out
     );
-    assert_eq!(service.waits.get(), 2);
+    assert_eq!(service.waits.get(), 3);
 }
 
 #[test]
@@ -340,6 +415,39 @@ fn a_stopped_service_fails_before_and_after_the_request() {
         outcome.result.unwrap_err().to_string(),
         headless::SERVICE_STOPPED
     );
+}
+
+#[test]
+fn a_service_that_stops_before_or_while_the_agents_are_read_fails_the_command() {
+    // Stopped while the agents are awaited.
+    let report = ready_report();
+    let service = FakeService::new(
+        move |command| match command {
+            Command::CheckSetup => vec![Event::Setup(report.clone())],
+            _ => Vec::new(),
+        },
+        vec![Step::Stop],
+    );
+    let outcome = run_on(&service, false);
+    assert_eq!(
+        outcome.result.unwrap_err().to_string(),
+        headless::SERVICE_STOPPED
+    );
+    // Stopped right after the report, so the agents cannot even be asked.
+    let service = answering(ready_report());
+    let link = service.link();
+    let err = run(
+        &project(),
+        false,
+        &link,
+        &|| {
+            service.wait();
+            service.stop();
+        },
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(err.unwrap_err().to_string(), headless::SERVICE_STOPPED);
 }
 
 #[test]

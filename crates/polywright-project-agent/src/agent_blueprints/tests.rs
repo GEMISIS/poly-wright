@@ -58,11 +58,31 @@ fn an_answer_is_read_by_its_word_its_label_or_its_first_word() {
             },
             Some(Choice::Keep),
         ),
+        // A note that names no option is no answer, never a replacement.
         (
             TaskAnswer::Allow {
                 note: Some("looks good".to_string()),
             },
-            Some(Choice::Replace),
+            None,
+        ),
+        (
+            TaskAnswer::Allow {
+                note: Some("kep".to_string()),
+            },
+            None,
+        ),
+        // One that starts with an option's word is that answer.
+        (
+            TaskAnswer::Allow {
+                note: Some("keep, I edited the prompt".to_string()),
+            },
+            Some(Choice::Keep),
+        ),
+        (
+            TaskAnswer::Allow {
+                note: Some("update all 2 agents".to_string()),
+            },
+            Some(Choice::All),
         ),
         (
             TaskAnswer::Choose {
