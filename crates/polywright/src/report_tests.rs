@@ -682,16 +682,21 @@ const FAKE_KEY: &str = "MUSE-fake-7f3a9c2e1b";
 
 #[test]
 fn the_stored_keys_are_whichever_the_credentials_hold() {
+    use polywright_backend::CredentialProvider;
     use polywright_backend::fake::FakeCredentials;
-    let none = FakeCredentials::new(None);
-    assert!(stored_keys(&none).is_empty());
-    let one = FakeCredentials::new(Some(Secret::new(FAKE_KEY.to_string())));
-    let keys = stored_keys(&one);
+    let credentials = FakeCredentials::new(None);
+    assert!(stored_keys(&credentials).is_empty());
+    for provider in ["openrouter", "meta"] {
+        credentials
+            .store_for(provider, &Secret::new(format!("{FAKE_KEY}-{provider}")))
+            .unwrap();
+    }
+    let keys = stored_keys(&credentials);
     let exposed: Vec<&str> = keys.iter().map(Secret::expose).collect();
     assert_eq!(
         exposed,
-        [FAKE_KEY, FAKE_KEY],
-        "PolyWright's own, then Leviath's"
+        [format!("{FAKE_KEY}-meta"), format!("{FAKE_KEY}-openrouter")],
+        "every provider's, hidden ones included"
     );
 }
 

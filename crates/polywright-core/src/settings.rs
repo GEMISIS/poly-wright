@@ -13,17 +13,6 @@ use crate::files;
 use crate::panel::PanelStorage;
 use crate::providers;
 
-/// Where the API key comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CredentialSource {
-    /// Share Leviath's key through the OS credential store (the default).
-    #[default]
-    Leviath,
-    /// Keep a separate key for PolyWright.
-    PolyWright,
-}
-
 /// The model PolyWright's own agents use by default.
 pub const DEFAULT_MODEL: &str = "muse-spark-1.3";
 
@@ -44,12 +33,6 @@ pub struct UserSettings {
     /// The default autonomy level for projects that do not set their own.
     #[serde(default)]
     pub autonomy: AutonomyLevel,
-    /// Where the single legacy key came from, from before the provider
-    /// catalog. Nothing sets it any more: it is read only so an older
-    /// install's choice still applies to the legacy key lookup, and is never
-    /// written back.
-    #[serde(default, skip_serializing)]
-    pub credentials: CredentialSource,
     /// The model the Project Agent uses.
     #[serde(default = "default_model")]
     pub model: String,
@@ -132,7 +115,6 @@ impl Default for UserSettings {
     fn default() -> Self {
         Self {
             autonomy: AutonomyLevel::default(),
-            credentials: CredentialSource::default(),
             model: default_model(),
             effort: default_effort(),
             projects_folder: None,

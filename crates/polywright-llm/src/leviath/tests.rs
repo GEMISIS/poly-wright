@@ -28,9 +28,7 @@ fn request(models: &[&str]) -> TurnRequest {
         context: Vec::new(),
         history: vec![TurnItem::user("hi")],
         tools: Vec::new(),
-        model: "legacy-model".to_string(),
         models: models.iter().map(|model| model.to_string()).collect(),
-        input_types: Vec::new(),
         blobs: BlobSource::default(),
         effort: None,
         max_output_tokens: Some(100),
@@ -47,10 +45,12 @@ fn reasoner(providers: &[Arc<FakeProvider>], order: &[&str]) -> LeviathReasoner 
 }
 
 fn built(providers: &[Arc<FakeProvider>], order: &[&str]) -> Built {
+    let registry = registry(providers);
     Built {
-        registry: Arc::new(registry(providers)),
-        defaults: defaults(order),
+        defaults: ordered(defaults(order), &registry),
+        registry: Arc::new(registry),
         secrets: Vec::new(),
+        connected: true,
     }
 }
 
@@ -102,13 +102,16 @@ async fn a_turn_streams_its_reply_from_the_first_candidate() {
 }
 
 #[tokio::test]
-async fn a_turn_with_no_ranked_models_runs_on_the_legacy_model() {
-    let openrouter = Arc::new(FakeProvider::new("openrouter", &["legacy-model"]));
-    openrouter.script(reply("ok"));
+async fn a_turn_naming_no_model_has_no_model() {
+    let openrouter = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
     let reasoner = reasoner(&[Arc::clone(&openrouter)], &[]);
     let (sink, _) = recording();
-    reasoner.turn(request(&[]), sink).await.unwrap();
-    assert_eq!(openrouter.requests()[0].model, "legacy-model");
+    let error = reasoner.turn(request(&[]), sink).await.unwrap_err();
+    assert_eq!(
+        error,
+        ReasonerError::NoModel("the turn named no model to run on".to_string())
+    );
+    assert!(openrouter.requests().is_empty());
 }
 
 #[tokio::test]
@@ -342,7 +345,7 @@ async fn no_connected_provider_asks_the_user_to_connect_one() {
         .unwrap_err();
     assert_eq!(
         error,
-        ReasonerError::NoCredentials(providers::connect_sentence())
+        ReasonerError::NoCredentials(NOT_CONNECTED.to_string())
     );
 }
 
@@ -395,6 +398,23 @@ fn candidates_follow_the_users_order_then_polywrights_ranking() {
             "zeta/model-a",
             "openrouter/model-b",
         ]
+    );
+}
+
+#[test]
+fn with_no_provider_order_the_default_provider_leads() {
+    let providers = [
+        Arc::new(FakeProvider::new("openrouter", &["model-a"])),
+        Arc::new(FakeProvider::new("codex", &["model-a"])),
+    ];
+    let registry = registry(&providers);
+    let defaults = ModelDefaults {
+        provider: "codex".to_string(),
+        ..ModelDefaults::default()
+    };
+    assert_eq!(
+        ordered(defaults, &registry).provider_order,
+        ["codex", "openrouter"]
     );
 }
 
@@ -594,24 +614,23 @@ fn every_secret_is_scrubbed_from_every_kind_of_error() {
     }
 }
 
-/// A builder that counts what it is asked, and fails or panics on demand.
+/// A builder that counts what it is asked, and fails on demand.
 #[derive(Default)]
 struct Counting {
     built: AtomicUsize,
     forgotten: AtomicUsize,
     fails: bool,
-    panics: bool,
     registry: Vec<Arc<FakeProvider>>,
 }
 
 impl Build for Counting {
-    fn built(&self) -> Result<Arc<Built>, ReasonerError> {
+    fn built(&self) -> BoxFuture<'_, Result<Arc<Built>, ReasonerError>> {
         self.built.fetch_add(1, Ordering::SeqCst);
-        assert!(!self.panics, "the registry exploded");
-        match self.fails {
+        let built = match self.fails {
             true => Err(ReasonerError::Unavailable("no registry".to_string())),
             false => Ok(Arc::new(built(&self.registry, &[]))),
-        }
+        };
+        Box::pin(std::future::ready(built))
     }
 
     fn forget(&self) {
@@ -656,23 +675,27 @@ async fn a_registry_that_cannot_be_built_fails_the_turn() {
         }),
     };
     let (sink, _) = recording();
-    let error = failing
-        .turn(request(&["model-a"]), Arc::clone(&sink))
-        .await
-        .unwrap_err();
+    let error = failing.turn(request(&["model-a"]), sink).await.unwrap_err();
     assert_eq!(error, ReasonerError::Unavailable("no registry".to_string()));
+}
 
-    let panicking = LeviathReasoner {
-        build: Arc::new(Counting {
-            panics: true,
-            ..Counting::default()
-        }),
+#[tokio::test]
+async fn a_keyless_local_provider_alone_asks_the_user_to_connect_one() {
+    let ollama = Arc::new(FakeProvider::new("ollama", &["model-a"]));
+    let mut alone = built(&[ollama], &[]);
+    alone.connected = false;
+    let reasoner = LeviathReasoner {
+        build: Arc::new(Fixed(Arc::new(alone))),
     };
-    let error = panicking
+    let (sink, _) = recording();
+    let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
         .unwrap_err();
-    assert!(matches!(error, ReasonerError::Bug(_)), "{error:?}");
+    assert_eq!(
+        error,
+        ReasonerError::NoCredentials(NOT_CONNECTED.to_string())
+    );
 }
 
 #[tokio::test]

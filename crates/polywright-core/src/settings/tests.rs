@@ -16,7 +16,6 @@ fn poison<T>(mutex: &Mutex<T>) {
 fn custom() -> UserSettings {
     UserSettings {
         autonomy: AutonomyLevel::Autonomous,
-        credentials: CredentialSource::Leviath,
         model: "muse-spark-1.3-contributor".to_string(),
         effort: "high".to_string(),
         projects_folder: Some(PathBuf::from("/work/projects")),
@@ -70,7 +69,6 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
         settings,
         UserSettings {
             autonomy: AutonomyLevel::Balanced,
-            credentials: CredentialSource::Leviath,
             model: DEFAULT_MODEL.to_string(),
             effort: "low".to_string(),
             projects_folder: None,
@@ -129,9 +127,10 @@ fn first_run_setup_is_due_until_this_version_is_finished() {
 }
 
 #[test]
-fn the_retired_key_source_is_read_but_never_written() {
-    let settings: UserSettings = toml::from_str("credentials = \"poly_wright\"").unwrap();
-    assert_eq!(settings.credentials, CredentialSource::PolyWright);
+fn the_retired_key_source_still_loads_and_is_never_written() {
+    let settings: UserSettings =
+        toml::from_str("credentials = \"poly_wright\"\nmodel = \"m\"").unwrap();
+    assert_eq!(settings.model, "m");
     let text = toml::to_string(&settings).unwrap();
     assert!(!text.contains("credentials"), "{text}");
 }

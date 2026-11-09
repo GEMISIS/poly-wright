@@ -29,12 +29,8 @@ use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindDef, KindId};
 use polywright_core::landing::FileChange as Landed;
 use polywright_core::manifest::ProjectManifest;
-use polywright_core::settings::{
-    CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
-};
-use polywright_core::setup::{
-    BackendStatus, CredentialStatus, KeyOrigin, PreferenceChange, SetupReport,
-};
+use polywright_core::settings::{MemorySettingsStore, SettingsError, SettingsStore, UserSettings};
+use polywright_core::setup::{BackendStatus, KeyOrigin, PreferenceChange, SetupReport};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{
     ItemStore, MemoryStateStore, StateStore, StoreError, TranscriptRecord,
@@ -449,18 +445,6 @@ pub(crate) struct TestCredentials {
 }
 
 impl CredentialProvider for TestCredentials {
-    fn status(&self, source: CredentialSource) -> CredentialStatus {
-        self.inner.status(source)
-    }
-    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
-        self.inner.key(source)
-    }
-    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
-        if self.fail.has("store") {
-            return Err(CredentialError::StoreUnavailable("locked".to_string()));
-        }
-        self.inner.store(key)
-    }
     fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
         self.inner.provider_status(provider)
     }
@@ -1390,7 +1374,7 @@ impl Rig {
                 fail: Failures::default(),
             }),
             credentials: Arc::new(TestCredentials {
-                inner: FakeCredentials::new(Some(Secret::new("sk-test".to_string()))),
+                inner: FakeCredentials::new(None),
                 fail: Failures::default(),
             }),
             backend: Arc::new(TestBackend {

@@ -36,6 +36,7 @@ use leviath_providers::responses::reasoning;
 use leviath_providers::{
     ContentBlock, InferenceRequest, Message, MessageContent, Provider, flatten_tool_turns,
 };
+use leviath_runtime::pipeline::with_effort;
 use polywright_backend::{ToolSpec, TurnItem, TurnRequest, region_text};
 use serde_json::Value;
 
@@ -106,13 +107,17 @@ pub(crate) fn inference_request(
         true => STAGE_TEMPERATURE,
         false => 0.0,
     };
-    let extra = request
+    // The effort in this provider's own spelling for this model, as a
+    // Leviath stage sends it; nothing for a model that takes no such control.
+    let effort = request
         .effort
         .as_deref()
-        .and_then(|effort| Effort::parse(effort.trim()))
-        .map(|effort| provider.effort_extra(model, effort))
-        .filter(Value::is_object)
-        .unwrap_or(Value::Null);
+        .and_then(|effort| Effort::parse(effort.trim()));
+    let params = with_effort(serde_json::Map::new(), provider, model, effort);
+    let extra = match params.is_empty() {
+        true => Value::Null,
+        false => Value::Object(params),
+    };
 
     let mut built = InferenceRequest {
         system,

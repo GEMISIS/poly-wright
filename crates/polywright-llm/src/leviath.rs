@@ -1,11 +1,13 @@
 //! The [`Reasoner`] on Leviath's own provider implementations, in process.
 //!
-//! A turn runs on a Leviath [`ProviderRegistry`]: the providers the user has
-//! connected, each with the request shape, streaming, reasoning replay and
-//! media handling a Leviath run uses. The request names its models best
-//! first, bare (`claude-sonnet-5.5`) or pinned to a provider
-//! (`openrouter/claude-sonnet-5.5`); [`route`] turns them into candidates,
-//! one per provider that serves each model, in the user's provider order.
+//! A turn runs on a Leviath [`ProviderRegistry`] built from the user's own
+//! credentials ([`LeviathReasoner::new`]): the providers they have connected,
+//! each with the request shape, streaming, reasoning replay and media
+//! handling a Leviath run uses. The request names its models best first,
+//! bare (`claude-sonnet-5.5`) or pinned to a provider
+//! (`openrouter/claude-sonnet-5.5`); Leviath's own resolver
+//! ([`resolve_stage_candidates_named`]) turns them into candidates, one per
+//! provider that serves each model, in the user's provider order.
 //!
 //! The turn tries the candidates in order. Before anything has reached the
 //! sink, a failure that another route could answer moves the turn to the
@@ -24,22 +26,26 @@
 //! chunk. A Stop at any of those points ends the turn within
 //! [`CANCEL_POLL`], keeping the reply text that had arrived.
 //!
-//! Every error message is scrubbed of every secret the registry was built
-//! with before it leaves this module.
+//! Every error message is scrubbed of every key and token the user's
+//! credentials hold before it leaves this module.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use leviath_core::names::{ModelId, ModelRef};
 use leviath_providers::{FailureKind, ProviderError, UnavailableReason};
-use leviath_runtime::pipeline::model_key;
+use leviath_runtime::pipeline::{Candidate, model_key, resolve_stage_candidates_named};
+use leviath_runtime::spec::graph::ModelChoice;
 use leviath_runtime::{ModelDefaults, ProviderRegistry};
 use polywright_backend::{
-    BoxFuture, CancelToken, Reasoner, ReasonerError, TurnItem, TurnOutcome, TurnRequest, TurnSink,
+    BoxFuture, CancelToken, CredentialProvider, Reasoner, ReasonerError, TurnItem, TurnOutcome,
+    TurnRequest, TurnSink,
 };
 use polywright_core::{Secret, providers};
 
 use crate::leviath::stream::Turn;
 
+mod build;
 mod request;
 mod stream;
 
@@ -50,22 +56,36 @@ const CANCEL_POLL: Duration = Duration::from_millis(20);
 /// What replaces a secret wherever a message might echo it.
 const REDACTED: &str = "[redacted]";
 
-/// What a turn runs on: the registry, the user's model defaults, and every
-/// secret the registry was built with, to scrub from error messages.
+/// The stage name Leviath's resolver reports the Project Agent's turns
+/// under.
+const STAGE: &str = "project agent";
+
+/// What a turn says when no provider holds a key or a sign-in. The words
+/// that say how to connect one are the caller's to add, from the providers
+/// the UI shows.
+pub(crate) const NOT_CONNECTED: &str = "no model provider is connected";
+
+/// What a turn runs on: the registry, the user's model defaults, every
+/// secret the user's credentials hold, and whether any provider is really
+/// connected.
 pub(crate) struct Built {
     /// The connected providers.
     registry: Arc<ProviderRegistry>,
-    /// The user's provider order and model defaults.
+    /// The user's provider order and model defaults, every registered
+    /// provider in the order ([`ordered`]).
     defaults: ModelDefaults,
-    /// Every key and token the providers hold.
+    /// Every key and token the credentials hold, to scrub from errors.
     secrets: Vec<Secret>,
+    /// Whether any provider holds a key or a sign-in. A keyless local
+    /// provider that merely answers its port does not count: with nothing
+    /// else, the user is asked to connect one.
+    connected: bool,
 }
 
 /// Where a reasoner gets what it runs on.
 pub(crate) trait Build: Send + Sync {
-    /// The registry and defaults to run the next turn on. Called on the
-    /// blocking pool: building one may read the credential store.
-    fn built(&self) -> Result<Arc<Built>, ReasonerError>;
+    /// The registry and defaults to run the next turn on.
+    fn built(&self) -> BoxFuture<'_, Result<Arc<Built>, ReasonerError>>;
 
     /// Drop whatever is kept between turns, so the next one builds afresh.
     fn forget(&self);
@@ -75,8 +95,8 @@ pub(crate) trait Build: Send + Sync {
 struct Fixed(Arc<Built>);
 
 impl Build for Fixed {
-    fn built(&self) -> Result<Arc<Built>, ReasonerError> {
-        Ok(Arc::clone(&self.0))
+    fn built(&self) -> BoxFuture<'_, Result<Arc<Built>, ReasonerError>> {
+        Box::pin(std::future::ready(Ok(Arc::clone(&self.0))))
     }
 
     /// Nothing is read, so there is nothing to read again.
@@ -89,18 +109,38 @@ pub struct LeviathReasoner {
 }
 
 impl LeviathReasoner {
+    /// A reasoner on the providers `credentials` hold
+    /// ([`CredentialProvider::secrets`]), scrubbing every one of their keys
+    /// and tokens ([`CredentialProvider::all_keys`]) from the errors it
+    /// reports.
+    ///
+    /// Nothing is read until the first turn, and then on the blocking pool.
+    /// What is built is kept for the turns that follow, and built again when
+    /// the credentials change (read again each turn when that is cheap),
+    /// after [`Reasoner::forget_credentials`], or after a provider rejects
+    /// its key.
+    pub fn new(credentials: Arc<dyn CredentialProvider>) -> Self {
+        Self {
+            build: Arc::new(build::Live::new(credentials)),
+        }
+    }
+
     /// A reasoner on `registry`, routing by `defaults`, scrubbing each of
-    /// `secrets` from every error it reports.
+    /// `secrets` from every error it reports. Every registered provider
+    /// counts as connected.
     pub fn with_registry(
         registry: ProviderRegistry,
         defaults: ModelDefaults,
         secrets: Vec<Secret>,
     ) -> Self {
+        let connected = !registry.provider_names().is_empty();
+        let defaults = ordered(defaults, &registry);
         Self {
             build: Arc::new(Fixed(Arc::new(Built {
                 registry: Arc::new(registry),
                 defaults,
                 secrets,
+                connected,
             }))),
         }
     }
@@ -134,8 +174,7 @@ impl LeviathReasoner {
         sink: &TurnSink,
         turn: &mut Turn,
     ) -> Result<TurnOutcome, ReasonerError> {
-        let build = Arc::clone(&self.build);
-        let built = joined(tokio::task::spawn_blocking(move || build.built()).await)??;
+        let built = self.build.built().await?;
         let ended = attempt(request, sink, turn, &built).await;
         if matches!(ended, Err(ReasonerError::Unauthorized(_))) {
             // Wrong, revoked or replaced: read again next turn.
@@ -167,17 +206,18 @@ async fn attempt(
     turn: &mut Turn,
     built: &Built,
 ) -> Result<TurnOutcome, ReasonerError> {
-    let registry = &built.registry;
-    if registry.provider_names().is_empty() {
-        return Err(ReasonerError::NoCredentials(providers::connect_sentence()));
+    if !built.connected {
+        return Err(ReasonerError::NoCredentials(NOT_CONNECTED.to_string()));
     }
-    let models = match request.models.is_empty() {
-        true => vec![request.model.clone()],
-        false => request.models.clone(),
-    };
-    let candidates = route(&models, &needs(request), built);
+    if request.models.is_empty() {
+        return Err(ReasonerError::NoModel(
+            "the turn named no model to run on".to_string(),
+        ));
+    }
+    let registry = &built.registry;
+    let candidates = route(&request.models, &needs(request), built);
     if candidates.is_empty() {
-        return Err(no_model(registry, &models));
+        return Err(no_model(registry, &request.models));
     }
     let mut first: Option<ReasonerError> = None;
     for candidate in candidates {
@@ -216,76 +256,57 @@ async fn attempt(
     Err(first.expect("every candidate that moved on left its error"))
 }
 
-/// A provider and the model id to ask it for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Candidate {
-    /// The provider's registered name.
-    pub(crate) provider: String,
-    /// The model, as that provider spells it.
-    pub(crate) model: String,
-}
-
-/// The candidates for `models`, best first. Each model in order, on each
-/// provider that serves it, in the user's provider order and then by
-/// PolyWright's ranking; a `provider/model` reference to a registered
-/// provider is pinned to it. Candidates whose model takes every type in
-/// `needs` move ahead of the rest, in an otherwise stable order, so an
-/// attached picture lands on a model that can see it when one is listed.
+/// The candidates for `models`, best first, as Leviath's resolver orders
+/// them: each model in order, on each provider that serves it in the user's
+/// provider order, then Leviath's own failover chain; a `provider/model`
+/// reference to a registered provider is pinned to it. Candidates whose
+/// model takes every type in `needs` move ahead of the rest, in an otherwise
+/// stable order, so an attached picture lands on a model that can see it
+/// when one is listed. Only candidates a registered provider serves, or the
+/// request pinned, are kept.
 pub(crate) fn route(models: &[String], needs: &[String], built: &Built) -> Vec<Candidate> {
     let registry = &built.registry;
-    let order = provider_order(registry, &built.defaults);
-    let mut candidates: Vec<Candidate> = Vec::new();
-    let mut add = |candidate: Candidate| {
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
+    let choice = ModelChoice {
+        models: models
+            .iter()
+            .filter_map(|model| model_ref(model, registry))
+            .collect(),
+        allow_user_default: false,
+        ..ModelChoice::default()
     };
-    for model in models {
-        if let Some((pinned, rest)) = model.split_once('/')
-            && let Some(provider) = registry.get(pinned)
-        {
-            add(Candidate {
-                provider: pinned.to_string(),
-                model: provider
-                    .serves_model(model_key(rest))
-                    .unwrap_or_else(|| rest.to_string()),
-            });
-            continue;
-        }
-        for name in &order {
-            if let Some(served) = registry
-                .get(name)
-                .and_then(|provider| provider.serves_model(model_key(model)))
-            {
-                add(Candidate {
-                    provider: name.clone(),
-                    model: served,
-                });
-            }
-        }
-    }
-    let needs: Vec<String> = needs.iter().filter(|n| *n != "*/*").cloned().collect();
-    if needs.is_empty() {
-        return candidates;
-    }
-    let (seeing, blind): (Vec<Candidate>, Vec<Candidate>) =
-        candidates.into_iter().partition(|candidate| {
-            registry
-                .get(&candidate.provider)
-                .is_some_and(|provider| provider.mime(&candidate.model).covers(&needs))
-        });
-    seeing.into_iter().chain(blind).collect()
+    resolve_stage_candidates_named(STAGE, &choice, None, &built.defaults, registry, needs)
+        .into_iter()
+        .filter(|candidate| {
+            let Some(provider) = registry.get(&candidate.provider) else {
+                return false;
+            };
+            let pinned = format!("{}/{}", candidate.provider, candidate.model);
+            models.contains(&pinned) || provider.serves_model(model_key(&candidate.model)).is_some()
+        })
+        .collect()
 }
 
-/// Every registered provider, the user's order first and the rest by
-/// PolyWright's ranking.
-fn provider_order(registry: &ProviderRegistry, defaults: &ModelDefaults) -> Vec<String> {
-    let mut order: Vec<String> = defaults
-        .provider_order
-        .iter()
-        .filter(|name| registry.has(name))
-        .cloned()
-        .collect();
+/// `model` as Leviath names it: pinned when it starts with a registered
+/// provider's name, and otherwise bare, a gateway's `vendor/model` id
+/// included. `None` for a name Leviath would refuse.
+fn model_ref(model: &str, registry: &ProviderRegistry) -> Option<ModelRef> {
+    match model.split_once('/') {
+        Some((provider, _)) if registry.has(provider) => ModelRef::parse(model).ok(),
+        _ => ModelId::new(model).ok().map(|model| ModelRef {
+            provider: None,
+            model,
+        }),
+    }
+}
+
+/// `defaults` with every provider in `registry` in its provider order: the
+/// user's order as written, then the rest by PolyWright's ranking. A bare
+/// model name may land on any connected provider, the user's first.
+pub(crate) fn ordered(mut defaults: ModelDefaults, registry: &ProviderRegistry) -> ModelDefaults {
+    let mut order = defaults.provider_order.clone();
+    if order.is_empty() && !defaults.provider.is_empty() {
+        order.push(defaults.provider.clone());
+    }
     let mut rest: Vec<String> = registry
         .provider_names()
         .into_iter()
@@ -294,7 +315,8 @@ fn provider_order(registry: &ProviderRegistry, defaults: &ModelDefaults) -> Vec<
         .collect();
     rest.sort_by(|a, b| (providers::tier(a), a).cmp(&(providers::tier(b), b)));
     order.extend(rest);
-    order
+    defaults.provider_order = order;
+    defaults
 }
 
 /// The types of every stored part the request carries: those in its context

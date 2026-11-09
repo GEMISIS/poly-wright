@@ -1,35 +1,16 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::io;
 use std::path::Path;
 
 use polywright_backend::fake::{FakeBackend, FakeCredentials, FakeLander, ScriptedReasoner};
 use polywright_backend::{AgentDefinition, BackendStatus, CredentialProvider};
 use polywright_core::Secret;
-use polywright_core::settings::{CredentialSource, UserSettings};
+use polywright_core::settings::UserSettings;
 use polywright_core::store::MemoryStateStore;
 use polywright_core::task::ChangedFile;
 use polywright_core::vcs::VcsError;
 use polywright_testkit::tracing_guard;
 
 use super::*;
-
-/// An environment holding only the variables given.
-struct Vars(BTreeMap<&'static str, &'static str>);
-
-impl Env for Vars {
-    fn current_dir(&self) -> io::Result<PathBuf> {
-        Err(io::Error::other("not used"))
-    }
-
-    fn var(&self, key: &str) -> Option<String> {
-        self.0.get(key).map(|value| (*value).to_string())
-    }
-
-    fn names(&self) -> Vec<String> {
-        self.0.keys().map(|key| (*key).to_string()).collect()
-    }
-}
 
 /// Version control that is never asked anything here.
 struct NoVcs;
@@ -113,20 +94,18 @@ struct Calls {
     landers: Vec<(PathBuf, PathBuf)>,
     settings_files: Vec<PathBuf>,
     backends: Vec<LeviathConfig>,
-    base_urls: Vec<String>,
     /// Whether the reasoner got the very credentials and settings the
     /// service holds, read back through them.
     reasoner_settings: Vec<UserSettings>,
 }
 
 /// Build with recording makers, and return the parts and the calls.
-fn build_with(env: &dyn Env, settings_path: Option<PathBuf>) -> (ServiceParts, Calls) {
-    build_landing(env, settings_path, Some(PathBuf::from("/data/landing")))
+fn build_with(settings_path: Option<PathBuf>) -> (ServiceParts, Calls) {
+    build_landing(settings_path, Some(PathBuf::from("/data/landing")))
 }
 
 /// [`build_with`], keeping landings in `landing_dir`.
 fn build_landing(
-    env: &dyn Env,
     settings_path: Option<PathBuf>,
     landing_dir: Option<PathBuf>,
 ) -> (ServiceParts, Calls) {
@@ -162,18 +141,15 @@ fn build_landing(
         Arc::new(FakeBackend::new(BackendStatus::Unknown, Vec::new()))
     };
     let reasoner = |creds: Arc<dyn CredentialProvider>,
-                    settings: Arc<dyn SettingsStore>,
-                    url: String|
+                    settings: Arc<dyn SettingsStore>|
      -> Arc<dyn Reasoner> {
         let mut calls = calls.borrow_mut();
-        calls.base_urls.push(url);
         calls.reasoner_settings.push(settings.load().unwrap());
-        assert!(creds.key(CredentialSource::Leviath).is_ok());
+        assert!(creds.provider_key("openrouter").is_ok());
         Arc::new(ScriptedReasoner::new(Vec::new()))
     };
     let parts = build(
         project(),
-        env,
         Makers {
             store: &store,
             vcs: &vcs,
@@ -196,9 +172,8 @@ fn build_landing(
 
 #[test]
 fn every_part_is_made_for_the_project_root() {
-    let env = Vars(BTreeMap::from([(BASE_URL_ENV, " http://127.0.0.1:9/v1 ")]));
     let path = PathBuf::from("/config/dev.polywright.app/settings.toml");
-    let (parts, calls) = build_with(&env, Some(path.clone()));
+    let (parts, calls) = build_with(Some(path.clone()));
 
     assert_eq!(
         parts.surroundings.projects,
@@ -229,17 +204,16 @@ fn every_part_is_made_for_the_project_root() {
             .find(&polywright_core::TaskId("t".to_string()))
             .is_none()
     );
-    assert_eq!(calls.base_urls, ["http://127.0.0.1:9/v1"]);
     assert_eq!(calls.reasoner_settings[0].model, "from-the-file");
     assert_eq!(parts.catalog, catalog());
-    assert!(parts.credentials.key(CredentialSource::Leviath).is_ok());
+    assert!(parts.credentials.provider_key("openrouter").is_ok());
     assert!(!parts.vcs.is_repo());
     assert!(!parts.store.exists());
 }
 
 #[test]
 fn without_a_data_folder_workspaces_go_in_the_temporary_folder() {
-    let (_parts, calls) = build_landing(&Vars(BTreeMap::new()), None, None);
+    let (_parts, calls) = build_landing(None, None);
     let temporary = std::env::temp_dir().join(TEMPORARY_LANDING);
     let (root, landing) = &calls.landers[0];
     assert_eq!(root, &project().root);
@@ -253,27 +227,10 @@ fn without_a_data_folder_workspaces_go_in_the_temporary_folder() {
 #[test]
 fn without_a_config_dir_settings_live_in_memory() {
     let _trace = tracing_guard();
-    let (parts, calls) = build_with(&Vars(BTreeMap::new()), None);
+    let (parts, calls) = build_with(None);
     assert!(calls.settings_files.is_empty());
     assert_eq!(parts.settings.load().unwrap(), UserSettings::default());
     assert_eq!(calls.reasoner_settings, [UserSettings::default()]);
-    assert_eq!(calls.base_urls, [DEFAULT_BASE_URL]);
-}
-
-#[test]
-fn a_blank_base_url_is_the_default() {
-    assert_eq!(base_url(&Vars(BTreeMap::new())), DEFAULT_BASE_URL);
-    assert_eq!(
-        base_url(&Vars(BTreeMap::from([(BASE_URL_ENV, "  ")]))),
-        DEFAULT_BASE_URL
-    );
-    assert_eq!(
-        base_url(&Vars(BTreeMap::from([(
-            BASE_URL_ENV,
-            "https://example.test/v1"
-        )]))),
-        "https://example.test/v1"
-    );
 }
 
 #[test]
@@ -295,5 +252,4 @@ fn the_test_doubles_answer_as_documented() {
     assert!(vcs.changed_files(None, "b").is_err());
     assert!(vcs.show("base", "b").is_err());
     assert!(vcs.remove_worktree(here).is_err());
-    assert!(Vars(BTreeMap::new()).current_dir().is_err());
 }

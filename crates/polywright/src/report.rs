@@ -43,7 +43,6 @@ use polywright_core::diagnostics::{
 };
 use polywright_core::item::projected::{conversation_title, cut};
 use polywright_core::profile::Profile;
-use polywright_core::settings::CredentialSource;
 use polywright_core::store::FsStateStore;
 use polywright_core::store::{CONVERSATIONS_DIR, MANIFEST_FILE, StateStore, WORKSPACE_FILE};
 use polywright_leviath::Rage;
@@ -101,14 +100,11 @@ pub struct ReportParts {
     pub keys: Arc<KeyReader>,
 }
 
-/// Every legacy single key `credentials` holds: PolyWright's own, and Leviath's it
-/// shares, whichever are there. Only ever handed to a [`Redactor`], never
-/// logged.
+/// Every key and sign-in token `credentials` holds, for every provider,
+/// hidden ones included ([`CredentialProvider::all_keys`]). Only ever handed
+/// to a [`Redactor`], never logged.
 pub fn stored_keys(credentials: &dyn CredentialProvider) -> Vec<Secret> {
-    [CredentialSource::PolyWright, CredentialSource::Leviath]
-        .into_iter()
-        .filter_map(|source| credentials.key(source).ok())
-        .collect()
+    credentials.all_keys()
 }
 
 impl SystemFacts {

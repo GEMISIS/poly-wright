@@ -277,16 +277,11 @@ pub struct TurnRequest {
     pub history: Vec<TurnItem>,
     /// The tools the agent may call.
     pub tools: Vec<ToolSpec>,
-    /// The model to use. The legacy head of [`TurnRequest::models`], kept
-    /// until every caller reads the ranked list; it will be removed.
-    pub model: String,
-    /// The models to try, best first. Empty until callers fill it, in which
-    /// case only [`TurnRequest::model`] applies.
+    /// The models to try, best first, each bare (`claude-sonnet-5.5`) or
+    /// pinned to a provider (`openrouter/claude-sonnet-5.5`). What each one
+    /// takes, and so whether a stored part goes as its bytes or as its
+    /// stand-in, is the serving provider's to say.
     pub models: Vec<String>,
-    /// The mime patterns the model takes, such as `image/*`, as Leviath's
-    /// catalog describes it. A stored part of a type outside them is sent as
-    /// its stand-in text; when this is empty, every one is.
-    pub input_types: Vec<String>,
     /// Where stored parts' bytes come from.
     pub blobs: BlobSource,
     /// The reasoning effort, such as `low`.

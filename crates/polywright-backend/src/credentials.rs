@@ -1,11 +1,11 @@
 //! Finding the model API key.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use polywright_core::Secret;
-use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{CredentialStatus, KeyOrigin, ProviderCredential};
+use polywright_core::setup::{KeyOrigin, ProviderCredential};
 
 /// Why a key could not be read or stored.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -56,6 +56,9 @@ pub struct ProviderSecrets {
     /// Whether reading this again is cheap (no consent prompt, no program
     /// started), so a caller may reread rather than cache.
     pub reread_cheaply: bool,
+    /// Leviath's shared cache of what each provider's listing said about its
+    /// models, when there is a Leviath data folder to hold one.
+    pub capability_cache: Option<PathBuf>,
 }
 
 /// Hears, in a sentence the user can read, that a read from the OS
@@ -63,22 +66,13 @@ pub struct ProviderSecrets {
 /// user to allow it.
 pub type SlowRead = Arc<dyn Fn(String) + Send + Sync>;
 
-/// Finds and stores the model API key. Every method may touch the OS
-/// credential store, which can show a consent prompt, so call it only from
-/// the worker, never the UI thread.
+/// Finds and stores each model provider's credential. Every method may touch
+/// the OS credential store, which can show a consent prompt, so call it only
+/// from the worker, never the UI thread.
 ///
-/// The single-account methods ([`status`](Self::status), [`key`](Self::key),
-/// [`store`](Self::store)) are deprecated for removal: the per-provider
-/// methods below replace them. The new methods have defaults, so an
-/// implementor keeps compiling while it moves over.
+/// Every method has a default that knows nothing, so an implementor names
+/// only what it can answer.
 pub trait CredentialProvider: Send + Sync {
-    /// Where the key is, or what is missing, for `source`.
-    fn status(&self, source: CredentialSource) -> CredentialStatus;
-    /// The key for `source`.
-    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError>;
-    /// Store `key` as PolyWright's own. Sharing it with specialists is
-    /// Leviath's to keep: it goes through Leviath's own settings, never here.
-    fn store(&self, key: &Secret) -> Result<(), CredentialError>;
     /// What is set up for `provider`. Missing unless the implementor knows.
     fn provider_status(&self, provider: &str) -> ProviderCredential {
         ProviderCredential::Missing {
@@ -125,21 +119,7 @@ mod tests {
 
     struct Quiet;
 
-    impl CredentialProvider for Quiet {
-        fn status(&self, source: CredentialSource) -> CredentialStatus {
-            CredentialStatus {
-                source,
-                found: None,
-                detail: String::new(),
-            }
-        }
-        fn key(&self, _: CredentialSource) -> Result<Secret, CredentialError> {
-            Err(CredentialError::Missing(String::new()))
-        }
-        fn store(&self, _: &Secret) -> Result<(), CredentialError> {
-            Ok(())
-        }
-    }
+    impl CredentialProvider for Quiet {}
 
     #[test]
     fn a_provider_that_never_prompts_announces_nothing() {
@@ -147,9 +127,8 @@ mod tests {
         let sink = Arc::clone(&heard);
         let announce: SlowRead = Arc::new(move |text| sink.lock().unwrap().push(text));
         Quiet.announce_slow_reads(Arc::clone(&announce));
-        let _ = Quiet.status(CredentialSource::Leviath);
-        let _ = Quiet.key(CredentialSource::Leviath);
-        let _ = Quiet.store(&Secret::new("k".to_string()));
+        let _ = Quiet.provider_status("openrouter");
+        let _ = Quiet.provider_key("openrouter");
         assert!(heard.lock().unwrap().is_empty());
         // What it was handed still hears what is said to it.
         announce("reading".to_string());

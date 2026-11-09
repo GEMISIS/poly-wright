@@ -8,10 +8,7 @@ use leviath_core::mime::registry::MimeRow;
 use polywright_core::Secret;
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
-use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{
-    BackendStatus, CredentialStatus, KeyOrigin, PreferenceChange, ProviderPreference,
-};
+use polywright_core::setup::{BackendStatus, KeyOrigin, PreferenceChange, ProviderPreference};
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
@@ -743,22 +740,27 @@ impl Reasoner for ScriptedReasoner {
     }
 }
 
-/// A [`CredentialProvider`] holding one key in memory.
+/// A [`CredentialProvider`] holding keys in memory, by provider.
 pub struct FakeCredentials {
-    key: Mutex<Option<Secret>>,
-    stored: Mutex<Vec<Secret>>,
     announce: Mutex<Option<crate::SlowRead>>,
     by_provider: Mutex<std::collections::BTreeMap<String, Secret>>,
 }
 
 impl FakeCredentials {
-    /// Credentials that find `key`, or none.
+    /// Credentials that hold `key` for the default provider, or nothing.
     pub fn new(key: Option<Secret>) -> Self {
+        let by_provider = key
+            .map(|key| {
+                (
+                    polywright_core::providers::DEFAULT_PROVIDER.to_string(),
+                    key,
+                )
+            })
+            .into_iter()
+            .collect();
         Self {
-            key: Mutex::new(key),
-            stored: Mutex::new(Vec::new()),
             announce: Mutex::new(None),
-            by_provider: Mutex::new(std::collections::BTreeMap::new()),
+            by_provider: Mutex::new(by_provider),
         }
     }
 
@@ -781,51 +783,9 @@ impl FakeCredentials {
             .map(|announce| announce(text.to_string()))
             .is_some()
     }
-
-    /// Every key stored so far.
-    pub fn stored(&self) -> Vec<Secret> {
-        self.stored
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    }
-
-    fn current(&self) -> Option<Secret> {
-        self.key.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
 }
 
 impl CredentialProvider for FakeCredentials {
-    fn status(&self, source: CredentialSource) -> CredentialStatus {
-        match self.current() {
-            Some(_) => CredentialStatus {
-                source,
-                found: Some(KeyOrigin::Environment("FAKE_KEY".to_string())),
-                detail: "a fake key".to_string(),
-            },
-            None => CredentialStatus {
-                source,
-                found: None,
-                detail: "no fake key".to_string(),
-            },
-        }
-    }
-
-    fn key(&self, source: CredentialSource) -> Result<Secret, CredentialError> {
-        let _ = source;
-        self.current()
-            .ok_or_else(|| CredentialError::Missing("no fake key".to_string()))
-    }
-
-    fn store(&self, key: &Secret) -> Result<(), CredentialError> {
-        self.stored
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(key.clone());
-        *self.key.lock().unwrap_or_else(|e| e.into_inner()) = Some(key.clone());
-        Ok(())
-    }
-
     fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
         use polywright_core::setup::ProviderCredential;
         match self.per_provider().contains_key(provider) {
