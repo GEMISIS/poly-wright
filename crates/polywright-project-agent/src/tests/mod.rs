@@ -32,6 +32,7 @@ mod jobs_resume;
 mod jobs_unit;
 mod kind_agents;
 pub(crate) mod kinds;
+mod kinds_first;
 mod landed_project;
 pub(crate) mod lander;
 mod landing;

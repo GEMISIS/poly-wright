@@ -49,13 +49,13 @@ binds = [{ region = "autonomy" }]
 [[graph.inputs]]
 name = "request"
 type = { kind = "text", multiline = true }
-description = "The design the user accepted: what the project is, its workflow and its agents, in the user's words."
+description = "The design the user accepted: what the project is, its workflow and its agents, in the user's words. When adding kinds to a project: the panel request that needs them, and the project's kinds."
 binds = [{ region = "request" }]
 
 [[graph.inputs]]
 name = "sketch"
 type = { kind = "text", multiline = true }
-description = "The kinds the Project Creator proposed, as JSON: the sketch the model starts from."
+description = "The kinds the Project Creator proposed, as JSON: the sketch the model starts from. When adding kinds to a project: only the new kinds, by id."
 binds = [{ region = "sketch" }]
 
 [[graph.inputs]]
@@ -96,6 +96,10 @@ system_prompt = """
 You design a project's model: its kinds of items, as structured data.
 `request` is what the user accepted; `sketch` the kinds the Project Creator
 proposed, which you start from; `contracts` what each part can hold.
+When `task` asks you to add kinds to a project that has some, `sketch`
+names only the new ones and your model lists only them: the project's
+kinds, listed in `request`, stay as they are, and a new kind links to one
+by its id. check_model checks your model beside them.
 When `findings` lists what a review found, fix every one of them.
 
 Write the model as {"kinds": [...]}, each kind as `sketch` writes them:

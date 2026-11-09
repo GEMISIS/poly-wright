@@ -33,25 +33,25 @@
 //! the same part (one that is no repair) starts a fresh loop.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::path::Path;
+use std::sync::{Arc, MutexGuard};
 
 use panel_spec::contract::{Contract, ContractError, ContractRef};
 use panel_spec::slice::{ModelSlice, PartStatus, SliceItem, SlicePart};
 use polywright_context::bus::Changed;
 use polywright_core::conversation::{MessageContent, NoticeTone, Role};
-use polywright_core::files::write_atomic;
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::AnimationSpec;
 use polywright_core::kind::animation::files as animation;
 use polywright_core::kind::animation::job::AnimationAsk;
 use polywright_core::task::{ItemPlan, TaskRecord, TaskStatus};
-use polywright_core::{ConversationId, MARKER_DIR, TaskId};
+use polywright_core::{ConversationId, TaskId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::conversation::Queued;
 use crate::designing::Ready;
+use crate::ledger::Ledger;
 use crate::service::Service;
 use crate::setup_flow::setup_args;
 use crate::tasks::Launch;
@@ -176,41 +176,27 @@ pub(crate) fn ledger_key(item: &ItemKey, slot: &str) -> String {
 /// restart and a cap is never reset by one.
 #[derive(Debug)]
 pub(crate) struct Repairs {
-    /// The file.
-    path: PathBuf,
-    /// The entries, read from the file when the project opened.
-    held: Mutex<BTreeMap<String, Repair>>,
+    /// The entries, by [`ledger_key`] ([`crate::ledger`]).
+    ledger: Ledger<BTreeMap<String, Repair>>,
 }
 
 impl Repairs {
     /// The ledger of the project at `root`; empty when the file is missing
     /// or can't be read.
     pub(crate) fn new(root: &Path) -> Self {
-        let path = root.join(MARKER_DIR).join(REPAIRS_FILE);
-        let held = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
         Self {
-            path,
-            held: Mutex::new(held),
+            ledger: Ledger::new(root, REPAIRS_FILE, "the repairs"),
         }
     }
 
     /// The entries, locked.
     fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Repair>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+        self.ledger.lock()
     }
 
-    /// Keep `held` in the file. One that can't be written is said in the
-    /// log: the entries still hold in memory until the app closes.
+    /// Keep `held` in the file.
     fn save(&self, held: &BTreeMap<String, Repair>) {
-        let saved = serde_json::to_vec_pretty(held)
-            .map_err(std::io::Error::other)
-            .and_then(|text| write_atomic(&self.path, &text));
-        if let Err(error) = saved {
-            tracing::warn!(%error, "the repairs ledger couldn't be kept for a restart");
-        }
+        self.ledger.save(held);
     }
 
     /// The entry for `item`'s part `slot`.
@@ -768,7 +754,7 @@ impl Service {
             .conversation
             .clone()
             .or_else(|| repair.conversation.clone());
-        let posted = home.is_some_and(|id| self.post_report(&id, &text));
+        let posted = home.is_some_and(|id| self.post_report(&id, REPORT_LEAD, &text));
         if !posted {
             self.warn(first);
         }
@@ -779,8 +765,14 @@ impl Service {
     }
 
     /// Post `text` in the conversation `id` and give the Project Agent a
-    /// turn on it; false when the conversation isn't open.
-    fn post_report(self: &Arc<Self>, id: &ConversationId, text: &str) -> bool {
+    /// turn on it, told it after `lead`; false when the conversation isn't
+    /// open.
+    pub(crate) fn post_report(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        lead: &str,
+        text: &str,
+    ) -> bool {
         let next = {
             let mut state = self.state();
             if !state.conversations.contains_key(id) {
@@ -798,7 +790,7 @@ impl Service {
             );
             conversation
                 .queue
-                .push_back(Queued::from(format!("{REPORT_LEAD}\n\n{text}")));
+                .push_back(Queued::from(format!("{lead}\n\n{text}")));
             self.decide(&mut state, id)
         };
         self.resume(id, next);

@@ -392,11 +392,11 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
     if name == "describe_catalog" || name == "check_model" {
         // The model designer's desk says the most the models connected
         // make of a sound or clip; a check with no desk holds to none.
-        let ceilings = Run::open(site)
-            .map(|run| run.desk.ceilings)
+        let (ceilings, kept) = Run::open(site)
+            .map(|run| (run.desk.ceilings, run.desk.kinds))
             .unwrap_or_default();
         let answer = fits().and_then(|()| match name == "check_model" {
-            true => args::parse(args).map(|asked| model::check_model(&asked, &ceilings)),
+            true => args::parse(args).map(|asked| model::check_model(&asked, &ceilings, &kept)),
             false => Ok(describe_catalog()),
         });
         return answer.map_or_else(|error| refused(&error), answered);

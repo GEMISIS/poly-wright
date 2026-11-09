@@ -26,7 +26,7 @@
 
 use std::sync::Arc;
 
-use polywright_backend::tools::{ModelDesigned, ModelVerdict};
+use polywright_backend::tools::{ModelDesigned, ModelFinding, ModelVerdict};
 use polywright_core::ConversationId;
 use polywright_core::capability::limits::ceiling_of;
 use polywright_core::conversation::CreatorMode;
@@ -75,18 +75,28 @@ impl Service {
     /// Give the model designer's task `task`, working in `copy`, a desk
     /// that reads (its `check_model` is the context server's, which holds
     /// each sound's or clip's length to the desk's ceilings), and declare
-    /// the context tools on `graph`.
+    /// the context tools on `graph`. A task a panel request started to add
+    /// kinds ([`crate::tasks::After::Kinds`]) has the project's kinds on
+    /// its desk, which its model is checked beside ([`crate::kinds_first`]).
     pub(crate) fn model_desk(
         &self,
         task: &polywright_core::TaskId,
         copy: &std::path::Path,
         graph: &mut serde_json::Value,
     ) {
+        let adds = self.state().tasks.get(task).is_some_and(|live| {
+            let after = live.caller.as_ref().map(|caller| &caller.after);
+            matches!(after, Some(crate::tasks::After::Kinds(_)))
+        });
         let desk = polywright_context::stage::RunDesk {
             run: task.0.clone(),
             agent: self.catalog.model_designer.id.clone(),
             workspace: Some(copy.to_path_buf()),
             ceilings: self.ceilings(),
+            kinds: match adds {
+                true => self.store.load_kinds().unwrap_or_default(),
+                false => Vec::new(),
+            },
             ..polywright_context::stage::RunDesk::default()
         };
         if let Err(error) = self.open_desk(&desk, graph, crate::context_mcp::Access::Read) {
@@ -152,17 +162,7 @@ impl Service {
         };
         let detail = format!("{} kinds", answer.kinds.len());
         self.progress(CreationStep::DesignModel, StepState::Done, Some(detail));
-        let mut problems: Vec<String> = answer
-            .findings
-            .iter()
-            .map(|finding| match &finding.part {
-                Some(part) => format!(
-                    "{}'s {part}: {} ({})",
-                    finding.kind, finding.problem, finding.fix
-                ),
-                None => format!("{}: {} ({})", finding.kind, finding.problem, finding.fix),
-            })
-            .collect();
+        let mut problems = finding_lines(&answer.findings);
         if answer.verdict == ModelVerdict::Approve {
             let ceilings = self.ceilings();
             let ceiling = |kind: &KindDef, slot: &PartSlot| ceiling_of(&ceilings, kind, slot);
@@ -229,6 +229,21 @@ impl Service {
             (notice, NoticeTone::Warning),
         );
     }
+}
+
+/// What a model review found, a line each: the kind, its part when it
+/// is about one, the problem and its fix.
+pub(crate) fn finding_lines(findings: &[ModelFinding]) -> Vec<String> {
+    findings
+        .iter()
+        .map(|finding| match &finding.part {
+            Some(part) => format!(
+                "{}'s {part}: {} ({})",
+                finding.kind, finding.problem, finding.fix
+            ),
+            None => format!("{}: {} ({})", finding.kind, finding.problem, finding.fix),
+        })
+        .collect()
 }
 
 #[cfg(test)]

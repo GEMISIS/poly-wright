@@ -53,7 +53,7 @@ use crate::service::{Service, Target};
 pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
-use crate::{context, live_view, policy};
+use crate::{context, policy};
 use begin::Begun;
 
 /// What the user is told about a task that is not running.
@@ -136,7 +136,7 @@ impl Caller {
     pub(crate) fn waits(&self) -> bool {
         !matches!(
             self.after,
-            After::Report | After::Starting(_) | After::Setup(_)
+            After::Report | After::Starting(_) | After::Setup(_) | After::Kinds(_)
         )
     }
 }
@@ -160,6 +160,9 @@ pub(crate) enum After {
     /// A part of setting a project up ([`crate::setup_flow`]): its end
     /// carries setting up on, with no call waiting.
     Setup(String),
+    /// A step of the panel request this panel task started, carried on
+    /// through the model designer ([`crate::kinds_first`]): as a report.
+    Kinds(TaskId),
 }
 
 impl After {
@@ -169,7 +172,7 @@ impl After {
         match self {
             Self::Design(args) => Some(((**args).clone(), None)),
             Self::Starting(agent) => Some((agent.create_args(), Some(agent.id.as_str()))),
-            Self::Report | Self::Scaffold(_) | Self::Setup(_) => None,
+            Self::Report | Self::Scaffold(_) | Self::Setup(_) | Self::Kinds(_) => None,
         }
     }
 }
@@ -311,45 +314,6 @@ impl Service {
                 Ok(None)
             }
         }
-    }
-
-    /// Start `definition` on `args` for `call` in the conversation `id`,
-    /// with the project manifest and the user's latest messages as context.
-    /// The call waits for the result unless `after` is a report: the
-    /// Project Agent's own dispatches run on their own ([`Caller::waits`]).
-    /// Returns the task.
-    pub(crate) fn begin_call(
-        self: &Arc<Self>,
-        id: &ConversationId,
-        call: &str,
-        args: DispatchArgs,
-        after: After,
-        definition: SpecialistDefinition,
-    ) -> Result<TaskId, String> {
-        let requests = context::latest_requests(&conversation(&mut self.state(), id).records);
-        let project = context::project_block(self.manifest().as_ref(), &self.project.name);
-        let mut context = vec![
-            ("project".to_string(), project),
-            ("request".to_string(), requests),
-        ];
-        // The app view protocol, for a task that writes a live view's client.
-        let program = std::env::current_exe().ok();
-        context.extend(live_view::give(&args, program.as_deref()));
-        self.launch_task(Launch {
-            args,
-            definition,
-            conversation: id.clone(),
-            caller: Some(Caller {
-                conversation: id.clone(),
-                call: call.to_string(),
-                after,
-            }),
-            scout: None,
-            context,
-            allow: Vec::new(),
-            filing: false,
-            resolving: None,
-        })
     }
 
     /// [`Service::launch_task`], for a caller that does not need the task.
@@ -885,6 +849,7 @@ impl Service {
                 ..record.clone()
             });
             self.setup_task_ended(&record);
+            self.route_ended(&record, None);
             self.offer_panel_update();
             return;
         };
@@ -941,6 +906,7 @@ impl Service {
             After::Scaffold(_) => self.advance_setup(),
             _ => self.refresh_finished(&record),
         }
+        self.route_ended(&record, Some(&caller.after));
         self.offer_panel_update();
     }
 
@@ -1192,6 +1158,7 @@ pub(crate) fn activity_outcome(status: &TaskStatus) -> ActivityOutcome {
 }
 
 mod begin;
+mod call;
 
 #[cfg(test)]
 mod tests;

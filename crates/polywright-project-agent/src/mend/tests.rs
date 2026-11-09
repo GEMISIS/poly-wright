@@ -540,13 +540,14 @@ fn the_ledger_outlives_a_restart_and_forgets_a_task_undone() {
     again.put(held.clone());
     assert_eq!(again.release(&knight(), "sprite"), Some(held.clone()));
     assert_eq!(again.release(&knight(), "sprite"), None);
-    // A file that isn't the ledger's is as good as none.
+    // A file that isn't the ledger's starts it empty, and is set aside,
+    // never written over.
     let path = root.join(".polywright").join(REPAIRS_FILE);
     std::fs::write(&path, b"not json").unwrap();
     assert_eq!(Repairs::new(root).of_item(&knight()), Vec::new());
+    assert!(!path.exists(), "set aside");
     // One that can't be written is said in the log, and the entries hold
     // in memory.
-    std::fs::remove_file(&path).unwrap();
     std::fs::create_dir_all(&path).unwrap();
     let stuck = Repairs::new(root);
     stuck.put(held.clone());

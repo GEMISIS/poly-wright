@@ -257,7 +257,10 @@ fn possible_duplicates_ask_the_user_or_are_decided_for_internal_kinds() {
 #[test]
 fn a_card_that_cant_be_kept_for_a_restart_still_waits_until_answered() {
     let project = polywright_testkit::TempProject::new();
-    let file = project.path().join(MARKER_DIR).join(DUPLICATES_FILE);
+    let file = project
+        .path()
+        .join(polywright_core::MARKER_DIR)
+        .join(DUPLICATES_FILE);
     std::fs::create_dir_all(&file).unwrap();
     let duplicates = Duplicates::new(project.path());
     let question = QuestionId("q_1".to_owned());

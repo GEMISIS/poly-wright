@@ -7,7 +7,7 @@ use super::check_model;
 /// `check_model` on `args`, read as the tool reads them, with nothing
 /// known to be short.
 fn check(args: serde_json::Value) -> serde_json::Value {
-    check_model(&serde_json::from_value(args).unwrap(), &[])
+    check_model(&serde_json::from_value(args).unwrap(), &[], &[])
 }
 
 /// A hero kind whose sprite's spec is `spec`.
@@ -53,7 +53,7 @@ fn a_sound_longer_than_the_desk_s_ceiling_is_refused_at_its_seconds() {
     };
     let check = |seconds: u32| {
         let args = json!({"model": {"kinds": [track(seconds)]}});
-        check_model(&serde_json::from_value(args).unwrap(), &known)
+        check_model(&serde_json::from_value(args).unwrap(), &known, &[])
     };
     let refused = check(60);
     assert_eq!(refused["ok"], false, "{refused}");
@@ -67,7 +67,7 @@ fn a_sound_longer_than_the_desk_s_ceiling_is_refused_at_its_seconds() {
     // The whole answer is held to it too.
     let args = json!({"submission": json!({"verdict": "approve", "kinds": [track(60)],
                                            "findings": []}).to_string()});
-    let refused = check_model(&serde_json::from_value(args).unwrap(), &known);
+    let refused = check_model(&serde_json::from_value(args).unwrap(), &known, &[]);
     assert_eq!(refused["ok"], false);
     assert!(
         refused["reason"]
@@ -98,4 +98,46 @@ fn an_approved_answer_must_pass_and_a_revised_one_is_taken_as_it_is() {
     );
     let junk = check(json!({"submission": "not json"}));
     assert_eq!(junk["ok"], false);
+}
+
+#[test]
+fn kinds_added_to_a_project_are_checked_beside_its_own() {
+    let kept = [polywright_core::kind::KindDef {
+        id: polywright_core::kind::KindId::new("tileset").unwrap(),
+        name: "Tile set".to_string(),
+        description: String::new(),
+        extends: None,
+        fields: None,
+        parts: Vec::new(),
+        refs: Vec::new(),
+        layout: None,
+        identity: Vec::new(),
+        policy: Default::default(),
+        internal: false,
+    }];
+    let level = json!({"id": "level", "name": "Level",
+                       "refs": [{"name": "tiles", "kind": "tileset"}]});
+    let model = |kinds: serde_json::Value| -> super::CheckModel {
+        serde_json::from_value(json!({"model": {"kinds": kinds}})).unwrap()
+    };
+    // A new kind may link to one the project keeps.
+    let beside = check_model(&model(json!([level])), &[], &kept);
+    assert_eq!(beside, json!({"ok": true, "problems": [], "kinds": 1}));
+    // Alone, the link has nothing to reach.
+    assert_eq!(check_model(&model(json!([level])), &[], &[])["ok"], false);
+    // A kind the project keeps is never designed again.
+    let again = json!([{"id": "tileset", "name": "Tiles"}]);
+    let again = check_model(&model(again), &[], &kept);
+    assert!(
+        again["problems"][0]
+            .as_str()
+            .unwrap()
+            .contains("one the project keeps already"),
+        "{again}"
+    );
+    // And the whole answer is checked beside them too.
+    let answer = json!({"verdict": "approve", "kinds": [level], "findings": []});
+    let args = json!({"submission": answer.to_string()});
+    let submitted = check_model(&serde_json::from_value(args).unwrap(), &[], &kept);
+    assert_eq!(submitted, json!({"ok": true}));
 }
