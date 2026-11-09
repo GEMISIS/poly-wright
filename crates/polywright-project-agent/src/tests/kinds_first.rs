@@ -407,6 +407,47 @@ fn kinds_other_than_the_missing_ones_are_never_asked_about() {
 }
 
 #[test]
+fn a_missing_kind_named_in_words_goes_on_by_its_id() {
+    let mut h = rig(Vec::new()).start();
+    // Live run B2's plan stage named the kind in words, word for word, as
+    // it was kept before no_plan refused that.
+    let conversation = h.open();
+    h.say(&conversation, ASKED);
+    let first = h.task_started();
+    plans_nothing(&h, &first, &["enemy (fields: name, hit points)"]);
+    let (_, summary) = card(&mut h, &first);
+    assert!(
+        summary.contains(&format!("{NEEDS_KINDS} the enemy kind.")),
+        "{summary}"
+    );
+    let designer = h.task_started();
+    let shown = h.notice_message();
+    assert!(shown.contains("the project has no enemy kind."), "{shown}");
+    let request = h.rig.backend.started_task(&designer);
+    assert_eq!(
+        request.title,
+        format!("Design the enemy kind for \"{TITLE}\"")
+    );
+    let enemy = json!({
+        "id": "enemy", "name": "Enemy", "description": "A foe.",
+        "fields": [{"name": "name", "type": "string"}, {"name": "hit_points", "type": "integer"}]
+    });
+    finish(
+        &h,
+        &designer,
+        TaskStatus::Succeeded,
+        &approved(json!([enemy])),
+    );
+    let question = h.question();
+    assert!(
+        question.prompt.contains("- Enemy (enemy)"),
+        "{}",
+        question.prompt
+    );
+    h.stop();
+}
+
+#[test]
 fn a_request_resumed_after_a_restart_runs_no_step_again_and_stops_when_kinds_are_still_missing() {
     let mut h = rig(vec![reply("I told them.")]).start();
     let (conversation, first, question) = asked(&mut h);

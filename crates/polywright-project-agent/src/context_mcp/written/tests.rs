@@ -64,7 +64,7 @@ fn a_plan_s_reason_for_planning_nothing_and_its_writes_are_read_back_by_run() {
     let root = tempfile::tempdir().unwrap();
     let staged = polywright_context::stage::StagedRun::new(root.path(), "r1");
     let said = json!({"missing_kinds": ["level"], "why": "Levels need it."});
-    let answer = super::no_plan(staged.dir(), &said);
+    let answer = super::no_plan(staged.dir(), &said).unwrap();
     assert_eq!(answer["noted"], true);
     assert_eq!(
         super::no_plan_of(root.path(), "r1"),
@@ -81,7 +81,7 @@ fn a_plan_s_reason_for_planning_nothing_and_its_writes_are_read_back_by_run() {
     // A reason that can't be kept is only logged.
     let blocked = root.path().join("file");
     std::fs::write(&blocked, "").unwrap();
-    assert_eq!(super::no_plan(&blocked, &said)["noted"], true);
+    assert_eq!(super::no_plan(&blocked, &said).unwrap()["noted"], true);
 }
 
 #[test]
@@ -131,4 +131,40 @@ fn what_a_panel_leaves_out_is_kept_on_the_desk_when_its_answer_passes() {
     std::fs::write(&blocked, "").unwrap();
     let honest = json!({"id": "maps", "written": false, "why": "no kind", "left_out": ["a map"]});
     assert_eq!(verdict(&blocked, honest), json!({"ok": true}));
+}
+
+#[test]
+fn a_missing_kind_that_is_no_kind_id_is_refused_saying_the_id_to_give() {
+    let root = tempfile::tempdir().unwrap();
+    let staged = polywright_context::stage::StagedRun::new(root.path(), "r1");
+    // Live run B2's plan stage, word for word.
+    let said = json!({"missing_kinds": ["enemy (fields: name, hit points)"], "why": "No enemies."});
+    let refused = super::no_plan(staged.dir(), &said).unwrap_err().to_string();
+    assert!(
+        refused.contains("\"enemy (fields: name, hit points)\" (say \"enemy\")"),
+        "{refused}"
+    );
+    assert!(refused.contains("in why"), "{refused}");
+    assert_eq!(super::no_plan_of(root.path(), "r1"), None, "nothing kept");
+}
+
+#[test]
+fn what_a_plan_stage_named_is_read_back_as_kind_ids() {
+    use super::kind_id_of;
+    assert_eq!(kind_id_of("enemy (fields: name, hit points)"), "enemy");
+    assert_eq!(kind_id_of("Tile Set kind"), "tile_set");
+    assert_eq!(kind_id_of("  Level  "), "level");
+    assert_eq!(kind_id_of("sound-effect_bank: sounds"), "sound-effect_bank");
+    assert_eq!(kind_id_of("kind"), "kind");
+    assert_eq!(kind_id_of("(none)"), "");
+    // Kept before it was refused, as an older run kept it: read as ids,
+    // each once, none empty.
+    let root = tempfile::tempdir().unwrap();
+    let staged = polywright_context::stage::StagedRun::new(root.path(), "r1");
+    std::fs::create_dir_all(staged.dir()).unwrap();
+    let kept =
+        json!({"missing_kinds": ["enemy (fields: name, hit points)", "Enemy", "(x)"], "why": "w"});
+    std::fs::write(staged.dir().join("no_plan.json"), kept.to_string()).unwrap();
+    let said = super::no_plan_of(root.path(), "r1").unwrap();
+    assert_eq!(said.missing_kinds, ["enemy"]);
 }

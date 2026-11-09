@@ -240,8 +240,12 @@ needs a kind of item that items__describe_registry does not list (levels
 in a project with no level kind, say), do not plan a panel for it, and
 never invent the kind: making kinds is the model designer's work. If no
 panel can be planned without it, write no plan: call items__no_plan
-{"missing_kinds": [<each missing kind>], "why": "<a sentence>"} and end
-your turn. When the panels `task` asks for exist already, so there is
+{"missing_kinds": [<each missing kind's id>], "why": "<a sentence>"} and
+end your turn. Each entry is a kind id alone, a short lower-case id such
+as "level" or "tile_set", never words about it: say what each holds (its
+fields, such as name and hit points) in why. PolyWright carries the
+request on from there: the model designer designs the missing kinds, the
+user is asked to add them, and this request runs again. When the panels `task` asks for exist already, so there is
 nothing to add, call items__no_plan {"missing_kinds": [], "why": "<which
 panels already cover it>"} and end your turn.
 

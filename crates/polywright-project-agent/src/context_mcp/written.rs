@@ -17,8 +17,10 @@
 
 use std::path::Path;
 
+use panel_spec::error::{ErrorCode, PanelError};
 use polywright_backend::tools::LeftOut;
 use polywright_context::stage::StagedRun;
+use polywright_core::kind::KindId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -48,23 +50,67 @@ pub struct NoPlan {
 
 /// `no_plan`: note why the run whose staged folder is `staged` plans no
 /// panel, where PolyWright reads it when the task ends ([`no_plan_of`]),
-/// and say to end the turn.
-pub(super) fn no_plan(staged: &Path, args: &Value) -> Value {
+/// and say to end the turn. Each missing kind is a kind id (`level`): one
+/// that isn't (live run B2's `enemy (fields: name, hit points)`) is
+/// refused, saying the id to give and that the detail goes in `why`, so
+/// the plan stage calls it again.
+pub(super) fn no_plan(staged: &Path, args: &Value) -> Result<Value, PanelError> {
     let said: NoPlan = serde_json::from_value(args.clone()).unwrap_or_default();
+    let wrong: Vec<String> = said
+        .missing_kinds
+        .iter()
+        .filter(|kind| KindId::new(kind).is_err())
+        .map(|kind| format!("{kind:?} (say {:?})", kind_id_of(kind)))
+        .collect();
+    if !wrong.is_empty() {
+        let why = format!(
+            "missing_kinds takes kind ids only, each a short lower-case id such as \"level\" or \
+             \"tile_set\": {} isn't one. Put what each kind holds (its fields) in why, and call \
+             no_plan again.",
+            wrong.join(", ")
+        );
+        return Err(PanelError::new(ErrorCode::SchemaViolation, why));
+    }
     let text = serde_json::to_string(&said).expect("a reason serializes");
     let kept = std::fs::create_dir_all(staged)
         .and_then(|()| std::fs::write(staged.join(NO_PLAN_FILE), text));
     if let Err(error) = kept {
         tracing::warn!(%error, "a plan's reason for planning nothing could not be kept");
     }
-    json!({"noted": true, "next": "Write no plan: end your turn now with one sentence saying why."})
+    Ok(
+        json!({"noted": true, "next": "Write no plan: end your turn now with one sentence saying why."}),
+    )
+}
+
+/// The kind id `said` names, as kind ids are written: its leading words,
+/// up to the first character that is neither a letter, a digit, a space,
+/// `-` nor `_` (a parenthesis, a colon, a comma), lower-cased and joined by
+/// `_`, without a trailing "kind". `enemy (fields: name, hit points)` is
+/// `enemy`, and `Tile Set kind` is `tile_set`.
+fn kind_id_of(said: &str) -> String {
+    let named = |c: char| c.is_alphanumeric() || c.is_whitespace() || c == '-' || c == '_';
+    let lead = said.split(|c: char| !named(c)).next().unwrap_or_default();
+    let mut words: Vec<String> = lead.split_whitespace().map(str::to_lowercase).collect();
+    if words.len() > 1 && words.last().is_some_and(|word| word == "kind") {
+        words.pop();
+    }
+    words.join("_")
 }
 
 /// Why the panel designer run `run` of the project at `root` planned no
-/// panel, when its plan stage said so.
+/// panel, when its plan stage said so: each missing kind as its id
+/// (`kind_id_of`), once, whatever the plan stage wrote.
 pub fn no_plan_of(root: &Path, run: &str) -> Option<NoPlan> {
     let path = StagedRun::new(root, run).dir().join(NO_PLAN_FILE);
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    let mut said: NoPlan = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let mut ids: Vec<String> = Vec::new();
+    for id in said.missing_kinds.iter().map(|kind| kind_id_of(kind)) {
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    said.missing_kinds = ids;
+    Some(said)
 }
 
 /// Whether the panel designer run `run` of the project at `root` wrote the
