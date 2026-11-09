@@ -573,20 +573,37 @@ fn an_answer_the_question_does_not_offer_is_refused_and_asked_again() {
     let (again, _, options) = asked(&mut h);
     assert_eq!(again, task);
     assert_eq!(options, ["Replace", "Keep mine"]);
-    // `/approve looks good`: words that name no answer go ahead.
+    // `/approve kep`: words that name no answer never replace the copy.
     answer(
         &h,
         &task,
         CODER,
         TaskAnswer::Allow {
-            note: Some("looks good".to_string()),
+            note: Some("kep".to_string()),
+        },
+    );
+    let refused = h.refused(&Subject::Task(task.clone()));
+    assert!(
+        refused.contains("Say /approve replace, /approve keep, or /deny to cancel."),
+        "{refused}"
+    );
+    let (again, _, _) = asked(&mut h);
+    assert_eq!(again, task);
+    assert!(blueprint_writes(&h).is_empty());
+    // A note that starts with an answer's word is that answer.
+    answer(
+        &h,
+        &task,
+        CODER,
+        TaskAnswer::Allow {
+            note: Some("replace, looks good".to_string()),
         },
     );
     let request = h.rig.backend.started_task(&task);
     assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
     h.until("the note on the task's activity", &|seen| {
         seen.iter().any(|e| {
-            matches!(e, Event::ActivityUpdated { detail, .. } if detail == "You said: looks good")
+            matches!(e, Event::ActivityUpdated { detail, .. } if detail == "You said: replace, looks good")
         })
     });
     h.stop();

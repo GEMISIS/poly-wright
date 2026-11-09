@@ -1,10 +1,11 @@
 //! How `polywright chat` words questions, tasks and decisions. Pure
 //! functions over the core types, with no state.
 
-use polywright_core::TaskStatus;
 use polywright_core::conversation::Question;
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
+use polywright_core::task::{ALLOW_ONCE, DENY};
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord};
+use polywright_core::{AnswerChoice, TaskStatus};
 
 /// How many characters of an id [`short_id`] keeps: the random end of a
 /// time-ordered id, which tells apart ids made in the same second.
@@ -62,6 +63,39 @@ pub fn status(status: &TaskStatus) -> String {
         TaskStatus::Failed { message } => format!("failed: {message}"),
         TaskStatus::Cancelled => "cancelled".to_string(),
     }
+}
+
+/// How to answer a question that offers its own options (not the tool
+/// approval's scopes): each with its word, the bare `/approve` taking the
+/// first, and `/deny`. Empty for a request that offers none.
+pub fn answer_words(options: &[AnswerChoice]) -> String {
+    let own: Vec<&AnswerChoice> = options
+        .iter()
+        .filter(|option| !option.id.starts_with(ALLOW_ONCE) && !option.id.starts_with(DENY))
+        .collect();
+    let Some(first) = own.first() else {
+        return String::new();
+    };
+    let mut lines: Vec<String> = own
+        .iter()
+        .map(|option| format!("/approve {} — {}", option.id, option.label))
+        .collect();
+    lines.push("/deny — cancel the task".to_string());
+    format!(
+        "Answer with one of these (/approve alone is /approve {}):\n    {}",
+        first.id,
+        lines.join("\n    ")
+    )
+}
+
+/// The line saying which agent a task runs as, once it is known.
+pub fn runs_as(record: &TaskRecord) -> Option<String> {
+    let how = record.runs_as.as_deref()?;
+    let id = short_id(&record.id.0);
+    Some(match how.starts_with("inline: ") {
+        true => format!("task {id} runs {how}\n"),
+        false => format!("task {id} runs as {how}\n"),
+    })
 }
 
 /// A task's status line, with the files it changed once it has a result.

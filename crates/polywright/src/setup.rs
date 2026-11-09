@@ -32,15 +32,23 @@
 //!   "providers": [],
 //!   "default_provider": "openrouter",
 //!   "specialists": [],
+//!   "agents": [{ "name": "polywright-coder", "state": "current", "kept": false }],
 //!   "polywright_version": "0.1.0"
 //! }
 //! ```
+//!
+//! `agents` is where each built-in agent's blueprint stands in Leviath
+//! (`missing`, `current`, `outdated`, `modified` or `foreign`, and whether
+//! the user chose to keep the installed copy); it is left out when Leviath
+//! does not keep blueprints. `setup` reads it each time it runs, which is the
+//! user's own gesture, and changes nothing.
 //!
 //! **The JSON format is unstable before 1.0.**
 
 use std::io::Write;
 
 use anyhow::Context;
+use polywright_core::blueprints::{AgentBlueprint, BlueprintState};
 use polywright_core::decision::AutonomyLevel;
 use polywright_core::providers;
 use polywright_core::setup::{
@@ -65,12 +73,47 @@ pub fn run(
 ) -> anyhow::Result<()> {
     headless::send(link, Command::CheckSetup)?;
     let report = await_report(link, wait, err, true)?;
+    headless::send(link, Command::CheckAgentBlueprints)?;
+    let agents = await_agents(link, wait)?;
     let text = if json {
-        render_json(project, &report)
+        render_json(project, &report, agents.as_deref())
     } else {
-        render_human(project, &report)
+        render_human(project, &report, agents.as_deref().unwrap_or_default())
     };
     headless::write_text(out, &text)
+}
+
+/// Wait for where each built-in agent's blueprint stands: `None` when
+/// Leviath does not keep blueprints, or they could not be read.
+fn await_agents(link: &WorkerLink, wait: &dyn Fn()) -> anyhow::Result<Option<Vec<AgentBlueprint>>> {
+    let mut waiting = AgentsWait { rows: None };
+    headless::pump(link, wait, &mut waiting)?;
+    Ok(waiting.rows.and_then(Result::ok))
+}
+
+struct AgentsWait {
+    rows: Option<Result<Vec<AgentBlueprint>, String>>,
+}
+
+impl Listener for AgentsWait {
+    fn event(&mut self, event: Event) -> anyhow::Result<()> {
+        if let Event::AgentBlueprints {
+            rows,
+            installed: None,
+        } = event
+        {
+            self.rows = Some(rows);
+        }
+        Ok(())
+    }
+
+    fn between(&mut self) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn done(&self) -> bool {
+        self.rows.is_some()
+    }
 }
 
 /// Wait for the service's next [`Event::Setup`] and return its report,
@@ -178,16 +221,45 @@ pub struct SetupJson<'a> {
     /// The report.
     #[serde(flatten)]
     pub setup: &'a SetupReport,
+    /// Where each built-in agent's blueprint stands in Leviath; left out
+    /// when Leviath does not keep blueprints.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<AgentJson>>,
     /// The version of PolyWright that wrote this document.
     pub polywright_version: &'static str,
 }
 
-/// `report` for `project` as pretty-printed JSON, ending with a newline.
-pub fn render_json(project: &Project, report: &SetupReport) -> String {
+/// One built-in agent's blueprint in the `--json` document.
+#[derive(Debug, Serialize)]
+pub struct AgentJson {
+    /// The name its blueprint is installed under, such as `polywright-coder`.
+    pub name: String,
+    /// Where the installed copy stands.
+    pub state: BlueprintState,
+    /// Whether the user chose to keep the installed copy as it is.
+    pub kept: bool,
+}
+
+/// `report` for `project` as pretty-printed JSON, ending with a newline,
+/// with where each agent stands in `agents`, when Leviath says.
+pub fn render_json(
+    project: &Project,
+    report: &SetupReport,
+    agents: Option<&[AgentBlueprint]>,
+) -> String {
     let document = SetupJson {
         name: &project.name,
         root: project.root.to_string_lossy().into_owned(),
         setup: report,
+        agents: agents.map(|rows| {
+            rows.iter()
+                .map(|row| AgentJson {
+                    name: row.name.clone(),
+                    state: row.state,
+                    kept: row.kept,
+                })
+                .collect()
+        }),
         polywright_version: env!("CARGO_PKG_VERSION"),
     };
     let mut text = serde_json::to_string_pretty(&document)
@@ -196,14 +268,37 @@ pub fn render_json(project: &Project, report: &SetupReport) -> String {
     text
 }
 
-/// `report` for `project` as text for a person.
-pub fn render_human(project: &Project, report: &SetupReport) -> String {
+/// `report` for `project` as text for a person, with a line for each of
+/// `agents` that is not current.
+pub fn render_human(project: &Project, report: &SetupReport, agents: &[AgentBlueprint]) -> String {
     format!(
-        "{name}\n  path:     {root}\n{lines}",
+        "{name}\n  path:     {root}\n{lines}{agents}",
         name = project.name,
         root = project.root.display(),
         lines = lines(report),
+        agents = agent_lines(agents),
     )
+}
+
+/// A line for each of `agents` that wants a look: one with an update, or
+/// one changed outside PolyWright, saying whether the user kept it. An agent
+/// that is current, or not installed yet (it installs itself the first time
+/// it runs), has none.
+pub fn agent_lines(agents: &[AgentBlueprint]) -> String {
+    agents
+        .iter()
+        .filter(|row| row.state.overwrites())
+        .map(|row| {
+            let words = row.state.words();
+            let (first, rest) = words.split_at(1);
+            let kept = if row.kept { " (kept)" } else { "" };
+            format!(
+                "  Agent:    {}: {}{rest}{kept}\n",
+                row.agent,
+                first.to_lowercase()
+            )
+        })
+        .collect()
 }
 
 /// One line per thing PolyWright needs, each saying what to do when it is
