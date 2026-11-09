@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::candidates::bare;
-use crate::score::{Choice, ModelScore, TaskRun};
+use crate::candidates::{Candidates, bare};
+use crate::score::{self, Choice, ModelScore, Rules, TaskRun};
 
 /// One role's results.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -60,8 +60,11 @@ pub fn markdown(report: &Report) -> String {
     md.push_str(
         "\nQuality is 0-100 (objective checks blended with the judge's rubric). The order puts \
          quality first; a model less than 1 point behind the best that is at least 1.5x faster \
-         takes its place. Fallbacks alternate family, carry two OpenAI ids, and end with one \
-         Meta id.\n",
+         takes its place. Models within 1 point of each other are a tie band, ordered by that \
+         speed rule, then cost, then candidate order, alternating family where the band lets \
+         it. A model with a failed task goes after every model without one. A candidate-only \
+         model is proposed only when it leads the rest by more than 3 points. Lists carry two \
+         OpenAI ids and end with one Meta id.\n",
     );
     for role in &report.roles {
         md.push_str(&format!("\n## {}\n\n", role.role));
@@ -99,8 +102,31 @@ pub fn markdown(report: &Report) -> String {
         for warning in &role.choice.warnings {
             md.push_str(&format!("\n- Warning: {warning}"));
         }
-        if !role.choice.swaps.is_empty() || !role.choice.warnings.is_empty() {
+        for note in &role.choice.notes {
+            md.push_str(&format!("\n- Note: {note}"));
+        }
+        if !role.choice.swaps.is_empty()
+            || !role.choice.warnings.is_empty()
+            || !role.choice.notes.is_empty()
+        {
             md.push('\n');
+        }
+        for (heading, lines) in [
+            (
+                "Tie-band ordering (not head swaps)",
+                &role.choice.band_notes,
+            ),
+            (
+                "Not in the proposed order, or placed late",
+                &role.choice.held_back,
+            ),
+        ] {
+            if !lines.is_empty() {
+                md.push_str(&format!("\n**{heading}:**\n\n"));
+                for line in lines {
+                    md.push_str(&format!("- {line}\n"));
+                }
+            }
         }
         let failures: Vec<String> =
             role.runs
@@ -127,15 +153,60 @@ pub fn roles_toml(report: &Report) -> String {
         report.started
     );
     for role in &report.roles {
+        let table = polywright_core::capability::roles::table();
         let ids: Vec<String> = role
             .choice
             .bare_order()
             .iter()
-            .map(|id| format!("\"{id}\""))
+            .map(|id| format!("\"{}\"", table.canonical(id)))
             .collect();
         text.push_str(&format!("{} = [{}]\n", role.role, ids.join(", ")));
     }
     text
+}
+
+/// Keep only the roles in `roles` (all when empty) and the models `wants`,
+/// in `report`.
+pub fn select(report: &mut Report, roles: &[String], wants: impl Fn(&str) -> bool) {
+    report
+        .roles
+        .retain(|role| roles.is_empty() || roles.contains(&role.role));
+    for role in &mut report.roles {
+        role.scores.retain(|s| wants(&s.model));
+        role.runs.retain(|model, _| wants(model));
+        role.judges.retain(|model, _| wants(model));
+    }
+}
+
+/// Recompute every role's proposed order in `report` from its scores under
+/// `candidates`, `keep` and `max_failure_rate`, without running anything. A
+/// role `candidates` does not list breaks ties by the report's own model
+/// order, and says so.
+pub fn rescore(report: &mut Report, candidates: &Candidates, keep: usize, max_failure_rate: f64) {
+    for role in &mut report.roles {
+        let reported: Vec<String> = role.scores.iter().map(|s| s.model.clone()).collect();
+        role.scores.sort_by(|a, b| b.quality.total_cmp(&a.quality));
+        let mut rules = Rules::for_role(candidates, &role.role, keep, max_failure_rate);
+        let unlisted = !candidates.roles.contains_key(&role.role);
+        if unlisted {
+            rules.order = reported;
+        }
+        role.choice = score::choose_with(&role.scores, &rules);
+        if unlisted {
+            role.choice.warnings.push(format!(
+                "role `{}` is not in candidates.toml; ties are broken by the report's own \
+                 model order",
+                role.role
+            ));
+        }
+    }
+}
+
+/// Read the `report.json` at `path`.
+pub fn read(path: &Path) -> Result<Report> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
 }
 
 /// Write the three outputs into `out`.

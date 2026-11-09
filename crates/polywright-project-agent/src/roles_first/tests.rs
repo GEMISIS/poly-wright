@@ -123,3 +123,51 @@ fn a_stage_without_models_is_left_to_its_default() {
         Verdict::default()
     );
 }
+
+#[test]
+fn a_stage_naming_the_chat_list_is_told_it_is_the_project_agent_s() {
+    let table = polywright_core::capability::roles::Roles::parse(
+        r#"alias = []
+
+[[model]]
+id = "alpha"
+family = "anthropic"
+reach = ["openrouter"]
+notes = "a"
+
+[[model]]
+id = "beta"
+family = "openai"
+reach = ["openrouter"]
+notes = "b"
+
+[[model]]
+id = "gamma"
+family = "google"
+reach = ["openrouter"]
+notes = "c"
+
+[roles]
+defined = ["alpha"]
+open = ["alpha", "beta"]
+review = ["alpha"]
+design = ["alpha"]
+vision = ["alpha"]
+fast = ["alpha"]
+chat = ["gamma", "beta"]
+"#,
+    )
+    .unwrap();
+    let graph = json!({"stages": [
+        stage("talk", &["gamma", "beta"]),
+        stage("plan", &["alpha", "beta"]),
+    ]});
+    let needs = [need("talk", &[]), need("plan", &[])];
+    let verdict = check_with(&table, &graph, &needs, &[], "");
+    assert_eq!(verdict.problems.len(), 1, "{:?}", verdict.problems);
+    assert!(
+        verdict.problems[0].contains("chat list, which is for the Project Agent's own"),
+        "{:?}",
+        verdict.problems
+    );
+}

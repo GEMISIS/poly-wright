@@ -52,7 +52,17 @@ pub(crate) fn check(
     stage_roles: &[StageRole],
     asked: &str,
 ) -> Verdict {
-    let table = roles::table();
+    check_with(roles::table(), graph, needs, stage_roles, asked)
+}
+
+/// [`check`] against the role lists of `table`.
+fn check_with(
+    table: &roles::Roles,
+    graph: &Value,
+    needs: &[StageNeed],
+    stage_roles: &[StageRole],
+    asked: &str,
+) -> Verdict {
     let mut verdict = Verdict::default();
     for stage in stage_models(graph) {
         let (named, rest): (Vec<String>, Vec<String>) = stage
@@ -79,10 +89,19 @@ pub(crate) fn check(
         if fine {
             continue;
         }
+        if rest == table.names(roles::Role::Chat) {
+            verdict.problems.push(format!(
+                "{} names the chat list, which is for the Project Agent's own conversation \
+                 only; give the stage a `model_role` ({}) instead.",
+                stage.stage,
+                roles::Role::STAGE.map(roles::Role::word).join("/"),
+            ));
+            continue;
+        }
         verdict.problems.push(format!(
             "Text stages carry a `model_role` ({}) or name exactly one of the role lists; {} \
              names {}.",
-            roles::Role::ALL.map(roles::Role::word).join("/"),
+            roles::Role::STAGE.map(roles::Role::word).join("/"),
             stage.stage,
             stage.models.join(", ")
         ));

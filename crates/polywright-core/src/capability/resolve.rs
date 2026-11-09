@@ -306,12 +306,13 @@ pub fn resolve(need: &StageNeed, catalog: &Catalog<'_>, scope: Scope) -> StagePi
 
 /// The models PolyWright's own work in the app ([`Scope::InApp`]) may run
 /// on: the configured models of `models` whose bare name is on the Project
-/// Agent's own lists (the open and vision roles') or is `asked`, the model
+/// Agent's own lists (the open, chat and vision roles') or is `asked`, the model
 /// the user picked. A caller resolving in the app passes these alone, so
 /// what none of them handles goes to an agent.
 pub fn in_app_pool(models: &[ModelInfo], asked: Option<&str>) -> Vec<ModelInfo> {
     let table = roles::table();
     let mut own = table.names(Role::Open);
+    own.extend(table.names(Role::Chat));
     own.extend(table.names(Role::Vision));
     let asked = asked.map(bare_id);
     models

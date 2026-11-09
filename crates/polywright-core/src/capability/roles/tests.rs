@@ -155,7 +155,7 @@ fn a_reviewer_list_puts_the_authors_maker_last() {
 #[test]
 fn a_role_list_is_recognized_whole_or_partitioned() {
     let table = table();
-    for role in Role::ALL {
+    for role in Role::STAGE {
         assert_eq!(table.is_role_list(&table.names(role)), Some(role));
     }
     let partitioned: Vec<String> = table
@@ -170,10 +170,12 @@ fn a_role_list_is_recognized_whole_or_partitioned() {
 #[test]
 fn words_name_every_role_once() {
     let words = table().words();
-    for role in Role::ALL {
+    for role in Role::STAGE {
         assert_eq!(words.matches(&format!("- {} (", role.word())).count(), 1);
         assert!(words.contains(role.purpose()));
     }
+    // Chat is the Project Agent's own, never offered to an agent stage.
+    assert!(!words.contains("- chat ("));
     assert!(words.contains("claude-haiku-5.5"));
 }
 
@@ -184,6 +186,11 @@ fn roles_parse_from_their_words() {
         assert_eq!(Role::parse(&spelled), Some(role));
     }
     assert_eq!(Role::parse("nonsense"), None);
+    assert!(
+        Role::Chat
+            .purpose()
+            .starts_with("the Project Agent's own conversation turns")
+    );
 }
 
 #[test]
@@ -192,6 +199,11 @@ fn a_stages_role_follows_its_clarity() {
     assert_eq!(Role::for_clarity(Clarity::Open, false), Role::Open);
     assert_eq!(Role::for_clarity(Clarity::ByTask, true), Role::Open);
     assert_eq!(Role::for_clarity(Clarity::ByTask, false), Role::Defined);
+    for clarity in [Clarity::Defined, Clarity::Open, Clarity::ByTask] {
+        for ambiguous in [false, true] {
+            assert_ne!(Role::for_clarity(clarity, ambiguous), Role::Chat);
+        }
+    }
 }
 
 #[test]
@@ -229,4 +241,48 @@ fn every_id_of_every_role_list_has_a_model_row() {
         assert_eq!(table.entries(role).len(), listed.len(), "{role:?}");
     }
     assert_eq!(table.file.roles.len(), Role::ALL.len());
+}
+
+/// A table whose chat list differs from open.
+const DISTINCT: &str = r#"alias = []
+
+[[model]]
+id = "alpha"
+family = "anthropic"
+reach = ["openrouter"]
+notes = "a"
+
+[[model]]
+id = "beta"
+family = "openai"
+reach = ["openrouter"]
+notes = "b"
+
+[[model]]
+id = "gamma"
+family = "google"
+reach = ["openrouter"]
+notes = "c"
+
+[roles]
+defined = ["alpha"]
+open = ["alpha", "beta"]
+review = ["alpha"]
+design = ["alpha"]
+vision = ["alpha"]
+fast = ["alpha"]
+chat = ["gamma", "beta"]
+"#;
+
+#[test]
+fn a_chat_list_that_differs_from_open_is_never_a_stage_list() {
+    let table = Roles::parse(DISTINCT).unwrap();
+    assert_eq!(table.names(Role::Chat), strings(&["gamma", "beta"]));
+    assert_eq!(table.is_role_list(&table.names(Role::Chat)), None);
+    assert_eq!(
+        table.is_role_list(&table.names(Role::Open)),
+        Some(Role::Open)
+    );
+    assert!(Roles::parse("nonsense =").is_err());
+    assert_eq!(Role::STAGE.len() + 1, Role::ALL.len());
 }

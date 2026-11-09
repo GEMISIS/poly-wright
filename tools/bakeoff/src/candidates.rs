@@ -12,6 +12,10 @@ pub struct Candidates {
     /// Judges, first choice first; a candidate gets the first of another
     /// family.
     pub judge_order: Vec<String>,
+    /// Full ids measured and reported but proposed only when they beat every
+    /// other candidate by a clear margin (they cost too much to be a default).
+    #[serde(default)]
+    pub candidate_only: Vec<String>,
     /// Role → its candidates' full OpenRouter ids.
     pub roles: BTreeMap<String, Vec<String>>,
 }
@@ -38,6 +42,16 @@ impl Candidates {
                 if !id.contains('/') {
                     bail!("`{id}` is not a full OpenRouter id (vendor/model)");
                 }
+            }
+        }
+        let listed: std::collections::BTreeSet<&String> =
+            candidates.roles.values().flatten().collect();
+        for id in &candidates.candidate_only {
+            if !id.contains('/') {
+                bail!("`{id}` in `candidate_only` is not a full OpenRouter id (vendor/model)");
+            }
+            if !listed.contains(id) {
+                bail!("`{id}` in `candidate_only` is not a candidate of any role");
             }
         }
         Ok(candidates)
@@ -107,6 +121,22 @@ mod tests {
         assert!(Candidates::parse("judge_order = [\"a/b\"]\n[roles]\npoetry = []\n").is_err());
         assert!(
             Candidates::parse("judge_order = [\"a/b\"]\n[roles]\nfast = [\"bare\"]\n").is_err()
+        );
+    }
+
+    #[test]
+    fn candidate_only_ids_are_checked_once_against_the_roles() {
+        let ok = "judge_order = [\"a/j\"]\ncandidate_only = [\"a/x\"]\n[roles]\nfast = [\"a/x\"]\nopen = [\"a/x\"]\n";
+        assert_eq!(Candidates::parse(ok).unwrap().candidate_only, ["a/x"]);
+        let typo = ok.replace("[\"a/x\"]\n[roles]", "[\"a/xx\"]\n[roles]");
+        let err = Candidates::parse(&typo).unwrap_err().to_string();
+        assert!(err.contains("a/xx") && err.contains("any role"), "{err}");
+        let bare = ok.replace("[\"a/x\"]\n[roles]", "[\"x\"]\n[roles]");
+        assert!(
+            Candidates::parse(&bare)
+                .unwrap_err()
+                .to_string()
+                .contains("`x`")
         );
     }
 

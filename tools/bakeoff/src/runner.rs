@@ -45,6 +45,12 @@ pub struct Plan {
     pub skipped: Vec<String>,
     /// Repeats per task.
     pub runs: u32,
+    /// The candidates and the list length the orders are proposed under.
+    pub candidates: Candidates,
+    /// How many entries a proposed list keeps.
+    pub keep: usize,
+    /// The failure rate from which a model goes after the others.
+    pub max_failure_rate: f64,
 }
 
 impl Plan {
@@ -58,6 +64,9 @@ impl Plan {
         let tasks_dir = tool_dir().join("tasks");
         let mut plan = Plan {
             runs: options.runs,
+            candidates: candidates.clone(),
+            keep: options.keep,
+            max_failure_rate: options.max_failure_rate,
             ..Plan::default()
         };
         for role in options.selected_roles() {
@@ -670,7 +679,9 @@ pub fn assemble(
         role_report
             .scores
             .sort_by(|a, b| b.quality.total_cmp(&a.quality));
-        role_report.choice = score::choose(&role_report.scores);
+        let rules =
+            score::Rules::for_role(&plan.candidates, &role, plan.keep, plan.max_failure_rate);
+        role_report.choice = score::choose_with(&role_report.scores, &rules);
         roles.push(role_report);
     }
     let expected: usize =
@@ -778,6 +789,9 @@ mod tests {
             }],
             skipped: vec![],
             runs: 1,
+            candidates: Candidates::default(),
+            keep: score::DEFAULT_KEEP,
+            max_failure_rate: score::DEFAULT_MAX_FAILURE_RATE,
         }
     }
 
@@ -962,6 +976,9 @@ mod tests {
             ],
             skipped: vec![],
             runs: 1,
+            candidates: Candidates::default(),
+            keep: score::DEFAULT_KEEP,
+            max_failure_rate: score::DEFAULT_MAX_FAILURE_RATE,
         };
         let run = TaskRun {
             task: "fast/a".into(),

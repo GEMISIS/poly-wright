@@ -38,11 +38,24 @@ pub enum Role {
     Vision,
     /// Small, quick steps.
     Fast,
+    /// The Project Agent's own conversation turns. Not for agent stages.
+    Chat,
 }
 
 impl Role {
     /// Every role, in the table's order.
-    pub const ALL: [Role; 6] = [
+    pub const ALL: [Role; 7] = [
+        Role::Defined,
+        Role::Open,
+        Role::Review,
+        Role::Design,
+        Role::Vision,
+        Role::Fast,
+        Role::Chat,
+    ];
+
+    /// Every role an agent stage may use: all but [`Role::Chat`].
+    pub const STAGE: [Role; 6] = [
         Role::Defined,
         Role::Open,
         Role::Review,
@@ -66,6 +79,7 @@ impl Role {
             Self::Design => "design",
             Self::Vision => "vision",
             Self::Fast => "fast",
+            Self::Chat => "chat",
         }
     }
 
@@ -78,6 +92,10 @@ impl Role {
             Self::Design => "designing structure, interfaces, look and feel",
             Self::Vision => "reading images and other visual input",
             Self::Fast => "small, quick steps",
+            Self::Chat => {
+                "the Project Agent's own conversation turns: tool calling, short planning, \
+                 answering about the project"
+            }
         }
     }
 
@@ -152,9 +170,7 @@ pub struct Roles {
 }
 
 /// The table, parsed once. It is bundled and tested, so it always parses.
-static ROLES: LazyLock<Roles> = LazyLock::new(|| Roles {
-    file: toml::from_str(TABLE).expect("roles.toml parses"),
-});
+static ROLES: LazyLock<Roles> = LazyLock::new(|| Roles::parse(TABLE).expect("roles.toml parses"));
 
 /// The bundled role table.
 pub fn table() -> &'static Roles {
@@ -215,6 +231,13 @@ fn ids(models: &[&RoleModel]) -> Vec<String> {
 }
 
 impl Roles {
+    /// The table `text` (the format of `roles.toml`) describes.
+    pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        Ok(Self {
+            file: toml::from_str(text)?,
+        })
+    }
+
     /// The models of `role`, best first.
     pub fn list(&self, role: Role) -> Vec<&RoleModel> {
         self.file.roles[&role]
@@ -309,9 +332,9 @@ impl Roles {
     }
 
     /// The role whose list `names` is, as it stands or as a reviewer
-    /// partition of it.
+    /// partition of it. Never chat, whose list an agent stage does not use.
     pub fn is_role_list(&self, names: &[String]) -> Option<Role> {
-        Role::ALL.into_iter().find(|role| {
+        Role::STAGE.into_iter().find(|role| {
             let list = self.list(*role);
             names == ids(&list).as_slice()
                 || list.iter().any(|model| {
@@ -321,9 +344,10 @@ impl Roles {
         })
     }
 
-    /// Each role, what it is for and its models, as text for a prompt.
+    /// Each role an agent stage may use (every one but chat), what it is
+    /// for and its models, as text for a prompt.
     pub fn words(&self) -> String {
-        Role::ALL
+        Role::STAGE
             .iter()
             .map(|role| {
                 format!(
