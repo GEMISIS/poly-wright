@@ -457,6 +457,7 @@ impl Service {
             model_reason,
             graph,
             stages,
+            roles: Vec::new(),
             created_at: Utc::now(),
             consumes,
             produces,

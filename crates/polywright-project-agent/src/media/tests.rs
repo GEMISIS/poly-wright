@@ -108,6 +108,7 @@ pub(crate) fn agent(
             "edges": [{"name": "planned", "from": "plan", "to": "render"}],
         }),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: Utc::now(),
     }
 }

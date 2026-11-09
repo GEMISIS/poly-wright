@@ -18,7 +18,7 @@
 //!   connected yet ([`purposes::makers`]), to connect before use.
 //!
 //! The ranking is the resolver's ([`super::resolve`]): suited before
-//! unverified, Meta's Muse models first, then the user's provider order,
+//! unverified, then the model's place in the role lists, then the user's provider order,
 //! then the price; connected models before those that need connecting.
 
 use std::collections::BTreeMap;
@@ -28,7 +28,7 @@ use leviath_core::mime::{MimeRegistry, MimeType};
 use serde::{Deserialize, Serialize};
 
 use super::purposes::{self, Fitness};
-use super::resolve::{self, Catalog, Scope, StageNeed};
+use super::resolve::{self, Catalog, StageNeed};
 use super::routing::{self, UnfitModel};
 use super::{Direction, ModelInfo, ModelRoute, ProviderInfo, can_browse, suits_all};
 
@@ -261,7 +261,7 @@ pub fn find_models(
     // counts as none.
     let now = chrono::Utc::now();
     let mut fitting: Vec<(Fitness, Option<&UnfitModel>, ModelInfo)> =
-        routing::candidates(&mime, query.direction, Scope::Agent, catalog)
+        routing::candidates(&mime, query.direction, catalog)
             .into_iter()
             .filter(|model| !stage.browses() || can_browse(model))
             .map(|model| {

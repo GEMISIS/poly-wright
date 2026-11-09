@@ -900,6 +900,7 @@ fn specialist(id: &str) -> ProjectSpecialist {
         }),
         graph: serde_json::json!({"entry": "check", "stages": [{"name": "check"}], "n": null}),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: at(5),
         consumes: Vec::new(),
         produces: Vec::new(),

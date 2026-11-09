@@ -143,7 +143,7 @@ fn glob(pattern: &str, text: &str) -> bool {
 }
 
 /// The id of `model` without a gateway's `vendor/` prefix, lowercase, a
-/// Muse text model by its one name ([`super::resolve::bare_id`]).
+/// model the role table knows by its one name ([`super::resolve::bare_id`]).
 fn id_of(model: &str) -> String {
     super::resolve::bare_id(model).to_ascii_lowercase()
 }

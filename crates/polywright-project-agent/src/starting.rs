@@ -918,6 +918,7 @@ fn probe(agent: &ProposedAgent) -> ProjectSpecialist {
         model_reason: String::new(),
         graph: Value::Null,
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: Utc::now(),
         consumes: agent.consumes.clone(),
         produces: agent.produces.clone(),

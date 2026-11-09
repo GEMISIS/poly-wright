@@ -16,6 +16,9 @@ use super::clarity::Clarity;
 mod expand;
 pub use expand::{ExpandError, expand};
 
+mod dispatch;
+pub use dispatch::{SameFamily, effective_head, repartition};
+
 /// The bundled table.
 const TABLE: &str = include_str!("roles.toml");
 

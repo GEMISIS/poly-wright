@@ -97,6 +97,7 @@ pub(super) fn video_maker() -> ProjectSpecialist {
             .to_string(),
         graph: GRAPH.parse().expect("a JSON graph"),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: fixtures::ago(60 * 24).into(),
     }
 }

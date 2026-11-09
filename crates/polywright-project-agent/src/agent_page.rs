@@ -185,6 +185,7 @@ impl Service {
         };
         let checked = ProjectSpecialist {
             stages: Vec::new(),
+            roles: Vec::new(),
             created_at: current.created_at,
             ..self.check_agent(agent)?
         };
@@ -319,6 +320,7 @@ fn built_in(definition: &SpecialistDefinition) -> ProjectSpecialist {
         model_reason: String::new(),
         graph: definition.graph.clone(),
         stages: Vec::new(),
+        roles: Vec::new(),
         created_at: DateTime::<Utc>::UNIX_EPOCH,
     }
 }

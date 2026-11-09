@@ -251,6 +251,7 @@ impl Service {
         };
         let specialist = ProjectSpecialist {
             stages: Vec::new(),
+            roles: Vec::new(),
             created_at: Utc::now(),
             ..proposed.specialist
         };
