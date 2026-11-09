@@ -785,9 +785,11 @@ tools = ["read_file", "read_files", "list_dir", "shell", "context_read", "todo_a
 max_iterations = 20
 max_revisits = 3
 tool_permissions = { shell = "ask" }
-# It runs VERIFY itself, so implement's shell output (`test_results`) and
-# discover's (`scratch`) are not sent again on each of its calls.
-hide = ["scratch", "test_results"]
+# discover's shell probes (`scratch`) are settled into `discovery` and
+# `workflow`, which it reads; they are not sent again on each of its calls.
+# `test_results` stays: it is what implement's claims are checked against,
+# and the only run evidence when the user denies its own VERIFY.
+hide = ["scratch"]
 # Its shell runs go to `review_run`, which the edge into summary waits on.
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "codebase", read_files = "codebase", list_dir = "codebase", shell = "review_run" }, keep_results = true }
 transition_prompt = """

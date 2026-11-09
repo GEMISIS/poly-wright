@@ -339,7 +339,7 @@ name = "verify"
 description = "Check the setup against the plan, and run its check command when it has one"
 model_role = "review"
 reviews = "build"
-model = { allow_user_default = false, effort = "medium" }
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "shell", "context_read"]
 max_iterations = 15
 max_revisits = 3

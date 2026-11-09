@@ -200,9 +200,6 @@ model = { allow_user_default = false, effort = "low" }
 mode = "output"
 # Leviath calls only a validator the stage is given.
 tools = ["submit_output", "items__check_model"]
-# It hands back regions (`model`, `findings`, `error_report`), never the
-# conversation: entered empty, the design and review turns are not sent again.
-reset = ["conversation"]
 max_iterations = 6
 allow_complete = true
 require_output = true
