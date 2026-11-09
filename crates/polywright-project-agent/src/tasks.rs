@@ -526,7 +526,7 @@ impl Service {
         self.designer_desk(&task, &workdir, &mut graph);
         // The model designer checks its model through the context tools.
         if args.specialist == self.catalog.model_designer.id {
-            self.model_desk(&task, &workdir, &mut graph);
+            self.model_desk(&task, &args.task, &workdir, &mut graph);
         }
         tracker.note(&graph, why::DESK);
         // An agent drawing a job's frames or pieces runs the job's graph.
@@ -885,6 +885,7 @@ impl Service {
                 ..record.clone()
             });
             self.setup_task_ended(&record);
+            self.route_ended(&record, false);
             self.offer_panel_update();
             return;
         };
@@ -941,6 +942,7 @@ impl Service {
             After::Scaffold(_) => self.advance_setup(),
             _ => self.refresh_finished(&record),
         }
+        self.route_ended(&record, matches!(caller.after, After::Report));
         self.offer_panel_update();
     }
 

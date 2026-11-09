@@ -768,7 +768,7 @@ impl Service {
             .conversation
             .clone()
             .or_else(|| repair.conversation.clone());
-        let posted = home.is_some_and(|id| self.post_report(&id, &text));
+        let posted = home.is_some_and(|id| self.post_report(&id, REPORT_LEAD, &text));
         if !posted {
             self.warn(first);
         }
@@ -779,8 +779,9 @@ impl Service {
     }
 
     /// Post `text` in the conversation `id` and give the Project Agent a
-    /// turn on it; false when the conversation isn't open.
-    fn post_report(self: &Arc<Self>, id: &ConversationId, text: &str) -> bool {
+    /// turn on it, told it after `lead`; false when the conversation isn't
+    /// open.
+    pub(crate) fn post_report(self: &Arc<Self>, id: &ConversationId, lead: &str, text: &str) -> bool {
         let next = {
             let mut state = self.state();
             if !state.conversations.contains_key(id) {
@@ -798,7 +799,7 @@ impl Service {
             );
             conversation
                 .queue
-                .push_back(Queued::from(format!("{REPORT_LEAD}\n\n{text}")));
+                .push_back(Queued::from(format!("{lead}\n\n{text}")));
             self.decide(&mut state, id)
         };
         self.resume(id, next);

@@ -824,15 +824,35 @@ pub(crate) fn model_problems(
     kinds: &[ProposedKind],
     ceiling: Ceilings<'_>,
 ) -> (KindCatalog, Vec<String>) {
+    model_problems_beside(&[], kinds, ceiling)
+}
+
+/// [`model_problems`], for `kinds` added to a project that keeps `kept`:
+/// they may link to those, never redefine one, and only what is wrong
+/// with them is said.
+pub(crate) fn model_problems_beside(
+    kept: &[KindDef],
+    kinds: &[ProposedKind],
+    ceiling: Ceilings<'_>,
+) -> (KindCatalog, Vec<String>) {
     let (defs, mut problems) = kind_defs(kinds);
     for def in &defs {
+        if kept.iter().any(|kind| kind.id == def.id) {
+            problems.push(format!(
+                "The kind {:?} is one the project keeps already: add only new kinds, and link \
+                 to it by its id.",
+                def.id.as_str()
+            ));
+        }
         if let Err(why) = lint::reserved(def) {
             problems.push(format!("The kind {:?}: {why}.", def.id.as_str()));
         }
     }
     problems.extend(contracts::design_lines(&defs, ceiling));
-    let (catalog, invalid) = KindCatalog::with_project(defs);
-    problems.extend(invalid.iter().map(ToString::to_string));
+    let new: Vec<String> = defs.iter().map(|def| def.id.to_string()).collect();
+    let (catalog, invalid) = KindCatalog::with_project(kept.iter().cloned().chain(defs).collect());
+    let invalid = invalid.iter().filter(|problem| new.contains(&problem.kind));
+    problems.extend(invalid.map(ToString::to_string));
     (catalog, problems)
 }
 

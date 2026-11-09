@@ -137,6 +137,8 @@ pub(crate) struct PanelHost {
     /// The parts being repaired for breaking their contract, and those
     /// that could not be ([`crate::mend`]).
     pub(crate) repairs: crate::mend::Repairs,
+    /// The panel requests waiting on kinds ([`crate::kinds_first`]).
+    pub(crate) routes: crate::kinds_first::Routes,
     /// The transforms bindings are resolved with, once made.
     transforms: OnceLock<polywright_context::transforms::Transforms>,
     /// Live previews, open while their runs go.
@@ -197,6 +199,7 @@ impl PanelHost {
             actions: actions::Actions::new(root),
             duplicates: crate::place::Duplicates::new(root),
             repairs: crate::mend::Repairs::new(root),
+            routes: crate::kinds_first::Routes::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
             texts: texts::Texts::new(root),

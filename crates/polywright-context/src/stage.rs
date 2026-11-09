@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::backend::is_record_id;
 use crate::files::{append_line, read_if_exists, write_atomic};
 use crate::item::ItemRecord;
+use crate::kind::KindDef;
 use crate::kind::contracts::Ceiling;
 use crate::store::{Envelope, RunScope};
 
@@ -111,6 +112,12 @@ pub struct RunDesk {
     /// check refuses a length none makes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ceilings: Vec<Ceiling>,
+    /// For the model designer adding kinds to a project that has some, the
+    /// project's kinds: its model holds only the new ones, which may link
+    /// to these and never redefine one, and its design check reads them
+    /// so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<KindDef>,
 }
 
 /// Whether `count` is none, so a desk that writes no new panels says
