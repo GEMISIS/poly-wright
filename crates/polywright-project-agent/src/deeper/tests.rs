@@ -117,7 +117,7 @@ fn the_setup_interview_runs_on_the_open_role_and_keeps_its_list() {
         .on_models(Ok(vec![text(META, MUSE_WONDER)]));
     let unit = rig.unit();
     let raw = unit.service.interview_models(&talk("a"), &on);
-    assert_eq!(raw.first().map(String::as_str), Some("claude-sonnet-5.5"));
+    assert_eq!(raw.first().map(String::as_str), Some(OPUS));
     assert_eq!(raw.last().map(String::as_str), Some(MUSE_WONDER));
     // That list is not kept: once Leviath can be read, the interview's is.
     assert_eq!(
@@ -152,7 +152,7 @@ fn the_interview_degrades_with_what_is_connected() {
     assert_eq!(head(muses(true)), [MUSE_WONDER]);
     // Nothing set up: the open role's whole list, for Leviath to say so.
     let none = head(serving("none", Vec::new()));
-    assert_eq!(none.first().map(String::as_str), Some("claude-sonnet-5.5"));
+    assert_eq!(none.first().map(String::as_str), Some(OPUS));
 }
 
 #[test]

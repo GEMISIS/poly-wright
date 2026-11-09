@@ -68,6 +68,7 @@
 
 use polywright_backend::{AgentCatalog, AgentDefinition};
 
+pub mod diagram;
 mod explorer;
 pub mod guide;
 mod instructions;
