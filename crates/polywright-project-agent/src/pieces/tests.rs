@@ -345,9 +345,16 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
         models("draw_2"),
         json!([{"model": "muse-image-1.0"}, {"model": "gpt-image-1-mini"}])
     );
-    assert_eq!(models("plan")[0]["model"], "muse-spark-1.3");
+    assert_eq!(models("plan")[0]["model"], "claude-opus-5.5");
     for name in ["keep_1", "report"] {
-        assert_eq!(models(name), json!([{"model": "muse-spark-1.3"}]), "{name}");
+        assert_eq!(
+            models(name),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Defined)
+            ),
+            "{name}"
+        );
         assert_eq!(stage(&graph, name)[crate::context_mcp::OWN_TOOLS], true);
     }
     // A piece is prompted with PolyWright's word that it draws that one

@@ -5,6 +5,7 @@
 //! and the models of, and replaces the rest of with small, well-defined
 //! steps of its own.
 
+use polywright_core::capability::roles::{self, Role};
 use polywright_core::task::ItemPlan;
 use serde_json::{Value, json};
 
@@ -57,14 +58,22 @@ pub(crate) fn hidden(regions: &[Value], keep: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The model a defined step runs on: Spark at low effort. A job's steps
-/// (save a picture, hand out the work, say what was saved) are small and
-/// fully described by their prompts, and run once a frame or a piece, so
-/// they never run on the design's planning model; only the plan, the one
-/// open step, does.
+/// The model a defined step runs on: the defined role's list at low effort.
+/// A job's steps (save a picture, hand out the work, say what was saved) are
+/// small and fully described by their prompts, and run once a frame or a
+/// piece, so they never run on the planning model; only the plan, the one
+/// open step, does ([`plan_model`]).
 pub(crate) fn step_model() -> Value {
-    json!({"models": [{"model": polywright_agents::MUSE_MODEL}],
+    json!({"models": roles::table().entries(Role::Defined),
            "allow_user_default": false, "effort": "low"})
+}
+
+/// The model the plan step runs on: the open role's list, with the rest of
+/// what the design's text model declares (its effort) kept.
+pub(crate) fn plan_model(text: Value) -> Value {
+    let mut model = text;
+    model["models"] = Value::Array(roles::table().entries(Role::Open));
+    model
 }
 
 /// The routing every stage that calls tools has.

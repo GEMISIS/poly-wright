@@ -1138,6 +1138,7 @@ pub(crate) const MYSTERY_TOOL: &str = "mystery_tool";
 pub(crate) fn catalog() -> AgentCatalog {
     use polywright_backend::tools::*;
     let specialist = |id: &str, read_only: bool| SpecialistDefinition {
+        roles: Vec::new(),
         id: id.to_string(),
         name: id.to_string(),
         description: format!("does {id} work"),

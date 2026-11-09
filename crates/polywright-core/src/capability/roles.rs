@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 
 use super::clarity::Clarity;
 
+mod expand;
+pub use expand::{ExpandError, expand};
+
 /// The bundled table.
 const TABLE: &str = include_str!("roles.toml");
 

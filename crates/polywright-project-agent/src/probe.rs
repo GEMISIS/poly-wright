@@ -115,6 +115,7 @@ pub(crate) fn definition(one: &Unmeasured) -> SpecialistDefinition {
         std::slice::from_ref(&one.mime),
     );
     SpecialistDefinition {
+        roles: Vec::new(),
         id: PROBE.to_string(),
         name: "Media sample".to_string(),
         description: "Measures what a media model makes".to_string(),

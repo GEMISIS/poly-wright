@@ -42,7 +42,7 @@
 # answer is one FileResolved. The report's schema is ConflictsResolved; both
 # are set by PolyWright from polywright-backend's types.
 #
-# Stages name models and no provider (Muse models too: the provider route is Leviath's), so Leviath starts each one on the
+# Stages carry a role whose models PolyWright fills in at load, naming no provider (the provider route is Leviath's), so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
 # one only on the provider it names, which would bypass that preference.
 
@@ -112,7 +112,8 @@ regions = [
 [[graph.stages]]
 name = "triage"
 description = "Count the conflicted files and choose how to settle them"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+role = "defined"
+model = { allow_user_default = false, effort = "low" }
 tools = ["context_read"]
 max_iterations = 4
 tool_routing = { default_region = "conversation", keep_results = true }
@@ -170,7 +171,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "resolve"
 description = "Settle each conflicted file, and record how"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+role = "open"
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_append", "context_read"]
 max_iterations = 20
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
@@ -237,7 +239,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "split"
 description = "Hand each conflicted file to a worker, all at once"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+role = "defined"
+model = { allow_user_default = false, effort = "low" }
 system_prompt = """
 Hand the files in `task` to the workers, one work item per file."""
 
@@ -273,7 +276,8 @@ when = "error"
 [[graph.stages]]
 name = "resolve_file"
 description = "Settle one conflicted file, then say how"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+role = "open"
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "write_file", "edit_file", "context_read", "submit_output"]
 max_iterations = 12
 allow_as_worker = true
@@ -316,7 +320,9 @@ plain line a person can read. Then end your turn without a tool call."""
 [[graph.stages]]
 name = "review"
 description = "Check the workers' files, and record how each was settled"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+role = "review"
+reviews = "resolve"
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
@@ -362,7 +368,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "resolve_stale"
 description = "Choose how to settle each working copy whose file changed under it"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+role = "open"
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
@@ -413,7 +420,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "resolve_held"
 description = "Choose how to settle each agent's change held because its item changed since"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+role = "open"
+model = { allow_user_default = false, effort = "high" }
 tools = ["read_file", "read_files", "list_dir", "context_append", "context_read"]
 max_iterations = 12
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading" }, keep_results = true }
@@ -461,7 +469,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "error_recovery"
 description = "Note an error that stopped a stage"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "high" }
+role = "open"
+model = { allow_user_default = false, effort = "high" }
 tools = ["context_append", "context_read"]
 max_iterations = 4
 system_prompt = """
@@ -479,7 +488,8 @@ hint = "The error is noted"
 [[graph.stages]]
 name = "report"
 description = "Hand back how each conflicted file was settled"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 4

@@ -292,6 +292,7 @@ fn launch(specialist: &str, graph: Value, focus: Option<&str>) -> Launch {
             missing: false,
         },
         definition: SpecialistDefinition {
+            roles: Vec::new(),
             id: specialist.to_string(),
             name: specialist.to_string(),
             description: String::new(),

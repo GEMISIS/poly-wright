@@ -245,6 +245,7 @@ fn graph_with(server: &str, tools: &[&str], required: &[&str]) -> Value {
 /// A launch of `graph` with only a task.
 fn own_launch(graph: &Value, workdir: &Path) -> TaskRequest {
     let definition = SpecialistDefinition {
+        roles: Vec::new(),
         id: "own".to_string(),
         name: "Own".to_string(),
         description: String::new(),

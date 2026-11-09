@@ -25,7 +25,7 @@
 # denied for the whole graph. The report stage's output `schema` is set by
 # PolyWright from the `ScoutReport` type it parses the answer into.
 #
-# Stages name models and no provider (Muse models too: the provider route is Leviath's), and there is no compaction model.
+# Stages carry a role whose models PolyWright fills in at load, naming no provider (the provider route is Leviath's), and there is no compaction model.
 
 [graph]
 title = "PolyWright provider scout"
@@ -75,7 +75,8 @@ regions = [
 [[graph.stages]]
 name = "research"
 description = "Find a model that handles the content, and how this user can reach it"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+role = "open"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["web_search", "web_fetch", "context_write", "context_append", "context_read"]
 max_iterations = 30
 max_revisits = 2
@@ -149,7 +150,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Hand back the one best way to connect a model"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

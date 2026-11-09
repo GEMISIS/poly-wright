@@ -29,6 +29,9 @@ pub struct SpecialistDefinition {
     /// Its Leviath run graph, sent inline with the spawn request: the JSON form
     /// of a blueprint's `[graph]` table.
     pub graph: serde_json::Value,
+    /// The role each stage's models were filled from, for the stages that
+    /// declared one; empty for a graph that names its own models.
+    pub roles: Vec<polywright_core::capability::roles::StageRole>,
 }
 
 /// Every built-in agent.
@@ -99,6 +102,7 @@ mod tests {
 
     fn specialist(id: &str, read_only: bool) -> SpecialistDefinition {
         SpecialistDefinition {
+            roles: Vec::new(),
             id: id.to_string(),
             name: id.to_string(),
             description: format!("The {id}"),

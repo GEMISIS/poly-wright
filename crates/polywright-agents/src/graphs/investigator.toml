@@ -9,7 +9,7 @@
 # is no shell at all, not even a read-only one, because Leviath's safe-listed
 # shell reads are not confined to the working directory.
 #
-# Stages name models and no provider (Muse models too: the provider route is Leviath's), so Leviath starts each one on the
+# Stages carry a role whose models PolyWright fills in at load, naming no provider (the provider route is Leviath's), so Leviath starts each one on the
 # user's own provider preference. There is no compaction model: Leviath runs
 # one only on the provider it names, which would bypass that preference.
 
@@ -146,7 +146,8 @@ regions = [
 [[graph.stages]]
 name = "investigate"
 description = "Read the files that answer the question and record the evidence"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+role = "open"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["ask_user_choice", "ask_user_text", "ask_user_confirm", "read_file", "read_files", "list_dir", "context_write", "context_append", "context_read"]
 max_iterations = 30
 allow_blocking_tools = true
@@ -209,7 +210,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "report"
 description = "Answer the question, with file references"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+role = "fast"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

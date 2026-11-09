@@ -48,6 +48,21 @@ pub fn request(graph: Value) -> TaskRequest {
 }
 
 #[test]
+fn the_fixture_s_stage_models_are_the_shipped_coders() {
+    let catalog = polywright_agents::catalog();
+    let shipped = &catalog.specialist("coder").expect("the coder").graph;
+    let models = |graph: &Value| -> Vec<Value> {
+        graph["stages"]
+            .as_array()
+            .expect("stages")
+            .iter()
+            .map(|stage| stage["model"].clone())
+            .collect()
+    };
+    assert_eq!(models(&coder()), models(shipped));
+}
+
+#[test]
 fn the_coder_graph_declares_polywright_s_five_inputs() {
     let names: Vec<String> = declared_inputs(&coder()).into_iter().collect();
     assert_eq!(

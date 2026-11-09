@@ -17,7 +17,7 @@
 # whole graph. The map stage's output `schema` is set by PolyWright from the
 # `ProjectMap` type it parses the answer into.
 #
-# Stages name models and no provider (Muse models too: the provider route is Leviath's), and there is no compaction model.
+# Stages carry a role whose models PolyWright fills in at load, naming no provider (the provider route is Leviath's), and there is no compaction model.
 
 [graph]
 title = "PolyWright project explorer"
@@ -82,7 +82,8 @@ regions = [
 [[graph.stages]]
 name = "explore"
 description = "Visit every area of the project and record what it is, how it is kept and how its work is done"
-model = { models = [{ model = "muse-wonder-1.0" }, { model = "muse-spark-1.3" }], allow_user_default = false, effort = "medium" }
+role = "open"
+model = { allow_user_default = false, effort = "medium" }
 tools = ["read_file", "read_files", "list_dir", "search_files", "context_write", "context_append", "context_read"]
 # PolyWright raises this at launch for a large project: a few reads per
 # top-level area.
@@ -153,7 +154,8 @@ when = "dead_end"
 [[graph.stages]]
 name = "map"
 description = "Hand back the project map"
-model = { models = [{ model = "muse-spark-1.3" }], allow_user_default = false, effort = "low" }
+role = "defined"
+model = { allow_user_default = false, effort = "low" }
 mode = "output"
 tools = ["submit_output"]
 max_iterations = 8

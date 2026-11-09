@@ -277,7 +277,7 @@ fn the_frames_graph_draws_a_key_pose_then_each_state_from_it() {
     );
     assert_eq!(
         stage(&graph, "plan")["model"]["models"][0]["model"],
-        "muse-spark-1.3"
+        "claude-opus-5.5"
     );
     // The design's references stay; its own working space is replaced.
     let regions: Vec<&str> = graph["layout"]["regions"]
@@ -582,7 +582,7 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
     let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
     assert_eq!(
         stage(&graph, "plan")["model"]["models"][0]["model"],
-        "muse-wonder-1.0"
+        "claude-opus-5.5"
     );
     // Every defined step runs on Spark, at low effort.
     for name in [
@@ -596,7 +596,10 @@ fn a_frame_costs_two_small_spark_steps_and_only_the_plan_runs_on_the_design_s_mo
         let model = &stage(&graph, name)["model"];
         assert_eq!(
             model["models"],
-            json!([{"model": "muse-spark-1.3"}]),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Defined)
+            ),
             "{name}"
         );
         assert_eq!(model["effort"], "low", "{name}");
@@ -669,8 +672,8 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
     let graph = graph(&design, &job(KeyPose::Draw)).unwrap();
     assert_eq!(
         stage(&graph, "plan")["model"]["models"][0]["model"],
-        "muse-wonder-1.0",
-        "the one open step keeps the design's model"
+        "claude-opus-5.5",
+        "the one open step runs on the open role"
     );
     for name in [
         "load_walk_left_1",
@@ -682,7 +685,10 @@ fn live_run_5_s_pixel_artist_draws_a_frame_on_spark_from_its_state_s_lines_alone
     ] {
         assert_eq!(
             stage(&graph, name)["model"]["models"],
-            json!([{"model": "muse-spark-1.3"}]),
+            json!(
+                polywright_core::capability::roles::table()
+                    .entries(polywright_core::capability::roles::Role::Defined)
+            ),
             "{name}"
         );
     }

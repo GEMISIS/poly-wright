@@ -7,11 +7,16 @@
 //! `[blueprint]` header (`name`, `version`) and running `lev validate <dir>`
 //! against a throwaway `LEVIATH_HOME`.
 //!
-//! Each graph declares its ordered model candidates. Leviath executes those
-//! choices as written, with provider routing and any explicit
-//! `allow_user_default` policy handled by Leviath. PolyWright checks whether
-//! declared models are configured and capable, then reports gaps without
-//! rewriting the graph.
+//! Each stage declares a role (`defined`, `open`, `review`, `design`,
+//! `fast`; a review stage also names the stage it reviews) and its effort.
+//! PolyWright fills each stage's `models` from its role at load time
+//! ([`polywright_core::capability::roles::expand`]): the role's ranked bare
+//! names, never a provider, and for a review the list with the reviewed
+//! stage's maker last. The graph that leaves PolyWright holds no `role` key,
+//! which Leviath would refuse. Leviath routes each name by the user's
+//! provider order and handles any explicit `allow_user_default` policy.
+//! PolyWright never rewrites a project specialist's declared list except to
+//! append media fallbacks and re-partition a declared review stage.
 //!
 //! The stages that decide how the work goes (the panel designer's plan, the
 //! coder's discover and plan, project setup's plan, the agent creator's
@@ -49,6 +54,7 @@
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::RESOLVE_FILE_STAGE;
+use polywright_core::capability::roles::{self, StageRole};
 use serde_json::{Value, json};
 
 use crate::{
@@ -81,8 +87,9 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
         true,
         AGENT_CREATOR,
     );
-    let example = graph(INVESTIGATOR).to_string();
+    let example = raw_graph(INVESTIGATOR).to_string();
     seed(&mut definition.graph, "examples", example);
+    seed(&mut definition.graph, "roles", roles::table().words());
     set_schema(&mut definition.graph, crate::tools::specialist_draft());
     definition
 }
@@ -260,17 +267,28 @@ pub(crate) fn specialist(
     read_only: bool,
     source: &str,
 ) -> SpecialistDefinition {
+    let (graph, roles) = graph(source);
     SpecialistDefinition {
         id: id.to_string(),
         name: name.to_string(),
         description: description.to_string(),
         read_only,
-        graph: graph(source),
+        graph,
+        roles,
     }
 }
 
-/// The JSON form of the `[graph]` table in `source`.
-fn graph(source: &str) -> Value {
+/// The JSON form of the `[graph]` table in `source`, as written: stages
+/// still carry their `role`.
+fn raw_graph(source: &str) -> Value {
     let mut file: Value = toml::from_str(source).expect("an embedded graph is valid TOML");
     file["graph"].take()
+}
+
+/// The `[graph]` table in `source` with every stage's role expanded into its
+/// models, and the roles it had.
+fn graph(source: &str) -> (Value, Vec<StageRole>) {
+    let mut graph = raw_graph(source);
+    let roles = roles::expand(&mut graph).expect("an embedded graph's roles expand");
+    (graph, roles)
 }

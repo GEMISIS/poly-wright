@@ -208,6 +208,7 @@ fn launch(specialist: &str) -> Launch {
             missing: false,
         },
         definition: polywright_backend::SpecialistDefinition {
+            roles: Vec::new(),
             id: specialist.to_string(),
             name: specialist.to_string(),
             description: String::new(),

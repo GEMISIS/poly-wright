@@ -286,18 +286,26 @@
    "model": {
     "models": [
      {
-      "model": "muse-spark-1.3"
+      "model": "claude-opus-5.5"
      },
      {
-      "model": "claude-sonnet-5-5"
+      "model": "gpt-6.1-sol"
      },
      {
-      "model": "gpt-5.4-mini"
+      "model": "gemini-4-argon"
      },
      {
-      "model": "gemini-3.5-flash"
+      "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gpt-6.1-terra"
+     },
+     {
+      "model": "muse-wonder-1.0"
      }
-    ]
+    ],
+    "allow_user_default": false,
+    "effort": "medium"
    },
    "tools": [
     "read_file",
@@ -327,18 +335,26 @@
    "model": {
     "models": [
      {
+      "model": "claude-sonnet-5.5"
+     },
+     {
+      "model": "gpt-6.1-sol"
+     },
+     {
+      "model": "gemini-4-argon"
+     },
+     {
+      "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gpt-6.1-terra"
+     },
+     {
       "model": "muse-spark-1.3"
-     },
-     {
-      "model": "claude-sonnet-5-5"
-     },
-     {
-      "model": "gpt-5.4-mini"
-     },
-     {
-      "model": "gemini-3.5-flash"
      }
-    ]
+    ],
+    "allow_user_default": false,
+    "effort": "low"
    },
    "tools": [
     "read_file",
@@ -367,18 +383,26 @@
    "model": {
     "models": [
      {
+      "model": "claude-sonnet-5.5"
+     },
+     {
+      "model": "gpt-6.1-sol"
+     },
+     {
+      "model": "gemini-4-argon"
+     },
+     {
+      "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gpt-6.1-terra"
+     },
+     {
       "model": "muse-spark-1.3"
-     },
-     {
-      "model": "claude-opus-5-5"
-     },
-     {
-      "model": "gpt-5.5"
-     },
-     {
-      "model": "gemini-3.1-pro-preview"
      }
-    ]
+    ],
+    "allow_user_default": false,
+    "effort": "low"
    },
    "tools": [
     "write_file",
@@ -413,18 +437,29 @@
    "model": {
     "models": [
      {
-      "model": "muse-spark-1.3"
+      "model": "gpt-6.1-sol"
      },
      {
-      "model": "claude-opus-5-5"
+      "model": "gemini-4-argon"
      },
      {
-      "model": "gpt-5.5"
+      "model": "grok-4.7"
      },
      {
-      "model": "gemini-3.1-pro-preview"
+      "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gpt-6.1-terra"
+     },
+     {
+      "model": "muse-wonder-1.0"
+     },
+     {
+      "model": "claude-opus-5.5"
      }
-    ]
+    ],
+    "allow_user_default": false,
+    "effort": "high"
    },
    "tools": [
     "read_file",
@@ -457,18 +492,26 @@
    "model": {
     "models": [
      {
-      "model": "muse-spark-1.3"
+      "model": "claude-opus-5.5"
      },
      {
-      "model": "claude-opus-5-5"
+      "model": "gpt-6.1-sol"
      },
      {
-      "model": "gpt-5.5"
+      "model": "gemini-4-argon"
      },
      {
-      "model": "gemini-3.1-pro-preview"
+      "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gpt-6.1-terra"
+     },
+     {
+      "model": "muse-wonder-1.0"
      }
-    ]
+    ],
+    "allow_user_default": false,
+    "effort": "medium"
    },
    "tools": [
     "read_file",
@@ -502,18 +545,26 @@
    "model": {
     "models": [
      {
-      "model": "muse-spark-1.3"
+      "model": "claude-opus-5.5"
      },
      {
-      "model": "claude-sonnet-5-5"
+      "model": "gpt-6.1-sol"
      },
      {
-      "model": "gpt-5.4-mini"
+      "model": "gemini-4-argon"
      },
      {
-      "model": "gemini-3.5-flash"
+      "model": "kimi-k3.1-pro"
+     },
+     {
+      "model": "gpt-6.1-terra"
+     },
+     {
+      "model": "muse-wonder-1.0"
      }
-    ]
+    ],
+    "allow_user_default": false,
+    "effort": "high"
    },
    "tools": [
     "read_file",
@@ -534,18 +585,26 @@
    "model": {
     "models": [
      {
+      "model": "claude-haiku-5.5"
+     },
+     {
+      "model": "gpt-6-luna"
+     },
+     {
+      "model": "gemini-4-argon"
+     },
+     {
+      "model": "kimi-k3"
+     },
+     {
+      "model": "gpt-6.1-terra"
+     },
+     {
       "model": "muse-spark-1.3"
-     },
-     {
-      "model": "claude-sonnet-5-5"
-     },
-     {
-      "model": "gpt-5.4-mini"
-     },
-     {
-      "model": "gemini-3.5-flash"
      }
-    ]
+    ],
+    "allow_user_default": false,
+    "effort": "low"
    },
    "mode": "output",
    "tools": [
