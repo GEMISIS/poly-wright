@@ -56,6 +56,11 @@ pub(crate) const NONE_MADE: &str = "Ask the Project Agent for a specialist that 
 /// What the page says when the list could not be read.
 pub(crate) const NOT_LOADED: &str = "The agents couldn’t be listed.";
 
+/// What an installed agent's card says of its models, which PolyWright
+/// never changes.
+pub(crate) const INSTALLED_MODELS: &str = "Its models are set where it was installed. Open it to \
+    see each stage’s.";
+
 /// What removing a project specialist does, as its confirmation says.
 pub(crate) const REMOVE_NOTE: &str =
     "It’s deleted from this project. You can ask the Project Agent to make it again.";
@@ -400,8 +405,13 @@ fn agent_card(
                     let needs: Vec<String> = agent.needs.iter().map(words::need_phrase).collect();
                     fact(ui, "Works with", &needs.join(" · "));
                 }
-                fact(ui, "Model", &model_words(agent));
-                status_fact(ui, agent);
+                match agent.origin() {
+                    Origin::Installed => quiet_fact(ui, INSTALLED_MODELS),
+                    _ => {
+                        fact(ui, "Model", &model_words(agent));
+                        status_fact(ui, agent);
+                    }
+                }
                 if let Some(note) = stand_in_note(agent) {
                     quiet_fact(ui, &note);
                 }

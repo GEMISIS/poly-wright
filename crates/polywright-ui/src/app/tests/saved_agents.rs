@@ -93,6 +93,7 @@ fn installed_agents_are_listed_in_their_own_section_without_remove() {
     rig.control("Open Lint").scroll_to_me();
     rig.harness.run();
     assert!(rig.has_label("INSTALLED IN LEVIATH"));
+    assert!(rig.has_label(crate::views::agents::INSTALLED_MODELS));
     assert!(!rig.has_label("Remove Lint"));
     rig.control("Open Coder").scroll_to_me();
     rig.harness.run();

@@ -173,11 +173,11 @@ pub fn graph(agent: &Agent) -> Value {
     let mut edges = Vec::new();
     for stage in &agent.stages {
         let mut model = Map::new();
-        let models: Vec<&str> = stage
+        let models: Vec<Value> = stage
             .model
             .models
             .iter()
-            .map(|m| m.model.as_str())
+            .map(|m| json!({ "model": m.model }))
             .collect();
         model.insert("models".into(), json!(models));
         if let Some(effort) = &stage.model.effort {

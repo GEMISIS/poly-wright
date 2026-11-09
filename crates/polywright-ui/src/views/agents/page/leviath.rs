@@ -207,7 +207,7 @@ fn name_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = space::S8;
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let button = Button::primary(label)
+            let button = Button::secondary(label)
                 .size(Size::Small)
                 .enabled(!name.trim().is_empty());
             clicked = button.show(ui).clicked();

@@ -47,6 +47,7 @@ mod panels;
 mod permissions;
 mod project;
 mod report;
+mod saved_agents;
 mod settings;
 mod setup;
 mod start;
@@ -152,6 +153,7 @@ pub fn all() -> Vec<Scene> {
     scenes.extend(agents::scenes());
     scenes.extend(agent_page::scenes());
     scenes.extend(agent_editing::scenes());
+    scenes.extend(saved_agents::scenes());
     scenes.extend(settings::scenes());
     scenes.extend(blueprints::scenes());
     scenes.extend(about::scenes());

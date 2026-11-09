@@ -80,7 +80,7 @@ fn a_blueprint_reads_back_as_the_graph_polywright_writes() {
             "stages": [
                 { "name": "read", "mode": "autonomous", "description": "Reads the code.",
                   "tools": ["read_file"], "max_iterations": 12,
-                  "model": { "models": ["muse-spark-1.3"], "effort": "high" } },
+                  "model": { "models": [{ "model": "muse-spark-1.3" }], "effort": "high" } },
                 { "name": "report", "mode": "output", "tools": [],
                   "model": { "models": [] } },
             ],
