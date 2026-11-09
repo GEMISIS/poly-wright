@@ -6,11 +6,13 @@
 //! item in the OS credential store, with a separate PolyWright item as an option.
 
 mod credentials;
+mod leviath;
 mod meta;
 mod request;
 mod stream;
 
 pub use credentials::{EnvReader, KeyScope, KeyringCredentials, StoreOpener};
+pub use leviath::LeviathReasoner;
 pub use meta::MetaReasoner;
 
 /// Meta's Model API.
