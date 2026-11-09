@@ -248,9 +248,10 @@ as missing, wrong or empty. An agent's status (`view.agent_status`) is the agent
 PolyWright knows it at run time, unknown until it has run: never ask for it to be made live. \
 A size column reads in one unit for all its rows (bytes, KB, MB or GB), chosen from its largest \
 value: that is intended, so never report the unit, or that it isn't the one the brief names \
-(bytes), as a finding. The tool buttons a pack draws are the renderer's. Ask only for what the catalog allows: each \
-component takes only the shapes listed for it, with the packs listed; never ask to bind one to \
-anything else (a file, when it takes no file), and never to add a pack it carries already.";
+(bytes), as a finding. The tool buttons a pack draws are the renderer's. Ask only for what the \
+catalog allows: each component takes only the shapes listed for it, with the packs listed; never \
+ask to bind one to anything else (a file, when it takes no file), and never to add a pack it \
+carries already.";
 
 /// The most components the look is told of.
 const OUTLINE_CAP: usize = 80;
