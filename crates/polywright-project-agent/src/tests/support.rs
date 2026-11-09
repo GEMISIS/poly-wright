@@ -32,7 +32,9 @@ use polywright_core::manifest::ProjectManifest;
 use polywright_core::settings::{
     CredentialSource, MemorySettingsStore, SettingsError, SettingsStore, UserSettings,
 };
-use polywright_core::setup::{BackendStatus, CredentialStatus, ProviderPreference, SetupReport};
+use polywright_core::setup::{
+    BackendStatus, CredentialStatus, KeyOrigin, PreferenceChange, SetupReport,
+};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::{
     ItemStore, MemoryStateStore, StateStore, StoreError, TranscriptRecord,
@@ -459,6 +461,21 @@ impl CredentialProvider for TestCredentials {
         }
         self.inner.store(key)
     }
+    fn provider_status(&self, provider: &str) -> polywright_core::setup::ProviderCredential {
+        self.inner.provider_status(provider)
+    }
+    fn store_for(&self, provider: &str, key: &Secret) -> Result<KeyOrigin, CredentialError> {
+        if self.fail.has("store") {
+            return Err(CredentialError::StoreUnavailable("locked".to_string()));
+        }
+        self.inner.store_for(provider, key)
+    }
+    fn forget(&self, provider: &str) -> Result<bool, CredentialError> {
+        if self.fail.has("forget") {
+            return Err(CredentialError::StoreUnavailable("locked".to_string()));
+        }
+        self.inner.forget(provider)
+    }
     fn announce_slow_reads(&self, announce: polywright_backend::SlowRead) {
         self.inner.announce_slow_reads(announce);
     }
@@ -797,14 +814,32 @@ impl Backend for TestBackend {
         &self,
         provider: String,
         key: Secret,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
         self.inner.share_key(provider, key)
+    }
+    fn fill_default(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        self.inner.fill_default(provider)
     }
     fn prefer_provider(
         &self,
         provider: String,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
-        self.inner.prefer_provider(provider)
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        self.inner.prefer_provider(provider, by_polywright)
+    }
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.forget_key(provider)
+    }
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        self.inner.sign_out(provider)
+    }
+    fn provider_states(
+        &self,
+    ) -> BoxFuture<'_, Result<Vec<polywright_core::capability::ProviderState>, BackendError>> {
+        self.inner.provider_states()
     }
     fn install_web_tools(
         &self,

@@ -2,13 +2,12 @@
 //! git, project state, and the project's own autonomy level.
 //!
 //! Only LoadSetup probes the backend, which can mean starting Leviath's
-//! sidecar, and reads where the user's Meta key stands in Leviath's provider
-//! preference. Every other refresh reports the status from the last probe,
-//! so a settings change answers with exactly one report. Two settings
-//! changes reach Leviath: a key shared with specialists, through
-//! [`Backend::share_key`](polywright_backend::Backend::share_key), and
-//! letting specialists use it, through
-//! [`Backend::prefer_provider`](polywright_backend::Backend::prefer_provider).
+//! sidecar, and reads what Leviath says about providers: every provider it
+//! knows, its provider preference, and each browser sign-in's state. Every
+//! other refresh reports the status from the last probe, so a settings
+//! change answers with exactly one report. A provider change that reaches
+//! Leviath (see [`crate::provider_setup`]) reads Leviath's side again
+//! before it reports.
 
 use std::sync::Arc;
 
@@ -17,30 +16,20 @@ use polywright_core::decision::{
     AutonomyLevel, DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
 use polywright_core::manifest::ProjectManifest;
+use polywright_core::provider_view::{self, LeviathView};
 use polywright_core::settings::UserSettings;
-use polywright_core::setup::{BackendStatus, ProviderPreference, SetupReport};
+use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{DecisionId, MARKER_DIR, Secret};
 
 use crate::service::Service;
-
-/// The Leviath provider PolyWright's own key is for.
-pub(crate) const META_PROVIDER: &str = "meta";
-
-/// What the user is told when sharing their key made Meta Leviath's default
-/// provider, since it was the only one set up.
-pub(crate) const META_MADE_DEFAULT: &str = "Specialists will use Meta, your only provider.";
-
-/// Why specialists still can't use the Meta key after the user asked.
-pub(crate) const NOT_PREFERRED: &str =
-    "Leviath didn't take the change, so specialists still can't use your Meta key";
 
 /// How a model id ends when its provider trains on what is sent to it.
 pub(crate) const CONTRIBUTOR_SUFFIX: &str = "-contributor";
 
 /// Why a data-sharing model is refused without the user's consent.
 pub(crate) const CONTRIBUTOR_REFUSED: &str =
-    "That model lets Meta train on what you send. Confirm data sharing to use it.";
+    "That model lets its provider train on what you send. Confirm data sharing to use it.";
 
 /// Why a project's name cannot be blank.
 pub(crate) const NAME_REQUIRED: &str = "Give the project a name before saving.";
@@ -54,75 +43,58 @@ pub(crate) const NO_PROJECT_STATE: &str = "This project's own autonomy level is 
 
 impl Service {
     /// LoadSetup: report at once with what is cheap to check, the backend as
-    /// not checked yet, then probe the backend and report again, then say
-    /// whether it has a GitHub MCP server.
+    /// not checked yet, then probe the backend, read what Leviath says about
+    /// providers, and report again, then say whether it has a GitHub MCP
+    /// server.
     pub(crate) fn load_setup(self: &Arc<Self>) {
         self.spawn(Box::new(|service| {
-            let report = service.setup_report(BackendStatus::Unknown);
-            service.emit(Event::Setup(report.clone()));
+            service.emit(Event::Setup(service.setup_report(BackendStatus::Unknown)));
             let backend = service.probe_backend();
-            let meta_preference = service.read_meta_preference(&backend);
-            service.emit(Event::Setup(SetupReport {
-                backend: backend.clone(),
-                meta_preference,
-                ..report
-            }));
+            service.read_leviath(&backend);
+            service.emit(Event::Setup(service.setup_report(backend.clone())));
             service.report_integrations(&backend);
         }));
     }
 
-    /// Where the user's Meta key stands in Leviath's provider preference,
-    /// read with the backend's `providers` (Leviath's `config` query, which
-    /// needs no admin rights) once `backend` is ready, and remembered.
-    fn read_meta_preference(&self, backend: &BackendStatus) -> ProviderPreference {
-        let standing = match backend {
-            BackendStatus::Ready { .. } => match self.runtime.block_on(self.backend.providers()) {
-                Ok((providers, order)) => ProviderPreference::of(META_PROVIDER, &providers, &order),
-                Err(error) => {
-                    tracing::warn!(%error, "Leviath's provider preference could not be read");
-                    ProviderPreference::Unknown
-                }
-            },
-            _ => ProviderPreference::Unknown,
+    /// What Leviath says about providers, read with the backend's
+    /// `providers` (Leviath's `config` query, which needs no admin rights)
+    /// and `provider_states` once `backend` is ready, and remembered.
+    pub(crate) fn read_leviath(&self, backend: &BackendStatus) {
+        let view = match backend {
+            BackendStatus::Ready { .. } => self.leviath_view(),
+            _ => LeviathView::default(),
         };
-        self.remember_meta(standing.clone());
-        standing
-    }
-
-    /// Remember where the user's Meta key stands.
-    fn remember_meta(&self, standing: ProviderPreference) {
         *self
-            .meta_preference
+            .leviath
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = standing;
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = view;
     }
 
-    /// Where the user's Meta key stood when it was last read or changed.
-    fn last_meta(&self) -> ProviderPreference {
-        self.meta_preference
+    /// Ask the backend what it knows about providers. A preference that
+    /// cannot be read leaves every standing unknown; sign-in states that
+    /// cannot be read are left out.
+    fn leviath_view(&self) -> LeviathView {
+        let (known, order) = match self.runtime.block_on(self.backend.providers()) {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::warn!(%error, "Leviath's provider preference could not be read");
+                return LeviathView::default();
+            }
+        };
+        let mut view = LeviathView::of(known, order);
+        match self.runtime.block_on(self.backend.provider_states()) {
+            Ok(states) => view.states = states,
+            Err(error) => tracing::warn!(%error, "Leviath's sign-ins could not be read"),
+        }
+        view
+    }
+
+    /// What Leviath said about providers when it was last read.
+    fn last_leviath(&self) -> LeviathView {
+        self.leviath
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
-    }
-
-    /// LetSpecialistsUseMeta: the user confirmed adding Meta to the end of
-    /// Leviath's provider preference (a one-way door that changes their
-    /// Leviath setup), so their own order still wins wherever it serves a
-    /// model. Reports the setup afterwards either way.
-    pub(crate) fn let_specialists_use_meta(self: &Arc<Self>) {
-        self.spawn(Box::new(|service| {
-            let preferred = service
-                .runtime
-                .block_on(service.backend.prefer_provider(META_PROVIDER.to_string()));
-            match preferred {
-                Ok(standing) => service.remember_meta(standing),
-                Err(error) => {
-                    let message = format!("{NOT_PREFERRED}: {error}");
-                    service.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
-                }
-            }
-            service.report_setup();
-        }));
     }
 
     /// Report the setup again, on its own task, without probing the backend.
@@ -147,7 +119,7 @@ impl Service {
     }
 
     /// The backend's status at its last probe.
-    fn last_backend(&self) -> BackendStatus {
+    pub(crate) fn last_backend(&self) -> BackendStatus {
         self.backend_status
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -163,8 +135,12 @@ impl Service {
             .vcs
             .enclosing_repo()
             .map(|top| format!("inside the repository at {}", top.display()));
+        let found = |provider: &str| self.credentials.provider_status(provider);
+        let view = self.last_leviath();
+        let providers = provider_view::reports(&found, &settings.default_provider, &view);
         SetupReport {
-            credentials: self.credentials.status(settings.credentials),
+            credentials: providers
+                .legacy_credentials(self.credentials.status(settings.credentials)),
             backend,
             model: settings.model,
             project_state: self.store.exists(),
@@ -175,17 +151,17 @@ impl Service {
             autonomy_from_project: project_level.is_some(),
             default_autonomy: settings.autonomy,
             run_without_asking: settings.run_without_asking,
-            meta_preference: self.last_meta(),
+            meta_preference: providers.default_standing,
             panel_storage: settings.panel_storage,
             commit_landed: settings.commit_landed,
-            providers: Vec::new(),
+            providers: providers.providers,
             default_provider: settings.default_provider,
-            specialists: Vec::new(),
+            specialists: providers.specialists,
         }
     }
 
     /// Save `settings`; on failure, say so and refuse the settings command.
-    fn save_settings(&self, settings: &UserSettings) -> bool {
+    pub(crate) fn save_settings(&self, settings: &UserSettings) -> bool {
         match self.settings.save(settings) {
             Ok(()) => true,
             Err(error) => {
@@ -274,7 +250,8 @@ impl Service {
 
     /// StoreApiKey: store it as PolyWright's own, have the next turn read it
     /// instead of a key kept from before, hand it to Leviath for specialists
-    /// when `share` is set, then report the setup once.
+    /// as the default provider's key when `share` is set, then report the
+    /// setup once.
     pub(crate) fn store_key(self: &Arc<Self>, key: Secret, share: bool) {
         self.spawn(Box::new(move |service| {
             match service.credentials.store(&key) {
@@ -286,22 +263,14 @@ impl Service {
                     service.reasoner.forget_credentials();
                     service.use_own_key();
                     if share {
-                        service.share_key(key);
+                        let provider = service.user_settings().default_provider;
+                        service.share_key(&provider, &key);
+                        service.read_leviath(&service.last_backend());
                     }
                 }
             }
             service.report_setup();
         }));
-    }
-
-    /// The provider commands are accepted but not wired to Leviath yet: say
-    /// so, which also clears the pending state the UI showed for them.
-    pub(crate) fn provider_not_wired(&self) {
-        self.refuse_with(
-            NoticeLevel::Info,
-            Subject::Settings,
-            polywright_core::providers::NOT_WIRED.to_string(),
-        );
     }
 
     /// Every stored key is PolyWright's own item, so read that item from now
@@ -310,35 +279,6 @@ impl Service {
         let mut settings = self.user_settings();
         if settings.use_own_key() {
             self.save_settings(&settings);
-        }
-    }
-
-    /// Give `key` to Leviath for specialists, through the same passthrough a
-    /// provider connected from a capability request takes (Leviath's own
-    /// settings, whichever store it keeps keys in). An empty provider
-    /// preference is filled with Meta in the same step, which the user is
-    /// told about; a preference they have is left alone.
-    fn share_key(&self, key: Secret) {
-        let shared = self
-            .runtime
-            .block_on(self.backend.share_key(META_PROVIDER.to_string(), key));
-        match shared {
-            Ok(standing) => {
-                if standing == (ProviderPreference::Preferred { made_default: true }) {
-                    self.emit(Event::Notice {
-                        level: NoticeLevel::Info,
-                        text: META_MADE_DEFAULT.to_string(),
-                    });
-                }
-                self.remember_meta(standing);
-            }
-            Err(error) => {
-                let message = format!(
-                    "Your key is saved for PolyWright, but Leviath didn't take it, so \
-                     specialists can't use it yet: {error}"
-                );
-                self.refuse_with(NoticeLevel::Warning, Subject::Settings, message);
-            }
         }
     }
 
@@ -396,8 +336,8 @@ pub(crate) fn data_sharing(model: &str) -> DecisionRecord {
         conversation: None,
         task: None,
         summary: format!("Use the data-sharing model {model}"),
-        choice: format!("Use {model}, which lets Meta train on what PolyWright sends it"),
-        rationale: "The user confirmed that Meta may train on what is sent to this model."
+        choice: format!("Use {model}, which lets its provider train on what PolyWright sends it"),
+        rationale: "The user confirmed that the model's provider may train on what is sent to it."
             .to_string(),
         door: Door::OneWay,
         category: DecisionCategory::Spending,

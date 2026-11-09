@@ -24,8 +24,8 @@ use polywright_backend::{
     Providers, RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, WorkerOutput,
 };
 use polywright_core::agents::AgentDetail;
-use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
-use polywright_core::setup::ProviderPreference;
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
+use polywright_core::setup::PreferenceChange;
 use polywright_core::task::TaskStatus;
 use polywright_core::{MessageDelivery, Secret, TaskId};
 use serde_json::json;
@@ -55,6 +55,7 @@ mod preference;
 mod preflight;
 mod resolve;
 mod sidecar;
+mod sign_ins;
 mod user;
 mod watch;
 mod workers;
@@ -72,8 +73,10 @@ pub use inputs::spawn_inputs;
 pub use isolate::Isolation;
 pub use rage::{Rage, rage, rage_now};
 pub use user::{
-    META_PROVIDER, meta_preference_now, prefer_meta_now, prefer_provider, read_preference,
-    share_key, share_key_now, stop_daemon, stop_daemon_now,
+    SIGN_IN_UNFINISHED, connect, connect_now, fill_default, fill_default_now, forget_key,
+    forget_key_now, prefer_now, prefer_provider, provider_states, provider_states_now,
+    read_preference, read_preference_now, read_providers, read_providers_now, share_key,
+    share_key_now, sign_out, sign_out_now, stop_daemon, stop_daemon_now,
 };
 
 /// How to reach Leviath for one project window.
@@ -689,18 +692,38 @@ impl Backend for LeviathBackend {
         &self,
         provider: String,
         key: Secret,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
         Box::pin(async move {
             let shared = self.share_provider_key(&provider, &key).await;
             shared.map_err(|error| catalog::mask(error, Some(&key)))
         })
     }
 
+    fn fill_default(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        Box::pin(async move { self.fill(&provider).await })
+    }
+
     fn prefer_provider(
         &self,
         provider: String,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>> {
-        Box::pin(async move { self.prefer(&provider).await })
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
+        Box::pin(async move { self.prefer(&provider, &by_polywright).await })
+    }
+
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.forget(&provider).await })
+    }
+
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
+        Box::pin(async move { self.signed_out(&provider).await })
+    }
+
+    fn provider_states(&self) -> BoxFuture<'_, Result<Vec<ProviderState>, BackendError>> {
+        Box::pin(async move { self.states().await })
     }
 
     fn install_web_tools(

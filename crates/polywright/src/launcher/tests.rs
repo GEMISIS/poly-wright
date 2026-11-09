@@ -18,19 +18,9 @@ fn real() -> Profile {
     Profile::real(polywright_core::profile::BaseDirs::system())
 }
 
-/// Leviath takes every key.
-fn shares(_key: &polywright_core::Secret) -> Result<ProviderPreference, String> {
-    Ok(ProviderPreference::Unknown)
-}
-
-/// Leviath's preference is never read.
-fn unread() -> ProviderPreference {
-    ProviderPreference::Unknown
-}
-
-/// Leviath takes every change to its preference.
-fn prefers() -> Result<ProviderPreference, String> {
-    Ok(ProviderPreference::Unknown)
+/// A Leviath that takes everything.
+fn leviath() -> Arc<super::user::tests::FakeLeviath> {
+    Arc::new(super::user::tests::FakeLeviath::default())
 }
 
 fn stamp() -> SystemTime {
@@ -184,9 +174,7 @@ impl Rig {
             now: stamp,
             credentials: Arc::new(FakeCredentials::new(None)),
             task_runner: Arc::new(unchecked),
-            share_key: Arc::new(shares),
-            meta_preference: Arc::new(unread),
-            prefer_meta: Arc::new(prefers),
+            providers: leviath(),
             profile: real(),
             report: crate::report::tests::idle(),
         });
@@ -217,9 +205,7 @@ impl Rig {
             now: stamp,
             credentials: Arc::new(FakeCredentials::new(None)),
             task_runner: Arc::new(unchecked),
-            share_key: Arc::new(shares),
-            meta_preference: Arc::new(unread),
-            prefer_meta: Arc::new(prefers),
+            providers: leviath(),
             profile: real(),
             report: crate::report::tests::idle(),
         })
@@ -929,9 +915,7 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         now: stamp,
         credentials: Arc::new(FakeCredentials::new(None)),
         task_runner: Arc::new(unchecked),
-        share_key: Arc::new(shares),
-        meta_preference: Arc::new(unread),
-        prefer_meta: Arc::new(prefers),
+        providers: leviath(),
         profile: real(),
         report: crate::report::tests::idle(),
     };
@@ -956,6 +940,20 @@ fn the_service_answers_on_its_own_thread_until_the_link_is_dropped() {
         matches!(&checked[0], LauncherEvent::UserSetup(setup) if setup.task_runner == BackendStatus::Unknown),
         "{checked:?}"
     );
+    // A sign-in's page reaches the window before the sign-in is done.
+    assert!(link.send(LauncherCommand::SignIn("codex".to_string())));
+    let mut signed = Vec::new();
+    wait_until("the sign-in", &mut || {
+        signed.extend(link.drain());
+        signed.len() == 2
+    });
+    assert_eq!(
+        signed[0],
+        LauncherEvent::OpenInBrowser {
+            url: super::user::tests::SIGN_IN_PAGE.to_string()
+        }
+    );
+    assert!(matches!(signed[1], LauncherEvent::UserSetup(_)));
     drop(link);
     thread.join().unwrap();
 }
@@ -1005,9 +1003,7 @@ fn a_bug_in_one_command_fails_just_that_command() {
         now: stamp,
         credentials: Arc::new(FakeCredentials::new(None)),
         task_runner: Arc::new(broken_check),
-        share_key: Arc::new(shares),
-        meta_preference: Arc::new(unread),
-        prefer_meta: Arc::new(prefers),
+        providers: leviath(),
         profile: real(),
         report: crate::report::tests::idle(),
     };

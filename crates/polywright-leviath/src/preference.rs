@@ -4,27 +4,32 @@
 //! A specialist's graph names bare models, and Leviath sends a bare model
 //! name only to a provider in the preference: `provider_order`, or
 //! `default_provider` alone when that order is empty. A fresh Leviath home
-//! names `anthropic` as its default, so a user whose only key is Meta's has
-//! specialists that find no usable provider.
+//! names `anthropic` as its default, so a user whose only provider is one
+//! PolyWright connected has specialists that find no usable provider.
 //!
-//! - **Filling an empty preference** ([`fill_default`]), right after a key is
-//!   shared, in the same settings session: only when that provider is the
-//!   only one set up, the order is empty, and the default provider is not set
-//!   up, does it become the default. There is no preference to override
-//!   then.
+//! - **Filling an empty preference** ([`fill_default`]), right after a
+//!   provider is connected, in the same settings session: only when nothing
+//!   but PolyWright's own providers is set up, the order is empty, and the
+//!   default provider is not set up, does the best connected shown provider
+//!   become the default. There is no preference to override then.
 //! - **Adding to a preference the user has** ([`prefer`]), only once the
-//!   user confirmed it: the provider goes at the end, so their own order
-//!   still wins wherever their providers serve a model.
+//!   user confirmed it. PolyWright never moves an entry it did not add: the
+//!   new order is every entry not in `preferred_by_polywright`, in its
+//!   existing order, then PolyWright's own entries that are set up, best
+//!   first ([`ordered`]).
 //!
-//! Reading where a provider stands ([`read`]) is the `config` query, which
-//! needs no admin rights.
+//! Both answer a [`PreferenceChange`] whose `added` the caller records in
+//! `preferred_by_polywright`, so the next change knows which entries are
+//! PolyWright's to move. Reading where a provider stands ([`read`]) is the
+//! `config` query, which needs no admin rights.
 
 use std::time::Duration;
 
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::ConnectHow;
-use polywright_core::setup::ProviderPreference;
+use polywright_core::providers::{self, Visibility};
+use polywright_core::setup::{PreferenceChange, ProviderPreference};
 use serde_json::json;
 
 use crate::catalog::{self, split};
@@ -47,22 +52,55 @@ fn standing(config: ConfigShape, provider: &str) -> ProviderPreference {
     ProviderPreference::of(provider, &providers, &order)
 }
 
-/// Whether `provider`, just shared, should become the default provider:
-/// nothing else is set up (no other provider turned on, no gateway), the
-/// provider order is empty, and the default provider is not one that is set
-/// up. Then the preference is empty, and filling it overrides nothing.
-pub fn fills_default(config: &ConfigShape, provider: &str) -> bool {
-    let others = config
+/// The provider to make the default when the preference is empty: nothing
+/// but providers from PolyWright's catalog is turned on, there is no
+/// gateway, the provider order is empty, and the default provider is not
+/// one that is set up. Then filling it overrides nothing, and the best
+/// (lowest tier) shown provider that is turned on is chosen; a hidden one
+/// never is. `None` when the preference is not empty, or no shown provider
+/// is turned on.
+pub fn fills_default(config: &ConfigShape) -> Option<String> {
+    let enabled: Vec<&str> = config
         .providers
         .iter()
-        .any(|row| row.is_enabled && row.id != provider);
-    let gateways = !config.gateways.is_empty();
-    let default = &config.routing.default_provider;
-    let default_set_up = config
-        .providers
+        .filter(|row| row.is_enabled)
+        .map(|row| row.id.as_str())
+        .collect();
+    let foreign = enabled.iter().any(|id| providers::entry(id).is_none());
+    let default = config.routing.default_provider.as_str();
+    let empty = config.gateways.is_empty()
+        && config.routing.provider_order.is_empty()
+        && !enabled.contains(&default);
+    if foreign || !empty {
+        return None;
+    }
+    enabled
+        .into_iter()
+        .filter(|id| providers::is_shown(id))
+        .min_by_key(|id| providers::tier(id))
+        .map(str::to_string)
+}
+
+/// The provider order once PolyWright has added to it: every entry of
+/// `current` not in `by_polywright`, in its existing order, then every
+/// entry of `by_polywright` that is `configured`, best first by
+/// [`providers::tier`] (ties keep `by_polywright`'s order). PolyWright
+/// never moves an entry it did not add.
+pub fn ordered(current: &[String], by_polywright: &[String], configured: &[String]) -> Vec<String> {
+    let mut order: Vec<String> = current
         .iter()
-        .any(|row| row.is_enabled && row.id == *default);
-    !others && !gateways && config.routing.provider_order.is_empty() && !default_set_up
+        .filter(|name| !by_polywright.contains(name))
+        .cloned()
+        .collect();
+    let mut ours: Vec<&String> = Vec::new();
+    for name in by_polywright {
+        if configured.contains(name) && !ours.contains(&name) {
+            ours.push(name);
+        }
+    }
+    ours.sort_by_key(|name| providers::tier(name));
+    order.extend(ours.into_iter().cloned());
+    order
 }
 
 /// Write `key` for `provider` through `admin`, a `--allow-admin` server,
@@ -72,7 +110,7 @@ pub async fn share(
     provider: &str,
     key: &Secret,
     timeout: Duration,
-) -> Result<ProviderPreference, BackendError> {
+) -> Result<PreferenceChange, BackendError> {
     let how = ConnectHow::ApiKey {
         provider: provider.to_string(),
         get_key_url: None,
@@ -82,47 +120,80 @@ pub async fn share(
     fill_default(admin, provider, timeout).await
 }
 
-/// After `provider`'s key was written through `admin`: make it the default
-/// when [`fills_default`] says the preference is empty, and say where it
-/// stands.
+/// After `provider` was connected through `admin`: make the best connected
+/// provider the default when [`fills_default`] says the preference is
+/// empty, and say where `provider` stands and what was added.
 pub async fn fill_default(
     admin: &Client,
     provider: &str,
     timeout: Duration,
-) -> Result<ProviderPreference, BackendError> {
+) -> Result<PreferenceChange, BackendError> {
     let config = catalog::config(admin, timeout).await?;
-    if !fills_default(&config, provider) {
-        return Ok(standing(config, provider));
-    }
-    let set = json!({ "set": { "defaultProvider": provider } });
+    let Some(best) = fills_default(&config) else {
+        return Ok(PreferenceChange::unchanged(standing(config, provider)));
+    };
+    let set = json!({ "set": { "defaultProvider": best } });
     catalog::update_config(admin, set, timeout).await?;
-    Ok(ProviderPreference::Preferred { made_default: true })
+    let standing = match best == provider {
+        true => ProviderPreference::Preferred { made_default: true },
+        false => {
+            let (known, _) = split(config);
+            ProviderPreference::of(provider, &known, std::slice::from_ref(&best))
+        }
+    };
+    Ok(PreferenceChange {
+        standing,
+        added: vec![best],
+    })
 }
 
-/// Put `provider` at the end of the preference through `admin`: after the
-/// order, or after the default provider when the order is empty. One that
-/// is already preferred is left where it is, and one that is not set up is
+/// Add `provider` to the preference through `admin`, as [`ordered`] places
+/// it with what PolyWright added before (`by_polywright`). One that is
+/// already preferred is left where it is, and one that is not set up is
 /// refused, since a preference naming it would serve nothing.
 pub async fn prefer(
     admin: &Client,
     provider: &str,
+    by_polywright: &[String],
     timeout: Duration,
-) -> Result<ProviderPreference, BackendError> {
+) -> Result<PreferenceChange, BackendError> {
     let config = catalog::config(admin, timeout).await?;
-    match standing(config, provider) {
+    let (known, current) = split(config);
+    match ProviderPreference::of(provider, &known, &current) {
         ProviderPreference::NotSetUp => Err(BackendError::Rejected(format!(
-            "Leviath has no key for {provider} yet, so specialists can't use it. Share your key \
-             with specialists first."
+            "Leviath has nothing set up for {} yet, so specialists can't use it. Connect it \
+             first.",
+            named(provider)
         ))),
-        ProviderPreference::LeftOut { mut preference } => {
-            preference.push(provider.to_string());
-            let set = json!({ "set": { "providerOrder": preference } });
+        ProviderPreference::LeftOut { .. } => {
+            let mut ours = by_polywright.to_vec();
+            ours.push(provider.to_string());
+            let configured: Vec<String> = known
+                .iter()
+                .filter(|info| info.configured)
+                .map(|info| info.id.clone())
+                .collect();
+            let order = ordered(&current, &ours, &configured);
+            let set = json!({ "set": { "providerOrder": order } });
             catalog::update_config(admin, set, timeout).await?;
-            Ok(ProviderPreference::Preferred {
-                made_default: false,
+            Ok(PreferenceChange {
+                standing: ProviderPreference::Preferred {
+                    made_default: false,
+                },
+                added: vec![provider.to_string()],
             })
         }
-        preferred => Ok(preferred),
+        preferred => Ok(PreferenceChange::unchanged(preferred)),
+    }
+}
+
+/// What to call `provider` in a sentence: its shown name, or "that
+/// provider" for a hidden one.
+pub(crate) fn named(provider: &str) -> &str {
+    match providers::entry(provider) {
+        Some(entry) if entry.visibility == Visibility::Hidden => "that provider",
+        Some(entry) => entry.name,
+        None => provider,
     }
 }
 

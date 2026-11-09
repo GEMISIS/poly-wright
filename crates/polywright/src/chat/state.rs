@@ -418,6 +418,9 @@ impl ChatState {
                 let text = self.requests.scout_finished(&request, finding, unconnected);
                 self.block(text)
             }
+            Event::OpenInBrowser { url } => {
+                self.block(format!("Finish signing in in your browser: {url}\n"))
+            }
             Event::CapabilitySignIn { request, url, code } => {
                 let text = self.requests.sign_in(&request, &url, code.as_deref());
                 self.block(text)

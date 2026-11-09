@@ -8,13 +8,13 @@ use std::sync::PoisonError;
 use leviath_core::mime::registry::MimeRow;
 use polywright_backend::BackendError;
 use polywright_core::Secret;
-use polywright_core::capability::{ConnectHow, ConnectOutcome};
-use polywright_core::setup::ProviderPreference;
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ProviderState};
+use polywright_core::setup::PreferenceChange;
 
 use crate::admin::AdminSession;
 use crate::catalog::{self, Written};
 use crate::sidecar::Live;
-use crate::{LeviathBackend, preference};
+use crate::{LeviathBackend, preference, sign_ins};
 
 impl LeviathBackend {
     /// A settings server for one act.
@@ -58,7 +58,7 @@ impl LeviathBackend {
         &self,
         provider: &str,
         key: &Secret,
-    ) -> Result<ProviderPreference, BackendError> {
+    ) -> Result<PreferenceChange, BackendError> {
         let live = self.live().await?;
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
@@ -70,12 +70,51 @@ impl LeviathBackend {
     }
 
     /// [`polywright_backend::Backend::prefer_provider`].
-    pub(crate) async fn prefer(&self, provider: &str) -> Result<ProviderPreference, BackendError> {
+    pub(crate) async fn prefer(
+        &self,
+        provider: &str,
+        by_polywright: &[String],
+    ) -> Result<PreferenceChange, BackendError> {
         let session = self.admin().await?;
+        let timeout = self.parts.timings.request;
         let preferred =
-            preference::prefer(session.client(), provider, self.parts.timings.request).await;
+            preference::prefer(session.client(), provider, by_polywright, timeout).await;
         session.close().await;
         preferred
+    }
+
+    /// [`polywright_backend::Backend::fill_default`].
+    pub(crate) async fn fill(&self, provider: &str) -> Result<PreferenceChange, BackendError> {
+        let session = self.admin().await?;
+        let timeout = self.parts.timings.request;
+        let filled = preference::fill_default(session.client(), provider, timeout).await;
+        session.close().await;
+        filled
+    }
+
+    /// [`polywright_backend::Backend::forget_key`].
+    pub(crate) async fn forget(&self, provider: &str) -> Result<(), BackendError> {
+        let session = self.admin().await?;
+        let timeout = self.parts.timings.request;
+        let forgotten = sign_ins::forget_key(session.client(), provider, timeout).await;
+        session.close().await;
+        forgotten
+    }
+
+    /// [`polywright_backend::Backend::sign_out`].
+    pub(crate) async fn signed_out(&self, provider: &str) -> Result<(), BackendError> {
+        let session = self.admin().await?;
+        let timeout = self.parts.timings.request;
+        let done = sign_ins::sign_out(session.client(), provider, timeout).await;
+        session.close().await;
+        done
+    }
+
+    /// [`polywright_backend::Backend::provider_states`], read on the
+    /// window's own sidecar.
+    pub(crate) async fn states(&self) -> Result<Vec<ProviderState>, BackendError> {
+        let live = self.live().await?;
+        sign_ins::states(&live.client, self.parts.timings.request).await
     }
 
     /// [`polywright_backend::Backend::upsert_mime_row`]: written in one

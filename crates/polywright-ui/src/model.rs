@@ -314,6 +314,7 @@ impl Model {
                 let step = finding.map_or(Step::NothingFound, Step::Found);
                 self.agents.stepped(&request, step);
             }
+            Event::OpenInBrowser { url } => self.agents.open_url(url),
             Event::CapabilitySignIn { request, url, code } => {
                 self.agents.sign_in(&request, url, code);
             }

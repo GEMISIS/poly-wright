@@ -1563,3 +1563,15 @@ fn a_sign_in_and_a_met_request_print_their_lines() {
     );
     assert!(state.done());
 }
+
+#[test]
+fn a_sign_in_says_where_to_finish_it() {
+    let mut state = open();
+    let shown = state.apply(Event::OpenInBrowser {
+        url: "https://auth.example/codex".to_string(),
+    });
+    assert!(
+        shown.ends_with("Finish signing in in your browser: https://auth.example/codex\n"),
+        "{shown:?}"
+    );
+}

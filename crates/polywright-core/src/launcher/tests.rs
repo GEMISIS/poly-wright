@@ -89,7 +89,9 @@ fn only_the_task_runner_check_and_sharing_a_key_are_slow() {
         }
         .is_slow()
     );
-    assert!(!LauncherCommand::ForgetKey("codex".to_string()).is_slow());
+    assert!(LauncherCommand::ForgetKey("codex".to_string()).is_slow());
+    assert!(LauncherCommand::SignOut("codex".to_string()).is_slow());
+    assert!(LauncherCommand::SetDefaultProvider("codex".to_string()).is_slow());
     assert!(!store(false).is_slow());
     assert!(!LauncherCommand::LoadUserSetup.is_slow());
     assert!(!LauncherCommand::LoadRecents.is_slow());

@@ -41,6 +41,7 @@ mod mime_rows;
 mod panel_files;
 mod panels;
 mod pieces;
+mod provider_commands;
 pub(crate) mod records;
 mod restart;
 pub(crate) mod resume;

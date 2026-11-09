@@ -6,8 +6,10 @@ use std::sync::Arc;
 
 use leviath_core::mime::registry::MimeRow;
 use polywright_core::agents::{AgentDetail, AgentTree};
-use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo};
-use polywright_core::setup::{BackendStatus, ProviderPreference};
+use polywright_core::capability::{
+    ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo, ProviderState,
+};
+use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
 
@@ -426,24 +428,42 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>>;
     /// Give the backend PolyWright's own key for `provider`, so specialists
     /// can use it, the way [`Backend::connect`] passes a key through. In the
-    /// same settings session it then fills an empty preference: when
-    /// `provider` is the only provider set up, nothing is in the provider
-    /// order, and the default provider is not set up, `provider` becomes the
-    /// default. A preference the user has is never changed. Answers where
-    /// `provider` stands in the preference afterwards.
+    /// same settings session it then fills an empty preference, as
+    /// [`Backend::fill_default`] does. A preference the user has is never
+    /// changed. Answers where `provider` stands afterwards, and what was
+    /// added to the preference.
     fn share_key(
         &self,
         provider: String,
         key: Secret,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>>;
-    /// Put `provider` at the end of the user's provider preference, after
-    /// every provider they already prefer (a one-way door the user
-    /// confirmed). A provider already preferred is left where it is.
-    /// Answers where it stands afterwards.
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
+    /// Fill an empty preference: when nothing but PolyWright's own
+    /// providers is set up, the provider order is empty and the default
+    /// provider is not set up, the best connected one becomes the default.
+    /// A preference the user has is never changed. Answers where `provider`
+    /// stands afterwards, and what was added.
+    fn fill_default(
+        &self,
+        provider: String,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
+    /// Add `provider` to the user's provider preference (a one-way door the
+    /// user confirmed). Entries PolyWright did not add (those not in
+    /// `by_polywright`) keep their place, first; PolyWright's own follow,
+    /// best first. A provider already preferred is left where it is.
+    /// Answers where it stands afterwards, and what was added.
     fn prefer_provider(
         &self,
         provider: String,
-    ) -> BoxFuture<'_, Result<ProviderPreference, BackendError>>;
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
+    /// Take the key the backend holds for `provider` out of its settings.
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Forget the sign-in the backend holds for `provider`, leaving its
+    /// config alone.
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Where each browser sign-in provider stands: signed in or not, and
+    /// for which account.
+    fn provider_states(&self) -> BoxFuture<'_, Result<Vec<ProviderState>, BackendError>>;
     /// Make web search and fetch tools available to every agent (a one-way
     /// door the user consented to). A backend that cannot pass a Brave
     /// Search key on refuses one rather than dropping it.

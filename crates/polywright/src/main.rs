@@ -27,12 +27,15 @@ use polywright::{
     Doorbell, Host, POLL_INTERVAL, SHUTDOWN_TIMEOUT, ServiceRequest, ServiceThreads, SystemEnv,
     crash, detach, logging, run_from,
 };
+use polywright_core::capability::ConnectHow;
 use polywright_core::evidence::Surroundings;
 use polywright_core::profile::{BaseDirs, Profile};
+use polywright_core::provider_view::LeviathView;
 use polywright_core::settings::FileSettingsStore;
+use polywright_core::setup::PreferenceChange;
 use polywright_core::store::FsStateStore;
 use polywright_core::vcs::GitVcs;
-use polywright_core::{Project, Repaint};
+use polywright_core::{Project, Repaint, Secret};
 use polywright_landing::FsLander;
 use polywright_leviath::Rage;
 use polywright_leviath::{LeviathBackend, LeviathParts};
@@ -185,13 +188,9 @@ impl FolderPicker for RfdPicker {
 /// The real launcher, in `profile`: its files in the profile's config
 /// folder, the system's folder dialog, this program for new windows, the OS
 /// credential store, Leviath's own preflight for the task runner, and
-/// Leviath's settings for a key shared with specialists and for Meta's place
-/// in the provider preference.
+/// Leviath's settings servers for everything about providers.
 fn launcher_parts(profile: &Profile) -> LauncherParts {
     let checked = profile.clone();
-    let shared = profile.clone();
-    let read = profile.clone();
-    let preferred = profile.clone();
     LauncherParts {
         recents: launcher::recents_store(profile.recents_path()),
         settings: launcher::settings_store(profile.settings_path()),
@@ -202,19 +201,64 @@ fn launcher_parts(profile: &Profile) -> LauncherParts {
         now: SystemTime::now,
         credentials: Arc::new(credentials(profile)),
         task_runner: Arc::new(move || polywright_leviath::check_now(&leviath_parts(&checked))),
-        share_key: Arc::new(move |key| {
-            polywright_leviath::share_key_now(&leviath_parts(&shared), key)
-                .map_err(|e| e.to_string())
-        }),
-        meta_preference: Arc::new(move || {
-            polywright_leviath::meta_preference_now(&leviath_parts(&read))
-        }),
-        prefer_meta: Arc::new(move || {
-            polywright_leviath::prefer_meta_now(&leviath_parts(&preferred))
-                .map_err(|e| e.to_string())
+        providers: Arc::new(LeviathSettings {
+            profile: profile.clone(),
         }),
         report: report_parts(profile),
         profile: profile.clone(),
+    }
+}
+
+/// Leviath's own settings about providers, in `profile`'s Leviath home:
+/// each call starts a short-lived settings server.
+struct LeviathSettings {
+    profile: Profile,
+}
+
+impl LeviathSettings {
+    fn parts(&self) -> LeviathParts {
+        leviath_parts(&self.profile)
+    }
+}
+
+impl launcher::ProviderSettings for LeviathSettings {
+    fn read(&self) -> Result<LeviathView, String> {
+        let ((known, order), states) =
+            polywright_leviath::read_providers_now(&self.parts()).map_err(|e| e.to_string())?;
+        Ok(LeviathView {
+            states,
+            ..LeviathView::of(known, order)
+        })
+    }
+
+    fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, String> {
+        polywright_leviath::share_key_now(&self.parts(), provider, key).map_err(|e| e.to_string())
+    }
+
+    fn fill_default(&self, provider: &str) -> Result<PreferenceChange, String> {
+        polywright_leviath::fill_default_now(&self.parts(), provider).map_err(|e| e.to_string())
+    }
+
+    fn prefer(&self, provider: &str, by_polywright: &[String]) -> Result<PreferenceChange, String> {
+        polywright_leviath::prefer_now(&self.parts(), provider, by_polywright)
+            .map_err(|e| e.to_string())
+    }
+
+    fn sign_in(&self, provider: &str, open: &dyn Fn(String)) -> Result<(), String> {
+        let how = ConnectHow::SignIn {
+            provider: provider.to_string(),
+        };
+        polywright_leviath::connect_now(&self.parts(), &how, None, open)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    }
+
+    fn sign_out(&self, provider: &str) -> Result<(), String> {
+        polywright_leviath::sign_out_now(&self.parts(), provider).map_err(|e| e.to_string())
+    }
+
+    fn forget_key(&self, provider: &str) -> Result<(), String> {
+        polywright_leviath::forget_key_now(&self.parts(), provider).map_err(|e| e.to_string())
     }
 }
 

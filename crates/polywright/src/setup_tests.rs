@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use polywright_core::decision::AutonomyLevel;
-use polywright_core::setup::ProviderPreference;
+use polywright_core::setup::{ProviderPreference, SpecialistStanding};
 
 use super::*;
 use crate::fakes::{ClosedPipe, FakeService, Step, bare_report, ready_report};
@@ -66,25 +66,97 @@ fn the_human_report_says_what_is_ready() {
     assert_eq!(outcome.err, "");
 }
 
-#[test]
-fn the_human_report_says_when_specialists_cannot_use_the_meta_key() {
-    let report = SetupReport {
-        meta_preference: ProviderPreference::LeftOut {
-            preference: vec!["anthropic".to_string(), "openai".to_string()],
+fn row(id: &str, name: &str, state: ProviderCredential) -> ProviderReport {
+    ProviderReport {
+        id: id.to_string(),
+        name: name.to_string(),
+        auth: polywright_core::capability::ProviderAuth::ApiKey,
+        state,
+        is_default: false,
+        is_ready_for_specialists: false,
+    }
+}
+
+fn left_out(provider: &str, preference: &[&str]) -> SpecialistStanding {
+    SpecialistStanding {
+        provider: provider.to_string(),
+        name: provider.to_string(),
+        standing: ProviderPreference::LeftOut {
+            preference: preference.iter().map(ToString::to_string).collect(),
         },
+    }
+}
+
+#[test]
+fn the_human_report_has_a_line_per_shown_provider() {
+    let report = SetupReport {
+        providers: vec![
+            ProviderReport {
+                is_default: true,
+                ..row(
+                    "openrouter",
+                    "OpenRouter",
+                    ProviderCredential::Key {
+                        origin: KeyOrigin::LeviathFile,
+                    },
+                )
+            },
+            row(
+                "codex",
+                "ChatGPT (OpenAI)",
+                ProviderCredential::Grant {
+                    account: Some("me@example.com".to_string()),
+                    plan: Some("plus".to_string()),
+                },
+            ),
+            row(
+                "acme",
+                "Acme",
+                ProviderCredential::Grant {
+                    account: None,
+                    plan: None,
+                },
+            ),
+            ProviderReport {
+                is_ready_for_specialists: true,
+                ..row(
+                    "beta",
+                    "Beta",
+                    ProviderCredential::Missing {
+                        detail: "none".to_string(),
+                    },
+                )
+            },
+            row(
+                "gamma",
+                "Gamma",
+                ProviderCredential::StoreUnavailable {
+                    detail: "locked".to_string(),
+                },
+            ),
+        ],
+        specialists: vec![
+            left_out("openrouter", &["anthropic", "openai"]),
+            left_out("acme", &[]),
+        ],
         ..ready_report()
     };
     let outcome = run_on(&answering(report), false);
     outcome.result.unwrap();
     assert!(
         outcome.out.contains(
-            "  Leviath:  ready (lev 0.6.4)\n  Meta:     specialists can't use your key yet; \
-             Leviath sends them to anthropic, openai (the window can add Meta after them)\n  \
-             Model:"
+            "  Leviath:  ready (lev 0.6.4)\n  Provider: OpenRouter, connected (key in Leviath's \
+             credentials file); the Project Agent runs on it; specialists can't use it yet; \
+             Leviath sends them to anthropic, openai (the window can add it after them)\n  \
+             Provider: ChatGPT (OpenAI), signed in as me@example.com (plus)\n  Provider: Acme, \
+             signed in; specialists can't use it yet (the window can add it)\n  Provider: \
+             Beta, not connected; specialists can use it\n  Provider: Gamma, unknown: the \
+             credential store didn't answer (locked)\n  Model:"
         ),
         "{}",
         outcome.out
     );
+    assert!(!outcome.out.contains("Meta"));
 }
 
 #[test]
@@ -101,7 +173,7 @@ fn the_json_report_has_the_documented_fields() {
             "credentials": {
                 "source": "leviath",
                 "found": null,
-                "detail": "Leviath has no Meta key.",
+                "detail": "Nothing is connected yet.",
             },
             "backend": { "state": "not_installed", "hint": "install Leviath" },
             "model": "muse-spark-1.3",
@@ -300,7 +372,7 @@ fn every_missing_piece_says_what_to_do() {
     assert_eq!(
         text,
         "  API key:  missing (PolyWright shares Leviath's key); store one with \
-         `polywright key [--share] < FILE`\n            Leviath has no Meta key.\n  \
+         `polywright key [--share] < FILE`\n            Nothing is connected yet.\n  \
          Leviath:  not installed; install Leviath\n  Model:    muse-spark-1.3\n  \
          Git:      not a git repository; optional: tasks land without it and History \
          undoes each (the window can create one)\n  State:    not kept yet; conversations stay in memory until you agree to \

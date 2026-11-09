@@ -7,9 +7,11 @@ use std::sync::{Mutex, PoisonError};
 use leviath_core::mime::registry::MimeRow;
 use polywright_core::Secret;
 use polywright_core::agents::AgentDetail;
-use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
+use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
 use polywright_core::settings::CredentialSource;
-use polywright_core::setup::{BackendStatus, CredentialStatus, KeyOrigin, ProviderPreference};
+use polywright_core::setup::{
+    BackendStatus, CredentialStatus, KeyOrigin, PreferenceChange, ProviderPreference,
+};
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
@@ -84,8 +86,22 @@ pub enum FakeBackendCall {
         /// The key.
         key: Secret,
     },
-    /// `prefer_provider`, with the provider.
-    PreferProvider(String),
+    /// `fill_default`, with the provider.
+    FillDefault(String),
+    /// `prefer_provider`, with the provider and what PolyWright added
+    /// before.
+    PreferProvider {
+        /// The provider.
+        provider: String,
+        /// What PolyWright had added to the preference.
+        by_polywright: Vec<String>,
+    },
+    /// `forget_key`, with the provider.
+    ForgetKey(String),
+    /// `sign_out`, with the provider.
+    SignOut(String),
+    /// `provider_states`.
+    ProviderStates,
     /// `install_web_tools`, with the Brave key it was given.
     InstallWebTools {
         /// The key.
@@ -134,8 +150,10 @@ pub type ModelsReply = Result<Vec<ModelInfo>, BackendError>;
 pub type ProvidersReply = Result<Providers, BackendError>;
 /// What `connect` answers.
 pub type ConnectReply = Result<ConnectOutcome, BackendError>;
-/// What `share_key` and `prefer_provider` answer.
-pub type PreferenceReply = Result<ProviderPreference, BackendError>;
+/// What `share_key`, `fill_default` and `prefer_provider` answer.
+pub type PreferenceReply = Result<PreferenceChange, BackendError>;
+/// What `provider_states` answers.
+pub type StatesReply = Result<Vec<ProviderState>, BackendError>;
 /// What `install_web_tools` answers.
 pub type DoneReply = Result<(), BackendError>;
 /// What `validate_graph` answers: the issues found.
@@ -161,10 +179,13 @@ pub type ProgressReply = Result<String, BackendError>;
 /// What `run_file` answers.
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
 
-/// What `share_key` and `prefer_provider` answer when nothing was queued.
-const PREFERRED: ProviderPreference = ProviderPreference::Preferred {
-    made_default: false,
-};
+/// What `share_key`, `fill_default` and `prefer_provider` answer when
+/// nothing was queued: the provider is preferred, and nothing was added.
+fn preferred() -> PreferenceChange {
+    PreferenceChange::unchanged(ProviderPreference::Preferred {
+        made_default: false,
+    })
+}
 
 /// The scripted answers to the capability methods, each in order with the
 /// last one repeating.
@@ -175,6 +196,10 @@ struct Replies {
     connect: VecDeque<ConnectReply>,
     share: VecDeque<PreferenceReply>,
     prefer: VecDeque<PreferenceReply>,
+    fill: VecDeque<PreferenceReply>,
+    forget: VecDeque<DoneReply>,
+    sign_out: VecDeque<DoneReply>,
+    states: VecDeque<StatesReply>,
     install: VecDeque<DoneReply>,
     validate: VecDeque<IssuesReply>,
     mcp: VecDeque<McpServersReply>,
@@ -221,8 +246,10 @@ impl FakeBackend {
     /// was given, `cancel_run` succeeds,
     /// `send_message` delivers, `progress` has nothing to say, `connect`
     /// answers
-    /// [`ConnectOutcome::Done`], `share_key` and `prefer_provider` answer
-    /// that the provider is preferred, and `install_web_tools` succeeds.
+    /// [`ConnectOutcome::Done`], `share_key`, `fill_default` and
+    /// `prefer_provider` answer that the provider is preferred with nothing
+    /// added, `forget_key` and `sign_out` succeed, `provider_states` finds
+    /// none, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
         Self {
             status,
@@ -264,6 +291,30 @@ impl FakeBackend {
     /// Queue an answer to `prefer_provider`.
     pub fn on_prefer_provider(&self, reply: PreferenceReply) -> &Self {
         self.replies().prefer.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `fill_default`.
+    pub fn on_fill_default(&self, reply: PreferenceReply) -> &Self {
+        self.replies().fill.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `forget_key`.
+    pub fn on_forget_key(&self, reply: DoneReply) -> &Self {
+        self.replies().forget.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `sign_out`.
+    pub fn on_sign_out(&self, reply: DoneReply) -> &Self {
+        self.replies().sign_out.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `provider_states`.
+    pub fn on_provider_states(&self, reply: StatesReply) -> &Self {
+        self.replies().states.push_back(reply);
         self
     }
 
@@ -498,13 +549,44 @@ impl Backend for FakeBackend {
 
     fn share_key(&self, provider: String, key: Secret) -> BoxFuture<'_, PreferenceReply> {
         self.record(FakeBackendCall::ShareKey { provider, key });
-        let reply = next(&mut self.replies().share, Ok(PREFERRED));
+        let reply = next(&mut self.replies().share, Ok(preferred()));
         Box::pin(async move { reply })
     }
 
-    fn prefer_provider(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
-        self.record(FakeBackendCall::PreferProvider(provider));
-        let reply = next(&mut self.replies().prefer, Ok(PREFERRED));
+    fn fill_default(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::FillDefault(provider));
+        let reply = next(&mut self.replies().fill, Ok(preferred()));
+        Box::pin(async move { reply })
+    }
+
+    fn prefer_provider(
+        &self,
+        provider: String,
+        by_polywright: Vec<String>,
+    ) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::PreferProvider {
+            provider,
+            by_polywright,
+        });
+        let reply = next(&mut self.replies().prefer, Ok(preferred()));
+        Box::pin(async move { reply })
+    }
+
+    fn forget_key(&self, provider: String) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::ForgetKey(provider));
+        let reply = next(&mut self.replies().forget, Ok(()));
+        Box::pin(async move { reply })
+    }
+
+    fn sign_out(&self, provider: String) -> BoxFuture<'_, DoneReply> {
+        self.record(FakeBackendCall::SignOut(provider));
+        let reply = next(&mut self.replies().sign_out, Ok(()));
+        Box::pin(async move { reply })
+    }
+
+    fn provider_states(&self) -> BoxFuture<'_, StatesReply> {
+        self.record(FakeBackendCall::ProviderStates);
+        let reply = next(&mut self.replies().states, Ok(Vec::new()));
         Box::pin(async move { reply })
     }
 

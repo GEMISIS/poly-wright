@@ -141,10 +141,11 @@ impl LauncherCommand {
     /// Whether the command can take long enough that it must not hold up
     /// the commands queued behind it.
     ///
-    /// The task runner's check runs programs, and so do storing a key
-    /// shared with specialists and letting them use it, which both reach
-    /// Leviath, and building a bug report, which asks the task runner for
-    /// its diagnostics.
+    /// The task runner's check runs programs, and so does every provider
+    /// command that reaches Leviath (storing a key shared with specialists,
+    /// forgetting one, signing in or out, choosing the default provider and
+    /// letting specialists use one), and building a bug report, which asks
+    /// the task runner for its diagnostics.
     pub fn is_slow(&self) -> bool {
         matches!(
             self,
@@ -152,7 +153,10 @@ impl LauncherCommand {
                 | Self::StoreApiKey { share: true, .. }
                 | Self::LetSpecialistsUseMeta
                 | Self::StoreProviderKey { .. }
+                | Self::ForgetKey(_)
                 | Self::SignIn(_)
+                | Self::SignOut(_)
+                | Self::SetDefaultProvider(_)
                 | Self::LetSpecialistsUse(_)
                 | Self::BuildBundle(_)
         )
@@ -224,6 +228,13 @@ pub enum LauncherEvent {
     },
     /// The crash reports the user has not dismissed, newest first.
     Crashes(Vec<CrashReport>),
+    /// Signing in to a provider, as the user asked, goes on in their
+    /// browser: open `url` there. Sent only in answer to
+    /// [`LauncherCommand::SignIn`], before the sign-in finishes.
+    OpenInBrowser {
+        /// Where the user signs in.
+        url: String,
+    },
     /// The launcher could not do what was asked.
     Refused {
         /// What it was asked to do.

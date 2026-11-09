@@ -159,6 +159,22 @@ pub struct ProviderInfo {
     pub configured: bool,
 }
 
+/// Where one browser sign-in provider stands in Leviath: what its
+/// `providers` query answers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProviderState {
+    /// The provider's id, such as `codex`.
+    pub provider: String,
+    /// Whether Leviath's config has it turned on.
+    pub enabled: bool,
+    /// Whether a sign-in is stored for it.
+    pub signed_in: bool,
+    /// The signed-in account, when the sign-in names one.
+    pub account: Option<String>,
+    /// The subscription plan, when the sign-in names one.
+    pub plan: Option<String>,
+}
+
 /// One model on one provider: what a stage's model list names first.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ModelRoute {

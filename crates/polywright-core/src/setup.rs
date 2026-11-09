@@ -178,6 +178,28 @@ impl ProviderPreference {
     }
 }
 
+/// What one change to Leviath's provider preference came to.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PreferenceChange {
+    /// Where the provider asked about stands afterwards.
+    pub standing: ProviderPreference,
+    /// The providers PolyWright put into the preference in this change,
+    /// which the caller records in
+    /// [`UserSettings::preferred_by_polywright`](crate::settings::UserSettings::preferred_by_polywright)
+    /// so a later change may reorder them, and only them.
+    pub added: Vec<String>,
+}
+
+impl PreferenceChange {
+    /// A change that added nothing and left the provider at `standing`.
+    pub fn unchanged(standing: ProviderPreference) -> Self {
+        Self {
+            standing,
+            added: Vec::new(),
+        }
+    }
+}
+
 /// Everything the Setup panel shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetupReport {
@@ -355,6 +377,13 @@ mod tests {
                 ..report()
             }
         );
+    }
+
+    #[test]
+    fn an_unchanged_preference_added_nothing() {
+        let change = PreferenceChange::unchanged(ProviderPreference::NotSetUp);
+        assert_eq!(change.standing, ProviderPreference::NotSetUp);
+        assert!(change.added.is_empty());
     }
 
     #[test]

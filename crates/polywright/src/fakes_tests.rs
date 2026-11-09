@@ -207,7 +207,7 @@ pub(crate) fn bare_report() -> SetupReport {
         credentials: CredentialStatus {
             source: CredentialSource::Leviath,
             found: None,
-            detail: "Leviath has no Meta key.".to_string(),
+            detail: "Nothing is connected yet.".to_string(),
         },
         backend: BackendStatus::NotInstalled {
             hint: "install Leviath".to_string(),

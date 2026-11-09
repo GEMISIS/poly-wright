@@ -264,6 +264,14 @@ impl Agents {
         self.stepped(id, Step::SignIn { url, code });
     }
 
+    /// Open `url` in the browser on the next frame: a sign-in the user
+    /// started from Settings. One that is not a web address is dropped.
+    pub(crate) fn open_url(&mut self, url: String) {
+        if crate::views::messages::safe_url(&url) {
+            self.urls.push(url);
+        }
+    }
+
     /// The sign-in pages to open since the last call.
     pub(crate) fn take_urls(&mut self) -> Vec<String> {
         std::mem::take(&mut self.urls)

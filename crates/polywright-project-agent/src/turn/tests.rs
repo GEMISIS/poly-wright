@@ -92,11 +92,11 @@ fn model_failures_say_what_to_do() {
     let cases = [
         (
             ReasonerError::NoCredentials("none".to_string()),
-            "Add your Meta API key in Settings",
+            "has no model connected (none). Add an OpenRouter key or sign in with ChatGPT in Settings.",
         ),
         (
             ReasonerError::Unauthorized("401".to_string()),
-            "Check or replace it in Settings",
+            "rejected your key or sign-in (401); check it in Settings",
         ),
         (
             ReasonerError::RateLimited("429".to_string()),
@@ -112,11 +112,11 @@ fn model_failures_say_what_to_do() {
         ),
         (
             ReasonerError::Unavailable("none".to_string()),
-            "Connect one in Settings",
+            "can answer right now (none)",
         ),
         (
             ReasonerError::NoModel("none".to_string()),
-            "has no model to run this on",
+            "has no model the Project Agent can run on (none)",
         ),
         (
             ReasonerError::Bug("unwrap on None".to_string()),
@@ -126,5 +126,6 @@ fn model_failures_say_what_to_do() {
     for (error, hint) in cases {
         let text = explain(&error);
         assert!(text.contains(hint), "{text}");
+        assert!(!text.contains("Meta"), "{text}");
     }
 }

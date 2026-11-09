@@ -10,6 +10,9 @@ use crate::mock_tests::{Mock, Reply, data, gql_error};
 
 const T: Duration = Duration::from_secs(5);
 
+/// Every provider a fresh home lists in these tests.
+const PROVIDERS: [&str; 5] = ["anthropic", "openai", "openrouter", "codex", "meta"];
+
 async fn server() -> (Mock, Client) {
     let mock = Mock::start().await;
     let client = Client::new(Endpoint {
@@ -22,7 +25,7 @@ async fn server() -> (Mock, Client) {
 
 /// Every provider a fresh home lists, with those in `enabled` turned on.
 fn rows(enabled: &[&str]) -> Vec<Value> {
-    ["anthropic", "openai", "meta"]
+    PROVIDERS
         .iter()
         .map(|id| {
             json!({ "id": id, "name": id, "auth": "API_KEY", "isEnabled": enabled.contains(id) })
@@ -59,9 +62,24 @@ fn preferred() -> ProviderPreference {
     }
 }
 
-fn left_out(names: &[&str]) -> ProviderPreference {
+fn names(names: &[&str]) -> Vec<String> {
+    names.iter().map(ToString::to_string).collect()
+}
+
+fn left_out(preference: &[&str]) -> ProviderPreference {
     ProviderPreference::LeftOut {
-        preference: names.iter().map(ToString::to_string).collect(),
+        preference: names(preference),
+    }
+}
+
+fn unchanged(standing: ProviderPreference) -> PreferenceChange {
+    PreferenceChange::unchanged(standing)
+}
+
+fn added(standing: ProviderPreference, added: &[&str]) -> PreferenceChange {
+    PreferenceChange {
+        standing,
+        added: names(added),
     }
 }
 
@@ -75,9 +93,9 @@ fn shape(order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]) -> 
     ConfigShape {
         routing: Routing {
             default_provider: default.into(),
-            provider_order: order.iter().map(ToString::to_string).collect(),
+            provider_order: names(order),
         },
-        providers: ["anthropic", "openai", "meta"].map(row).to_vec(),
+        providers: PROVIDERS.map(row).to_vec(),
         gateways: gateways
             .iter()
             .map(|name| GatewayRow {
@@ -90,29 +108,88 @@ fn shape(order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]) -> 
 // ─── the rule ────────────────────────────────────────────────────────────────
 
 #[test]
-fn only_an_empty_preference_is_filled() {
-    // A fresh home: Meta alone, the order empty, the default not set up.
-    assert!(fills_default(
-        &shape(&[], "anthropic", &["meta"], &[]),
-        "meta"
-    ));
-    // Another provider is set up.
-    assert!(!fills_default(
-        &shape(&[], "anthropic", &["meta", "openai"], &[]),
-        "meta"
-    ));
+fn only_an_empty_preference_is_filled_with_the_best_shown_provider() {
+    let best = |order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]| {
+        fills_default(&shape(order, default, enabled, gateways))
+    };
+    // A fresh home: one of PolyWright's providers alone.
+    assert_eq!(
+        best(&[], "anthropic", &["openrouter"], &[]),
+        Some("openrouter".into())
+    );
+    // Several of PolyWright's: the best tier wins, a hidden one never.
+    assert_eq!(
+        best(&[], "anthropic", &["meta", "codex", "openrouter"], &[]),
+        Some("openrouter".into())
+    );
+    assert_eq!(
+        best(&[], "anthropic", &["meta", "codex"], &[]),
+        Some("codex".into())
+    );
+    assert_eq!(
+        best(&[], "anthropic", &["meta"], &[]),
+        None,
+        "never a hidden one"
+    );
+    // Nothing turned on.
+    assert_eq!(best(&[], "anthropic", &[], &[]), None);
+    // A provider of the user's own is set up.
+    assert_eq!(best(&[], "anthropic", &["openrouter", "openai"], &[]), None);
     // A gateway is set up.
-    assert!(!fills_default(
-        &shape(&[], "anthropic", &["meta"], &["acme"]),
-        "meta"
-    ));
+    assert_eq!(best(&[], "anthropic", &["openrouter"], &["acme"]), None);
     // The user has an order.
-    assert!(!fills_default(
-        &shape(&["anthropic"], "anthropic", &["meta"], &[]),
-        "meta"
-    ));
-    // The default provider is set up: here, Meta itself.
-    assert!(!fills_default(&shape(&[], "meta", &["meta"], &[]), "meta"));
+    assert_eq!(best(&["codex"], "anthropic", &["openrouter"], &[]), None);
+    // The default provider is set up.
+    assert_eq!(best(&[], "openrouter", &["openrouter"], &[]), None);
+}
+
+#[test]
+fn polywright_never_moves_an_entry_it_did_not_add() {
+    // The user's own order stays first, as it was; PolyWright's follow.
+    assert_eq!(
+        ordered(
+            &names(&["codex", "anthropic"]),
+            &names(&["openrouter"]),
+            &names(&["codex", "anthropic", "openrouter"])
+        ),
+        names(&["codex", "anthropic", "openrouter"]),
+        "a user-managed order, even with codex first, never moves"
+    );
+    // PolyWright's own are sorted best first.
+    assert_eq!(
+        ordered(
+            &names(&["anthropic", "codex"]),
+            &names(&["codex", "openrouter"]),
+            &names(&["anthropic", "codex", "openrouter"])
+        ),
+        names(&["anthropic", "openrouter", "codex"])
+    );
+    // One of PolyWright's that is no longer set up is dropped, and one
+    // named twice is kept once.
+    assert_eq!(
+        ordered(
+            &names(&["anthropic", "codex"]),
+            &names(&["codex", "openrouter", "openrouter"]),
+            &names(&["anthropic", "openrouter"])
+        ),
+        names(&["anthropic", "openrouter"])
+    );
+    // An entry outside the catalog that PolyWright added sorts last.
+    assert_eq!(
+        ordered(
+            &[],
+            &names(&["acme", "openrouter"]),
+            &names(&["acme", "openrouter"])
+        ),
+        names(&["openrouter", "acme"])
+    );
+}
+
+#[test]
+fn a_hidden_provider_is_never_named_in_a_refusal() {
+    assert_eq!(named("meta"), "that provider");
+    assert_eq!(named("openrouter"), "OpenRouter");
+    assert_eq!(named("acme"), "acme");
 }
 
 // ─── reading ─────────────────────────────────────────────────────────────────
@@ -122,12 +199,15 @@ async fn where_a_provider_stands_is_read_from_the_config() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "meta"], &[]),
+        config(&[], "anthropic", &["anthropic", "openrouter"], &[]),
     )
     .on("PolywrightConfig", gql_error("INTERNAL", "no config"));
-    assert_eq!(read(&client, "meta", T).await, Ok(left_out(&["anthropic"])));
     assert_eq!(
-        read(&client, "meta", T).await,
+        read(&client, "openrouter", T).await,
+        Ok(left_out(&["anthropic"]))
+    );
+    assert_eq!(
+        read(&client, "openrouter", T).await,
         Err(BackendError::Unavailable("no config (INTERNAL)".into()))
     );
 }
@@ -137,19 +217,43 @@ async fn where_a_provider_stands_is_read_from_the_config() {
 #[tokio::test]
 async fn a_fresh_home_gets_the_shared_provider_as_its_default() {
     let (mock, client) = server().await;
-    mock.on("PolywrightConfig", config(&[], "anthropic", &["meta"], &[]))
-        .on("PolywrightUpdateConfig", updated());
+    mock.on(
+        "PolywrightConfig",
+        config(&[], "anthropic", &["openrouter"], &[]),
+    )
+    .on("PolywrightUpdateConfig", updated());
     let key = Secret::new("sk-secret-123".into());
     assert_eq!(
-        share(&client, "meta", &key, T).await,
-        Ok(ProviderPreference::Preferred { made_default: true })
+        share(&client, "openrouter", &key, T).await,
+        Ok(added(
+            ProviderPreference::Preferred { made_default: true },
+            &["openrouter"]
+        ))
     );
     assert_eq!(
         writes(&mock),
         vec![
-            json!({ "providers": [{ "provider": "meta", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "meta" } }),
+            json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
+            json!({ "set": { "defaultProvider": "openrouter" } }),
         ]
+    );
+}
+
+#[tokio::test]
+async fn filling_picks_the_best_provider_even_when_another_was_asked_about() {
+    let (mock, client) = server().await;
+    mock.on(
+        "PolywrightConfig",
+        config(&[], "anthropic", &["openrouter", "codex"], &[]),
+    )
+    .on("PolywrightUpdateConfig", updated());
+    assert_eq!(
+        fill_default(&client, "codex", T).await,
+        Ok(added(left_out(&["openrouter"]), &["openrouter"]))
+    );
+    assert_eq!(
+        writes(&mock),
+        vec![json!({ "set": { "defaultProvider": "openrouter" } })]
     );
 }
 
@@ -158,28 +262,36 @@ async fn a_preference_the_user_has_is_never_changed_by_sharing() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "meta"], &[]),
+        config(&[], "anthropic", &["anthropic", "openrouter"], &[]),
     )
     .on(
         "PolywrightConfig",
-        config(&["openai"], "anthropic", &["meta"], &[]),
+        config(&["openai"], "anthropic", &["openrouter"], &[]),
     )
     .on(
         "PolywrightConfig",
-        config(&["openai", "meta"], "anthropic", &["openai", "meta"], &[]),
+        config(
+            &["openai", "openrouter"],
+            "anthropic",
+            &["openai", "openrouter"],
+            &[],
+        ),
     );
-    // Another provider is set up.
+    // Another provider of the user's is set up.
     assert_eq!(
-        fill_default(&client, "meta", T).await,
-        Ok(left_out(&["anthropic"]))
+        fill_default(&client, "openrouter", T).await,
+        Ok(unchanged(left_out(&["anthropic"])))
     );
-    // An order without Meta.
+    // An order without it.
     assert_eq!(
-        fill_default(&client, "meta", T).await,
-        Ok(left_out(&["openai"]))
+        fill_default(&client, "openrouter", T).await,
+        Ok(unchanged(left_out(&["openai"])))
     );
-    // Meta already preferred.
-    assert_eq!(fill_default(&client, "meta", T).await, Ok(preferred()));
+    // Already preferred.
+    assert_eq!(
+        fill_default(&client, "openrouter", T).await,
+        Ok(unchanged(preferred()))
+    );
     assert!(writes(&mock).is_empty());
 }
 
@@ -192,23 +304,26 @@ async fn sharing_reports_what_leviath_refused() {
         gql_error("BAD_USER_INPUT", "not a key"),
     );
     let refused = Err(BackendError::Rejected("not a key (BAD_USER_INPUT)".into()));
-    assert_eq!(share(&client, "meta", &key, T).await, refused);
+    assert_eq!(share(&client, "openrouter", &key, T).await, refused);
     assert!(mock.requests("PolywrightConfig").is_empty(), "nothing read");
 
     let (mock, client) = server().await;
     mock.on("PolywrightUpdateConfig", updated())
         .on("PolywrightConfig", gql_error("INTERNAL", "no config"));
     assert_eq!(
-        share(&client, "meta", &key, T).await,
+        share(&client, "openrouter", &key, T).await,
         Err(BackendError::Unavailable("no config (INTERNAL)".into()))
     );
 
     let (mock, client) = server().await;
-    mock.on("PolywrightConfig", config(&[], "anthropic", &["meta"], &[]))
-        .on("PolywrightUpdateConfig", updated())
-        .on("PolywrightUpdateConfig", gql_error("BAD_USER_INPUT", "no"));
+    mock.on(
+        "PolywrightConfig",
+        config(&[], "anthropic", &["openrouter"], &[]),
+    )
+    .on("PolywrightUpdateConfig", updated())
+    .on("PolywrightUpdateConfig", gql_error("BAD_USER_INPUT", "no"));
     assert_eq!(
-        share(&client, "meta", &key, T).await,
+        share(&client, "openrouter", &key, T).await,
         Err(BackendError::Rejected("no (BAD_USER_INPUT)".into()))
     );
 }
@@ -216,30 +331,75 @@ async fn sharing_reports_what_leviath_refused() {
 // ─── preferring a provider ───────────────────────────────────────────────────
 
 #[tokio::test]
-async fn a_provider_goes_after_the_default_or_at_the_end_of_the_order() {
+async fn a_provider_goes_after_the_user_s_own_entries() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "meta"], &[]),
+        config(&[], "anthropic", &["anthropic", "openrouter"], &[]),
     )
     .on(
         "PolywrightConfig",
         config(
             &["openai", "anthropic"],
             "anthropic",
-            &["openai", "meta"],
+            &["openai", "openrouter"],
             &[],
         ),
     )
     .on("PolywrightUpdateConfig", updated());
-    assert_eq!(prefer(&client, "meta", T).await, Ok(preferred()));
-    assert_eq!(prefer(&client, "meta", T).await, Ok(preferred()));
+    let done = Ok(added(preferred(), &["openrouter"]));
+    assert_eq!(prefer(&client, "openrouter", &[], T).await, done);
+    assert_eq!(prefer(&client, "openrouter", &[], T).await, done);
     assert_eq!(
         writes(&mock),
         vec![
-            json!({ "set": { "providerOrder": ["anthropic", "meta"] } }),
-            json!({ "set": { "providerOrder": ["openai", "anthropic", "meta"] } }),
+            json!({ "set": { "providerOrder": ["anthropic", "openrouter"] } }),
+            json!({ "set": { "providerOrder": ["openai", "anthropic", "openrouter"] } }),
         ]
+    );
+}
+
+#[tokio::test]
+async fn polywright_s_own_entries_are_sorted_best_first_and_the_user_s_stay_put() {
+    let (mock, client) = server().await;
+    // The user put openai first; PolyWright added codex before; now
+    // openrouter joins and goes ahead of codex, behind openai.
+    mock.on(
+        "PolywrightConfig",
+        config(
+            &["openai", "codex"],
+            "anthropic",
+            &["openai", "codex", "openrouter"],
+            &[],
+        ),
+    )
+    .on("PolywrightUpdateConfig", updated());
+    assert_eq!(
+        prefer(&client, "openrouter", &names(&["codex"]), T).await,
+        Ok(added(preferred(), &["openrouter"]))
+    );
+    assert_eq!(
+        writes(&mock),
+        vec![json!({ "set": { "providerOrder": ["openai", "openrouter", "codex"] } })]
+    );
+}
+
+#[tokio::test]
+async fn a_default_polywright_filled_is_sorted_with_its_own() {
+    let (mock, client) = server().await;
+    // PolyWright made codex the default; openrouter joins ahead of it.
+    mock.on(
+        "PolywrightConfig",
+        config(&[], "codex", &["codex", "openrouter"], &[]),
+    )
+    .on("PolywrightUpdateConfig", updated());
+    assert_eq!(
+        prefer(&client, "openrouter", &names(&["codex"]), T).await,
+        Ok(added(preferred(), &["openrouter"]))
+    );
+    assert_eq!(
+        writes(&mock),
+        vec![json!({ "set": { "providerOrder": ["openrouter", "codex"] } })]
     );
 }
 
@@ -248,9 +408,17 @@ async fn a_provider_already_preferred_is_left_where_it_is() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&["meta", "openai"], "anthropic", &["meta", "openai"], &[]),
+        config(
+            &["openrouter", "openai"],
+            "anthropic",
+            &["openrouter", "openai"],
+            &[],
+        ),
     );
-    assert_eq!(prefer(&client, "meta", T).await, Ok(preferred()));
+    assert_eq!(
+        prefer(&client, "openrouter", &[], T).await,
+        Ok(unchanged(preferred()))
+    );
     assert!(writes(&mock).is_empty());
 }
 
@@ -262,10 +430,10 @@ async fn preferring_is_refused_without_a_key_or_when_leviath_refuses() {
         config(&[], "anthropic", &["anthropic"], &[]),
     );
     assert_eq!(
-        prefer(&client, "meta", T).await,
+        prefer(&client, "openrouter", &[], T).await,
         Err(BackendError::Rejected(
-            "Leviath has no key for meta yet, so specialists can't use it. Share your key with \
-             specialists first."
+            "Leviath has nothing set up for OpenRouter yet, so specialists can't use it. \
+             Connect it first."
                 .into()
         ))
     );
@@ -274,21 +442,21 @@ async fn preferring_is_refused_without_a_key_or_when_leviath_refuses() {
     let (mock, client) = server().await;
     mock.on("PolywrightConfig", gql_error("INTERNAL", "no config"));
     assert_eq!(
-        prefer(&client, "meta", T).await,
+        prefer(&client, "openrouter", &[], T).await,
         Err(BackendError::Unavailable("no config (INTERNAL)".into()))
     );
 
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "meta"], &[]),
+        config(&[], "anthropic", &["anthropic", "openrouter"], &[]),
     )
     .on(
         "PolywrightUpdateConfig",
         gql_error("BAD_USER_INPUT", "unknown provider"),
     );
     assert_eq!(
-        prefer(&client, "meta", T).await,
+        prefer(&client, "openrouter", &[], T).await,
         Err(BackendError::Rejected(
             "unknown provider (BAD_USER_INPUT)".into()
         ))

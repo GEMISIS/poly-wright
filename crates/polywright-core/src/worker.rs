@@ -785,6 +785,13 @@ pub enum Event {
         /// finding, whose summary says it, and when it said nothing.
         unconnected: Option<String>,
     },
+    /// Signing in to a provider, as the user asked from Settings, goes on
+    /// in their browser: open `url` there. Sent only in answer to
+    /// [`Command::SignIn`], a user gesture.
+    OpenInBrowser {
+        /// Where the user signs in.
+        url: String,
+    },
     /// Connecting a provider needs the user to sign in in their browser.
     CapabilitySignIn {
         /// The request.

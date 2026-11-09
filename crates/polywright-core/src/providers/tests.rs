@@ -102,3 +102,11 @@ fn key_pages_and_names_agree_with_the_provider_guides() {
 fn the_not_wired_sentence_is_one_constant() {
     assert_eq!(NOT_WIRED, "Connecting providers is not wired up yet.");
 }
+
+#[test]
+fn a_pasted_key_is_checked_before_it_is_stored() {
+    assert_eq!(key_problem(""), Some("Paste your API key first."));
+    assert!(key_problem("sk or-v1 abc def").unwrap().contains("spaces"));
+    assert!(key_problem("sk-short").unwrap().contains("too short"));
+    assert_eq!(key_problem("sk-or-v1-0123456789"), None);
+}
