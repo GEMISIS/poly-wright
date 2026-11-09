@@ -781,7 +781,12 @@ impl Service {
     /// Post `text` in the conversation `id` and give the Project Agent a
     /// turn on it, told it after `lead`; false when the conversation isn't
     /// open.
-    pub(crate) fn post_report(self: &Arc<Self>, id: &ConversationId, lead: &str, text: &str) -> bool {
+    pub(crate) fn post_report(
+        self: &Arc<Self>,
+        id: &ConversationId,
+        lead: &str,
+        text: &str,
+    ) -> bool {
         let next = {
             let mut state = self.state();
             if !state.conversations.contains_key(id) {

@@ -41,9 +41,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::{DispatchArgs, ModelDesigned, ModelVerdict, ProposedKind};
 use polywright_core::capability::limits::ceiling_of;
-use polywright_core::conversation::{
-    MessageContent, NoticeTone, Question, QuestionOption, Role,
-};
+use polywright_core::conversation::{MessageContent, NoticeTone, Question, QuestionOption, Role};
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::files::write_atomic;
 use polywright_core::kind::{KindDef, PartSlot};
@@ -228,7 +226,9 @@ impl Routes {
 
     /// Whether `question` asks to add a route's kinds.
     pub(crate) fn asks(&self, question: &QuestionId) -> bool {
-        self.lock().values().any(|route| asked_by(route, question).is_some())
+        self.lock()
+            .values()
+            .any(|route| asked_by(route, question).is_some())
     }
 
     /// The route `question` asks about, taken out with its kinds: it is
@@ -294,7 +294,8 @@ impl Service {
         let (Some(said), Some(home)) = (self.missing_kinds(record), &record.conversation) else {
             return;
         };
-        let request = crate::context::latest_requests(&conversation(&mut self.state(), home).records);
+        let request =
+            crate::context::latest_requests(&conversation(&mut self.state(), home).records);
         let kinds = kinds_words(&said.missing_kinds);
         let route = Route {
             first: record.id.clone(),
@@ -483,9 +484,9 @@ impl Service {
         }
         self.decided(id, asked, choice, DecisionStatus::Rejected);
         let named = kind_names(&kinds);
-        route
-            .tried
-            .push(format!("You were asked to add {named}, and chose \"{choice}\"."));
+        route.tried.push(format!(
+            "You were asked to add {named}, and chose \"{choice}\"."
+        ));
         self.route_stopped(route, "you chose not to add the kinds".into());
     }
 
@@ -494,12 +495,14 @@ impl Service {
     fn kinds_accepted(self: &Arc<Self>, mut route: Route, kinds: &[ProposedKind]) {
         let named = kind_names(kinds);
         if let Err(error) = self.save_kinds(kinds, false) {
-            route
-                .tried
-                .push(format!("You added {named}, and they couldn't be saved: {error}"));
+            route.tried.push(format!(
+                "You added {named}, and they couldn't be saved: {error}"
+            ));
             return self.route_stopped(route, "the kinds couldn't be saved".into());
         }
-        route.tried.push(format!("You added {named} to the project."));
+        route
+            .tried
+            .push(format!("You added {named} to the project."));
         let draft = route.clone();
         let resumed = self.kind_routes().start(|| {
             let task = self.resume_panels(&route)?;
@@ -631,7 +634,11 @@ fn kind_line(kind: &ProposedKind) -> String {
     if !description.is_empty() {
         line.push_str(&format!(": {description}"));
     }
-    let fields: Vec<&str> = kind.fields.iter().map(|field| field.name.as_str()).collect();
+    let fields: Vec<&str> = kind
+        .fields
+        .iter()
+        .map(|field| field.name.as_str())
+        .collect();
     let parts: Vec<String> = kind
         .parts
         .iter()

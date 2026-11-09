@@ -340,7 +340,8 @@ fn a_run_that_ends_with_no_setup_waiting_is_passed_over_and_a_desk_that_fails_is
     std::fs::write(local.join("staged"), b"a file").unwrap();
     let mut graph = json!({"stages": [{"name": "design", "tools": ["context_write"]}]});
     let copy = tempfile::tempdir().unwrap();
-    unit.service.model_desk(&task.id, copy.path(), &mut graph);
+    unit.service
+        .model_desk(&task.id, "", copy.path(), &mut graph);
     assert!(graph.get("mcp_servers").is_none(), "{graph}");
 }
 
