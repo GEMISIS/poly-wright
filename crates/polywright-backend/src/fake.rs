@@ -140,8 +140,8 @@ pub enum FakeBackendCall {
     },
     /// `agent_detail`, with the run.
     AgentDetail(String),
-    /// `blueprints`.
-    Blueprints,
+    /// `blueprints`, with the names asked about.
+    Blueprints(Vec<String>),
     /// `install_blueprint`, with the name and the manifest.
     InstallBlueprint {
         /// The name.
@@ -459,7 +459,8 @@ impl FakeBackend {
         self.store().installed.values().cloned().collect()
     }
 
-    /// Queue an answer to `blueprints`, in place of what is installed.
+    /// Queue an answer to `blueprints`, in place of what is installed
+    /// under the names asked about.
     pub fn on_blueprints(&self, reply: BlueprintsReply) -> &Self {
         self.replies().blueprints.push_back(reply);
         self
@@ -739,9 +740,11 @@ impl Backend for FakeBackend {
         self.store().keeps
     }
 
-    fn blueprints(&self) -> BoxFuture<'_, BlueprintsReply> {
-        self.record(FakeBackendCall::Blueprints);
-        let installed = Ok(self.installed_blueprints());
+    fn blueprints(&self, names: Vec<String>) -> BoxFuture<'_, BlueprintsReply> {
+        let mut installed = self.installed_blueprints();
+        installed.retain(|blueprint| names.contains(&blueprint.name));
+        self.record(FakeBackendCall::Blueprints(names));
+        let installed = Ok(installed);
         let reply = next(&mut self.replies().blueprints, installed);
         Box::pin(async move { reply })
     }

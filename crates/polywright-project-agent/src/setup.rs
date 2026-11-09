@@ -184,11 +184,38 @@ impl Service {
         self: &Arc<Self>,
         change: &mut dyn FnMut(&mut UserSettings),
     ) -> bool {
-        let mut settings = self.user_settings();
-        change(&mut settings);
-        let saved = self.save_settings(&settings);
+        let saved = {
+            let _held = self
+                .settings_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut settings = self.user_settings();
+            change(&mut settings);
+            self.save_settings(&settings)
+        };
         self.refresh_setup();
         saved
+    }
+
+    /// Record `what` PolyWright did in the user's settings, as `change`
+    /// says, under the lock every settings change takes, so two records
+    /// at once, or a record and the user's own change, never lose one
+    /// another. Settings that can't be read are never written over: the
+    /// record is skipped, and the user told.
+    pub(crate) fn record_in_settings(&self, what: &str, change: &mut dyn FnMut(&mut UserSettings)) {
+        let _held = self
+            .settings_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let saved = self.settings.load().and_then(|mut settings| {
+            change(&mut settings);
+            self.settings.save(&settings)
+        });
+        if let Err(error) = saved {
+            self.warn(format!(
+                "PolyWright couldn't record {what} in your settings: {error}"
+            ));
+        }
     }
 
     /// SetModel: a model whose provider trains on what is sent to it is a

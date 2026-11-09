@@ -313,6 +313,11 @@ pub enum BackendError {
         /// What it could not do, as "too old to …" ends.
         needs: String,
     },
+    /// The installed blueprint a start named could not be used: it is not
+    /// installed, it is at another revision than the one pinned, or it does
+    /// not load. The same graph sent inline would not meet this.
+    #[error("the installed agent could not be used: {0}")]
+    Blueprint(String),
 }
 
 impl From<BackendError> for polywright_core::provider_commands::LeviathError {
@@ -591,8 +596,12 @@ pub trait Backend: Send + Sync {
     /// started by name ([`TaskRequest::blueprint`]). One that does not runs
     /// every graph inline, and the blueprint methods are never called.
     fn keeps_blueprints(&self) -> bool;
-    /// Every blueprint installed in the backend.
-    fn blueprints(&self) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>>;
+    /// The blueprints installed in the backend under any of `names`, each
+    /// once; a name nothing is installed under is left out.
+    fn blueprints(
+        &self,
+        names: Vec<String>,
+    ) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>>;
     /// Install `manifest` as the blueprint `name`. A name already installed
     /// is refused ([`BackendError::Rejected`]): this never replaces
     /// anything. Answers the blueprint as installed.
@@ -693,6 +702,10 @@ mod tests {
             (
                 BackendError::Transport("reset".to_string()),
                 "could not reach the backend: reset",
+            ),
+            (
+                BackendError::Blueprint("no such revision".to_string()),
+                "the installed agent could not be used: no such revision",
             ),
             (
                 BackendError::Outdated {

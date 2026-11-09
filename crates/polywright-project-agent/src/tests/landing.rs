@@ -1008,7 +1008,8 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             accepts: None,
             refused: crate::refusals::Refused::default(),
             blueprint: None,
-            asking: None,
+            waiting: None,
+            resolving: false,
             retry: crate::retired::Retry::Never,
         },
     );

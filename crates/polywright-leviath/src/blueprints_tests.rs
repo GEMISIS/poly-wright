@@ -24,6 +24,10 @@ async fn mock() -> (Mock, Client) {
     (mock, client)
 }
 
+fn names() -> Vec<String> {
+    vec!["polywright-coder".to_string(), "writer".to_string()]
+}
+
 fn row(name: &str, digest: &str) -> Value {
     json!({ "name": name, "digest": digest, "version": "0.4.0" })
 }
@@ -51,7 +55,7 @@ async fn every_installed_blueprint_is_read_page_by_page() {
         "PolywrightBlueprints",
         page(None, json!([row("writer", "d2")])),
     );
-    let found = list(&client, T).await.expect("listed");
+    let found = list(&client, &names(), T).await.expect("listed");
     assert_eq!(
         found,
         [
@@ -60,8 +64,15 @@ async fn every_installed_blueprint_is_read_page_by_page() {
         ]
     );
     let asked = mock.requests("PolywrightBlueprints");
-    assert_eq!(asked[0].variables, json!({ "after": null }));
-    assert_eq!(asked[1].variables, json!({ "after": "c1" }));
+    let asked_for = json!(["polywright-coder", "writer"]);
+    assert_eq!(
+        asked[0].variables,
+        json!({ "names": asked_for, "after": null })
+    );
+    assert_eq!(
+        asked[1].variables,
+        json!({ "names": asked_for, "after": "c1" })
+    );
 }
 
 #[tokio::test]
@@ -71,7 +82,7 @@ async fn listing_stops_after_its_last_page_it_reads() {
         "PolywrightBlueprints",
         page(Some("more"), json!([row("a", "d")])),
     );
-    let found = list(&client, T).await.expect("listed");
+    let found = list(&client, &names(), T).await.expect("listed");
     assert_eq!(found.len(), MAX_BLUEPRINT_PAGES);
 }
 
@@ -128,7 +139,7 @@ async fn a_refused_write_says_why() {
         matches!(replaced, Err(BackendError::Rejected(_))),
         "{replaced:?}"
     );
-    let listed = list(&client, T).await;
+    let listed = list(&client, &names(), T).await;
     assert!(
         matches!(listed, Err(BackendError::Unavailable(_))),
         "{listed:?}"
@@ -158,11 +169,12 @@ async fn the_backend_keeps_blueprints_on_the_window_s_own_sidecar() {
         window: "w1".into(),
     };
     let backend = LeviathBackend::with_parts(config, rig.parts(fast()));
-    assert!(backend.keeps_blueprints());
+    assert!(!backend.keeps_blueprints(), "not until its sidecar is up");
     assert_eq!(
-        backend.blueprints().await,
+        backend.blueprints(names()).await,
         Ok(vec![installed("polywright-coder", "d1")])
     );
+    assert!(backend.keeps_blueprints());
     assert_eq!(
         backend
             .install_blueprint("polywright-scout".into(), "m".into())
@@ -182,5 +194,41 @@ async fn the_backend_keeps_blueprints_on_the_window_s_own_sidecar() {
         .filter(|args| args.starts_with("serve --host"))
         .count();
     assert_eq!(serves, 1, "no admin server for a blueprint");
+    backend.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_leviath_without_the_blueprint_api_keeps_none_and_still_runs() {
+    let mock = Mock::start().await;
+    let mut probe = json!({
+        "config": { "server": { "apiVersion": "0.6.4", "capabilities": ["graphql", "spawn.idempotency"] } },
+        "daemon": { "reachable": true, "version": "0.6.4", "build": "abc", "restartAdvised": null },
+    });
+    crate::mock_tests::served_types(&mut probe);
+    probe
+        .as_object_mut()
+        .expect("an object")
+        .remove("BlueprintOutput");
+    mock.on("PolywrightProbe", data(probe));
+    mock.on(
+        "PolywrightAdminProbe",
+        crate::mock_tests::admin_probe_reply(),
+    );
+    let spawner = std::sync::Arc::new(crate::mock_tests::FakeSpawner::default());
+    spawner.healthy();
+    let rig = Rig { mock, spawner };
+    let _serve = rig.serve();
+    let config = LeviathConfig {
+        workdir_root: PathBuf::from("/p"),
+        lev: Some(PathBuf::from("/opt/lev")),
+        window: "w1".into(),
+    };
+    let backend = LeviathBackend::with_parts(config, rig.parts(fast()));
+    let status = backend.probe().await;
+    assert!(
+        matches!(status, polywright_backend::BackendStatus::Ready { .. }),
+        "{status:?}"
+    );
+    assert!(!backend.keeps_blueprints());
     backend.shutdown().await;
 }

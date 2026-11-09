@@ -26,15 +26,21 @@ pub const PROBE: &str = "query PolywrightProbe {
 
 /// The fields PolyWright reads that the oldest Leviath it works with
 /// introduced, by type: media unit prices, catalog prices, a run tree's
-/// spend, the names of the stored tool secrets, a stage's validator tool,
-/// and installing PolyWright's own agents as blueprints: a blueprint's
-/// digest and version, and the mutations that install and replace one.
-pub const REQUIRED_FIELDS: [(&str, &str); 9] = [
+/// spend, the names of the stored tool secrets, and a stage's
+/// validator tool.
+pub const REQUIRED_FIELDS: [(&str, &str); 5] = [
     ("ModelPricingOutput", "unit"),
     ("CatalogModelOutput", "pricing"),
     ("RunTreeStatusOutput", "cost"),
     ("ConfigOutput", "toolCredentials"),
     ("OutputShapeOutput", "validatorTool"),
+];
+
+/// The fields installing PolyWright's own agents as blueprints needs, by
+/// type: a blueprint's digest and version, and the mutations that install
+/// and replace one. Optional: a Leviath without them runs every task's
+/// graph inline, as PolyWright always did.
+pub const BLUEPRINT_FIELDS: [(&str, &str); 4] = [
     ("BlueprintOutput", "digest"),
     ("BlueprintOutput", "version"),
     ("Mutation", "createBlueprint"),
@@ -614,6 +620,13 @@ pub struct ProbeData {
 }
 
 impl ProbeData {
+    /// Whether the server serves every one of [`BLUEPRINT_FIELDS`].
+    pub fn keeps_blueprints(&self) -> bool {
+        BLUEPRINT_FIELDS
+            .iter()
+            .all(|(ty, field)| self.has_field(ty, field))
+    }
+
     /// Whether the served type `ty` has a field `field`.
     pub fn has_field(&self, ty: &str, field: &str) -> bool {
         self.types

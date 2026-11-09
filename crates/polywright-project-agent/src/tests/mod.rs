@@ -9,6 +9,7 @@ mod any_kind;
 mod approvals;
 mod asking;
 mod blank_start;
+mod blueprint_settings;
 mod blueprints;
 mod budget;
 mod bug_report;

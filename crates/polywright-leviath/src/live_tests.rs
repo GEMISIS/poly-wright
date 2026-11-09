@@ -125,9 +125,9 @@ async fn live_sidecar_probe_validate_and_subscribe() {
         request: t,
         ..crate::Timings::default()
     };
-    let subscriptions = check(&client, &timings).await;
-    println!("probe: subscriptions = {subscriptions:?}");
-    assert_eq!(subscriptions, Ok(true));
+    let probed = check(&client, &timings).await;
+    println!("probe: {probed:?}");
+    assert_eq!(probed.map(|probed| probed.subscriptions), Ok(true));
 
     // validateSpawn with package D's coder graph and every input.
     let graph: Value =
@@ -243,6 +243,7 @@ async fn live_sidecar_probe_validate_and_subscribe() {
     sidecar.phase.send_replace(Phase::Up(Arc::new(Live {
         client: Client::new(endpoint.clone()),
         version: version.clone().unwrap_or_default(),
+        blueprints: true,
     })));
     let (sink, events) = crate::mock_tests::sink();
     let watcher = crate::watch::Watcher::new(

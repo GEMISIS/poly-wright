@@ -80,7 +80,12 @@ pub(crate) fn show(ui: &mut Ui, project: Option<&mut ProjectCtx<'_, '_>>) {
         if check {
             project.out.outbox.push(Command::CheckAgentBlueprints);
         }
-        match agents.rows.clone() {
+        let outdated: Vec<AgentBlueprint> = agents.outdated().into_iter().cloned().collect();
+        if outdated.len() > 1 {
+            row_divider(ui);
+            update_all(ui, &outdated, project);
+        }
+        match project.setup.agents.rows.clone() {
             Some(Ok(rows)) => {
                 for agent in rows {
                     row_divider(ui);
@@ -94,6 +99,53 @@ pub(crate) fn show(ui: &mut Ui, project: Option<&mut ProjectCtx<'_, '_>>) {
             None => {}
         }
     });
+}
+
+/// What the row that updates every out-of-date agent at once is called.
+pub(crate) const UPDATE_ALL: &str = "Update all";
+
+/// The row that updates every one of `outdated` at once, each at the
+/// revision shown, once the user confirms it.
+fn update_all(ui: &mut Ui, outdated: &[AgentBlueprint], project: &mut ProjectCtx<'_, '_>) {
+    let note = format!(
+        "{} of PolyWright’s agents have a newer version.",
+        outdated.len()
+    );
+    let mut confirmed = false;
+    row(ui, UPDATE_ALL, Some(&note), |ui| {
+        let ui_state = &mut *project.ui_state;
+        let step = Confirm::UpdateAllAgents;
+        let button = Button::secondary(UPDATE_ALL)
+            .size(Size::Small)
+            .name(format!("{UPDATE_ALL}: {AGENTS}"))
+            .show(ui);
+        if button.clicked() {
+            ui_state.confirm = Some(step.clone());
+        }
+        let was_open = ui_state.confirm.as_ref() == Some(&step);
+        let mut open = was_open;
+        let title = format!("Update {} agents?", outdated.len());
+        let names: Vec<&str> = outdated.iter().map(|a| a.agent.as_str()).collect();
+        let body = format!(
+            "This replaces the copies of {} installed in Leviath with PolyWright’s newer \
+             versions. Runs already started keep the ones they started with.",
+            names.join(", ")
+        );
+        let ask = widgets::Confirm {
+            title: &title,
+            body: &body,
+            confirm: UPDATE_ALL,
+            destructive: false,
+        };
+        confirmed = widgets::confirm_popover(&button, &mut open, ask) == Some(true);
+        if was_open && !open {
+            ui_state.confirm = None;
+        }
+    });
+    if confirmed {
+        let commands = outdated.iter().map(install_command);
+        project.out.outbox.extend(commands);
+    }
 }
 
 /// One agent's row: its name, where it stands, and its button.

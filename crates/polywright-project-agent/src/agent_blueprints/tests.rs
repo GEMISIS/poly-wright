@@ -22,6 +22,7 @@ fn shipped(stages: Vec<StageSummary>) -> ShippedBlueprint {
         name: "polywright-coder".to_string(),
         manifest: "m".to_string(),
         digest: "new".to_string(),
+        graph_digest: "graph".to_string(),
         stages,
         graph: json!({"stages": []}),
     }
@@ -37,7 +38,7 @@ fn installed(version: &str) -> InstalledBlueprint {
 
 #[test]
 fn an_answer_is_read_by_its_word_its_label_or_its_first_word() {
-    let choices = blueprints::choices(BlueprintState::Outdated);
+    let choices = blueprints::choices(BlueprintState::Outdated, 2);
     let cases = [
         (TaskAnswer::option("replace"), Some(Choice::Replace)),
         (TaskAnswer::option("keep"), Some(Choice::Keep)),
@@ -59,9 +60,15 @@ fn an_answer_is_read_by_its_word_its_label_or_its_first_word() {
         ),
         (
             TaskAnswer::Allow {
-                note: Some("maybe later".to_string()),
+                note: Some("looks good".to_string()),
             },
-            None,
+            Some(Choice::Replace),
+        ),
+        (
+            TaskAnswer::Choose {
+                option: "Update all 2 agents".to_string(),
+            },
+            Some(Choice::All),
         ),
         (
             TaskAnswer::Choose {
@@ -86,6 +93,7 @@ fn an_outdated_copy_says_its_version_and_what_its_stages_change() {
     let new = shipped(vec![stage("plan", "high")]);
     let recorded = InstalledAgent {
         digest: "old".to_string(),
+        graph: "graph0".to_string(),
         version: "0.3.0".to_string(),
         stages: vec![stage("plan", "low")],
     };
@@ -151,20 +159,6 @@ fn a_tracker_names_the_first_step_that_changed_the_graph() {
     };
     nothing.note(&json!({}), why::JOB);
     assert!(nothing.planned().is_none());
-}
-
-#[test]
-fn a_question_polywright_closes_on_is_left_unanswered() {
-    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
-    unit.service.close();
-    let choice = unit.service.ask_blueprint(
-        &TaskId("t1".to_string()),
-        &shipped(Vec::new()),
-        BlueprintState::Foreign,
-        &installed("1"),
-        None,
-    );
-    assert_eq!(choice, Choice::Closing);
 }
 
 #[test]

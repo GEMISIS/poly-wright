@@ -147,7 +147,8 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
             accepts: None,
             refused: crate::refusals::Refused::default(),
             blueprint: None,
-            asking: None,
+            waiting: None,
+            resolving: false,
             retry: crate::retired::Retry::Never,
         },
     );

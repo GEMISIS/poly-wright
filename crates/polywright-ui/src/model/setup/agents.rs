@@ -18,11 +18,30 @@ pub(crate) struct AgentsInLeviath {
 }
 
 impl AgentsInLeviath {
-    /// The worker said where each stands: nothing waits any more.
-    pub(crate) fn arrived(&mut self, rows: Result<Vec<AgentBlueprint>, String>) {
+    /// The worker said where each stands, answering the install of
+    /// `installed` (`None`: a check): only what it answers stops waiting.
+    pub(crate) fn arrived(
+        &mut self,
+        rows: Result<Vec<AgentBlueprint>, String>,
+        installed: Option<&str>,
+    ) {
         self.rows = Some(rows);
-        self.checking = false;
-        self.installing.clear();
+        match installed {
+            Some(name) => {
+                self.installing.remove(name);
+            }
+            None => self.checking = false,
+        }
+    }
+
+    /// The rows an "Update all" updates: every outdated one the user did
+    /// not keep, and is not being updated already.
+    pub(crate) fn outdated(&self) -> Vec<&AgentBlueprint> {
+        self.attention()
+            .into_iter()
+            .filter(|row| row.state == BlueprintState::Outdated)
+            .filter(|row| !self.installing.contains(&row.name))
+            .collect()
     }
 
     /// The worker stopped: nothing it was doing will be answered.
@@ -78,18 +97,44 @@ mod tests {
         };
         assert!(agents.attention().is_empty());
         assert_eq!(agents.current(), None);
-        agents.arrived(Ok(vec![
-            row("a", BlueprintState::Current, false),
-            row("b", BlueprintState::Outdated, false),
-            row("c", BlueprintState::Modified, true),
-            row("d", BlueprintState::Missing, false),
-        ]));
+        agents.arrived(
+            Ok(vec![
+                row("a", BlueprintState::Current, false),
+                row("b", BlueprintState::Outdated, false),
+                row("c", BlueprintState::Modified, true),
+                row("d", BlueprintState::Missing, false),
+                row("e", BlueprintState::Outdated, false),
+                row("f", BlueprintState::Modified, false),
+            ]),
+            None,
+        );
         assert!(!agents.checking);
+        assert!(
+            agents.installing.contains("a"),
+            "a check answers no install"
+        );
+        agents.installing.insert("e".to_string());
+        let outdated: Vec<&str> = agents.outdated().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(outdated, ["b"]);
+        agents.checking = true;
+        agents.arrived(Ok(Vec::new()), Some("e"));
+        assert!(agents.checking, "an install answers no check");
+        assert!(!agents.installing.contains("e"));
+        assert!(agents.installing.contains("a"));
+        agents.arrived(
+            Ok(vec![
+                row("a", BlueprintState::Current, false),
+                row("b", BlueprintState::Outdated, false),
+                row("c", BlueprintState::Modified, true),
+                row("d", BlueprintState::Missing, false),
+            ]),
+            Some("a"),
+        );
         assert!(agents.installing.is_empty());
         let names: Vec<&str> = agents.attention().iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["b"]);
         assert_eq!(agents.current(), Some((1, 4)));
-        agents.arrived(Err("down".to_string()));
+        agents.arrived(Err("down".to_string()), None);
         assert!(agents.attention().is_empty());
         assert_eq!(agents.current(), None);
         agents.checking = true;

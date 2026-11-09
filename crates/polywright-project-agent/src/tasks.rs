@@ -100,8 +100,11 @@ pub(crate) struct LiveTask {
     /// For a built-in, what its run starts from, until its watcher resolves
     /// it ([`crate::agent_blueprints`]).
     pub(crate) blueprint: Option<crate::agent_blueprints::Planned>,
-    /// Its question about an installed copy of its agent, while it waits.
-    pub(crate) asking: Option<crate::agent_blueprints::Asking>,
+    /// Its request, while it waits to start for its agent's installed copy
+    /// to be settled ([`crate::agent_blueprints::session`]).
+    pub(crate) waiting: Option<Box<TaskRequest>>,
+    /// Whether its watcher is working its agent's installed copy out.
+    pub(crate) resolving: bool,
 }
 
 impl LiveTask {
@@ -200,6 +203,8 @@ pub(crate) struct Launch {
 pub(crate) enum Begin {
     /// Start a new run.
     Start(Box<TaskRequest>),
+    /// Start a new run whose agent's installed copy is already settled.
+    Ready(Box<TaskRequest>),
     /// Follow the run it was given before PolyWright last closed.
     Follow(String),
     /// It never got a run: PolyWright closed before the backend accepted it.
@@ -505,7 +510,8 @@ impl Service {
                 accepts: None,
                 refused: crate::refusals::Refused::default(),
                 blueprint: None,
-                asking: None,
+                waiting: None,
+                resolving: false,
                 retry,
             },
         );
@@ -561,7 +567,6 @@ impl Service {
         // in the user's order: an agent saved before designs were held to
         // that may still name one.
         crate::bare_names::bare_models(&mut graph);
-        tracker.note(&graph, why::NAMES);
         self.partition_reviews(&definition.roles, &mut graph);
         tracker.note(&graph, why::REVIEWS);
         if let Some(planned) = tracker.planned() {
@@ -609,6 +614,12 @@ impl Service {
     /// in following it fails just the task.
     pub(crate) fn spawn_watcher(self: &Arc<Self>, task: TaskId, begin: Begin) {
         self.poll_made(&task);
+        self.watch(task, begin);
+    }
+
+    /// [`Service::spawn_watcher`], for a task whose made desk is read
+    /// already: one that waited for its agent's installed copy.
+    pub(crate) fn watch(self: &Arc<Self>, task: TaskId, begin: Begin) {
         let (sender, events) = std::sync::mpsc::channel();
         let sink: TaskSink = Arc::new(move |event| {
             let _ = sender.send(event);
@@ -618,9 +629,9 @@ impl Service {
                 Begun::Running => service.follow_events(&task, &events),
                 Begun::Ended(status) => service.task_finished(&task, status, None),
                 Begun::Unfollowed(reason) => service.unfollowed(&task, reason),
-                // PolyWright closed while it waited: it never started, and
-                // reads as orphaned when PolyWright opens again.
-                Begun::Left => {}
+                // It waits, parked, for its agent's installed copy: what
+                // settles it starts it again.
+                Begun::Waiting => {}
             });
             if let Err(panic) = followed {
                 service.task_hit_bug(&task, &panic);
@@ -1002,17 +1013,14 @@ impl Service {
     pub(crate) fn stop_task(self: &Arc<Self>, task: &TaskId, subject: Subject) {
         let running = self.state().tasks.get_mut(task).map(|live| {
             live.stopping = true;
-            live.asking.take().is_some()
         });
-        match running {
-            None => {
-                let task = task.clone();
-                return self.spawn(Box::new(move |service| service.discard(&task, subject)));
-            }
-            // It never started: it waited on the user, and ends as soon as
-            // its question is gone.
-            Some(true) => return,
-            Some(false) => {}
+        if running.is_none() {
+            let task = task.clone();
+            return self.spawn(Box::new(move |service| service.discard(&task, subject)));
+        }
+        // It never started: its agent's installed copy is being settled.
+        if self.stop_unstarted(task) {
+            return;
         }
         let task = task.clone();
         self.spawn(Box::new(move |service| {

@@ -1,43 +1,45 @@
 //! Built-in agents as installed Leviath blueprints: installed when missing,
-//! asked about before anything is replaced, and started by name when the
-//! run's graph is exactly the blueprint's.
+//! asked about before anything is replaced (once for every task of the
+//! agent), and started by name when the run's graph is exactly the
+//! blueprint's.
 
 use polywright_backend::fake::{FakeBackendCall, FakeTaskScript};
 use polywright_backend::tools::DISPATCH_SPECIALIST;
-use polywright_backend::{BackendError, BlueprintRef, ShippedBlueprint, TaskRequest, VERSION};
-use polywright_core::blueprints::{
-    self, AgentBlueprint, BlueprintState, InstalledAgent, KeptAgent, StageSummary,
-};
+use polywright_backend::{BackendError, BlueprintRef, ShippedBlueprint, VERSION};
+use polywright_core::blueprints::{self, InstalledAgent, KeptAgent, StageSummary};
 use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::BackendStatus;
 use polywright_core::store::StateStore;
 use polywright_core::task::TaskRecord;
 use polywright_core::{Command, Event, Subject, TaskAnswer, TaskId, TaskStatus};
-use serde_json::json;
 
 use super::support::*;
-use crate::agent_blueprints::settings::NO_BLUEPRINTS;
 use crate::agent_blueprints::why;
 
-const CODER: &str = "polywright-coder";
+pub(crate) const CODER: &str = "polywright-coder";
+pub(crate) const INVESTIGATOR: &str = "polywright-investigator";
 
-fn ready() -> BackendStatus {
+pub(crate) fn ready() -> BackendStatus {
     BackendStatus::Ready {
         version: "lev 1.0".to_string(),
     }
 }
 
-/// A rig whose Project Agent dispatches the coder `times` times, on a
-/// backend that keeps blueprints.
-fn dispatching(times: usize, scripts: Vec<FakeTaskScript>) -> Rig {
+/// A rig on a backend that keeps blueprints, whose Project Agent dispatches
+/// each of `specialists` in one turn, then once more each turn after for
+/// every further list in `more`.
+pub(crate) fn dispatching_each(lists: &[&[&str]], scripts: Vec<FakeTaskScript>) -> Rig {
     let mut steps = Vec::new();
-    for turn in 0..times {
-        let id = format!("d{turn}");
-        steps.push(calls(vec![call(
-            &id,
-            DISPATCH_SPECIALIST,
-            dispatch_args("coder"),
-        )]));
+    for (turn, specialists) in lists.iter().enumerate() {
+        let calls_made = specialists
+            .iter()
+            .enumerate()
+            .map(|(n, specialist)| {
+                let id = format!("d{turn}-{n}");
+                call(&id, DISPATCH_SPECIALIST, dispatch_args(specialist))
+            })
+            .collect();
+        steps.push(calls(calls_made));
         steps.push(reply("Started it."));
     }
     let rig = Rig::with(steps, scripts, ready());
@@ -45,20 +47,30 @@ fn dispatching(times: usize, scripts: Vec<FakeTaskScript>) -> Rig {
     rig
 }
 
-/// The coder as this build ships it, from `rig`'s catalog.
-fn shipped(rig: &Rig) -> ShippedBlueprint {
-    rig.catalog
-        .shipped("coder", VERSION)
-        .expect("the coder ships")
+/// A rig dispatching the coder once.
+pub(crate) fn dispatching(scripts: Vec<FakeTaskScript>) -> Rig {
+    dispatching_each(&[&["coder"]], scripts)
 }
 
-/// Settings recording that PolyWright installed `manifest` as the coder.
-fn recorded(manifest: &str, stages: Vec<StageSummary>) -> UserSettings {
-    let mut settings = UserSettings::default();
+/// The built-in `id` as this build ships it, from `rig`'s catalog.
+pub(crate) fn shipped(rig: &Rig, id: &str) -> ShippedBlueprint {
+    rig.catalog.shipped(id, VERSION).expect("it ships")
+}
+
+/// `settings` recording that PolyWright installed `manifest` as `name`,
+/// whose graph was `graph`.
+pub(crate) fn recorded(
+    mut settings: UserSettings,
+    name: &str,
+    manifest: &str,
+    graph: &str,
+    stages: Vec<StageSummary>,
+) -> UserSettings {
     settings.installed_agents.insert(
-        CODER.to_string(),
+        name.to_string(),
         InstalledAgent {
             digest: blueprints::digest(manifest),
+            graph: graph.to_string(),
             version: "0.0.1".to_string(),
             stages,
         },
@@ -66,47 +78,98 @@ fn recorded(manifest: &str, stages: Vec<StageSummary>) -> UserSettings {
     settings
 }
 
-/// Dispatch once, and return the harness and the task.
-fn started(rig: Rig) -> (Harness, TaskId) {
+/// The coder installed from "old manifest" by an earlier PolyWright whose
+/// graph was another: an outdated copy.
+fn outdated_coder(rig: Rig) -> (Rig, String) {
+    let old = rig.backend.inner.seed_blueprint(CODER, "old manifest");
+    let settings = recorded(
+        UserSettings::default(),
+        CODER,
+        "old manifest",
+        "old",
+        Vec::new(),
+    );
+    (rig.settings(settings), old.digest)
+}
+
+/// Dispatch, and return the harness and the tasks once all started.
+pub(crate) fn started_all(rig: Rig, count: usize) -> (Harness, Vec<TaskId>) {
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Do it");
-    let task = h.task_started();
-    (h, task)
+    let tasks = (0..count).map(|_| h.task_started()).collect();
+    (h, tasks)
 }
 
-/// The task's question about the coder's installed copy, once asked: its
-/// prompt and the answers it offers.
-fn asked(h: &mut Harness, task: &TaskId) -> (String, Vec<String>) {
-    let task = task.clone();
-    let event = h.next("the question about the installed agent", &|e| {
-        matches!(e, Event::TaskNeedsInput { task: t, interaction, .. }
-            if *t == task && blueprints::is_question(interaction))
-    });
+/// Dispatch once, and return the harness and the task.
+pub(crate) fn started(rig: Rig) -> (Harness, TaskId) {
+    let (h, mut tasks) = started_all(rig, 1);
+    (h, tasks.remove(0))
+}
+
+/// The next question about the blueprint `name`, on whichever task asks
+/// it: the task, its prompt and the answers it offers.
+pub(crate) fn question_about(h: &mut Harness, name: &str) -> (TaskId, String, Vec<String>) {
+    let id = blueprints::question_id(name);
+    let event = h.next(
+        "the question about the installed agent",
+        &|e| matches!(e, Event::TaskNeedsInput { interaction, .. } if *interaction == id),
+    );
     match event {
         Event::TaskNeedsInput {
-            interaction,
+            task,
             prompt,
             options,
             ..
-        } => {
-            assert_eq!(interaction, blueprints::question_id(CODER));
-            (prompt, options.into_iter().map(|o| o.label).collect())
-        }
+        } => (task, prompt, options.into_iter().map(|o| o.label).collect()),
         other => unreachable!("{other:?}"),
     }
 }
 
-fn answer(h: &Harness, task: &TaskId, answer: TaskAnswer) {
+/// The `nth` question (from 1) about the blueprint `name` since the
+/// harness started, on whichever task asked it.
+pub(crate) fn nth_question(
+    h: &mut Harness,
+    name: &str,
+    nth: usize,
+) -> (TaskId, String, Vec<String>) {
+    let id = blueprints::question_id(name);
+    let asked =
+        |e: &Event| matches!(e, Event::TaskNeedsInput { interaction, .. } if *interaction == id);
+    h.until("the question about the installed agent", &|seen| {
+        seen.iter().filter(|e| asked(e)).count() >= nth
+    });
+    let seen = h.all();
+    match seen.into_iter().filter(|e| asked(e)).nth(nth - 1) {
+        Some(Event::TaskNeedsInput {
+            task,
+            prompt,
+            options,
+            ..
+        }) => (task, prompt, options.into_iter().map(|o| o.label).collect()),
+        other => unreachable!("{other:?}"),
+    }
+}
+
+/// The next question about the coder.
+fn asked(h: &mut Harness) -> (TaskId, String, Vec<String>) {
+    question_about(h, CODER)
+}
+
+pub(crate) fn answer(h: &Harness, task: &TaskId, name: &str, answer: TaskAnswer) {
     h.send(Command::AnswerTask {
         task: task.clone(),
-        interaction: blueprints::question_id(CODER),
+        interaction: blueprints::question_id(name),
         answer,
     });
 }
 
 /// The saved record of `task`, once `ready` holds for it.
-fn record_when(h: &mut Harness, task: &TaskId, ready: &dyn Fn(&TaskRecord) -> bool) -> TaskRecord {
+pub(crate) fn record_when(
+    h: &mut Harness,
+    task: &TaskId,
+    ready: &dyn Fn(&TaskRecord) -> bool,
+) -> TaskRecord {
     let task = task.clone();
     h.until("the task's record", &|seen| {
         seen.iter()
@@ -116,7 +179,7 @@ fn record_when(h: &mut Harness, task: &TaskId, ready: &dyn Fn(&TaskRecord) -> bo
     tasks.into_iter().find(|r| r.id == task).expect("saved")
 }
 
-fn blueprint_writes(h: &Harness) -> Vec<FakeBackendCall> {
+pub(crate) fn blueprint_writes(h: &Harness) -> Vec<FakeBackendCall> {
     h.rig
         .backend
         .calls()
@@ -130,24 +193,43 @@ fn blueprint_writes(h: &Harness) -> Vec<FakeBackendCall> {
         .collect()
 }
 
-fn settings(h: &Harness) -> UserSettings {
+fn reads(h: &Harness) -> usize {
+    let calls = h.rig.backend.calls().into_iter();
+    calls
+        .filter(|call| matches!(call, FakeBackendCall::Blueprints(_)))
+        .count()
+}
+
+pub(crate) fn settings(h: &Harness) -> UserSettings {
     h.rig.settings.inner.load().unwrap()
 }
 
-fn by_name(digest: &str) -> Option<BlueprintRef> {
+pub(crate) fn by_name(name: &str, digest: &str) -> Option<BlueprintRef> {
     Some(BlueprintRef {
-        name: CODER.to_string(),
+        name: name.to_string(),
         digest: digest.to_string(),
     })
 }
 
+fn notice_with(h: &mut Harness, words: &str) -> String {
+    let event = h.next(
+        words,
+        &|e| matches!(e, Event::Notice { text, .. } if text.contains(words)),
+    );
+    format!("{event:?}")
+}
+
+fn questions(h: &mut Harness) -> usize {
+    h.count(&|e| matches!(e, Event::TaskNeedsInput { .. }))
+}
+
 #[test]
 fn a_missing_built_in_is_installed_and_started_by_name() {
-    let rig = dispatching(1, Vec::new());
-    let shipped = shipped(&rig);
+    let rig = dispatching(Vec::new());
+    let shipped = shipped(&rig, "coder");
     let (mut h, task) = started(rig);
     let request = h.rig.backend.started_task(&task);
-    assert_eq!(request.blueprint, by_name(&shipped.digest));
+    assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
     // The graph it runs is still on the request, for its inputs.
     assert_eq!(request.graph, shipped.graph);
     assert_eq!(
@@ -157,40 +239,78 @@ fn a_missing_built_in_is_installed_and_started_by_name() {
             manifest: shipped.manifest.clone(),
         }]
     );
+    // Only its own blueprint is looked up.
+    assert!(
+        h.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::Blueprints(vec![CODER.to_string()]))
+    );
     let kept = &settings(&h).installed_agents[CODER];
     assert_eq!(kept.digest, shipped.digest);
+    assert_eq!(kept.graph, shipped.graph_digest);
     assert_eq!(kept.version, VERSION);
     let record = record_when(&mut h, &task, &|r| r.runs_as.is_some());
     assert_eq!(
         record.runs_as,
         Some(blueprints::by_name_words(CODER, &shipped.digest))
     );
-    assert_eq!(
-        h.count(&|e| matches!(e, Event::TaskNeedsInput { .. })),
-        0,
-        "installing replaces nothing, so nothing is asked"
-    );
+    assert_eq!(questions(&mut h), 0, "installing replaces nothing");
     h.stop();
 }
 
 #[test]
 fn a_current_built_in_runs_as_installed_and_is_recorded_once() {
-    let rig = dispatching(1, Vec::new());
-    let shipped = shipped(&rig);
+    let rig = dispatching(Vec::new());
+    let shipped = shipped(&rig, "coder");
     rig.backend.inner.seed_blueprint(CODER, &shipped.manifest);
     // Installed by an earlier PolyWright whose record was lost.
     let (h, task) = started(rig);
     let request = h.rig.backend.started_task(&task);
-    assert_eq!(request.blueprint, by_name(&shipped.digest));
+    assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
     assert!(blueprint_writes(&h).is_empty());
     assert_eq!(settings(&h).installed_agents[CODER].digest, shipped.digest);
     h.stop();
 }
 
 #[test]
+fn a_new_version_of_the_same_graph_never_asks_and_never_replaces() {
+    // Installed by another PolyWright build, of this very graph: a release
+    // and a development build take no turns replacing each other's copy.
+    let rig = dispatching_each(&[&["coder"], &["coder"]], Vec::new());
+    let shipped = shipped(&rig, "coder");
+    let theirs = rig
+        .backend
+        .inner
+        .seed_blueprint(CODER, "the 0.0.1 manifest");
+    let settings_then = recorded(
+        UserSettings::default(),
+        CODER,
+        "the 0.0.1 manifest",
+        &shipped.graph_digest,
+        Vec::new(),
+    );
+    let rig = rig.settings(settings_then.clone());
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, "Do it");
+    let first = h.task_started();
+    h.say(&conversation, "Again");
+    let again = h.task_started();
+    for task in [first, again] {
+        let request = h.rig.backend.started_task(&task);
+        assert_eq!(request.blueprint, by_name(CODER, &theirs.digest));
+    }
+    assert_eq!(questions(&mut h), 0);
+    assert!(blueprint_writes(&h).is_empty());
+    assert_eq!(settings(&h), settings_then, "nothing recorded either");
+    h.stop();
+}
+
+#[test]
 fn an_outdated_built_in_is_updated_once_the_user_says_so() {
-    let rig = dispatching(1, Vec::new());
-    let shipped = shipped(&rig);
+    let rig = dispatching(Vec::new());
+    let shipped = shipped(&rig, "coder");
     let old = rig.backend.inner.seed_blueprint(CODER, "old manifest");
     let stages = vec![StageSummary {
         name: "coder".to_string(),
@@ -198,9 +318,16 @@ fn an_outdated_built_in_is_updated_once_the_user_says_so() {
         effort: None,
         prompts: String::new(),
     }];
-    let rig = rig.settings(recorded("old manifest", stages));
+    let rig = rig.settings(recorded(
+        UserSettings::default(),
+        CODER,
+        "old manifest",
+        "old",
+        stages,
+    ));
     let (mut h, task) = started(rig);
-    let (prompt, options) = asked(&mut h, &task);
+    let (asker, prompt, options) = asked(&mut h);
+    assert_eq!(asker, task);
     assert!(
         prompt.starts_with("PolyWright has a newer version of the coder agent."),
         "{prompt}"
@@ -220,15 +347,17 @@ fn an_outdated_built_in_is_updated_once_the_user_says_so() {
         h.rig.backend.started().is_empty(),
         "it waits for the answer"
     );
+    // Answered as soon as it is seen: the question is there to answer.
     answer(
         &h,
         &task,
+        CODER,
         TaskAnswer::Choose {
             option: "Update".to_string(),
         },
     );
     let request = h.rig.backend.started_task(&task);
-    assert_eq!(request.blueprint, by_name(&shipped.digest));
+    assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
     assert_eq!(
         blueprint_writes(&h),
         [FakeBackendCall::UpdateBlueprint {
@@ -237,21 +366,31 @@ fn an_outdated_built_in_is_updated_once_the_user_says_so() {
             manifest: shipped.manifest.clone(),
         }]
     );
-    assert_eq!(settings(&h).installed_agents[CODER].digest, shipped.digest);
+    let now = &settings(&h).installed_agents[CODER];
+    assert_eq!(now.digest, shipped.digest);
+    assert_eq!(now.graph, shipped.graph_digest);
+    h.sync();
+    assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 0);
     h.stop();
 }
 
 #[test]
 fn a_kept_copy_runs_and_is_not_asked_about_again() {
-    let rig = dispatching(2, Vec::new());
-    let shipped = shipped(&rig);
-    let old = rig.backend.inner.seed_blueprint(CODER, "old manifest");
-    let rig = rig.settings(recorded("old manifest", shipped.stages.clone()));
+    let rig = dispatching_each(&[&["coder"], &["coder"]], Vec::new());
+    let shipped = shipped(&rig, "coder");
+    let (rig, old) = outdated_coder(rig);
+    let rig = rig.settings(recorded(
+        UserSettings::default(),
+        CODER,
+        "old manifest",
+        "old",
+        shipped.stages.clone(),
+    ));
     let mut h = rig.start();
     let conversation = h.open();
     h.say(&conversation, "Do it");
     let task = h.task_started();
-    let (prompt, _) = asked(&mut h, &task);
+    let (_, prompt, _) = asked(&mut h);
     assert!(
         prompt.contains("No stage’s models, effort or prompts changed."),
         "{prompt}"
@@ -260,17 +399,18 @@ fn a_kept_copy_runs_and_is_not_asked_about_again() {
     answer(
         &h,
         &task,
+        CODER,
         TaskAnswer::Allow {
             note: Some("keep".to_string()),
         },
     );
     let request = h.rig.backend.started_task(&task);
-    assert_eq!(request.blueprint, by_name(&old.digest));
+    assert_eq!(request.blueprint, by_name(CODER, &old));
     assert_eq!(
         settings(&h).kept_agents[CODER],
         KeptAgent {
-            installed: old.digest.clone(),
-            shipped: shipped.digest.clone(),
+            installed: old.clone(),
+            shipped: shipped.graph_digest.clone(),
         }
     );
     h.until("the first turn to finish", &|seen| {
@@ -279,74 +419,203 @@ fn a_kept_copy_runs_and_is_not_asked_about_again() {
     h.say(&conversation, "Again");
     let again = h.task_started();
     let request = h.rig.backend.started_task(&again);
-    assert_eq!(request.blueprint, by_name(&old.digest));
-    assert_eq!(
-        h.count(&|e| matches!(e, Event::TaskNeedsInput { .. })),
-        1,
-        "asked once"
-    );
+    assert_eq!(request.blueprint, by_name(CODER, &old));
+    assert_eq!(questions(&mut h), 1, "asked once");
     assert!(blueprint_writes(&h).is_empty());
     h.stop();
 }
 
 #[test]
-fn tasks_of_one_agent_started_together_ask_about_it_once() {
-    let both = calls(vec![
-        call("d0", DISPATCH_SPECIALIST, dispatch_args("coder")),
-        call("d1", DISPATCH_SPECIALIST, dispatch_args("coder")),
-    ]);
-    let rig = Rig::with(vec![both, reply("Started both.")], Vec::new(), ready());
-    rig.backend.inner.keep_blueprints();
-    let shipped = shipped(&rig);
-    rig.backend.inner.seed_blueprint(CODER, "old manifest");
-    let rig = rig.settings(recorded("old manifest", Vec::new()));
-    let mut h = rig.start();
-    let conversation = h.open();
-    h.say(&conversation, "Do both");
-    let event = h.next("the question", &|e| {
-        matches!(e, Event::TaskNeedsInput { interaction, .. } if blueprints::is_question(interaction))
-    });
-    let Event::TaskNeedsInput { task, .. } = event else {
-        unreachable!("{event:?}")
-    };
-    answer(&h, &task, TaskAnswer::Allow { note: None });
-    let started = h.rig.backend.wait_started(2);
-    for request in &started {
-        assert_eq!(request.blueprint, by_name(&shipped.digest));
+fn tasks_of_one_agent_started_together_take_one_answer() {
+    let rig = dispatching_each(&[&["coder", "coder", "coder"]], Vec::new());
+    let shipped = shipped(&rig, "coder");
+    let (rig, _) = outdated_coder(rig);
+    let (mut h, tasks) = started_all(rig, 3);
+    let (asker, _, _) = nth_question(&mut h, CODER, 1);
+    // The others say why they wait, and hold no question of their own.
+    for task in tasks.iter().filter(|task| **task != asker) {
+        let waiting = record_when(&mut h, task, &|r| {
+            r.status
+                == TaskStatus::NeedsAttention {
+                    reason: blueprints::waiting_words("coder"),
+                }
+        });
+        assert!(waiting.run_id.is_none());
     }
-    assert_eq!(
-        h.count(&|e| matches!(e, Event::TaskNeedsInput { .. })),
-        1,
-        "the second found it up to date"
-    );
+    answer(&h, &asker, CODER, TaskAnswer::Allow { note: None });
+    let started = h.rig.backend.wait_started(3);
+    for request in &started {
+        assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
+    }
+    assert_eq!(questions(&mut h), 1);
     assert_eq!(blueprint_writes(&h).len(), 1);
     h.stop();
 }
 
 #[test]
-fn a_copy_changed_outside_polywright_is_never_replaced_when_the_task_is_denied() {
-    let rig = dispatching(1, Vec::new());
-    rig.backend.inner.seed_blueprint(CODER, "edited in Leviath");
-    let rig = rig.settings(recorded("what PolyWright installed", Vec::new()));
+fn denying_the_question_hands_it_to_the_next_task_of_the_agent() {
+    let rig = dispatching_each(&[&["coder", "coder"]], Vec::new());
+    let shipped = shipped(&rig, "coder");
+    let (rig, _) = outdated_coder(rig);
+    let (mut h, tasks) = started_all(rig, 2);
+    let (first, prompt, _) = nth_question(&mut h, CODER, 1);
+    answer(&h, &first, CODER, TaskAnswer::Deny { note: None });
+    let ended = record_when(&mut h, &first, &|r| r.status.is_terminal());
+    assert_eq!(ended.status, TaskStatus::Cancelled);
+    notice_with(&mut h, "didn't start");
+    let (second, again, _) = nth_question(&mut h, CODER, 2);
+    assert_ne!(second, first);
+    assert!(tasks.contains(&second));
+    assert_eq!(again, prompt, "the same question");
+    answer(
+        &h,
+        &second,
+        CODER,
+        TaskAnswer::option(blueprints::REPLACE_ID),
+    );
+    let request = h.rig.backend.started_task(&second);
+    assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
+    assert_eq!(h.rig.backend.started().len(), 1, "the denied one never ran");
+    assert_eq!(blueprint_writes(&h).len(), 1);
+    h.stop();
+}
+
+#[test]
+fn stopping_a_task_queued_behind_the_question_ends_it_there() {
+    let rig = dispatching_each(&[&["coder", "coder"]], Vec::new());
+    let (rig, _) = outdated_coder(rig);
+    let (mut h, tasks) = started_all(rig, 2);
+    let (asker, _, _) = nth_question(&mut h, CODER, 1);
+    let waiter = tasks.iter().find(|task| **task != asker).unwrap().clone();
+    record_when(&mut h, &waiter, &|r| {
+        matches!(r.status, TaskStatus::NeedsAttention { .. })
+    });
+    h.send(Command::StopTask(waiter.clone()));
+    let ended = record_when(&mut h, &waiter, &|r| r.status.is_terminal());
+    assert_eq!(ended.status, TaskStatus::Cancelled);
+    answer(&h, &asker, CODER, TaskAnswer::Allow { note: None });
+    h.rig.backend.started_task(&asker);
+    h.sync();
+    assert_eq!(
+        h.rig.backend.started().len(),
+        1,
+        "the stopped one never ran"
+    );
+    assert!(
+        !h.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::Cancel(waiter)),
+        "nothing ran to cancel"
+    );
+    h.stop();
+}
+
+#[test]
+fn stopping_the_asking_task_cancels_it_and_its_question() {
+    let rig = dispatching(Vec::new());
+    let (rig, _) = outdated_coder(rig);
     let (mut h, task) = started(rig);
-    let (prompt, options) = asked(&mut h, &task);
+    asked(&mut h);
+    h.send(Command::StopTask(task.clone()));
+    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
+    assert_eq!(ended.status, TaskStatus::Cancelled);
+    assert!(h.rig.backend.started().is_empty());
+    // The question is gone with it.
+    answer(&h, &task, CODER, TaskAnswer::Allow { note: None });
+    let refused = h.refused(&Subject::Task(task));
+    assert_eq!(refused, crate::tasks::NOT_RUNNING);
+    h.stop();
+}
+
+#[test]
+fn stopping_a_task_while_its_agent_is_read_ends_it_unstarted() {
+    let rig = dispatching(Vec::new());
+    rig.backend.fail.set("gate_blueprints");
+    let (mut h, task) = started(rig);
+    let backend = h.rig.backend.clone();
+    polywright_testkit::wait_until("the agent to be read", &mut || {
+        backend
+            .calls()
+            .iter()
+            .any(|call| matches!(call, FakeBackendCall::Blueprints(_)))
+    });
+    h.send(Command::StopTask(task.clone()));
+    h.sync();
+    h.rig.backend.probes.add_permits(1);
+    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
+    assert_eq!(ended.status, TaskStatus::Cancelled);
+    assert!(h.rig.backend.started().is_empty());
+    assert!(blueprint_writes(&h).is_empty(), "nothing installed for it");
+    h.stop();
+}
+
+#[test]
+fn an_answer_the_question_does_not_offer_is_refused_and_asked_again() {
+    let rig = dispatching(Vec::new());
+    let shipped = shipped(&rig, "coder");
+    rig.backend.inner.seed_blueprint(CODER, "someone else's");
+    let (mut h, task) = started(rig);
+    asked(&mut h);
+    answer(
+        &h,
+        &task,
+        CODER,
+        TaskAnswer::Choose {
+            option: "Something else".to_string(),
+        },
+    );
+    let refused = h.refused(&Subject::Task(task.clone()));
+    assert!(
+        refused.contains("isn’t one this question offers"),
+        "{refused}"
+    );
+    let (again, _, options) = asked(&mut h);
+    assert_eq!(again, task);
+    assert_eq!(options, ["Replace", "Keep mine"]);
+    // `/approve looks good`: words that name no answer go ahead.
+    answer(
+        &h,
+        &task,
+        CODER,
+        TaskAnswer::Allow {
+            note: Some("looks good".to_string()),
+        },
+    );
+    let request = h.rig.backend.started_task(&task);
+    assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
+    h.until("the note on the task's activity", &|seen| {
+        seen.iter().any(|e| {
+            matches!(e, Event::ActivityUpdated { detail, .. } if detail == "You said: looks good")
+        })
+    });
+    h.stop();
+}
+
+#[test]
+fn a_copy_changed_outside_polywright_is_never_replaced_when_the_task_is_denied() {
+    let rig = dispatching(Vec::new());
+    rig.backend.inner.seed_blueprint(CODER, "edited in Leviath");
+    let settings_then = recorded(
+        UserSettings::default(),
+        CODER,
+        "what PolyWright installed",
+        "old",
+        Vec::new(),
+    );
+    let (mut h, task) = started(rig.settings(settings_then));
+    let (_, prompt, options) = asked(&mut h);
     assert!(
         prompt.starts_with("The coder agent in Leviath was changed outside PolyWright."),
         "{prompt}"
     );
     assert!(!prompt.contains("Version"), "{prompt}");
     assert_eq!(options, ["Replace", "Keep mine"]);
-    answer(&h, &task, TaskAnswer::Deny { note: None });
+    answer(&h, &task, CODER, TaskAnswer::Deny { note: None });
     let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
     assert_eq!(ended.status, TaskStatus::Cancelled);
-    let said = h.next(
-        "the cancellation's notice",
-        &|e| matches!(e, Event::Notice { text, .. } if text.contains("didn't start")),
-    );
-    assert!(
-        format!("{said:?}").contains("coder agent in Leviath"),
-        "{said:?}"
-    );
+    let said = notice_with(&mut h, "didn't start");
+    assert!(said.contains("coder agent in Leviath"), "{said}");
     assert!(h.rig.backend.started().is_empty());
     assert!(blueprint_writes(&h).is_empty());
     h.stop();
@@ -354,15 +623,15 @@ fn a_copy_changed_outside_polywright_is_never_replaced_when_the_task_is_denied()
 
 #[test]
 fn a_foreign_copy_is_replaced_at_the_revision_seen() {
-    let rig = dispatching(1, Vec::new());
-    let shipped = shipped(&rig);
+    let rig = dispatching(Vec::new());
+    let shipped = shipped(&rig, "coder");
     let theirs = rig.backend.inner.seed_blueprint(CODER, "someone else's");
     let (mut h, task) = started(rig);
-    let (prompt, _) = asked(&mut h, &task);
+    let (_, prompt, _) = asked(&mut h);
     assert!(prompt.contains("changed outside PolyWright"), "{prompt}");
-    answer(&h, &task, TaskAnswer::option(blueprints::REPLACE_ID));
+    answer(&h, &task, CODER, TaskAnswer::option(blueprints::REPLACE_ID));
     let request = h.rig.backend.started_task(&task);
-    assert_eq!(request.blueprint, by_name(&shipped.digest));
+    assert_eq!(request.blueprint, by_name(CODER, &shipped.digest));
     assert_eq!(
         blueprint_writes(&h),
         [FakeBackendCall::UpdateBlueprint {
@@ -375,67 +644,75 @@ fn a_foreign_copy_is_replaced_at_the_revision_seen() {
 }
 
 #[test]
-fn stopping_a_task_that_waits_on_the_question_cancels_it() {
-    let rig = dispatching(1, Vec::new());
-    rig.backend.inner.seed_blueprint(CODER, "someone else's");
-    let (mut h, task) = started(rig);
-    asked(&mut h, &task);
-    h.send(Command::StopTask(task.clone()));
-    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
-    assert_eq!(ended.status, TaskStatus::Cancelled);
-    assert!(h.rig.backend.started().is_empty());
-    assert!(
-        !h.rig
-            .backend
-            .calls()
-            .contains(&FakeBackendCall::Cancel(task.clone())),
-        "nothing ran to cancel"
+fn one_answer_updates_every_outdated_agent() {
+    let rig = dispatching_each(&[&["coder", "investigator"]], Vec::new());
+    let coder = shipped(&rig, "coder");
+    let investigator = shipped(&rig, "investigator");
+    let (rig, old_coder) = outdated_coder(rig);
+    let old_investigator = rig
+        .backend
+        .inner
+        .seed_blueprint(INVESTIGATOR, "old investigator");
+    let settings_then = recorded(
+        settings_of(&rig),
+        INVESTIGATOR,
+        "old investigator",
+        "old",
+        Vec::new(),
     );
-    // The question is gone with it.
-    answer(&h, &task, TaskAnswer::Allow { note: None });
-    let refused = h.refused(&Subject::Task(task));
-    assert_eq!(refused, crate::tasks::NOT_RUNNING);
+    let (mut h, tasks) = started_all(rig.settings(settings_then), 2);
+    // Each agent asks once, on its own task.
+    let (coder_task, _, options) = nth_question(&mut h, CODER, 1);
+    assert_eq!(
+        options,
+        ["Update", "Update all 2 agents", "Keep the installed one"]
+    );
+    let (investigator_task, _, _) = nth_question(&mut h, INVESTIGATOR, 1);
+    assert_ne!(coder_task, investigator_task);
+    answer(
+        &h,
+        &coder_task,
+        CODER,
+        TaskAnswer::Choose {
+            option: "Update all 2 agents".to_string(),
+        },
+    );
+    let started = h.rig.backend.wait_started(2);
+    let names: Vec<Option<BlueprintRef>> = tasks
+        .iter()
+        .map(|task| {
+            let request = started.iter().find(|r| r.task == *task).unwrap();
+            request.blueprint.clone()
+        })
+        .collect();
+    assert!(names.contains(&by_name(CODER, &coder.digest)));
+    assert!(names.contains(&by_name(INVESTIGATOR, &investigator.digest)));
+    let writes = blueprint_writes(&h);
+    assert_eq!(writes.len(), 2, "{writes:?}");
+    assert!(writes.contains(&FakeBackendCall::UpdateBlueprint {
+        name: INVESTIGATOR.to_string(),
+        digest: old_investigator.digest,
+        manifest: investigator.manifest,
+    }));
+    assert!(writes.contains(&FakeBackendCall::UpdateBlueprint {
+        name: CODER.to_string(),
+        digest: old_coder,
+        manifest: coder.manifest,
+    }));
     h.stop();
 }
 
-#[test]
-fn an_answer_the_question_does_not_offer_is_refused_and_it_waits_on() {
-    let rig = dispatching(1, Vec::new());
-    let shipped = shipped(&rig);
-    rig.backend.inner.seed_blueprint(CODER, "someone else's");
-    let (mut h, task) = started(rig);
-    asked(&mut h, &task);
-    answer(
-        &h,
-        &task,
-        TaskAnswer::Choose {
-            option: "Something else".to_string(),
-        },
-    );
-    let refused = h.refused(&Subject::Task(task.clone()));
-    assert!(
-        refused.contains("isn’t one this question offers"),
-        "{refused}"
-    );
-    answer(
-        &h,
-        &task,
-        TaskAnswer::Choose {
-            option: "Keep mine".to_string(),
-        },
-    );
-    let request = h.rig.backend.started_task(&task);
-    assert_ne!(request.blueprint, by_name(&shipped.digest));
-    assert!(request.blueprint.is_some());
-    h.stop();
+/// The settings `rig` starts with.
+pub(crate) fn settings_of(rig: &Rig) -> UserSettings {
+    rig.settings.inner.load().unwrap()
 }
 
 #[test]
 fn closing_while_the_question_waits_leaves_the_task_unstarted() {
-    let rig = dispatching(1, Vec::new());
+    let rig = dispatching(Vec::new());
     rig.backend.inner.seed_blueprint(CODER, "someone else's");
     let (mut h, task) = started(rig);
-    asked(&mut h, &task);
+    asked(&mut h);
     let rig = h.stop();
     assert!(rig.backend.started().is_empty());
     let saved = rig.store.inner.load_tasks().unwrap();
@@ -443,71 +720,61 @@ fn closing_while_the_question_waits_leaves_the_task_unstarted() {
     assert!(!record.status.is_terminal(), "{:?}", record.status);
 }
 
-/// A rig whose coder names a model with its provider, which every dispatch
-/// rewrites to its bare name: the run's graph is never the blueprint's.
-fn adjusted(rig: Rig) -> Rig {
+/// A rig whose coder is also the model designer, so every dispatch of it
+/// gets a context tools server bound to its task: its graph is never the
+/// blueprint's.
+pub(crate) fn adjusted(rig: Rig) -> Rig {
     let mut rig = rig;
-    let coder = rig
-        .catalog
-        .specialists
-        .iter_mut()
-        .find(|s| s.id == "coder")
-        .expect("a coder");
-    coder.graph = json!({"stages": [
-        {"name": "work", "model": {"models": [{"provider": "openai", "model": "gpt-5"}]}},
-    ]});
+    rig.catalog.model_designer.id = "coder".to_string();
     rig
 }
 
 #[test]
 fn a_run_whose_graph_was_adjusted_goes_inline_without_asking() {
     // Missing: installed all the same, for the runs that can use it.
-    let rig = adjusted(dispatching(1, Vec::new()));
+    let rig = adjusted(dispatching(Vec::new()));
     let (mut h, task) = started(rig);
     let request = h.rig.backend.started_task(&task);
     assert_eq!(request.blueprint, None);
     assert_eq!(blueprint_writes(&h).len(), 1);
     let record = record_when(&mut h, &task, &|r| r.runs_as.is_some());
-    assert_eq!(record.runs_as, Some(blueprints::inline_words(why::NAMES)));
+    assert_eq!(record.runs_as, Some(blueprints::inline_words(why::DESK)));
     h.stop();
-    // Outdated: no question, since the run would not use it.
-    let rig = adjusted(dispatching(1, Vec::new()));
-    rig.backend.inner.seed_blueprint(CODER, "old manifest");
-    let rig = rig.settings(recorded("old manifest", Vec::new()));
+    // Installed by PolyWright, outdated: not even looked up, never asked.
+    let rig = adjusted(dispatching(Vec::new()));
+    let (rig, _) = outdated_coder(rig);
     let (mut h, task) = started(rig);
     let request = h.rig.backend.started_task(&task);
     assert_eq!(request.blueprint, None);
+    assert_eq!(reads(&h), 0);
     assert!(blueprint_writes(&h).is_empty());
-    assert_eq!(h.count(&|e| matches!(e, Event::TaskNeedsInput { .. })), 0);
-    h.stop();
-    // Current: runs inline too.
-    let rig = adjusted(dispatching(1, Vec::new()));
-    let shipped = shipped(&rig);
-    rig.backend.inner.seed_blueprint(CODER, &shipped.manifest);
-    let (mut h, task) = started(rig);
+    assert_eq!(questions(&mut h), 0);
     let record = record_when(&mut h, &task, &|r| r.runs_as.is_some());
-    assert_eq!(record.runs_as, Some(blueprints::inline_words(why::NAMES)));
+    assert_eq!(record.runs_as, Some(blueprints::inline_words(why::DESK)));
+    h.stop();
+    // Installed by someone else: looked up, never asked.
+    let rig = adjusted(dispatching(Vec::new()));
+    rig.backend.inner.seed_blueprint(CODER, "someone else's");
+    let (mut h, task) = started(rig);
+    assert_eq!(h.rig.backend.started_task(&task).blueprint, None);
+    assert_eq!(questions(&mut h), 0);
     h.stop();
 }
 
 #[test]
-fn nothing_about_blueprints_ever_fails_a_task() {
+fn nothing_about_blueprints_fails_a_task_on_its_own() {
     let unavailable = || BackendError::Unavailable("Leviath is busy".to_string());
     // Leviath's blueprints can't be read.
-    let rig = dispatching(1, Vec::new());
+    let rig = dispatching(Vec::new());
     rig.backend.inner.on_blueprints(Err(unavailable()));
     let (mut h, task) = started(rig);
     assert_eq!(h.rig.backend.started_task(&task).blueprint, None);
     let record = record_when(&mut h, &task, &|r| r.runs_as.is_some());
     assert_eq!(record.runs_as, Some(blueprints::inline_words(why::UNREAD)));
-    let notice = h.notice();
-    assert!(
-        notice.contains("couldn't read the agents installed"),
-        "{notice}"
-    );
+    notice_with(&mut h, "couldn't read the agents installed");
     h.stop();
     // Installing is refused.
-    let rig = dispatching(1, Vec::new());
+    let rig = dispatching(Vec::new());
     rig.backend.inner.on_install_blueprint(Err(unavailable()));
     let (mut h, task) = started(rig);
     assert_eq!(h.rig.backend.started_task(&task).blueprint, None);
@@ -519,12 +786,12 @@ fn nothing_about_blueprints_ever_fails_a_task() {
     assert!(settings(&h).installed_agents.is_empty());
     h.stop();
     // Updating is refused.
-    let rig = dispatching(1, Vec::new());
+    let rig = dispatching(Vec::new());
     rig.backend.inner.seed_blueprint(CODER, "someone else's");
     rig.backend.inner.on_update_blueprint(Err(unavailable()));
     let (mut h, task) = started(rig);
-    asked(&mut h, &task);
-    answer(&h, &task, TaskAnswer::Allow { note: None });
+    asked(&mut h);
+    answer(&h, &task, CODER, TaskAnswer::Allow { note: None });
     assert_eq!(h.rig.backend.started_task(&task).blueprint, None);
     let record = record_when(&mut h, &task, &|r| r.runs_as.is_some());
     assert_eq!(
@@ -535,9 +802,9 @@ fn nothing_about_blueprints_ever_fails_a_task() {
 }
 
 #[test]
-fn a_start_by_name_leviath_refuses_is_sent_inline() {
-    let refused = BackendError::Rejected("source.blueprint.digest: no such revision".into());
-    let rig = dispatching(1, vec![FakeTaskScript::Refuse(refused)]);
+fn an_installed_copy_leviath_cannot_use_is_sent_inline_instead() {
+    let unusable = BackendError::Blueprint("source.blueprint.digest: another revision".into());
+    let rig = dispatching(vec![FakeTaskScript::Refuse(unusable)]);
     let (mut h, task) = started(rig);
     let starts = h.rig.backend.wait_started(2);
     assert!(starts[0].blueprint.is_some());
@@ -546,43 +813,39 @@ fn a_start_by_name_leviath_refuses_is_sent_inline() {
         r.runs_as == Some(blueprints::inline_words(why::REFUSED))
     });
     assert!(!record.status.is_terminal());
+    notice_with(&mut h, "sent this task's own copy instead");
     h.stop();
 }
 
 #[test]
-fn an_inline_start_that_fails_still_fails_its_task() {
-    // Refused inline, and refused again inline after a refusal by name.
-    let refused = || BackendError::Rejected("bad graph".into());
-    let rig = adjusted(dispatching(1, vec![FakeTaskScript::Refuse(refused())]));
-    let (mut h, task) = started(rig);
-    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
-    assert!(
-        matches!(ended.status, TaskStatus::Failed { .. }),
-        "{ended:?}"
-    );
-    h.stop();
+fn any_other_refusal_of_a_start_by_name_fails_the_task_once() {
+    for refused in [
+        BackendError::Rejected("inputs.extra: no such input".into()),
+        BackendError::Unavailable("the daemon stopped".into()),
+    ] {
+        let words = refused.to_string();
+        let (mut h, task) = started(dispatching(vec![FakeTaskScript::Refuse(refused)]));
+        let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
+        assert_eq!(ended.status, TaskStatus::Failed { message: words });
+        assert_eq!(h.rig.backend.started().len(), 1, "not sent again inline");
+        let said = h.count(
+            &|e| matches!(e, Event::Notice { text, .. } if text.contains("own copy instead")),
+        );
+        assert_eq!(said, 0);
+        h.stop();
+    }
+    // Refused inline, after a copy Leviath could not use: it fails then.
     let scripts = vec![
-        FakeTaskScript::Refuse(refused()),
-        FakeTaskScript::Refuse(refused()),
+        FakeTaskScript::Refuse(BackendError::Blueprint("gone".into())),
+        FakeTaskScript::Refuse(BackendError::Rejected("bad graph".into())),
     ];
-    let (mut h, task) = started(dispatching(1, scripts));
+    let (mut h, task) = started(dispatching(scripts));
     let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
     assert!(
         matches!(ended.status, TaskStatus::Failed { .. }),
         "{ended:?}"
     );
     assert_eq!(h.rig.backend.started().len(), 2);
-    h.stop();
-    // A start by name that fails for any other reason fails the task, as
-    // an inline start would: it is not tried again inline.
-    let down = BackendError::Unavailable("the daemon stopped".into());
-    let (mut h, task) = started(dispatching(1, vec![FakeTaskScript::Refuse(down)]));
-    let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
-    assert!(
-        matches!(ended.status, TaskStatus::Failed { .. }),
-        "{ended:?}"
-    );
-    assert_eq!(h.rig.backend.started().len(), 1);
     h.stop();
     // A backend that keeps no blueprints is never asked about one.
     let rig = Rig::with(
@@ -594,173 +857,22 @@ fn an_inline_start_that_fails_still_fails_its_task() {
         ready(),
     );
     let (mut h, task) = started(rig);
-    let request: TaskRequest = h.rig.backend.started_task(&task);
-    assert_eq!(request.blueprint, None);
+    assert_eq!(h.rig.backend.started_task(&task).blueprint, None);
     h.sync();
-    assert!(
-        !h.rig.backend.calls().contains(&FakeBackendCall::Blueprints),
-        "no blueprint is read"
-    );
+    assert_eq!(reads(&h), 0, "no blueprint is read");
     let saved = h.rig.store.inner.load_tasks().unwrap();
     assert_eq!(saved[0].runs_as, None);
     h.stop();
 }
 
-/// The rows of the next settings answer.
-fn listed(h: &mut Harness) -> Result<Vec<AgentBlueprint>, String> {
-    match h.next("the agents in Leviath", &|e| {
-        matches!(e, Event::AgentBlueprints(_))
-    }) {
-        Event::AgentBlueprints(rows) => rows,
-        other => unreachable!("{other:?}"),
+#[test]
+fn every_built_in_already_names_its_models_bare() {
+    // So naming them bare at dispatch never sends a built-in inline.
+    let catalog = polywright_agents::catalog();
+    for definition in catalog.built_ins() {
+        let mut graph = definition.graph.clone();
+        let renamed = crate::bare_names::bare_models(&mut graph);
+        assert!(renamed.is_empty(), "{}: {renamed:?}", definition.id);
+        assert_eq!(graph, definition.graph, "{}", definition.id);
     }
-}
-
-#[test]
-fn settings_list_each_built_in_where_it_stands() {
-    let rig = Rig::new(Vec::new());
-    rig.backend.inner.keep_blueprints();
-    let shipped = shipped(&rig);
-    let old = rig.backend.inner.seed_blueprint(CODER, "old manifest");
-    rig.backend
-        .inner
-        .seed_blueprint("polywright-investigator", "edited");
-    let mut settings = recorded("old manifest", Vec::new());
-    settings.installed_agents.insert(
-        "polywright-investigator".to_string(),
-        InstalledAgent {
-            digest: "what PolyWright installed".to_string(),
-            version: "0.0.1".to_string(),
-            stages: Vec::new(),
-        },
-    );
-    settings.kept_agents.insert(
-        "polywright-investigator".to_string(),
-        KeptAgent {
-            installed: blueprints::digest("edited"),
-            shipped: rig
-                .catalog
-                .shipped("investigator", VERSION)
-                .expect("ships")
-                .digest,
-        },
-    );
-    let rig = rig.settings(settings);
-    let mut h = rig.start();
-    h.send(Command::CheckAgentBlueprints);
-    let rows = listed(&mut h).expect("rows");
-    assert_eq!(rows.len(), h.rig.catalog.built_ins().len());
-    let coder = rows.iter().find(|row| row.name == CODER).expect("coder");
-    assert_eq!(coder.state, BlueprintState::Outdated);
-    assert_eq!(coder.installed_digest.as_deref(), Some(old.digest.as_str()));
-    assert!(!coder.kept);
-    assert!(
-        coder.changes[0].starts_with("Version "),
-        "{:?}",
-        coder.changes
-    );
-    let investigator = rows
-        .iter()
-        .find(|row| row.name == "polywright-investigator")
-        .expect("investigator");
-    assert_eq!(investigator.state, BlueprintState::Modified);
-    assert!(investigator.kept);
-    assert!(investigator.changes.is_empty());
-    let scout = rows
-        .iter()
-        .find(|row| row.name == "polywright-provider-scout")
-        .expect("scout");
-    assert_eq!(scout.state, BlueprintState::Missing);
-    assert_eq!(scout.installed_digest, None);
-    // Reading changed nothing.
-    assert!(blueprint_writes(&h).is_empty());
-    // Install the missing one, and update the outdated one at the revision
-    // seen.
-    h.send(Command::InstallAgentBlueprint {
-        name: "polywright-provider-scout".to_string(),
-        installed: None,
-    });
-    let after = listed(&mut h).expect("rows");
-    let scout = after
-        .iter()
-        .find(|row| row.name == "polywright-provider-scout")
-        .expect("scout");
-    assert_eq!(scout.state, BlueprintState::Current);
-    h.send(Command::InstallAgentBlueprint {
-        name: CODER.to_string(),
-        installed: Some(old.digest.clone()),
-    });
-    let after = listed(&mut h).expect("rows");
-    let coder = after.iter().find(|row| row.name == CODER).expect("coder");
-    assert_eq!(coder.state, BlueprintState::Current);
-    assert_eq!(
-        coder.installed_digest.as_deref(),
-        Some(shipped.digest.as_str())
-    );
-    h.stop();
-}
-
-#[test]
-fn settings_never_replace_a_copy_changed_since_it_was_seen() {
-    let rig = Rig::new(Vec::new());
-    rig.backend.inner.keep_blueprints();
-    rig.backend.inner.seed_blueprint(CODER, "edited again");
-    let mut h = rig.start();
-    h.send(Command::InstallAgentBlueprint {
-        name: CODER.to_string(),
-        installed: Some(blueprints::digest("edited")),
-    });
-    let notice = h.notice();
-    assert!(notice.contains("changed since you last looked"), "{notice}");
-    assert!(listed(&mut h).is_ok());
-    h.send(Command::InstallAgentBlueprint {
-        name: "polywright-nobody".to_string(),
-        installed: None,
-    });
-    let notice = h.notice();
-    assert!(
-        notice.contains("no agent installed as polywright-nobody"),
-        "{notice}"
-    );
-    assert!(listed(&mut h).is_ok());
-    // An install Leviath refuses is said, and the rows show where it stands.
-    h.rig
-        .backend
-        .inner
-        .on_install_blueprint(Err(BackendError::Rejected("refused".into())));
-    h.send(Command::InstallAgentBlueprint {
-        name: "polywright-investigator".to_string(),
-        installed: None,
-    });
-    let notice = h.notice();
-    assert!(
-        notice.contains("couldn't install the investigator"),
-        "{notice}"
-    );
-    assert!(listed(&mut h).is_ok());
-    assert!(blueprint_writes(&h).len() == 1);
-    // Leviath can't be read.
-    let down = || BackendError::Unavailable("down".into());
-    h.rig.backend.inner.on_blueprints(Err(down()));
-    h.send(Command::InstallAgentBlueprint {
-        name: CODER.to_string(),
-        installed: None,
-    });
-    let notice = h.notice();
-    assert!(notice.contains("left the coder agent as it is"), "{notice}");
-    let rows = listed(&mut h);
-    assert!(
-        rows.as_ref()
-            .is_err_and(|why| why.contains("couldn't read")),
-        "{rows:?}"
-    );
-    h.stop();
-}
-
-#[test]
-fn a_task_runner_that_keeps_no_blueprints_lists_none() {
-    let mut h = Rig::new(Vec::new()).start();
-    h.send(Command::CheckAgentBlueprints);
-    assert_eq!(listed(&mut h), Err(NO_BLUEPRINTS.to_string()));
-    h.stop();
 }

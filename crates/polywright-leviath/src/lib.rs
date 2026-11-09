@@ -496,6 +496,9 @@ impl Drop for LeviathBackend {
     }
 }
 
+/// Where Leviath reports a spawn's installed blueprint it could not use.
+const BLUEPRINT_SOURCE: &str = "source.blueprint";
+
 /// How many times a spawn is sent before a lost answer counts as a failure.
 const SPAWN_TRIES: u32 = 3;
 
@@ -525,13 +528,23 @@ fn accepted(data: serde_json::Value) -> Result<Spawned, BackendError> {
             run_id,
             warnings: warnings.iter().map(ops::Issue::describe).collect(),
         }),
-        SpawnOutcome::SpawnRejectedOutput { issues } => Err(BackendError::Rejected(
-            issues
+        SpawnOutcome::SpawnRejectedOutput { issues } => {
+            let why = issues
                 .iter()
                 .map(ops::Issue::describe)
                 .collect::<Vec<_>>()
-                .join("; "),
-        )),
+                .join("; ");
+            // A blueprint Leviath could not load (not installed, pinned to
+            // another revision, invalid) is refused at `source.blueprint`,
+            // and nothing past it is checked.
+            let named = issues
+                .iter()
+                .any(|issue| issue.path.starts_with(BLUEPRINT_SOURCE));
+            Err(match named {
+                true => BackendError::Blueprint(why),
+                false => BackendError::Rejected(why),
+            })
+        }
     }
 }
 
@@ -872,14 +885,24 @@ impl Backend for LeviathBackend {
         })
     }
 
+    /// Whether the sidecar that is up serves the blueprint API: a Leviath
+    /// without it runs every task inline, and one that is not up yet keeps
+    /// none until it is.
     fn keeps_blueprints(&self) -> bool {
-        true
+        match self.sidecar.phase() {
+            Phase::Up(live) => live.blueprints,
+            _ => false,
+        }
     }
 
-    fn blueprints(&self) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>> {
+    fn blueprints(
+        &self,
+        names: Vec<String>,
+    ) -> BoxFuture<'_, Result<Vec<InstalledBlueprint>, BackendError>> {
         Box::pin(async move {
             let live = self.live().await?;
-            blueprints::list(&live.client, self.sidecar.timings().request).await
+            let timeout = self.sidecar.timings().request;
+            blueprints::list(&live.client, &names, timeout).await
         })
     }
 

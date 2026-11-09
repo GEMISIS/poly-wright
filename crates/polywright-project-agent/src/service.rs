@@ -253,9 +253,13 @@ pub(crate) struct Service {
     /// The built-ins this build ships, as blueprints, once worked out
     /// ([`crate::agent_blueprints`]).
     pub(crate) shipped: crate::agent_blueprints::Shipped,
-    /// Held per blueprint while a task resolves it
-    /// ([`crate::agent_blueprints`]).
-    pub(crate) blueprint_locks: crate::agent_blueprints::Locks,
+    /// Each built-in's installed copy being worked out, by blueprint name
+    /// ([`crate::agent_blueprints::session`]).
+    pub(crate) blueprint_sessions: crate::agent_blueprints::session::Sessions,
+    /// Held across every read, change and write of the user's settings
+    /// that must not lose another's ([`Service::change_settings`],
+    /// [`Service::record_in_settings`]).
+    pub(crate) settings_lock: Mutex<()>,
     state: Mutex<State>,
 }
 
@@ -328,7 +332,8 @@ impl Service {
             leviath_mime: Mutex::new(None),
             settings_warned: AtomicBool::new(false),
             shipped: std::sync::OnceLock::new(),
-            blueprint_locks: Mutex::new(BTreeMap::new()),
+            blueprint_sessions: Mutex::new(BTreeMap::new()),
+            settings_lock: Mutex::new(()),
             state: Mutex::new(State::default()),
         })
     }

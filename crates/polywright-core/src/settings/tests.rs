@@ -64,6 +64,7 @@ fn custom() -> UserSettings {
             "polywright-coder".to_string(),
             InstalledAgent {
                 digest: "d1".to_string(),
+                graph: "g1".to_string(),
                 version: "0.1.0".to_string(),
                 stages: Vec::new(),
             },

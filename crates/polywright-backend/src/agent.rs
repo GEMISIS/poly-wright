@@ -144,6 +144,9 @@ pub struct ShippedBlueprint {
     pub manifest: String,
     /// The manifest's digest, which Leviath reports once it is installed.
     pub digest: String,
+    /// Its graph's digest alone ([`blueprints::graph_digest`]): what tells
+    /// a newer version of the agent from a newer version of PolyWright.
+    pub graph_digest: String,
     /// Its stages, summarized, for saying what a newer one changes.
     pub stages: Vec<StageSummary>,
     /// The graph it runs: a task whose graph is exactly this can start it
@@ -161,6 +164,7 @@ impl SpecialistDefinition {
         let name = blueprints::blueprint_name(&self.id);
         let manifest = blueprints::manifest(&name, version, &self.description, &self.graph)?;
         Ok(ShippedBlueprint {
+            graph_digest: blueprints::graph_digest(&self.graph)?,
             specialist: self.id.clone(),
             agent: self.name.clone(),
             digest: blueprints::digest(&manifest),
@@ -276,6 +280,11 @@ mod tests {
         assert_eq!(coder.name, "polywright-coder");
         assert_eq!(coder.agent, "coder");
         assert_eq!(coder.digest, blueprints::digest(&coder.manifest));
+        let graph = blueprints::graph_digest(&catalog.specialists[0].graph);
+        assert_eq!(Ok(coder.graph_digest.clone()), graph);
+        let newer = catalog.shipped("coder", "9.9.9").expect("the coder ships");
+        assert_eq!(newer.graph_digest, coder.graph_digest, "the graph alone");
+        assert_ne!(newer.digest, coder.digest);
         assert!(
             coder.manifest.contains("version = \"1.2.3\""),
             "{}",

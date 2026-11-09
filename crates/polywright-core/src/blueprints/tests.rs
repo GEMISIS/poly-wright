@@ -135,24 +135,65 @@ fn stages_are_summarized_and_their_changes_said() {
 }
 
 #[test]
-fn a_copy_is_classified_by_the_three_digests() {
+fn a_copy_is_classified_by_its_digests_and_its_graph_alone() {
     use BlueprintState::*;
+    let shipped = Digests {
+        manifest: "new",
+        graph: "g2",
+    };
+    let recorded = |manifest, graph| Some(Digests { manifest, graph });
     let cases = [
-        (None, Some("a"), Missing),
+        (None, recorded("a", "g1"), Missing),
         (None, None, Missing),
         (Some("new"), None, Current),
-        (Some("new"), Some("old"), Current),
-        (Some("old"), Some("old"), Outdated),
-        (Some("edited"), Some("old"), Modified),
+        (Some("new"), recorded("old", "g1"), Current),
+        // Only its version changed: the copy installed stays.
+        (Some("old"), recorded("old", "g2"), Current),
+        (Some("old"), recorded("old", "g1"), Outdated),
+        (Some("old"), recorded("old", ""), Outdated),
+        (Some("edited"), recorded("old", "g2"), Modified),
         (Some("theirs"), None, Foreign),
     ];
     for (installed, recorded, state) in cases {
         assert_eq!(
-            BlueprintState::classify(installed, "new", recorded),
+            BlueprintState::classify(installed, shipped, recorded),
             state,
             "{installed:?} {recorded:?}"
         );
     }
+}
+
+#[test]
+fn a_graph_digest_ignores_the_version_and_the_key_order() {
+    let digest = graph_digest(&graph()).unwrap();
+    let mut shuffled = serde_json::Map::new();
+    for (key, value) in graph().as_object().unwrap().iter().rev() {
+        shuffled.insert(key.clone(), value.clone());
+    }
+    assert_eq!(graph_digest(&Value::Object(shuffled)).unwrap(), digest);
+    let one = manifest("n", "1.0.0", "d", &graph()).unwrap();
+    let two = manifest("n", "2.0.0", "d", &graph()).unwrap();
+    assert_ne!(blueprints_digest(&one), blueprints_digest(&two));
+    let mut changed = graph();
+    changed["entry"] = json!("summary");
+    assert_ne!(graph_digest(&changed).unwrap(), digest);
+    assert_eq!(
+        graph_digest(&json!({"seed": null})),
+        Err("graph.seed: TOML has no null".to_string())
+    );
+    assert_eq!(
+        graph_digest(&json!(["not", "a", "table"])),
+        Err("graph: a graph is a table".to_string())
+    );
+    assert_eq!(
+        waiting_words("Coder"),
+        "Waiting for your answer about the Coder agent"
+    );
+}
+
+/// [`digest`], named apart from the local it would shadow.
+fn blueprints_digest(text: &str) -> String {
+    super::digest(text)
 }
 
 #[test]
@@ -218,18 +259,26 @@ fn the_question_says_what_replacing_does_and_what_changed() {
              PolyWright's version, or keep yours?\nDeny cancels the task."
         );
     }
-    let labels = |state| -> Vec<String> {
-        choices(state)
+    let labels = |state, outdated| -> Vec<String> {
+        choices(state, outdated)
             .into_iter()
             .map(|choice| format!("{}={}", choice.id, choice.label))
             .collect()
     };
     assert_eq!(
-        labels(BlueprintState::Outdated),
+        labels(BlueprintState::Outdated, 1),
         ["replace=Update", "keep=Keep the installed one"]
     );
     assert_eq!(
-        labels(BlueprintState::Modified),
+        labels(BlueprintState::Outdated, 3),
+        [
+            "replace=Update",
+            "replace-all=Update all 3 agents",
+            "keep=Keep the installed one"
+        ]
+    );
+    assert_eq!(
+        labels(BlueprintState::Modified, 3),
         ["replace=Replace", "keep=Keep mine"]
     );
     assert!(replace_confirm("Coder", BlueprintState::Outdated).contains("newer version"));

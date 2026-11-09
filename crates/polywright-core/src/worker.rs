@@ -562,7 +562,13 @@ pub enum Event {
     Setup(SetupReport),
     /// Where each of PolyWright's built-in agents stands in Leviath, or
     /// why that could not be read.
-    AgentBlueprints(Result<Vec<AgentBlueprint>, String>),
+    AgentBlueprints {
+        /// Each agent, or why they could not be read.
+        rows: Result<Vec<AgentBlueprint>, String>,
+        /// The blueprint whose [`Command::InstallAgentBlueprint`] this
+        /// answers; `None` for [`Command::CheckAgentBlueprints`].
+        installed: Option<String>,
+    },
     /// `.polywright/` now exists.
     ProjectStateReady,
     /// The project's own configuration, or `None` when the project has no

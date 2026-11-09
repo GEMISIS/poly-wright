@@ -899,10 +899,20 @@ impl Backend for TestBackend {
     fn keeps_blueprints(&self) -> bool {
         self.inner.keeps_blueprints()
     }
+    /// With "gate_blueprints" in `fail`, each read waits for a permit of
+    /// `probes`, the call already recorded.
     fn blueprints(
         &self,
+        names: Vec<String>,
     ) -> BoxFuture<'_, Result<Vec<polywright_backend::InstalledBlueprint>, BackendError>> {
-        self.inner.blueprints()
+        let gated = self.fail.has("gate_blueprints");
+        let listed = self.inner.blueprints(names);
+        Box::pin(async move {
+            if gated {
+                self.probes.acquire().await.unwrap().forget();
+            }
+            listed.await
+        })
     }
     fn install_blueprint(
         &self,

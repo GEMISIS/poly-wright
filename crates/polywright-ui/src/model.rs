@@ -168,7 +168,9 @@ impl Model {
             Event::SummaryLoaded(Ok(summary)) => self.summary = SummaryState::Loaded(summary),
             Event::SummaryLoaded(Err(message)) => self.summary = SummaryState::Failed(message),
             Event::Setup(report) => self.setup.loaded(report),
-            Event::AgentBlueprints(rows) => self.setup.agents.arrived(rows),
+            Event::AgentBlueprints { rows, installed } => {
+                self.setup.agents.arrived(rows, installed.as_deref());
+            }
             Event::ProjectStateReady => {
                 self.setup.state_ready();
                 // The Overview says whether .polywright/ exists.

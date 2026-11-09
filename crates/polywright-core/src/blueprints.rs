@@ -10,14 +10,24 @@
 //! digest PolyWright computes here is the one Leviath reports.
 //!
 //! Where an installed copy stands ([`BlueprintState::classify`]) is worked
-//! out from three digests: what Leviath has installed, what this build
-//! ships, and what PolyWright recorded when it last installed it
-//! ([`InstalledAgent`], kept in the user's settings). Nothing is replaced
-//! without the user: a copy PolyWright installed that this build has a newer
-//! version of is [`BlueprintState::Outdated`], and one changed or installed
-//! by someone else is [`BlueprintState::Modified`] or
-//! [`BlueprintState::Foreign`]; each is replaced only once the user says so,
-//! and a "keep" answer is remembered ([`KeptAgent`]) until something changes.
+//! out from what Leviath has installed (its manifest's digest), what this
+//! build ships, and what PolyWright recorded when it last installed it
+//! ([`InstalledAgent`], kept in the user's settings): the manifest's digest
+//! Leviath reported, and the digest of the graph alone ([`graph_digest`]).
+//! Whether a copy is out of date is decided by its graph, never by its
+//! `[blueprint] version`: a newer PolyWright whose agent runs the same graph
+//! finds the copy PolyWright installed [`BlueprintState::Current`] and
+//! leaves it as it is, so a version bump alone never asks the user, and two
+//! builds of one graph never take turns replacing each other's copy. The
+//! version on the copy is brought up to date the next time a real update is
+//! accepted.
+//!
+//! Nothing is replaced without the user: a copy PolyWright installed whose
+//! graph this build changes is [`BlueprintState::Outdated`], and one changed
+//! or installed by someone else is [`BlueprintState::Modified`] or
+//! [`BlueprintState::Foreign`]; each is replaced only once the user says
+//! so, and a "keep" answer is remembered ([`KeptAgent`]) until either side
+//! changes.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -116,6 +126,19 @@ fn to_toml(value: &Value, at: &str) -> Result<toml::Value, String> {
 /// SHA-256 of its text.
 pub fn digest(text: &str) -> String {
     leviath_core::mime::sha256_hex(text.as_bytes())
+}
+
+/// The digest of `graph` alone, written as [`manifest`] writes it: what
+/// tells two versions of one agent apart, whatever their `[blueprint]`
+/// tables say.
+///
+/// # Errors
+///
+/// A graph that TOML cannot hold, as [`manifest`] says.
+pub fn graph_digest(graph: &Value) -> Result<String, String> {
+    let graph = to_toml(graph, "graph")?;
+    let text = toml::to_string(&graph).map_err(|_| "graph: a graph is a table".to_string())?;
+    Ok(digest(&text))
 }
 
 /// The first [`SHORT_DIGEST`] characters of `digest`, for showing.
@@ -231,6 +254,10 @@ fn names(models: &[String]) -> String {
 pub struct InstalledAgent {
     /// The digest of the manifest it installed, which Leviath reported.
     pub digest: String,
+    /// The digest of the graph it installed ([`graph_digest`]); empty in a
+    /// record from before PolyWright kept it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub graph: String,
     /// The PolyWright version that installed it.
     pub version: String,
     /// Its stages as installed.
@@ -245,8 +272,17 @@ pub struct InstalledAgent {
 pub struct KeptAgent {
     /// The installed revision's digest.
     pub installed: String,
-    /// The digest of the manifest PolyWright shipped then.
+    /// The digest of the graph PolyWright shipped then ([`graph_digest`]).
     pub shipped: String,
+}
+
+/// A manifest's digest and its graph's ([`graph_digest`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Digests<'a> {
+    /// The manifest's: what Leviath names the revision by.
+    pub manifest: &'a str,
+    /// The graph's alone.
+    pub graph: &'a str,
 }
 
 /// Where a built-in's installed copy stands against this build's.
@@ -267,14 +303,25 @@ pub enum BlueprintState {
 }
 
 impl BlueprintState {
-    /// Where an installed copy stands, from the digest Leviath has
-    /// (`None` when nothing is installed), the digest of the manifest
-    /// this build ships, and the digest PolyWright recorded installing.
-    pub fn classify(installed: Option<&str>, shipped: &str, recorded: Option<&str>) -> Self {
+    /// Where an installed copy stands, from the manifest digest Leviath
+    /// has (`None` when nothing is installed), this build's digests, and
+    /// what PolyWright recorded installing. A copy PolyWright installed
+    /// whose graph this build ships unchanged is current, whatever version
+    /// its `[blueprint]` table carries.
+    pub fn classify(
+        installed: Option<&str>,
+        shipped: Digests<'_>,
+        recorded: Option<Digests<'_>>,
+    ) -> Self {
         match (installed, recorded) {
             (None, _) => Self::Missing,
-            (Some(installed), _) if installed == shipped => Self::Current,
-            (Some(installed), Some(recorded)) if installed == recorded => Self::Outdated,
+            (Some(installed), _) if installed == shipped.manifest => Self::Current,
+            (Some(installed), Some(recorded))
+                if installed == recorded.manifest && recorded.graph == shipped.graph =>
+            {
+                Self::Current
+            }
+            (Some(installed), Some(recorded)) if installed == recorded.manifest => Self::Outdated,
             (Some(_), Some(_)) => Self::Modified,
             (Some(_), None) => Self::Foreign,
         }
@@ -353,6 +400,13 @@ pub fn is_question(interaction: &str) -> bool {
 pub const REPLACE_ID: &str = "replace";
 /// The answer that keeps the installed copy.
 pub const KEEP_ID: &str = "keep";
+/// The answer that updates every out-of-date agent, this one with them.
+pub const ALL_ID: &str = "replace-all";
+
+/// What a task waiting behind another's question about `agent` says.
+pub fn waiting_words(agent: &str) -> String {
+    format!("Waiting for your answer about the {agent} agent")
+}
 
 /// What a task asks before it replaces the installed copy of `agent`, in
 /// `state`, with what changed below it.
@@ -373,9 +427,16 @@ pub fn question(agent: &str, state: BlueprintState, changes: &[String]) -> Strin
     lines.join("\n")
 }
 
-/// The answers that question offers, replacing first.
-pub fn choices(state: BlueprintState) -> Vec<AnswerChoice> {
+/// The answers that question offers, replacing first: for an outdated
+/// copy, when `outdated` agents are out of date in all (this one among
+/// them) and that is more than one, updating them all as well.
+pub fn choices(state: BlueprintState, outdated: usize) -> Vec<AnswerChoice> {
     match state {
+        BlueprintState::Outdated if outdated > 1 => vec![
+            AnswerChoice::new(REPLACE_ID, "Update"),
+            AnswerChoice::new(ALL_ID, &format!("Update all {outdated} agents")),
+            AnswerChoice::new(KEEP_ID, "Keep the installed one"),
+        ],
         BlueprintState::Outdated => vec![
             AnswerChoice::new(REPLACE_ID, "Update"),
             AnswerChoice::new(KEEP_ID, "Keep the installed one"),

@@ -928,7 +928,8 @@ async fn a_fake_keeps_blueprints_as_leviath_does() {
     let backend = FakeBackend::new(ready(), vec![]);
     assert!(!backend.keeps_blueprints());
     assert!(backend.keep_blueprints().keeps_blueprints());
-    assert_eq!(backend.blueprints().await, Ok(Vec::new()));
+    let coder = || vec!["polywright-coder".to_string()];
+    assert_eq!(backend.blueprints(coder()).await, Ok(Vec::new()));
     let manifest = "# header\n[blueprint]\nname = \"polywright-coder\"\nversion = \"1.0.0\"\n";
     let installed = backend
         .install_blueprint("polywright-coder".into(), manifest.into())
@@ -967,13 +968,14 @@ async fn a_fake_keeps_blueprints_as_leviath_does() {
     assert_eq!(updated.version, "");
     assert_eq!(backend.installed_blueprints(), vec![updated.clone()]);
     let seeded = backend.seed_blueprint("polywright-coder", "edited");
-    assert_eq!(backend.blueprints().await, Ok(vec![seeded]));
+    backend.seed_blueprint("polywright-other", "theirs");
+    assert_eq!(backend.blueprints(coder()).await, Ok(vec![seeded]));
     // Queued answers come first.
     let down = BackendError::Unavailable("down".into());
     backend.on_blueprints(Err(down.clone()));
     backend.on_install_blueprint(Err(down.clone()));
     backend.on_update_blueprint(Err(down.clone()));
-    assert_eq!(backend.blueprints().await, Err(down.clone()));
+    assert_eq!(backend.blueprints(coder()).await, Err(down.clone()));
     let install = backend.install_blueprint("x".into(), "m".into()).await;
     assert_eq!(install, Err(down.clone()));
     let update = backend
@@ -983,7 +985,7 @@ async fn a_fake_keeps_blueprints_as_leviath_does() {
     assert_eq!(
         backend.calls()[..2],
         [
-            FakeBackendCall::Blueprints,
+            FakeBackendCall::Blueprints(coder()),
             FakeBackendCall::InstallBlueprint {
                 name: "polywright-coder".into(),
                 manifest: manifest.into(),

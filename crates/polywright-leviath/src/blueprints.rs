@@ -17,9 +17,9 @@ use serde_json::json;
 
 use crate::gql::{Client, backend_error, decode};
 
-/// One page of the installed blueprints, by name.
-pub const BLUEPRINTS: &str = "query PolywrightBlueprints($after: Cursor) {
-  blueprints(first: 100, after: $after) {
+/// One page of the blueprints installed under any of `$names`.
+pub const BLUEPRINTS: &str = "query PolywrightBlueprints($names: [String!]!, $after: Cursor) {
+  blueprints(filter: { name: { in: $names } }, first: 100, after: $after) {
     cursor
     results { name digest version }
   }
@@ -37,7 +37,9 @@ pub const UPDATE_BLUEPRINT: &str =
   updateBlueprint(request: $request) { blueprint { name digest version } }
 }";
 
-/// The most pages of blueprints read: 2,000 of them.
+/// The most pages read: one blueprint a name, so a page of 100 holds every
+/// one PolyWright ships, and the bound only stops a server that never says
+/// it is done.
 pub const MAX_BLUEPRINT_PAGES: usize = 20;
 
 /// A blueprint as these documents read it.
@@ -100,16 +102,18 @@ pub struct UpdateData {
     pub update_blueprint: Written,
 }
 
-/// Every installed blueprint, page by page.
+/// The blueprints installed under any of `names`, page by page.
 pub async fn list(
     client: &Client,
+    names: &[String],
     timeout: Duration,
 ) -> Result<Vec<InstalledBlueprint>, BackendError> {
     let mut found = Vec::new();
     let mut after: Option<String> = None;
     for _ in 0..MAX_BLUEPRINT_PAGES {
+        let variables = json!({ "names": names, "after": after });
         let page: BlueprintsData = client
-            .request(BLUEPRINTS, json!({ "after": after }), timeout)
+            .request(BLUEPRINTS, variables, timeout)
             .await
             .and_then(decode)
             .map_err(backend_error)?;

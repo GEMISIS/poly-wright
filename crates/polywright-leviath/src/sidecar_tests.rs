@@ -363,10 +363,11 @@ fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
 }
 
 #[test]
-fn a_server_that_cannot_install_polywright_s_agents_is_one_to_update() {
+fn a_server_without_the_blueprint_api_is_used_and_keeps_none() {
     // A Leviath from before blueprints were written over GraphQL: no
     // blueprint mutations, and blueprints without a digest.
     let mut old = probe(&["graphql"], true, None);
+    assert!(old.keeps_blueprints());
     old.types.insert(
         "Mutation".into(),
         Some(TypeShape {
@@ -377,14 +378,8 @@ fn a_server_that_cannot_install_polywright_s_agents_is_one_to_update() {
         }),
     );
     old.types.insert("BlueprintOutput".into(), None);
-    assert_eq!(
-        verdict(&old),
-        Err(outdated(
-            "its API lacks BlueprintOutput.digest, BlueprintOutput.version, \
-             Mutation.createBlueprint, Mutation.updateBlueprint"
-        ))
-    );
-    assert!(format!("{:?}", verdict(&old)).contains("Your lev is older than PolyWright needs"));
+    assert_eq!(verdict(&old), Ok(false), "usable, as before");
+    assert!(!old.keeps_blueprints());
 }
 
 /// A probe answer from a server that has not heard who its daemon is yet:

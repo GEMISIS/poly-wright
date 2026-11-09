@@ -65,6 +65,9 @@ pub struct Live {
     pub client: Client,
     /// `lev X.Y.Z`.
     pub version: String,
+    /// Whether it serves the blueprint API, which installs PolyWright's
+    /// own agents ([`crate::ops::BLUEPRINT_FIELDS`]).
+    pub blueprints: bool,
 }
 
 /// Where the sidecar stands.
@@ -300,16 +303,18 @@ impl Sidecar {
             token: Secret::new(token),
             subscriptions: false,
         };
-        endpoint.subscriptions = match check(&Client::new(endpoint.clone()), timings).await {
-            Ok(subscriptions) => subscriptions,
+        let probed = match check(&Client::new(endpoint.clone()), timings).await {
+            Ok(probed) => probed,
             Err(status) => {
                 retire(&child, timings.grace).await;
                 return Err(status);
             }
         };
+        endpoint.subscriptions = probed.subscriptions;
         let live = Live {
             client: Client::new(endpoint),
             version: found.version,
+            blueprints: probed.blueprints,
         };
         Ok((Arc::new(live), child))
     }
@@ -621,11 +626,24 @@ pub fn identity_pending(probe: &ProbeData) -> bool {
         && (daemon.build.is_none() || !daemon.reachable)
 }
 
+/// What a usable sidecar serves beyond what PolyWright needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Probed {
+    /// Whether it serves subscriptions.
+    pub subscriptions: bool,
+    /// Whether it serves the blueprint API ([`ProbeData::keeps_blueprints`]).
+    pub blueprints: bool,
+}
+
 /// Probe a sidecar, letting its server hear from its daemon first
-/// ([`settled_probe`]): `Ok` with whether it serves subscriptions, or the
-/// status that says why it cannot be used.
-pub async fn check(client: &Client, timings: &Timings) -> Result<bool, BackendStatus> {
-    verdict(&settled_probe(client, timings).await?)
+/// ([`settled_probe`]): `Ok` with what it serves, or the status that says
+/// why it cannot be used.
+pub async fn check(client: &Client, timings: &Timings) -> Result<Probed, BackendStatus> {
+    let probe = settled_probe(client, timings).await?;
+    Ok(Probed {
+        subscriptions: verdict(&probe)?,
+        blueprints: probe.keeps_blueprints(),
+    })
 }
 
 /// The status when the probe got no usable answer.

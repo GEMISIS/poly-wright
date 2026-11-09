@@ -308,6 +308,30 @@ async fn a_refused_spawn_says_why() {
 }
 
 #[tokio::test]
+async fn an_installed_agent_leviath_cannot_use_is_told_apart() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock.on(
+        "PolywrightSpawn",
+        data(json!({ "spawnRun": {
+            "__typename": "SpawnRejectedOutput",
+            "issues": [{
+                "path": "source.blueprint.digest", "code": "UNRESOLVABLE",
+                "message": "the installed revision is another", "hint": null,
+            }],
+        } })),
+    );
+    let (sink, _events) = recorder();
+    assert_eq!(
+        backend.start(request("t1"), sink).await,
+        Err(BackendError::Blueprint(
+            "source.blueprint.digest: the installed revision is another".into()
+        ))
+    );
+}
+
+#[tokio::test]
 async fn a_spawn_whose_answer_was_lost_is_sent_again_under_its_key() {
     let rig = Rig::new(false).await;
     let _serve = rig.serve();
