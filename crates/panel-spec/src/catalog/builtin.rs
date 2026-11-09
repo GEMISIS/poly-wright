@@ -148,6 +148,7 @@ pub fn components() -> Vec<ComponentSpec> {
                     "caption": {
                         "type": "string",
                         "minLength": 1,
+                        "pattern": "\\S",
                         "maxLength": 300,
                         "description": "A constant note shown under the table, such as what it \
                                         could not include: not a field, never computed"

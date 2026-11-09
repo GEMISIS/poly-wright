@@ -1260,6 +1260,7 @@ fn a_table_caption_is_a_nonempty_note_of_bounded_length() {
         vec![]
     );
     assert!(!errors(&table("\"\"")).is_empty());
+    assert!(!errors(&table("\"   \"")).is_empty());
     assert!(!errors(&table(&format!("\"{}\"", "x".repeat(301)))).is_empty());
     assert!(!errors(&table("3")).is_empty());
 }

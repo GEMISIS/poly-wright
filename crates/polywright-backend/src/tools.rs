@@ -936,11 +936,30 @@ pub struct PanelsDesigned {
     /// Anything the user should know, such as a file a panel waits for.
     #[serde(default)]
     pub notes: String,
-    /// What the request asked for that no panel includes, each with why
-    /// ("a type column: the item kind has no type field"), so the asker
-    /// is never left to find it missing.
+    /// What the request asked for that no panel includes, each with why,
+    /// so the asker is never left to find it missing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub left_out: Vec<String>,
+    pub left_out: Vec<LeftOut>,
+}
+
+/// One thing the request asked for that a panel leaves out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LeftOut {
+    /// The thing, named: what is the identity of the entry.
+    Entry {
+        /// The panel that leaves it out, when the answer names one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        panel: Option<String>,
+        /// The short name of the thing: a column, field or part
+        /// (`owner`, `part_status:music`).
+        what: String,
+        /// Why it is not included.
+        #[serde(default)]
+        why: String,
+    },
+    /// A plain line from an older or sloppy answer, shown as it is.
+    Plain(String),
 }
 
 /// A panel the designer wrote.
@@ -1576,6 +1595,36 @@ mod tests {
             }]
         );
         assert_eq!(designed.failed[0].why, "There are no tests yet.");
+    }
+
+    #[test]
+    fn a_left_out_entry_names_its_thing_or_is_a_plain_line() {
+        let said: Vec<LeftOut> = serde_json::from_value(json!([
+            {"panel": "files", "what": "owner", "why": "no field"},
+            {"what": "size"},
+            "owner column: no field",
+        ]))
+        .unwrap();
+        assert_eq!(
+            said,
+            [
+                LeftOut::Entry {
+                    panel: Some("files".to_string()),
+                    what: "owner".to_string(),
+                    why: "no field".to_string(),
+                },
+                LeftOut::Entry {
+                    panel: None,
+                    what: "size".to_string(),
+                    why: String::new(),
+                },
+                LeftOut::Plain("owner column: no field".to_string()),
+            ]
+        );
+        assert_eq!(
+            serde_json::to_value(&said[1]).unwrap(),
+            json!({"what": "size", "why": ""})
+        );
     }
 
     #[test]

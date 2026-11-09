@@ -40,6 +40,9 @@ pub const MIN_COLUMN: f32 = 56.0;
 /// last columns are left out: until then every column shrinks, its header
 /// and cells cut short with an ellipsis.
 pub const MIN_LEAD: f32 = 100.0;
+/// What a numeric last column keeps clear on its right, where the vertical
+/// scroll bar floats over the rows.
+pub const GUTTER: f32 = 14.0;
 /// What the table's own frame leaves inside its hairline, on each side.
 pub const INSET: f32 = 4.0;
 /// The widest a column counts towards what its table asks of the split
@@ -68,7 +71,14 @@ pub struct Column {
     /// Whether it counts or measures (a number or size): narrow, and its
     /// header and cells right-aligned, so the digits line up.
     pub numeric: bool,
+    /// The one unit a column of byte counts is read in, by its place in
+    /// [`SIZE_UNITS`], from its largest value ([`with_sizes`]); `None`
+    /// reads each count in its own.
+    pub size_unit: Option<usize>,
 }
+
+/// The units a count of bytes is read in, smallest first.
+pub const SIZE_UNITS: [&str; 4] = ["bytes", "KB", "MB", "GB"];
 
 /// `columns` with the unit each field's schema says its numbers count in
 /// (`format: unit:bytes`), by the items' kind's `schema`.
@@ -90,6 +100,51 @@ pub fn with_units(columns: Vec<Column>, schema: Option<&Value>) -> Vec<Column> {
             }
         })
         .collect()
+}
+
+/// `columns` of byte counts set to read in one unit, the one their largest
+/// value in `items` reads best in, so a size column never mixes `417 bytes`
+/// and `2.6 MB`.
+pub fn with_sizes(columns: Vec<Column>, items: &[SliceItem]) -> Vec<Column> {
+    columns
+        .into_iter()
+        .map(|column| {
+            let most = items
+                .iter()
+                .filter_map(|item| item.fields.get(&column.spec).and_then(Value::as_f64))
+                .fold(0.0_f64, f64::max);
+            let size_unit = (column.unit.as_deref() == Some("bytes")).then(|| unit_of(most));
+            Column {
+                size_unit,
+                ..column
+            }
+        })
+        .collect()
+}
+
+/// The place in [`SIZE_UNITS`] of the unit `bytes` reads best in.
+fn unit_of(bytes: f64) -> usize {
+    let mut size = bytes / 1024.0;
+    let mut unit = 0;
+    while size >= 1.0 && unit < SIZE_UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    unit
+}
+
+/// `bytes` in the unit `unit` of [`SIZE_UNITS`]: `417 bytes`, `0.4 KB`,
+/// `<0.1 MB` for what rounds to nothing.
+pub fn in_unit(bytes: f64, unit: usize) -> String {
+    if unit == 0 {
+        let count = bytes as u64;
+        return format!("{count} {}", if count == 1 { "byte" } else { "bytes" });
+    }
+    let size = bytes / 1024.0_f64.powi(unit as i32);
+    match size < 0.05 && bytes > 0.0 {
+        true => format!("<0.1 {}", SIZE_UNITS[unit]),
+        false => format!("{size:.1} {}", SIZE_UNITS[unit]),
+    }
 }
 
 /// `columns` marking numeric each whose `items` values are all numbers
@@ -119,7 +174,10 @@ pub fn shown(item: &SliceItem, column: &Column) -> String {
     let text = cell(item, &column.spec);
     let number = item.fields.get(&column.spec).and_then(Value::as_f64);
     match (column.unit.as_deref(), number) {
-        (Some("bytes"), Some(bytes)) => human_size(bytes as u64),
+        (Some("bytes"), Some(bytes)) => match column.size_unit {
+            Some(unit) => in_unit(bytes, unit),
+            None => human_size(bytes as u64),
+        },
         (Some(unit), Some(_)) => format!("{text} {unit}"),
         _ => text,
     }
@@ -163,12 +221,16 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             spec,
             unit: None,
             numeric: false,
+            size_unit: None,
         })
         .collect();
     let schema = items
         .first()
         .and_then(|first| cx.host.kind_schema(&first.kind));
-    with_numbers(with_units(columns, schema.as_ref()), items)
+    with_sizes(
+        with_numbers(with_units(columns, schema.as_ref()), items),
+        items,
+    )
 }
 
 /// Whether the column `spec` says which item a row is.
@@ -293,6 +355,31 @@ impl ViewComponent for Table {
         props: &Props<'_>,
         state: &mut ComponentState,
     ) -> ViewResponse {
+        // The note is shown in every state, under the table, and the rows
+        // leave it room.
+        let note = caption(ui, cx.theme, props);
+        let reserved = note.as_ref().map_or(0.0, |galley| galley.size().y + INSET);
+        let out = self.table(ui, cx, slice, props, state, reserved);
+        if let Some(galley) = note {
+            ui.add_space(INSET);
+            ui.add(egui::Label::new(egui::WidgetText::Galley(galley)));
+        }
+        out
+    }
+}
+
+impl Table {
+    /// The table, or the state in its place, leaving `reserved` height under
+    /// its rows for the caption.
+    fn table(
+        &self,
+        ui: &mut Ui,
+        cx: &ViewCx<'_>,
+        slice: &ModelSlice,
+        props: &Props<'_>,
+        state: &mut ComponentState,
+        reserved: f32,
+    ) -> ViewResponse {
         if states::stateful(ui, cx.theme, slice, cx.empty_hint) {
             return ViewResponse::default();
         }
@@ -344,7 +431,8 @@ impl ViewComponent for Table {
                 header_hit =
                     header(ui, cx, columns, &widths, marked).and_then(|at| kept.get(at).copied());
                 let arrange = cx.needs.reorder && sort.is_none();
-                let (most, least) = rows_height(cx.fill, ui.available_height(), order.len());
+                let (most, least) =
+                    rows_height(cx.fill, ui.available_height() - reserved, order.len());
                 let busy = busy_items(cx);
                 egui::ScrollArea::vertical()
                     .id_salt(cx.id.with("rows"))
@@ -369,9 +457,6 @@ impl ViewComponent for Table {
                         }
                     });
             });
-        if let Some(note) = props.str("caption").map(str::trim) {
-            caption(ui, theme, note);
-        }
         if let Some(column) = header_hit {
             let descending = sort.is_some_and(|(have, down)| have == column && !down);
             state["sort"] = json!([column, descending]);
@@ -380,18 +465,24 @@ impl ViewComponent for Table {
     }
 }
 
-/// The table's caption: a constant note under it, in secondary text,
-/// wrapped to the table's width.
-fn caption(ui: &mut Ui, theme: &crate::Theme, note: &str) {
-    ui.add_space(INSET);
-    ui.add(
-        egui::Label::new(
-            egui::RichText::new(note)
-                .font(theme.font(theme.caption_size))
-                .color(theme.text_secondary),
-        )
-        .wrap(),
-    );
+/// The table's caption laid out in secondary text, wrapped to the table's
+/// width: a constant note under it. `None` when the prop is absent or
+/// blank.
+fn caption(
+    ui: &Ui,
+    theme: &crate::Theme,
+    props: &Props<'_>,
+) -> Option<std::sync::Arc<egui::Galley>> {
+    let note = props
+        .str("caption")
+        .map(str::trim)
+        .filter(|n| !n.is_empty())?;
+    Some(ui.painter().layout(
+        note.to_owned(),
+        theme.font(theme.caption_size),
+        theme.text_secondary,
+        ui.available_width(),
+    ))
 }
 
 /// The most and least height of the rows under the header, `room` being
@@ -480,7 +571,8 @@ fn natural_widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Colu
     let font = cx.theme.font(cx.theme.body_size);
     columns
         .iter()
-        .map(|column| {
+        .enumerate()
+        .map(|(at, column)| {
             let heading = fit::natural(ui, &column.header, font.clone()) + 14.0;
             items
                 .iter()
@@ -489,6 +581,7 @@ fn natural_widths(ui: &Ui, cx: &ViewCx<'_>, items: &[SliceItem], columns: &[Colu
                 .fold(heading, f32::max)
                 .max(MIN_COLUMN - 2.0 * PAD)
                 + 2.0 * PAD
+                + right_gutter(columns, at)
         })
         .collect()
 }
@@ -546,11 +639,31 @@ pub fn least_width(natural: &[f32]) -> f32 {
     readable.max(whole) + 2.0 * (INSET + 1.0) + 1.0
 }
 
+/// What the column `at` of `columns` keeps clear on its right: a numeric
+/// last column leaves [`GUTTER`] for the scroll bar.
+pub fn right_gutter(columns: &[Column], at: usize) -> f32 {
+    if columns[at].numeric && at + 1 == columns.len() {
+        GUTTER
+    } else {
+        0.0
+    }
+}
+
+/// How far in from a row's right edge its running badge goes: left of a
+/// numeric last column, so the badge never covers its number.
+pub fn badge_inset(columns: &[Column], widths: &[f32]) -> f32 {
+    match (columns.last(), widths.last()) {
+        (Some(last), Some(width)) if last.numeric => *width,
+        _ => 0.0,
+    }
+}
+
 /// Where a text of `text_width` starts in `column`'s cell of `width` at
-/// `left`: after its padding, or, for a numeric column, flush right.
-pub fn aligned(column: &Column, left: f32, width: f32, text_width: f32) -> f32 {
+/// `left`: after its padding, or, for a numeric column, flush right of what
+/// it leaves clear (`gutter`).
+pub fn aligned(column: &Column, left: f32, width: f32, text_width: f32, gutter: f32) -> f32 {
     if column.numeric {
-        (left + width - PAD - text_width).max(left + PAD)
+        (left + width - PAD - gutter - text_width).max(left + PAD)
     } else {
         left + PAD
     }
@@ -570,6 +683,7 @@ fn header(
     let mut hit = None;
     for (at, (column, width)) in columns.iter().zip(widths).enumerate() {
         let cell = egui::Rect::from_min_size(pos2(left, rect.top()), vec2(*width, HEADER));
+        let gutter = right_gutter(columns, at);
         let response = ui.interact(cell, cx.id.with(("header", at)), Sense::click());
         let mut label = column.header.clone();
         if let Some((have, descending)) = sort
@@ -581,10 +695,10 @@ fn header(
             ui,
             &label,
             theme.font(theme.caption_size),
-            width - 2.0 * PAD,
+            width - 2.0 * PAD - gutter,
         );
         let top = cell.center().y - galley.size().y / 2.0;
-        let x = aligned(column, cell.left(), *width, galley.size().x);
+        let x = aligned(column, cell.left(), *width, galley.size().x, gutter);
         ui.painter()
             .galley(pos2(x, top), galley, theme.text_secondary);
         let name = column.header.clone();
@@ -653,12 +767,14 @@ fn row(
     let mut cut = Vec::new();
     for (place, (column, width)) in columns.iter().zip(widths).enumerate() {
         let text = shown(item, column);
-        let (galley, short) = fit::line(ui, &text, theme.font(theme.body_size), width - 2.0 * PAD);
+        let gutter = right_gutter(columns, place);
+        let room = width - 2.0 * PAD - gutter;
+        let (galley, short) = fit::line(ui, &text, theme.font(theme.body_size), room);
         if short {
             cut.push(place);
         }
         let top = rect.center().y - galley.size().y / 2.0;
-        let x = aligned(column, left, *width, galley.size().x);
+        let x = aligned(column, left, *width, galley.size().x, gutter);
         ui.painter().galley(pos2(x, top), galley, theme.text);
         left += width;
     }
@@ -668,7 +784,7 @@ fn row(
         .unwrap_or_default();
     if running {
         let corner = pos2(
-            rect.right() - PAD,
+            rect.right() - PAD - badge_inset(columns, widths),
             rect.center().y - theme.caption_size / 2.0 - 2.0,
         );
         running_badge(ui, theme, corner);

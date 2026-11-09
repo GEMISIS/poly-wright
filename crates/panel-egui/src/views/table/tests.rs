@@ -144,12 +144,14 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             header: "N".into(),
             unit: None,
             numeric: false,
+            size_unit: None,
         },
         Column {
             spec: "t".into(),
             header: "T".into(),
             unit: None,
             numeric: false,
+            size_unit: None,
         },
     ];
     assert_eq!(sorted(&rows, &columns, None), [0, 1, 2]);
@@ -454,6 +456,7 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         header: (*spec).to_owned(),
         unit: None,
         numeric: false,
+        size_unit: None,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -536,6 +539,7 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             header: (*spec).to_owned(),
             unit: None,
             numeric: false,
+            size_unit: None,
         })
         .collect()
 }
@@ -567,6 +571,7 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 header: humanize(spec),
                 unit: None,
                 numeric: false,
+                size_unit: None,
             })
             .to_vec(),
         Some(&schema),
@@ -686,14 +691,19 @@ fn numeric_columns_keep_their_width_and_text_takes_the_rest() {
 #[test]
 fn a_numeric_cell_is_flush_right_and_a_text_cell_after_its_padding() {
     let mut column = columns_of(&["size"]).remove(0);
-    assert_eq!(aligned(&column, 10.0, 100.0, 30.0), 10.0 + PAD);
+    assert_eq!(aligned(&column, 10.0, 100.0, 30.0, 0.0), 10.0 + PAD);
     column.numeric = true;
     assert_eq!(
-        aligned(&column, 10.0, 100.0, 30.0),
+        aligned(&column, 10.0, 100.0, 30.0, 0.0),
         10.0 + 100.0 - PAD - 30.0
     );
+    // A gutter keeps it clear of the scroll bar.
+    assert_eq!(
+        aligned(&column, 10.0, 100.0, 30.0, GUTTER),
+        10.0 + 100.0 - PAD - GUTTER - 30.0
+    );
     // Wider than the cell: no further left than its padding.
-    assert_eq!(aligned(&column, 10.0, 100.0, 300.0), 10.0 + PAD);
+    assert_eq!(aligned(&column, 10.0, 100.0, 300.0, GUTTER), 10.0 + PAD);
 }
 
 #[test]
@@ -724,4 +734,98 @@ fn a_files_table_shows_a_narrow_right_aligned_size_column_and_its_caption() {
             .query_by_label_contains("Owner unavailable")
             .is_none()
     );
+}
+
+#[test]
+fn a_numeric_last_column_keeps_a_gutter_and_the_badge_goes_left_of_it() {
+    let mut columns = columns_of(&["title", "size"]);
+    columns[1].numeric = true;
+    assert_eq!(right_gutter(&columns, 0), 0.0);
+    assert_eq!(right_gutter(&columns, 1), GUTTER);
+    // A numeric column that is not last keeps none.
+    columns.push(columns_of(&["status"]).remove(0));
+    assert_eq!(right_gutter(&columns, 1), 0.0);
+    // The running badge sits left of a numeric last column, never on it.
+    assert_eq!(badge_inset(&columns, &[200.0, 80.0, 90.0]), 0.0);
+    columns.pop();
+    assert_eq!(badge_inset(&columns, &[200.0, 80.0]), 80.0);
+    assert_eq!(badge_inset(&[], &[]), 0.0);
+}
+
+#[test]
+fn a_column_of_sizes_reads_in_one_unit() {
+    let files = vec![
+        item("file", "a", json!({"title": "a", "size": 2_752_000})),
+        item("file", "b", json!({"title": "b", "size": 417})),
+        item("file", "c", json!({"title": "c", "size": 18_874_368})),
+        item("file", "d", json!({"title": "d"})),
+    ];
+    let mut columns = columns_of(&["title", "size"]);
+    columns[1].unit = Some("bytes".to_owned());
+    let columns = with_sizes(columns, &files);
+    assert_eq!(columns[0].size_unit, None);
+    assert_eq!(columns[1].size_unit, Some(2));
+    let texts: Vec<String> = files.iter().map(|f| shown(f, &columns[1])).collect();
+    assert_eq!(texts, ["2.6 MB", "<0.1 MB", "18.0 MB", ""]);
+    // Small files stay in bytes, mid-size in KB.
+    let few = [
+        item("file", "x", json!({"size": 1})),
+        item("file", "y", json!({"size": 900})),
+    ];
+    let mut one = columns_of(&["size"]);
+    one[0].unit = Some("bytes".to_owned());
+    let one = with_sizes(one, &few);
+    assert_eq!(shown(&few[0], &one[0]), "1 byte");
+    assert_eq!(shown(&few[1], &one[0]), "900 bytes");
+    assert_eq!(in_unit(2048.0, 1), "2.0 KB");
+    assert_eq!(in_unit(3.0 * 1024.0 * 1024.0 * 1024.0, 3), "3.0 GB");
+    assert_eq!(unit_of(0.0), 0);
+    assert_eq!(unit_of(5_000_000_000_000.0), 3);
+    // No data: bytes.
+    let none = with_sizes(columns_of(&["size"]), &[]);
+    assert_eq!(none[0].size_unit, None);
+}
+
+const NOTE: &str = "Owner unavailable: the file kind has no owner field";
+
+#[test]
+fn a_caption_of_a_filling_table_stays_inside_its_pane() {
+    let mut bench = ViewBench::new(files_table()).props(json!({
+        "columns": ["title", "size"],
+        "caption": NOTE
+    }));
+    bench.fill = true;
+    let harness = view_harness(Table, bench, size());
+    let note = harness.get_by_label_contains(NOTE).rect();
+    assert!(note.bottom() <= size().y + 0.5, "{note:?}");
+    let row = harness
+        .get_by_role_and_label(Role::Button, "main.gd")
+        .rect();
+    assert!(note.top() >= row.bottom(), "{note:?} {row:?}");
+}
+
+#[test]
+fn a_caption_shows_with_no_rows_and_in_every_state() {
+    let props = json!({"columns": ["title"], "caption": NOTE});
+    let states = [
+        ModelSlice::Collection { items: Vec::new() },
+        ModelSlice::Pending,
+        ModelSlice::Empty {
+            hint: "Nothing here".to_owned(),
+        },
+        ModelSlice::Collection { items: items() },
+    ];
+    for slice in states {
+        let harness = view_harness(Table, ViewBench::new(slice).props(props.clone()), size());
+        assert!(harness.query_by_label_contains(NOTE).is_some());
+    }
+    // All rows filtered out by `extensions` is an empty table, with its note.
+    let filtered = json!({"extensions": ["zzz"], "caption": NOTE});
+    let bench = ViewBench::new(files_table()).props(filtered);
+    let harness = view_harness(Table, bench, size());
+    assert!(harness.query_by_label_contains(NOTE).is_some());
+    // A blank caption draws nothing, and takes no room.
+    let blank = ViewBench::new(files_table()).props(json!({"caption": "   "}));
+    let harness = view_harness(Table, blank, size());
+    assert!(harness.query_by_label_contains("   ").is_none());
 }

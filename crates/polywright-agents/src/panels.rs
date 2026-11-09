@@ -10,13 +10,29 @@ use serde_json::{Value, json};
 /// The JSON Schema dialect of both answers.
 const DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 
-/// What a request asked for that the panels do not include: one line each,
-/// with why, so the asker never finds it missing unsaid.
-fn left_out() -> Value {
+/// What a request asked for that the panels do not include: one entry per
+/// thing, named by `what` (the column, field or part), with why, so the
+/// asker never finds it missing unsaid. The designer's entries also name
+/// the `panel`.
+fn left_out(panel: bool) -> Value {
+    let text = |description: &str| json!({"type": "string", "description": description});
+    let mut properties = json!({
+        "what": text("The short name of the thing left out: a column, field or part (`owner`, `part_status:music`), never a sentence."),
+        "why": text("Why it is not included, in a sentence.")
+    });
+    let required = ["what", "why"];
+    if panel {
+        properties["panel"] = text("The id of the panel that leaves it out, when one does.");
+    }
     json!({
         "type": "array",
-        "items": {"type": "string"},
-        "description": "Each thing the request asked for that is not included, with why: \"a type column: the item kind has no type field\"."
+        "items": {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": false
+        },
+        "description": "Each thing the request asked for that is not included, once."
     })
 }
 
@@ -35,7 +51,7 @@ pub(crate) fn panel_written() -> Value {
                 "description": "The id the brief gives: 1-64 lowercase letters, digits and dashes."
             },
             "title": text("The title the brief gives, shown in the panel list."),
-            "left_out": left_out()
+            "left_out": left_out(false)
         },
         "required": ["id", "title"],
         "additionalProperties": false
@@ -73,7 +89,7 @@ pub(crate) fn panels_designed() -> Value {
                 "items": entry("why"),
                 "description": "Every panel planned but not built, and why."
             },
-            "left_out": left_out(),
+            "left_out": left_out(true),
             "notes": {
                 "type": "string",
                 "description": "What the user should know, in a sentence or two."

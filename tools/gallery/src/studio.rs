@@ -410,8 +410,8 @@ pub fn downloads(m: &Model) {
         ("northstar-setup.pkg", 48_234_496),
         ("brand-guide.pdf", 2_752_000),
         ("press-kit.zip", 18_874_368),
-        ("changelog.txt", 417),
-        ("roadmap.md", 9_216),
+        ("changelog.txt", 312_000),
+        ("roadmap.md", 96_000),
     ];
     for (name, size) in files {
         m.create("download", &name.replace('.', "-"), json!({"name": name, "size": size}));

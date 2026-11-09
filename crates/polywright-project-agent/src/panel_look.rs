@@ -231,7 +231,9 @@ A finding that fits no blocking category is polish. Answer by calling submit_cri
 by its slot from the list you are given (or panel), what it asks for (`action`, with `pack` when \
 it adds one), the problem in a sentence, and in `fix` which prop, binding or pack to change and \
 to what (\"put `status` in the header, not in a split slot\"). List only what a user would \
-notice; no findings when there is nothing.
+notice; no findings when there is nothing. Report only what is drawn and could be better: \
+never something the brief asked for that the panel leaves out (a missing column, field or part), \
+which is reported elsewhere.
 What PolyWright draws from the data is not the spec's to fix: a picture still \"Loading...\", \
 a control's hint such as \"Nothing here to ask about yet\" or \"Nothing to save yet\", a \
 \"Select a ...\" prompt while nothing is selected, and every message the screenshot without \

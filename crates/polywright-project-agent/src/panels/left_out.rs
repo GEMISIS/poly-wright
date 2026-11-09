@@ -1,112 +1,92 @@
 //! What a panel task's summary says about what the panels leave out: each
 //! thing once, however many places said it.
 //!
-//! The thing left out (a column, field or part name) is the identity of an
-//! entry, not its sentence: the designer's summary restates what the
-//! writers recorded in other words.
+//! An entry's identity is its panel and the name of the thing (`what`: a
+//! column, field or part), never its sentence. What the writers recorded is
+//! always said, in full; the designer's summary only adds what they did not
+//! record.
 
-use std::collections::BTreeSet;
+use polywright_backend::tools::LeftOut;
 
 /// Words that say what kind of thing was left out, never which.
 const KINDS: [&str; 9] = [
     "a", "an", "the", "column", "columns", "field", "fields", "part", "parts",
 ];
 
-/// What a note says when it is about something missing, not something to
-/// improve.
-const MISSING_CUES: [&str; 8] = [
-    "missing",
-    "unavailable",
-    "not included",
-    "not shown",
-    "left out",
-    "lacks",
-    "absent",
-    "without",
-];
-
-/// The words naming a thing in `text`, kinds of thing aside.
-fn words(text: &str) -> BTreeSet<String> {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .map(str::to_lowercase)
-        .filter(|word| !word.is_empty() && !KINDS.contains(&word.as_str()))
-        .collect()
+/// The name of a thing, as compared: lower case, kinds of thing aside.
+fn normal(what: &str) -> String {
+    what.to_lowercase()
+        .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == ':'))
+        .filter(|word| !word.is_empty() && !KINDS.contains(word))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
-/// The words naming the thing a summary entry may leave out: its text
-/// before the first colon and, when that is a single word (a panel id,
-/// perhaps), the text after it.
-fn heads(entry: &str) -> Vec<BTreeSet<String>> {
-    let mut parts = entry.split(':');
-    let first = parts.next().unwrap_or_default();
-    let mut heads = vec![words(first)];
-    if first.split_whitespace().count() <= 1 {
-        heads.extend(parts.next().map(words));
-    }
-    heads
-}
-
-/// The words naming the thing a recorded entry (`panel: what: why`) leaves
-/// out.
-fn recorded_key(entry: &str) -> BTreeSet<String> {
-    let rest = entry.split_once(':').map_or(entry, |(_, rest)| rest);
-    words(rest.split(':').next().unwrap_or_default())
-}
-
-/// Whether the thing `said` names is the thing `key` names.
-fn same(key: &BTreeSet<String>, said: &BTreeSet<String>) -> bool {
-    !key.is_empty() && !said.is_empty() && (key.is_subset(said) || said.is_subset(key))
-}
-
-/// What the panels leave out, each thing once.
-#[derive(Debug, Default)]
-pub(super) struct Said {
-    /// One line per thing.
-    pub(super) lines: Vec<String>,
-    /// The words naming each thing, as `lines`.
-    keys: Vec<BTreeSet<String>>,
-}
-
-impl Said {
-    /// Add `line` naming `key`, unless something already says it.
-    fn add(&mut self, keys: Vec<BTreeSet<String>>, line: &str) {
-        let known = |key: &BTreeSet<String>| self.keys.iter().any(|known| same(known, key));
-        if !keys.iter().any(known) {
-            self.keys.extend(keys);
-            self.lines.push(line.trim().to_string());
+/// An entry as a line: `panel: what: why`, with what is not given left
+/// out. A plain line is as it was said.
+fn line(entry: &LeftOut) -> String {
+    match entry {
+        LeftOut::Plain(text) => text.trim().to_string(),
+        LeftOut::Entry { panel, what, why } => {
+            let mut parts: Vec<&str> = Vec::new();
+            parts.extend(panel.as_deref().map(str::trim).filter(|p| !p.is_empty()));
+            parts.push(what.trim());
+            parts.extend(Some(why.trim()).filter(|why| !why.is_empty()));
+            parts.join(": ")
         }
     }
+}
 
-    /// What the writers recorded (`panel: what: why`) in full, then what
-    /// the designer's summary says that names something none of them did.
-    pub(super) fn merge(recorded: &[String], summary: &[String]) -> Self {
-        let mut said = Self::default();
-        for entry in recorded {
-            said.add(vec![recorded_key(entry)], entry);
+/// Whether a plain line says nothing: blank, or only a label with
+/// nothing after its colon.
+fn empty(text: &str) -> bool {
+    let text = text.trim();
+    let stem = text.trim_end_matches(':').trim();
+    stem.is_empty() || (text.ends_with(':') && !stem.contains(' '))
+}
+
+/// What the panels leave out, each thing once, as lines: what the writers
+/// `recorded` (never dropped, never merged with one another), then what
+/// the designer's `summary` says that they did not. A summary entry that
+/// names a panel is dropped when that panel's thing is already said; one
+/// that names none, when the thing is said for any panel; a plain line,
+/// only when the same line is said.
+pub(super) fn merge(recorded: &[LeftOut], summary: &[LeftOut]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut said: Vec<(Option<String>, String)> = Vec::new();
+    let key = |panel: &Option<String>, what: &str| {
+        (
+            panel.as_ref().map(|p| p.trim().to_lowercase()),
+            normal(what),
+        )
+    };
+    for entry in recorded {
+        let text = line(entry);
+        if text.is_empty() {
+            continue;
         }
-        for entry in summary {
-            said.add(heads(entry), entry);
+        if let LeftOut::Entry { panel, what, .. } = entry {
+            said.push(key(panel, what));
         }
-        said
+        lines.push(text);
     }
-
-    /// The polish `notes` that are about something present: one that says
-    /// something left out is missing is said with what was left out, never
-    /// as polish.
-    pub(super) fn polish_present(&self, notes: &[String]) -> Vec<String> {
-        notes
-            .iter()
-            .filter(|note| {
-                let lower = note.to_lowercase();
-                let said = words(&lower);
-                let missing = MISSING_CUES.iter().any(|cue| lower.contains(cue));
-                let about_left_out = self
-                    .keys
+    for entry in summary {
+        let text = line(entry);
+        match entry {
+            LeftOut::Plain(plain) if empty(plain) || lines.contains(&text) => {}
+            LeftOut::Plain(_) => lines.push(text),
+            LeftOut::Entry { what, .. } if what.trim().is_empty() => {}
+            LeftOut::Entry { panel, what, .. } => {
+                let wanted = key(panel, what);
+                let known = said
                     .iter()
-                    .any(|key| !key.is_empty() && key.is_subset(&said));
-                !(missing && about_left_out)
-            })
-            .cloned()
-            .collect()
+                    .any(|have| have.1 == wanted.1 && (wanted.0.is_none() || have.0 == wanted.0));
+                if !known {
+                    said.push(wanted);
+                    lines.push(text);
+                }
+            }
+        }
     }
+    lines
 }

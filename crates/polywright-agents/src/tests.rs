@@ -3745,6 +3745,22 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
         words.contains("never drop it\n   silently: add \"left_out\""),
         "{words}"
     );
+    // Each thing left out is an object naming it, never a sentence.
+    let entry = json!({"what": "owner", "why": "no owner field"});
+    check(
+        schema,
+        &json!({"id": "enemies", "title": "Enemies", "left_out": [entry]}),
+        "written",
+    )
+    .unwrap();
+    assert!(
+        check(
+            schema,
+            &json!({"id": "enemies", "title": "Enemies", "left_out": [{"what": "owner"}]}),
+            "written",
+        )
+        .is_err()
+    );
     check(
         schema,
         &json!({"id": "enemies", "title": "Enemies"}),
