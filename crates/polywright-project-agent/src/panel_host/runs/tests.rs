@@ -546,7 +546,7 @@ fn a_run_whose_only_problem_is_an_exit_notice_fails_with_those_lines() {
     // Issue 146: 120 clean frames, then the engine's exit notices.
     let script = "echo 'Godot Engine v4.5'; echo '120 frames'; \
                   echo 'ERROR: 1 resources still in use at exit.' >&2; \
-                  echo 'Resource still in use: res://m.mp3 (AudioStreamMP3)'; \
+                  echo 'Resource still in use: res://m.mp3 (AudioStreamMP3)' >&2; \
                   echo 'Leaked instance: AudioStreamPlaybackMP3:-92' >&2; exit 0";
     let unit = unit_with(
         AutonomyLevel::Autonomous,
@@ -559,8 +559,8 @@ fn a_run_whose_only_problem_is_an_exit_notice_fails_with_those_lines() {
     assert_eq!(
         last["errors"],
         json!([
-            "Resource still in use: res://m.mp3 (AudioStreamMP3)",
             "ERROR: 1 resources still in use at exit.",
+            "Resource still in use: res://m.mp3 (AudioStreamMP3)",
             "Leaked instance: AudioStreamPlaybackMP3:-92"
         ])
     );

@@ -693,9 +693,10 @@ Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
    instance: ...", an object or scene not cleaned up. Live run 18's game
    ran its frames clean and still left a player holding its stream. Fix
    it, do not re-report it: free or stop the players and streams the
-   project made, in `_exit_tree` or on `NOTIFICATION_WM_CLOSE_REQUEST` in
-   Godot, the engine's own teardown call elsewhere (Unity's `OnDestroy`,
-   Unreal's `EndPlay`), then run the step again. For each
+   project made, in `_exit_tree` (or on `NOTIFICATION_PREDELETE`) in
+   Godot, the engine's own teardown call elsewhere, then run the step
+   again. A run that has no error line of its own still fails on one of
+   these. For each
    failure you see, todo_add it to `failures` (region "failures"; the line
    itself, or the step and its exit status), then fix it where it starts
    and run the step again. todo_done an item only once a later run of its
