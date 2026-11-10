@@ -209,20 +209,22 @@ fn the_designer_is_told_what_each_model_makes_and_a_length_over_it_is_refused() 
         let text = answer["content"][0]["text"].as_str().unwrap();
         serde_json::from_str::<Value>(text).unwrap()
     };
-    let refused = check(60);
+    // Past ten segments of 30.8 s joined, refused; 60 s is two.
+    let refused = check(400);
     assert_eq!(refused["ok"], false, "{refused}");
     let problem = refused["problems"][0].as_str().unwrap();
     assert!(
-        problem.contains("at /parts/0/spec/seconds: expected a sound of at most 30.8 s"),
+        problem.contains("at /parts/0/spec/seconds: expected a sound of at most 308 s"),
         "{problem}"
     );
     assert!(
-        problem.contains("lower seconds to 30.8 or less, or connect a model"),
+        problem.contains("lower seconds to 308 or less, or connect a model"),
         "{problem}"
     );
     assert_eq!(check(30)["ok"], true);
-    // Approved with 60 s all the same: not approved here.
-    let answer = json!({"verdict": "approve", "kinds": [track(60)], "findings": []});
+    assert_eq!(check(60)["ok"], true);
+    // Approved with 400 s all the same: not approved here.
+    let answer = json!({"verdict": "approve", "kinds": [track(400)], "findings": []});
     finish(&h, &task, TaskStatus::Succeeded, &answer.to_string());
     let (_, messages) = project_agent_opened(&mut h);
     let said = format!("{messages:?}");

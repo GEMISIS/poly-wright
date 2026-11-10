@@ -103,19 +103,24 @@ fn project(seconds: u32, models: Vec<ModelInfo>, limits: Limits) -> Unit {
     rig.unit()
 }
 
-/// The one finding, for the level's music asking `seconds`.
+/// The one finding, for the level's music asking `seconds`: its fix the
+/// segments and a join.
 fn finding(seconds: u32) -> String {
-    format!(
-        "level/pond-hop's music at /seconds: expected a sound of at most 30.8 s: the most any \
-         model connected that makes it was seen to make, found {seconds} s. lower seconds to \
-         30.8 or less, or connect a model that makes a sound that long"
-    )
+    let error = over_limit(Contract::Audio, f64::from(seconds), 30.8);
+    let said = format!("level/pond-hop's music {error}");
+    assert!(
+        said.contains("segments of at most 30.8 s and join them"),
+        "{said}"
+    );
+    said
 }
 
 #[test]
 fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap_review() {
     let unit = project(60, vec![muse(), lyria()], seen_short());
-    let refused = unit.service.length_refusal("level/pond-hop", Some("music"));
+    let refused = unit
+        .service
+        .length_refusal("level/pond-hop", (Some("music"), "composer"));
     assert_eq!(
         refused,
         Some(format!(
@@ -124,10 +129,14 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
         ))
     );
     // The part is found without its slot named: the kind's one sound.
-    let refused = unit.service.length_refusal("level/pond-hop", None);
+    let refused = unit
+        .service
+        .length_refusal("level/pond-hop", (None, "composer"));
     assert!(refused.is_some());
     // An item not saved yet is held to its kind's spec the same.
-    let refused = unit.service.length_refusal("level/new", Some("music"));
+    let refused = unit
+        .service
+        .length_refusal("level/new", (Some("music"), "composer"));
     assert!(refused.is_some());
     // The gap review says so of the unmade part, as it says a part that
     // breaks its contract.
@@ -143,10 +152,10 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
     clips.rig.store.inner.save_kind(&cutscene).unwrap();
     let refused = clips
         .service
-        .length_refusal("cutscene/intro", None)
+        .length_refusal("cutscene/intro", (None, "composer"))
         .unwrap();
     assert!(
-        refused.contains("cutscene/intro's clip at /seconds: expected a clip of at most 8 s"),
+        refused.contains("cutscene/intro's clip at /seconds: expected a clip of at most 8 s,"),
         "{refused}"
     );
     // The ceilings say the one thing known: music, 30.8 s.
@@ -162,22 +171,35 @@ fn music_over_what_every_music_model_makes_is_refused_at_dispatch_and_by_the_gap
 fn music_within_the_limit_and_media_with_no_length_pass() {
     let unit = project(30, vec![muse(), lyria()], seen_short());
     assert_eq!(
-        unit.service.length_refusal("level/pond-hop", Some("music")),
+        unit.service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
         None
     );
     assert!(unit.service.subjects().stubs.is_empty());
     // A part that is no sound or clip, or an item nobody can parse, has
     // nothing to refuse.
     assert_eq!(
-        unit.service.length_refusal("level/pond-hop", Some("map")),
+        unit.service
+            .length_refusal("level/pond-hop", (Some("map"), "composer")),
         None
     );
-    assert_eq!(unit.service.length_refusal("no such key", None), None);
-    assert_eq!(unit.service.length_refusal("nokind/x", None), None);
+    assert_eq!(
+        unit.service
+            .length_refusal("no such key", (None, "composer")),
+        None
+    );
+    assert_eq!(
+        unit.service.length_refusal("nokind/x", (None, "composer")),
+        None
+    );
     // Nor has a project whose kinds can't be read.
     let over = project(60, vec![muse(), lyria()], seen_short());
     over.rig.store.fail.set("load_kinds");
-    assert_eq!(over.service.length_refusal("level/pond-hop", None), None);
+    assert_eq!(
+        over.service
+            .length_refusal("level/pond-hop", (None, "composer")),
+        None
+    );
     let mut task = crate::tests::records::task(1, TaskStatus::Succeeded, &[]);
     task.specialist = "composer".to_string();
     assert_eq!(over.service.made_on(&task, "audio/wav"), None);
@@ -189,7 +211,8 @@ fn a_spec_passes_while_a_model_that_could_make_it_has_no_record() {
     // 60 s, so nothing is refused, and the first shortfall will teach it.
     let unit = project(60, vec![muse(), lyria(), lyria_002()], seen_short());
     assert_eq!(
-        unit.service.length_refusal("level/pond-hop", Some("music")),
+        unit.service
+            .length_refusal("level/pond-hop", (Some("music"), "composer")),
         None
     );
     assert!(unit.service.subjects().stubs.is_empty());
@@ -230,7 +253,11 @@ fn nothing_seen_short_means_no_ceilings_and_no_model_read() {
     let unit = project(600, vec![muse(), lyria()], Limits::new());
     assert_eq!(unit.service.ceilings(), vec![]);
     assert_eq!(unit.service.known_limits(), json!({}));
-    assert_eq!(unit.service.length_refusal("level/pond-hop", None), None);
+    assert_eq!(
+        unit.service
+            .length_refusal("level/pond-hop", (None, "composer")),
+        None
+    );
     let read = |call: &polywright_backend::fake::FakeBackendCall| {
         matches!(call, polywright_backend::fake::FakeBackendCall::Models)
     };

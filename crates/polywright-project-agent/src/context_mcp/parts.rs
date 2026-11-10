@@ -29,7 +29,7 @@ use crate::made_desk::{self, MADE_POLL};
 
 /// `key`'s record as the store has it, else a new item of its kind with
 /// no fields (one the run proposes to make).
-fn record_of(run: &Run, key: &str) -> Result<ItemRecord, PanelError> {
+pub(super) fn record_of(run: &Run, key: &str) -> Result<ItemRecord, PanelError> {
     let parsed = ItemKey::parse(key)
         .map_err(|message| PanelError::new(ErrorCode::BindingUnresolvable, message))?;
     let found = run.store.backend().load_item(&parsed).map_err(failed)?;
@@ -138,7 +138,7 @@ pub(super) fn check_made(
 
 /// The project's mime types, as the run's store has them, the built-in
 /// ones alone when its rows don't load.
-fn registry(run: &Run) -> MimeRegistry {
+pub(super) fn registry(run: &Run) -> MimeRegistry {
     let builtin = MimeRegistry::builtin();
     let rows = run.store.backend().load_mime_rows().ok();
     rows.and_then(|rows| project_registry(&builtin, &rows).ok())

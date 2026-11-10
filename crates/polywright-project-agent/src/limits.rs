@@ -21,7 +21,9 @@
 //!   ([`Service::over_limit_parts_of`]), and a dispatch of such a part is
 //!   refused before it starts ([`Service::length_refusal`]): the Project
 //!   Agent's and a panel button's. Each says the one finding
-//!   ([`over_limit`]).
+//!   ([`over_limit`]), whose fix is segments and a join: a part an agent
+//!   makes in segments and joins ([`crate::segments`]) is never refused
+//!   for its length.
 
 use chrono::Utc;
 use panel_spec::contract::ContractError;
@@ -121,16 +123,21 @@ impl Service {
         Value::Object(known.collect())
     }
 
-    /// Why a task filling `target`'s part `slot` (else its first sound or
-    /// clip) can't start, in a sentence: the part's spec asks for more
-    /// than every model that could make it was seen to make, so the run
-    /// would be refused at landing. `None` with no such part, or when a
-    /// model may well make it.
-    pub(crate) fn length_refusal(&self, target: &str, slot: Option<&str>) -> Option<String> {
+    /// Why a task of the project agent `agent` filling `target`'s part
+    /// `slot` (else its first sound or clip) can't start, in a sentence:
+    /// the part's spec asks for more than every model that could make it
+    /// was seen to make, so the run would be refused at landing. `None`
+    /// with no such part, when a model may well make it, or when `agent`
+    /// makes it in segments and joins them.
+    pub(crate) fn length_refusal(
+        &self,
+        target: &str,
+        (slot, agent): (Option<&str>, &str),
+    ) -> Option<String> {
         let key = ItemKey::parse(target).ok()?;
         let (catalog, _) = self.kinds().ok()?;
         let def = catalog.get(key.kind.as_str())?;
-        let part = timed_slot(def, slot)?;
+        let part = timed_slot(def, slot).filter(|part| !self.joins_for(agent, &part.name))?;
         let record = self
             .item(&key)
             .ok()
@@ -166,7 +173,8 @@ impl Service {
             let unmade = kind
                 .parts
                 .iter()
-                .filter(|part| !item.parts.iter().any(|held| held.slot == part.name));
+                .filter(|part| !item.parts.iter().any(|held| held.slot == part.name))
+                .filter(|part| !self.joined_by_any(&kind.id, &part.name));
             for part in unmade {
                 if let Some(error) = over_limit_part(ceilings, catalog, &item, (kind, part)) {
                     let named = format!("{}'s {}", item.key(), part.name);

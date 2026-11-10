@@ -162,7 +162,9 @@ pub fn tool_names(access: Access) -> Vec<&'static str> {
     match access {
         Access::Read => {}
         Access::Slice => names.extend([REPLACE_TOOL, "propose_annotate"]),
-        Access::Propose => names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS)),
+        Access::Propose => {
+            names.extend(PROPOSE_TOOLS.iter().chain(&PANEL_TOOLS).chain(&[JOIN_TOOL]))
+        }
         Access::Design => {
             let own = [&NO_PLAN_TOOL, &WRITTEN_TOOL, &LOOK_TOOL];
             names.extend(PANEL_TOOLS.iter().chain(own));
@@ -420,6 +422,7 @@ pub(crate) fn call(site: &ContextSite, name: &str, args: &Value) -> Value {
         "read_asset" => read_asset(&run, args),
         "describe_part" => parts::describe_part(&run, args),
         "check_made" => parts::check_made(&run, args, crate::made_desk::MADE_WAIT),
+        JOIN_TOOL => join::media_join(&run, args, crate::made_desk::MADE_WAIT),
         "check_panel_spec" => check_panel(&run, args).map(|checked| {
             let clean = checked.errors.is_empty();
             let mut answer = json!({"errors": checked.errors});
@@ -1174,10 +1177,12 @@ fn with_look(answer: &mut Value, root: &Path, id: &str, text: &str) {
 }
 
 mod args;
+mod join;
 mod model;
 mod parts;
 mod specs;
 mod written;
+pub(crate) use join::{JOIN_TOOL, JOINED};
 pub use specs::{is_read_tool, is_two_way_tool, launch_allows};
 pub use written::{NoPlan, left_out_of, no_plan_of, was_written};
 

@@ -566,12 +566,20 @@ fn music_longer_than_every_model_connected_makes_is_refused_before_the_run_start
     h.turn_finished();
     let (said, is_error) = result_of(&h.requests(2)[1], "d");
     assert!(is_error, "{said}");
+    let finding = polywright_core::capability::limits::over_limit(
+        polywright_core::kind::Contract::Audio,
+        60.0,
+        30.8,
+    );
     assert_eq!(
         said,
-        "Not started, so nothing was spent: sound/whispering-gate-theme's audio at /seconds: \
-         expected a sound of at most 30.8 s: the most any model connected that makes it was \
-         seen to make, found 60 s. lower seconds to 30.8 or less, or connect a model that \
-         makes a sound that long."
+        format!(
+            "Not started, so nothing was spent: sound/whispering-gate-theme's audio {finding}."
+        )
+    );
+    assert!(
+        said.contains("make it in 2 segments of at most 30.8 s"),
+        "{said}"
     );
     assert!(h.rig.backend.started().is_empty());
     h.stop();

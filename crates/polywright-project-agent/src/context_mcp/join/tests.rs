@@ -1,0 +1,190 @@
+//! A run's segments of a part, joined into the part's file in its copy.
+
+use std::path::Path;
+use std::time::Duration;
+
+use polywright_context::backend::FsItems;
+use polywright_context::join::wav;
+use polywright_context::kind::KindDef;
+use polywright_context::stage::StagedRun;
+use polywright_context::testing::Seed;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::context_mcp::tests::{Fixture, fixture};
+use crate::made_desk::{MadeAnswer, request_id, write_answer};
+
+/// The fixture with Hop's kinds and items, a cutscene kind whose clip runs
+/// 3 s, and a desk that proposes changes to them.
+fn hop() -> Fixture {
+    use crate::tests::wrong_files::{hop_items, hop_kinds};
+    let f = fixture();
+    let items = FsItems::new(f.root());
+    for kind in hop_kinds() {
+        items.save_kind(&kind).unwrap();
+    }
+    let cutscene = "id: cutscene\nname: Cutscene\nparts:\n  - { name: clip, accepts: [\"video/*\"], contract: video@1, spec: { seconds: 3, width: 64, height: 48 } }\n";
+    let cutscene: KindDef = panel_spec::yaml::from_yaml(cutscene).unwrap();
+    items.save_kind(&cutscene).unwrap();
+    for item in hop_items() {
+        items.save_item(&item).unwrap();
+    }
+    f.desk(|desk| {
+        for item in hop_items() {
+            desk.scope.mutate_items.insert(item.key().to_string());
+        }
+    });
+    f
+}
+
+/// Leave the service's answer for `made` in the fixture's run: `bytes`, or
+/// why there are none.
+fn made(f: &Fixture, made: &str, bytes: Result<Vec<u8>, &str>) {
+    let staged = StagedRun::new(f.root(), &f.site.run);
+    let answer = MadeAnswer {
+        made: made.to_owned(),
+        error: bytes.as_ref().err().map(|why| (*why).to_owned()),
+    };
+    write_answer(
+        staged.dir(),
+        &request_id(made),
+        &answer,
+        bytes.ok().as_deref(),
+    );
+}
+
+/// `seconds` of a quiet tone at 8000 Hz, as a WAV.
+fn tone(seconds: f32) -> Vec<u8> {
+    let frames = (seconds * 8_000.0) as usize;
+    let samples: Vec<f32> = (0..frames)
+        .map(|at| 0.3 * (at as f32 * 0.2).sin())
+        .collect();
+    wav(&samples, 1, 8_000)
+}
+
+/// The join's call for level one's music of `segments`.
+fn music(segments: &[&str]) -> Value {
+    json!({"item": "level/one", "slot": "music", "segments": segments})
+}
+
+#[test]
+fn a_runs_segments_join_into_its_parts_file_in_its_copy() {
+    let f = hop();
+    made(&f, "seg-1.wav", Ok(tone(30.0)));
+    made(&f, "seg-2.wav", Ok(tone(30.0)));
+    let (answer, error) = f.call(JOIN_TOOL, music(&["seg-1.wav", "seg-2.wav"]));
+    assert!(!error, "{answer}");
+    assert_eq!(answer["joined"], ".pw-joined/music.wav");
+    assert_eq!(answer["part"], "level/one's music");
+    let report = &answer["report"];
+    assert_eq!(report["segments"], json!([30.0, 30.0]));
+    assert_eq!(report["seams"].as_array().unwrap().len(), 1);
+    assert_eq!(report["target"], 60.0);
+    assert_eq!(report["seconds"], 59.95);
+    assert_eq!(report["short"], 0.05);
+    let joined = f.workspace.path().join(".pw-joined/music.wav");
+    let facts = polywright_context::measure::facts_of(&joined, "audio/wav").unwrap();
+    assert_eq!(facts.seconds(), Some(59.95));
+    // The segments' own copies are gone; only the joined file is left.
+    let staged = StagedRun::new(f.root(), &f.site.run);
+    assert!(!staged.dir().join("join").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_runs_clips_join_cut_to_cut_at_the_length_their_part_asks() {
+    let f = hop();
+    let clip = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../media-frames/tests/fixtures/red-blue.mp4"),
+    )
+    .unwrap();
+    made(&f, "a.mp4", Ok(clip.clone()));
+    made(&f, "b.mp4", Ok(clip));
+    let args = json!({"item": "cutscene/intro", "slot": "clip", "segments": ["a.mp4", "b.mp4"]});
+    let (answer, error) = f.call(JOIN_TOOL, args);
+    assert!(!error, "{answer}");
+    assert_eq!(answer["joined"], ".pw-joined/clip.mp4");
+    assert_eq!(answer["report"]["seconds"], 3.0);
+    assert_eq!(answer["report"]["trimmed"], 1.0);
+}
+
+#[test]
+fn a_join_is_refused_with_what_to_do() {
+    let f = hop();
+    // Nothing, or more than the most segments, is no join.
+    assert_eq!(f.refused(JOIN_TOOL, music(&[])), "SchemaViolation");
+    let many: Vec<String> = (0..=MOST).map(|n| format!("{n}.wav")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    assert_eq!(f.refused(JOIN_TOOL, music(&many)), "SchemaViolation");
+    // A part that is no sound or clip.
+    let map = json!({"item": "level/one", "slot": "map", "segments": ["a.wav"]});
+    assert_eq!(f.refused(JOIN_TOOL, map), "BindingUnresolvable");
+    let nothing = json!({"item": "level/one", "slot": "nothing", "segments": ["a.wav"]});
+    assert_eq!(f.refused(JOIN_TOOL, nothing), "BindingUnresolvable");
+    // A segment the run didn't make, named.
+    made(&f, "lost.wav", Err("not something this run made"));
+    let (lost, error) = f.call(JOIN_TOOL, music(&["lost.wav"]));
+    assert!(error);
+    let said = lost["error"]["message"].as_str().unwrap();
+    assert!(said.starts_with("segment 1: not something"), "{said}");
+    // Segments that can't be joined say why.
+    made(&f, "notes.wav", Ok(b"not a sound".to_vec()));
+    assert_eq!(
+        f.refused(JOIN_TOOL, music(&["notes.wav"])),
+        "AssetUnavailable"
+    );
+    // A bad item is refused as every tool refuses one.
+    let bad = json!({"item": "Not An Item", "slot": "music", "segments": ["a.wav"]});
+    assert_eq!(f.refused(JOIN_TOOL, bad), "BindingUnresolvable");
+}
+
+#[test]
+fn a_join_with_nowhere_to_write_is_refused() {
+    let f = hop();
+    made(&f, "seg-1.wav", Ok(tone(1.0)));
+    // No copy of the project.
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("level/one".to_owned());
+        desk.workspace = None;
+    });
+    let code = f.refused(JOIN_TOOL, music(&["seg-1.wav"]));
+    assert_eq!(code, "MutationNotPermitted");
+    // A copy whose joined folder can't be made.
+    f.desk(|desk| {
+        desk.scope.mutate_items.insert("level/one".to_owned());
+    });
+    std::fs::write(f.workspace.path().join(JOINED), "a file").unwrap();
+    let code = f.refused(JOIN_TOOL, music(&["seg-1.wav"]));
+    assert_eq!(code, "MutationNotPermitted");
+    // A run whose own folder can't keep the segments.
+    std::fs::remove_file(f.workspace.path().join(JOINED)).unwrap();
+    let staged = StagedRun::new(f.root(), &f.site.run);
+    std::fs::write(staged.dir().join("join"), "a file").unwrap();
+    let code = f.refused(JOIN_TOOL, music(&["seg-1.wav"]));
+    assert_eq!(code, "MutationNotPermitted");
+}
+
+#[test]
+fn a_segment_not_fetched_in_time_is_said() {
+    let f = hop();
+    let run = Run::open(&f.site).unwrap();
+    let args = music(&["late.wav"]);
+    let refused = media_join(&run, &args, Duration::ZERO).unwrap_err();
+    assert!(
+        refused.message.contains("wasn't fetched in time"),
+        "{}",
+        refused.message
+    );
+}
+
+#[test]
+fn a_part_joins_as_a_wav_or_an_mp4_by_its_contract() {
+    let audio = joined_as(Contract::Audio, &json!({"seconds": 4}));
+    assert_eq!(audio, Some((Media::Audio, Some(4.0), "wav")));
+    let video = joined_as(
+        Contract::Video,
+        &json!({"seconds": 8, "width": 64, "height": 48}),
+    );
+    assert_eq!(video, Some((Media::Video, Some(8.0), "mp4")));
+    assert_eq!(joined_as(Contract::Image, &json!({})), None);
+}

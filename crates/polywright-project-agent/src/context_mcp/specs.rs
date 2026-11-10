@@ -10,8 +10,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    ITEM_FORMS, LOOK_TOOL, NO_PLAN_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL, WRITTEN_TOOL,
-    tool_name,
+    ITEM_FORMS, JOIN_TOOL, LOOK_TOOL, NO_PLAN_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL,
+    WRITTEN_TOOL, tool_name,
 };
 
 /// What `find_items`'s `kind` names.
@@ -150,17 +150,19 @@ pub fn is_read_tool(tool: &str) -> bool {
 
 /// Whether `tool`, as a stage names it, is one of the store's tools whose
 /// call can be taken back or changes nothing (a two-way door): each that
-/// only reads ([`is_read_tool`]), and the look, whose only effect is
-/// drawing the run's own panel and judging the picture. The store's
-/// writes and proposals are not: they go to the run's desk and land in
-/// the project.
+/// only reads ([`is_read_tool`]), the look, whose only effect is drawing
+/// the run's own panel and judging the picture, and the join, whose only
+/// effect is a file in the run's own copy, which lands with the task's
+/// other changes (History undoes it). The store's writes and proposals
+/// are not: they go to the run's desk and land in the project.
 pub fn is_two_way_tool(tool: &str) -> bool {
-    is_read_tool(tool) || tool == tool_name(LOOK_TOOL)
+    is_read_tool(tool) || tool == tool_name(LOOK_TOOL) || tool == tool_name(JOIN_TOOL)
 }
 
 /// `allow` with the store's tools a stage of `graph` is given that go
 /// without asking, for a spawn's launch to allow: each that only reads
-/// ([`is_read_tool`]), and each other store tool (its writes, all staged
+/// ([`is_read_tool`]), the join, which writes only in the run's own copy,
+/// and each other store tool (its writes, all staged
 /// on the run's desk and reversible, and the look, which only draws and
 /// judges a preview) that the stage giving it, or else the graph, already
 /// marks `"allow"` in its `tool_permissions`. Never anything the graph
@@ -178,7 +180,8 @@ pub fn launch_allows(graph: &Value, mut allow: Vec<String>) -> Vec<String> {
         for tool in given.filter_map(Value::as_str) {
             let said = says(stage, tool).or_else(|| says(graph, tool));
             let write = tool.starts_with(&store) && said.as_deref() == Some("allow");
-            if (is_read_tool(tool) || write) && !allow.iter().any(|known| known == tool) {
+            let join = tool == tool_name(JOIN_TOOL);
+            if (is_read_tool(tool) || join || write) && !allow.iter().any(|known| known == tool) {
                 allow.push(tool.to_string());
             }
         }
@@ -235,6 +238,7 @@ fn every_spec() -> Vec<Value> {
         json!({"name": NO_PLAN_TOOL, "description": "Plan no panel, saying why: the kinds the request needs that the project keeps none of (the model designer adds kinds), or none when the panels it asks for exist already. Then end your turn.", "inputSchema": object(json!({"missing_kinds": {"type": "array", "items": {"type": "string"}, "description": "The ids of the kinds needed and missing, each a short lower-case kind id such as \"level\" or \"tile_set\" and nothing else; empty when there is nothing to add. What each holds (its fields) goes in why."}, "why": {"type": "string", "description": "Why, in a sentence, with what each missing kind holds."}}), &["missing_kinds", "why"])}),
         json!({"name": WRITTEN_TOOL, "description": "Whether a panel writer's answer names a panel this run wrote: {\"ok\"}, or {\"ok\": false, \"reason\"} with what to do. The writer's stage runs it on its answer.", "inputSchema": object(json!({"submission": {"type": "string", "description": "The writer's answer, as JSON text."}}), &["submission"])}),
         json!({"name": LOOK_TOOL, "description": "Have PolyWright draw a panel you wrote, with the project's items and with none, and judge its screenshots: the verdict, with what blocks it and what would only polish it. Once per panel.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}, "brief": {"type": "string", "description": "What the panel is for, from your brief."}}), &["panel", "brief"])}),
+        json!({"name": JOIN_TOOL, "description": "Join the segments this run made of an item's sound or clip (made entries, by name or sha256, in order) into the part's one file, at the length its spec asks: a sound as one WAV with a short crossfade at each seam, a clip cut to cut. The joined file lands as the part when the run ends. Answers each segment's length and each seam.", "inputSchema": object(json!({"item": key(), "slot": slot(), "segments": {"type": "array", "items": {"type": "string"}, "description": "The segments' made entries, in the order they play."}}), &["item", "slot", "segments"])}),
     ]
 }
 
