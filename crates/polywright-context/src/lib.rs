@@ -27,6 +27,7 @@ pub mod fresh;
 pub mod held;
 pub mod ids;
 pub mod item;
+pub mod join;
 pub mod kind;
 pub mod log;
 pub mod measure;

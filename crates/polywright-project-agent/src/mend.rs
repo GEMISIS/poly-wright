@@ -692,7 +692,7 @@ impl Service {
         // A sound or clip no connected model was seen to make at the
         // spec's length would be refused at landing again: nothing is
         // spent on it.
-        if let Some(why) = self.length_refusal(&item.to_string(), Some(slot)) {
+        if let Some(why) = self.length_refusal(&item.to_string(), (Some(slot), &repair.agent)) {
             return Err(why);
         }
         let (contract, spec, index) = self.part_shape(item, slot);

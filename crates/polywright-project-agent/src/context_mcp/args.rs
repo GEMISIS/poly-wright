@@ -294,6 +294,18 @@ pub(super) struct CheckMade {
     pub slot: String,
 }
 
+/// `media_join`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MediaJoin {
+    /// The item whose part the segments are of.
+    pub item: String,
+    /// The part.
+    pub slot: String,
+    /// The segments, in order: made entries, by name or sha256.
+    pub segments: Vec<String>,
+}
+
 /// `check_panel_spec` and `write_panel_spec`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -135,6 +135,7 @@ mod roots;
 mod routing;
 mod scene_media;
 mod seed_commands;
+mod segments;
 mod selector;
 mod self_check;
 mod service;

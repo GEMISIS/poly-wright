@@ -213,7 +213,7 @@ impl Service {
         }
         // A sound or clip no model connected makes as long as its spec
         // asks is refused here, before the run is paid for.
-        match self.length_refusal(target, args.slot.as_deref()) {
+        match self.length_refusal(target, (args.slot.as_deref(), &args.specialist)) {
             Some(problem) => Err(problem),
             None => Ok(()),
         }

@@ -359,7 +359,11 @@ exactly one purpose per stage that makes media (split sound effects and
 music into separate stages), and no model or need for a text format. Check
 every text stage carries a `model_role` (defined/open/review/design/vision/fast) or names
 exactly one of the role lists given in `roles`; a review stage names the stage
-it reviews. Remove agent
+it reviews. A part longer than one request of its model makes (the end of
+resolved_models lists each, with how many segments): check the plan makes
+it in that many segments, one after another, each told how the last one
+ended, then joins them in a join stage that calls items__media_join naming
+the part. Remove agent
 stages where deterministic panel actions suffice. Correct the plan in place
 with context_write and state any model gaps plainly, then take the design
 edge.
@@ -678,6 +682,26 @@ same. Build it as Leviath runs media:
 - Exactly one purpose per stage that makes media: sound effects and music
   are separate stages, each with its own model and its own entry in
   `stages`.
+- A produced part longer than one request of its model makes (the end of
+  `resolved_models` lists each, with how many segments its ceiling
+  implies): make it in that many segments and join them, never refuse it
+  or ask for less. The planning stage writes the brief once and each
+  segment's own description into a region of its own (segment_1, ...),
+  each ending with how that segment ends, so the next starts where it left
+  off. One make stage per segment, in order, each with "prompt_regions"
+  naming the brief and its own segment's region (and the one before), and
+  "output_routing" sending what it makes to a region named "segments"
+  (never "made", whose parts land), declared "make" in `stages`. Then a
+  join stage on a role list, "tools": ["context_list", "items__media_join"],
+  seeing the segments region, whose system_prompt names the part ("Join
+  the segments into the level's music with items__media_join"): it lists
+  the segments region with context_list and calls items__media_join
+  ({"item", "slot", "segments": [each segment's sha256, in order]}),
+  declared "work" with purpose "prose". PolyWright
+  joins them, a sound as one WAV with a short crossfade at each seam, a
+  clip cut to cut, at the length the part's spec asks, and the joined file
+  lands as the part; a segment never does. A design that makes such a part
+  with no join stage naming it is refused.
 - A produced kind whose slot is animated (its states in `kinds`): design
   the same planning stage and picture stage. For each task PolyWright runs
   it on a graph it builds from your design: a key pose, then each state's

@@ -46,11 +46,18 @@ fn a_request_waits_for_its_answer_and_reads_the_file_or_the_refusal() {
     let refused = ask(dir, "made/x.wav", short, short).unwrap_err();
     assert!(refused.contains(NOT_MADE), "{refused}");
     assert!(requests(dir).is_empty());
-    // One not answered in time is answered by the tool itself, once.
+    // One not answered in time is no answer: the request stays for the
+    // service, and a retry reads the file once it comes.
     let late = ask(dir, "track.wav", Duration::ZERO, short).unwrap_err();
     assert_eq!(late, "\"track.wav\" wasn't fetched in time");
-    assert_eq!(ask(dir, "track.wav", short, short).unwrap_err(), late);
-    assert!(requests(dir).is_empty(), "the request is taken away");
+    assert_eq!(requests(dir).len(), 1, "the request stays");
+    let answer = MadeAnswer {
+        made: "track.wav".to_owned(),
+        error: None,
+    };
+    write_answer(dir, &request_id("track.wav"), &answer, Some(&wav(0.5)));
+    assert_eq!(ask(dir, "track.wav", short, short).unwrap(), wav(0.5));
+    assert!(requests(dir).is_empty(), "the request is answered");
     // An answer with a file reads it; one with an error is the error; one
     // whose file is gone says so.
     let id = request_id("one.wav");

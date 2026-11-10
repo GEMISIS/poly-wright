@@ -32,6 +32,32 @@ fn other_platforms_say_unsupported() {
     let clip = fixture("red-blue.mp4");
     assert_eq!(probe(&clip), Err(FrameError::Unsupported));
     assert_eq!(frame_at(&clip, 0, None), Err(FrameError::Unsupported));
+    let out = std::env::temp_dir().join("joined.mp4");
+    assert_eq!(join(&[clip], &out, None), Err(FrameError::Unsupported));
+}
+
+#[test]
+fn a_join_needs_videos_and_every_one_there() {
+    let out = std::env::temp_dir().join("never-written.mp4");
+    assert_eq!(
+        join(&[], &out, None),
+        Err(FrameError::Decode("there are no videos to join".to_owned()))
+    );
+    let gone = fixture("not-there.mp4");
+    assert_eq!(
+        join(&[fixture("red-blue.mp4"), gone.clone()], &out, None),
+        Err(FrameError::NotFound(gone))
+    );
+}
+
+#[test]
+fn a_join_takes_each_segment_whole_up_to_where_it_stops() {
+    assert_eq!(share(2_000, 0, None), 2_000);
+    assert_eq!(share(2_000, 4_000, None), 2_000);
+    assert_eq!(share(2_000, 1_000, Some(5_000)), 2_000);
+    assert_eq!(share(2_000, 4_000, Some(5_000)), 1_000);
+    assert_eq!(share(2_000, 5_000, Some(5_000)), 0);
+    assert_eq!(share(2_000, 6_000, Some(5_000)), 0);
 }
 
 #[test]

@@ -20,6 +20,13 @@
 //!   finds the request abandoned and does no drawing, and a send into the
 //!   closed channel is harmless.
 //!
+//! - **Joining.** Each video is opened as for its frames (its tracks
+//!   loaded, its first video track there) and its time range inserted at
+//!   the end of an `AVMutableComposition`, cut short where the join stops;
+//!   the composition is written by an `AVAssetExportSession` with the
+//!   passthrough preset, so nothing is decoded or re-encoded, and its end
+//!   waited for as a handler's answer is.
+//!
 //! Every call runs inside an autorelease pool, since the caller's thread
 //! (a worker) has none of its own.
 
@@ -34,17 +41,21 @@ use std::time::{Instant, SystemTime};
 
 use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
-use objc2_av_foundation::{AVAssetImageGenerator, AVAssetTrack, AVMediaTypeVideo, AVURLAsset};
+use objc2_av_foundation::{
+    AVAssetExportPresetPassthrough, AVAssetExportSession, AVAssetExportSessionStatus,
+    AVAssetImageGenerator, AVAssetTrack, AVFileType, AVFileTypeMPEG4, AVFileTypeQuickTimeMovie,
+    AVMediaType, AVMediaTypeVideo, AVMutableComposition, AVMutableCompositionTrack, AVURLAsset,
+};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo, kCGColorSpaceSRGB,
 };
-use objc2_core_media::{CMTime, CMTimeFlags};
+use objc2_core_media::{CMTime, CMTimeFlags, CMTimeRange};
 use objc2_foundation::{NSArray, NSError, NSURL};
 
 use crate::{
-    Frame, FrameError, TIMEOUT, VideoInfo, bound, rgba_len, shown_at, to_ms, transformed,
-    unpremultiply,
+    Frame, FrameError, JOIN_TIMEOUT, Joined, TIMEOUT, VideoInfo, bound, rgba_len, share, shown_at,
+    to_ms, transformed, unpremultiply,
 };
 
 /// How far from the asked time a frame may be, either side, in ms: about
@@ -198,14 +209,43 @@ fn open(path: &Path, deadline: Instant) -> Result<Rc<Opened>, FrameError> {
 /// generator, waiting no later than `deadline`. A relative path is taken
 /// from the working directory.
 fn open_new(path: &Path, deadline: Instant) -> Result<Opened, FrameError> {
-    let url = std::path::absolute(path)
+    let asset = asset_of(path)?;
+    let track = load_track(&asset, path, deadline)?;
+    // SAFETY: a property read on a live asset whose tracks are loaded.
+    let duration = unsafe { asset.duration() };
+    // SAFETY: `asset` is a live asset; the generator retains it.
+    let generator = unsafe { AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset) };
+    // SAFETY: plain property setters on a generator no request uses yet.
+    unsafe {
+        generator.setAppliesPreferredTrackTransform(true);
+        generator.setRequestedTimeToleranceBefore(millis(TOLERANCE_MS));
+        generator.setRequestedTimeToleranceAfter(millis(TOLERANCE_MS));
+    }
+    Ok(Opened {
+        duration_ms: length_ms(duration),
+        track,
+        generator,
+    })
+}
+
+/// `path` as a file URL; a decode failure when it can't name one.
+fn file_url(path: &Path) -> Result<Retained<NSURL>, FrameError> {
+    std::path::absolute(path)
         .ok()
         .and_then(|absolute| NSURL::from_file_path(&absolute))
-        .ok_or_else(|| {
-            FrameError::Decode(format!("{} can't be named as a file", path.display()))
-        })?;
+        .ok_or_else(|| FrameError::Decode(format!("{} can't be named as a file", path.display())))
+}
+
+/// The asset of the file at `path`, its tracks not loaded yet.
+fn asset_of(path: &Path) -> Result<Retained<AVURLAsset>, FrameError> {
+    let url = file_url(path)?;
     // SAFETY: a file URL and no options.
-    let asset = unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) };
+    Ok(unsafe { AVURLAsset::URLAssetWithURL_options(&url, None) })
+}
+
+/// The first video track of `asset`, the file at `path`, its tracks loaded
+/// waiting no later than `deadline`; [`FrameError::NoVideo`] with none.
+fn load_track(asset: &AVURLAsset, path: &Path, deadline: Instant) -> Result<Track, FrameError> {
     let (send, answer) = mpsc::channel();
     let handler = RcBlock::new(
         move |tracks: *mut NSArray<AVAssetTrack>, error: *mut NSError| {
@@ -218,32 +258,227 @@ fn open_new(path: &Path, deadline: Instant) -> Result<Opened, FrameError> {
     // SAFETY: `AVMediaTypeVideo` is a constant AVFoundation defines on every
     // macOS it runs on.
     let video = unsafe { AVMediaTypeVideo }.ok_or(FrameError::Unsupported);
-    let track = video
+    video
         .and_then(|video| {
             // SAFETY: as in `frame_at`, the handler owns only `Send` state.
             unsafe { asset.loadTracksWithMediaType_completionHandler(video, &handler) };
             wait(&answer, deadline)
         })
         .and_then(identity)
-        .and_then(|track| track.ok_or(FrameError::NoVideo(path.to_owned())))?;
-    // SAFETY: a property read on a live asset whose tracks are loaded.
-    let duration = unsafe { asset.duration() };
+        .and_then(|track| track.ok_or(FrameError::NoVideo(path.to_owned())))
+}
+
+/// The length of `duration` in ms; 0 for one that isn't a finite time.
+fn length_ms(duration: CMTime) -> u64 {
     let finite = duration.flags.contains(CMTimeFlags::Valid)
         && !duration.flags.intersects(
             CMTimeFlags::PositiveInfinity | CMTimeFlags::NegativeInfinity | CMTimeFlags::Indefinite,
         );
-    // SAFETY: `asset` is a live asset; the generator retains it.
-    let generator = unsafe { AVAssetImageGenerator::assetImageGeneratorWithAsset(&asset) };
-    // SAFETY: plain property setters on a generator no request uses yet.
-    unsafe {
-        generator.setAppliesPreferredTrackTransform(true);
-        generator.setRequestedTimeToleranceBefore(millis(TOLERANCE_MS));
-        generator.setRequestedTimeToleranceAfter(millis(TOLERANCE_MS));
+    to_ms(duration.value, duration.timescale, finite)
+}
+
+/// See [`crate::join`].
+pub(crate) fn join(
+    segments: &[PathBuf],
+    out: &Path,
+    most_ms: Option<u64>,
+) -> Result<Joined, FrameError> {
+    autoreleasepool(|_| {
+        let deadline = Instant::now() + JOIN_TIMEOUT;
+        // SAFETY: an empty composition, owned and changed here only.
+        let composition = unsafe { AVMutableComposition::composition() };
+        let mut tracks = Vec::new();
+        let mut lengths = Vec::new();
+        let mut first: Option<Track> = None;
+        let joined = segments
+            .iter()
+            .enumerate()
+            .try_fold(0, |taken, (at, path)| {
+                let asset = asset_of(path).and_then(|asset| {
+                    load_track(&asset, path, deadline).map(|track| (asset, track))
+                });
+                asset
+                    .and_then(|(asset, track)| {
+                        turned_alike(*first.get_or_insert(track), track, at + 1).map(|()| asset)
+                    })
+                    .and_then(|asset| {
+                        let joining = (&*composition, &mut tracks);
+                        append(joining, &asset, (taken, most_ms))
+                    })
+                    .map(|(taken, whole)| {
+                        lengths.push(whole);
+                        taken
+                    })
+            });
+        joined
+            .and_then(|_| export(&composition, out, deadline))
+            .and_then(|()| probe(out))
+            .map(|info| Joined {
+                info,
+                segments_ms: lengths,
+            })
+    })
+}
+
+/// Whether segment `n`'s video `track` turns as the first segment's
+/// (`first`) does: a joined video plays every segment one way up, so one
+/// turned otherwise is refused, named.
+fn turned_alike(first: Track, track: Track, n: usize) -> Result<(), FrameError> {
+    match first.transform == track.transform {
+        true => Ok(()),
+        false => Err(FrameError::Decode(format!(
+            "segment {n} is turned differently from segment 1, and a joined video plays every \
+             segment one way up: make the segments the same way up"
+        ))),
     }
-    Ok(Opened {
-        duration_ms: to_ms(duration.value, duration.timescale, finite),
-        track,
-        generator,
+}
+
+/// `ms` as CoreMedia's signed count.
+fn ms_i64(ms: u64) -> i64 {
+    i64::try_from(ms).unwrap_or(i64::MAX)
+}
+
+/// The composition's tracks so far, one for each media type, by type.
+type Tracks = Vec<(Retained<AVMediaType>, Retained<AVMutableCompositionTrack>)>;
+
+/// Insert as much of each of `asset`'s tracks as the join takes, with
+/// `taken` ms joined before it and the join stopping at `most_ms`
+/// ([`share`]), at the end of `composition`, on its track of the same
+/// media type (`tracks`). How much is joined after it, and how long it
+/// is.
+fn append(
+    (composition, tracks): (&AVMutableComposition, &mut Tracks),
+    asset: &AVURLAsset,
+    (taken, most_ms): (u64, Option<u64>),
+) -> Result<(u64, u64), FrameError> {
+    // SAFETY: property reads on the composition only this call changes,
+    // and on an asset whose tracks are loaded.
+    let (end, duration, sources) =
+        unsafe { (composition.duration(), asset.duration(), asset.tracks()) };
+    let whole = length_ms(duration);
+    let part = share(whole, taken, most_ms);
+    let range = CMTimeRange {
+        start: millis(0),
+        duration: match part == whole {
+            true => duration,
+            false => millis(ms_i64(part)),
+        },
+    };
+    let sources = sources.to_vec().into_iter().filter(|_| part > 0);
+    sources
+        .map(|source| {
+            track_for((composition, tracks), &source).and_then(|target| {
+                // SAFETY: a loaded track of a live asset, inserted at the end
+                // of a composition track nothing else holds.
+                let inserted =
+                    unsafe { target.insertTimeRange_ofTrack_atTime_error(range, &source, end) };
+                inserted_answer(inserted.err().as_deref())
+            })
+        })
+        .collect::<Result<Vec<()>, FrameError>>()
+        .map(|_| (taken + part, whole))
+}
+
+/// The track of `composition` that takes `source`'s media type: the one
+/// in `tracks`, else a new one, turned as `source` is.
+fn track_for(
+    (composition, tracks): (&AVMutableComposition, &mut Tracks),
+    source: &AVAssetTrack,
+) -> Result<Retained<AVMutableCompositionTrack>, FrameError> {
+    // SAFETY: a property read on a live, loaded track.
+    let kind = unsafe { source.mediaType() };
+    if let Some((_, held)) = tracks.iter().find(|(held, _)| **held == *kind) {
+        return Ok(held.clone());
+    }
+    // SAFETY: a new track of a composition nothing else holds, with no
+    // preferred id (0 lets the composition pick one).
+    let made = unsafe { composition.addMutableTrackWithMediaType_preferredTrackID(&kind, 0) };
+    let refused = FrameError::Decode(format!("a joined video can't hold a {kind} track"));
+    made.ok_or(refused).inspect(|made| {
+        // SAFETY: plain property access on live tracks.
+        unsafe { made.setPreferredTransform(source.preferredTransform()) };
+        tracks.push((kind, made.clone()));
+    })
+}
+
+/// What inserting a range answered, as a result: done, or why not.
+fn inserted_answer(error: Option<&NSError>) -> Result<(), FrameError> {
+    match error {
+        None => Ok(()),
+        Some(error) => Err(failure(Some(error))),
+    }
+}
+
+/// Write `composition` at `out` with no re-encoding, waiting no later than
+/// `deadline`; a file already there is replaced.
+fn export(
+    composition: &AVMutableComposition,
+    out: &Path,
+    deadline: Instant,
+) -> Result<(), FrameError> {
+    let url = file_url(out)?;
+    // The session refuses to write over a file.
+    let _ = std::fs::remove_file(out);
+    // SAFETY: a constant AVFoundation defines, and a composition nothing
+    // changes from here on.
+    let session = unsafe {
+        AVAssetExportSession::exportSessionWithAsset_presetName(
+            composition,
+            AVAssetExportPresetPassthrough,
+        )
+    };
+    let none = FrameError::Decode("the system has no way to write these videos as one".to_owned());
+    session.ok_or(none).and_then(|session| {
+        // SAFETY: plain property setters on a session not started yet.
+        unsafe {
+            session.setOutputURL(Some(&url));
+            session.setOutputFileType(container(out));
+        }
+        let (send, answer) = mpsc::channel();
+        let handler = RcBlock::new(move || {
+            // The waiting side may have given up: nothing to tell then.
+            let _ = send.send(());
+        });
+        // SAFETY: the handler owns only a `Send` sender, so it may run on
+        // any queue.
+        unsafe { session.exportAsynchronouslyWithCompletionHandler(&handler) };
+        let done = wait(&answer, deadline);
+        // SAFETY: cancelling is always allowed: after the end it does
+        // nothing, after a timeout it stops the write. Then plain property
+        // reads.
+        let (status, error) = unsafe {
+            session.cancelExport();
+            (session.status(), session.error())
+        };
+        exported(done, status, error.as_deref())
+    })
+}
+
+/// The container a joined file is written in, by its name: QuickTime for
+/// a `.mov`, else MPEG-4.
+fn container(out: &Path) -> Option<&'static AVFileType> {
+    let mov = out
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mov"));
+    // SAFETY: constants AVFoundation defines.
+    unsafe {
+        match mov {
+            true => AVFileTypeQuickTimeMovie,
+            false => AVFileTypeMPEG4,
+        }
+    }
+}
+
+/// How an export ended, as an answer: the wait for it (`done`), then its
+/// `status` and `error`.
+fn exported(
+    done: Result<(), FrameError>,
+    status: AVAssetExportSessionStatus,
+    error: Option<&NSError>,
+) -> Result<(), FrameError> {
+    done.and_then(|()| match status == AVAssetExportSessionStatus::Completed {
+        true => Ok(()),
+        false => Err(failure(error)),
     })
 }
 

@@ -291,13 +291,16 @@ impl Service {
     }
 
     /// The agent creator's `resolved_models` input: the section, which its
-    /// design uses as evidence for each stage's model choices.
+    /// design uses as evidence for each stage's model choices, then the
+    /// parts longer than one request makes, with their segments
+    /// ([`crate::segments`]).
     pub(crate) fn resolved_models(&self) -> String {
-        self.media_text().unwrap_or_else(|| {
+        let section = self.media_text().unwrap_or_else(|| {
             "This project's kinds keep no media: every stage runs on a role list, named by its \
              `model_role` (defined, open, review, design, vision, fast)."
                 .to_string()
-        })
+        });
+        format!("{section}{}", self.segments_text())
     }
 }
 

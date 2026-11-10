@@ -32,7 +32,9 @@
 //! An animated part's frames ([`crate::animate`]) and a part's still
 //! pieces ([`crate::pieces`]) are handed back in staging folders of their
 //! own, and land as their jobs planned them: the frames as the part's
-//! sheet and index, each piece at its file, in the pieces' order.
+//! sheet and index, each piece at its file, in the pieces' order. A part
+//! its run made in segments and joined lands on the item and part it was
+//! joined for ([`joined`]).
 //!
 //! A new item is named after what its output is of: the name the run gave
 //! the file, else the subject of the request, else the kind, and never the
@@ -80,6 +82,7 @@ use crate::service::Service;
 mod animation;
 mod contract;
 mod cutout;
+mod joined;
 mod pieces;
 
 /// The extension of a file whose type names none.
@@ -171,6 +174,11 @@ impl Service {
             .as_ref()
             .and_then(|landing| landing.items.as_ref());
         let workspace = self.lander.find(&record.id);
+        // A joined part never lands as a file of its own, however this
+        // ends: its folder goes when this returns.
+        let _joined = workspace
+            .as_ref()
+            .map(|workspace| joined::Cleared(&workspace.dir));
         let (Some(plan), Some(run), Some(workspace), TaskStatus::Succeeded) =
             (plan, &record.run_id, &workspace, status)
         else {
@@ -222,6 +230,9 @@ impl Service {
             &outputs,
             (&mut result.notes, &mut misnamed, &mut checked),
         );
+        let (lines, joins) = self.land_joined(&landing, (&mut result.notes, &mut checked));
+        kept.extend(lines);
+        landed += joins;
         result.summary = restated(&result.summary, &misnamed);
         retyped(&mut result.outputs, &misnamed);
         // Fewer files than were asked for is said, never taken as done.
@@ -398,11 +409,14 @@ impl Service {
             (Some(sha256), true) => RunFile::Blob(sha256.clone()),
             _ => RunFile::Artifact(output.name.clone()),
         };
-        let fetched = self.backend.run_file(landing.run.to_string(), file);
-        let mut bytes = self
-            .runtime
-            .block_on(fetched)
-            .map_err(|error| format!("PolyWright couldn't fetch it: {error}"))?;
+        let fetch = || {
+            let fetched = self.backend.run_file(landing.run.to_string(), file);
+            let fetched = self.runtime.block_on(fetched);
+            fetched.map_err(|error| format!("PolyWright couldn't fetch it: {error}"))
+        };
+        // A joined part is in the copy already.
+        let joined = joined::staged(&landing.workspace.dir, output);
+        let mut bytes = joined.unwrap_or_else(fetch)?;
         // What the bytes are, whatever the run called them.
         let sniffed = landing.registry.sniff(&bytes);
         let mut mime = match sniffed.as_ref() {

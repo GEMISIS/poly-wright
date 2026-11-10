@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::tests::fixture;
-use crate::{frame_at, probe};
+use crate::{frame_at, join, probe};
 
 /// The pixel at `(x, y)` of `frame`.
 fn at(frame: &Frame, x: u32, y: u32) -> [u8; 4] {
@@ -188,4 +188,114 @@ fn milliseconds_are_valid_times() {
     let time = millis(1_500);
     assert_eq!((time.value, time.timescale), (1_500, 1_000));
     assert!(time.flags.contains(CMTimeFlags::Valid));
+}
+
+#[test]
+fn clips_join_cut_to_cut_into_one_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("joined.mp4");
+    let clip = fixture("red-blue.mp4");
+    let joined = join(&[clip.clone(), clip.clone()], &out, None).unwrap();
+    assert_eq!(
+        joined.info,
+        VideoInfo {
+            duration_ms: 4_000,
+            width: 64,
+            height: 48
+        }
+    );
+    // Each segment's length, read once as it was joined.
+    assert_eq!(joined.segments_ms, vec![2_000, 2_000]);
+    // Each segment's solid frames, in order, at its own time.
+    assert!(mostly(at(&frame_at(&out, 200, None).unwrap(), 32, 4), 0));
+    assert!(mostly(at(&frame_at(&out, 1_500, None).unwrap(), 32, 24), 2));
+    assert!(mostly(at(&frame_at(&out, 2_200, None).unwrap(), 32, 4), 0));
+    assert!(mostly(at(&frame_at(&out, 3_500, None).unwrap(), 32, 24), 2));
+    // A file there already is replaced.
+    let again = join(&[clip], &out, None).unwrap();
+    assert_eq!(again.info.duration_ms, 2_000);
+}
+
+#[test]
+fn a_join_stops_where_it_was_asked_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("joined.mov");
+    let clip = fixture("red-blue.mp4");
+    let joined = join(&[clip.clone(), clip.clone(), clip], &out, Some(3_000)).unwrap();
+    assert_eq!(joined.info.duration_ms, 3_000);
+    assert_eq!(joined.segments_ms, vec![2_000, 2_000, 2_000]);
+    assert!(mostly(at(&frame_at(&out, 2_200, None).unwrap(), 32, 4), 0));
+}
+
+#[test]
+fn a_segment_turned_otherwise_than_the_first_is_refused_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let joined = join(
+        &[fixture("red-blue.mp4"), fixture("rotated.mp4")],
+        &dir.path().join("joined.mp4"),
+        None,
+    );
+    let Err(FrameError::Decode(why)) = joined else {
+        panic!("{joined:?}");
+    };
+    assert!(why.starts_with("segment 2 is turned differently"), "{why}");
+    assert!(!dir.path().join("joined.mp4").exists());
+    // Two turned alike join.
+    let rotated = fixture("rotated.mp4");
+    let alike = join(&[rotated.clone(), rotated], &dir.path().join("r.mp4"), None).unwrap();
+    assert_eq!((alike.info.width, alike.info.height), (48, 64));
+}
+
+#[test]
+fn a_sound_is_no_video_to_join() {
+    let dir = tempfile::tempdir().unwrap();
+    let sound = fixture("silence.m4a");
+    let joined = join(
+        &[fixture("red-blue.mp4"), sound.clone()],
+        &dir.path().join("joined.mp4"),
+        None,
+    );
+    assert_eq!(joined, Err(FrameError::NoVideo(sound)));
+}
+
+#[test]
+fn a_join_written_nowhere_fails_with_the_systems_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("no-such-folder").join("joined.mp4");
+    let joined = join(&[fixture("red-blue.mp4")], &out, None);
+    assert!(matches!(joined, Err(FrameError::Decode(_))), "{joined:?}");
+    let unnamed = join(&[fixture("red-blue.mp4")], Path::new(""), None);
+    assert_eq!(
+        unnamed,
+        Err(FrameError::Decode(" can't be named as a file".to_owned()))
+    );
+}
+
+#[test]
+fn a_joined_file_is_quicktime_for_a_mov_and_mpeg4_otherwise() {
+    let mov = container(Path::new("a.MOV")).unwrap();
+    let mp4 = container(Path::new("a.mp4")).unwrap();
+    assert_ne!(mov, mp4);
+    assert_eq!(container(Path::new("plain")), Some(mp4));
+}
+
+#[test]
+fn an_export_or_insert_says_how_it_ended() {
+    let error = NSError::new(7, objc2_foundation::ns_string!("joining"));
+    assert_eq!(inserted_answer(None), Ok(()));
+    assert!(matches!(
+        inserted_answer(Some(&error)),
+        Err(FrameError::Decode(_))
+    ));
+    let done = AVAssetExportSessionStatus::Completed;
+    assert_eq!(exported(Ok(()), done, None), Ok(()));
+    assert_eq!(
+        exported(Err(FrameError::TimedOut), done, None),
+        Err(FrameError::TimedOut)
+    );
+    let failed = AVAssetExportSessionStatus::Failed;
+    assert!(matches!(
+        exported(Ok(()), failed, Some(&error)),
+        Err(FrameError::Decode(_))
+    ));
 }

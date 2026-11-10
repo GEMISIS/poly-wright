@@ -501,6 +501,7 @@ impl Service {
             produces,
         };
         issues.extend(kind_issues(&specialist, &kinds));
+        issues.extend(self.segment_issues(&specialist, &kinds));
         Ok(Design {
             routing:
                 "Stage model choices are declared in the blueprint and run in their listed order."

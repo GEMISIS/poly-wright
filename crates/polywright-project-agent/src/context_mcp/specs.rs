@@ -10,8 +10,8 @@
 use serde_json::{Value, json};
 
 use super::{
-    ITEM_FORMS, LOOK_TOOL, NO_PLAN_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL, WRITTEN_TOOL,
-    tool_name,
+    ITEM_FORMS, JOIN_TOOL, LOOK_TOOL, NO_PLAN_TOOL, PANEL_TOOLS, READ_TOOLS, REPLACE_TOOL,
+    WRITTEN_TOOL, tool_name,
 };
 
 /// What `find_items`'s `kind` names.
@@ -235,6 +235,7 @@ fn every_spec() -> Vec<Value> {
         json!({"name": NO_PLAN_TOOL, "description": "Plan no panel, saying why: the kinds the request needs that the project keeps none of (the model designer adds kinds), or none when the panels it asks for exist already. Then end your turn.", "inputSchema": object(json!({"missing_kinds": {"type": "array", "items": {"type": "string"}, "description": "The ids of the kinds needed and missing, each a short lower-case kind id such as \"level\" or \"tile_set\" and nothing else; empty when there is nothing to add. What each holds (its fields) goes in why."}, "why": {"type": "string", "description": "Why, in a sentence, with what each missing kind holds."}}), &["missing_kinds", "why"])}),
         json!({"name": WRITTEN_TOOL, "description": "Whether a panel writer's answer names a panel this run wrote: {\"ok\"}, or {\"ok\": false, \"reason\"} with what to do. The writer's stage runs it on its answer.", "inputSchema": object(json!({"submission": {"type": "string", "description": "The writer's answer, as JSON text."}}), &["submission"])}),
         json!({"name": LOOK_TOOL, "description": "Have PolyWright draw a panel you wrote, with the project's items and with none, and judge its screenshots: the verdict, with what blocks it and what would only polish it. Once per panel.", "inputSchema": object(json!({"panel": {"type": "string", "description": "The panel's id."}, "brief": {"type": "string", "description": "What the panel is for, from your brief."}}), &["panel", "brief"])}),
+        json!({"name": JOIN_TOOL, "description": "Join the segments this run made of an item's sound or clip (each by its sha256, in order, as context_list lists the segments region) into the part's one file, at the length its spec asks: a sound as one WAV with a short crossfade at each seam, a clip cut to cut. The joined file lands as the part when the run ends. Answers each segment's length and each seam.", "inputSchema": object(json!({"item": key(), "slot": slot(), "segments": {"type": "array", "items": {"type": "string"}, "description": "Each segment's sha256, in the order they play."}}), &["item", "slot", "segments"])}),
     ]
 }
 

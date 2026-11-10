@@ -4,8 +4,10 @@
 //! - [`probe`] reads a video's length and display size.
 //! - [`frame_at`] decodes the frame shown at a time, as straight
 //!   (unpremultiplied) RGBA8, optionally scaled down to fit a box.
+//! - [`join`] writes several videos, one after another, as one file, cut
+//!   to cut: no frame is decoded or re-encoded (a passthrough export).
 //!
-//! Both are synchronous and can take a while (a decoder may have to start
+//! All are synchronous and can take a while (a decoder may have to start
 //! from the previous keyframe), so call them off any UI thread. Each waits
 //! on the system at most [`TIMEOUT`] in all. They keep no frames, only the
 //! last few files each thread opened, so scrubbing one video doesn't open
@@ -46,6 +48,11 @@ use other as backend;
 /// step together (loading the tracks, generating the image), before it
 /// fails with [`FrameError::TimedOut`].
 pub const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The longest one [`join`] may wait on the system, every step together
+/// (loading each video, writing the joined file), before it fails with
+/// [`FrameError::TimedOut`].
+pub const JOIN_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The most pixels a decoded frame may hold, 8K (8192 by 4320): about
 /// 140 MB of RGBA. A bigger frame is a [`FrameError::Decode`], never an
@@ -134,6 +141,49 @@ pub fn frame_at(
 ) -> Result<Frame, FrameError> {
     exists(path)?;
     backend::frame_at(path, at_ms, max_size)
+}
+
+/// What [`join`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Joined {
+    /// The joined file's length and display size.
+    pub info: VideoInfo,
+    /// How long each segment it read runs, in ms, in order.
+    pub segments_ms: Vec<u64>,
+}
+
+/// The videos at `segments`, in their order, written one after another
+/// as one file at `out` (QuickTime for a `.mov`, else MPEG-4), cut to cut
+/// and never re-encoded: its length and display size, and each segment's
+/// length. Every segment's video must be turned one way. With `most_ms`, the
+/// joined file stops there: the last segment it reaches is cut short, and
+/// any after it are left out. A file already at `out` is replaced.
+///
+/// # Errors
+///
+/// [`FrameError::Decode`] with no segments, or when the system can't read
+/// one or write the joined file (two segments in formats one file can't
+/// hold together, a segment turned otherwise than the first, a folder that
+/// isn't there); [`FrameError::NotFound`] for
+/// a segment that isn't there, [`FrameError::NoVideo`] for one with no
+/// video track, [`FrameError::TimedOut`] past [`JOIN_TIMEOUT`],
+/// [`FrameError::Unsupported`] off macOS.
+pub fn join(segments: &[PathBuf], out: &Path, most_ms: Option<u64>) -> Result<Joined, FrameError> {
+    if segments.is_empty() {
+        return Err(FrameError::Decode("there are no videos to join".to_owned()));
+    }
+    segments.iter().try_for_each(|segment| exists(segment))?;
+    backend::join(segments, out, most_ms)
+}
+
+/// How much of a segment `length_ms` long a join takes when `taken_ms` are
+/// joined before it and the joined file stops at `most_ms`: all of it,
+/// what is left to the stop, or none once it is reached.
+#[cfg(any(target_os = "macos", test))]
+fn share(length_ms: u64, taken_ms: u64, most_ms: Option<u64>) -> u64 {
+    most_ms.map_or(length_ms, |most| {
+        length_ms.min(most.saturating_sub(taken_ms))
+    })
 }
 
 /// [`FrameError::NotFound`] unless there is a file at `path`.

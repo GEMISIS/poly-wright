@@ -39,7 +39,7 @@ fn a_model_is_checked_kind_by_kind() {
 }
 
 #[test]
-fn a_sound_longer_than_the_desk_s_ceiling_is_refused_at_its_seconds() {
+fn a_sound_longer_than_the_desk_s_ceiling_joined_is_refused_at_its_seconds() {
     use polywright_core::capability::limits::Ceiling;
     let known = [Ceiling {
         mime: "audio/*".to_string(),
@@ -55,7 +55,8 @@ fn a_sound_longer_than_the_desk_s_ceiling_is_refused_at_its_seconds() {
         let args = json!({"model": {"kinds": [track(seconds)]}});
         check_model(&serde_json::from_value(args).unwrap(), &known, &[])
     };
-    let refused = check(60);
+    // Ten segments of 30.8 s make 308 s: past that, refused.
+    let refused = check(400);
     assert_eq!(refused["ok"], false, "{refused}");
     assert!(
         refused["problems"][0]
@@ -64,8 +65,9 @@ fn a_sound_longer_than_the_desk_s_ceiling_is_refused_at_its_seconds() {
             .contains("/parts/0/spec/seconds")
     );
     assert_eq!(check(30), json!({"ok": true, "problems": [], "kinds": 1}));
+    assert_eq!(check(60), json!({"ok": true, "problems": [], "kinds": 1}));
     // The whole answer is held to it too.
-    let args = json!({"submission": json!({"verdict": "approve", "kinds": [track(60)],
+    let args = json!({"submission": json!({"verdict": "approve", "kinds": [track(400)],
                                            "findings": []}).to_string()});
     let refused = check_model(&serde_json::from_value(args).unwrap(), &known, &[]);
     assert_eq!(refused["ok"], false);
