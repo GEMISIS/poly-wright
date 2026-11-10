@@ -170,3 +170,112 @@ fn numbers_are_integers_when_they_are_whole() {
     assert_eq!(number_json(f64::NAN), json!(null));
     assert_eq!(number_json(1.0e20), json!(1.0e20));
 }
+
+#[test]
+fn a_list_of_simple_objects_is_rows_and_anything_deeper_is_not() {
+    // Live run 2026-11-10: a tile sheet's tiles, each a name, a shape and
+    // a look.
+    let fields = from_schema(&json!({"properties": {
+        "tiles": {"type": "array", "description": "In sheet order", "items": {
+            "type": "object", "title": "Tile",
+            "required": ["name", "shape"],
+            "properties": {
+                "look": {"type": "string", "description": "In a sentence"},
+                "shape": {"enum": ["fill", "subject"]},
+                "name": {"type": "string"}
+            }
+        }},
+        "everything": {"type": "array", "items": {"type": "object", "properties": {
+            "a": {"type": "string"}, "b": {"enum": [1]}, "c": {"type": "number"},
+            "d": {"type": "integer"}, "e": {"type": "boolean"},
+            "f": {"type": "array", "items": {"type": "string"}},
+            "g": {"type": "array", "items": {"enum": ["x"]}}
+        }}},
+        "nested": {"type": "array", "items": {"type": "object", "properties": {
+            "inner": {"type": "object", "properties": {"x": {"type": "string"}}}
+        }}},
+        "linked": {"type": "array", "items": {"type": "object", "properties": {
+            "who": {"type": "string", "format": "ref:person"}
+        }}},
+        "numbers": {"type": "array", "items": {"type": "integer"}},
+        "untyped": {"type": "array", "items": {"properties": {"x": {"type": "string"}}}}
+    }}));
+    let tiles = by_key(&fields, "tiles");
+    assert_eq!(tiles.help.as_deref(), Some("In sheet order"));
+    assert_eq!(tiles.each.as_deref(), Some("Tile"));
+    let FieldKind::Rows(columns) = tiles.kind else {
+        panic!("rows");
+    };
+    let keys: Vec<&str> = columns.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["name", "shape", "look"]);
+    assert_eq!(columns[0].pointer, "/name");
+    assert!(columns[0].required && columns[1].required && !columns[2].required);
+    assert_eq!(columns[2].help.as_deref(), Some("In a sentence"));
+    let FieldKind::Rows(columns) = by_key(&fields, "everything").kind else {
+        panic!("rows");
+    };
+    assert_eq!(columns.len(), 7);
+    for key in ["nested", "linked", "numbers", "untyped"] {
+        assert_eq!(by_key(&fields, key).kind, FieldKind::Unsupported, "{key}");
+    }
+}
+
+#[test]
+fn only_simple_kinds_are_cells() {
+    let item = FieldKind::Item {
+        kind: "x".into(),
+        many: false,
+        link: false,
+    };
+    for kind in [
+        item,
+        FieldKind::Object(Vec::new()),
+        FieldKind::Rows(Vec::new()),
+        FieldKind::Unsupported,
+    ] {
+        assert!(!kind.is_cell(), "{kind:?}");
+    }
+    assert!(FieldKind::Chips(Vec::new()).is_cell());
+}
+
+#[test]
+fn a_rows_name_is_its_items_title_or_a_plain_plural_less_its_s() {
+    assert_eq!(row_noun("Tiles", None).as_deref(), Some("tile"));
+    assert_eq!(row_noun("Whatever", Some("Tile")).as_deref(), Some("tile"));
+    // Never a wrong word: "Status" is no "statu", nor "Movies" a "movy".
+    for label in [
+        "Status",
+        "Glass",
+        "Axis",
+        "Series",
+        "Movies",
+        "Entities",
+        "Boxes",
+        "Batches",
+        "Wishes",
+        "Houses",
+        "Data",
+        "Tiles to draw",
+    ] {
+        assert_eq!(row_noun(label, None), None, "{label}");
+    }
+    assert_eq!(count_rows(3, "Tiles", None), "3 tiles");
+    assert_eq!(count_rows(1, "Tiles", None), "1 tile");
+    assert_eq!(count_rows(3, "Tiles to draw", None), "3 Tiles to draw");
+    assert_eq!(count_rows(2, "Cast", Some("Person")), "2 persons");
+    assert_eq!(count_of(0, "entity"), "0 entities");
+}
+
+#[test]
+fn a_list_of_objects_in_a_nested_object_stays_read_only() {
+    let fields = from_schema(
+        &json!({"properties": {"home": {"type": "object", "properties": {
+            "rooms": {"type": "array", "items": {"type": "object",
+                "properties": {"name": {"type": "string"}}}}
+        }}}}),
+    );
+    let FieldKind::Object(children) = &fields[0].kind else {
+        panic!("an object");
+    };
+    assert_eq!(children[0].kind, FieldKind::Unsupported);
+}

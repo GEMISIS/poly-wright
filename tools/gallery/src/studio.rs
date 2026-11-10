@@ -414,7 +414,11 @@ pub fn downloads(m: &Model) {
         ("roadmap.md", 96_000),
     ];
     for (name, size) in files {
-        m.create("download", &name.replace('.', "-"), json!({"name": name, "size": size}));
+        m.create(
+            "download",
+            &name.replace('.', "-"),
+            json!({"name": name, "size": size}),
+        );
     }
 }
 

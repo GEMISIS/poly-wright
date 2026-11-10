@@ -476,9 +476,7 @@ fn limit_corrected(stage: &mut Stage) {
         model: "lyria-3-clip-preview".to_string(),
         seconds: Some(45.0),
         source: LimitSource::Corrected {
-            source_url: Some(
-                "https://ai.google.dev/gemini-api/docs/music-generation".to_string(),
-            ),
+            source_url: Some("https://ai.google.dev/gemini-api/docs/music-generation".to_string()),
         },
     };
     let documented = MediaLimit {
@@ -489,7 +487,12 @@ fn limit_corrected(stage: &mut Stage) {
         },
     };
     media_limits(stage, vec![corrected, documented], true);
-    type_into(stage, Role::TextInput, "Seconds veo-3.1-lite makes at most", "6");
+    type_into(
+        stage,
+        Role::TextInput,
+        "Seconds veo-3.1-lite makes at most",
+        "6",
+    );
 }
 
 fn settings_advanced(stage: &mut Stage) {

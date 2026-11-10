@@ -3,6 +3,12 @@
 //! array and ref properties), or, for a kind with no schema, guessed from
 //! the item's own values so every kind still renders. Pure and unit-tested
 //! without a window.
+//!
+//! A list of objects whose properties are all simple ([`FieldKind::Rows`])
+//! is a field too (at the top of the item, not in a nested object), edited
+//! as rows: live run 2026-11-10's tile set could
+//! not have its tiles entered, its form showed them as an empty line and
+//! the agent then refused the set for having none.
 
 use panel_spec::schema::LINK_MARK;
 pub use panel_spec::schema::humanize;
@@ -40,8 +46,31 @@ pub enum FieldKind {
     },
     /// A nested object's fields (one level deep).
     Object(Vec<Field>),
+    /// A list of objects, edited as rows: these are its columns, each a
+    /// property of an element (its pointer is relative to the element),
+    /// and each one of the kinds a cell can edit ([`FieldKind::is_cell`]).
+    /// A tile sheet's tiles, each a name, a shape and a look.
+    Rows(Vec<Field>),
     /// Something the form can't edit; it is shown as it is.
     Unsupported,
+}
+
+impl FieldKind {
+    /// Whether a value of this kind is edited in one cell of a row: text,
+    /// a choice, a number, a toggle or a list of strings or chips, not an
+    /// item, an object or more rows.
+    pub fn is_cell(&self) -> bool {
+        matches!(
+            self,
+            Self::Text
+                | Self::Choice(_)
+                | Self::Number
+                | Self::Integer
+                | Self::Bool
+                | Self::Strings
+                | Self::Chips(_)
+        )
+    }
 }
 
 /// One form field.
@@ -73,6 +102,12 @@ pub struct Field {
     /// What it holds while the item holds nothing for it: its schema's
     /// `default`, such as a part's spec value its kind gives every item.
     pub default: Option<Value>,
+    /// What one element of it is called, when it is a list: its items'
+    /// `title` ("Tile").
+    pub each: Option<String>,
+    /// Whether its object's schema lists it as `required`: a row added to
+    /// a [`FieldKind::Rows`] list starts with it.
+    pub required: bool,
 }
 
 /// A text field whose `maxLength` is over this many characters is multiline.
@@ -107,6 +142,8 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             unit: None,
             slider: false,
             default: None,
+            each: None,
+            required: false,
         })
         .collect()
 }
@@ -114,6 +151,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
 /// The fields of the object `schema` at `pointer`, `depth` levels down.
 fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
     let empty = Map::new();
+    let required = names(schema, "required");
     let properties = schema
         .get("properties")
         .and_then(Value::as_object)
@@ -158,6 +196,11 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                 min,
                 max,
                 default: property.get("default").cloned(),
+                each: property
+                    .pointer("/items/title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                required: required.contains(&key.as_str()),
                 pointer: at,
             }
         })
@@ -168,15 +211,8 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
 /// schema's `x-order` (a list of names) first, then the `required` ones in
 /// the order they are listed, then the rest by name.
 fn ordered<'a>(schema: &Value, properties: &'a Map<String, Value>) -> Vec<(&'a String, &'a Value)> {
-    let names = |key: &str| -> Vec<&str> {
-        schema
-            .get(key)
-            .and_then(Value::as_array)
-            .map(|items| items.iter().filter_map(Value::as_str).collect())
-            .unwrap_or_default()
-    };
-    let mut first: Vec<&str> = names("x-order");
-    first.extend(names("required"));
+    let mut first: Vec<&str> = names(schema, "x-order");
+    first.extend(names(schema, "required"));
     let mut out: Vec<(&String, &Value)> = Vec::new();
     for name in first {
         let seen = out.iter().any(|(key, _)| key.as_str() == name);
@@ -190,6 +226,15 @@ fn ordered<'a>(schema: &Value, properties: &'a Map<String, Value>) -> Vec<(&'a S
         }
     }
     out
+}
+
+/// The names `schema` lists under `key` (its `required` or `x-order`).
+fn names<'a>(schema: &'a Value, key: &str) -> Vec<&'a str> {
+    schema
+        .get(key)
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
 }
 
 /// The plural of a noun phrase, for "No brand assets yet": its last word
@@ -209,6 +254,44 @@ pub fn plural(words: &str) -> String {
         return format!("{stem}ies");
     }
     format!("{words}s")
+}
+
+/// Endings of a word in "s" whose "s" is not a plural's to strip
+/// ("Status", "Glass", "Axis", "Series"), or whose singular is not the
+/// word less its "s" ("Entities", "Boxes", "Batches", "Houses").
+const NOT_A_PLAIN_S: [&str; 8] = ["ss", "us", "is", "ies", "xes", "ches", "shes", "ses"];
+
+/// What one row of a list labelled `label` is called, lowercase, for "Add
+/// tile": its items' `title` (`each`); else, when the label is one word in
+/// a plain plural "s", the word without it ("Tiles" is "tile"); else none,
+/// and the caller says "row". Conservative: a wrong word is worse than a
+/// plain one.
+pub fn row_noun(label: &str, each: Option<&str>) -> Option<String> {
+    if let Some(title) = each {
+        return Some(title.to_lowercase());
+    }
+    let lower = label.to_lowercase();
+    let plain = !lower.contains(' ')
+        && lower.ends_with('s')
+        && !NOT_A_PLAIN_S.iter().any(|tail| lower.ends_with(tail));
+    plain.then(|| lower.trim_end_matches('s').to_owned())
+}
+
+/// How many `rows` a list labelled `label` holds: "3 tiles" by its row's
+/// name ([`row_noun`]), else by the label as it is ("3 Tiles to draw").
+pub fn count_rows(rows: usize, label: &str, each: Option<&str>) -> String {
+    match row_noun(label, each) {
+        Some(noun) => count_of(rows, &noun),
+        None => format!("{rows} {label}"),
+    }
+}
+
+/// How many `rows` a list of `noun`s holds, as "1 tile" or "6 tiles".
+pub fn count_of(rows: usize, noun: &str) -> String {
+    match rows {
+        1 => format!("1 {noun}"),
+        _ => format!("{rows} {}", plural(noun)),
+    }
 }
 
 /// Whether a number is a slider: it asked for one and has a range to slide
@@ -275,6 +358,14 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
             link,
         };
     }
+    // Rows only at the top: a table needs a line of the form to itself,
+    // which a nested object's column can't give it.
+    if depth == 0
+        && type_name == Some("array")
+        && let Some(columns) = property.get("items").and_then(row_columns)
+    {
+        return FieldKind::Rows(columns);
+    }
     match type_name {
         Some("string") => FieldKind::Text,
         Some("number") => FieldKind::Number,
@@ -286,6 +377,18 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
         Some("object") if depth == 0 => FieldKind::Object(object_fields(property, pointer, 1)),
         _ => FieldKind::Unsupported,
     }
+}
+
+/// The columns of a list whose elements are the object `items`: its
+/// properties, when there are some and each is edited in a cell
+/// ([`FieldKind::is_cell`]); `None` for anything deeper.
+fn row_columns(items: &Value) -> Option<Vec<Field>> {
+    if items.get("type")? != "object" {
+        return None;
+    }
+    let columns = object_fields(items, "", 1);
+    let cells = !columns.is_empty() && columns.iter().all(|column| column.kind.is_cell());
+    cells.then_some(columns)
 }
 
 /// A JSON value as the text a person reads: a string as itself, a list of

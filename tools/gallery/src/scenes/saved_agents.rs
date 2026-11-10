@@ -4,10 +4,10 @@
 //! installed one removed.
 
 use egui_kittest::kittest::Queryable;
+use polywright_core::Event;
 use polywright_core::agent_page::{AgentPage, AgentPageEvent};
 use polywright_core::saved_agents::{LeviathCopy, NameTaken};
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
-use polywright_core::Event;
 
 use super::agent_page::{agents_page, listed, runs, video_maker};
 use super::{Launch, Scene};
