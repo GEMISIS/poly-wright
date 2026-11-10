@@ -235,7 +235,10 @@ fn select_first(cx: &PackCx<'_>) -> String {
         .and_then(|name| cx.decls.get(name))
         .and_then(|decl| decl.kind.as_deref());
     match kind {
-        Some(kind) => format!("Select a {} first", humanize(kind).to_lowercase()),
+        Some(kind) => format!(
+            "Select {} first",
+            crate::states::with_article(&humanize(kind).to_lowercase())
+        ),
         None => SELECT_ONE.to_owned(),
     }
 }

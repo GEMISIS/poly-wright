@@ -25,10 +25,24 @@ pub const NOT_COMPUTED_HINT: &str = "This takes a while to work out. Press Refre
 pub const REFRESH: &str = "Refresh";
 
 /// The hint for a selection-fed binding with nothing selected:
-/// "Select a brand asset" for a selection of kind `brand_asset`.
+/// "Select a brand asset" for a selection of kind `brand_asset`, "Select
+/// an enemy" for `enemy`.
 pub fn select_hint(name: &str, kind: Option<&str>) -> String {
     let what = kind.unwrap_or(name).replace(['_', '-', '.'], " ");
-    format!("Select a {}", what.trim().to_lowercase())
+    format!("Select {}", with_article(&what.trim().to_lowercase()))
+}
+
+/// `noun` after its indefinite article, by its first letter's sound, simply:
+/// "an enemy", "a sprite", "a unit", "an upgrade".
+pub fn with_article(noun: &str) -> String {
+    let lower = noun.to_lowercase();
+    let sounds_like_a_consonant = ["uni", "use", "usu", "uti", "eu", "one"];
+    let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u'])
+        && !sounds_like_a_consonant
+            .iter()
+            .any(|start| lower.starts_with(start));
+    let article = if vowel { "an" } else { "a" };
+    format!("{article} {noun}")
 }
 
 /// A quiet, centered line of text for an empty view.
