@@ -160,16 +160,26 @@ fn columns_share_the_room_and_scroll_when_there_is_too_little() {
     }}}));
     let least: Vec<f32> = columns.iter().map(least_width).collect();
     assert_eq!(least, [120.0, 110.0, 80.0, 44.0, 160.0, 120.0]);
-    let (widths, scroll) = column_widths(&columns, 300.0);
+    let (widths, scroll) = column_widths(&columns, &least, 300.0);
     assert!(scroll);
     assert_eq!(widths, least);
     let used: f32 = least.iter().sum::<f32>() + GUTTER * 6.0 + ACTIONS;
-    // 140 over: by weight 2, 0, 0, 0, 2, 3 of 7.
-    let (widths, scroll) = column_widths(&columns, used + 140.0);
+    // 140 over, nothing wanted beyond the least: by weight 2, 0, 0, 0, 2,
+    // 3 of 7.
+    let (widths, scroll) = column_widths(&columns, &least, used + 140.0);
     assert!(!scroll);
     assert_eq!(widths, [160.0, 110.0, 80.0, 44.0, 200.0, 180.0]);
+    // The last text wants 100 more: it gets it, the 40 left by weight.
+    let mut want = least.clone();
+    want[5] += 100.0;
+    let (widths, _) = column_widths(&columns, &want, used + 140.0);
+    assert_eq!(widths[5], 120.0 + 100.0 + 40.0 * 3.0 / 7.0);
+    // Wanting more than is over, the first and last share it by want.
+    want[0] += 300.0;
+    let (widths, _) = column_widths(&columns, &want, used + 140.0);
+    assert_eq!([widths[0], widths[1], widths[5]], [225.0, 110.0, 155.0]);
     // Numbers alone keep their least.
-    let (widths, _) = column_widths(&columns[2..3], 1000.0);
+    let (widths, _) = column_widths(&columns[2..3], &least[2..3], 1000.0);
     assert_eq!(widths, [80.0]);
 }
 

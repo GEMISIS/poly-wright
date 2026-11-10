@@ -114,24 +114,67 @@ fn weight(column: &Field) -> f32 {
 }
 
 /// The widths of `columns` in `room`, with [`GUTTER`] between them and
-/// the buttons ([`ACTIONS`]) after: each its least, sharing what is over
-/// by weight. With no room for their least, they keep it and the table
-/// scrolls sideways (the second value), so a narrow pane still reads.
-pub fn column_widths(columns: &[Field], room: f32) -> (Vec<f32>, bool) {
+/// the buttons ([`ACTIONS`]) after. Each gets its least, then what its
+/// values `want` beyond it (the longest look, not the shortest name: at
+/// 960 points a tile's look was cut off while its name had room to
+/// spare), all of it when there is room, else each a share by how much it
+/// wants; what is still over is shared by weight. With no room for their
+/// least, they keep it and the table scrolls sideways (the second value),
+/// so a narrow pane still reads.
+pub fn column_widths(columns: &[Field], want: &[f32], room: f32) -> (Vec<f32>, bool) {
     let least: Vec<f32> = columns.iter().map(least_width).collect();
     let used = least.iter().sum::<f32>() + GUTTER * columns.len() as f32 + ACTIONS;
     let over = room - used;
     if over < 0.0 {
         return (least, true);
     }
+    let short: Vec<f32> = least
+        .iter()
+        .zip(want)
+        .map(|(least, want)| (want - least).max(0.0))
+        .collect();
+    let wanted: f32 = short.iter().sum();
+    if wanted > over {
+        let share = over / wanted;
+        let widths = least
+            .iter()
+            .zip(&short)
+            .map(|(l, s)| l + s * share)
+            .collect();
+        return (widths, false);
+    }
     // With nothing to share it, the room over is left after the buttons.
+    let left = over - wanted;
     let total = columns.iter().map(weight).sum::<f32>().max(1.0);
     let widths = least
         .iter()
+        .zip(&short)
         .zip(columns)
-        .map(|(width, column)| width + over * weight(column) / total)
+        .map(|((least, short), column)| least + short + left * weight(column) / total)
         .collect();
     (widths, false)
+}
+
+/// How wide each of `columns` wants to be to show its values in `rows`
+/// whole: the widest one's text and the field's padding for text, its
+/// least ([`least_width`]) for anything else.
+fn wants(ui: &Ui, columns: &[Field], rows: &[Value]) -> Vec<f32> {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let padding = ui.spacing().button_padding.x * 2.0 + 8.0;
+    columns
+        .iter()
+        .map(|column| {
+            let least = least_width(column);
+            match column.kind {
+                FieldKind::Text => rows
+                    .iter()
+                    .filter_map(|row| row.get(&column.key).and_then(Value::as_str))
+                    .map(|text| crate::fit::natural(ui, text, font.clone()) + padding)
+                    .fold(least, f32::max),
+                _ => least,
+            }
+        })
+        .collect()
 }
 
 /// What a row's button does.
@@ -217,7 +260,8 @@ impl Grid<'_> {
             // The name sits on its header as a field's on its input.
             ui.spacing_mut().item_spacing.y = theme.label_gap;
             ui.label(RichText::new(&field.label).color(theme.text));
-            let (widths, scroll) = column_widths(columns, ui.available_width());
+            let want = wants(ui, columns, rows);
+            let (widths, scroll) = column_widths(columns, &want, ui.available_width());
             let table = Table {
                 theme,
                 id,
