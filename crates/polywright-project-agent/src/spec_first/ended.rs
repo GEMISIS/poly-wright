@@ -44,20 +44,40 @@ pub(crate) const REPORT_LEAD: &str =
 /// The report whoever asked for `pending`'s part hears when its plan
 /// `record` ends without starting it: what happened (`why` the next step
 /// couldn't start, when it couldn't), what was asked, each answer's
-/// problems, and what to do now.
+/// problems, and what to do now: values saved and a part blocked say so,
+/// and name the block; values never saved are the item's to fill.
 pub(crate) fn report_text(record: &TaskRecord, pending: &Pending, why: Option<&str>) -> String {
     let (item, slot) = (&pending.item, &pending.slot);
     let values = words(&pending.params);
-    let happened = match (why, &pending.outcome) {
-        (Some(why), _) => format!("what came next couldn't start: {why}"),
-        (None, Some(Outcome::Unsaved(why))) => format!("its answer couldn't be saved: {why}"),
-        (None, Some(Outcome::Refused(_))) => format!(
-            "{} answers broke the spec, so planning stopped",
-            pending.plans.len()
+    let fill = format!(
+        "Nothing more is sent for it. Fill {item}'s {values} on the item (a panel's fields, or \
+         ask the Project Agent to), then ask for its {slot} again."
+    );
+    let (happened, now) = match (why, &pending.outcome) {
+        (Some(why), Some(Outcome::Saved(_))) => (
+            format!("they were saved on the item, but making its {slot} couldn't start: {why}"),
+            format!(
+                "The planned {values} are kept on the item. Once that is resolved, ask for its \
+                 {slot} again: nothing is planned again."
+            ),
         ),
-        _ => format!(
-            "the plan ended without an answer ({})",
-            crate::context::status_label(&record.status)
+        (Some(why), _) => (format!("what came next couldn't start: {why}"), fill),
+        (None, Some(Outcome::Unsaved(why))) => {
+            (format!("its answer couldn't be saved: {why}"), fill)
+        }
+        (None, Some(Outcome::Refused(_))) => (
+            format!(
+                "{} answers broke the spec, so planning stopped",
+                pending.failures.len()
+            ),
+            fill,
+        ),
+        _ => (
+            format!(
+                "the plan ended without an answer ({})",
+                crate::context::status_label(&record.status)
+            ),
+            fill,
         ),
     };
     let mut parts = vec![format!(
@@ -82,28 +102,31 @@ pub(crate) fn report_text(record: &TaskRecord, pending: &Pending, why: Option<&s
             .collect();
         parts.push(format!("{what}\n{}", lines.join("\n")));
     }
-    parts.push(format!(
-        "Nothing more is sent for it. Fill {item}'s {values} on the item (a panel's fields, or \
-         ask the Project Agent to), then ask for its {slot} again."
-    ));
+    parts.push(now);
     parts.join("\n\n")
 }
 
 impl Service {
     /// `record` ended: when it is a plan task, start what it stood in for,
     /// send it again, or report, as the module docs say.
+    /// A plan started again because its models were gone ends quietly:
+    /// the plan that took it on goes on. The plan is let go only once what
+    /// follows has started (or been reported), so a panel button's press
+    /// stays claimed across the hand-off.
     pub(crate) fn plan_ended(self: &Arc<Self>, record: &mut TaskRecord) {
-        let Some((pending, caller)) = self.spec_plans().take(&record.id) else {
+        let plans = self.spec_plans();
+        let Some((pending, caller)) = plans.take(&record.id) else {
             return;
         };
         match (&record.status, &pending.outcome) {
-            (TaskStatus::Cancelled, _) => {}
+            (TaskStatus::Cancelled, _) | (_, Some(Outcome::Restarted)) => {}
             (_, Some(Outcome::Saved(_))) => self.follow_on(record, pending, caller),
             (_, Some(Outcome::Refused(_))) if pending.plans.len() < MAX_PLANS => {
                 self.plan_again(record, pending, caller);
             }
             _ => self.report_plan(record, &pending, None),
         }
+        plans.done(&record.id);
     }
 
     /// Start the dispatch `pending` stood in for, now that the item has
@@ -123,7 +146,8 @@ impl Service {
     }
 
     /// Send `pending`'s plan again, for `caller`: the task that takes it
-    /// carries on its plans and what the last answer broke.
+    /// carries on its plans and what the last answer broke, never how the
+    /// last one came out ([`super::Plans::retry`]).
     fn plan_again(
         self: &Arc<Self>,
         record: &mut TaskRecord,
@@ -182,12 +206,13 @@ impl Service {
         })
     }
 
-    /// The panel button whose press ran the plan `from` follows on to
-    /// `to`, the task it stood in for.
+    /// The panel button whose press ran the task `from` (a plan, or a
+    /// task started again) follows on to `to`: kept, and its panel told,
+    /// on the host's jobs.
     pub(crate) fn carry_on(&self, from: &TaskId, to: &TaskId) {
         self.panels.going.follow_on(from, to);
         if let Some(panel) = self.panels.actions.follow_on(from, to) {
-            self.emit_actions(&panel);
+            self.keep_calls(panel);
         }
     }
 

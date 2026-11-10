@@ -696,7 +696,11 @@ fn a_project_agent_starts_from_a_button_or_waits_for_its_model() {
         Ok(Dispatched::Started(..))
     ));
     let held = service.invoke_once("brand-assets", "Brand", &ask_of("mesh-checker", &[]));
-    assert!(held.unwrap_err().starts_with("No model you set up handles"));
+    assert!(
+        held.unwrap_err()
+            .said
+            .starts_with("No model you set up handles")
+    );
     // An agent whose kinds can't be read can't be readied.
     unit.rig.store.fail.set("load_kinds");
     assert!(

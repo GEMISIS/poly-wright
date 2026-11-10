@@ -18,7 +18,7 @@ use polywright_core::worker::{InvokeAsk, split_details, with_details};
 use serde_json::{Map, Value};
 
 use super::graph::words;
-use super::{INCOMPLETE, SpecGap, item_level, spec_problem};
+use super::{Refused, SpecGap, item_level, spec_problem};
 use crate::service::Service;
 
 /// The pack a panel edits an item's fields with.
@@ -65,46 +65,67 @@ pub(crate) fn unfilled(
 /// The refusal of a dispatch whose part `gap` names can't be planned, on
 /// `catalog`'s kinds, `target` its item's record: what to do in a
 /// sentence, with the agent's detail behind Details; and the fields to
-/// fill or fix, when that is what it asks.
+/// fill or fix, when that is what it asks. An item with no record, and a
+/// kind or part the project's kinds no longer have, are each said as
+/// what they are.
 pub(crate) fn refusal(
     catalog: &KindCatalog,
     gap: &SpecGap,
     target: Option<&ItemRecord>,
-) -> (String, Option<Unfilled>) {
+) -> Refused {
     let kind = gap.item.kind.as_str();
-    let found = catalog.get(kind).zip(catalog.slot(kind, &gap.slot));
     let (item, slot) = (&gap.item, &gap.slot);
-    let (plain, fill) = match (target, found) {
-        (Some(record), Some((def, part))) => match unfilled(def, part, &record.fields, &gap.errors)
-        {
-            Some(fill) => {
-                let plain = format!(
-                    "{} the {}'s {} on {item}, then ask again: its {slot} can't be made until \
-                     they hold to its spec.",
-                    fill.verb,
-                    fill.kind,
-                    words(&fill.fields)
-                );
-                (plain, Some(fill))
-            }
-            None => {
-                let named = def.name.to_lowercase();
-                let plain = format!(
-                    "The {named} kind's own {slot} spec has a problem, so no {named}'s {slot} \
-                     can be made until the kind is fixed: ask the Project Agent to fix the kind."
-                );
-                (plain, None)
-            }
-        },
-        _ => (
+    let found = (target, catalog.get(kind), catalog.slot(kind, slot));
+    let (plain, fill) = match found {
+        (None, _, _) => (
             format!(
                 "{item} has no record yet, so its {slot} can't be made: save the item first, \
                  then ask again."
             ),
             None,
         ),
+        (Some(_), None, _) => (
+            format!(
+                "The project's kinds have no {kind} kind any more, so {item}'s {slot} can't be \
+                 made: ask the Project Agent to bring the kind back."
+            ),
+            None,
+        ),
+        (Some(_), Some(def), None) => (
+            format!(
+                "The {} kind has no {slot} part any more, so {item}'s {slot} can't be made: \
+                 ask for one of its parts.",
+                def.name.to_lowercase()
+            ),
+            None,
+        ),
+        (Some(record), Some(def), Some(part)) => {
+            match unfilled(def, part, &record.fields, &gap.errors) {
+                Some(fill) => {
+                    let plain = format!(
+                        "{} the {}'s {} on {item}, then ask again: its {slot} can't be made until \
+                     they hold to its spec.",
+                        fill.verb,
+                        fill.kind,
+                        words(&fill.fields)
+                    );
+                    (plain, Some(fill))
+                }
+                None => {
+                    let named = def.name.to_lowercase();
+                    let plain = format!(
+                        "The {named} kind's own {slot} spec has a problem, so no {named}'s {slot} \
+                     can be made until the kind is fixed: ask the Project Agent to fix the kind."
+                    );
+                    (plain, None)
+                }
+            }
+        }
     };
-    (with_details(&plain, &spec_problem(slot, &gap.errors)), fill)
+    Refused {
+        said: with_details(&plain, &spec_problem(slot, &gap.errors)),
+        unfilled: fill,
+    }
 }
 
 /// Whether the component `pack`s belong to edits every one of `fields`:
@@ -155,23 +176,23 @@ fn label(spec: &PanelSpec, ask: &InvokeAsk) -> Option<String> {
 }
 
 impl Service {
-    /// What the press of `ask` on the panel `panel` is refused with, `why`
-    /// the dispatch's refusal: its sentence, the detail behind it as what
-    /// was found. A part whose spec the item hasn't completed names the
+    /// What the press of `ask` on the panel `panel` is refused with,
+    /// `refused` the dispatch's refusal: its sentence, the detail behind it
+    /// as what was found. A part whose spec the item hasn't completed names the
     /// fields to fill, where on the panel they are edited, and the button
     /// to press again ("Fill the tile set's tiles (in the fields below),
     /// then press Draw sheet again."), with the contract's detail as what
     /// was expected and found.
-    pub(crate) fn press_refusal(&self, panel: &str, ask: &InvokeAsk, why: &str) -> PanelError {
-        let (plain, details) = split_details(why);
+    pub(crate) fn press_refusal(
+        &self,
+        panel: &str,
+        ask: &InvokeAsk,
+        refused: &Refused,
+    ) -> PanelError {
+        let (plain, details) = split_details(&refused.said);
         let at = Where::new().panel(panel);
-        let part = ask.items.first().zip(ask.slot.as_ref());
-        let spec_gap = details.is_some_and(|details| details.contains(INCOMPLETE));
-        let unfilled = part
-            .filter(|_| spec_gap)
-            .and_then(|(item, slot)| self.spec_plans().take_unfilled(&format!("{item}#{slot}")));
         let detail = details.unwrap_or_default();
-        let Some(unfilled) = unfilled else {
+        let Some(unfilled) = &refused.unfilled else {
             let refused = PanelError::new(ErrorCode::MutationNotPermitted, plain).at(at);
             return match details {
                 Some(details) => refused.actual(details),

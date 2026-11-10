@@ -48,8 +48,9 @@ use crate::mend::Checked;
 use crate::model_hint::with_model_hint;
 use crate::record::part_of;
 use crate::resolve::Resolving;
-use crate::retired::Retry;
+use crate::retired::{Again, Retry};
 use crate::service::{Service, Target};
+use crate::spec_first::Refused;
 pub(crate) use crate::task_report::{plural, task_report};
 use crate::task_tools::started;
 use crate::turn::{STOPPED, conversation};
@@ -313,6 +314,12 @@ impl Service {
     /// Returns the task; when it cannot start, its activity fails with the
     /// reason, which is returned.
     pub(crate) fn launch_task(self: &Arc<Self>, launch: Launch) -> Result<TaskId, String> {
+        self.launch_with(launch, None).map_err(String::from)
+    }
+
+    /// [`Service::launch_task`], refused with the item's fields to fill
+    /// when that is why ([`Refused`]), for a panel to say where.
+    pub(crate) fn launch_refusing(self: &Arc<Self>, launch: Launch) -> Result<TaskId, Refused> {
         self.launch_with(launch, None)
     }
 
@@ -323,7 +330,7 @@ impl Service {
         launch: Launch,
         note: String,
     ) -> Result<TaskId, String> {
-        self.launch_with(launch, Some(note))
+        self.launch_with(launch, Some(note)).map_err(String::from)
     }
 
     /// [`Service::launch_task`], `note` saying why when it starts again.
@@ -331,31 +338,34 @@ impl Service {
         self: &Arc<Self>,
         mut launch: Launch,
         note: Option<String>,
-    ) -> Result<TaskId, String> {
+    ) -> Result<TaskId, Refused> {
         let retry = self.retry_for(&launch, note);
+        // How it was asked, before PolyWright's own inputs: what a plan's
+        // dispatch is started with again ([`crate::spec_first`]).
+        let began = crate::retired::began(&launch);
         self.give_inputs(&mut launch);
         let label = task_label(&launch.args.specialist, &launch.args.title);
         let activity = self.announce(label, ActivityKind::Agent, true);
-        let started = self.start_task(launch, activity, retry);
+        let started = self.start_task(launch, activity, (retry, began));
         if let Err(problem) = &started {
+            let message = problem.said.clone();
+            let outcome = ActivityOutcome::Failed { message };
             self.emit(Event::ActivityFinished {
                 id: activity,
-                outcome: ActivityOutcome::Failed {
-                    message: problem.clone(),
-                },
+                outcome,
             });
         }
         started
     }
 
     /// Start `launch` in a new workspace, as `activity`, and follow it,
-    /// starting again as `retry` says.
+    /// starting again as `retry` says; `began` is how it was asked.
     fn start_task(
         self: &Arc<Self>,
         launch: Launch,
         activity: ActivityId,
-        retry: Retry,
-    ) -> Result<TaskId, String> {
+        (retry, began): (Retry, Again),
+    ) -> Result<TaskId, Refused> {
         let Launch {
             args,
             definition,
@@ -371,7 +381,7 @@ impl Service {
         let workspace = self
             .lander
             .open(&task)
-            .map_err(|error| with_details(NO_COPY, &error.to_string()))?;
+            .map_err(|error| Refused::from(with_details(NO_COPY, &error.to_string())))?;
         // Its items are handed from its copy: what the copy lacks goes as
         // bytes, or is said to be out of reach.
         let found = self.hand_or_plan(&args, &definition.graph, &workspace.dir);
@@ -386,16 +396,14 @@ impl Service {
         // task asks for the item's values ([`crate::spec_first`]).
         let mut graph = definition.graph;
         let planning = ask.is_some();
-        let (args, caller) = match ask {
-            Some(ask) => {
-                let began = (args, &mut context, allow.as_slice(), &retry);
-                let asked = (&owner, caller);
-                (
-                    self.plan_first(&task, (ask, &mut graph), began, asked),
-                    None,
-                )
-            }
-            None => (args, caller),
+        let (args, pending) = match ask {
+            Some(ask) => self.plan_first(
+                &task,
+                (ask, &mut graph),
+                (&owner, args, &mut context),
+                &began,
+            ),
+            None => (args, None),
         };
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
@@ -430,8 +438,10 @@ impl Service {
             refused: Default::default(),
         };
         if let Err(error) = self.keep_task(&record, scout.is_some()) {
-            return Err(self.abandon(&workspace, &error));
+            return Err(self.abandon(&workspace, &error).into());
         }
+        // A plan's dispatch is kept once its task is, and holds the call.
+        let caller = self.spec_plans().hold(&task, pending, caller);
         self.record_task(part_of(caller.as_ref(), &args.specialist), &task);
         let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),

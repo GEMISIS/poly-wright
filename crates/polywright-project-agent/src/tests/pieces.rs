@@ -209,6 +209,9 @@ fn a_dispatch_for_a_set_of_more_pieces_than_a_task_draws_is_refused_before_it_st
     let Err(crate::spec_first::Unmade::Said(refused)) = refused else {
         panic!("refused in words");
     };
+    // The fields to fix go with it, for a panel to say where.
+    assert_eq!(refused.unfilled.unwrap().verb, "Fix");
+    let refused = refused.said;
     assert!(refused.contains("/pieces"), "{refused}");
     assert!(
         refused.starts_with("Fix the tile set's pieces"),

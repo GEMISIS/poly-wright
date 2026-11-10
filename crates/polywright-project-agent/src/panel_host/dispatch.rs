@@ -34,6 +34,7 @@ use serde_json::json;
 use crate::context;
 use crate::designing::Ready;
 use crate::service::Service;
+use crate::spec_first::Refused;
 use crate::tasks::Launch;
 
 /// Why a panel can't start an agent with no conversation open.
@@ -191,11 +192,14 @@ impl Service {
         panel: &str,
         title: &str,
         ask: &InvokeAsk,
-    ) -> Result<Dispatched, String> {
+    ) -> Result<Dispatched, Refused> {
+        // A plan of the item's values whose end isn't handled yet goes on
+        // into the task it stood in for ([`crate::spec_first`]).
         let live = |task: &TaskId| {
             let state = self.state();
             let record = state.tasks.get(task).map(|live| &live.record);
-            record.is_some_and(|record| !record.status.is_terminal())
+            let going = record.is_some_and(|record| !record.status.is_terminal());
+            going | self.spec_plans().holds(task)
         };
         let key = ask.key();
         let going = &self.panels.going;
@@ -228,9 +232,9 @@ impl Service {
         panel: &str,
         title: &str,
         ask: &InvokeAsk,
-    ) -> Result<(TaskId, String), String> {
+    ) -> Result<(TaskId, String), Refused> {
         if let Some(problem) = self.run_problem() {
-            return Err(problem);
+            return Err(problem.into());
         }
         let conversation = self.state().current.clone();
         let conversation = conversation.ok_or_else(|| NO_CONVERSATION.to_owned())?;
@@ -264,7 +268,7 @@ impl Service {
             inputs: Default::default(),
         };
         if let Some(problem) = self.items_problem(&args) {
-            return Err(problem);
+            return Err(problem.into());
         }
         let project = context::project_block(self.manifest().as_ref(), &self.project.name);
         let mut inputs = vec![
@@ -273,7 +277,7 @@ impl Service {
         ];
         inputs.extend(selection_input(ask).map(|selection| (SELECTION.to_owned(), selection)));
         inputs.extend(scope.map(|scope| (crate::feed::SCOPE.to_owned(), scope)));
-        self.launch_task(Launch {
+        self.launch_refusing(Launch {
             args,
             definition,
             conversation,

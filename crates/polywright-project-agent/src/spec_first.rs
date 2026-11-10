@@ -49,7 +49,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Mutex;
 
 use panel_spec::contract::{self, ContractError};
 use polywright_backend::tools::DispatchArgs;
@@ -63,7 +63,8 @@ use serde_json::{Map, Value, json};
 use crate::items::Handed;
 use crate::ledger::Ledger;
 use crate::mend::{Failure, ledger_key};
-use crate::retired::Retry;
+use crate::panel_host::lock;
+use crate::retired::Again;
 use crate::service::Service;
 use crate::tasks::Caller;
 
@@ -146,18 +147,44 @@ impl From<String> for Unplanned {
 }
 
 /// Why a dispatch's items couldn't be handed: a part to plan first, or
-/// anything else, in words.
+/// why it can't start.
 #[derive(Debug)]
 pub(crate) enum Unmade {
     /// A part whose spec the item can complete: the plan that asks for it.
     Plan(Box<Ask>),
     /// Why it can't start.
-    Said(String),
+    Said(Refused),
 }
 
 impl From<String> for Unmade {
     fn from(text: String) -> Self {
-        Self::Said(text)
+        Self::Said(Refused::from(text))
+    }
+}
+
+/// Why a dispatch didn't start, in words: with the item's fields to fill
+/// or fix when that is what it asks, for a panel to say where
+/// ([`Service::press_refusal`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refused {
+    /// The refusal: a sentence, its detail behind Details.
+    pub(crate) said: String,
+    /// The item's fields to fill or fix, when that is what it asks.
+    pub(crate) unfilled: Option<Unfilled>,
+}
+
+impl From<String> for Refused {
+    fn from(said: String) -> Self {
+        Self {
+            said,
+            unfilled: None,
+        }
+    }
+}
+
+impl From<Refused> for String {
+    fn from(refused: Refused) -> Self {
+        refused.said
     }
 }
 
@@ -231,6 +258,9 @@ pub(crate) enum Outcome {
     Refused(String),
     /// It held but couldn't be saved; why.
     Unsaved(String),
+    /// Its models were gone and it was started again
+    /// ([`Plans::restarting`]): the plan that took it on ends it.
+    Restarted,
 }
 
 /// A dispatch waiting on its plan: what it was asked, to start it once
@@ -245,7 +275,8 @@ pub(crate) struct Pending {
     pub(crate) params: Vec<String>,
     /// The dispatch, as it was asked.
     pub(crate) args: DispatchArgs,
-    /// Its named context, as it was given before PolyWright added its own.
+    /// Its named context, as it was given before PolyWright added its own
+    /// inputs ([`crate::inputs`]), which the dispatch is given again.
     pub(crate) context: Vec<(String, String)>,
     /// The tools it may call without asking.
     pub(crate) allow: Vec<String>,
@@ -270,9 +301,9 @@ impl Pending {
 
 /// The dispatches waiting on their plans: kept by plan task in
 /// [`PLANS_FILE`], so a plan that ends after a restart still starts what
-/// it stood in for; the calls waiting with them, in memory; and the plans
-/// being sent again, or the dispatches being started, by part, for the
-/// launch they go through.
+/// it stood in for, until its end is handled ([`Plans::done`]); the calls
+/// waiting with them, in memory; and the plans being sent again, or the
+/// dispatches being started, by part, for the launch they go through.
 #[derive(Debug)]
 pub(crate) struct Plans {
     /// The plans under way, by task id.
@@ -284,14 +315,6 @@ pub(crate) struct Plans {
     /// The parts whose dispatch is starting after its plan: never planned
     /// again on that start.
     following: Mutex<BTreeSet<String>>,
-    /// The fields the last refusal of each part asked to fill, by part,
-    /// for the panel whose press it was ([`words`]).
-    unfilled: Mutex<BTreeMap<String, Unfilled>>,
-}
-
-/// `mutex`, locked.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Plans {
@@ -303,13 +326,18 @@ impl Plans {
             callers: Mutex::default(),
             retrying: Mutex::default(),
             following: Mutex::default(),
-            unfilled: Mutex::default(),
         }
     }
 
     /// The plan `task` is, if it is one.
     pub(crate) fn get(&self, task: &TaskId) -> Option<Pending> {
         self.ledger.lock().get(&task.0).cloned()
+    }
+
+    /// Whether `task` is a plan whose end isn't handled yet: a panel
+    /// button's press stays claimed across its hand-off.
+    pub(crate) fn holds(&self, task: &TaskId) -> bool {
+        self.ledger.lock().contains_key(&task.0)
     }
 
     /// Keep `pending` as the plan `task`.
@@ -319,33 +347,88 @@ impl Plans {
         self.ledger.save(&held);
     }
 
-    /// Take the plan `task` out, with its call.
+    /// Keep the plan `task`, kept as a task now, with the call `caller`
+    /// that asked for its dispatch, when it is a plan (`pending`); the
+    /// call the task itself has: none for a plan, which holds it.
+    pub(crate) fn hold(
+        &self,
+        task: &TaskId,
+        pending: Option<Pending>,
+        caller: Option<Caller>,
+    ) -> Option<Caller> {
+        let Some(pending) = pending else {
+            return caller;
+        };
+        self.put(task, pending);
+        if let Some(caller) = caller {
+            lock(&self.callers).insert(task.clone(), caller);
+        }
+        None
+    }
+
+    /// The plan `task`, with its call, taken: it stays held
+    /// ([`Plans::holds`]) until [`Plans::done`].
     pub(crate) fn take(&self, task: &TaskId) -> Option<(Pending, Option<Caller>)> {
-        let mut held = self.ledger.lock();
-        let pending = held.remove(&task.0)?;
-        self.ledger.save(&held);
+        let pending = self.get(task)?;
         Some((pending, lock(&self.callers).remove(task)))
+    }
+
+    /// The end of the plan `task` is handled: let it go.
+    pub(crate) fn done(&self, task: &TaskId) {
+        let mut held = self.ledger.lock();
+        if held.remove(&task.0).is_some() {
+            self.ledger.save(&held);
+        }
+        lock(&self.callers).remove(task);
+    }
+
+    /// Let go of each plan `kept` says has no task record any more: one
+    /// whose task was never kept, or is gone.
+    pub(crate) fn sweep(&self, kept: &dyn Fn(&TaskId) -> bool) {
+        let mut held = self.ledger.lock();
+        let before = held.len();
+        held.retain(|task, _| kept(&TaskId(task.clone())));
+        if held.len() != before {
+            self.ledger.save(&held);
+        }
     }
 
     /// What `task`'s plan came to for its run's status: `None` when it is
     /// no plan or its answer wasn't read; else `None` inside when the
     /// answer was saved, and what went wrong when it wasn't.
     pub(crate) fn verdict(&self, task: &TaskId) -> Option<Option<String>> {
-        let pending = self.get(task)?;
-        Some(match pending.outcome? {
-            Outcome::Saved(_) => None,
-            Outcome::Refused(why) | Outcome::Unsaved(why) => Some(why),
+        let held = self.ledger.lock();
+        Some(match held.get(&task.0)?.outcome.as_ref()? {
+            Outcome::Saved(_) | Outcome::Restarted => None,
+            Outcome::Refused(why) | Outcome::Unsaved(why) => Some(why.clone()),
         })
     }
 
-    /// Hold `pending` for its sending again, until a plan task takes it.
-    pub(crate) fn retry(&self, pending: Pending) {
+    /// Hold `pending` for its sending again, until a plan task takes it:
+    /// how its last answer came out is past.
+    pub(crate) fn retry(&self, mut pending: Pending) {
+        pending.outcome = None;
         lock(&self.retrying).insert(pending.key(), pending);
     }
 
     /// The plan being sent again for the part `key`, taken.
     pub(crate) fn take_retry(&self, key: &str) -> Option<Pending> {
         lock(&self.retrying).remove(key)
+    }
+
+    /// The task `task`, whose models were gone, is started again with
+    /// `caller` (its own): when it is a plan, the plan that takes it on
+    /// carries its count and what its answers broke ([`Plans::retry`]),
+    /// and its call; it ends quietly ([`Outcome::Restarted`]). The call
+    /// the task started again goes with.
+    pub(crate) fn restarting(&self, task: &TaskId, caller: Option<Caller>) -> Option<Caller> {
+        let Some(mut pending) = self.get(task) else {
+            return caller;
+        };
+        self.retry(pending.clone());
+        pending.outcome = Some(Outcome::Restarted);
+        self.put(task, pending);
+        lock(&self.callers).remove(task).or(caller)
     }
 
     /// Mark the part `key` as starting after its plan, or (`false`) as
@@ -361,28 +444,6 @@ impl Plans {
     /// Whether the part `key`'s dispatch is starting after its plan.
     pub(crate) fn is_following(&self, key: &str) -> bool {
         lock(&self.following).contains(key)
-    }
-
-    /// Note what the part `key`'s refusal asked to fill: `None` when it
-    /// asked for no field.
-    pub(crate) fn refused(&self, key: &str, unfilled: Option<Unfilled>) {
-        let mut kept = lock(&self.unfilled);
-        match unfilled {
-            Some(unfilled) => kept.insert(key.to_owned(), unfilled),
-            None => kept.remove(key),
-        };
-    }
-
-    /// What the part `key`'s last refusal asked to fill, taken.
-    pub(crate) fn take_unfilled(&self, key: &str) -> Option<Unfilled> {
-        lock(&self.unfilled).remove(key)
-    }
-
-    /// Keep the call `caller`, the plan `task`'s dispatch's.
-    fn hold_caller(&self, task: &TaskId, caller: Option<Caller>) {
-        if let Some(caller) = caller {
-            lock(&self.callers).insert(task.clone(), caller);
-        }
     }
 }
 
@@ -401,7 +462,7 @@ impl Service {
         args: &DispatchArgs,
         graph: &Value,
         copy: &Path,
-    ) -> Result<(Handed, Option<Ask>), String> {
+    ) -> Result<(Handed, Option<Ask>), Refused> {
         match self.hand_items(args, graph, copy) {
             Ok(handed) => Ok((handed, None)),
             Err(Unmade::Plan(ask)) => Ok((Handed::default(), Some(*ask))),
@@ -422,7 +483,7 @@ impl Service {
     ) -> Unmade {
         let gap = match unplanned {
             Unplanned::Gap(gap) => gap,
-            Unplanned::Said(text) => return Unmade::Said(text),
+            Unplanned::Said(text) => return Unmade::from(text),
         };
         let kind = gap.item.kind.as_str();
         let key = ledger_key(&gap.item, &gap.slot);
@@ -439,56 +500,41 @@ impl Service {
         };
         match ask {
             Some(ask) => Unmade::Plan(Box::new(ask)),
-            None => {
-                let (refusal, unfilled) = words::refusal(catalog, &gap, target);
-                self.spec_plans().refused(&key, unfilled);
-                Unmade::Said(refusal)
-            }
+            None => Unmade::Said(words::refusal(catalog, &gap, target)),
         }
     }
 
-    /// Make the task `task` the plan `ask` asks for: its dispatch (`args`,
-    /// `context` and `allow`, as `retry` kept them from before PolyWright
-    /// added its inputs, from `owner` for `caller`) is kept until the plan
-    /// ends, the run is sent what to plan in [`SPEC`] and none of the
-    /// scope or selection the part's own run would read, and `graph`
-    /// becomes the plan's. A plan sent again carries on its part's
-    /// earlier ones. The task's own args: the dispatch's, titled for
-    /// both steps.
+    /// Make the task `task` the plan `ask` asks for, of the dispatch
+    /// `args` from `owner`, which `began` kept as it was asked (before
+    /// PolyWright added its own inputs): the run is sent what to plan in
+    /// [`SPEC`] in its `context` and none of the scope or selection the
+    /// part's own run would read, and `graph` becomes the plan's. The
+    /// task's own args (the dispatch's, titled for both steps) and the
+    /// dispatch kept until the plan ends, which [`Plans::hold`] keeps once
+    /// the task is: a plan sent again carries on its part's earlier ones.
     pub(crate) fn plan_first(
         &self,
         task: &TaskId,
         (ask, graph): (Ask, &mut Value),
-        (args, context, allow, retry): (
-            DispatchArgs,
-            &mut Vec<(String, String)>,
-            &[String],
-            &Retry,
-        ),
-        (owner, caller): (&ConversationId, Option<Caller>),
-    ) -> DispatchArgs {
-        let plans = self.spec_plans();
+        (owner, args, context): (&ConversationId, DispatchArgs, &mut Vec<(String, String)>),
+        began: &Again,
+    ) -> (DispatchArgs, Option<Pending>) {
         let key = ledger_key(&ask.item.key(), &ask.slot.name);
-        let began = match retry {
-            Retry::Once(again) => (
-                again.args.clone(),
-                again.context.clone(),
-                again.allow.clone(),
-            ),
-            _ => (args.clone(), context.clone(), allow.to_vec()),
-        };
-        let mut pending = plans.take_retry(&key).unwrap_or_else(|| Pending {
-            item: ask.item.key(),
-            slot: ask.slot.name.clone(),
-            params: ask.params.clone(),
-            args: began.0,
-            context: began.1,
-            allow: began.2,
-            conversation: owner.clone(),
-            plans: Vec::new(),
-            failures: Vec::new(),
-            outcome: None,
-        });
+        let mut pending = self
+            .spec_plans()
+            .take_retry(&key)
+            .unwrap_or_else(|| Pending {
+                item: ask.item.key(),
+                slot: ask.slot.name.clone(),
+                params: ask.params.clone(),
+                args: began.args.clone(),
+                context: began.context.clone(),
+                allow: began.allow.clone(),
+                conversation: owner.clone(),
+                plans: Vec::new(),
+                failures: Vec::new(),
+                outcome: None,
+            });
         pending.plans.push(task.clone());
         let told = pending
             .failures
@@ -497,15 +543,22 @@ impl Service {
         context
             .retain(|(name, _)| name != crate::feed::SCOPE && name != crate::panel_host::SELECTION);
         context.push((SPEC.to_owned(), ask.text(told.unwrap_or_default())));
-        plans.put(task, pending);
-        plans.hold_caller(task, caller);
         *graph = graph::build(graph, &ask);
         crate::declared::declare_context(graph, context);
         crate::declared::declare_brief(graph, &args.constraints, &args.acceptance);
-        DispatchArgs {
+        let planned = DispatchArgs {
             title: ask.title(),
             ..args
-        }
+        };
+        (planned, Some(pending))
+    }
+
+    /// Let go of each plan whose task has no record: one PolyWright closed
+    /// on before it was kept, or a task since removed.
+    pub(crate) fn sweep_plans(&self) {
+        let tasks = self.store.load_tasks().unwrap_or_default();
+        let kept = |task: &TaskId| tasks.iter().any(|record| record.id == *task);
+        self.spec_plans().sweep(&kept);
     }
 }
 

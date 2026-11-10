@@ -315,6 +315,8 @@ impl Service {
             .expect("the OS refused to start the panels' change listener");
         self.spawn(Box::new(|service| {
             service.load_calls();
+            // Plans whose task was never kept, or is gone, are let go.
+            service.sweep_plans();
             service.sync_panels();
             // On open: records edited while PolyWright was closed are
             // badged, and files changed outside are taken as they are.
@@ -765,8 +767,8 @@ impl Service {
                 level: NoticeLevel::Info,
                 text: format!("“{title}” is already working on this."),
             }),
-            Err(why) => {
-                let error = self.press_refusal(panel, ask, &why);
+            Err(refused) => {
+                let error = self.press_refusal(panel, ask, &refused);
                 self.refused(panel, vec![error]);
             }
         }

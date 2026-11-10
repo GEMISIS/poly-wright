@@ -196,8 +196,9 @@ impl Actions {
     }
 
     /// The call whose task is `from` goes on as `to`, the task its plan
-    /// ([`crate::spec_first`]) stood in for: going again, and kept so. The
-    /// panel whose call it is, when a button started it.
+    /// ([`crate::spec_first`]) stood in for: going again, in memory, as
+    /// [`Actions::task_changed`] notes it. The panel whose call it is,
+    /// when a button started it.
     pub(crate) fn follow_on(&self, from: &TaskId, to: &TaskId) -> Option<String> {
         let mut calls = lock(&self.calls);
         let call = calls
@@ -207,9 +208,7 @@ impl Actions {
         call.task = to.0.clone();
         call.state = ActionState::Running;
         call.since_ms = now_ms();
-        let panel = call.panel.clone();
-        self.write(calls.as_deref().unwrap_or_default());
-        Some(panel)
+        Some(call.panel.clone())
     }
 
     /// Note what `record` says of a call a button started, in memory: the
@@ -336,9 +335,15 @@ impl Service {
             return;
         };
         let actions = &self.panels.actions;
-        let Some(panel) = actions.task_changed(record) else {
-            return;
-        };
+        if let Some(panel) = actions.task_changed(record) {
+            self.keep_calls(panel);
+        }
+    }
+
+    /// On the host's jobs, keep the buttons' agent calls and tell `panel`
+    /// where its buttons stand: never on the thread that noted the change.
+    pub(crate) fn keep_calls(&self, panel: String) {
+        let actions = &self.panels.actions;
         let Some(weak) = self.panels.service.get().cloned() else {
             return;
         };

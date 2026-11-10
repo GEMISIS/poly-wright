@@ -30,6 +30,7 @@ use crate::mend::RepairDiff;
 use crate::panel_host::Dispatched;
 use crate::panel_host::tests::wait_for;
 use crate::pieces::tests::sprite_artist;
+use crate::tasks::Caller;
 use crate::tests::animation::animator;
 use crate::tests::designer::{finish, record};
 use crate::tests::kinds::*;
@@ -238,6 +239,13 @@ fn live_run_2026_11_10_a_tile_set_with_no_tiles_plans_them_then_draws_its_sheet(
         ],
         "the sheet drawn a tile a piece, from the saved tiles"
     );
+    // PolyWright's own inputs are given once, never again on top of the
+    // ones the dispatch was first given.
+    let given = request
+        .context
+        .iter()
+        .filter(|(name, _)| name == crate::tasks::AUTONOMY);
+    assert_eq!(given.count(), 1);
     let pieces = sent(&request, crate::pieces::PIECES).unwrap();
     assert!(pieces.contains("vine"), "{pieces}");
     let after = saved(&h);
@@ -381,7 +389,7 @@ fn an_answer_that_cannot_be_saved_or_a_dispatch_that_cannot_start_is_reported() 
     finish(&h, &plan, TaskStatus::Succeeded, &answer);
     let (text, _) = reported(&mut h);
     assert!(
-        text.contains("what came next couldn't start: there is no agent \"tile-artist\""),
+        text.contains("but making its sheet couldn't start: there is no agent \"tile-artist\""),
         "{text}"
     );
     assert_eq!(saved(&h).fields["tiles"], three_tiles());
@@ -406,7 +414,17 @@ fn a_saved_plan_whose_agent_waits_for_a_model_is_reported() {
         unreachable!();
     };
     assert!(
-        text.contains("what came next couldn't start: it waits for a model that can make it"),
+        text.contains(
+            "and they were saved on the item, but making its sprite couldn't start: it waits \
+             for a model that can make it."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.ends_with(
+            "The planned states are kept on the item. Once that is resolved, ask for its \
+             sprite again: nothing is planned again."
+        ),
         "{text}"
     );
     h.stop();
@@ -525,6 +543,7 @@ fn panel_unit(set: &ItemRecord) -> Unit {
     let workspace = WorkspaceManifest { views: vec![view] };
     rig.store.inner.save_workspace(&workspace).unwrap();
     let unit = rig.unit();
+    unit.service.start_panels();
     unit.service.open_conversation();
     unit
 }
@@ -625,18 +644,18 @@ fn a_press_on_tiles_the_item_gives_wrong_says_which_field_to_fix_and_where() {
     );
     assert!(unit.rig.backend.started().is_empty(), "nothing started");
     // On a panel that isn't there any more, the words are plainer.
-    let why = with_details(
-        "Fix the tile set's tiles on tileset/forest-temple, then ask again.",
-        &spec_problem("sheet", &[]),
-    );
-    let fill = words::Unfilled {
-        verb: "Fill",
-        kind: "tile set".to_owned(),
-        fields: vec!["tiles".to_owned()],
-        errors: Vec::new(),
+    let why = Refused {
+        said: with_details(
+            "Fill the tile set's tiles on tileset/forest-temple, then ask again.",
+            &spec_problem("sheet", &[]),
+        ),
+        unfilled: Some(words::Unfilled {
+            verb: "Fill",
+            kind: "tile set".to_owned(),
+            fields: vec!["tiles".to_owned()],
+            errors: Vec::new(),
+        }),
     };
-    let plans = unit.service.spec_plans();
-    plans.refused("tileset/forest-temple#sheet", Some(fill));
     let error = unit.service.press_refusal("gone", &draw_press(), &why);
     assert_eq!(
         error.message,
@@ -645,16 +664,18 @@ fn a_press_on_tiles_the_item_gives_wrong_says_which_field_to_fix_and_where() {
     assert_eq!(error.at.component, None);
     // A refusal with details that is no spec's keeps them as what was
     // found; one with none says only its sentence.
-    let other = with_details("The agent can't run.", "its graph is broken");
+    let other = Refused::from(with_details("The agent can't run.", "its graph is broken"));
     let error = unit
         .service
         .press_refusal("tile-sets", &draw_press(), &other);
     assert_eq!(error.message, "The agent can't run.");
     assert_eq!(error.actual.as_deref(), Some("its graph is broken"));
     assert_eq!(error.code, panel_spec::ErrorCode::MutationNotPermitted);
-    let plain = unit
-        .service
-        .press_refusal("tile-sets", &InvokeAsk::default(), "No.");
+    let plain = unit.service.press_refusal(
+        "tile-sets",
+        &InvokeAsk::default(),
+        &Refused::from("No.".to_owned()),
+    );
     assert_eq!((plain.message.as_str(), plain.actual), ("No.", None));
 }
 
@@ -676,7 +697,7 @@ fn handed(unit: &Unit, args: &DispatchArgs) -> Result<Option<Ask>, String> {
     match unit.service.hand_items(args, &graph, copy.path()) {
         Ok(_) => Ok(None),
         Err(Unmade::Plan(ask)) => Ok(Some(*ask)),
-        Err(Unmade::Said(refused)) => Err(refused),
+        Err(Unmade::Said(refused)) => Err(refused.said),
     }
 }
 
@@ -703,7 +724,9 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
         "sheet",
         vec![at("/tile_size")],
     );
-    let Unmade::Said(refused) = unit.service.planned(&catalog, Some(&temple()), gap) else {
+    let Unmade::Said(Refused { said: refused, .. }) =
+        unit.service.planned(&catalog, Some(&temple()), gap)
+    else {
         panic!("refused");
     };
     assert!(
@@ -725,25 +748,54 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
         refused.starts_with("tileset/forest-temple has no record yet, so its sheet can't be made"),
         "{refused}"
     );
-    // A part starting after its plan is never planned again.
+    // A part starting after its plan is never planned again: the
+    // refusal carries the fields to fill with it.
     let unit = sheet_unit(&tileset(), Some(&temple()));
     let part = "tileset/forest-temple#sheet";
     unit.service.spec_plans().following(part, true);
     assert!(unit.service.spec_plans().is_following(part));
-    let refused = handed(&unit, &sheet_args()).unwrap_err();
+    let gap = Unplanned::gap(&key("tileset/forest-temple"), "sheet", vec![at("/tiles")]);
+    let Unmade::Said(refused) = unit.service.planned(&catalog, Some(&temple()), gap) else {
+        panic!("refused");
+    };
     assert!(
-        refused.starts_with("Fill the tile set's tiles on tileset/forest-temple, then ask again"),
-        "{refused}"
+        refused
+            .said
+            .starts_with("Fill the tile set's tiles on tileset/forest-temple, then ask again"),
+        "{}",
+        refused.said
     );
-    let fill = unit.service.spec_plans().take_unfilled(part).unwrap();
+    let fill = refused.unfilled.unwrap();
     assert_eq!((fill.verb, fill.fields), ("Fill", vec!["tiles".to_owned()]));
     unit.service.spec_plans().following(part, false);
     // Unfollowed, it is planned.
     let ask = handed(&unit, &sheet_args()).unwrap().unwrap();
     assert_eq!(ask.params, ["tiles"]);
-    // Refused for the kind afterwards, the fields noted are let go.
-    unit.service.spec_plans().refused(part, None);
-    assert_eq!(unit.service.spec_plans().take_unfilled(part), None);
+    // A kind, or a part, the project's kinds no longer have is said as
+    // that, never as an item with no record.
+    let gone_kind = SpecGap {
+        item: key("mosaic/forest-temple"),
+        slot: "sheet".to_owned(),
+        errors: vec![at("/tiles")],
+    };
+    let said = words::refusal(&catalog, &gone_kind, Some(&temple())).said;
+    assert!(
+        said.starts_with("The project's kinds have no mosaic kind any more"),
+        "{said}"
+    );
+    let gone_part = SpecGap {
+        slot: "mural".to_owned(),
+        ..gone_kind.clone()
+    };
+    let gone_part = SpecGap {
+        item: key("tileset/forest-temple"),
+        ..gone_part
+    };
+    let said = words::refusal(&catalog, &gone_part, Some(&temple())).said;
+    assert!(
+        said.starts_with("The tile set kind has no mural part any more"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1047,20 +1099,166 @@ fn a_plan_sent_again_or_after_a_retry_keeps_what_its_dispatch_began_with() {
         (crate::feed::SCOPE.to_owned(), "only the sheet".to_owned()),
         (crate::panel_host::SELECTION.to_owned(), "{}".to_owned()),
     ];
-    let began = (sheet_args(), &mut context, &[][..], &Retry::Never);
+    // How it was asked, before PolyWright added its own inputs.
+    let began = crate::retired::Again {
+        args: sheet_args(),
+        context: context[..1].to_vec(),
+        allow: Vec::new(),
+    };
     let owner = ConversationId("c1".to_owned());
-    let args = service.plan_first(&task, (ask, &mut graph), began, (&owner, None));
+    let asked = (&owner, sheet_args(), &mut context);
+    let (args, pending) = service.plan_first(&task, (ask, &mut graph), asked, &began);
     assert_eq!(args.title, "Plan the sheet's tiles, then draw it");
     assert_eq!(stages(&graph), [STAGE]);
     let names: Vec<&str> = context.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["project", SPEC]);
-    let pending = service.spec_plans().get(&task).unwrap();
-    assert_eq!(pending.context.len(), 3, "as it began");
+    let pending = pending.unwrap();
+    assert_eq!(pending.context.len(), 1, "as it began");
     assert_eq!(pending.plans, std::slice::from_ref(&task));
-    // Taken, with no call kept for it.
-    let (taken, caller) = service.spec_plans().take(&task).unwrap();
-    assert_eq!((taken.plans.len(), caller.is_none()), (1, true));
-    assert!(service.spec_plans().take(&task).is_none());
+    // Nothing is kept until the task is.
+    let plans = service.spec_plans();
+    assert!(!plans.holds(&task));
+    let caller = Caller {
+        conversation: owner.clone(),
+        call: "d".to_owned(),
+        after: crate::tasks::After::Report,
+    };
+    // A task that is no plan keeps its own call.
+    assert!(
+        plans
+            .hold(&TaskId("t".to_owned()), None, Some(caller.clone()))
+            .is_some()
+    );
+    assert!(plans.hold(&task, Some(pending), Some(caller)).is_none());
+    assert!(plans.holds(&task));
+    // Taken, with its call; still held until its end is handled.
+    let (taken, caller) = plans.take(&task).unwrap();
+    assert_eq!((taken.plans.len(), caller.is_some()), (1, true));
+    assert!(plans.holds(&task));
+    plans.done(&task);
+    assert!(!plans.holds(&task));
+    assert!(plans.take(&task).is_none());
+    plans.done(&task);
+}
+
+#[test]
+fn a_plan_whose_models_were_gone_hands_its_count_and_call_to_the_next_and_ends_quietly() {
+    let unit = sheet_unit(&tileset(), Some(&temple()));
+    let service = &unit.service;
+    let plans = service.spec_plans();
+    let task = TaskId("p1".to_owned());
+    let mut pending = pending_of(vec!["tiles".to_owned()]);
+    pending.outcome = Some(Outcome::Refused("bad".to_owned()));
+    let caller = Caller {
+        conversation: ConversationId("c1".to_owned()),
+        call: "d".to_owned(),
+        after: crate::tasks::After::Report,
+    };
+    plans.hold(&task, Some(pending.clone()), Some(caller.clone()));
+    // A task that is no plan is started again with its own call.
+    let other = TaskId("t".to_owned());
+    assert!(plans.restarting(&other, Some(caller)).is_some());
+    // A plan hands on its dispatch's call, its plans and none of how its
+    // answer came out.
+    assert!(plans.restarting(&task, None).is_some());
+    let carried = plans.take_retry(&pending.key()).unwrap();
+    assert_eq!((carried.plans.len(), carried.outcome), (1, None));
+    assert_eq!(plans.verdict(&task), Some(None));
+    // Its end says nothing: the plan that took it on goes on.
+    let mut ended = plan_record(TaskStatus::Failed {
+        message: "gone".to_owned(),
+    });
+    service.plan_ended(&mut ended);
+    assert!(!plans.holds(&task));
+    assert_eq!(ended.result, None, "no report");
+}
+
+#[test]
+fn plans_whose_task_was_never_kept_or_ended_in_a_bug_are_let_go() {
+    let unit = sheet_unit(&tileset(), Some(&temple()));
+    let service = &unit.service;
+    let plans = service.spec_plans();
+    let (kept, orphan) = (TaskId("p1".to_owned()), TaskId("p2".to_owned()));
+    let record = plan_record(TaskStatus::Succeeded);
+    unit.rig.store.inner.save_task(&record).unwrap();
+    for task in [&kept, &orphan] {
+        plans.put(task, pending_of(vec!["tiles".to_owned()]));
+    }
+    service.sweep_plans();
+    assert!(plans.holds(&kept));
+    assert!(!plans.holds(&orphan));
+    // Nothing more to let go: the ledger stays as it is.
+    service.sweep_plans();
+    assert!(plans.holds(&kept));
+    // A bug in handling a plan's end lets it go.
+    service.task_hit_bug(&kept, "a bug");
+    assert!(!plans.holds(&kept));
+}
+
+#[test]
+fn a_plan_that_cannot_be_kept_as_a_task_keeps_nothing() {
+    let unit = panel_unit(&temple());
+    unit.rig.store.fail.set("save_task");
+    let started = unit
+        .service
+        .invoke_once("tile-sets", "Tile Sets", &draw_press());
+    assert!(started.is_err(), "{started:?}");
+    let file = unit.rig.project.root.join(".polywright").join(PLANS_FILE);
+    let held: serde_json::Value = std::fs::read(&file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(json!({}));
+    assert_eq!(held, json!({}));
+}
+
+#[test]
+fn a_press_stays_claimed_while_its_plan_hands_off() {
+    let unit = panel_unit(&temple());
+    let service = &unit.service;
+    let press = draw_press();
+    let plan = TaskId("p1".to_owned());
+    // The plan has ended (it is no live task) and its end is being
+    // handled: a second press starts nothing.
+    service
+        .spec_plans()
+        .put(&plan, pending_of(vec!["tiles".to_owned()]));
+    let going = &service.panels.going;
+    going.claim(&press.key(), &|_| true).unwrap();
+    going.started(
+        &press.key(),
+        plan.clone(),
+        "tile-artist on tileset/forest-temple".to_owned(),
+    );
+    let again = service.invoke_once("tile-sets", "Tile Sets", &press);
+    assert!(matches!(again, Ok(Dispatched::Going(_))), "{again:?}");
+    // Once handled, the press is free.
+    service.spec_plans().done(&plan);
+    let again = service.invoke_once("tile-sets", "Tile Sets", &press);
+    assert!(matches!(again, Ok(Dispatched::Started(..))), "{again:?}");
+}
+
+#[test]
+fn a_second_plan_that_ends_with_no_answer_says_so_not_that_it_broke_the_spec() {
+    let (mut h, plan) = drawing(true);
+    let twice = json!({"tiles": [
+        {"name": "moss", "shape": "fill"}, {"name": "moss", "shape": "fill"},
+    ]});
+    finish(&h, &plan, TaskStatus::Succeeded, &twice.to_string());
+    let again = h.task_started();
+    let failed = TaskStatus::Failed {
+        message: "the model refused".to_owned(),
+    };
+    finish(&h, &again, failed, "");
+    let (text, _) = reported(&mut h);
+    assert!(
+        text.contains("and the plan ended without an answer (failed: the model refused)."),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("The first answer ({}) broke:", plan.0)),
+        "{text}"
+    );
+    h.stop();
 }
 
 #[test]
@@ -1083,9 +1281,14 @@ fn the_plans_outlive_a_restart_and_say_how_each_came_out() {
     }
     let again = Plans::new(root.path());
     assert_eq!(again.get(&task), Some(pending.clone()));
-    // A plan sent again waits for the task that takes it.
+    // A plan sent again waits for the task that takes it, with none of
+    // how its last answer came out.
     again.retry(pending.clone());
-    assert_eq!(again.take_retry(&pending.key()), Some(pending.clone()));
+    let fresh = Pending {
+        outcome: None,
+        ..pending.clone()
+    };
+    assert_eq!(again.take_retry(&pending.key()), Some(fresh));
     assert_eq!(again.take_retry(&pending.key()), None);
 }
 
