@@ -10,19 +10,18 @@
 //! permits it; an edit is committed when it settles and reported in the
 //! [`ViewResponse`], never written here.
 
-use egui::{Id, Margin, Response, Ui, vec2};
+use egui::{Id, Margin, Ui, vec2};
 use panel_spec::length;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
 use serde_json::{Value, json};
 
-use crate::controls::{self, NumberSpec, settled};
-use crate::fields::{
-    Field, FieldKind, from_schema, from_values, json_text, lookup, number_json, slider_step,
-};
+use crate::controls;
+use crate::fields::{Field, FieldKind, from_schema, from_values, json_text, lookup};
 use crate::media::is_made;
 use crate::states;
 use crate::view::{ComponentState, FieldEdit, Props, ViewComponent, ViewCx, ViewResponse};
 use crate::views::{TITLE_FIELDS, item_title, picture_part, thumbnail};
+use control::{Edit, Place};
 
 /// What an unset item reference says.
 pub const NONE: &str = "None";
@@ -484,7 +483,7 @@ impl Grid<'_> {
                 (None, _) => json_text(value),
             },
             (FieldKind::Rows(columns), value) => match rows::rows_of(value) {
-                Some(rows) => rows::summary(field, columns, &rows),
+                Some(rows) => rows::summary(field, columns, rows),
                 None => json_text(value),
             },
             (_, value) => json_text(value),
@@ -495,72 +494,24 @@ impl Grid<'_> {
     fn input(&mut self, ui: &mut Ui, field: &Field, current: &Value) {
         let id = self.cx.id.with(&field.pointer);
         match &field.kind {
-            FieldKind::Text => self.text(ui, field, id, current),
-            FieldKind::Choice(options) => {
-                let labels: Vec<String> = options.iter().map(json_text).collect();
-                let mut selected = options.iter().position(|option| option == current);
-                if controls::select(ui, id, &field.label, &labels, &mut selected).changed()
-                    && let Some(option) = selected.and_then(|at| options.get(at))
-                {
-                    self.edited(field, option.clone(), true);
-                }
-            }
-            FieldKind::Number | FieldKind::Integer => self.number(ui, field, current),
-            FieldKind::Bool => {
-                let mut on = current.as_bool().unwrap_or(false);
-                if controls::toggle(ui, &field.label, &mut on).changed() {
-                    self.edited(field, Value::Bool(on), true);
-                }
-            }
-            FieldKind::Strings => self.strings(ui, field, id, current),
-            FieldKind::Chips(options) => {
-                let labels: Vec<String> = options.iter().map(json_text).collect();
-                let chosen = current.as_array().map(Vec::as_slice).unwrap_or_default();
-                self.chips(ui, field, id, &labels, options, chosen);
-            }
             FieldKind::Item { kind, many, .. } => {
                 let items = self.cx.host.pickable(kind);
                 self.item(ui, field, id, items, *many, current);
             }
             FieldKind::Rows(columns) => self.rows(ui, field, id, columns, current),
             FieldKind::Object(_) | FieldKind::Unsupported => self.read_only(ui, field, current),
+            _ => {
+                let edit = control::control(ui, field, id, Place::Form, current);
+                self.apply(field, edit);
+            }
         }
     }
 
-    /// A text input, committed when it settles.
-    fn text(&mut self, ui: &mut Ui, field: &Field, id: Id, current: &Value) {
-        let mut text = json_text(current);
-        let response = controls::text_field(ui, id, &field.label, "", field.multiline, &mut text);
-        if response.changed() || settled(&response) {
-            self.edited(field, Value::String(text), settled(&response));
-        }
-    }
-
-    /// A number input, committed when it settles.
-    fn number(&mut self, ui: &mut Ui, field: &Field, current: &Value) {
-        let (response, number) = number_control(ui, field, &field.label, current);
-        if response.changed() || settled(&response) {
-            self.edited(field, number, settled(&response));
-        }
-    }
-
-    /// A multi-select: a chip for each option; chosen values the options
-    /// lack are kept, in front.
-    fn chips(
-        &mut self,
-        ui: &mut Ui,
-        field: &Field,
-        id: Id,
-        labels: &[String],
-        options: &[Value],
-        chosen: &[Value],
-    ) {
-        let mut picked: Vec<bool> = options
-            .iter()
-            .map(|option| chosen.contains(option))
-            .collect();
-        if controls::chips(ui, id, &field.label, labels, &mut picked).changed() {
-            self.edited(field, chosen_after(options, chosen, &picked), true);
+    /// Report what a control did to `field`: remembered, and committed
+    /// when it settled.
+    fn apply(&mut self, field: &Field, edit: Option<Edit>) {
+        if let Some(edit) = edit {
+            self.edited(field, edit.value, edit.commit);
         }
     }
 
@@ -577,10 +528,11 @@ impl Grid<'_> {
         current: &Value,
     ) {
         if items.is_empty() {
-            match many {
-                true => self.strings(ui, field, id, current),
-                false => self.text(ui, field, id, current),
-            }
+            let edit = match many {
+                true => control::strings(ui, field, id, Place::Form, current),
+                false => control::text(ui, field, id, Place::Form, current),
+            };
+            self.apply(field, edit);
             return;
         }
         let held: Vec<Value> = match (many, current) {
@@ -600,7 +552,8 @@ impl Grid<'_> {
             options.push(value);
         }
         if many {
-            self.chips(ui, field, id, &labels, &options, &held);
+            let edit = control::chips(ui, field, id, Place::Form, (&labels, &options), &held);
+            self.apply(field, edit);
             return;
         }
         let mut shown = vec![NONE.to_owned()];
@@ -619,81 +572,9 @@ impl Grid<'_> {
             self.edited(field, value, true);
         }
     }
-
-    /// A list of strings: a field per item, then Add and Remove.
-    fn strings(&mut self, ui: &mut Ui, field: &Field, id: Id, current: &Value) {
-        let mut items: Vec<String> = current
-            .as_array()
-            .map(|items| items.iter().map(json_text).collect())
-            .unwrap_or_default();
-        let mut changed = false;
-        let mut commit = false;
-        let mut removed = None;
-        ui.label(egui::RichText::new(&field.label).color(self.cx.theme.text));
-        for (at, entry) in items.iter_mut().enumerate() {
-            ui.horizontal_wrapped(|ui| {
-                if controls::button(ui, "Remove", controls::ButtonStyle::Plain, true).clicked() {
-                    removed = Some(at);
-                }
-                let label = format!("{} {}", field.label, at + 1);
-                let response = controls::text_field(ui, id.with(at), &label, "", false, entry);
-                changed |= response.changed();
-                commit |= settled(&response);
-            });
-        }
-        if let Some(at) = removed {
-            items.remove(at);
-            changed = true;
-            commit = true;
-        }
-        if controls::button(ui, "Add", controls::ButtonStyle::Plain, true).clicked() {
-            items.push(String::new());
-            changed = true;
-        }
-        if changed || commit {
-            let value = Value::Array(items.into_iter().map(Value::String).collect());
-            self.edited(field, value, commit);
-        }
-    }
 }
 
-/// A number control for `field`, labelled `label`: its response, and the
-/// number it holds now (kept within the field's bounds, whole for an
-/// integer).
-fn number_control(ui: &mut Ui, field: &Field, label: &str, current: &Value) -> (Response, Value) {
-    let integer = field.kind == FieldKind::Integer;
-    let low = field.min.unwrap_or(f64::NEG_INFINITY);
-    let high = field.max.unwrap_or(f64::INFINITY);
-    let mut number = current.as_f64().unwrap_or(0.0).clamp(low, high.max(low));
-    let spec = NumberSpec {
-        label,
-        min: field.min,
-        max: field.max,
-        step: match (integer, field.slider) {
-            (true, _) => Some(1.0),
-            (false, true) => Some(slider_step(low, high)),
-            (false, false) => None,
-        },
-        slider: field.slider,
-        integer,
-        unit: field.unit.as_deref(),
-    };
-    let response = controls::number(ui, &spec, &mut number);
-    let number = if integer { number.round() } else { number };
-    (response, number_json(number))
-}
-
-/// What a multi-select holds once its chips are `picked`: the `chosen`
-/// values its `options` lack, kept in front, then the options lit.
-fn chosen_after(options: &[Value], chosen: &[Value], picked: &[bool]) -> Value {
-    let kept = chosen.iter().filter(|value| !options.contains(value));
-    let lit = options
-        .iter()
-        .zip(picked)
-        .filter_map(|(option, on)| on.then_some(option));
-    Value::Array(kept.chain(lit).cloned().collect())
-}
-
+mod control;
 mod rows;
 
 #[cfg(test)]

@@ -94,8 +94,8 @@ fn tile_columns() -> Vec<Field> {
 
 #[test]
 fn a_value_is_rows_when_it_is_a_list_of_objects_or_nothing() {
-    assert_eq!(rows_of(&Value::Null), Some(Vec::new()));
-    assert_eq!(rows_of(&json!([{"a": 1}])).map(|rows| rows.len()), Some(1));
+    assert_eq!(rows_of(&Value::Null), Some(&[][..]));
+    assert_eq!(rows_of(&json!([{"a": 1}])).map(<[Value]>::len), Some(1));
     assert_eq!(rows_of(&json!([{"a": 1}, 2])), None);
     assert_eq!(rows_of(&json!("tiles")), None);
 }
@@ -107,17 +107,19 @@ fn a_summary_counts_the_rows_and_names_them() {
         .find(|field| field.key == "tiles")
         .unwrap();
     let columns = tile_columns();
-    let rows = rows_of(&three_tiles()).unwrap();
+    let tiles = three_tiles();
+    let rows = rows_of(&tiles).unwrap();
     assert_eq!(
-        summary(&field, &columns, &rows),
+        summary(&field, &columns, rows),
         "3 tiles: grass, sand, water"
     );
     // Nameless rows, or no text column, are only counted.
-    let blank = rows_of(&json!([{"name": ""}])).unwrap();
-    assert_eq!(summary(&field, &columns, &blank), "1 tile");
+    let blank = json!([{"name": ""}]);
+    let blank = rows_of(&blank).unwrap();
+    assert_eq!(summary(&field, &columns, blank), "1 tile");
     let shapes = columns_of(json!({"type": "array", "items": {"type": "object",
         "properties": {"shape": {"enum": ["fill"]}}}}));
-    assert_eq!(summary(&field, &shapes, &rows), "3 tiles");
+    assert_eq!(summary(&field, &shapes, rows), "3 tiles");
 }
 
 #[test]
@@ -138,7 +140,7 @@ fn a_new_row_starts_with_what_is_required_or_given() {
         "k": {"type": "string"}
     }}}));
     assert_eq!(
-        Value::Object(new_row(&columns)),
+        new_row(&columns),
         json!({"a": "", "b": "fill", "c": null, "d": 2, "e": 0, "f": false,
                "g": [], "h": [], "i": 16, "j": "plain"})
     );
@@ -173,9 +175,23 @@ fn columns_share_the_room_and_scroll_when_there_is_too_little() {
 
 #[test]
 fn rows_move_and_are_removed() {
-    let mut rows = rows_of(&three_tiles()).unwrap();
-    let names =
-        |rows: &[Row]| -> Vec<String> { rows.iter().map(|row| json_text(&row["name"])).collect() };
+    let mut rows = rows_of(&three_tiles()).unwrap().to_vec();
+    let names = |rows: &[Value]| -> Vec<String> {
+        rows.iter()
+            .map(|row| crate::fields::json_text(&row["name"]))
+            .collect()
+    };
+    // Past either end, nothing moves (and nothing panics).
+    for action in [
+        Action::Up(0),
+        Action::Up(3),
+        Action::Down(2),
+        Action::Down(9),
+        Action::Remove(3),
+    ] {
+        apply(&mut rows, action);
+        assert_eq!(names(&rows), ["grass", "sand", "water"], "{action:?}");
+    }
     apply(&mut rows, Action::Up(1));
     assert_eq!(names(&rows), ["sand", "grass", "water"]);
     apply(&mut rows, Action::Down(1));
@@ -233,19 +249,47 @@ fn a_shape_picked_commits_at_once() {
 }
 
 #[test]
-fn a_row_added_starts_with_its_required_values_and_commits_once_given() {
-    let mut harness = view_harness(FieldGrid, tileset(three_tiles(), true), size());
+fn a_row_added_is_committed_at_once_at_its_defaults() {
+    // A row added and left as it is still counts: the tile set's tiles
+    // are not left empty for want of a cell edited.
+    let mut harness = view_harness(FieldGrid, tileset(Value::Null, true), size());
     harness.get_by_label("Add tile").click();
     harness.run_ok();
-    assert!(edits(&harness).is_empty(), "an empty row is not sent");
+    assert_eq!(
+        last(&harness, "/tiles"),
+        json!([{"name": "", "shape": "fill"}])
+    );
+    assert_eq!(edits(&harness).len(), 1);
+    // A cell given afterwards commits the list again.
     harness
-        .get_by_role_and_label(Role::TextInput, "Name 4")
+        .get_by_role_and_label(Role::TextInput, "Name 1")
         .focus();
+    harness.run_ok();
+    harness
+        .get_by_role_and_label(Role::TextInput, "Name 1")
+        .type_text("reed");
     harness.run_ok();
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
-    let tiles = last(&harness, "/tiles");
-    assert_eq!(tiles[3], json!({"name": "", "shape": "fill"}));
+    assert_eq!(last(&harness, "/tiles")[0]["name"], json!("reed"));
+}
+
+#[test]
+fn a_list_with_no_plain_name_for_a_row_says_row() {
+    let item = crate::tests::item("level", "one", json!({}));
+    let mut bench = ViewBench::new(ModelSlice::Item { item });
+    bench.needs.edits = true;
+    bench.host.schemas.insert(
+        "level".into(),
+        json!({"type": "object", "properties": {"status": {"type": "array", "items": {
+            "type": "object", "properties": {"note": {"type": "string"}}
+        }}}}),
+    );
+    let mut harness = view_harness(FieldGrid, bench, size());
+    assert!(harness.query_by_label("No rows yet").is_some());
+    harness.get_by_label("Add row").click();
+    harness.run_ok();
+    assert!(harness.query_by_label("Remove row 1").is_some());
 }
 
 #[test]
@@ -381,26 +425,96 @@ fn each_kind_of_cell_commits_its_value() {
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
     assert_eq!(last(&harness, "/list")[0]["count"], json!(7));
+    // A list of strings edits each entry on its own: a comma stays in it.
     harness.get_text_input("x").focus();
     harness.run_ok();
     harness.get_text_input("x").type_text(", y");
     harness.run_ok();
     harness.key_press(egui::Key::Enter);
     harness.run_ok();
-    assert_eq!(last(&harness, "/list")[0]["notes"], json!(["x", "y"]));
+    assert_eq!(last(&harness, "/list")[0]["notes"], json!(["x, y"]));
+    assert!(harness.query_by_label("Notes 1, entry 1").is_some());
 }
 
 #[test]
-fn a_list_of_strings_emptied_is_no_entries() {
-    let list = json!([{"notes": ["x"]}]);
+fn a_list_of_strings_in_a_cell_removes_an_entry() {
+    let list = json!([{"notes": ["x, y", "z"]}]);
     let mut harness = view_harness(FieldGrid, every_kind(list), egui::vec2(1200.0, 700.0));
-    harness.get_text_input("x").focus();
+    harness.get_all_by_label("Remove").next().unwrap().click();
     harness.run_ok();
-    harness.key_press(egui::Key::Backspace);
+    assert_eq!(last(&harness, "/list")[0]["notes"], json!(["z"]));
+}
+
+#[test]
+fn cells_line_up_and_keep_to_their_columns() {
+    // Every cell's control starts at its row's top (no blank label line
+    // over chips or a number), and a dropdown and a slider-marked number
+    // keep to their columns, so the row's buttons stay in line.
+    let item = crate::tests::item(
+        "box",
+        "b",
+        json!({"list": [{"name": "a", "count": 3, "kind": "long option name", "tags": ["red"]}]}),
+    );
+    let mut bench = ViewBench::new(ModelSlice::Item { item });
+    bench.needs.edits = true;
+    bench.host.schemas.insert(
+        "box".into(),
+        json!({"type": "object", "properties": {"list": {"type": "array", "items": {
+            "type": "object",
+            "x-order": ["name", "count", "kind", "tags"],
+            "properties": {
+                "name": {"type": "string"},
+                "count": {"type": "integer", "minimum": 0, "maximum": 100, "x-widget": "slider"},
+                "kind": {"enum": ["long option name", "b"]},
+                "tags": {"type": "array", "items": {"enum": ["red", "blue"]}}
+            }
+        }}}}),
+    );
+    let harness = view_harness(FieldGrid, bench, egui::vec2(1200.0, 700.0));
+    let name = harness
+        .get_by_role_and_label(Role::TextInput, "Name 1")
+        .rect();
+    let count = harness
+        .get_by_role_and_label(Role::SpinButton, "Count 1")
+        .rect();
+    let kind = harness
+        .get_by_role_and_label(Role::ComboBox, "Kind 1")
+        .rect();
+    let red = harness.get_by_label("red").rect();
+    for (what, rect) in [("count", count), ("kind", kind), ("tags", red)] {
+        assert!(
+            (rect.top() - name.top()).abs() < 3.0,
+            "{what} at {rect:?}, name at {name:?}"
+        );
+    }
+    assert!(harness.query_by_role(Role::Slider).is_none());
+    // The dropdown is its column's width, its option cut short in it.
+    assert!(
+        kind.width()
+            <= least_width(
+                &columns_of(json!({"type": "array", "items": {
+        "type": "object", "properties": {"k": {"enum": ["x"]}}}}))[0]
+            ) + 1.0
+    );
+    let up = harness.get_by_label("Move row 1 up").rect();
+    assert!(up.left() > red.right());
+}
+
+#[test]
+fn a_cell_too_narrow_for_its_text_shows_it_on_hover() {
+    let long = "A round lily pad with one pink flower, seen from just above the pond";
+    let tiles = json!([{"name": "lily", "shape": "subject", "look": long}]);
+    let mut harness = view_harness(FieldGrid, tileset(tiles, true), size());
+    harness.get_text_input(long).hover();
     harness.run_ok();
-    harness.key_press(egui::Key::Enter);
+    // The tooltip says it as text, besides the field holding it.
+    assert!(harness.query_all_by_label(long).count() >= 1);
+    harness.get_text_input("lily").hover();
     harness.run_ok();
-    assert_eq!(last(&harness, "/list")[0]["notes"], json!([]));
+    assert!(
+        harness.query_by_label("lily").is_none(),
+        "a short name has no tooltip"
+    );
 }
 
 #[test]

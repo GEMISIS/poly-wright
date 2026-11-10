@@ -132,6 +132,14 @@ fn numbers_are_a_field_or_a_slider() {
             unit: None,
         };
         number(ui, &plain, &mut loose);
+        // A table's cell: the field alone, its header says what it is.
+        let bare = NumberSpec { label: "", ..plain };
+        let at = ui.next_widget_position().x;
+        let field = number(ui, &bare, &mut loose);
+        assert!(field.rect.left() - at < 1.0, "no label before it");
+        // Its caller names it (a cell, by its column and row).
+        ui.ctx()
+            .accesskit_node_builder(field.id, |node| node.set_label("Count 1"));
     });
     assert!(harness.query_by_label("Count").is_some());
     assert!(harness.query_all_by_role(Role::Slider).count() >= 2);
@@ -253,6 +261,7 @@ fn a_select_reports_the_option_picked() {
         }
         let mut none = None;
         select(ui, Id::unique("bare"), "", &options, &mut none);
+        select_within(ui, Id::unique("narrow"), &options, &mut none, 60.0);
     });
     harness.get_by_label("Color").click();
     harness.run_ok();
@@ -260,7 +269,7 @@ fn a_select_reports_the_option_picked() {
     harness.run_ok();
     assert_eq!(harness.state().selected, Some(1));
     assert_eq!(harness.state().changed, 1);
-    assert!(harness.query_by_label(CHOICE).is_some());
+    assert_eq!(harness.query_all_by_label(CHOICE).count(), 2);
 }
 
 #[test]
@@ -273,9 +282,13 @@ fn chips_flip_one_option_each() {
         size(),
         |ui, s| {
             let options = vec!["web".to_owned(), "print".to_owned()];
-            if chips(ui, Id::unique("tags"), "Tags", &options, &mut s.picked).changed() {
+            let labelled = chips(ui, Id::unique("tags"), "Tags", &options, &mut s.picked);
+            if labelled.changed() {
                 s.changed += 1;
             }
+            // Unlabelled, the chips alone: no blank line over them.
+            let bare = chips(ui, Id::unique("bare"), "", &["x".to_owned()], &mut [false]);
+            assert!(bare.rect.height() + 8.0 < labelled.rect.height());
         },
     );
     harness.get_by_label("web").click();

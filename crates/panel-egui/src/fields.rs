@@ -5,7 +5,8 @@
 //! without a window.
 //!
 //! A list of objects whose properties are all simple ([`FieldKind::Rows`])
-//! is a field too, edited as rows: live run 2026-11-10's tile set could
+//! is a field too (at the top of the item, not in a nested object), edited
+//! as rows: live run 2026-11-10's tile set could
 //! not have its tiles entered, its form showed them as an empty line and
 //! the agent then refused the set for having none.
 
@@ -101,6 +102,9 @@ pub struct Field {
     /// What it holds while the item holds nothing for it: its schema's
     /// `default`, such as a part's spec value its kind gives every item.
     pub default: Option<Value>,
+    /// What one element of it is called, when it is a list: its items'
+    /// `title` ("Tile").
+    pub each: Option<String>,
     /// Whether its object's schema lists it as `required`: a row added to
     /// a [`FieldKind::Rows`] list starts with it.
     pub required: bool,
@@ -138,6 +142,7 @@ pub fn from_values(values: &Map<String, Value>) -> Vec<Field> {
             unit: None,
             slider: false,
             default: None,
+            each: None,
             required: false,
         })
         .collect()
@@ -191,6 +196,10 @@ fn object_fields(schema: &Value, pointer: &str, depth: usize) -> Vec<Field> {
                 min,
                 max,
                 default: property.get("default").cloned(),
+                each: property
+                    .pointer("/items/title")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
                 required: required.contains(&key.as_str()),
                 pointer: at,
             }
@@ -247,20 +256,34 @@ pub fn plural(words: &str) -> String {
     format!("{words}s")
 }
 
-/// The singular of a plural noun phrase, lowercase, for "Add tile": the
-/// word whose [`plural`] it is ("tiles" is "tile", "entities" "entity",
-/// "boxes" "box"), else the phrase itself.
-pub fn singular(words: &str) -> String {
-    let lower = words.to_lowercase();
-    [
-        lower.strip_suffix("ies").map(|stem| format!("{stem}y")),
-        lower.strip_suffix("es").map(str::to_owned),
-        lower.strip_suffix('s').map(str::to_owned),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|one| plural(one) == lower)
-    .unwrap_or(lower)
+/// Endings of a word in "s" whose "s" is not a plural's to strip
+/// ("Status", "Glass", "Axis", "Series"), or whose singular is not the
+/// word less its "s" ("Entities", "Boxes", "Batches", "Houses").
+const NOT_A_PLAIN_S: [&str; 8] = ["ss", "us", "is", "ies", "xes", "ches", "shes", "ses"];
+
+/// What one row of a list labelled `label` is called, lowercase, for "Add
+/// tile": its items' `title` (`each`); else, when the label is one word in
+/// a plain plural "s", the word without it ("Tiles" is "tile"); else none,
+/// and the caller says "row". Conservative: a wrong word is worse than a
+/// plain one.
+pub fn row_noun(label: &str, each: Option<&str>) -> Option<String> {
+    if let Some(title) = each {
+        return Some(title.to_lowercase());
+    }
+    let lower = label.to_lowercase();
+    let plain = !lower.contains(' ')
+        && lower.ends_with('s')
+        && !NOT_A_PLAIN_S.iter().any(|tail| lower.ends_with(tail));
+    plain.then(|| lower.trim_end_matches('s').to_owned())
+}
+
+/// How many `rows` a list labelled `label` holds: "3 tiles" by its row's
+/// name ([`row_noun`]), else by the label as it is ("3 Tiles to draw").
+pub fn count_rows(rows: usize, label: &str, each: Option<&str>) -> String {
+    match row_noun(label, each) {
+        Some(noun) => count_of(rows, &noun),
+        None => format!("{rows} {label}"),
+    }
 }
 
 /// How many `rows` a list of `noun`s holds, as "1 tile" or "6 tiles".
@@ -335,7 +358,10 @@ fn kind(property: &Value, pointer: &str, depth: usize) -> FieldKind {
             link,
         };
     }
-    if type_name == Some("array")
+    // Rows only at the top: a table needs a line of the form to itself,
+    // which a nested object's column can't give it.
+    if depth == 0
+        && type_name == Some("array")
         && let Some(columns) = property.get("items").and_then(row_columns)
     {
         return FieldKind::Rows(columns);

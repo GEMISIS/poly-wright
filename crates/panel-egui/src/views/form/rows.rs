@@ -9,16 +9,18 @@
 //!
 //! The whole list is one field: a cell's edit changes the list, which is
 //! committed through the form's own path ([`Grid::edited`]) when the cell
-//! settles, and adding, moving or removing a row commits at once (a tile
-//! sheet's order is its tiles' order). Undo, versions and the scope of
+//! settles, and adding (at its defaults), moving or removing a row commits
+//! at once (a tile sheet's order is its tiles' order; a row added and left
+//! as it is is still a row). Undo, versions and the scope of
 //! `ctl.field_edit` see one edit of one field, as for any other.
 
 use egui::{Align, Id, Layout, Pos2, Response, RichText, Sense, Stroke, Ui, WidgetInfo, vec2};
 use serde_json::{Map, Value};
 
-use super::{Grid, chosen_after, number_control};
-use crate::controls::{self, ButtonStyle, settled};
-use crate::fields::{Field, FieldKind, count_of, json_text, number_json, plural, singular};
+use super::Grid;
+use super::control::{self, Place};
+use crate::controls::{self, ButtonStyle};
+use crate::fields::{Field, FieldKind, count_rows, number_json, plural, row_noun};
 use crate::theme::Theme;
 use crate::views::table::GUTTER;
 
@@ -29,24 +31,22 @@ pub const BUTTON_GAP: f32 = 2.0;
 /// The width of a row's buttons: up, down and remove.
 pub const ACTIONS: f32 = BUTTON * 3.0 + BUTTON_GAP * 2.0;
 
-/// One element of the list: its properties by name.
-pub type Row = Map<String, Value>;
-
-/// The rows `value` holds: its elements, when each is an object; none for
-/// null. `None` for anything else, which the form shows rather than edits
-/// (an edit would drop what it can't show).
-pub fn rows_of(value: &Value) -> Option<Vec<Row>> {
+/// The rows `value` holds, as it holds them (nothing is copied to draw
+/// them): its elements, when each is an object; none for null. `None` for
+/// anything else, which the form shows rather than edits (an edit would
+/// drop what it can't show).
+pub fn rows_of(value: &Value) -> Option<&[Value]> {
     match value {
-        Value::Null => Some(Vec::new()),
-        Value::Array(items) => items.iter().map(|item| item.as_object().cloned()).collect(),
+        Value::Null => Some(&[]),
+        Value::Array(items) if items.iter().all(Value::is_object) => Some(items),
         _ => None,
     }
 }
 
 /// `rows` as a read-only form says them: how many, then the first text
 /// column's values ("3 tiles: grass, sand, water").
-pub fn summary(field: &Field, columns: &[Field], rows: &[Row]) -> String {
-    let count = count_of(rows.len(), &singular(&field.label));
+pub fn summary(field: &Field, columns: &[Field], rows: &[Value]) -> String {
+    let count = count_rows(rows.len(), &field.label, field.each.as_deref());
     let names: Vec<&str> = columns
         .iter()
         .find(|column| column.kind == FieldKind::Text)
@@ -66,7 +66,7 @@ pub fn summary(field: &Field, columns: &[Field], rows: &[Row]) -> String {
 /// A row added to the list: each required column, and each with a
 /// default, at its default, else empty ([`empty`]); the rest left out
 /// until they are given.
-pub fn new_row(columns: &[Field]) -> Row {
+pub fn new_row(columns: &[Field]) -> Value {
     columns
         .iter()
         .filter(|column| column.required || column.default.is_some())
@@ -74,7 +74,8 @@ pub fn new_row(columns: &[Field]) -> Row {
             let value = column.default.clone().unwrap_or_else(|| empty(column));
             (column.key.clone(), value)
         })
-        .collect()
+        .collect::<Map<String, Value>>()
+        .into()
 }
 
 /// A column's value before anyone gives one: blank text, the first
@@ -144,32 +145,55 @@ pub enum Action {
     Remove(usize),
 }
 
-/// `rows` once `action` is done.
-pub fn apply(rows: &mut Vec<Row>, action: Action) {
+/// `rows` once `action` is done; a row past either end (the first moved
+/// up, the last down, one that isn't there) is left as it is.
+pub fn apply(rows: &mut Vec<Value>, action: Action) {
+    let count = rows.len();
     match action {
-        Action::Up(at) => rows.swap(at - 1, at),
-        Action::Down(at) => rows.swap(at, at + 1),
-        Action::Remove(at) => {
+        Action::Up(at) if (1..count).contains(&at) => rows.swap(at - 1, at),
+        Action::Down(at) if at + 1 < count => rows.swap(at, at + 1),
+        Action::Remove(at) if at < count => {
             rows.remove(at);
         }
+        _ => {}
     }
-}
-
-/// Call the control `response` `name` for screen readers: a cell has no
-/// label of its own, its column's header says it for everyone else.
-fn named(ui: &Ui, response: &Response, name: &str) {
-    ui.ctx()
-        .accesskit_node_builder(response.id, |node| node.set_label(name));
 }
 
 /// What a table did this frame.
 #[derive(Debug, Default)]
 struct Outcome {
-    /// A value or a row changed.
-    changed: bool,
+    /// What its cells changed: the row, the column's key, the new value.
+    cells: Vec<(usize, String, Value)>,
+    /// A row was added.
+    added: bool,
+    /// A row's button was pressed.
+    action: Option<Action>,
     /// The list is to be committed: a cell settled, or a row was added,
     /// moved or removed.
     commit: bool,
+}
+
+impl Outcome {
+    /// `rows` with what was done to them, or `None` when nothing was: only
+    /// then are they copied.
+    fn applied(self, rows: &[Value], columns: &[Field]) -> Option<Value> {
+        if self.cells.is_empty() && !self.added && self.action.is_none() && !self.commit {
+            return None;
+        }
+        let mut rows = rows.to_vec();
+        for (at, key, value) in self.cells {
+            if let Some(row) = rows.get_mut(at).and_then(Value::as_object_mut) {
+                row.insert(key, value);
+            }
+        }
+        if self.added {
+            rows.push(new_row(columns));
+        }
+        if let Some(action) = self.action {
+            apply(&mut rows, action);
+        }
+        Some(Value::Array(rows))
+    }
 }
 
 impl Grid<'_> {
@@ -183,40 +207,37 @@ impl Grid<'_> {
         columns: &[Field],
         current: &Value,
     ) {
-        let Some(mut rows) = rows_of(current) else {
+        let Some(rows) = rows_of(current) else {
             self.read_only(ui, field, current);
             return;
         };
         let theme = self.cx.theme;
+        let noun = row_noun(&field.label, field.each.as_deref()).unwrap_or_else(|| "row".into());
         let shown = ui.vertical(|ui| {
             // The name sits on its header as a field's on its input.
             ui.spacing_mut().item_spacing.y = theme.label_gap;
             ui.label(RichText::new(&field.label).color(theme.text));
             let (widths, scroll) = column_widths(columns, ui.available_width());
-            let mut draw = |ui: &mut Ui| {
-                let table = Table {
-                    theme,
-                    id,
-                    columns,
-                    widths: &widths,
-                    noun: singular(&field.label),
-                };
-                table.show(ui, &mut rows)
+            let table = Table {
+                theme,
+                id,
+                columns,
+                widths: &widths,
+                noun: &noun,
             };
             match scroll {
                 true => {
                     egui::ScrollArea::horizontal()
                         .id_salt(id.with("scroll"))
-                        .show(ui, draw)
+                        .show(ui, |ui| table.show(ui, rows))
                         .inner
                 }
-                false => draw(ui),
+                false => table.show(ui, rows),
             }
         });
-        let outcome = shown.inner;
-        if outcome.changed || outcome.commit {
-            let value = Value::Array(rows.into_iter().map(Value::Object).collect());
-            self.edited(field, value, outcome.commit);
+        let commit = shown.inner.commit;
+        if let Some(value) = shown.inner.applied(rows, columns) {
+            self.edited(field, value, commit);
         }
     }
 }
@@ -228,20 +249,19 @@ struct Table<'a> {
     columns: &'a [Field],
     widths: &'a [f32],
     /// What one row is, as "tile".
-    noun: String,
+    noun: &'a str,
 }
 
 impl Table<'_> {
-    /// The header, a line per row, and Add; edits `rows` in place.
-    fn show(&self, ui: &mut Ui, rows: &mut Vec<Row>) -> Outcome {
+    /// The header, a line per row, and Add; what the user did to `rows`.
+    fn show(&self, ui: &mut Ui, rows: &[Value]) -> Outcome {
         let mut outcome = Outcome::default();
-        let mut action = None;
         let count = rows.len();
         if count > 0 {
             self.header(ui);
         }
         ui.spacing_mut().item_spacing.y = self.theme.gap;
-        for (at, row) in rows.iter_mut().enumerate() {
+        for (at, row) in rows.iter().enumerate() {
             ui.horizontal_top(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
                 ui.spacing_mut().item_spacing.x = GUTTER;
@@ -252,20 +272,25 @@ impl Table<'_> {
                         ui.spacing_mut().item_spacing.x = spacing;
                         let id = self.id.with(at).with(&column.key);
                         let name = format!("{} {}", column.label, at + 1);
-                        let (value, settles) = cell(ui, column, id, &name, row.get(&column.key));
-                        if let Some(value) = value {
-                            row.insert(column.key.clone(), value);
-                            outcome.changed = true;
+                        let value = row.get(&column.key).unwrap_or(&Value::Null);
+                        let edit = control::control(ui, column, id, Place::Cell(&name), value);
+                        if let Some(edit) = edit {
+                            if edit.changed {
+                                outcome.cells.push((at, column.key.clone(), edit.value));
+                            }
+                            outcome.commit |= edit.commit;
                         }
-                        outcome.commit |= settles;
                     });
                 }
                 ui.spacing_mut().item_spacing.x = spacing;
-                action = self.buttons(ui, at, count).or(action);
+                if let Some(action) = self.buttons(ui, at, count) {
+                    outcome.action = Some(action);
+                    outcome.commit = true;
+                }
             });
         }
         if count == 0 {
-            let none = format!("No {} yet", plural(&self.noun));
+            let none = format!("No {} yet", plural(self.noun));
             ui.label(
                 RichText::new(none)
                     .size(self.theme.caption_size)
@@ -274,12 +299,10 @@ impl Table<'_> {
         }
         let add = format!("Add {}", self.noun);
         if controls::button(ui, &add, ButtonStyle::Secondary, true).clicked() {
-            rows.push(new_row(self.columns));
-            outcome.changed = true;
-        }
-        if let Some(action) = action {
-            apply(rows, action);
-            outcome.changed = true;
+            // Committed at once, at its defaults: a row the user adds and
+            // leaves as it is still counts (live run 2026-11-10's tile set
+            // was refused for having no tiles).
+            outcome.added = true;
             outcome.commit = true;
         }
         outcome
@@ -308,7 +331,7 @@ impl Table<'_> {
     /// Row `at`'s buttons, of `count` rows: up (not the first), down (not
     /// the last) and remove; what was pressed.
     fn buttons(&self, ui: &mut Ui, at: usize, count: usize) -> Option<Action> {
-        let noun = &self.noun;
+        let noun = self.noun;
         let row = at + 1;
         let buttons = [
             (format!("Move {noun} {row} up"), at > 0, Action::Up(at)),
@@ -382,81 +405,6 @@ fn icon_button(ui: &mut Ui, theme: &Theme, action: Action, words: &str, enabled:
         ui.painter().line_segment(line, stroke);
     }
     response.on_hover_text(words)
-}
-
-/// One cell: `column`'s control for `value`, unlabelled (its header says
-/// what it is; screen readers hear `name`). The value it holds when the
-/// user changed it, and whether it settled ([`settled`]) or was picked.
-fn cell(
-    ui: &mut Ui,
-    column: &Field,
-    id: Id,
-    name: &str,
-    value: Option<&Value>,
-) -> (Option<Value>, bool) {
-    let current = value.cloned().unwrap_or(Value::Null);
-    match &column.kind {
-        FieldKind::Choice(options) => {
-            let labels: Vec<String> = options.iter().map(json_text).collect();
-            let mut selected = options.iter().position(|option| *option == current);
-            let response = controls::select(ui, id, "", &labels, &mut selected);
-            named(ui, &response, name);
-            let picked = selected
-                .and_then(|at| options.get(at))
-                .filter(|_| response.changed())
-                .cloned();
-            let commit = picked.is_some();
-            (picked, commit)
-        }
-        FieldKind::Number | FieldKind::Integer => {
-            let (response, number) = number_control(ui, column, "", &current);
-            named(ui, &response, name);
-            (response.changed().then_some(number), settled(&response))
-        }
-        FieldKind::Bool => {
-            let mut on = current.as_bool().unwrap_or(false);
-            let response = controls::toggle(ui, "", &mut on);
-            named(ui, &response, name);
-            let changed = response.changed();
-            (changed.then_some(Value::Bool(on)), changed)
-        }
-        FieldKind::Chips(options) => {
-            let labels: Vec<String> = options.iter().map(json_text).collect();
-            let chosen = current.as_array().map(Vec::as_slice).unwrap_or_default();
-            let mut picked: Vec<bool> = options
-                .iter()
-                .map(|option| chosen.contains(option))
-                .collect();
-            let changed = controls::chips(ui, id, "", &labels, &mut picked).changed();
-            let value = changed.then(|| chosen_after(options, chosen, &picked));
-            (value, changed)
-        }
-        FieldKind::Strings => {
-            // One line, the entries split by ", ": joined and split back
-            // as typed, so typing a comma doesn't lose it.
-            let mut text = current
-                .as_array()
-                .map(|items| items.iter().map(json_text).collect::<Vec<_>>().join(", "))
-                .unwrap_or_default();
-            let response = controls::text_field(ui, id, "", &column.label, false, &mut text);
-            named(ui, &response, name);
-            let entries = || match text.is_empty() {
-                true => Value::Array(Vec::new()),
-                false => Value::Array(text.split(", ").map(Value::from).collect()),
-            };
-            (response.changed().then(entries), settled(&response))
-        }
-        _ => {
-            let mut text = json_text(&current);
-            let response =
-                controls::text_field(ui, id, "", &column.label, column.multiline, &mut text);
-            named(ui, &response, name);
-            (
-                response.changed().then_some(Value::String(text)),
-                settled(&response),
-            )
-        }
-    }
 }
 
 #[cfg(test)]

@@ -177,7 +177,7 @@ fn a_list_of_simple_objects_is_rows_and_anything_deeper_is_not() {
     // a look.
     let fields = from_schema(&json!({"properties": {
         "tiles": {"type": "array", "description": "In sheet order", "items": {
-            "type": "object",
+            "type": "object", "title": "Tile",
             "required": ["name", "shape"],
             "properties": {
                 "look": {"type": "string", "description": "In a sentence"},
@@ -202,6 +202,7 @@ fn a_list_of_simple_objects_is_rows_and_anything_deeper_is_not() {
     }}));
     let tiles = by_key(&fields, "tiles");
     assert_eq!(tiles.help.as_deref(), Some("In sheet order"));
+    assert_eq!(tiles.each.as_deref(), Some("Tile"));
     let FieldKind::Rows(columns) = tiles.kind else {
         panic!("rows");
     };
@@ -238,12 +239,43 @@ fn only_simple_kinds_are_cells() {
 }
 
 #[test]
-fn a_plural_has_its_singular_and_a_count_says_either() {
-    assert_eq!(singular("Tiles"), "tile");
-    assert_eq!(singular("Entities"), "entity");
-    assert_eq!(singular("Boxes"), "box");
-    assert_eq!(singular("Data"), "data");
-    assert_eq!(count_of(1, "tile"), "1 tile");
-    assert_eq!(count_of(6, "tile"), "6 tiles");
+fn a_rows_name_is_its_items_title_or_a_plain_plural_less_its_s() {
+    assert_eq!(row_noun("Tiles", None).as_deref(), Some("tile"));
+    assert_eq!(row_noun("Whatever", Some("Tile")).as_deref(), Some("tile"));
+    // Never a wrong word: "Status" is no "statu", nor "Movies" a "movy".
+    for label in [
+        "Status",
+        "Glass",
+        "Axis",
+        "Series",
+        "Movies",
+        "Entities",
+        "Boxes",
+        "Batches",
+        "Wishes",
+        "Houses",
+        "Data",
+        "Tiles to draw",
+    ] {
+        assert_eq!(row_noun(label, None), None, "{label}");
+    }
+    assert_eq!(count_rows(3, "Tiles", None), "3 tiles");
+    assert_eq!(count_rows(1, "Tiles", None), "1 tile");
+    assert_eq!(count_rows(3, "Tiles to draw", None), "3 Tiles to draw");
+    assert_eq!(count_rows(2, "Cast", Some("Person")), "2 persons");
     assert_eq!(count_of(0, "entity"), "0 entities");
+}
+
+#[test]
+fn a_list_of_objects_in_a_nested_object_stays_read_only() {
+    let fields = from_schema(
+        &json!({"properties": {"home": {"type": "object", "properties": {
+            "rooms": {"type": "array", "items": {"type": "object",
+                "properties": {"name": {"type": "string"}}}}
+        }}}}),
+    );
+    let FieldKind::Object(children) = &fields[0].kind else {
+        panic!("an object");
+    };
+    assert_eq!(children[0].kind, FieldKind::Unsupported);
 }

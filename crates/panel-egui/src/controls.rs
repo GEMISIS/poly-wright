@@ -105,11 +105,12 @@ pub struct NumberSpec<'a> {
     pub unit: Option<&'a str>,
 }
 
-/// A number field or slider; `changed` while the user edits it.
+/// A number field or slider; `changed` while the user edits it. With no
+/// label, the field alone (a table's cell, whose header names it).
 pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
     let unit = spec.unit.map(|unit| format!(" {unit}")).unwrap_or_default();
     ui.horizontal_wrapped(|ui| {
-        let name = ui.label(spec.label);
+        let name = (!spec.label.is_empty()).then(|| ui.label(spec.label));
         let response = match (spec.slider, spec.min, spec.max) {
             (true, Some(min), Some(max)) => {
                 let rail = rail_width(ui, spec, [min, max, *value], &unit);
@@ -138,7 +139,10 @@ pub fn number(ui: &mut Ui, spec: &NumberSpec<'_>, value: &mut f64) -> Response {
                 ui.add(field)
             }
         };
-        response.labelled_by(name.id)
+        match name {
+            Some(name) => response.labelled_by(name.id),
+            None => response,
+        }
     })
     .inner
 }
@@ -257,6 +261,29 @@ pub fn select(
     options: &[String],
     selected: &mut Option<usize>,
 ) -> Response {
+    dropdown(ui, id, label, options, selected, None)
+}
+
+/// [`select`], `width` wide: a dropdown in a table's cell keeps to it.
+pub fn select_within(
+    ui: &mut Ui,
+    id: Id,
+    options: &[String],
+    selected: &mut Option<usize>,
+    width: f32,
+) -> Response {
+    dropdown(ui, id, "", options, selected, Some(width))
+}
+
+/// [`select`], `width` wide when given, else as wide as the style says.
+fn dropdown(
+    ui: &mut Ui,
+    id: Id,
+    label: &str,
+    options: &[String],
+    selected: &mut Option<usize>,
+    width: Option<f32>,
+) -> Response {
     let shown = selected
         .and_then(|at| options.get(at))
         .cloned()
@@ -264,7 +291,12 @@ pub fn select(
     let mut picked = None;
     let draw = |ui: &mut Ui| {
         let name = (!label.is_empty()).then(|| ui.label(label));
-        let combo = egui::ComboBox::from_id_salt(id)
+        let combo = egui::ComboBox::from_id_salt(id);
+        let combo = match width {
+            Some(width) => combo.width(width),
+            None => combo,
+        };
+        let combo = combo
             .selected_text(shown)
             .show_ui(ui, |ui| {
                 for (at, option) in options.iter().enumerate() {
@@ -294,7 +326,7 @@ pub fn select(
 }
 
 /// A multi-select: a chip for each of `options`, lit where `picked`;
-/// `changed` when the user flipped one.
+/// `changed` when the user flipped one. With no label, the chips alone.
 pub fn chips(
     ui: &mut Ui,
     id: Id,
@@ -304,7 +336,9 @@ pub fn chips(
 ) -> Response {
     let shown = ui.push_id(id, |ui| {
         ui.vertical(|ui| {
-            ui.label(label);
+            if !label.is_empty() {
+                ui.label(label);
+            }
             ui.horizontal_wrapped(|ui| {
                 let mut flipped = None;
                 for (at, option) in options.iter().enumerate() {
