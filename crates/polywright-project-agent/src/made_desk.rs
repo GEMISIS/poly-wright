@@ -194,15 +194,19 @@ pub(crate) fn ask(
 impl Service {
     /// Answer `task`'s requests for made files every
     /// [`Service::made_poll_ms`] while it runs, on the async runtime, each
-    /// read on a blocking thread.
+    /// read on a blocking thread. One reader a task: a task whose desk is
+    /// read already keeps its reader.
     pub(crate) fn poll_made(self: &Arc<Self>, task: &TaskId) {
+        if !self.state().made_read.insert(task.clone()) {
+            return;
+        }
         let service = Arc::clone(self);
         let task = task.clone();
         self.runtime.spawn(async move {
             loop {
                 let every = service.made_poll_ms.load(Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(every)).await;
-                if !service.state().tasks.contains_key(&task) {
+                if !service.keep_reading_made(&task) {
                     break;
                 }
                 let reader = Arc::clone(&service);
@@ -210,6 +214,18 @@ impl Service {
                 let _ = tokio::task::spawn_blocking(move || reader.answer_made(&read)).await;
             }
         });
+    }
+
+    /// Whether `task` still runs, so its desk is read again; once it does
+    /// not, its reader is let go, under the same lock that starts one, so
+    /// a task picked up meanwhile gets its own.
+    fn keep_reading_made(&self, task: &TaskId) -> bool {
+        let mut state = self.state();
+        let running = state.tasks.contains_key(task);
+        if !running {
+            state.made_read.remove(task);
+        }
+        running
     }
 
     /// Answer every request for a made file in `task`'s desk: each fetched

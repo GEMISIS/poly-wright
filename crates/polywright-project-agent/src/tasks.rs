@@ -668,6 +668,17 @@ impl Service {
         task: &TaskId,
         change: &mut dyn FnMut(&mut LiveTask) -> Option<String>,
     ) {
+        self.update_task_saying(task, None, change);
+    }
+
+    /// [`Service::update_task`], emitting `first`, when the task is live,
+    /// once the change is made and saved and before the updated record.
+    pub(crate) fn update_task_saying(
+        &self,
+        task: &TaskId,
+        first: Option<Event>,
+        change: &mut dyn FnMut(&mut LiveTask) -> Option<String>,
+    ) {
         // Saved under the lock that ends a task: a task finishing meanwhile is
         // either still live here, and saves its final record after this one,
         // or already gone, and this change is dropped. Saving after letting go
@@ -685,6 +696,9 @@ impl Service {
         let Some((record, activity, scaffolding, detail)) = updated else {
             return;
         };
+        if let Some(first) = first {
+            self.emit(first);
+        }
         self.emit(Event::TaskUpdated(Box::new(record)));
         if let Some(detail) = detail {
             self.report_detail(activity, scaffolding, detail);

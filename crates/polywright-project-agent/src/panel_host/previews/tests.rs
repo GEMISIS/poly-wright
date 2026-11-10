@@ -130,11 +130,23 @@ fn a_press_runs_the_app_into_a_live_view_that_closes_when_it_ends() {
         &["sh", "-c", "echo \"$PIPEUI_VIEW\""],
     );
     press(&unit);
-    let surface = wait_for(&unit, "the preview", |event| match event {
-        Event::Panel(PanelEvent::Preview { surface, .. }) => surface.clone(),
-        _ => None,
+    // The app ends at once, so its preview may close in the same batch of
+    // events it opened in: both are gathered, not waited for one by one.
+    let mut surfaces = Vec::new();
+    wait_until("the preview to open and close", &mut || {
+        let drained = unit.link.drain().into_iter();
+        surfaces.extend(drained.filter_map(|event| match event {
+            Event::Panel(PanelEvent::Preview { surface, .. }) => Some(surface),
+            _ => None,
+        }));
+        surfaces.len() >= 2
     });
-    assert!(!surface.is_empty());
+    assert!(
+        surfaces[0]
+            .as_ref()
+            .is_some_and(|surface| !surface.is_empty())
+    );
+    assert_eq!(surfaces[1], None);
     assert!(
         unit.service.panels.previews.registry.get().is_some(),
         "shared"
@@ -144,7 +156,6 @@ fn a_press_runs_the_app_into_a_live_view_that_closes_when_it_ends() {
         run["stdout"].as_str().unwrap().contains(':'),
         "the app was told where to connect: {run:?}"
     );
-    assert_eq!(preview(&unit, "the preview to close"), None);
     // A second preview shares the same views.
     press(&unit);
     assert!(preview(&unit, "the second preview").is_some());

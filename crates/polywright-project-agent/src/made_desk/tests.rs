@@ -239,11 +239,18 @@ fn the_desk_is_read_while_the_task_runs_and_let_go_after() {
     let dir = asked(&root, &task, "one.wav");
     unit.rig.backend.inner.on_run_file(Ok(wav(1.0)));
     unit.service.poll_made(&task);
+    // Asked twice, it still has the one reader.
+    unit.service.poll_made(&task);
+    assert!(unit.service.state().made_read.contains(&task));
     wait_until("the made file's answer", &mut || {
         read_answer(&dir, &request_id("one.wav")).is_some()
     });
+    // Once it ends, its reader lets go after the read under way, if any:
+    // nothing reads the desk after that.
     unit.service.state().tasks.remove(&task);
+    wait_until("the desk to stop being read", &mut || {
+        !unit.service.state().made_read.contains(&task)
+    });
     asked(&root, &task, "two.wav");
-    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(requests(&dir).len(), 1, "a task that ended is read no more");
 }

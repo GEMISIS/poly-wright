@@ -913,22 +913,21 @@ fn a_task_behind_one_stopped_mid_read_works_its_agent_out_itself() {
     rig.backend.fail.set("gate_blueprints");
     let (mut h, tasks) = started_all(rig, 2);
     read_times(&h, 1);
-    // The second waits behind the first, which is reading.
-    let waiting = tasks.iter().find(|task| {
-        let records = h.rig.store.inner.load_tasks().unwrap();
-        let record = records.into_iter().find(|r| r.id == **task);
-        record.is_some_and(|r| matches!(r.status, TaskStatus::NeedsAttention { .. }))
-    });
-    let waiting = match waiting {
-        Some(task) => task.clone(),
-        None => {
-            let other = tasks[1].clone();
-            record_when(&mut h, &other, &|r| {
-                matches!(r.status, TaskStatus::NeedsAttention { .. })
-            });
-            other
+    // The second to read waits behind the first, which is reading. Each
+    // task's watcher is its own job, so either may read first: the one
+    // waiting is the one whose record says so.
+    let waits = |e: &Event| match e {
+        Event::TaskUpdated(r)
+            if tasks.contains(&r.id) && matches!(r.status, TaskStatus::NeedsAttention { .. }) =>
+        {
+            Some(r.id.clone())
         }
+        _ => None,
     };
+    h.until("one to wait behind the other", &|seen| {
+        seen.iter().any(|e| waits(e).is_some())
+    });
+    let waiting = h.all().iter().find_map(waits).expect("seen");
     let reader = tasks.iter().find(|task| **task != waiting).unwrap().clone();
     h.send(Command::StopTask(reader.clone()));
     h.sync();

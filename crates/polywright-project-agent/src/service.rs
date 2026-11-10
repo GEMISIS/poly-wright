@@ -138,6 +138,9 @@ pub(crate) struct State {
     /// The panel designer tasks whose looks are being read
     /// ([`Service::poll_looks`]).
     pub(crate) looks_read: BTreeSet<TaskId>,
+    /// The tasks whose made-file desks are being read
+    /// ([`Service::poll_made`]).
+    pub(crate) made_read: BTreeSet<TaskId>,
     /// Each task's agents, by task, as last sent: its runs and every run
     /// below them ([`crate::agents`]).
     pub(crate) agents: BTreeMap<TaskId, AgentTree>,
