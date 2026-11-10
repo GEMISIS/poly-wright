@@ -135,6 +135,9 @@ pub(crate) struct State {
     pub(crate) format_advised: std::collections::BTreeSet<ConversationId>,
     /// Each running panel designer task, by task ([`crate::designer`]).
     pub(crate) panel_tasks: BTreeMap<TaskId, PanelTask>,
+    /// The panel designer tasks whose looks are being read
+    /// ([`Service::poll_looks`]).
+    pub(crate) looks_read: BTreeSet<TaskId>,
     /// Each task's agents, by task, as last sent: its runs and every run
     /// below them ([`crate::agents`]).
     pub(crate) agents: BTreeMap<TaskId, AgentTree>,

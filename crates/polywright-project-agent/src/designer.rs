@@ -138,15 +138,19 @@ impl Service {
     }
 
     /// Answer `task`'s looks every [`Service::looks_poll_ms`] while it
-    /// runs, on the async runtime, each read on a blocking thread.
+    /// runs, on the async runtime, each read on a blocking thread. One
+    /// reader a task: a task whose looks are read already keeps its reader.
     pub(crate) fn poll_looks(self: &Arc<Self>, task: &TaskId) {
+        if !self.state().looks_read.insert(task.clone()) {
+            return;
+        }
         let service = Arc::clone(self);
         let task = task.clone();
         self.runtime.spawn(async move {
             loop {
                 let every = service.looks_poll_ms.load(Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(every)).await;
-                if !service.designing(&task) {
+                if !service.keep_reading_looks(&task) {
                     break;
                 }
                 let reader = Arc::clone(&service);
@@ -156,10 +160,16 @@ impl Service {
         });
     }
 
-    /// Whether panel designer task `task` is running.
-    pub(crate) fn designing(&self, task: &TaskId) -> bool {
-        let state = self.state();
-        state.panel_tasks.contains_key(task) && state.tasks.contains_key(task)
+    /// Whether panel designer task `task` still runs, so its looks are
+    /// read again; once it does not, its reader is let go, under the same
+    /// lock that starts one, so a task picked up meanwhile gets its own.
+    fn keep_reading_looks(&self, task: &TaskId) -> bool {
+        let mut state = self.state();
+        let running = state.panel_tasks.contains_key(task) && state.tasks.contains_key(task);
+        if !running {
+            state.looks_read.remove(task);
+        }
+        running
     }
 
     /// Answer the looks `task`'s writers asked for in its copy of the
