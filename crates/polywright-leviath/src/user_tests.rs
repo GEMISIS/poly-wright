@@ -103,13 +103,13 @@ async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed()
             standing: ProviderPreference::Preferred,
             added: names(&["openrouter"]),
         }),
-        "a fresh home gets the provider as its default"
+        "a fresh home gets the provider as its whole order"
     );
     assert_eq!(
         writes(&rig),
         vec![
             json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "openrouter" } }),
+            json!({ "set": { "providerOrder": ["openrouter"] } }),
         ]
     );
     assert!(admin.child.killed(), "the settings server is closed");
@@ -123,7 +123,7 @@ async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed()
 }
 
 #[tokio::test]
-async fn a_shared_key_leaves_a_preference_the_user_has() {
+async fn a_shared_key_goes_after_the_default_the_user_has() {
     let rig = Rig::new(false).await;
     let _admin = rig.serve();
     rig.mock.on("PolywrightUpdateConfig", updated()).on(
@@ -132,9 +132,15 @@ async fn a_shared_key_leaves_a_preference_the_user_has() {
     );
     assert_eq!(
         share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await,
-        Ok(PreferenceChange::unchanged(left_out()))
+        Ok(PreferenceChange {
+            standing: ProviderPreference::Preferred,
+            added: names(&["openrouter"]),
+        })
     );
-    assert_eq!(writes(&rig).len(), 1, "only the key is written");
+    assert_eq!(
+        writes(&rig)[1],
+        json!({ "set": { "providerOrder": ["anthropic", "openrouter"] } })
+    );
 }
 
 #[tokio::test]
@@ -152,7 +158,7 @@ async fn letting_specialists_use_a_provider_puts_it_after_the_user_s_own() {
         )
         .on("PolywrightUpdateConfig", updated());
     assert_eq!(
-        prefer_provider(lev(), &rig.parts(fast()), "openrouter", &names(&["codex"])).await,
+        append_provider(lev(), &rig.parts(fast()), "openrouter").await,
         Ok(PreferenceChange {
             standing: ProviderPreference::Preferred,
             added: names(&["openrouter"]),
@@ -160,25 +166,12 @@ async fn letting_specialists_use_a_provider_puts_it_after_the_user_s_own() {
     );
     assert_eq!(
         writes(&rig),
-        vec![json!({ "set": { "providerOrder": ["openrouter", "codex"] } })]
+        vec![json!({ "set": { "providerOrder": ["codex", "openrouter"] } })]
     );
     assert!(admin.child.killed(), "the settings server is closed");
     assert!(serve(&rig).ends_with(
         "--name pw-admin-prefer --daemon attach --exit-on-stdin-eof --json --allow-admin"
     ));
-}
-
-#[tokio::test]
-async fn filling_the_default_uses_a_settings_server_of_its_own() {
-    let rig = Rig::new(false).await;
-    let admin = rig.serve();
-    rig.mock
-        .on("PolywrightConfig", config(&[], "anthropic", &["codex"]))
-        .on("PolywrightUpdateConfig", updated());
-    let filled = fill_default(lev(), &rig.parts(fast()), "codex").await;
-    assert_eq!(filled.map(|change| change.added), Ok(names(&["codex"])));
-    assert!(admin.child.killed());
-    assert!(serve(&rig).contains("--name pw-admin-default "));
 }
 
 #[tokio::test]
@@ -192,39 +185,14 @@ async fn withdrawing_a_provider_uses_a_settings_server_of_its_own() {
         )
         .on("PolywrightUpdateConfig", updated());
     let parts = rig.parts(fast());
-    let withdrawn = withdraw_provider(
-        lev(),
-        &parts,
-        "openrouter",
-        Some(&["openrouter".to_string(), "codex".to_string()][..]),
-    )
-    .await;
-    let promoted = Some("codex".to_string());
-    assert_eq!(withdrawn.map(|w| w.promoted), Ok(promoted));
+    let withdrawn = withdraw_provider(lev(), &parts, "openrouter").await;
+    assert_eq!(withdrawn, Ok(true));
     assert!(admin.child.killed());
     assert!(serve(&rig).contains("--name pw-admin-withdraw "));
     assert_eq!(
         writes(&rig),
-        vec![json!({ "set": { "providerOrder": ["codex"], "defaultProvider": "codex" } })]
-    );
-}
-
-#[tokio::test]
-async fn withdrawing_leaves_a_default_polywright_did_not_fill() {
-    let rig = Rig::new(false).await;
-    let _admin = rig.serve();
-    rig.mock
-        .on(
-            "PolywrightConfig",
-            config(&["openrouter", "codex"], "openrouter", &["codex"]),
-        )
-        .on("PolywrightUpdateConfig", updated());
-    let parts = rig.parts(fast());
-    let withdrawn = withdraw_provider(lev(), &parts, "openrouter", None).await;
-    assert_eq!(withdrawn.map(|w| w.promoted), Ok(None));
-    assert_eq!(
-        writes(&rig),
-        vec![json!({ "set": { "providerOrder": ["codex"] } })]
+        vec![json!({ "set": { "providerOrder": ["codex"] } })],
+        "the default provider is never written"
     );
 }
 
@@ -363,12 +331,12 @@ async fn a_sign_in_opens_the_browser_then_waits_for_the_grant() {
     assert_eq!(
         outcome.map(|change| change.added),
         Ok(names(&["codex"])),
-        "the preference is filled in the same session"
+        "the provider is added in the same session"
     );
     assert_eq!(*opened.lock().unwrap(), ["https://auth.example/x"]);
     assert_eq!(
         writes(&rig),
-        vec![json!({ "set": { "defaultProvider": "codex" } })]
+        vec![json!({ "set": { "providerOrder": ["codex"] } })]
     );
     assert!(admin.child.killed(), "closed once the grant is in");
     assert_eq!(
@@ -415,7 +383,7 @@ async fn a_key_connects_at_once_and_a_refusal_never_repeats_it() {
     let _admin = rig.serve();
     rig.mock.on("PolywrightUpdateConfig", updated()).on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "openrouter"]),
+        config(&["openrouter"], "anthropic", &["anthropic", "openrouter"]),
     );
     let how = ConnectHow::ApiKey {
         provider: "openrouter".into(),
@@ -425,7 +393,8 @@ async fn a_key_connects_at_once_and_a_refusal_never_repeats_it() {
     let parts = rig.parts(fast());
     assert_eq!(
         connect(lev(), &parts, &how, Some(&key()), &|_| {}).await,
-        Ok(PreferenceChange::unchanged(left_out()))
+        Ok(PreferenceChange::unchanged(ProviderPreference::Preferred)),
+        "already in the order: nothing more is written"
     );
     let rig = Rig::new(false).await;
     let _admin = rig.serve();
@@ -477,13 +446,12 @@ fn every_blocking_call_makes_its_own_runtime() {
     let _t = polywright_testkit::tracing_guard();
     let parts = broken();
     says_lev_is_broken(share_key_now(&parts, "openrouter", &key()));
-    says_lev_is_broken(prefer_now(&parts, "openrouter", &[]));
-    says_lev_is_broken(fill_default_now(&parts, "openrouter"));
+    says_lev_is_broken(append_now(&parts, "openrouter"));
     says_lev_is_broken(read_providers_now(&parts));
     says_lev_is_broken(provider_states_now(&parts));
     says_lev_is_broken(sign_out_now(&parts, "codex"));
     says_lev_is_broken(forget_key_now(&parts, "openrouter"));
-    says_lev_is_broken(withdraw_now(&parts, "openrouter", None));
+    says_lev_is_broken(withdraw_now(&parts, "openrouter"));
     let how = ConnectHow::SignIn {
         provider: "codex".into(),
     };
@@ -516,13 +484,12 @@ async fn a_refused_key_never_repeats_it() {
 async fn a_settings_server_that_cannot_start_is_reported() {
     let parts = broken();
     says_lev_is_broken(share_key(lev(), &parts, "openrouter", &key()).await);
-    says_lev_is_broken(prefer_provider(lev(), &parts, "openrouter", &[]).await);
-    says_lev_is_broken(fill_default(lev(), &parts, "openrouter").await);
+    says_lev_is_broken(append_provider(lev(), &parts, "openrouter").await);
     says_lev_is_broken(read_providers(lev(), &parts).await);
     says_lev_is_broken(provider_states(lev(), &parts).await);
     says_lev_is_broken(sign_out(lev(), &parts, "codex").await);
     says_lev_is_broken(forget_key(lev(), &parts, "openrouter").await);
-    says_lev_is_broken(withdraw_provider(lev(), &parts, "openrouter", None).await);
+    says_lev_is_broken(withdraw_provider(lev(), &parts, "openrouter").await);
 }
 
 #[tokio::test]
