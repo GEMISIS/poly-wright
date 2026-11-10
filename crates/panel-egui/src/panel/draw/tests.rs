@@ -635,3 +635,43 @@ components:
     assert!(harness.query_by_label("Design").is_some());
     assert!(harness.query_by_label("Compose").is_none());
 }
+
+#[test]
+fn a_component_s_kind_is_what_its_binding_says_never_its_rows() {
+    let yaml = "panel_id: p
+title: P
+layout: { grid: { rows: 2, cols: 4, cells: [a, b, c, d, e, f, g, h] } }
+selections:
+  asset: { kind: brand_asset, cardinality: one, default: first }
+  any: { cardinality: one, default: first }
+components:
+  - { slot: a, component: view.table, bind: { items: [file] } }
+  - { slot: b, component: view.table, bind: { selection: asset } }
+  - { slot: c, component: view.item_card, bind: { item: $asset } }
+  - { slot: d, component: view.item_card, bind: { item: brand_asset/honolulu } }
+  - { slot: e, component: view.item_card, bind: { item: $any } }
+  - { slot: f, component: view.item_card, bind: { item: $nowhere } }
+  - { slot: g, component: view.item_card, bind: { item: loose } }
+  - { slot: h, component: view.log, bind: { log: {} } }
+";
+    let view = view_of(yaml, None);
+    let kinds: Vec<Option<String>> = view
+        .instances
+        .iter()
+        .map(|instance| view.bound_kind(instance))
+        .collect();
+    let said = |kind: &str| Some(kind.to_owned());
+    assert_eq!(
+        kinds,
+        [
+            said("file"),
+            said("brand_asset"),
+            said("brand_asset"),
+            said("brand_asset"),
+            None,
+            None,
+            None,
+            None
+        ]
+    );
+}

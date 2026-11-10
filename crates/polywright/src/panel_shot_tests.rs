@@ -265,6 +265,7 @@ fn a_scene_s_host_answers_from_its_model_and_media() {
     assert!(host.kind_schema("entry").is_some());
     assert_eq!(host.kind_schema("ghost"), None);
     assert_eq!(host.kind_extends("entry"), None);
+    assert_eq!(host.kind_extends("ghost"), None);
     assert_eq!(host.pickable("entry").len(), 1);
     assert!(host.pickable("ghost").is_empty());
     assert_eq!(host.kind_policy("ghost"), EditPolicy::Authored);
