@@ -24,7 +24,7 @@ panel-spec = { path = "../../crates/panel-spec" }
 panel-egui = { path = "../../crates/panel-egui" }
 polywright-context = { path = "../../crates/polywright-context", features = ["test-support"] }
 # The mime registry parts are described with, at the workspace's rev.
-leviath-core = { git = "https://github.com/GEMISIS/leviath", rev = "2b0687f8f22bcfd869309e2114cb107fb529bf40" }
+leviath-core = { git = "https://github.com/GEMISIS/leviath", rev = "5881a438cbbb073e53f9584ffed5491630f30dfa" }
 tempfile = "3"
 eframe = { version = "0.37", features = ["persistence"] }
 egui_kittest = { version = "0.37", features = ["eframe", "wgpu"] }
