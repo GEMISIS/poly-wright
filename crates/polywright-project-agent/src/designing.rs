@@ -92,9 +92,9 @@ pub(crate) struct Design {
 impl Design {
     /// The design as the agent creator's is held: a text stage on a role
     /// list, what could not be made a role sent back as a problem, and a
-    /// model the user asked for or a role given said in its `model_reason`. A design the
-    /// user edits on an agent's page isn't: a model the user picks is the
-    /// user asking for it.
+    /// model the user asked for or a role given said in its `model_reason`.
+    /// A design the user edits on an agent's page isn't: a model the user
+    /// picks is the user asking for it.
     pub(crate) fn by_creator(mut self) -> Self {
         let verdict = std::mem::take(&mut self.roles_first);
         self.issues.splice(0..0, verdict.problems);
