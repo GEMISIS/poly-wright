@@ -740,13 +740,18 @@ fn signing_in(mock: &Mock, order: &[&str], default: &str, enabled: &[&str], sign
 async fn a_signed_out_sign_in_is_gone_though_leviath_keeps_its_config() {
     // OpenRouter was the default with ChatGPT beside it; OpenRouter's key
     // was forgotten and ChatGPT took its place. Signing out of ChatGPT
-    // leaves nothing dangling in the order.
+    // leaves nothing dangling in the order, and the default PolyWright
+    // filled goes back to Leviath's own.
     let (mock, client) = server().await;
     signing_in(&mock, &["codex"], "codex", &["codex"], false);
-    assert_eq!(withdraw(&client, "codex", true, T).await, Ok(gone(None)));
+    let cleared = Withdrawal {
+        cleared: true,
+        ..gone(None)
+    };
+    assert_eq!(withdraw(&client, "codex", true, T).await, Ok(cleared));
     assert_eq!(
         writes(&mock),
-        vec![json!({ "set": { "providerOrder": [] } })]
+        vec![json!({ "set": { "providerOrder": [], "defaultProvider": "anthropic" } })]
     );
     // A new OpenRouter key then fills the preference without asking: the
     // signed-out default serves nothing.
