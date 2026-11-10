@@ -184,6 +184,7 @@ pub(super) fn progress(stage: &mut Stage, steps: Vec<(CreationStep, StepState, O
             step,
             state,
             detail: detail.map(str::to_string),
+            retries: Vec::new(),
         }));
     }
     stage.settle();
@@ -195,6 +196,11 @@ fn generating(stage: &mut Stage) {
         stage,
         vec![
             (CreationStep::SaveConfig, StepState::Done, None),
+            (
+                CreationStep::Agents,
+                StepState::Running,
+                Some("2 of 6 made; still designing Sprite Artist, Composer"),
+            ),
             (
                 CreationStep::Scaffold,
                 StepState::Running,
@@ -271,6 +277,29 @@ fn failed(stage: &mut Stage) {
             ),
         ],
     );
+    // Two agents the setup could not make, each with its own Try again.
+    stage.emit(Event::CreationProgress(CreationProgress {
+        step: CreationStep::Agents,
+        state: StepState::Failed(
+            "2 of 6 agents could not be made: Composer (its design was refused 3 times: a \
+             stage names models instead of a role), Sprite Artist (Leviath cancelled the agent \
+             creator's run before it gave a design)."
+                .to_string(),
+        ),
+        detail: Some("Composer: its design was refused 3 times".to_string()),
+        retries: vec![
+            polywright_core::worker::StepRetry {
+                id: "composer".to_string(),
+                name: "Composer".to_string(),
+                awaiting: false,
+            },
+            polywright_core::worker::StepRetry {
+                id: "sprite-artist".to_string(),
+                name: "Sprite Artist".to_string(),
+                awaiting: false,
+            },
+        ],
+    }));
     stage.emit(Event::CreationFinished {
         made: Vec::new(),
         conversation: fixtures::conv(),

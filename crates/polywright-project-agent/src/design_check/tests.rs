@@ -273,6 +273,11 @@ fn each_check_on_the_desk_is_answered_and_the_fix_stage_s_refusals_stop_the_run(
         "{said}"
     );
     assert_eq!(unit.service.refused_design(&asked.key()), None, "said once");
+    // The latest refusal is kept too, for a run that ends any other way.
+    let last = unit.service.last_refusal(&asked.key()).unwrap();
+    assert!(last.starts_with(LAST_REFUSED), "{last}");
+    assert!(last.contains("is not a specialist definition"), "{last}");
+    assert_eq!(unit.service.last_refusal(&asked.key()), None, "said once");
     // Answered checks are not asked again; past the most refusals, a
     // submission is still refused, and the run is not stopped again.
     ask("5", FIX_STAGE, "still not json");
@@ -412,4 +417,69 @@ fn a_run_whose_submissions_name_no_stage_is_still_stopped_at_the_most_refusals()
         )),
         "{said}"
     );
+}
+
+#[test]
+fn the_most_refusals_stop_the_run_of_the_agent_refused_never_another_for_the_same_call() {
+    // The live setup run of 2026-11-10: six agents designed for the
+    // proposal's one call, and the Composer's third refusal stopped the
+    // Sprite Artist's run, which then said only that it was cancelled.
+    let unit = Rig::new(Vec::new()).unit();
+    let home = unit.service.open_conversation();
+    let agent = |id: &str, name: &str| -> polywright_backend::tools::ProposedAgent {
+        serde_json::from_value(json!({"id": id, "name": name, "purpose": "p", "why": "w"})).unwrap()
+    };
+    let (artist, composer) = (
+        agent("sprite-artist", "Sprite Artist"),
+        agent("composer", "Composer"),
+    );
+    unit.service
+        .start_agents(&home, "call_p", &[artist, composer.clone()]);
+    let started = unit.rig.backend.wait_started(2);
+    let task_of = |name: &str| {
+        let title = format!("Design the {name} agent");
+        started
+            .iter()
+            .find(|request| request.title == title)
+            .unwrap()
+            .task
+            .clone()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let folder = desk.dir.join(model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    let request = json!({"submission": "not json"}).to_string();
+    std::fs::write(folder.join("1.request.json"), request).unwrap();
+    let asked = DesignAsk {
+        args: composer.create_args(),
+        id: Some("composer".to_owned()),
+        said: String::new(),
+        call: "call_p".to_owned(),
+    };
+    let before = Refusals {
+        all: MOST_REFUSALS - 1,
+        ..Refusals::default()
+    };
+    let refusals = unit.service.answer_designs(&desk, Some(&asked), before);
+    assert_eq!(refusals.all, MOST_REFUSALS);
+    assert!(refusals.stopped);
+    let (composing, drawing) = (task_of("Composer"), task_of("Sprite Artist"));
+    polywright_testkit::wait_until("the composer's run to stop", &mut || {
+        unit.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::Cancel(composing.clone()))
+    });
+    assert!(
+        !unit
+            .rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::Cancel(drawing)),
+        "the Sprite Artist's run goes on"
+    );
+    assert!(unit.service.refused_design(&asked.key()).is_some());
 }

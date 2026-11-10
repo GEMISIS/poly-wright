@@ -577,7 +577,7 @@ fn a_design_that_cannot_be_used_goes_back_as_an_error() {
     });
     let request = &h.requests(4)[3];
     let expected = [
-        "The agent creator failed: out of turns, so there is no new specialist.",
+        "The agent creator's run failed: out of turns, so there is no new specialist.",
         "The new agent couldn't be set up: its design still had problems after 3 tries (The \
          agent creator's design cannot be used: its id \"mmmm",
         "Could not check the design with the task runner (the backend is unavailable: lev).",

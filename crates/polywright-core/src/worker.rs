@@ -336,6 +336,12 @@ pub enum Command {
     AcceptSpecialist(SpecialistProposalId),
     /// Drop a proposed project specialist.
     DeclineSpecialist(SpecialistProposalId),
+    /// Have the agent creator design again, from the proposal's same
+    /// brief, an agent setting the project up could not make, by its id:
+    /// the setup card's Try again, only ever from the user's own gesture.
+    /// Answers with [`Event::CreationProgress`] for
+    /// [`CreationStep::Agents`], or refuses with [`Subject::Settings`].
+    RetrySetupAgent(String),
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
     /// Find a model for some content, from Settings: opens a capability
@@ -468,7 +474,7 @@ pub enum Command {
     AgentPage(AgentPageCommand),
 }
 
-pub use crate::creation::{CreationProgress, CreationStep, StepState};
+pub use crate::creation::{CreationProgress, CreationStep, StepRetry, StepState};
 
 /// How prominent a notice is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -606,12 +612,16 @@ pub enum Event {
     },
     /// Setting the project up was under way when PolyWright last closed, and
     /// carries on now: these are its steps so far. The window shows its
-    /// progress until [`Event::CreationFinished`].
+    /// progress until [`Event::CreationFinished`]. A setup that is over but
+    /// left agents it could not make comes back `finished`, so its card
+    /// shows them with Try again.
     CreationResumed {
         /// Which Project Creator set it up.
         mode: CreatorMode,
         /// Each step's latest news, in the order they run.
         steps: Vec<CreationProgress>,
+        /// Whether setting up is already over.
+        finished: bool,
     },
     /// Setting the project up is over: the Project Agent's conversation is
     /// open and the workspace is ready, even if a step failed.
@@ -1453,6 +1463,7 @@ mod tests {
                 step: *step,
                 state: state.clone(),
                 detail: Some(format!("{step:?}")),
+                retries: Vec::new(),
             })
             .collect();
         let distinct: std::collections::HashSet<CreationProgress> =
@@ -1517,6 +1528,7 @@ mod tests {
             Event::CreationResumed {
                 mode: CreatorMode::NewProject,
                 steps: progress.clone(),
+                finished: false,
             },
         ];
         for event in &news {
@@ -1525,7 +1537,7 @@ mod tests {
         assert_eq!(link.drain(), news);
         assert_eq!(
             format!("{:?}", expected[2]),
-            r#"CreationProgress(CreationProgress { step: Panels, state: Done, detail: Some("Panels") })"#
+            r#"CreationProgress(CreationProgress { step: Panels, state: Done, detail: Some("Panels"), retries: [] })"#
         );
     }
 

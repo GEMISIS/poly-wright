@@ -784,6 +784,7 @@ impl Service {
         result: Option<TaskResult>,
     ) {
         let mut live = self.take_live(task);
+        let stopped = live.stopping;
         let status = match live.stopping {
             true => TaskStatus::Cancelled,
             false => {
@@ -868,7 +869,7 @@ impl Service {
                 id: live.activity,
                 outcome,
             });
-            return self.designed(&caller, (&args, asked), &record, &result);
+            return self.designed(&caller, (&args, asked), (&record, stopped), &result);
         }
         let landed = match &caller.after {
             After::Scaffold(_) if record.status == TaskStatus::Succeeded => {

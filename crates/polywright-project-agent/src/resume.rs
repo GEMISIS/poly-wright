@@ -32,6 +32,7 @@ use crate::conversation::Conversation;
 use crate::creator::SET_UP;
 use crate::generate::{Designer, Generation, NO_PANELS_MADE, Progress};
 use crate::service::Service;
+use crate::setup_agents::saved_notice;
 use crate::tasks::{After, Caller};
 use crate::turn::conversation;
 
@@ -43,10 +44,16 @@ pub(crate) const SCAFFOLD_STOPPED: &str = "PolyWright closed before the project'
 impl Service {
     /// Read the record of setting the project up and, when it was under
     /// way, reopen the conversations it went through and tell the UI.
-    /// Returns the record then.
+    /// Returns the record then. A setup that is over but left agents it
+    /// could not make is read back too, so its card shows them with Try
+    /// again (the final notice told the user to press it), and nothing of
+    /// it carries on: `None`.
     pub(crate) fn resume_creation(&self) -> Option<CreationRecord> {
+        let kept = |record: &CreationRecord| {
+            record.under_way() || (record.finished && !record.failed_agents().is_empty())
+        };
         let record = match self.store.load_creation() {
-            Ok(record) => record.filter(CreationRecord::under_way)?,
+            Ok(record) => record.filter(kept)?,
             Err(error) => {
                 self.warn(format!(
                     "Couldn't read how setting this project up went ({error}), so it isn't \
@@ -56,7 +63,9 @@ impl Service {
             }
         };
         tracing::info!(project = %self.project.name, "picking setting up back up");
-        self.begin_record(record.clone());
+        self.begin_record(record);
+        self.agents_left_designing();
+        let record = self.creation_record().unwrap_or_default();
         {
             let mut state = self.state();
             for id in [Some(&record.interview), record.agent.as_ref()]
@@ -80,8 +89,9 @@ impl Service {
         self.emit(Event::CreationResumed {
             mode: record.mode,
             steps: record.steps.clone(),
+            finished: record.finished,
         });
-        Some(record)
+        (!record.finished).then_some(record)
     }
 
     /// The call the task `task` answers when it is the scaffolder of a
@@ -110,7 +120,7 @@ impl Service {
             };
         }
         let Some(agent) = record.agent.clone() else {
-            let notice = (format!("{} is set up.", record.name), NoticeTone::Success);
+            let notice = (saved_notice(&record.name), NoticeTone::Success);
             let result = SET_UP.to_string();
             return self.close_interview(&record.interview, &record.call, result, false, notice);
         };
@@ -219,7 +229,7 @@ impl Service {
             ),
         };
         self.progress(CreationStep::Scaffold, state, None);
-        let notice = (format!("{} is set up.", record.name), tone);
+        let notice = (saved_notice(&record.name), tone);
         self.close_interview(&record.interview, &record.call, result, failed, notice);
     }
 }

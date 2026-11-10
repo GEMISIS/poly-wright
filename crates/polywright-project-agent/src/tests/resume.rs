@@ -37,6 +37,7 @@ pub(crate) fn record(mode: CreatorMode, steps: &[(CreationStep, StepState)]) -> 
             step: *step,
             state: state.clone(),
             detail: None,
+            retries: Vec::new(),
         });
     }
     record
@@ -108,7 +109,7 @@ pub(crate) fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>) {
     match h.next("setting up to resume", &|e| {
         matches!(e, Event::CreationResumed { .. })
     }) {
-        Event::CreationResumed { mode, steps } => (mode, steps),
+        Event::CreationResumed { mode, steps, .. } => (mode, steps),
         other => unreachable!("{other:?}"),
     }
 }
@@ -168,7 +169,10 @@ fn a_scaffolder_still_running_lands_and_setting_up_carries_on() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. Its starting setup is in your project.".to_string(),
+            text: format!(
+                "Todo's starting setup is in your project. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Success,
         }
     );
@@ -226,7 +230,10 @@ fn a_scaffolder_that_never_started_says_so_and_the_project_opens() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up.".to_string(),
+            text: format!(
+                "Todo's configuration is saved. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Warning,
         }
     );
@@ -284,7 +291,10 @@ fn an_interview_that_had_not_ended_ends_now() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up.".to_string(),
+            text: format!(
+                "Todo's configuration is saved. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Success,
         }
     );
@@ -416,6 +426,36 @@ fn a_finished_record_or_none_resumes_nothing() {
 }
 
 #[test]
+fn a_finished_setup_with_agents_it_could_not_make_comes_back_to_try_them_again() {
+    use polywright_core::creation::{AgentOutcome, SetupAgent};
+    let mut done = handed_over(Some(StepState::Done), true);
+    done.finished = true;
+    done.agents.insert(
+        "composer".to_string(),
+        SetupAgent {
+            name: "Composer".to_string(),
+            proposal: serde_json::json!({"id": "composer", "name": "Composer",
+                                         "purpose": "p", "why": "w"}),
+            outcome: AgentOutcome::Failed("refused".to_string()),
+        },
+    );
+    let mut h = resumable(&done, &[], Vec::new()).start();
+    h.send(Command::OpenConversation);
+    let finished = match h.next("the resumed setup", &|e| {
+        matches!(e, Event::CreationResumed { .. })
+    }) {
+        Event::CreationResumed { finished, .. } => finished,
+        other => unreachable!("{other:?}"),
+    };
+    assert!(finished, "it stays over");
+    // Its Try again works: the record is loaded and its conversation open.
+    h.send(Command::RetrySetupAgent("composer".to_string()));
+    let started = h.rig.backend.wait_started(1);
+    assert_eq!(started[0].title, "Design the Composer agent");
+    h.stop();
+}
+
+#[test]
 fn a_record_that_cannot_be_saved_says_so() {
     let rig = Rig::new(Vec::new());
     rig.store.fail.set("save_creation");
@@ -424,6 +464,14 @@ fn a_record_that_cannot_be_saved_says_so() {
         .begin_record(record(CreatorMode::NewProject, &[]));
     unit.service
         .progress(CreationStep::SaveConfig, StepState::Done, None);
+    let events = unit.events();
+    assert!(
+        events.iter().any(|e| matches!(e, Event::Notice { text, .. }
+            if text.starts_with("Could not save to .polywright/: "))),
+        "{events:?}"
+    );
+    // Finishing it says so too, and it is finished all the same.
+    assert!(matches!(unit.service.finish_record(), Some(Some(_))));
     let events = unit.events();
     assert!(
         events.iter().any(|e| matches!(e, Event::Notice { text, .. }

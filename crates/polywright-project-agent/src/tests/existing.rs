@@ -96,7 +96,10 @@ fn the_existing_creator_reads_first_and_sets_up_without_a_scaffold() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. Tell the Project Agent what to work on next.".to_string(),
+            text: format!(
+                "Todo's configuration is saved. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Success,
         }
     );

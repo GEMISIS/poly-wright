@@ -29,6 +29,17 @@
 //! listed. After [`FIX_REFUSALS`] refusals there, or [`MOST_REFUSALS`] in
 //! all whatever stage each names, the run is stopped, and the task fails
 //! with the problems the last refusal listed ([`Service::refused_design`]).
+//!
+//! The run stopped is the one whose design was refused, found by the
+//! design's whole key ([`DesignAsk::key`]): its call and the agent it was
+//! asked under. In the same live run the six agents a proposal named were
+//! all designed for the proposal's one call, and the run was found by the
+//! call alone: the Composer's last refusal stopped the Sprite Artist's run,
+//! whose end found no refusal under its own key and said only that "the
+//! agent creator cancelled", while the Sound Designer's refusals stopped
+//! the Composer's and its own run went on. A run that ends any other way
+//! without a design says the problems of its latest refusal
+//! ([`Service::last_refusal`]).
 
 use std::sync::Arc;
 
@@ -109,6 +120,10 @@ pub(crate) const REFUSED: &str = "PolyWright can't use this design yet. Fix ever
 /// and the problems.
 pub(crate) const GAVE_UP: &str = "its design was refused";
 
+/// What a run that ended without a design says before the problems its
+/// latest refused design had.
+pub(crate) const LAST_REFUSED: &str = "Its last design was refused for:";
+
 /// The problems `problems`, a line each.
 fn listed(problems: &[String]) -> String {
     let lines: Vec<String> = problems
@@ -156,6 +171,8 @@ impl Service {
             // the answer, and reads it.
             model_tools::write_refusal(desk, &request.submission, &listed(&problems));
             model_tools::write_design_answer(desk, &request.id, &refused(&problems));
+            let key = asked.key();
+            self.state().last_refusals.insert(key, problems.clone());
             refusals.all += 1;
             refusals.fixes += u32::from(request.stage == FIX_STAGE);
             if refusals.spent() && !refusals.stopped {
@@ -188,15 +205,22 @@ impl Service {
             let mut state = self.state();
             state.refused_designs.insert(asked.key(), why);
             let creator = &self.catalog.agent_creator.id;
+            // By the whole key, never the call alone: the agents a proposal
+            // names are all designed for its one call, so the call alone
+            // finds whichever of them comes first (the live run's Sprite
+            // Artist, stopped for the Composer's refusals).
+            let key = asked.key();
             state
                 .tasks
                 .iter()
                 .find(|(_, live)| {
                     live.record.specialist == *creator
-                        && live
-                            .caller
-                            .as_ref()
-                            .is_some_and(|caller| caller.call == asked.call)
+                        && live.caller.as_ref().is_some_and(|caller| {
+                            caller
+                                .after
+                                .design_request()
+                                .is_some_and(|(_, id)| design_key(&caller.call, id) == key)
+                        })
                 })
                 .map(|(task, _)| task.clone())
         };
@@ -212,6 +236,15 @@ impl Service {
     /// listed. Taken, so it is said once.
     pub(crate) fn refused_design(&self, key: &str) -> Option<String> {
         self.state().refused_designs.remove(key)
+    }
+
+    /// What the latest refusal of the design keyed `key` listed, when one
+    /// was refused in its run: said when the run ends without a design, so
+    /// a cancelled run's notice still carries the problems. Taken, so it is
+    /// said once.
+    pub(crate) fn last_refusal(&self, key: &str) -> Option<String> {
+        let problems = self.state().last_refusals.remove(key)?;
+        Some(format!("{LAST_REFUSED}\n{}", listed(&problems)))
     }
 
     /// Whether PolyWright can use `submission`, a design of what `asked`

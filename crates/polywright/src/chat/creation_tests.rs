@@ -5,6 +5,7 @@ fn progress(step: CreationStep, state: StepState, detail: Option<&str>) -> Creat
         step,
         state,
         detail: detail.map(str::to_string),
+        retries: Vec::new(),
     }
 }
 
@@ -108,6 +109,7 @@ fn every_step_has_a_name() {
         CreationStep::SaveConfig,
         CreationStep::DesignModel,
         CreationStep::ReviewModel,
+        CreationStep::Agents,
         CreationStep::Scaffold,
         CreationStep::SlicePlan,
         CreationStep::ApproveSlice,
@@ -125,6 +127,7 @@ fn every_step_has_a_name() {
             "Save the configuration",
             "Design the model",
             "Review the model",
+            "Agents",
             "Scaffold",
             "Plan the slice",
             "Approve the slice",

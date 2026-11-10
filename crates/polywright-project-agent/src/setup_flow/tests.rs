@@ -17,6 +17,7 @@ fn record(mode: CreatorMode, done: &[CreationStep]) -> CreationRecord {
             step: *step,
             state: StepState::Done,
             detail: None,
+            retries: Vec::new(),
         });
     }
     record
@@ -43,6 +44,24 @@ fn a_project_goes_jobs_then_panels_then_review_whether_new_or_not() {
     let legacy = record(CreatorMode::NewProject, &[SlicePlan, SliceBuild]);
     assert_eq!(next(&legacy), Next::DeriveJobs);
     assert_eq!(shown_steps(), [Jobs, GapReview]);
+}
+
+#[test]
+fn the_gap_review_waits_for_an_agent_still_designed() {
+    use polywright_core::creation::{AgentOutcome, SetupAgent};
+    let mut waiting = record(
+        CreatorMode::NewProject,
+        &[CreationStep::Jobs, CreationStep::Panels],
+    );
+    waiting.agents.insert(
+        "composer".to_string(),
+        SetupAgent {
+            name: "Composer".to_string(),
+            proposal: serde_json::Value::Null,
+            outcome: AgentOutcome::Designing,
+        },
+    );
+    assert_eq!(next(&waiting), Next::Wait);
 }
 
 #[test]

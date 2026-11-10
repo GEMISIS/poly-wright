@@ -1051,6 +1051,7 @@ fn creation() -> CreationRecord {
         step: crate::worker::CreationStep::SaveConfig,
         state: crate::worker::StepState::Done,
         detail: None,
+        retries: Vec::new(),
     });
     record
 }

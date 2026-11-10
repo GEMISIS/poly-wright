@@ -8,9 +8,13 @@
 //! detail behind "Details", and offers Retry where trying again can help:
 //! saving the configuration goes back to the interview, and a scaffold or
 //! panels that didn't come together are asked of the Project Agent once the
-//! project opens.
+//! project opens. The agents step lists each agent that could not be made
+//! with its own Try again, which has the agent creator design it again
+//! from the proposal's brief (the live setup run of 2026-11-10 lost three
+//! agents, and the card said nothing of them).
 
 use eframe::egui::{self, Ui};
+use polywright_core::Command;
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 
 use super::frame::{self, Heading};
@@ -66,8 +70,8 @@ pub(crate) const EARLY_NOTE: &str =
     "The panels keep arriving as they're built; the toolbar counts them down.";
 
 /// Whether the project can be opened before setting it up is over: its
-/// scaffold has landed (or it had none), and a later step is running: its
-/// panels or its jobs, whose questions are answered in the project's
+/// scaffold has landed (or it had none), and another step is running: its
+/// agents, panels or jobs, whose questions are answered in the project's
 /// conversation.
 pub(crate) fn open_early(creation: &Creation) -> bool {
     let state = |step: CreationStep| {
@@ -78,10 +82,12 @@ pub(crate) fn open_early(creation: &Creation) -> bool {
         state(CreationStep::Scaffold),
         Some(StepState::Done | StepState::Skipped)
     );
+    // Any step but the scaffold: the agents run beside it, before it in
+    // order, and are as much a reason to open early as the panels.
     let later = creation
         .steps
         .iter()
-        .any(|known| known.step > CreationStep::Scaffold && known.state == StepState::Running);
+        .any(|known| known.step != CreationStep::Scaffold && known.state == StepState::Running);
     !creation.finished && scaffolded && later
 }
 
@@ -106,6 +112,7 @@ fn steps(kind: FlowKind, creation: &Creation) -> Vec<CreationProgress> {
                     step,
                     state: StepState::Pending,
                     detail: None,
+                    retries: Vec::new(),
                 })
         })
         .filter(|progress| kind == FlowKind::NewProject || progress.step != CreationStep::Scaffold)
@@ -118,6 +125,7 @@ pub(crate) fn doing(step: CreationStep) -> &'static str {
         CreationStep::SaveConfig => "Writing the configuration",
         CreationStep::DesignModel => "Designing each kind and its parts' specs",
         CreationStep::ReviewModel => "Checking the model against your request",
+        CreationStep::Agents => "Setting up the project's agents",
         CreationStep::Scaffold => "Starting the setup",
         CreationStep::SlicePlan => "Planning the smallest working version",
         CreationStep::ApproveSlice => "Waiting for your OK to spend",
@@ -129,13 +137,25 @@ pub(crate) fn doing(step: CreationStep) -> &'static str {
 }
 
 /// How the user can try a failed step again, if they can.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Retry {
     /// Go back to the interview, which can propose again.
     Interview,
     /// Open the project and ask the Project Agent for this.
     Ask(CreationStep),
+    /// Have the agent creator design this agent, which setting up could
+    /// not make, again: its Try again.
+    Agent(String),
+    /// Open the project's conversation, where a design waiting for the
+    /// user's OK is proposed: its Review.
+    Proposal,
 }
+
+/// What a design waiting for the user's OK says after its agent's name.
+pub(crate) const AWAITING: &str = ": its design waits for your OK";
+
+/// What each failed agent's button says.
+pub(crate) const TRY_AGAIN: &str = "Try again";
 
 /// How `step` can be tried again once it failed, given whether setting up
 /// is over.
@@ -241,7 +261,9 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         progress_bar(ui, creation.fraction(), "Setting up");
         let p = colors(ui);
         let (inline, rest): (Vec<_>, Vec<_>) = rows.iter().partition(|progress| {
-            matches!(progress.state, StepState::Failed(_)) || waiting_on(progress, tasks).is_some()
+            matches!(progress.state, StepState::Failed(_))
+                || !progress.retries.is_empty()
+                || waiting_on(progress, tasks).is_some()
         });
         let running = |progress: &CreationProgress| {
             if says_waiting(progress) {
@@ -293,6 +315,11 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         Some(Retry::Interview) => ctx.model.creation = Creation::default(),
         Some(Retry::Ask(step)) => {
             ask(ctx, step, &name);
+            outcome = Some(FlowOutcome::OpenWorkspace);
+        }
+        Some(Retry::Agent(id)) => ctx.outbox.push(Command::RetrySetupAgent(id)),
+        Some(Retry::Proposal) => {
+            ctx.ui_state.ask_agent(None);
             outcome = Some(FlowOutcome::OpenWorkspace);
         }
         None => {}
@@ -380,7 +407,9 @@ fn row(
         (_, detail) => detail,
     };
     progress_row(ui, label, state, detail);
-    let message = failure?;
+    if failure.is_none() && progress.retries.is_empty() {
+        return None;
+    }
     let mut again = None;
     egui::Frame::NONE
         .inner_margin(egui::Margin {
@@ -390,8 +419,31 @@ fn row(
             bottom: space::S12 as i8,
         })
         .show(ui, |ui| {
-            ui.add(egui::Label::new(Text::Callout.color(message, p.text_secondary)).wrap());
-            ui.add_space(space::S8);
+            if let Some(message) = &failure {
+                ui.add(egui::Label::new(Text::Callout.color(*message, p.text_secondary)).wrap());
+                ui.add_space(space::S8);
+            }
+            // Each agent that could not be made has its own Try again; one
+            // whose design waits for the user's OK, a Review that opens the
+            // conversation its proposal is in.
+            for agent in &progress.retries {
+                ui.horizontal(|ui| {
+                    let (said, action, chosen) = match agent.awaiting {
+                        true => (AWAITING, REVIEW, Retry::Proposal),
+                        false => ("", TRY_AGAIN, Retry::Agent(agent.id.clone())),
+                    };
+                    let line = format!("{}{said}", agent.name);
+                    ui.label(Text::Callout.color(line, p.text_secondary));
+                    let name = format!("{action} {}", agent.name);
+                    let button = Button::secondary(action).size(Size::Small).name(name);
+                    if button.show(ui).clicked() {
+                        again = Some(chosen);
+                    }
+                });
+            }
+            if failure.is_none() {
+                return;
+            }
             ui.horizontal(|ui| {
                 if let Some(how) = retry(progress.step, finished) {
                     let name = format!("Retry {}", label.to_lowercase());

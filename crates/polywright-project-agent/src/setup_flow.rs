@@ -66,8 +66,13 @@ pub(crate) fn next(record: &CreationRecord) -> Next {
     if pending(CreationStep::Panels) {
         return Next::Panels;
     }
+    // The gap review waits for the agents: one still being designed would
+    // have no panel planned for it ([`crate::setup_agents`]).
     if pending(CreationStep::GapReview) {
-        return Next::Review;
+        return match record.agents_over() {
+            true => Next::Review,
+            false => Next::Wait,
+        };
     }
     Next::Finish
 }
@@ -123,9 +128,16 @@ impl Service {
     }
 
     /// Setting up is over: say so, with what it made, then offer a new
-    /// project its first step ([`crate::first_step`]).
+    /// project its first step ([`crate::first_step`]). While an agent the
+    /// proposal names is still being designed it is not over yet: the
+    /// last agent's end finishes it ([`crate::setup_agents`]).
     pub(crate) fn finish_creation(&self, home: ConversationId) {
-        self.change_record(&mut |record| record.finished = true);
+        let Some(record) = self.finish_record() else {
+            return;
+        };
+        if let Some(record) = &record {
+            self.say_set_up(&home, record);
+        }
         let made = self.setup_made();
         self.emit(Event::CreationFinished {
             conversation: home.clone(),

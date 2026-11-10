@@ -1144,6 +1144,7 @@ fn setting_up() -> FakeService {
             step,
             state,
             detail: None,
+            retries: Vec::new(),
         })
     };
     let notice = |text: &str| Event::Notice {
