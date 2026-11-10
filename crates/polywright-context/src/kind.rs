@@ -559,7 +559,10 @@ fn core_defs() -> Vec<KindDef> {
                     "fails_on": {
                         "type": "array",
                         "description": "Text that, on a line of its output, means it failed \
-                            whatever its exit code (an engine's error prefix).",
+                            whatever its exit code (an engine's error prefix). Declared, \
+                            these are the only lines that count; left empty, the default \
+                            error lines count, an engine's exit reports of leaked \
+                            resources among them.",
                         "items": string(),
                     },
                     "last_run": {"type": "object", "properties": {

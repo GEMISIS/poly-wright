@@ -765,3 +765,20 @@ fn a_named_piece_is_a_file_of_the_item_in_the_folder_of_the_part() {
             .is_err()
     );
 }
+
+#[test]
+fn the_command_kind_says_a_declared_fails_on_is_the_only_criterion() {
+    let kinds = core_kinds();
+    let command = kinds
+        .iter()
+        .find(|kind| kind.id.as_str() == COMMAND)
+        .unwrap();
+    let fields = command.fields.as_ref().unwrap();
+    let said = fields["properties"]["fails_on"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        said.contains("Declared, these are the only lines that count"),
+        "{said}"
+    );
+}

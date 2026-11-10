@@ -2750,12 +2750,15 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
                 "the class file in the dump that lists it",
                 "Never delete or move what VERIFY runs",
                 "context_write each step's region",
+                "What the\n   engine prints as the run ends is a finding too",
+                "in `_exit_tree` (or on `NOTIFICATION_PREDELETE`) in\n   Godot",
             ][..],
         ),
         (
             "review",
             &[
                 "A VERIFY step that exits non-zero",
+                "an exit notice such as \"resources",
                 "a deprecation or compatibility warning",
                 "against the dump in `.pw-scratch/`",
             ][..],
@@ -2765,6 +2768,9 @@ fn the_coder_leaves_implement_only_with_its_records_and_approves_only_after_reru
         for phrase in phrases {
             assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
         }
+        // Godot sends no close request to a `--quit-after` run, so a coder
+        // told to free players there would loop on the same notice.
+        assert!(!prompt.contains("NOTIFICATION_WM_CLOSE_REQUEST"), "{stage}");
     }
 }
 

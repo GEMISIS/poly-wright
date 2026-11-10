@@ -116,8 +116,11 @@ pub struct CommandSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<Vec<String>>,
     /// What in its output means it failed, whatever its exit code: a line
-    /// holding any of these is an error line ([`error_lines`]). None
-    /// declared: the lines that say they are errors.
+    /// holding any of these is an error line ([`error_lines`]), and only
+    /// those are: a command that declares them has no other criterion, an
+    /// engine's exit report included. None declared: the lines its error
+    /// stream says are errors, and the exit reports of an engine that
+    /// left something behind ([`EXIT_NOTICE_STARTS`], [`EXIT_NOTICE_HAS`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fails_on: Vec<String>,
 }
@@ -298,37 +301,73 @@ pub const MAX_ERROR_LINES: usize = 20;
 /// The most characters of one error line a command keeps.
 pub const MAX_ERROR_CHARS: usize = 300;
 
+/// What an engine's exit report starts with, in lower case: Godot's
+/// `Resource still in use: res://a.mp3 (AudioStreamMP3)`, `Leaked
+/// instance: AudioStreamPlaybackMP3:-92`, and Unity's `Cleaning up leaked
+/// objects in scene ...`. A prefix, so a line
+/// that only mentions one (`Leaked instances: 0`) is not a report.
+pub const EXIT_NOTICE_STARTS: [&str; 3] = [
+    "resource still in use:",
+    "leaked instance:",
+    "cleaning up leaked objects",
+];
+
+/// What an engine's exit report says anywhere in a line, in lower case:
+/// Godot's `ERROR: 1 resources still in use at exit.`, `WARNING:
+/// ObjectDB instances leaked at exit`, `WARNING: 2 RIDs of type "Texture"
+/// were leaked at exit`, `WARNING: Orphan StringName: ...` and `N
+/// unreferenced StringNames remain`, Unity's
+/// `Some objects were not cleaned up when closing the scene`, and
+/// LeakSanitizer's `SUMMARY: LeakSanitizer: detected memory leaks`.
+pub const EXIT_NOTICE_HAS: [&str; 7] = [
+    "resources still in use at exit",
+    "instances leaked at exit",
+    "were leaked at exit",
+    "unreferenced stringnames remain",
+    "orphan stringname",
+    "were not cleaned up when closing the scene",
+    "leaksanitizer: detected memory leaks",
+];
+
 /// The error lines of a run that said `stdout` and `stderr`, in order. A
 /// command that declares what means it failed (`fails_on`) has each line
-/// of either stream holding one of those. One that declares none has the
-/// lines its error stream says are errors: starting with `error`,
-/// `fatal`, `panic` or `traceback` in any case (`ERROR: ...`,
-/// `error[E0425]: ...`, a Python traceback), or saying ` error:`,
-/// ` error[` (`SCRIPT ERROR: ...`) or `panicked at`; never the trace lines
+/// of either stream holding one of those, and only those. One that
+/// declares none has the lines its error stream says are errors: starting
+/// with `error`, `fatal`, `panic` or `traceback` in any case (`ERROR:
+/// ...`, `error[E0425]: ...`, a Python traceback), or saying ` error:`,
+/// ` error[` (`SCRIPT ERROR: ...`) or `panicked at`, or being what an
+/// engine reports as it exits with something left behind
+/// ([`EXIT_NOTICE_STARTS`], [`EXIT_NOTICE_HAS`]); never the trace lines
 /// under them, and never its output stream, where a tool may print the
 /// word in passing (a test named for it). A run that `failed` saying
 /// none of those gives its error stream's last line, which is where a
 /// failure says why. At most [`MAX_ERROR_LINES`], each cut to
 /// [`MAX_ERROR_CHARS`] characters.
 pub fn error_lines(stdout: &str, stderr: &str, fails_on: &[String], failed: bool) -> Vec<String> {
-    let declared = |line: &&str| fails_on.iter().any(|said| line.contains(said.as_str()));
-    let says_error = |line: &&str| {
-        let lower = line.to_lowercase();
+    let says_error = |lower: &str| {
         ["error", "fatal", "panic", "traceback"]
             .iter()
             .any(|word| lower.starts_with(word))
             || [" error:", " error[", "panicked at"]
                 .iter()
                 .any(|said| lower.contains(said))
+            || EXIT_NOTICE_STARTS
+                .iter()
+                .any(|said| lower.starts_with(said))
+            || EXIT_NOTICE_HAS.iter().any(|said| lower.contains(said))
     };
     let mut lines = stderr
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
     let mut errors: Vec<&str> = match fails_on.is_empty() {
-        true => lines.clone().filter(says_error).collect(),
+        true => lines
+            .clone()
+            .filter(|line| says_error(&line.to_lowercase()))
+            .collect(),
         false => {
             let out = stdout.lines().map(str::trim);
+            let declared = |line: &&str| fails_on.iter().any(|said| line.contains(said.as_str()));
             out.chain(lines.clone()).filter(declared).collect()
         }
     };
@@ -396,6 +435,63 @@ mod tests {
             ),
             ["FAIL: hop", "No loader found: a"]
         );
+    }
+
+    const CLEAN_RUN: &str = "Godot Engine v4.4.1.stable\nLevel loaded\n120 frames\n";
+    const EXIT_SHAPE: &str = "ERROR: 1 resources still in use at exit.\n\
+        Resource still in use: res://levels/ponds-edge-music.mp3 (AudioStreamMP3)\n\
+        Leaked instance: AudioStreamPlaybackMP3:-9223372000 - Resource ID: 1\n";
+
+    #[test]
+    fn a_clean_run_has_no_error_lines() {
+        assert!(error_lines(CLEAN_RUN, "", &[], false).is_empty());
+        let declared = ["FAIL".to_owned()];
+        assert!(error_lines(CLEAN_RUN, "", &declared, false).is_empty());
+    }
+
+    #[test]
+    fn a_run_whose_only_problem_is_an_exit_notice_is_not_clean() {
+        let want = [
+            "ERROR: 1 resources still in use at exit.",
+            "Resource still in use: res://levels/ponds-edge-music.mp3 (AudioStreamMP3)",
+            "Leaked instance: AudioStreamPlaybackMP3:-9223372000 - Resource ID: 1",
+        ];
+        assert_eq!(error_lines(CLEAN_RUN, EXIT_SHAPE, &[], false), want);
+        // Declared, `fails_on` is the whole criterion: the notices are the
+        // default detection's, so a project naming its own patterns keeps
+        // to them.
+        let declared = ["SCRIPT ERROR".to_owned()];
+        assert!(error_lines(CLEAN_RUN, EXIT_SHAPE, &declared, false).is_empty());
+        let named = ["still in use".to_owned()];
+        assert_eq!(error_lines("", EXIT_SHAPE, &named, false), want[..2]);
+    }
+
+    #[test]
+    fn exit_notices_on_the_output_stream_do_not_count() {
+        let said = format!("error: in passing\n{EXIT_SHAPE}");
+        assert!(error_lines(&said, "", &[], false).is_empty());
+    }
+
+    #[test]
+    fn lines_that_only_mention_a_leak_stay_clean() {
+        let benign = "Leaked instances: 0\nNo memory leak detected\n\
+            0 resources leaked, none still in use\nleak check passed\n";
+        assert!(error_lines("", benign, &[], false).is_empty());
+    }
+
+    #[test]
+    fn every_engine_exit_report_counts() {
+        for line in [
+            "WARNING: ObjectDB instances leaked at exit (run with --verbose for details).",
+            "WARNING: 2 RIDs of type \"Texture\" were leaked at exit.",
+            "WARNING: Orphan StringName: foo (static: 0, total: 1)",
+            "WARNING: 3 unreferenced StringNames remain",
+            "Some objects were not cleaned up when closing the scene.",
+            "Cleaning up leaked objects in scene since no game object references them.",
+            "SUMMARY: LeakSanitizer: detected memory leaks",
+        ] {
+            assert_eq!(error_lines("", line, &[], false), [line], "{line}");
+        }
     }
 
     #[test]
