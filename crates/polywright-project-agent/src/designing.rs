@@ -178,12 +178,14 @@ impl Service {
         self.answer_design(caller, text, true);
     }
 
-    /// The user's own latest words in the conversation `id`
-    /// ([`context::latest_requests`]); none when it is gone.
+    /// The user's own words in the conversation `id` since the last task
+    /// was started: the request part of [`context::requests`], never the
+    /// earlier context, so a model named only before then is not asked
+    /// for. None when it is gone.
     pub(crate) fn said_by_user(&self, id: &ConversationId) -> String {
         let state = self.state();
         let records = state.conversations.get(id).map(|found| &found.records);
-        records.map_or_else(String::new, |records| context::latest_requests(records))
+        records.map_or_else(String::new, |records| context::requests(records).latest)
     }
 
     /// Send the design back to the agent creator with `problems`, as a new

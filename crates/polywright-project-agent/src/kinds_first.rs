@@ -190,7 +190,8 @@ impl Service {
             first: record.id.clone(),
             conversation: home.clone(),
             args: dispatched.args,
-            request: dispatched.request,
+            request: dispatched.request.latest,
+            earlier: dispatched.request.earlier,
             missing: said.missing_kinds.clone(),
             tried: vec![format!(
                 "The panel designer planned no panel: the project has no {kinds}. {}",
@@ -499,8 +500,13 @@ impl Service {
             return Err(problem);
         }
         let ids: Vec<&str> = kinds.iter().map(|kind| kind.id.trim()).collect();
+        // The kinds' line belongs to the request, before any earlier words.
+        let words = crate::context::Requests {
+            latest: route.request.clone(),
+            earlier: route.earlier.clone(),
+        };
         let request = format!("{}\n\n{ADDED_FOR_IT} {}.", route.request, ids.join(", "));
-        let context = self.call_context(&args, request);
+        let context = self.call_context(&args, words.around(&request));
         self.launch_step(route, args, definition, context)
     }
 

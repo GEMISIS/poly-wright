@@ -70,6 +70,7 @@ fn a_view_that_draws_nothing_reports_nothing() {
             playback: Default::default(),
             fill: false,
             alone: false,
+            kind: None,
         };
         let mut state = serde_json::Value::Null;
         let response = NoView.render(
@@ -82,4 +83,19 @@ fn a_view_that_draws_nothing_reports_nothing() {
         assert!(response.is_idle());
     });
     assert_eq!(NoView.id(), "");
+}
+
+#[test]
+fn a_kind_is_itself_and_what_it_extends_never_round_a_loop() {
+    struct Bare;
+    impl ViewHost for Bare {}
+    assert!(kind_is(&Bare, "file", "file"));
+    assert!(!kind_is(&Bare, "script", "file"));
+    let mut host = crate::tests::FakeHost::default();
+    host.extends.insert("script".into(), "code".into());
+    host.extends.insert("code".into(), "file".into());
+    assert!(kind_is(&host, "script", "file"));
+    host.extends.insert("a".into(), "b".into());
+    host.extends.insert("b".into(), "a".into());
+    assert!(!kind_is(&host, "a", "file"));
 }

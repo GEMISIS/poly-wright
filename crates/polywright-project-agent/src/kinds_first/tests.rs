@@ -28,6 +28,7 @@ fn route(first: &str, step: Step) -> Route {
         conversation: ConversationId("c1".to_string()),
         args: setup_args(PANEL_DESIGNER, "Levels", "A level panel.".to_string()),
         request: "Make a level panel".to_string(),
+        earlier: "Make a files panel".to_string(),
         missing: vec!["level".to_string()],
         tried: vec!["The panel designer planned no panel.".to_string()],
         step,
@@ -101,7 +102,10 @@ fn routes_are_kept_across_a_restart_and_each_step_is_taken_once() {
     let noted = Dispatched {
         conversation: home.clone(),
         args: setup_args(PANEL_DESIGNER, "Levels", "A level panel.".to_string()),
-        request: "Make a level panel".to_string(),
+        request: crate::context::Requests {
+            latest: "Make a level panel".to_string(),
+            earlier: String::new(),
+        },
     };
     reopened.dispatched(&id("t1"), noted.clone());
     assert_eq!(reopened.take_dispatched(&id("t1")), Some(noted));

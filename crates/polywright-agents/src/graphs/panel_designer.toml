@@ -408,7 +408,7 @@ allow_complete = true
 require_output = true
 hide = ["guide", "reading"]
 reset = ["conversation"]
-output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why), left_out (everything the request asked for that no panel includes, one {panel, what, why} object each, or empty) and notes (a sentence or two, or empty)." }
+output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why), left_out (everything `task` asked for that no panel includes, never a panel that already exists, one {panel, what, why} object each, or empty) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Report what was written, from `panel_reports` and `plan`: each panel a
 writer submitted as written goes in panels, with the jobs its plan entry
@@ -423,7 +423,10 @@ an approval were not started or not done. If `error_report` says a stage
 failed, say so in notes. Every `left_out` a writer reported goes in left_out, as it
 said, with its panel; and anything `task` asked for that no written panel
 includes and no writer reported goes there too, with panel (when one), what
-and why. Never leave it out silently.
+and why. Never leave it out silently. A panel that already exists in the
+project (one `scope` or `plan` names as existing) is never left out, and
+neither is anything only the earlier messages in `request` asked for: they
+are context, and what they asked for may already be done.
 Each thing left out goes in left_out once, named by the column, field or
 part it is: never restate it in other words, and never repeat it in notes.
 notes is for what is not a left-out item (a failed stage, no plan), else

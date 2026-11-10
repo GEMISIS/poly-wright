@@ -13,6 +13,45 @@ fn the_hint_names_what_to_select() {
     );
     assert_eq!(select_hint("level-tile", None), "Select a level tile");
     assert_eq!(select_hint("game.Sprite", None), "Select a game sprite");
+    assert_eq!(select_hint("foe", Some("enemy")), "Select an enemy");
+    assert_eq!(select_hint("enemy_type", None), "Select an enemy type");
+}
+
+#[test]
+fn the_article_follows_the_first_sound() {
+    for (noun, said) in [
+        ("enemy", "an enemy"),
+        ("item", "an item"),
+        ("Asset", "an Asset"),
+        ("outline", "an outline"),
+        ("upgrade", "an upgrade"),
+        ("unit", "a unit"),
+        ("user", "a user"),
+        ("one-shot", "a one-shot"),
+        ("euro coin", "a euro coin"),
+        ("sprite", "a sprite"),
+        ("", "a "),
+        ("uninstalled app", "an uninstalled app"),
+        ("unused tile", "an unused tile"),
+        ("useless thing", "a useless thing"),
+        ("unicorn", "a unicorn"),
+        ("ui element", "a ui element"),
+        ("url", "a url"),
+        ("api key", "an api key"),
+        ("id", "an id"),
+        ("html page", "an html page"),
+        ("svg", "an svg"),
+        ("npc", "an npc"),
+        ("rpg level", "an rpg level"),
+        ("hour", "an hour"),
+        ("honest answer", "an honest answer"),
+        ("heir", "an heir"),
+        ("hero", "a hero"),
+        ("hp bar", "an hp bar"),
+        ("level", "a level"),
+    ] {
+        assert_eq!(with_article(noun), said);
+    }
 }
 
 #[test]

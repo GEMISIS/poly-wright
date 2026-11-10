@@ -94,6 +94,7 @@ pub fn snapshot(store: &Store) -> ModelSnapshot {
         let view = KindView {
             schema: def.view_schema(),
             policy: def.policy,
+            extends: def.extends.as_ref().map(ToString::to_string),
         };
         snapshot.kinds.insert(def.id.to_string(), view);
     }

@@ -141,6 +141,8 @@ fn the_host_answers_from_the_model_and_the_project_s_files() {
     let host = &bench.host;
     assert!(host.kind_schema("hero").is_some());
     assert_eq!(host.kind_schema("nothing"), None);
+    assert_eq!(host.kind_extends("hero"), None);
+    assert_eq!(host.kind_extends("nothing"), None);
     assert!(
         host.pickable("hero")
             .iter()

@@ -251,7 +251,10 @@ as missing, wrong or empty. An agent's status (`view.agent_status`) is the agent
 PolyWright knows it at run time, unknown until it has run: never ask for it to be made live. \
 A size column reads in one unit for all its rows (bytes, KB, MB or GB), chosen from its largest \
 value: that is intended, so never report the unit, or that it isn't the one the brief names \
-(bytes), as a finding. The tool buttons a pack draws are the renderer's. Ask only for what the \
+(bytes), as a finding. A component's caption is a small line of secondary text directly under \
+it: under a table's rows, or under its empty-state line when it has none. Each caption the panel \
+sets is listed with its words: look for it there before calling it missing, and report one that \
+is not drawn whole (clipped, cut off or out of the window). The tool buttons a pack draws are the renderer's. Ask only for what the \
 catalog allows: each component takes only the shapes listed for it, with the packs listed; never \
 ask to bind one to anything else (a file, when it takes no file), and never to add a pack it \
 carries already.";
@@ -356,6 +359,33 @@ pub(crate) fn unmade_words(unmade: &[String]) -> Option<String> {
              a card with the item's initial or name, an empty well, a hint; never a binding or a \
              prop to change, and never missing, wrong or empty): {}{more}.",
             first.join(", ")
+        )
+    })
+}
+
+/// What the judge is told of the captions `spec` sets, by slot, in
+/// order: the words to expect under each component, under its empty state
+/// when it has no rows. In the live recheck of #184, the Enemies panel's
+/// look took the caption under "No enemies yet" for part of the empty
+/// state and reported the table as having none. Expected, never excused:
+/// one really clipped is still reported. `None` when it sets none.
+pub(crate) fn caption_words(spec: &PanelSpec) -> Option<String> {
+    let captions: Vec<String> = spec
+        .header
+        .iter()
+        .chain(&spec.components)
+        .filter_map(|instance| {
+            let said = instance.props.get("caption")?.as_str()?.trim();
+            let slot = instance.slot.as_deref().unwrap_or("header");
+            (!said.is_empty()).then(|| format!("- {slot}: \"{said}\""))
+        })
+        .collect();
+    (!captions.is_empty()).then(|| {
+        format!(
+            "\n\nCaptions the panel sets, each expected as a small line of secondary text \
+             directly under its component (under its rows, or under its empty-state line when it \
+             has none), on both screenshots:\n{}",
+            captions.join("\n")
         )
     })
 }
@@ -726,6 +756,7 @@ impl Look {
         );
         text.push_str(&unmade_words(&self.unmade).unwrap_or_default());
         text.push_str(&itemless_words(&itemless).unwrap_or_default());
+        text.push_str(&caption_words(&self.spec).unwrap_or_default());
         if !self.request.repairing.is_empty() {
             let listed: Vec<String> = self
                 .request

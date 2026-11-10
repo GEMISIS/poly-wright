@@ -796,6 +796,7 @@ impl PanelView {
                 .flat_map(|name| self.state.selected(name).to_vec())
                 .collect();
             let hint = self.empty_hint(instance);
+            let kind = self.bound_kind(instance, host);
             let id = Id::unique((&self.spec.panel_id, &instance.id));
             let region = instance
                 .packs
@@ -892,6 +893,7 @@ impl PanelView {
                     linked,
                     fill,
                     alone,
+                    kind: kind.as_deref(),
                 };
                 // The panel's picked tiles and frames, handed in for the
                 // frame.

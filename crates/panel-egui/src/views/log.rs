@@ -56,7 +56,10 @@ pub fn describe(mutation: &Mutation) -> String {
     match mutation {
         Mutation::CreateItem { kind, id, .. } => match id {
             Some(id) => format!("created {kind}/{id}"),
-            None => format!("created a {kind}"),
+            None => format!(
+                "created {}",
+                states::with_article(&crate::fields::humanize(kind).to_lowercase())
+            ),
         },
         Mutation::SetField { item, path, value } if path == LAST_RUN => ran(item, value),
         Mutation::SetField { item, path, .. } => format!("set {path} of {item}"),

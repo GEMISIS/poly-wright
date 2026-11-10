@@ -13,6 +13,7 @@
 //! It is sans-IO: [`PanelView::show`] returns a [`FrameOutput`] and the
 //! host does the rest.
 
+mod bound;
 mod draw;
 pub mod held;
 mod need;

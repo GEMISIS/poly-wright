@@ -111,6 +111,7 @@ fn rig_sized(size: egui::Vec2, web: bool, panel: HostedPanel, yaml: &str) -> Rig
         KindView {
             schema: Some(schema),
             policy,
+            extends: None,
         },
     );
     rig.emit(Event::Panel(PanelEvent::Model(Arc::new(snapshot))));

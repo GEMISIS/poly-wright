@@ -3780,6 +3780,16 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
             .iter()
             .any(|tool| tool.starts_with("ask_user"))
     );
+    // The summary lists only what this task asked for as left out: never a
+    // panel the project already has, nor what an earlier message asked for.
+    let summary = prompt_words(designer_stage(graph, "summary"));
+    for phrase in [
+        "A panel that already exists in the project",
+        "is never left out",
+        "only the earlier messages in `request` asked for",
+    ] {
+        assert!(summary.contains(phrase), "{phrase:?} in {summary}");
+    }
 }
 
 #[test]

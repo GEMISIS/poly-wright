@@ -8,6 +8,7 @@
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
 //! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
 //! | `view-table-caption` | `view.table` (a size column, a caption) | — |
+//! | `view-table-files` | `view.table` (the project's files: path and size) | — |
 //! | `view-gallery` | `view.gallery` | `ctl.select`, `ctl.arrange` |
 //! | `view-text-doc` | `view.text_doc` (prose and code) | `ctl.text_edit` |
 //! | `view-image-canvas` | `view.image_canvas` | `ctl.navigate`, `ctl.pixel_edit` |
@@ -37,6 +38,24 @@ fn scene(name: &'static str, yaml: String) -> Scene {
     Scene::script(name, move |stage| {
         let model = studio::model();
         kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// The project's files, listed by path and size: the path says which file
+/// a row is, so the table leads with it and adds no Title column.
+fn files() -> Scene {
+    Scene::script("view-table-files", |stage| {
+        let model = crate::model::Model::new(&[]);
+        for (path, size) in [
+            ("src/main.rs", 4_812),
+            ("src/player.rs", 2_304),
+            ("assets/hero.png", 18_432),
+            ("README.md", 960),
+        ] {
+            model.file(path, &vec![b'x'; size]);
+        }
+        let yaml = "panel_id: files\ntitle: \"Files\"\nlayout: { single: list }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [file] }\n    props: { columns: [path, size] }\n";
+        kit::open(stage, model, &[yaml]);
     })
 }
 
@@ -71,6 +90,7 @@ pub fn scenes() -> Vec<Scene> {
             "view-table-caption",
             "panel_id: downloads\ntitle: \"Downloads\"\nlayout: { single: list }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [download] }\n    props:\n      columns: [name, size]\n      caption: \"Owner unavailable: the download kind has no owner field\"\n".to_owned(),
         ),
+        files(),
         scene(
             "view-gallery",
             single(

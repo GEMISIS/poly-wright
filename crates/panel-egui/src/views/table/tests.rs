@@ -73,6 +73,7 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        kind: None,
     };
     let items = items();
     let named = columns_for(
@@ -131,6 +132,85 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
     assert!(columns_for(&props(json!({})), &cx, &[]).is_empty());
 }
 
+/// Files with a path and a size, of `kind`.
+fn files(kind: &str) -> Vec<SliceItem> {
+    ["src/main.rs", "README.md"]
+        .iter()
+        .map(|path| item(kind, path, json!({"path": path, "name": path, "size": 120})))
+        .collect()
+}
+
+#[test]
+fn a_files_path_says_which_file_a_row_is_when_the_binding_lists_files() {
+    let mut host = crate::tests::FakeHost::default();
+    host.extends.insert("script".into(), "file".into());
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &host,
+        id: egui::Id::unique("files"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        kind: Some("file"),
+    };
+    let named = props(json!({"columns": ["path", "size"]}));
+    let specs = |cx: &ViewCx<'_>, items: &[SliceItem]| -> Vec<String> {
+        columns_for(&named, cx, items)
+            .into_iter()
+            .map(|column| column.spec)
+            .collect()
+    };
+    // The binding lists files: no title in front, full or empty alike.
+    assert_eq!(specs(&cx, &files("file")), ["path", "size"]);
+    assert_eq!(specs(&cx, &[]), ["path", "size"]);
+    // A kind that extends file is a file too.
+    let scripts = ViewCx {
+        kind: Some("script"),
+        ..cx
+    };
+    assert_eq!(specs(&scripts, &files("script")), ["path", "size"]);
+    assert_eq!(specs(&scripts, &[]), ["path", "size"]);
+    // Any other binding keeps the title in front, whatever the rows are:
+    // the columns never follow the rows.
+    for kind in [Some("brand_asset"), None] {
+        let other = ViewCx { kind, ..cx };
+        assert_eq!(specs(&other, &files("file")), ["title", "path", "size"]);
+        assert_eq!(specs(&other, &[]), ["title", "path", "size"]);
+    }
+}
+
+#[test]
+fn a_files_table_in_a_panel_shows_no_title_column() {
+    const FILES: &str = r#"
+panel_id: files
+title: Files
+layout: { single: files }
+components:
+  - slot: files
+    component: view.table
+    bind: { items: [file] }
+    props: { columns: [path, size] }
+"#;
+    let mut host = crate::tests::FakeHost::default();
+    for file in files("file") {
+        host.items.insert(file.key.clone(), file);
+    }
+    let harness = crate::tests::panel_harness(
+        crate::tests::view_of(FILES, None),
+        host,
+        egui::vec2(600.0, 400.0),
+    );
+    assert!(harness.query_by_label("Path").is_some());
+    assert!(harness.query_by_label("Title").is_none());
+}
+
 #[test]
 fn rows_sort_by_a_column_texts_or_numbers() {
     let rows = vec![
@@ -145,6 +225,7 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             unit: None,
             numeric: false,
             size_unit: None,
+            files: false,
         },
         Column {
             spec: "t".into(),
@@ -152,14 +233,15 @@ fn rows_sort_by_a_column_texts_or_numbers() {
             unit: None,
             numeric: false,
             size_unit: None,
+            files: false,
         },
     ];
-    assert_eq!(sorted(&rows, &columns, None), [0, 1, 2]);
-    assert_eq!(sorted(&rows, &columns, Some((9, false))), [0, 1, 2]);
-    assert_eq!(sorted(&rows, &columns, Some((0, false))), [1, 0, 2]);
-    assert_eq!(sorted(&rows, &columns, Some((0, true))), [2, 0, 1]);
-    assert_eq!(sorted(&rows, &columns, Some((1, false))), [1, 0, 2]);
-    assert_eq!(sorted(&rows, &columns, Some((1, true))), [2, 0, 1]);
+    assert_eq!(sorted(&rows, &columns, None, false), [0, 1, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((9, false)), false), [0, 1, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((0, false)), false), [1, 0, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((0, true)), false), [2, 0, 1]);
+    assert_eq!(sorted(&rows, &columns, Some((1, false)), false), [1, 0, 2]);
+    assert_eq!(sorted(&rows, &columns, Some((1, true)), false), [2, 0, 1]);
 }
 
 #[test]
@@ -457,6 +539,7 @@ fn a_narrow_table_keeps_what_a_row_is_then_where_it_stands() {
         unit: None,
         numeric: false,
         size_unit: None,
+        files: false,
     })
     .collect();
     assert_eq!(kept_columns(&columns, 3), [0, 4, 5]);
@@ -540,6 +623,7 @@ fn columns_of(specs: &[&str]) -> Vec<Column> {
             unit: None,
             numeric: false,
             size_unit: None,
+            files: false,
         })
         .collect()
 }
@@ -572,6 +656,7 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
                 unit: None,
                 numeric: false,
                 size_unit: None,
+                files: false,
             })
             .to_vec(),
         Some(&schema),
@@ -580,7 +665,7 @@ fn a_number_in_a_unit_reads_in_it_and_bytes_as_a_size() {
     assert_eq!(texts, ["a.gd", "2.7 KB", "4 tiles per second"]);
     assert_eq!(shown(&files[1], &columns[1]), "417 bytes");
     // Sorting is by the number still.
-    assert_eq!(sorted(&files, &columns, Some((1, false))), [1, 0]);
+    assert_eq!(sorted(&files, &columns, Some((1, false)), false), [1, 0]);
     // A unit on a value that is not a number is left out.
     let odd = item("file", "c", json!({"size": "big"}));
     assert_eq!(shown(&odd, &columns[1]), "big");
@@ -627,12 +712,12 @@ fn tasks_are_listed_newest_first_until_sorted() {
         item("task", "task_0003", json!({"title": "Fix the hop"})),
     ];
     let columns = columns_of(&["title"]);
-    assert_eq!(sorted(&tasks, &columns, None), [2, 1, 0]);
-    assert_eq!(sorted(&tasks, &columns, Some((0, false))), [1, 0, 2]);
+    assert_eq!(sorted(&tasks, &columns, None, false), [2, 1, 0]);
+    assert_eq!(sorted(&tasks, &columns, Some((0, false)), false), [1, 0, 2]);
     // Other kinds keep the order given.
     let mut mixed = tasks.clone();
     mixed.push(item("file", "a", json!({"title": "A"})));
-    assert_eq!(sorted(&mixed, &columns, None), [0, 1, 2, 3]);
+    assert_eq!(sorted(&mixed, &columns, None, false), [0, 1, 2, 3]);
 }
 
 fn files_table() -> ModelSlice {
@@ -828,4 +913,183 @@ fn a_caption_shows_with_no_rows_and_in_every_state() {
     let blank = ViewBench::new(files_table()).props(json!({"caption": "   "}));
     let harness = view_harness(Table, blank, size());
     assert!(harness.query_by_label_contains("   ").is_none());
+}
+
+#[test]
+fn an_empty_tables_caption_is_drawn_under_its_empty_state_in_the_window() {
+    // The look's screenshot is a 1200x800 window: the caption under "No
+    // enemies yet" is in it, whole, alone in its pane or beside another.
+    const ENEMIES: &str = r#"
+panel_id: enemies
+title: Enemies
+layout: { split: { direction: horizontal, ratio: 0.5, a: list, b: notes } }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [enemy] }
+    props: { columns: [name, speed], caption: "Speeds are in tiles per second." }
+  - slot: notes
+    component: view.table
+    bind: { items: [enemy] }
+    props: { caption: "Every enemy, as the game loads it." }
+"#;
+    let size = egui::vec2(1200.0, 800.0);
+    let harness = crate::tests::panel_harness(
+        crate::tests::view_of(ENEMIES, None),
+        crate::tests::FakeHost::default(),
+        size,
+    );
+    let empty: Vec<egui::Rect> = harness
+        .get_all_by_label("No enemies yet")
+        .map(|node| node.rect())
+        .collect();
+    assert_eq!(empty.len(), 2);
+    for (caption, hint) in [
+        ("Speeds are in tiles per second.", empty[0]),
+        ("Every enemy, as the game loads it.", empty[1]),
+    ] {
+        let note = harness.get_by_label(caption).rect();
+        assert!(note.top() >= hint.bottom(), "{note:?} under {hint:?}");
+        assert!(
+            note.bottom() <= size.y && note.right() <= size.x,
+            "{note:?}"
+        );
+    }
+}
+
+#[test]
+fn a_files_table_without_columns_leads_with_the_path_and_names_by_it() {
+    let mut host = crate::tests::FakeHost::default();
+    host.schemas.insert(
+        "file".into(),
+        json!({"type": "object", "properties": {
+            "path": {"type": "string"},
+            "name": {"type": "string"},
+            "size": {"type": "integer", "format": "unit:bytes"}
+        }}),
+    );
+    host.extends.insert("script".into(), "file".into());
+    host.schemas
+        .insert("script".into(), host.schemas["file"].clone());
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &host,
+        id: egui::Id::unique("auto files"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        kind: Some("script"),
+    };
+    let scripts = vec![item(
+        "script",
+        "scripts/player.gd",
+        json!({"path": "scripts/player.gd", "name": "player.gd", "size": 10}),
+    )];
+    // No columns named: the path leads, never a title beside it, and from
+    // the binding, so an empty table has the same columns.
+    let auto = columns_for(&props(json!({})), &cx, &scripts);
+    let specs: Vec<&str> = auto.iter().map(|c| c.spec.as_str()).collect();
+    assert_eq!(specs, ["path", "size"]);
+    let empty = columns_for(&props(json!({})), &cx, &[]);
+    assert_eq!(empty, auto);
+    // A kind extending file names a file by its path, in cells and in
+    // sorting.
+    let named = columns_for(&props(json!({"columns": ["name", "size"]})), &cx, &scripts);
+    assert!(named.iter().all(|column| column.files));
+    assert_eq!(shown(&scripts[0], &named[0]), "scripts/player.gd");
+    let both = vec![
+        scripts[0].clone(),
+        item(
+            "script",
+            "a/zed.gd",
+            json!({"path": "a/zed.gd", "name": "zed.gd", "size": 5}),
+        ),
+    ];
+    assert_eq!(sorted(&both, &named, Some((0, false)), false), [1, 0]);
+}
+
+#[test]
+fn a_kind_extending_task_is_listed_newest_first() {
+    let jobs = vec![
+        item("job", "task_0001", json!({"title": "Old"})),
+        item("job", "task_0002", json!({"title": "New"})),
+    ];
+    let columns = columns_of(&["title"]);
+    assert_eq!(sorted(&jobs, &columns, None, false), [0, 1]);
+    assert_eq!(sorted(&jobs, &columns, None, true), [1, 0]);
+    let mut host = crate::tests::FakeHost::default();
+    host.extends.insert("job".into(), "task".into());
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &host,
+        id: egui::Id::unique("jobs"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        kind: Some("job"),
+    };
+    assert!(bound_to(&cx, TASK_KIND));
+    assert!(!bound_to(&cx, FILE_KIND));
+}
+
+#[test]
+fn a_caption_under_a_scrolled_table_in_a_vertical_split_stays_in_the_window() {
+    // The third component of a vertical split, under a table long enough
+    // to scroll: its caption is still drawn whole in the look's window.
+    const STACKED: &str = r#"
+panel_id: stacked
+title: Stacked
+layout:
+  split:
+    direction: vertical
+    ratio: 0.5
+    a: assets
+    b: { split: { direction: vertical, ratio: 0.5, a: notes, b: enemies } }
+components:
+  - slot: assets
+    component: view.table
+    bind: { items: [brand_asset] }
+  - slot: notes
+    component: view.table
+    bind: { items: [brand_asset] }
+    props: { columns: [title, type] }
+  - slot: enemies
+    component: view.table
+    bind: { items: [enemy] }
+    props: { columns: [name, speed], caption: "Speeds are in tiles per second." }
+"#;
+    let mut host = crate::tests::FakeHost::brand();
+    for n in 0..60 {
+        let more = item(
+            "brand_asset",
+            &format!("extra-{n:02}"),
+            json!({"title": format!("Extra {n}"), "type": "photo"}),
+        );
+        host.items.insert(more.key.clone(), more);
+    }
+    let size = egui::vec2(1200.0, 800.0);
+    let harness = crate::tests::panel_harness(crate::tests::view_of(STACKED, None), host, size);
+    let note = harness
+        .get_by_label("Speeds are in tiles per second.")
+        .rect();
+    let empty = harness.get_by_label("No enemies yet").rect();
+    assert!(note.top() >= empty.bottom(), "{note:?} under {empty:?}");
+    assert!(
+        note.bottom() <= size.y && note.right() <= size.x,
+        "the caption is pushed out of the window: {note:?}"
+    );
 }

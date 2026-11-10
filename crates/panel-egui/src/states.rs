@@ -25,10 +25,54 @@ pub const NOT_COMPUTED_HINT: &str = "This takes a while to work out. Press Refre
 pub const REFRESH: &str = "Refresh";
 
 /// The hint for a selection-fed binding with nothing selected:
-/// "Select a brand asset" for a selection of kind `brand_asset`.
+/// "Select a brand asset" for a selection of kind `brand_asset`, "Select
+/// an enemy" for `enemy`.
 pub fn select_hint(name: &str, kind: Option<&str>) -> String {
     let what = kind.unwrap_or(name).replace(['_', '-', '.'], " ");
-    format!("Select a {}", what.trim().to_lowercase())
+    format!("Select {}", with_article(&what.trim().to_lowercase()))
+}
+
+/// Initialisms said letter by letter, whatever their vowels.
+const INITIALISMS: [&str; 12] = [
+    "ui", "url", "uri", "api", "id", "html", "sql", "sdk", "svg", "xml", "rpg", "npc",
+];
+
+/// The letters whose names start with a vowel sound ("an F", "an S").
+const VOWEL_LETTERS: &str = "aefhilmnorsx";
+
+/// Words that start with a silent h ("an hour").
+const SILENT_H: [&str; 5] = ["hour", "honest", "honor", "honour", "heir"];
+
+/// Words that start with a vowel said as a consonant ("a unit", "a user",
+/// "a one-shot"), as whole words or their stems.
+const SAID_AS_CONSONANT: [&str; 18] = [
+    "unit", "union", "unique", "univers", "uniform", "unicorn", "unicode", "unity", "use", "usual",
+    "usage", "utility", "utensil", "uranium", "eu", "ewe", "one", "once",
+];
+
+/// `noun` after its indefinite article, by its first sound, simply: "an
+/// enemy", "a sprite", "a unit", "an uninstalled app", "an hour", "a UI
+/// element", "an SVG".
+pub fn with_article(noun: &str) -> String {
+    let lower = noun.to_lowercase();
+    let word = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or_default();
+    let spelled = INITIALISMS.contains(&word)
+        || (!word.is_empty() && word.len() <= 4 && !word.contains(['a', 'e', 'i', 'o', 'u', 'y']));
+    let vowel = match spelled {
+        true => word.starts_with(|c| VOWEL_LETTERS.contains(c)),
+        false => {
+            SILENT_H.iter().any(|start| word.starts_with(start))
+                || (word.starts_with(['a', 'e', 'i', 'o', 'u'])
+                    && !SAID_AS_CONSONANT
+                        .iter()
+                        .any(|start| word.starts_with(start)))
+        }
+    };
+    let article = if vowel { "an" } else { "a" };
+    format!("{article} {noun}")
 }
 
 /// A quiet, centered line of text for an empty view.

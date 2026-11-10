@@ -173,19 +173,22 @@ fn dangling_calls_are_the_ones_without_a_result() {
 }
 
 #[test]
-fn a_specialist_gets_the_users_last_three_messages() {
-    let records = vec![
-        text(Role::User, "one"),
-        text(Role::Agent, "reply"),
-        text(Role::User, "two"),
+fn the_request_is_every_user_message_since_the_last_task_and_the_rest_is_earlier() {
+    let started = |n: &str| {
         message(
             Role::System,
-            MessageContent::Notice {
-                text: "note".to_string(),
-                tone: polywright_core::conversation::NoticeTone::Warning,
+            MessageContent::TaskStarted {
+                task: polywright_core::TaskId(n.to_string()),
+                specialist: "panel_designer".to_string(),
+                title: "t".to_string(),
             },
-        ),
-        text(Role::User, "three"),
+        )
+    };
+    // A short reply to a clarifying question is a peer of what it answers:
+    // both are the request, and nothing is earlier.
+    let mut records = vec![
+        text(Role::User, "Make a panel"),
+        text(Role::Agent, "Which one?"),
         message(
             Role::User,
             MessageContent::Answer {
@@ -193,10 +196,66 @@ fn a_specialist_gets_the_users_last_three_messages() {
                 answer: polywright_core::conversation::Answer::Option(0),
             },
         ),
-        text(Role::User, "four"),
+        text(Role::User, "the enemy one"),
     ];
-    assert_eq!(latest_requests(&records), "two\n\nthree\n\nfour");
-    assert_eq!(latest_requests(&[]), "");
+    let first = requests(&records);
+    assert_eq!(first.latest, "Make a panel\n\nthe enemy one");
+    assert_eq!(first.earlier, "");
+    assert_eq!(first.text(), first.latest);
+    // A task started for them; what comes after is the next request, and
+    // they are earlier context, the last two of them.
+    records.insert(0, text(Role::User, "zero"));
+    records.push(started("1"));
+    records.push(text(Role::User, "Now a files panel"));
+    let next = requests(&records);
+    assert_eq!(next.latest, "Now a files panel");
+    assert_eq!(next.earlier, "Make a panel\n\nthe enemy one");
+    assert_eq!(
+        next.text(),
+        format!("Now a files panel\n\n{EARLIER_CONTEXT}\n\nMake a panel\n\nthe enemy one")
+    );
+    assert_eq!(
+        next.around("Now a files panel, with sizes"),
+        format!(
+            "Now a files panel, with sizes\n\n{EARLIER_CONTEXT}\n\nMake a panel\n\nthe enemy one"
+        )
+    );
+    // A second task started in the same turn still has its message.
+    records.push(started("2"));
+    records.push(started("3"));
+    assert_eq!(requests(&records).latest, "Now a files panel");
+    // At most six messages make a request.
+    let many: Vec<_> = (1..=8).map(|n| text(Role::User, &n.to_string())).collect();
+    assert_eq!(requests(&many).latest, "3\n\n4\n\n5\n\n6\n\n7\n\n8");
+    assert_eq!(requests(&[]), Requests::default());
+}
+
+#[test]
+fn a_model_named_only_before_the_last_task_is_not_asked_for() {
+    let unit = crate::tests::support::Rig::new(Vec::new()).unit();
+    let id = polywright_core::ConversationId("conv_said".to_string());
+    let records = vec![
+        text(Role::User, "Use lyria-3 for the music"),
+        message(
+            Role::System,
+            MessageContent::TaskStarted {
+                task: polywright_core::TaskId("t1".to_string()),
+                specialist: "coder".to_string(),
+                title: "t".to_string(),
+            },
+        ),
+        text(Role::User, "Make me a composer agent"),
+    ];
+    unit.service.state().conversations.insert(
+        id.clone(),
+        crate::conversation::Conversation {
+            records,
+            ..Default::default()
+        },
+    );
+    assert_eq!(unit.service.said_by_user(&id), "Make me a composer agent");
+    let gone = polywright_core::ConversationId("conv_gone".to_string());
+    assert_eq!(unit.service.said_by_user(&gone), "");
 }
 
 fn result(id: &str, output: String) -> TurnItem {

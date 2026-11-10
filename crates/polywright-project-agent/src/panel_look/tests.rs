@@ -681,6 +681,58 @@ fn the_judge_is_told_which_lists_resolved_to_no_items() {
 }
 
 #[test]
+fn the_judge_is_told_each_caption_the_panel_sets_and_where_it_sits() {
+    // In the live recheck of #184 the Enemies panel had no enemies; its look took the caption
+    // under "No enemies yet" for part of the empty state and reported the
+    // table as having none.
+    let steps = vec![critiqued(good()), critiqued(good())];
+    let (unit, _) = story(Ok(b"png".to_vec()), steps);
+    let (work, request) = asked(true);
+    judged(&unit, work.path(), &request);
+    assert!(!told(&unit, 0).contains("Captions"), "{}", told(&unit, 0));
+    let captioned = BOARD.replace(
+        "bind: { items: [shot] }",
+        "bind: { items: [shot] }\n    props: { caption: \"Boards are kept as files.\" }",
+    );
+    let (work, request) = asked_of(Some(&captioned));
+    judged(&unit, work.path(), &request);
+    let text = told(&unit, 1);
+    assert!(
+        text.contains("Captions the panel sets, each expected as a small line of secondary text"),
+        "{text}"
+    );
+    assert!(
+        text.contains("- side: \"Boards are kept as files.\""),
+        "{text}"
+    );
+    assert!(RUBRIC.contains("under its empty-state line when it has none"));
+    assert!(RUBRIC.contains("look for it there before calling it missing"));
+    // Expected, never excused: a caption really clipped is still reported.
+    assert!(RUBRIC.contains("report one that is not drawn whole"));
+    assert!(!text.contains("never report one as missing"), "{text}");
+    // A blank caption, or one that is no text, is none.
+    let blank = BOARD.replace(
+        "bind: { items: [shot] }",
+        "bind: { items: [shot] }\n    props: { caption: \" \" }",
+    );
+    let spec = panel_spec::yaml::parse_panel(&blank).unwrap();
+    assert_eq!(caption_words(&spec), None);
+    let mut spec = board();
+    spec.header[0]
+        .props
+        .insert("caption".into(), serde_json::json!(3));
+    assert_eq!(caption_words(&spec), None);
+    spec.header[0]
+        .props
+        .insert("caption".into(), serde_json::json!("New makes a shot."));
+    assert!(
+        caption_words(&spec)
+            .unwrap()
+            .ends_with("- header: \"New makes a shot.\"")
+    );
+}
+
+#[test]
 fn only_a_list_of_a_kind_s_items_that_resolved_to_none_is_noted() {
     let itemless = Mutex::new(Vec::new());
     let mut named = std::collections::BTreeMap::new();

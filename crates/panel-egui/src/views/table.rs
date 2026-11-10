@@ -75,6 +75,9 @@ pub struct Column {
     /// [`SIZE_UNITS`], from its largest value ([`with_sizes`]); `None`
     /// reads each count in its own.
     pub size_unit: Option<usize>,
+    /// Whether its rows are files, as the binding says (its kind is `file`
+    /// or extends it): a file's name then shows its path.
+    pub files: bool,
 }
 
 /// The units a count of bytes is read in, smallest first.
@@ -171,7 +174,7 @@ pub fn with_numbers(columns: Vec<Column>, items: &[SliceItem]) -> Vec<Column> {
 /// (`4 tiles per second`), a count of bytes as a size (`2.7 KB`; live run
 /// 10's Godot table listed bare byte counts).
 pub fn shown(item: &SliceItem, column: &Column) -> String {
-    let text = cell(item, &column.spec);
+    let text = cell_of(item, column);
     let number = item.fields.get(&column.spec).and_then(Value::as_f64);
     match (column.unit.as_deref(), number) {
         (Some("bytes"), Some(bytes)) => match column.size_unit {
@@ -200,13 +203,17 @@ pub fn human_size(bytes: u64) -> String {
 
 /// The columns for `items`: the prop's, else the schema's, else the
 /// values'. What each row is comes first: a `columns` prop that names
-/// no identity column (only statuses, say) gets the title in front.
+/// no identity column (only statuses, say) gets the title in front. A
+/// file's path says which file it is, when the binding lists files (the
+/// binding decides, never the rows, so the columns stay put as rows come
+/// and go and sort state keeps its column).
 pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
     let mut named = props.strings("columns");
+    let files = bound_to(cx, FILE_KIND);
     let specs: Vec<String> = if named.is_empty() {
-        automatic(cx, items)
+        automatic(cx, items, files)
     } else {
-        if !named.iter().any(|spec| is_identity(spec)) {
+        if !named.iter().any(|spec| is_identity(spec, files)) {
             named.insert(0, "title".to_owned());
         }
         named
@@ -222,30 +229,43 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
             unit: None,
             numeric: false,
             size_unit: None,
+            files,
         })
         .collect();
-    let schema = items
-        .first()
-        .and_then(|first| cx.host.kind_schema(&first.kind));
+    let schema = kind_of(cx, items).and_then(|kind| cx.host.kind_schema(kind));
     with_sizes(
         with_numbers(with_units(columns, schema.as_ref()), items),
         items,
     )
 }
 
-/// Whether the column `spec` says which item a row is.
-fn is_identity(spec: &str) -> bool {
-    spec == "key" || TITLE_FIELDS.contains(&spec)
+/// Whether the binding lists `core` items, or a kind extending it.
+pub fn bound_to(cx: &ViewCx<'_>, core: &str) -> bool {
+    cx.kind
+        .is_some_and(|kind| crate::view::kind_is(cx.host, kind, core))
 }
 
-/// The title (what each row is), then the first few short fields of the
-/// items' kind, else of their values: no second title-like field, no
-/// prose, no link, nothing a cell can't show.
-fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
-    let Some(first) = items.first() else {
+/// The kind of the rows: the binding's, else the first row's.
+fn kind_of<'a>(cx: &ViewCx<'a>, items: &'a [SliceItem]) -> Option<&'a str> {
+    cx.kind
+        .or_else(|| items.first().map(|first| first.kind.as_str()))
+}
+
+/// Whether the column `spec` says which item a row is: its key or a
+/// title-like field, or its path when the rows are `files`.
+fn is_identity(spec: &str, files: bool) -> bool {
+    spec == "key" || TITLE_FIELDS.contains(&spec) || (files && spec == "path")
+}
+
+/// The title (what each row is; a file's path when the rows are `files`),
+/// then the first few short fields of the items' kind, else of their
+/// values: no second title-like field, no prose, no link, nothing a cell
+/// can't show.
+fn automatic(cx: &ViewCx<'_>, items: &[SliceItem], files: bool) -> Vec<String> {
+    let Some(kind) = kind_of(cx, items) else {
         return Vec::new();
     };
-    let fields = match cx.host.kind_schema(&first.kind) {
+    let fields = match cx.host.kind_schema(kind) {
         Some(schema) => from_schema(&schema),
         None => {
             let mut all = serde_json::Map::new();
@@ -257,13 +277,14 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
             from_values(&all)
         }
     };
-    let mut keys = vec!["title".to_owned()];
+    let lead = if files { "path" } else { "title" };
+    let mut keys = vec![lead.to_owned()];
     keys.extend(
         fields
             .into_iter()
             .filter(|field| {
                 !field.multiline
-                    && !is_identity(&field.key)
+                    && !is_identity(&field.key, files)
                     && !matches!(
                         field.kind,
                         FieldKind::Unsupported
@@ -277,8 +298,19 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
     keys
 }
 
+/// What `column` shows for `item`, a file's name as its path when the
+/// column's rows are files or the item is one.
+fn cell_of(item: &SliceItem, column: &Column) -> String {
+    cell_as(item, &column.spec, column.files || item.kind == FILE_KIND)
+}
+
 /// What a column shows for `item`.
 pub fn cell(item: &SliceItem, spec: &str) -> String {
+    cell_as(item, spec, item.kind == FILE_KIND)
+}
+
+/// What the column `spec` shows for `item`, a `file`'s name as its path.
+fn cell_as(item: &SliceItem, spec: &str, file: bool) -> String {
     if let Some(slot) = spec.strip_prefix(PART_STATUS) {
         return item
             .part(slot)
@@ -291,7 +323,7 @@ pub fn cell(item: &SliceItem, spec: &str) -> String {
         "title" if !item.fields.contains_key("title") => item_title(item),
         // A file by its path, so its folder shows (live run 12's code
         // list read "player.gd").
-        "name" if item.kind == FILE_KIND => {
+        "name" if file => {
             let field = |name: &str| item.fields.get(name).and_then(Value::as_str);
             match (field("name"), field("path")) {
                 (Some(name), Some(path)) if path.rsplit('/').next() == Some(name) => {
@@ -309,19 +341,24 @@ pub fn cell(item: &SliceItem, spec: &str) -> String {
 }
 
 /// The row order: by the sort's column (numbers as numbers), else as given
-/// (tasks newest first: their ids are made in time order). Each row's sort
-/// key is made once, never per comparison.
-pub fn sorted(items: &[SliceItem], columns: &[Column], sort: Option<(usize, bool)>) -> Vec<usize> {
+/// (`tasks`, or rows that are all tasks, newest first: their ids are made
+/// in time order). Each row's sort key is made once, never per comparison.
+pub fn sorted(
+    items: &[SliceItem],
+    columns: &[Column],
+    sort: Option<(usize, bool)>,
+    tasks: bool,
+) -> Vec<usize> {
     let mut order: Vec<usize> = (0..items.len()).collect();
     let Some((column, descending)) = sort.filter(|(column, _)| *column < columns.len()) else {
-        if items.iter().all(|item| item.kind == TASK_KIND) {
+        if tasks || items.iter().all(|item| item.kind == TASK_KIND) {
             order.sort_by(|a, b| items[*b].key.cmp(&items[*a].key));
         }
         return order;
     };
     let texts: Vec<String> = items
         .iter()
-        .map(|item| cell(item, &columns[column].spec))
+        .map(|item| cell_of(item, &columns[column]))
         .collect();
     let numbers: Vec<Option<f64>> = texts.iter().map(|text| text.trim().parse().ok()).collect();
     let numeric = !texts.is_empty() && numbers.iter().all(Option::is_some);
@@ -398,7 +435,7 @@ impl Table {
         let sort = state
             .get("sort")
             .and_then(|sort| Some((sort.get(0)?.as_u64()? as usize, sort.get(1)?.as_bool()?)));
-        let order = sorted(items, &columns, sort);
+        let order = sorted(items, &columns, sort, bound_to(cx, TASK_KIND));
         let mut out = ViewResponse::default();
         let mut header_hit = None;
         egui::Frame::NONE
