@@ -19,7 +19,7 @@ use polywright_core::decision::AutonomyLevel;
 use polywright_core::provider_commands::{self as commands, KeyStored, LeviathError, ProviderOps};
 use polywright_core::provider_view::{self, LeviathView};
 use polywright_core::settings::UserSettings;
-use polywright_core::setup::{BackendStatus, PreferenceChange, ProviderPreference};
+use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::{LauncherEvent, LauncherSubject, Secret, UserSetup};
 
 use super::{Launcher, refused};
@@ -226,7 +226,7 @@ impl Launcher {
         self.runner().serves()
     }
 
-    /// Record what PolyWright put into Leviath's provider preference.
+    /// Record what PolyWright added to the end of Leviath's provider order.
     fn took(&self, change: &PreferenceChange) {
         self.record(&mut |settings| settings.record_preferred(&change.added));
     }
@@ -270,22 +270,13 @@ impl Launcher {
             return refusal;
         }
         commands::offer_and_recheck(&LauncherOps(self), None);
-        match self.parts.providers.append(provider) {
-            Ok(change) if change.standing == ProviderPreference::Preferred => {
-                self.took(&change);
+        let answer = self.parts.providers.append(provider);
+        match commands::let_use_answer(&LauncherOps(self), provider, answer) {
+            Ok(_) => {
                 self.recheck();
                 self.done(provider, None)
             }
-            Ok(change) => {
-                tracing::warn!(standing = ?change.standing, "Leviath had nothing to add");
-                let message = commands::not_preferred(provider);
-                self.report_after(vec![refused(about(provider), message)])
-            }
-            Err(error) => {
-                tracing::warn!(%error, "Leviath did not let specialists use a provider");
-                let message = self.refusal_text(&error, commands::not_preferred(provider));
-                self.report_after(vec![refused(about(provider), message)])
-            }
+            Err(message) => self.report_after(vec![refused(about(provider), message)]),
         }
     }
 

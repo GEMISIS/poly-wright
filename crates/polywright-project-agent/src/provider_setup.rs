@@ -35,7 +35,7 @@ use polywright_core::provider_commands::{
     SIGN_IN_NEEDS_LEVIATH, SIGN_IN_UNFINISHED,
 };
 use polywright_core::provider_view;
-use polywright_core::setup::{BackendStatus, PreferenceChange, ProviderPreference};
+use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{Secret, contain};
 
@@ -477,25 +477,16 @@ impl Service {
     /// way, and say how it ended: refused when Leviath has nothing set up
     /// for it, so specialists still could not use it.
     fn let_use(&self, provider: &str) -> Ended {
-        let appended = self
+        let answer = self
             .runtime
-            .block_on(self.backend.append_provider(provider.to_string()));
-        let ended = match appended {
-            Ok(change) if change.standing == ProviderPreference::Preferred => {
-                self.took(&change);
+            .block_on(self.backend.append_provider(provider.to_string()))
+            .map_err(LeviathError::from);
+        let ended = match commands::let_use_answer(&WorkerOps(self), provider, answer) {
+            Ok(_) => {
                 self.probe_backend();
                 Ended::Done(None)
             }
-            Ok(change) => {
-                tracing::warn!(standing = ?change.standing, "Leviath had nothing to add");
-                let message = commands::not_preferred(provider);
-                Ended::Refused(Some(NoticeLevel::Warning), message)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "Leviath did not take the change");
-                let message = self.refusal_text(error, commands::not_preferred(provider));
-                Ended::Refused(Some(NoticeLevel::Warning), message)
-            }
+            Err(message) => Ended::Refused(Some(NoticeLevel::Warning), message),
         };
         self.reread_and_report();
         ended

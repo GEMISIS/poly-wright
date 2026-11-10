@@ -159,15 +159,23 @@ fn an_empty_order_without_a_usable_default_is_the_provider_alone() {
         after(&[], "anthropic", &["openrouter"], "openrouter"),
         Some(names(&["openrouter"]))
     );
-    // The default is this provider.
-    assert_eq!(
-        after(&[], "openrouter", &["openrouter"], "openrouter"),
-        Some(names(&["openrouter"]))
-    );
     // No default at all.
     assert_eq!(
         after(&[], "", &["openrouter"], "openrouter"),
         Some(names(&["openrouter"]))
+    );
+}
+
+#[test]
+fn an_empty_order_whose_default_is_this_provider_is_already_set_up() {
+    // Leviath follows the default alone: nothing to write or record.
+    assert_eq!(
+        after(&[], "openrouter", &["openrouter"], "openrouter"),
+        None
+    );
+    assert_eq!(
+        after(&[], "openrouter", &["openrouter", "codex"], "openrouter"),
+        None
     );
 }
 
@@ -274,6 +282,20 @@ async fn a_provider_in_the_middle_of_the_order_writes_nothing() {
             &["openai", "openrouter", "codex"],
             &[],
         ),
+    );
+    assert_eq!(
+        append(&client, "openrouter", T).await,
+        Ok(unchanged(preferred()))
+    );
+    assert!(writes(&mock).is_empty());
+}
+
+#[tokio::test]
+async fn an_empty_order_whose_default_is_the_provider_writes_and_records_nothing() {
+    let (mock, client) = server().await;
+    mock.on(
+        "PolywrightConfig",
+        config(&[], "openrouter", &["anthropic", "openrouter"], &[]),
     );
     assert_eq!(
         append(&client, "openrouter", T).await,

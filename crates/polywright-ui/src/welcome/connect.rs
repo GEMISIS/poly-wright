@@ -14,8 +14,9 @@
 //!   quiet way to carry on without specialists.
 //! - **Specialists.** One card for each connected provider Leviath's
 //!   provider preference leaves out: "Specialists can't use OpenRouter
-//!   yet", and "Let specialists use OpenRouter", confirmed first, which adds
-//!   it at the end of that preference.
+//!   yet", and "Let specialists use OpenRouter", which adds it at the end
+//!   of Leviath's provider order in one click, so nothing the user put
+//!   there moves.
 //!
 //! A provider PolyWright does not show is never named: when it is the only
 //! connection, the card just says "You're connected". Technical details

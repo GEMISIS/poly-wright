@@ -802,7 +802,7 @@ fn letting_specialists_use_a_provider_appends_it_and_records_it() {
     let events = launcher.handle(LauncherCommand::LetSpecialistsUse("codex".to_string()));
     assert_eq!(
         events[1],
-        refusal(about("codex"), &commands::not_preferred("codex"))
+        refusal(about("codex"), &commands::nothing_set_up("codex"))
     );
     assert!(settings.load().unwrap().preferred_by_polywright.is_empty());
     let refusing = Arc::new(FakeLeviath {

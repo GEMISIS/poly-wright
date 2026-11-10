@@ -635,7 +635,10 @@ fn letting_specialists_use_a_provider_leviath_has_nothing_for_is_refused() {
         )));
     h.send(Command::LetSpecialistsUse("codex".to_string()));
     h.setup();
-    assert_eq!(h.refused(&about("codex")), commands::not_preferred("codex"));
+    assert_eq!(
+        h.refused(&about("codex")),
+        commands::nothing_set_up("codex")
+    );
     assert!(
         h.rig
             .settings

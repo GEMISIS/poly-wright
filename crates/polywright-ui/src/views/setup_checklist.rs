@@ -8,7 +8,7 @@
 //! | Task runner | Ready | Specialists need the task runner… | Learn how (leviath.dev) |
 //! | Version control (optional) | Ready | Not used: optional, not needed… | Make it a repository (confirmed) |
 //! | Project configuration | Saved with the project | PolyWright keeps panels and preferences… | Set up project |
-//! | Specialists on a provider (one per connected provider Leviath's preference leaves out) | Not allowed yet | Specialists can't use it yet… | Let specialists use it (confirmed) |
+//! | Specialists on a provider (one per connected provider Leviath's preference leaves out) | Not allowed yet | Specialists can't use it yet… | Let specialists use it (adds it last, in one click) |
 //!
 //! A one-line summary leads ("2 of 3 ready — connect a model to start
 //! talking with the Project Agent."). Only the first row that is not ready
@@ -64,7 +64,8 @@ pub(crate) const ALL_SET: &str = "All set — everything this project needs is r
 pub(crate) const GIT_CONFIRM: &str = "This turns the folder into a git repository and records \
     everything in it as the first commit. It can’t be undone from PolyWright.";
 
-/// The action of a specialists' row; its confirmation names the provider.
+/// The action of a specialists' row, which adds the provider to the end of
+/// Leviath's provider order in one click.
 pub(crate) const SPECIALISTS_ACTION: &str = "Let specialists use it";
 
 /// Why the agents' row is listed.

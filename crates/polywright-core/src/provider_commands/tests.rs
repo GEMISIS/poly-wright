@@ -342,3 +342,36 @@ fn a_new_key_replaces_the_old_one_never_offering_it_first() {
     assert_eq!(stored, KeyStored::Own { refused: None });
     assert_eq!(not_serving.calls(), ["store"]);
 }
+
+#[test]
+fn letting_specialists_use_a_provider_says_what_to_do_about_each_answer() {
+    let _trace = polywright_testkit::tracing_guard();
+    let ops = ops(true, Ok(()), Ok(()));
+    let added = PreferenceChange {
+        standing: ProviderPreference::Preferred,
+        added: names(&["codex"]),
+    };
+    assert_eq!(let_use_answer(&ops, "codex", Ok(added.clone())), Ok(added));
+    assert_eq!(*ops.ours.borrow(), ["codex"], "what was added is recorded");
+    // Nothing set up in Leviath: the fix is connecting it.
+    let nothing = PreferenceChange::unchanged(ProviderPreference::NotSetUp);
+    let said = let_use_answer(&ops, "openrouter", Ok(nothing)).unwrap_err();
+    assert_eq!(said, nothing_set_up("openrouter"));
+    assert_eq!(
+        said,
+        "Leviath has nothing set up for OpenRouter yet, so specialists can’t use it. Connect it \
+         first."
+    );
+    assert!(!nothing_set_up("meta").contains("Meta"), "never named");
+    assert_eq!(*ops.ours.borrow(), ["codex"], "nothing more recorded");
+    // Leviath refused: check it, or update it when it is too old.
+    assert_eq!(
+        let_use_answer(&ops, "openrouter", Err(gone())),
+        Err(not_preferred("openrouter"))
+    );
+    assert_eq!(
+        let_use_answer(&ops, "openrouter", Err(outdated())),
+        Err(outdated_message("sign out of a provider"))
+    );
+    assert_eq!(*ops.remembered.borrow(), [outdated_status()]);
+}

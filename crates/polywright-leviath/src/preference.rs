@@ -84,20 +84,31 @@ fn standing(config: ConfigShape, provider: &str) -> ProviderPreference {
 
 /// The provider order once `provider` is added, or `None` when nothing
 /// changes: it is not set up (nothing for specialists to use), or it is
-/// already anywhere in the order, whatever its place. Otherwise it goes at
-/// the end. When the order is empty and the default provider is another one
-/// that is set up, that default comes first, so a preference Leviath
-/// followed through the default alone still leads.
+/// already in the preference Leviath follows: anywhere in the order,
+/// whatever its place, or, with the order empty, the default provider.
+/// Otherwise it goes at the end. When the order is empty and the default
+/// provider is another one that is set up, that default comes first: the
+/// order is the only way to say "the user's default, then this one", and
+/// only this provider is PolyWright's.
 pub fn appended(config: &ConfigShape, provider: &str) -> Option<Vec<String>> {
-    let (known, _) = split(config.clone());
-    let set_up = |id: &str| known.iter().any(|info| info.id == id && info.configured);
+    let set_up = |id: &str| {
+        let enabled = config
+            .providers
+            .iter()
+            .any(|row| row.is_enabled && row.id == id);
+        enabled || config.gateways.iter().any(|gateway| gateway.name == id)
+    };
     let routing = &config.routing;
-    if !set_up(provider) || routing.provider_order.iter().any(|name| name == provider) {
-        return None;
-    }
     let mut order = routing.provider_order.clone();
     let default = routing.default_provider.as_str();
-    if order.is_empty() && default != provider && set_up(default) {
+    let preferred = match order.is_empty() {
+        true => default == provider,
+        false => order.iter().any(|name| name == provider),
+    };
+    if !set_up(provider) || preferred {
+        return None;
+    }
+    if order.is_empty() && set_up(default) {
         order.push(default.to_string());
     }
     order.push(provider.to_string());

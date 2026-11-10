@@ -9,7 +9,9 @@ use crate::capability::ProviderAuth;
 use crate::provider_view;
 use crate::providers::{self, ProviderEntry};
 use crate::secret::Secret;
-use crate::setup::{BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange};
+use crate::setup::{
+    BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange, ProviderPreference,
+};
 
 /// Why a provider command names a provider PolyWright does not offer.
 pub const UNKNOWN_PROVIDER: &str =
@@ -107,8 +109,18 @@ pub fn not_preferred(provider: &str) -> String {
     )
 }
 
+/// Why specialists cannot use `provider` when Leviath has nothing set up
+/// for it: the fix is connecting it, not checking Leviath. A hidden
+/// provider is "that provider".
+pub fn nothing_set_up(provider: &str) -> String {
+    let what = providers::display_name(provider).unwrap_or("that provider");
+    format!(
+        "Leviath has nothing set up for {what} yet, so specialists can’t use it. Connect it first."
+    )
+}
+
 /// The action that lets specialists use the provider called `name`, and
-/// the button that confirms it: "Let specialists use OpenRouter".
+/// its button: "Let specialists use OpenRouter".
 pub fn let_specialists_use(name: &str) -> String {
     format!("Let specialists use {name}")
 }
@@ -242,6 +254,33 @@ pub fn withdraw(ops: &dyn ProviderOps, provider: &str) {
         Err(error) => {
             tracing::warn!(provider, %error, "Leviath kept a provider in its preference");
             note_refusal(ops, &error);
+        }
+    }
+}
+
+/// What letting specialists use `provider` came to, from Leviath's
+/// `answer` to adding it to the end of the provider order: the change,
+/// recorded, when it is now preferred; otherwise the words to refuse with:
+/// connect it first when Leviath has nothing set up for it, how to update
+/// a Leviath too old for the change (remembered as a setup item), or to
+/// check Leviath.
+pub fn let_use_answer(
+    ops: &dyn ProviderOps,
+    provider: &str,
+    answer: Result<PreferenceChange, LeviathError>,
+) -> Result<PreferenceChange, String> {
+    match answer {
+        Ok(change) if change.standing == ProviderPreference::Preferred => {
+            ops.took(&change);
+            Ok(change)
+        }
+        Ok(change) => {
+            tracing::warn!(provider, standing = ?change.standing, "Leviath had nothing to add");
+            Err(nothing_set_up(provider))
+        }
+        Err(error) => {
+            tracing::warn!(provider, %error, "Leviath did not let specialists use a provider");
+            Err(refusal_text(ops, &error, not_preferred(provider)))
         }
     }
 }
