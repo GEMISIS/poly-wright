@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{Frame, FrameError, VideoInfo};
 
@@ -17,5 +17,14 @@ pub(crate) fn frame_at(
     _at_ms: u64,
     _max_size: Option<(u32, u32)>,
 ) -> Result<Frame, FrameError> {
+    Err(FrameError::Unsupported)
+}
+
+/// See [`crate::join`].
+pub(crate) fn join(
+    _segments: &[PathBuf],
+    _out: &Path,
+    _most_ms: Option<u64>,
+) -> Result<VideoInfo, FrameError> {
     Err(FrameError::Unsupported)
 }
