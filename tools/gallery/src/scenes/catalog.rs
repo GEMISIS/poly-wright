@@ -5,6 +5,7 @@
 //! | Scene | View | Packs |
 //! |---|---|---|
 //! | `view-field-grid` | `view.field_grid` | `ctl.field_edit`, `ctl.annotate` |
+//! | `view-field-grid-rows` | `view.field_grid` (a tile set's three tiles as rows) | `ctl.field_edit` |
 //! | `view-item-card` | `view.item_card` | `ctl.invoke` |
 //! | `view-table-long` | `view.table` (42 rows) | `ctl.select`, `ctl.arrange` |
 //! | `view-table-caption` | `view.table` (a size column, a caption) | — |
@@ -29,6 +30,8 @@
 //! | `view-command` | `view.command` | `ctl.run` |
 //! | `view-agent-status` | `view.agent_status` | `ctl.create` (header) |
 
+use serde_json::json;
+
 use super::Scene;
 use super::kit::{self, single};
 use crate::studio;
@@ -37,6 +40,46 @@ use crate::studio;
 fn scene(name: &'static str, yaml: String) -> Scene {
     Scene::script(name, move |stage| {
         let model = studio::model();
+        kit::open(stage, model, &[&yaml]);
+    })
+}
+
+/// A tile set's form, its tiles a table of rows to edit: live run
+/// 2026-11-10's tile set showed its tiles as an empty line nobody could
+/// fill. The kind gives its sheet `tile_sheet@1`, whose spec's tiles each
+/// item gives as a field.
+fn tile_rows() -> Scene {
+    Scene::script("view-field-grid-rows", |stage| {
+        let kind = r#"
+id: tileset
+name: Tile set
+fields: { type: object, properties: { title: { type: string } } }
+parts:
+  - name: sheet
+    accepts: ["image/*"]
+    contract: tile_sheet@1
+    spec: { tile_size: 16, columns: 4 }
+"#;
+        let model = crate::model::Model::new(&[kind]);
+        model.create(
+            "tileset",
+            "pond",
+            json!({
+                "title": "Pond",
+                "tiles": [
+                    {"name": "grass", "shape": "fill", "look": "Short meadow grass, a few darker blades"},
+                    {"name": "water", "shape": "fill", "look": "Still pond water with a soft ripple"},
+                    {"name": "lily_pad", "shape": "subject", "look": "A round lily pad with one pink flower"}
+                ]
+            }),
+        );
+        let yaml = kit::single(
+            "tileset-form",
+            "Tile set",
+            "view.field_grid",
+            "{ item: tileset/pond }",
+            "    controllers: [ctl.field_edit]\n",
+        );
         kit::open(stage, model, &[&yaml]);
     })
 }
@@ -91,6 +134,7 @@ pub fn scenes() -> Vec<Scene> {
             "panel_id: downloads\ntitle: \"Downloads\"\nlayout: { single: list }\ncomponents:\n  - slot: list\n    component: view.table\n    bind: { items: [download] }\n    props:\n      columns: [name, size]\n      caption: \"Owner unavailable: the download kind has no owner field\"\n".to_owned(),
         ),
         files(),
+        tile_rows(),
         scene(
             "view-gallery",
             single(

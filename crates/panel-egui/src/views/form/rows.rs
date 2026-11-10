@@ -102,12 +102,13 @@ pub fn least_width(column: &Field) -> f32 {
 }
 
 /// How much of the room over their least widths a column takes: text
-/// and lists twice a number's or a choice's, prose three times.
+/// and lists share it, prose taking more; a number, a choice or a toggle
+/// keeps its least (a dropdown is no wider for a wider column).
 fn weight(column: &Field) -> f32 {
     match (&column.kind, column.multiline) {
         (FieldKind::Text, true) => 3.0,
         (FieldKind::Text | FieldKind::Strings | FieldKind::Chips(_), _) => 2.0,
-        _ => 1.0,
+        _ => 0.0,
     }
 }
 
@@ -122,7 +123,8 @@ pub fn column_widths(columns: &[Field], room: f32) -> (Vec<f32>, bool) {
     if over < 0.0 {
         return (least, true);
     }
-    let total: f32 = columns.iter().map(weight).sum();
+    // With nothing to share it, the room over is left after the buttons.
+    let total = columns.iter().map(weight).sum::<f32>().max(1.0);
     let widths = least
         .iter()
         .zip(columns)
@@ -186,27 +188,32 @@ impl Grid<'_> {
             return;
         };
         let theme = self.cx.theme;
-        ui.label(RichText::new(&field.label).color(theme.text));
-        let (widths, scroll) = column_widths(columns, ui.available_width());
-        let mut draw = |ui: &mut Ui| {
-            let table = Table {
-                theme,
-                id,
-                columns,
-                widths: &widths,
-                noun: singular(&field.label),
+        let shown = ui.vertical(|ui| {
+            // The name sits on its header as a field's on its input.
+            ui.spacing_mut().item_spacing.y = theme.label_gap;
+            ui.label(RichText::new(&field.label).color(theme.text));
+            let (widths, scroll) = column_widths(columns, ui.available_width());
+            let mut draw = |ui: &mut Ui| {
+                let table = Table {
+                    theme,
+                    id,
+                    columns,
+                    widths: &widths,
+                    noun: singular(&field.label),
+                };
+                table.show(ui, &mut rows)
             };
-            table.show(ui, &mut rows)
-        };
-        let outcome = match scroll {
-            true => {
-                egui::ScrollArea::horizontal()
-                    .id_salt(id.with("scroll"))
-                    .show(ui, draw)
-                    .inner
+            match scroll {
+                true => {
+                    egui::ScrollArea::horizontal()
+                        .id_salt(id.with("scroll"))
+                        .show(ui, draw)
+                        .inner
+                }
+                false => draw(ui),
             }
-            false => draw(ui),
-        };
+        });
+        let outcome = shown.inner;
         if outcome.changed || outcome.commit {
             let value = Value::Array(rows.into_iter().map(Value::Object).collect());
             self.edited(field, value, outcome.commit);
@@ -233,6 +240,7 @@ impl Table<'_> {
         if count > 0 {
             self.header(ui);
         }
+        ui.spacing_mut().item_spacing.y = self.theme.gap;
         for (at, row) in rows.iter_mut().enumerate() {
             ui.horizontal_top(|ui| {
                 let spacing = ui.spacing().item_spacing.x;

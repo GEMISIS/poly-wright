@@ -162,10 +162,13 @@ fn columns_share_the_room_and_scroll_when_there_is_too_little() {
     assert!(scroll);
     assert_eq!(widths, least);
     let used: f32 = least.iter().sum::<f32>() + GUTTER * 6.0 + ACTIONS;
-    // 100 over: by weight 2, 1, 1, 1, 2, 3 of 10.
-    let (widths, scroll) = column_widths(&columns, used + 100.0);
+    // 140 over: by weight 2, 0, 0, 0, 2, 3 of 7.
+    let (widths, scroll) = column_widths(&columns, used + 140.0);
     assert!(!scroll);
-    assert_eq!(widths, [140.0, 120.0, 90.0, 54.0, 180.0, 150.0]);
+    assert_eq!(widths, [160.0, 110.0, 80.0, 44.0, 200.0, 180.0]);
+    // Numbers alone keep their least.
+    let (widths, _) = column_widths(&columns[2..3], 1000.0);
+    assert_eq!(widths, [80.0]);
 }
 
 #[test]
