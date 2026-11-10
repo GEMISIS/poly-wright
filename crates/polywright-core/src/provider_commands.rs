@@ -139,8 +139,8 @@ pub fn specialists_left_out(name: &str) -> String {
 /// (it added to a preference that was already there). True whenever a fill
 /// happened: Leviath had no preference before.
 pub fn filled_notice(change: &PreferenceChange) -> Option<String> {
-    let filled = change.standing == ProviderPreference::Preferred { made_default: true };
-    let name = filled
+    let name = change
+        .filled_default()
         .then_some(change)?
         .added
         .iter()
@@ -227,12 +227,17 @@ pub trait ProviderOps {
         provider: &str,
         by_polywright: &[String],
     ) -> Result<PreferenceChange, LeviathError>;
+    /// Whether PolyWright filled Leviath's default provider, as recorded.
+    fn default_filled(&self) -> bool;
     /// Take `provider` out of Leviath's preference when Leviath can no
-    /// longer use it, the default moving to the best provider left when it
-    /// was the default; what it came to.
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError>;
+    /// longer use it; when it was the default and PolyWright filled it
+    /// (`default_filled`), the default moves to the best provider left, or
+    /// is cleared when there is none. What it came to.
+    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError>;
     /// Record that PolyWright took `provider` back out of the preference.
     fn dropped(&self, provider: &str);
+    /// Record that PolyWright cleared the default provider it had filled.
+    fn default_cleared(&self);
     /// Remember `status` as Leviath's until it is checked again.
     fn remember(&self, status: BackendStatus);
     /// Check Leviath again, and remember what it says.
@@ -301,7 +306,9 @@ pub fn settle(ops: &dyn ProviderOps, provider: &str, change: PreferenceChange) -
 /// Leviath, whether or not it reported success: when PolyWright put it in
 /// the preference and Leviath, read now, can no longer use it, take it
 /// back out (the default moving to the best provider left) and record
-/// that, the provider promoted to default as PolyWright's own; so bare
+/// that, the provider promoted to default as PolyWright's own (or, with
+/// none to promote, the default PolyWright had filled cleared, and that
+/// recorded); a default the user or Leviath set stays; so bare
 /// model names never wait on a provider that is gone, and a later change
 /// may move what PolyWright wrote. One Leviath can still use (a key an
 /// environment variable gives, a copy Leviath kept) stays where it is, and
@@ -311,10 +318,13 @@ pub fn withdraw(ops: &dyn ProviderOps, provider: &str) {
     if !ops.by_polywright().iter().any(|name| name == provider) {
         return;
     }
-    match ops.withdraw(provider) {
+    match ops.withdraw(provider, ops.default_filled()) {
         Ok(withdrawal) => {
             if withdrawal.removed {
                 ops.dropped(provider);
+            }
+            if withdrawal.cleared {
+                ops.default_cleared();
             }
             if let Some(promoted) = withdrawal.promoted {
                 ops.took(&PreferenceChange {

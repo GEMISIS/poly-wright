@@ -61,9 +61,10 @@ pub trait ProviderSettings: Send + Sync {
         open: &dyn Fn(String),
     ) -> Result<PreferenceChange, LeviathError>;
     /// Take `provider` out of the preference when Leviath can no longer
-    /// use it, the default moving to the best provider left when it was
-    /// the default; what it came to.
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError>;
+    /// use it; when it was the default and PolyWright filled it
+    /// (`default_filled`), the default moves to the best provider left, or
+    /// is cleared when none is. What it came to.
+    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError>;
     /// Forget `provider`'s sign-in.
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError>;
     /// Take `provider`'s key out of Leviath's settings.
@@ -125,8 +126,17 @@ impl ProviderOps for LauncherOps<'_> {
         self.0.parts.providers.prefer(provider, by_polywright)
     }
 
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
-        self.0.parts.providers.withdraw(provider)
+    fn default_filled(&self) -> bool {
+        self.0.settings_or_default().default_filled_by_polywright
+    }
+
+    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError> {
+        self.0.parts.providers.withdraw(provider, default_filled)
+    }
+
+    fn default_cleared(&self) {
+        self.0
+            .record(&mut |settings| settings.drop_default_filled());
     }
 
     fn dropped(&self, provider: &str) {
@@ -243,7 +253,7 @@ impl Launcher {
 
     /// Record what PolyWright put into Leviath's provider preference.
     fn took(&self, change: &PreferenceChange) {
-        self.record(&mut |settings| settings.record_preferred(&change.added));
+        self.record(&mut |settings| settings.record_change(change));
     }
 
     /// Save the settings as `change` leaves them, when it says they

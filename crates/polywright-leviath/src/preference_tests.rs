@@ -571,6 +571,7 @@ fn gone(promoted: Option<&str>) -> Withdrawal {
     Withdrawal {
         removed: true,
         promoted: promoted.map(str::to_string),
+        cleared: false,
     }
 }
 
@@ -580,7 +581,7 @@ fn a_provider_taken_away_leaves_the_order_and_the_default_moves_to_the_best_left
     // which is promoted.
     let both = shape(&["openrouter", "codex"], "openrouter", &["codex"], &[]);
     assert_eq!(
-        withdrawn(&both, "openrouter"),
+        withdrawn(&both, "openrouter", true),
         (
             Some(json!({ "set": { "providerOrder": ["codex"], "defaultProvider": "codex" } })),
             gone(Some("codex"))
@@ -594,7 +595,7 @@ fn a_provider_taken_away_leaves_the_order_and_the_default_moves_to_the_best_left
         &[],
     );
     assert_eq!(
-        withdrawn(&theirs, "codex"),
+        withdrawn(&theirs, "codex", true),
         (
             Some(json!({ "set": { "providerOrder": ["openai", "openrouter"] } })),
             gone(None)
@@ -603,21 +604,63 @@ fn a_provider_taken_away_leaves_the_order_and_the_default_moves_to_the_best_left
     // An empty order: the default moves to the best set-up shown provider.
     let alone = shape(&[], "codex", &["openrouter", "meta"], &[]);
     assert_eq!(
-        withdrawn(&alone, "codex"),
+        withdrawn(&alone, "codex", true),
         (
             Some(json!({ "set": { "defaultProvider": "openrouter" } })),
             gone(Some("openrouter"))
         )
     );
-    // Nothing left to move to, or nothing to change: nothing is written.
+    // Not the default at all: nothing to change.
     assert_eq!(
-        withdrawn(&shape(&[], "codex", &[], &[]), "codex"),
+        withdrawn(&shape(&[], "openai", &[], &[]), "codex", true),
         (None, gone(None))
     );
+}
+
+#[test]
+fn a_default_polywright_filled_is_cleared_when_nothing_is_left_to_promote() {
+    // Nothing left: the default goes back to Leviath's own.
+    let alone = shape(&[], "codex", &[], &[]);
     assert_eq!(
-        withdrawn(&shape(&[], "openai", &[], &[]), "codex"),
-        (None, gone(None))
+        withdrawn(&alone, "codex", true),
+        (
+            Some(json!({ "set": { "defaultProvider": "anthropic" } })),
+            Withdrawal {
+                removed: true,
+                promoted: None,
+                cleared: true,
+            }
+        )
     );
+    // A hidden provider left is never promoted by tier, so it clears too.
+    let hidden = shape(&[], "codex", &["meta"], &[]);
+    assert_eq!(
+        withdrawn(&hidden, "codex", true),
+        (
+            Some(json!({ "set": { "defaultProvider": "anthropic" } })),
+            Withdrawal {
+                removed: true,
+                promoted: None,
+                cleared: true,
+            }
+        )
+    );
+}
+
+#[test]
+fn a_default_the_user_or_leviath_set_stays_when_its_provider_is_taken_away() {
+    // The default is codex but PolyWright did not fill it: it only leaves
+    // the order, whatever is left.
+    let theirs = shape(&["openrouter", "codex"], "codex", &["openrouter"], &[]);
+    assert_eq!(
+        withdrawn(&theirs, "codex", false),
+        (
+            Some(json!({ "set": { "providerOrder": ["openrouter"] } })),
+            gone(None)
+        )
+    );
+    let alone = shape(&[], "codex", &["openrouter"], &[]);
+    assert_eq!(withdrawn(&alone, "codex", false), (None, gone(None)));
 }
 
 #[test]
@@ -631,7 +674,7 @@ fn a_provider_leviath_can_still_use_stays_where_it_is() {
         &[],
     );
     assert_eq!(
-        withdrawn(&kept, "openrouter"),
+        withdrawn(&kept, "openrouter", true),
         (None, Withdrawal::default())
     );
 }
@@ -644,9 +687,9 @@ async fn withdrawing_writes_only_a_change() {
         config(&["openrouter", "codex"], "openrouter", &["openrouter"], &[]),
     )
     .on("PolywrightUpdateConfig", updated());
-    assert_eq!(withdraw(&client, "codex", T).await, Ok(gone(None)));
+    assert_eq!(withdraw(&client, "codex", true, T).await, Ok(gone(None)));
     assert_eq!(
-        withdraw(&client, "openrouter", T).await,
+        withdraw(&client, "openrouter", true, T).await,
         Ok(Withdrawal::default())
     );
     assert_eq!(
@@ -656,13 +699,13 @@ async fn withdrawing_writes_only_a_change() {
     // A config that cannot be read changes nothing.
     let (mock, client) = server().await;
     mock.on("PolywrightConfig", gql_error("INTERNAL", "down"));
-    assert!(withdraw(&client, "codex", T).await.is_err());
+    assert!(withdraw(&client, "codex", true, T).await.is_err());
     assert!(writes(&mock).is_empty());
     // Nor does a write Leviath refuses go unsaid.
     let (mock, client) = server().await;
     mock.on("PolywrightConfig", config(&["codex"], "codex", &[], &[]))
         .on("PolywrightUpdateConfig", gql_error("INTERNAL", "down"));
-    assert!(withdraw(&client, "codex", T).await.is_err());
+    assert!(withdraw(&client, "codex", true, T).await.is_err());
 }
 
 /// A config where codex signs in, with `enabled` turned on, and Leviath's
@@ -700,7 +743,7 @@ async fn a_signed_out_sign_in_is_gone_though_leviath_keeps_its_config() {
     // leaves nothing dangling in the order.
     let (mock, client) = server().await;
     signing_in(&mock, &["codex"], "codex", &["codex"], false);
-    assert_eq!(withdraw(&client, "codex", T).await, Ok(gone(None)));
+    assert_eq!(withdraw(&client, "codex", true, T).await, Ok(gone(None)));
     assert_eq!(
         writes(&mock),
         vec![json!({ "set": { "providerOrder": [] } })]
@@ -715,7 +758,7 @@ async fn a_signed_out_sign_in_is_gone_though_leviath_keeps_its_config() {
     let (mock, client) = server().await;
     signing_in(&mock, &["codex"], "codex", &["codex"], true);
     assert_eq!(
-        withdraw(&client, "codex", T).await,
+        withdraw(&client, "codex", true, T).await,
         Ok(Withdrawal::default())
     );
     assert!(writes(&mock).is_empty());

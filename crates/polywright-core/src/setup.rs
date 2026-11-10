@@ -209,6 +209,12 @@ impl PreferenceChange {
             added: Vec::new(),
         }
     }
+
+    /// Whether PolyWright filled the default provider in this change: the
+    /// first fill of an empty preference.
+    pub fn filled_default(&self) -> bool {
+        self.standing == ProviderPreference::Preferred { made_default: true }
+    }
 }
 
 /// What taking a provider out of Leviath's provider preference came to,
@@ -223,6 +229,11 @@ pub struct Withdrawal {
     /// The provider PolyWright made the default in its place, which the
     /// caller records as PolyWright's.
     pub promoted: Option<String>,
+    /// The default provider PolyWright had filled was cleared, since no
+    /// provider was left to promote; the caller records that PolyWright no
+    /// longer holds the default.
+    #[serde(default)]
+    pub cleared: bool,
 }
 
 /// Everything the Setup panel shows.
@@ -432,6 +443,12 @@ mod tests {
         let change = PreferenceChange::unchanged(ProviderPreference::NotSetUp);
         assert_eq!(change.standing, ProviderPreference::NotSetUp);
         assert!(change.added.is_empty());
+        assert!(!change.filled_default());
+        let filled = PreferenceChange {
+            standing: ProviderPreference::Preferred { made_default: true },
+            ..change
+        };
+        assert!(filled.filled_default());
     }
 
     #[test]

@@ -122,10 +122,15 @@ impl LeviathBackend {
     }
 
     /// [`polywright_backend::Backend::withdraw_provider`].
-    pub(crate) async fn unprefer(&self, provider: &str) -> Result<Withdrawal, BackendError> {
+    pub(crate) async fn unprefer(
+        &self,
+        provider: &str,
+        default_filled: bool,
+    ) -> Result<Withdrawal, BackendError> {
         let session = self.admin().await?;
-        let withdrawn =
-            preference::withdraw(session.client(), provider, self.parts.timings.request).await;
+        let timeout = self.parts.timings.request;
+        let withdrawn = preference::withdraw(session.client(), provider, default_filled, timeout);
+        let withdrawn = withdrawn.await;
         session.close().await;
         withdrawn
     }

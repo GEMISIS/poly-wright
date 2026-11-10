@@ -23,8 +23,11 @@
 //! - **Taking a provider back out** ([`withdraw`]), after its key or
 //!   sign-in was taken away, and only for one PolyWright added (the caller
 //!   checks), and only when Leviath can no longer use it: it leaves the
-//!   order, and when it was the default the default moves to the best
-//!   provider left, which the caller records ([`withdrawn`]).
+//!   order. When it was the default and PolyWright filled that default
+//!   (the caller records it, see [`fill_default`]), the default moves to
+//!   the best provider left, which the caller records, or, with none left,
+//!   goes back to Leviath's own built-in default ([`withdrawn`]). A default
+//!   the user or Leviath set is never touched.
 //!
 //! A browser sign-in provider that is signed out counts as not set up
 //! throughout, though Leviath keeps its config.
@@ -222,15 +225,26 @@ pub async fn prefer(
     }
 }
 
+/// The provider a fresh Leviath home names as its default. Leviath has no
+/// way to leave `defaultProvider` unset, so clearing a default PolyWright
+/// filled puts this back.
+const LEVIATH_DEFAULT: &str = "anthropic";
+
 /// What taking `provider` out of `config`'s preference comes to, decided
 /// from Leviath's state after its key or sign-in was taken away: when it
 /// is still turned on (a key an environment variable gives, a copy Leviath
 /// kept), nothing changes. When it is gone, it leaves the order, and, when
-/// it was the default, the default moves to the first turned-on provider
-/// left in the order, else to the best (lowest tier) shown provider still
-/// turned on, which is the one promoted. The write, `None` when nothing
-/// would change. Nothing else moves.
-pub fn withdrawn(config: &ConfigShape, provider: &str) -> (Option<serde_json::Value>, Withdrawal) {
+/// it was the default and PolyWright filled it (`default_filled`), the
+/// default moves to the first turned-on provider left in the order, else
+/// to the best (lowest tier) shown provider still turned on, which is the
+/// one promoted, else (nothing is left) is cleared back to Leviath's own
+/// default. A default PolyWright did not fill stays. The write, `None`
+/// when nothing would change. Nothing else moves.
+pub fn withdrawn(
+    config: &ConfigShape,
+    provider: &str,
+    default_filled: bool,
+) -> (Option<serde_json::Value>, Withdrawal) {
     let enabled = |id: &str| {
         config
             .providers
@@ -251,7 +265,8 @@ pub fn withdrawn(config: &ConfigShape, provider: &str) -> (Option<serde_json::Va
         set.insert("providerOrder".into(), json!(order));
     }
     let mut promoted = None;
-    if routing.default_provider == provider {
+    let mut cleared = false;
+    if routing.default_provider == provider && default_filled {
         let next = order
             .iter()
             .map(|name| name.as_str())
@@ -263,28 +278,30 @@ pub fn withdrawn(config: &ConfigShape, provider: &str) -> (Option<serde_json::Va
                 .min_by_key(|id| providers::tier(id))
         };
         promoted = next.or_else(best).map(str::to_string);
-        if let Some(next) = &promoted {
-            set.insert("defaultProvider".into(), json!(next));
-        }
+        cleared = promoted.is_none();
+        let default = promoted.as_deref().unwrap_or(LEVIATH_DEFAULT);
+        set.insert("defaultProvider".into(), json!(default));
     }
     let write = (!set.is_empty()).then(|| json!({ "set": set }));
     let withdrawal = Withdrawal {
         removed: true,
         promoted,
+        cleared,
     };
     (write, withdrawal)
 }
 
 /// Take `provider` out of the preference through `admin`, as [`withdrawn`]
-/// says from Leviath's state now; nothing is written when nothing would
-/// change.
+/// says from Leviath's state now (`default_filled`: whether PolyWright
+/// filled the default); nothing is written when nothing would change.
 pub async fn withdraw(
     admin: &Client,
     provider: &str,
+    default_filled: bool,
     timeout: Duration,
 ) -> Result<Withdrawal, BackendError> {
     let config = usable(admin, timeout).await?;
-    let (write, withdrawal) = withdrawn(&config, provider);
+    let (write, withdrawal) = withdrawn(&config, provider, default_filled);
     if let Some(set) = write {
         catalog::update_config(admin, set, timeout).await?;
     }

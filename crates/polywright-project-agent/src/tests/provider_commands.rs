@@ -146,6 +146,10 @@ fn a_key_goes_to_leviath_when_it_is_ready() {
     );
     let settings = h.rig.settings.inner.load().unwrap();
     assert_eq!(settings.preferred_by_polywright, ["openrouter"]);
+    assert!(
+        settings.default_filled_by_polywright,
+        "the fill is recorded"
+    );
     assert_eq!(h.rig.reasoner.forgotten(), 1);
     assert_eq!(
         calls(&h, &|call| *call == FakeBackendCall::Providers),
@@ -713,6 +717,7 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
     let gone = polywright_core::setup::Withdrawal {
         removed: true,
         promoted: None,
+        cleared: false,
     };
     h.rig.backend.inner.on_withdraw_provider(Ok(gone));
     // Leviath removed the key, then could not list the models again: it
@@ -729,10 +734,40 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
     assert_eq!(done(&mut h, "codex"), None);
     let calls = h.rig.backend.calls();
     for provider in ["openrouter", "codex"] {
-        let withdrawn = FakeBackendCall::WithdrawProvider(provider.to_string());
+        let withdrawn = FakeBackendCall::WithdrawProvider {
+            provider: provider.to_string(),
+            default_filled: false,
+        };
         assert!(calls.contains(&withdrawn), "{calls:?}");
     }
     let settings = h.rig.settings.inner.load().unwrap();
     assert!(settings.preferred_by_polywright.is_empty());
+    h.stop();
+}
+
+#[test]
+fn forgetting_the_only_key_clears_the_default_polywright_filled() {
+    let filled = UserSettings {
+        default_filled_by_polywright: true,
+        ..ours(&["openrouter"])
+    };
+    let mut h = ready(Rig::new(Vec::new()).settings(filled));
+    let cleared = polywright_core::setup::Withdrawal {
+        removed: true,
+        promoted: None,
+        cleared: true,
+    };
+    h.rig.backend.inner.on_withdraw_provider(Ok(cleared));
+    h.send(Command::ForgetKey("openrouter".to_string()));
+    h.setup();
+    assert_eq!(done(&mut h, "openrouter"), None);
+    let withdrawn = FakeBackendCall::WithdrawProvider {
+        provider: "openrouter".to_string(),
+        default_filled: true,
+    };
+    assert!(h.rig.backend.calls().contains(&withdrawn));
+    let settings = h.rig.settings.inner.load().unwrap();
+    assert!(settings.preferred_by_polywright.is_empty());
+    assert!(!settings.default_filled_by_polywright, "no longer ours");
     h.stop();
 }

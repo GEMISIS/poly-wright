@@ -87,12 +87,24 @@ impl ProviderOps for WorkerOps<'_> {
         preferred.map_err(LeviathError::from)
     }
 
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
-        let withdrawn = self
-            .0
-            .runtime
-            .block_on(self.0.backend.withdraw_provider(provider.to_string()));
+    fn default_filled(&self) -> bool {
+        self.0.user_settings().default_filled_by_polywright
+    }
+
+    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError> {
+        let withdrawn = self.0.runtime.block_on(
+            self.0
+                .backend
+                .withdraw_provider(provider.to_string(), default_filled),
+        );
         withdrawn.map_err(LeviathError::from)
+    }
+
+    fn default_cleared(&self) {
+        let what = "that it cleared the default provider it had filled";
+        self.0.record_in_settings(what, &mut |settings| {
+            settings.drop_default_filled();
+        });
     }
 
     fn dropped(&self, provider: &str) {
@@ -214,7 +226,7 @@ impl Service {
     /// specialists will use.
     fn took(&self, change: &PreferenceChange, filled: bool) {
         let mut settings = self.user_settings();
-        if settings.record_preferred(&change.added) {
+        if settings.record_change(change) {
             self.save_settings(&settings);
         }
         if let (true, Some(text)) = (filled, commands::filled_notice(change)) {

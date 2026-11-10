@@ -253,7 +253,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     unavailable(backend.forget_key("openrouter".into()).await);
     unavailable(
         backend
-            .withdraw_provider("openrouter".into())
+            .withdraw_provider("openrouter".into(), true)
             .await
             .map(drop),
     );
@@ -419,7 +419,7 @@ async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
     // Taking codex out finds nothing to change in this config, so writes
     // nothing.
     let withdrawing = rig.serve();
-    let kept = backend.withdraw_provider("codex".into()).await;
+    let kept = backend.withdraw_provider("codex".into(), true).await;
     assert_eq!(kept, Ok(Withdrawal::default()), "codex is still turned on");
     assert!(withdrawing.child.killed());
     assert_eq!(

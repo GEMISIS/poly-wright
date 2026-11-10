@@ -537,12 +537,15 @@ pub trait Backend: Send + Sync {
     /// Take `provider`, whose key or sign-in was just taken away, out of
     /// the user's provider preference when the backend can no longer use
     /// it: out of the order, and, when it was the default, the default
-    /// moved to the best provider left. Only for a provider PolyWright
-    /// added to the preference, which the caller checks; nothing else
-    /// moves. Answers what it came to.
+    /// moved to the best provider left, or cleared when none is left; but
+    /// only when `default_filled` says PolyWright filled that default
+    /// (a default the user or the backend named stays). Only for a
+    /// provider PolyWright added to the preference, which the caller
+    /// checks; nothing else moves. Answers what it came to.
     fn withdraw_provider(
         &self,
         provider: String,
+        default_filled: bool,
     ) -> BoxFuture<'_, Result<Withdrawal, BackendError>>;
     /// Take the key the backend holds for `provider` out of its settings.
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
