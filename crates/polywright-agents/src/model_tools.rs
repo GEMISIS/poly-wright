@@ -203,8 +203,10 @@ pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
 /// keeps a region as it was when the call answers nothing, so they stay
 /// empty until a submission is refused, and the stage after one reads it.
 fn seed_refusal_regions(graph: &mut Value, tool: &str) {
-    let regions = graph["layout"]["regions"].as_array_mut().into_iter();
-    for region in regions.flatten() {
+    let regions = graph
+        .pointer_mut("/layout/regions")
+        .and_then(Value::as_array_mut);
+    for region in regions.into_iter().flatten() {
         let Some(part) = REFUSAL_REGIONS.iter().find(|name| region["name"] == **name) else {
             continue;
         };

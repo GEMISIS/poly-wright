@@ -2521,7 +2521,12 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         given["seed"]["literal"],
         polywright_core::capability::roles::table().words()
     );
-    let prompt = terminal(graph)["system_prompt"].as_str().expect("a prompt");
+    let prompt = stages(graph)
+        .iter()
+        .find(|s| s["name"] == "design")
+        .expect("a design stage")["system_prompt"]
+        .as_str()
+        .expect("a prompt");
     let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
     for phrase in [
         "allows write_file and edit_file",
@@ -3665,7 +3670,7 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     with_model_tools(&mut other, std::path::Path::new("/bin/polywright"), &[]);
     assert_eq!(other["stages"][0]["tools"], json!([]));
     assert_eq!(other["stages"][1].get("tools"), None);
-    assert_eq!(other["layout"]["regions"], Value::Null);
+    assert_eq!(other.get("layout"), None);
     let specs: Vec<Value> = tool_specs();
     assert_eq!(specs[0]["name"], FIND_MODELS);
     assert_eq!(specs[1]["name"], REGISTER_MIME_TYPE);
