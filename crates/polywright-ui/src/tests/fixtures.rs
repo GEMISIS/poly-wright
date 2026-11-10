@@ -284,6 +284,21 @@ pub(crate) fn openrouter_left_out() -> SpecialistStanding {
     }
 }
 
+/// An xAI key the user gave Leviath themselves, which the provider order
+/// leaves out (the owner's config, 2026-11-10): not one of PolyWright's
+/// providers, named as Leviath names it.
+pub(crate) fn xai_left_out() -> SpecialistStanding {
+    SpecialistStanding {
+        provider: "xai".to_string(),
+        name: "xAI".to_string(),
+        standing: ProviderPreference::LeftOut {
+            preference: ["openrouter", "anthropic", "openai", "google", "codex"]
+                .map(String::from)
+                .to_vec(),
+        },
+    }
+}
+
 /// A setup report with nothing missing: an OpenRouter key from Leviath.
 pub(crate) fn ready_report() -> SetupReport {
     SetupReport {

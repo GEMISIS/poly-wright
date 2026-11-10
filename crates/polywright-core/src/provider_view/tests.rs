@@ -87,6 +87,41 @@ fn a_connected_provider_left_out_is_offered_to_specialists() {
 }
 
 #[test]
+fn every_provider_connected_in_leviath_and_left_out_is_offered_but_a_hidden_one() {
+    // The owner's config, 2026-11-10: an xAI key Leviath held, and an
+    // order without xAI, so every Grok model was unreachable. xAI is not
+    // one of PolyWright's providers; it is offered all the same, by the
+    // name Leviath gives it. A hidden provider left out never is, and a
+    // provider with nothing set up, or already in the order, is not.
+    let mut xai = info("xai", true);
+    xai.name = "xAI".to_string();
+    let view = LeviathView::of(
+        vec![
+            info("openrouter", true),
+            info("anthropic", true),
+            info("google", true),
+            info("meta", true),
+            info("mistral", false),
+            xai,
+        ],
+        names(&["openrouter", "anthropic", "openai", "google", "codex"]),
+    );
+    let reports = reports(&|_| key(), "openrouter", &view);
+    assert_eq!(
+        reports.specialists,
+        vec![SpecialistStanding {
+            provider: "xai".to_string(),
+            name: "xAI".to_string(),
+            standing: ProviderPreference::LeftOut {
+                preference: names(&["openrouter", "anthropic", "openai", "google", "codex"])
+            },
+        }]
+    );
+    // It gets no provider row: those are PolyWright's own.
+    assert!(reports.providers.iter().all(|row| row.id != "xai"));
+}
+
+#[test]
 fn a_preferred_provider_is_ready_for_specialists() {
     let view = LeviathView::of(vec![info("openrouter", true)], names(&["openrouter"]));
     let reports = reports(&|_| key(), "openrouter", &view);

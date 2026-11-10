@@ -12,6 +12,10 @@
 //!   when nothing set up can, the user is offered the provider to connect
 //!   (the same card a dispatch holds on);
 //! - the task's failure says so in plain words, instead of a raw 400.
+//!
+//! A provider that won't take tools for the model ("Function calling is not
+//! enabled for this model") is such a refusal too: a media stage names
+//! `submit_output`, so that model can't run one here ([`no_tools`]).
 
 use polywright_core::capability::resolve::{Scope, StageNeed, bare_id};
 use polywright_core::capability::routing;
@@ -36,6 +40,20 @@ const UNSUPPORTED: [&str; 9] = [
     "not supported by this model",
     "unsupported parameter",
     "unsupported value",
+];
+
+/// Words in a failed task's error that say the provider won't take tools
+/// (function calling) for this model, in lowercase: a media stage names
+/// `submit_output`, so such a model can't run one (live setup 2026-11-10:
+/// Google answered "Function calling is not enabled for this model").
+const NO_TOOLS: [&str; 7] = [
+    "function calling is not enabled",
+    "function calling is not supported",
+    "tool calling is not supported",
+    "tool use is not supported",
+    "tools are not supported",
+    "tools not supported",
+    "does not support tools",
 ];
 
 /// Words that say the request was refused for another reason: what it said,
@@ -65,7 +83,13 @@ const REASON_CHARS: usize = 160;
 pub(crate) fn unsupported(message: &str) -> bool {
     let lower = message.to_lowercase();
     !OTHER_REASONS.iter().any(|words| lower.contains(words))
-        && UNSUPPORTED.iter().any(|words| lower.contains(words))
+        && (UNSUPPORTED.iter().any(|words| lower.contains(words)) || no_tools(&lower))
+}
+
+/// Whether `message` says the provider won't take tools for the model.
+pub(crate) fn no_tools(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    NO_TOOLS.iter().any(|words| lower.contains(words))
 }
 
 impl Service {
@@ -141,9 +165,15 @@ impl Service {
             self.warn(problem);
         }
         let name = bare_id(model);
+        let why = match no_tools(message) {
+            true => {
+                "its provider doesn't enable function calling for it, which a media stage needs"
+            }
+            false => "its provider refused the request",
+        };
         let lead = format!(
-            "{name} can't make {purpose}: its provider refused the request. PolyWright won't \
-             use it for {purpose} again (see {} in your project's .polywright folder).",
+            "{name} can't make {purpose}: {why}. PolyWright won't use it for {purpose} again \
+             (see {} in your project's .polywright folder).",
             routing::UNFIT_FILE
         );
         let Ok(snapshot) = self.snapshot() else {

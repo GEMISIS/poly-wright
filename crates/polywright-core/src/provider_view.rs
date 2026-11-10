@@ -90,7 +90,8 @@ fn is_hidden(provider: &str) -> bool {
 pub struct ProviderReports {
     /// One row per shown provider, best first.
     pub providers: Vec<ProviderReport>,
-    /// Each shown, connected provider the preference leaves out.
+    /// Each connected provider the preference leaves out: shown ones, then
+    /// ones set up in Leviath outside the catalog; never a hidden one.
     pub specialists: Vec<SpecialistStanding>,
     /// Where the first connected provider's credential is, hidden ones
     /// included, or `None` when nothing is connected.
@@ -142,12 +143,37 @@ pub fn reports(
             is_ready_for_specialists: matches!(standing, ProviderPreference::Preferred),
         });
     }
+    specialists.extend(connected_elsewhere(view));
     ProviderReports {
         providers: rows,
         specialists,
         connected,
         store_problem,
     }
+}
+
+/// The providers set up in Leviath outside PolyWright's catalog (an xAI
+/// key the user gave Leviath themselves) that its preference leaves out,
+/// by the name Leviath gives them: offered the same one-click append as a
+/// shown provider, so none of their models sits unreachable. A catalog
+/// provider is never one of them: a shown one has its own row, and a
+/// hidden one is never named.
+fn connected_elsewhere(view: &LeviathView) -> Vec<SpecialistStanding> {
+    let outside = view
+        .known
+        .iter()
+        .filter(|known| known.configured && providers::entry(&known.id).is_none());
+    outside
+        .filter_map(|known| {
+            let standing = view.standing(&known.id);
+            standing.left_out()?;
+            Some(SpecialistStanding {
+                provider: known.id.clone(),
+                name: known.name.clone(),
+                standing,
+            })
+        })
+        .collect()
 }
 
 /// Where a connected credential is: its key's origin, or Leviath's own

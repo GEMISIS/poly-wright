@@ -342,6 +342,53 @@ fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
 }
 
 #[test]
+fn a_model_whose_provider_refuses_function_calling_is_marked_unfit_and_said_so() {
+    // Live setup 2026-11-10: Google answered a media stage with this.
+    let refusal = "the provider rejected the request: HTTP 400 \
+                   Function calling is not enabled for this model";
+    let (unit, record) = refusing();
+    let said = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(refusal.to_string()));
+    let TaskStatus::Failed { message } = said else {
+        unreachable!("{said:?}")
+    };
+    assert!(
+        message.starts_with(
+            "tunesmith-1 can't make music: its provider doesn't enable function calling for it"
+        ),
+        "{message}"
+    );
+    assert!(
+        message.contains("won't use it for music again"),
+        "{message}"
+    );
+    let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
+    assert!(table.is_unfit("tunesmith-1", "music"));
+    assert!(
+        table.unfit[0]
+            .reason
+            .contains("Function calling is not enabled for this model"),
+        "{:?}",
+        table.unfit[0]
+    );
+    // And a dispatch's graph no longer tries it first.
+    let mut graph = json!({"stages": [{"name": "render",
+        "model": {"models": [{"model": "tunesmith-1"}, {"model": "lyria-3-pro-preview"}]}}]});
+    let need = polywright_core::capability::resolve::StageNeed {
+        stage: "render".to_string(),
+        writes: vec!["audio/*".to_string()],
+        purpose: Some("music".to_string()),
+        ..polywright_core::capability::resolve::StageNeed::default()
+    };
+    let dropped = crate::fallbacks::dropped_unfit(&mut graph, &[need], &table);
+    assert_eq!(
+        dropped,
+        [("render".to_string(), vec!["tunesmith-1".to_string()])]
+    );
+}
+
+#[test]
 fn a_refused_request_with_another_model_set_up_says_to_run_again() {
     let (unit, record) = refusing();
     // A second unknown model is set up: it is next.

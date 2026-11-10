@@ -99,7 +99,7 @@ impl Variant {
 }
 
 /// One thing the project needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Item {
     /// A connected model provider.
     Model,
@@ -109,19 +109,19 @@ pub(crate) enum Item {
     VersionControl,
     /// The project's own configuration, kept with its code.
     ProjectConfig,
-    /// Whether specialists can run on the connected provider with this
-    /// catalog id: listed only while Leviath's provider preference leaves
-    /// it out.
-    Specialists(&'static str),
+    /// Whether specialists can run on a connected provider: listed only
+    /// while Leviath's provider preference leaves it out. Any provider
+    /// Leviath has set up but a hidden one, PolyWright's own or not.
+    Specialists {
+        /// Leviath's id for it.
+        id: String,
+        /// Its name.
+        name: String,
+    },
     /// PolyWright's built-in agents in Leviath: listed only once they were
     /// checked and one waits on the user, an update or a copy changed
     /// outside PolyWright.
     Agents,
-}
-
-/// The name of the shown provider `id`, for a specialists' row.
-fn name_of(id: &str) -> &'static str {
-    providers::display_name(id).unwrap_or("your provider")
 }
 
 /// What a one-way door asks first, in words.
@@ -144,19 +144,19 @@ impl Item {
     ];
 
     /// What the row is called.
-    pub(crate) fn title(self) -> String {
+    pub(crate) fn title(&self) -> String {
         match self {
             Self::Model => "Model connection".to_string(),
             Self::TaskRunner => "Task runner".to_string(),
             Self::VersionControl => "Version control".to_string(),
             Self::ProjectConfig => "Project configuration".to_string(),
-            Self::Specialists(id) => format!("Specialists on {}", name_of(id)),
+            Self::Specialists { name, .. } => format!("Specialists on {name}"),
             Self::Agents => AGENTS.to_string(),
         }
     }
 
     /// Why it matters, said when it is not ready.
-    pub(crate) fn why(self) -> String {
+    pub(crate) fn why(&self) -> String {
         let why = match self {
             Self::Model => {
                 return format!(
@@ -172,26 +172,26 @@ impl Item {
             Self::ProjectConfig => {
                 "PolyWright keeps panels and preferences with your code so they travel with it."
             }
-            Self::Specialists(id) => return specialists_left_out(name_of(id)),
+            Self::Specialists { name, .. } => return specialists_left_out(name),
             Self::Agents => AGENTS_WHY,
         };
         why.to_string()
     }
 
     /// The action that fixes it.
-    pub(crate) fn action(self) -> String {
+    pub(crate) fn action(&self) -> String {
         match self {
             Self::Model => "Connect".to_string(),
             Self::TaskRunner => "Learn how".to_string(),
             Self::VersionControl => "Make it a repository".to_string(),
             Self::ProjectConfig => "Set up project".to_string(),
-            Self::Specialists(_) => SPECIALISTS_ACTION.to_string(),
+            Self::Specialists { .. } => SPECIALISTS_ACTION.to_string(),
             Self::Agents => "Review".to_string(),
         }
     }
 
     /// The summary's next step when this is the first item not ready.
-    pub(crate) fn step(self) -> String {
+    pub(crate) fn step(&self) -> String {
         let step = match self {
             Self::Model => "connect a model to start talking with the Project Agent.",
             Self::TaskRunner => "set up the task runner so specialists can make changes.",
@@ -199,7 +199,7 @@ impl Item {
             Self::ProjectConfig => {
                 "set up the project so its panels and preferences travel with it."
             }
-            Self::Specialists(id) => return format!("let specialists use {}.", name_of(id)),
+            Self::Specialists { name, .. } => return format!("let specialists use {name}."),
             Self::Agents => "review PolyWright's agents in Leviath.",
         };
         step.to_string()
@@ -207,7 +207,7 @@ impl Item {
 
     /// What its action asks first, for a one-way door: the confirmation it
     /// waits on, and the words of the question.
-    fn confirmation(self) -> Option<(Confirm, Ask)> {
+    fn confirmation(&self) -> Option<(Confirm, Ask)> {
         match self {
             Self::VersionControl => Some((
                 Confirm::InitGit,
@@ -220,7 +220,7 @@ impl Item {
             Self::Model
             | Self::TaskRunner
             | Self::ProjectConfig
-            | Self::Specialists(_)
+            | Self::Specialists { .. }
             | Self::Agents => None,
         }
     }
@@ -309,17 +309,26 @@ fn specialists_rows(report: &SetupReport, setup: &SetupState) -> Vec<Row> {
         .iter()
         .filter_map(|standing| {
             let preference = standing.standing.left_out()?;
-            let entry = providers::shown().find(|entry| entry.id == standing.provider)?;
-            let preferring = setup.pending(entry.id) == Some(ProviderPending::Preferring);
+            // A hidden provider is never named; one outside the catalog is
+            // the user's own, connected in Leviath themselves.
+            let hidden = providers::entry(&standing.provider).is_some()
+                && providers::display_name(&standing.provider).is_none();
+            if hidden {
+                return None;
+            }
+            let preferring = setup.pending(&standing.provider) == Some(ProviderPending::Preferring);
             let (state, value) = match preferring {
                 true => (RowState::Working, "Adding…"),
                 false => (RowState::NotReady, "Not allowed yet"),
             };
             Some(Row {
-                item: Item::Specialists(entry.id),
+                item: Item::Specialists {
+                    id: standing.provider.clone(),
+                    name: standing.name.clone(),
+                },
                 state,
                 value: value.to_string(),
-                details: preference_details(preference, entry.name),
+                details: preference_details(preference, &standing.name),
             })
         })
         .collect()
@@ -455,7 +464,7 @@ pub(crate) fn show(
     let primary = rows
         .iter()
         .find(|row| row.state == RowState::NotReady)
-        .map(|row| row.item);
+        .map(|row| row.item.clone());
     let mut chosen = None;
     let check = match variant {
         Variant::Compact => {
@@ -472,7 +481,7 @@ pub(crate) fn show(
         Some(Item::TaskRunner) => ui.ctx().open_url(OpenUrl::new_tab(RUNNER_URL)),
         Some(Item::VersionControl) => out.outbox.push(Command::InitGit),
         Some(Item::ProjectConfig) => out.outbox.push(Command::InitProjectState),
-        Some(Item::Specialists(id)) => out.outbox.push(Command::LetSpecialistsUse(id.to_string())),
+        Some(Item::Specialists { id, .. }) => out.outbox.push(Command::LetSpecialistsUse(id)),
         Some(Item::Agents) => ui_state.open_settings = Some(SettingsSection::Advanced),
         None => {}
     }
@@ -491,7 +500,7 @@ fn compact(ui: &mut Ui, rows: &[Row], ui_state: &mut UiState, chosen: &mut Optio
         compact_row(ui, row);
         if offers(row.state) {
             let action = link(ui, &row.item.action());
-            act(&action, row.item, ui_state, chosen);
+            act(&action, row.item.clone(), ui_state, chosen);
             ui.add_space(space::S4);
         }
     }
@@ -555,7 +564,13 @@ fn full(
             if index > 0 {
                 hairline(ui, space::S16 + 28.0 + space::S12);
             }
-            full_row(ui, row, primary == Some(row.item), ui_state, chosen);
+            full_row(
+                ui,
+                row,
+                primary.as_ref() == Some(&row.item),
+                ui_state,
+                chosen,
+            );
         }
     });
     ui.add_space(space::S8);
@@ -640,7 +655,7 @@ fn row_action(
         button
     };
     let response = button.size(Size::Small).show(ui);
-    act(&response, row.item, ui_state, chosen);
+    act(&response, row.item.clone(), ui_state, chosen);
 }
 
 /// Take `item`'s action when `response` was clicked: a one-way door
