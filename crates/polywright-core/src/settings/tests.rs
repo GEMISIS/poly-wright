@@ -29,34 +29,28 @@ fn custom() -> UserSettings {
             model: "foley-forge-2".to_string(),
             serves: vec!["sound_effect".to_string()],
         }],
-        limits: [
-            (
-                "lyria-3-clip-preview".to_string(),
-                crate::capability::limits::Observed {
-                    seconds: Some(crate::capability::limits::Shortfall {
-                        asked: 60.0,
-                        made: 30.8,
-                        at: chrono::DateTime::parse_from_rfc3339("2026-10-29T10:00:00Z")
-                            .unwrap()
-                            .to_utc(),
-                    }),
-                    probe: None,
-                },
-            ),
-            (
-                "lyria-002".to_string(),
-                crate::capability::limits::Observed {
-                    seconds: None,
-                    probe: Some(crate::capability::limits::Probe {
-                        asked: 2.0,
-                        made: 32.5,
-                        at: chrono::DateTime::parse_from_rfc3339("2026-10-30T10:00:00Z")
-                            .unwrap()
-                            .to_utc(),
-                    }),
-                },
-            ),
-        ]
+        limits: [(
+            "lyria-3-clip-preview".to_string(),
+            crate::capability::limits::Observed {
+                seconds: Some(crate::capability::limits::Shortfall {
+                    asked: 60.0,
+                    made: 30.8,
+                    at: chrono::DateTime::parse_from_rfc3339("2026-10-29T10:00:00Z")
+                        .unwrap()
+                        .to_utc(),
+                }),
+            },
+        )]
+        .into(),
+        tools_refused: [(
+            "gemini-omni-1.2-flash".to_string(),
+            crate::capability::tools_refused::Refused {
+                reason: "Function calling is not enabled for this model".to_string(),
+                until: chrono::DateTime::parse_from_rfc3339("2026-11-17T05:08:30Z")
+                    .unwrap()
+                    .to_utc(),
+            },
+        )]
         .into(),
         default_provider: "codex".to_string(),
         preferred_by_polywright: vec!["codex".to_string()],
@@ -107,6 +101,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             routing: Retired::default(),
             purposes: Vec::new(),
             limits: Limits::new(),
+            tools_refused: crate::capability::tools_refused::ToolsRefused::new(),
             default_provider: "openrouter".to_string(),
             preferred_by_polywright: Vec::new(),
             installed_agents: BTreeMap::new(),
@@ -259,17 +254,20 @@ fn an_observed_limit_is_kept_by_the_bare_model_and_none_is_not_written() {
         text.contains("[limits.lyria-3-clip-preview.seconds]\nasked = 60.0\nmade = 30.8\n"),
         "{text}"
     );
-    // A measured model's record is its own table, beside a shortfall's.
-    assert!(
-        text.contains("[limits.lyria-002.probe]\nasked = 2.0\nmade = 32.5\n"),
-        "{text}"
-    );
     assert!(
         !text.lines().any(|line| line.starts_with("provider")),
         "{text}"
     );
     let text = toml::to_string(&UserSettings::default()).unwrap();
     assert!(!text.contains("limits"), "{text}");
+}
+
+#[test]
+fn settings_holding_an_old_measuring_sample_load_without_it() {
+    let old = "[limits.lyria-002.probe]\nasked = 2.0\nmade = 32.5\n\
+               at = \"2026-10-30T10:00:00Z\"\n";
+    let settings: UserSettings = toml::from_str(old).unwrap();
+    assert!(settings.limits.is_empty(), "{:?}", settings.limits);
 }
 
 #[test]

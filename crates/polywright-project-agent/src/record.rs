@@ -24,7 +24,7 @@ pub(crate) const STEP_PARTS: [(&str, CreationStep); 3] = [
 ];
 
 /// The step a task playing `part` in setting up runs; none for a part no
-/// step runs (a model probe, or a legacy record's slice piece).
+/// step runs (the model designer, or a legacy record's slice piece).
 pub(crate) fn step_of(part: &str) -> Option<CreationStep> {
     STEP_PARTS
         .into_iter()

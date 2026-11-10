@@ -15,6 +15,7 @@ use leviath_core::mime::registry::MimeRow;
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ProviderState};
+use polywright_core::providers;
 use polywright_core::setup::PreferenceChange;
 
 use crate::admin::{AdminSession, Need};
@@ -133,7 +134,7 @@ impl LeviathBackend {
         self.refresh_after(live, provider).await.map_err(|_| {
             BackendError::Unavailable(format!(
                 "the key for {} is gone, but Leviath could not list the models again yet",
-                preference::named(provider)
+                providers::named(provider, "that provider")
             ))
         })
     }

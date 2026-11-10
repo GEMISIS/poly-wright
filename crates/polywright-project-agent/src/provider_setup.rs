@@ -464,7 +464,7 @@ impl Service {
         self.spawn_provider(
             provider,
             Box::new(|service, provider| {
-                if let Err(message) = commands::offered(provider) {
+                if let Err(message) = commands::let_use_target(provider) {
                     return Ended::Refused(None, message);
                 }
                 commands::offer_and_recheck(&WorkerOps(service), None);

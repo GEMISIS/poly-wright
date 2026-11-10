@@ -9,7 +9,9 @@
 //!
 //! 1. **Jobs** ([`CreationStep::Jobs`]): the job deriver, on open work,
 //!    lists the jobs that recur, saved as the project's [`Jobs`]. A new
-//!    project is blank: its jobs come from its kinds, workflow and agents.
+//!    project is blank: its jobs come from its kinds, workflow and agents,
+//!    so a project with a scaffold has them worked out beside the
+//!    scaffolder, as soon as its model is approved.
 //! 2. **Panels** ([`CreationStep::Panels`]): the panel designer, planning
 //!    from the jobs and the real items (its `jobs` input).
 //! 3. **Gap review** ([`CreationStep::GapReview`], [`crate::gaps`]).
@@ -84,10 +86,6 @@ pub(crate) const FROM_JOBS: &str = "Plan the panels from `jobs`, the jobs that r
 pub(crate) const NO_JOBS: &str = "The job deriver didn't hand back the project's jobs, so the \
     panels are planned from the design instead.";
 
-/// Why a part of setting up could not start: there is no Project Agent
-/// conversation yet.
-pub(crate) const NO_HOME: &str = "Setting up has no conversation to run in yet.";
-
 impl Service {
     /// Whether projects are set up through their jobs: the catalog has a
     /// job deriver.
@@ -116,7 +114,7 @@ impl Service {
             return;
         };
         match next(&record) {
-            Next::DeriveJobs => self.derive_jobs(),
+            Next::DeriveJobs => self.derive_jobs(&home),
             Next::Panels => self.panels_from_jobs(&home, &record),
             Next::Review => self.review_gaps(&home, &record),
             Next::Finish => self.finish_creation(home),
@@ -134,20 +132,6 @@ impl Service {
             made,
         });
         self.offer_first_step(&home);
-    }
-
-    /// Start a task that plays `part` in setting up, in the Project Agent's
-    /// conversation, with no call waiting for it.
-    pub(crate) fn launch_part(
-        self: &Arc<Self>,
-        part: &str,
-        args: DispatchArgs,
-        definition: SpecialistDefinition,
-        context: Vec<(String, String)>,
-    ) -> Result<TaskId, String> {
-        let home = self.creation_record().and_then(|record| record.agent);
-        let home = home.ok_or_else(|| NO_HOME.to_string())?;
-        self.launch_in(&home, part, args, definition, context)
     }
 
     /// Start a task that plays `part` in setting up, or in updating the
@@ -207,9 +191,6 @@ impl Service {
         if part == crate::gaps::REFRESH_JOBS {
             return self.jobs_refreshed(task);
         }
-        if part.starts_with(crate::probe::PROBE_PART) {
-            return self.probe_ended(part, task);
-        }
         if part == polywright_core::creation::MODEL_TASK {
             return self.model_designed(task);
         }
@@ -228,8 +209,12 @@ impl Service {
         self.advance_setup();
     }
 
-    /// Start the job deriver, on the project as it is.
-    fn derive_jobs(self: &Arc<Self>) {
+    /// Start the job deriver, on the project as it is, in `home`: the
+    /// interview's conversation while the scaffolder runs beside it, or
+    /// the Project Agent's once the interview is over. Its jobs come from
+    /// the kinds, the workflow and the agents, never from the scaffold, so
+    /// it starts as soon as the model is approved ([`Service::after_model`]).
+    pub(crate) fn derive_jobs(self: &Arc<Self>, home: &ConversationId) {
         let args = setup_args(
             &self.catalog.job_deriver.id,
             "Work out the project's jobs",
@@ -241,7 +226,7 @@ impl Service {
         ];
         let definition = self.catalog.job_deriver.clone();
         self.progress(CreationStep::Jobs, StepState::Running, None);
-        if let Err(problem) = self.launch_part(JOBS_TASK, args, definition, context) {
+        if let Err(problem) = self.launch_in(home, JOBS_TASK, args, definition, context) {
             let failed = StepState::Failed(NO_JOBS.to_string());
             self.progress(CreationStep::Jobs, failed, Some(problem));
             self.advance_after_lock();
@@ -262,7 +247,10 @@ impl Service {
             let detail = crate::context::status_label(&task.status);
             return self.progress(CreationStep::Jobs, failed, Some(detail));
         };
-        let jobs = Jobs::derived(derived, self.seen());
+        // The jobs are worked out while the agents the proposal named are
+        // still being designed: those count as seen, so none of them is
+        // "added" once it lands, and no panel update is offered for it.
+        let jobs = Jobs::derived(derived, self.seen_with_planned());
         let problems = jobs.problems();
         if let Err(error) = self.store.save_jobs(&jobs) {
             self.store_failed(&error);
@@ -273,6 +261,16 @@ impl Service {
             detail.push_str(&format!(" ({})", problems.join(" ")));
         }
         self.progress(CreationStep::Jobs, StepState::Done, Some(detail));
+    }
+
+    /// The project's kinds and agents now, with the agents the accepted
+    /// proposal is still having designed ([`Service::start_agents`]), by id.
+    pub(crate) fn seen_with_planned(&self) -> Seen {
+        let planned = self.state().starting_agents.keys().cloned().collect();
+        self.seen().with(&Seen {
+            kinds: Vec::new(),
+            agents: planned,
+        })
     }
 
     /// The project's kinds and agents now, by id.

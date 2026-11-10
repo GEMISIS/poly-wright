@@ -42,6 +42,19 @@ fn a_sign_in_command_names_a_shown_sign_in_provider() {
 }
 
 #[test]
+fn specialists_may_be_let_use_any_provider_but_a_hidden_one() {
+    // An xAI key the user gave Leviath themselves: not PolyWright's
+    // provider, still theirs to let specialists use.
+    assert_eq!(let_use_target("openrouter"), Ok(()));
+    assert_eq!(let_use_target("xai"), Ok(()));
+    assert_eq!(let_use_target("meta"), Err(UNKNOWN_PROVIDER.to_string()));
+    assert_eq!(let_use_target("  "), Err(UNKNOWN_PROVIDER.to_string()));
+    // The texts call one outside the catalog by its id.
+    assert!(nothing_set_up("xai").contains("set up for xai yet"));
+    assert!(not_preferred("xai").contains("use xai."));
+}
+
+#[test]
 fn the_texts_name_only_shown_providers() {
     let codex = entry("codex");
     assert!(sign_in_failed(codex).contains("ChatGPT"));

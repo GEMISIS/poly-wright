@@ -8,7 +8,7 @@
 
 use crate::capability::{ProviderAuth, ProviderInfo, ProviderState};
 use crate::provider_commands;
-use crate::providers::{self, Visibility};
+use crate::providers;
 use crate::setup::{
     BackendStatus, KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport,
     SpecialistStanding,
@@ -48,7 +48,7 @@ impl LeviathView {
         }
         match ProviderPreference::of(provider, &self.known, &self.order) {
             ProviderPreference::LeftOut { mut preference } => {
-                preference.retain(|name| !is_hidden(name));
+                preference.retain(|name| !providers::is_hidden(name));
                 ProviderPreference::LeftOut { preference }
             }
             standing => standing,
@@ -79,18 +79,13 @@ impl LeviathView {
     }
 }
 
-/// Whether `provider` is in the catalog and hidden. One outside the catalog
-/// is the user's own and may be named.
-fn is_hidden(provider: &str) -> bool {
-    providers::entry(provider).is_some_and(|entry| entry.visibility == Visibility::Hidden)
-}
-
 /// Everything a report says about providers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderReports {
     /// One row per shown provider, best first.
     pub providers: Vec<ProviderReport>,
-    /// Each shown, connected provider the preference leaves out.
+    /// Each connected provider the preference leaves out: shown ones, then
+    /// ones set up in Leviath outside the catalog; never a hidden one.
     pub specialists: Vec<SpecialistStanding>,
     /// Where the first connected provider's credential is, hidden ones
     /// included, or `None` when nothing is connected.
@@ -142,12 +137,37 @@ pub fn reports(
             is_ready_for_specialists: matches!(standing, ProviderPreference::Preferred),
         });
     }
+    specialists.extend(connected_elsewhere(view));
     ProviderReports {
         providers: rows,
         specialists,
         connected,
         store_problem,
     }
+}
+
+/// The providers set up in Leviath outside PolyWright's catalog (an xAI
+/// key the user gave Leviath themselves) that its preference leaves out,
+/// by the name Leviath gives them: offered the same one-click append as a
+/// shown provider, so none of their models sits unreachable. A catalog
+/// provider is never one of them: a shown one has its own row, and a
+/// hidden one is never named.
+fn connected_elsewhere(view: &LeviathView) -> Vec<SpecialistStanding> {
+    let outside = view
+        .known
+        .iter()
+        .filter(|known| known.configured && providers::entry(&known.id).is_none());
+    outside
+        .filter_map(|known| {
+            let standing = view.standing(&known.id);
+            standing.left_out()?;
+            Some(SpecialistStanding {
+                provider: known.id.clone(),
+                name: known.name.clone(),
+                standing,
+            })
+        })
+        .collect()
 }
 
 /// Where a connected credential is: its key's origin, or Leviath's own

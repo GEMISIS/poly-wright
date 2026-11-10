@@ -12,9 +12,18 @@
 //!   when nothing set up can, the user is offered the provider to connect
 //!   (the same card a dispatch holds on);
 //! - the task's failure says so in plain words, instead of a raw 400.
+//!
+//! A provider that won't take tools for the model ("Function calling is not
+//! enabled for this model", [`Refusal::Tools`]) refused the stage's shape
+//! (it names `submit_output`), not what the model makes, and Leviath may
+//! change that shape: the project's unfit table is left alone, and the
+//! model is kept aside on this machine for a week instead
+//! ([`tools_refused`]), which a dispatch orders the stage's models by
+//! ([`Service::dispatch_unfit`]).
 
+use chrono::Utc;
 use polywright_core::capability::resolve::{Scope, StageNeed, bare_id};
-use polywright_core::capability::routing;
+use polywright_core::capability::{routing, tools_refused};
 use polywright_core::specialist::stage_models;
 use polywright_core::task::{TaskRecord, TaskStatus};
 
@@ -36,6 +45,21 @@ const UNSUPPORTED: [&str; 9] = [
     "not supported by this model",
     "unsupported parameter",
     "unsupported value",
+];
+
+/// Words in a failed task's error that say the provider won't take tools
+/// (function calling) for this model, in lowercase: a media stage names
+/// `submit_output`, so such a model can't run one (live setup 2026-11-10:
+/// Google answered "Function calling is not enabled for this model"). None
+/// holds a phrase of [`UNSUPPORTED`], and they are read first, so a
+/// refusal is one kind or the other ([`refusal`]).
+const NO_TOOLS: [&str; 6] = [
+    "function calling is not enabled",
+    "function calling is not supported",
+    "tool calling is not supported",
+    "tool use is not supported",
+    "tools are not supported",
+    "tools not supported",
 ];
 
 /// Words that say the request was refused for another reason: what it said,
@@ -61,11 +85,30 @@ const OTHER_REASONS: [&str; 15] = [
 /// How much of the provider's words the reason keeps.
 const REASON_CHARS: usize = 160;
 
-/// Whether `message` says the provider refused the request as unsupported.
-pub(crate) fn unsupported(message: &str) -> bool {
+/// What a provider refused a media request as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The tools the media stage sends ([`NO_TOOLS`]): the stage's shape,
+    /// not what the model makes.
+    Tools,
+    /// What the request asks of the model ([`UNSUPPORTED`]).
+    Unsupported,
+}
+
+/// What `message` says the provider refused the request as, if it says it
+/// refused it as something the model doesn't support; `None` for any other
+/// failure ([`OTHER_REASONS`] included).
+pub(crate) fn refusal(message: &str) -> Option<Refusal> {
     let lower = message.to_lowercase();
-    !OTHER_REASONS.iter().any(|words| lower.contains(words))
-        && UNSUPPORTED.iter().any(|words| lower.contains(words))
+    let has = |words: &[&str]| words.iter().any(|said| lower.contains(said));
+    if has(&OTHER_REASONS) {
+        return None;
+    }
+    match (has(&NO_TOOLS), has(&UNSUPPORTED)) {
+        (true, _) => Some(Refusal::Tools),
+        (false, true) => Some(Refusal::Unsupported),
+        (false, false) => None,
+    }
 }
 
 impl Service {
@@ -81,12 +124,15 @@ impl Service {
         let TaskStatus::Failed { message } = &status else {
             return status;
         };
-        if !unsupported(message) {
+        let Some(kind) = refusal(message) else {
             return status;
-        }
-        match self.refused_stage(record, stage) {
-            Some((stage, model)) => self.learn_from_refusal(record, &stage, &model, message),
-            None => status,
+        };
+        match (self.refused_stage(record, stage), kind) {
+            (Some((_, model)), Refusal::Tools) => self.tools_refused(&model, message),
+            (Some((stage, model)), Refusal::Unsupported) => {
+                self.learn_from_refusal(record, &stage, &model, message)
+            }
+            (None, _) => status,
         }
     }
 
@@ -163,5 +209,24 @@ impl Service {
                 next.pick.name().as_deref().map(bare_id).unwrap_or_default()
             )),
         }
+    }
+
+    /// `model`'s provider refused the tools a media stage sends, saying
+    /// `message`: keep that on this machine for a while
+    /// ([`tools_refused`]), never as the project's unfit mark (it is the
+    /// stage's shape, not what the model makes), and say so.
+    fn tools_refused(&self, model: &str, message: &str) -> TaskStatus {
+        let said: String = message.chars().take(REASON_CHARS).collect();
+        let mut settings = self.user_settings();
+        let until = tools_refused::note(&mut settings.tools_refused, model, &said, Utc::now());
+        if let Err(error) = self.settings.save(&settings) {
+            self.warn(format!("Could not save your settings: {error}"));
+        }
+        failed(format!(
+            "{} refused the tools PolyWright's media stage sends; retried after {}. Until \
+             then PolyWright tries the stage's other models first. Run the task again.",
+            bare_id(model),
+            until.format("%Y-%m-%d")
+        ))
     }
 }

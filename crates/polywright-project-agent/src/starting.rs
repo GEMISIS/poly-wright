@@ -395,11 +395,17 @@ impl Service {
     }
 
     /// Where a design's news goes: the conversation that asked for it, or,
-    /// for an agent a new project starts with, the Project Agent's
-    /// conversation once the interview has handed over to it.
+    /// for an agent a new project starts with or a part of setting up
+    /// started in the interview (the job deriver, beside the scaffolder),
+    /// the Project Agent's conversation once the interview has handed over
+    /// to it.
     pub(crate) fn design_home(&self, state: &State, caller: &Caller) -> ConversationId {
+        let record = self.creation_record();
         let agent = match caller.after {
-            After::Starting(_) => self.creation_record().and_then(|record| record.agent),
+            After::Starting(_) => record.and_then(|record| record.agent),
+            After::Setup(_) => record
+                .filter(|record| record.interview == caller.conversation)
+                .and_then(|record| record.agent),
             _ => None,
         };
         agent

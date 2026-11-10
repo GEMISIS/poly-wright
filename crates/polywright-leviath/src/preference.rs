@@ -32,7 +32,6 @@ use std::time::Duration;
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::ConnectHow;
-use polywright_core::providers::{self, Visibility};
 use polywright_core::setup::{PreferenceChange, ProviderPreference};
 use serde_json::json;
 
@@ -189,16 +188,6 @@ pub async fn withdraw(
         catalog::update_config(admin, set, timeout).await?;
     }
     Ok(gone)
-}
-
-/// What to call `provider` in a sentence: its shown name, or "that
-/// provider" for a hidden one.
-pub(crate) fn named(provider: &str) -> &str {
-    match providers::entry(provider) {
-        Some(entry) if entry.visibility == Visibility::Hidden => "that provider",
-        Some(entry) => entry.name,
-        None => provider,
-    }
 }
 
 #[cfg(test)]

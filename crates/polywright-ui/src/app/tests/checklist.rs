@@ -214,7 +214,7 @@ fn the_summary_counts_what_is_ready_and_names_the_next_step() {
         show_version_control: false,
         ..ready_report()
     }));
-    let items: Vec<Item> = film.iter().map(|row| row.item).collect();
+    let items: Vec<Item> = film.iter().map(|row| row.item.clone()).collect();
     assert_eq!(items, [Item::Model, Item::TaskRunner, Item::ProjectConfig]);
     assert_eq!(summary(&film), ALL_SET);
     // A folder that already is a repository shows it whatever its work.
@@ -235,7 +235,7 @@ fn the_summary_counts_what_is_ready_and_names_the_next_step() {
     }));
     assert!(summary(&config).ends_with("travel with it."));
     assert_eq!(
-        Item::ALL.map(Item::action),
+        Item::ALL.map(|item| item.action()),
         [
             "Connect",
             "Learn how",
@@ -305,6 +305,38 @@ fn the_compact_checklist_links_each_missing_item_to_its_action() {
     assert_eq!(rows(&SetupState::default())[0].state, RowState::Loading);
 }
 
+/// The specialists' row item for OpenRouter.
+fn openrouter_item() -> Item {
+    Item::Specialists {
+        id: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+    }
+}
+
+#[test]
+fn a_provider_connected_only_in_leviath_is_offered_to_specialists_in_one_click() {
+    // The owner's xAI key, in Leviath but not in its provider order: its
+    // row is offered like OpenRouter's, by Leviath's name for it.
+    let _trace = tracing_guard();
+    let report = SetupReport {
+        specialists: vec![crate::tests::fixtures::xai_left_out()],
+        ..ready_report()
+    };
+    let mut harness = compact(loaded(report));
+    harness.run();
+    assert!(
+        harness
+            .query_by_label("Specialists on xAI: Not allowed yet")
+            .is_some()
+    );
+    harness.get_by_label(SPECIALISTS_ACTION).click();
+    harness.run();
+    assert_eq!(
+        harness.state().2,
+        [Command::LetSpecialistsUse("xai".to_string())]
+    );
+}
+
 /// A ready project whose Leviath prefers Anthropic and leaves OpenRouter
 /// out.
 fn left_out_report() -> SetupReport {
@@ -319,7 +351,7 @@ fn specialists_are_let_use_a_provider_at_once_since_it_only_goes_last() {
     let _trace = tracing_guard();
     let mut rig = settings_with(left_out_report(), SettingsSection::Setup);
     assert!(rig.has_label("4 of 5 ready — let specialists use OpenRouter."));
-    assert!(rig.has_label(&Item::Specialists("openrouter").why()));
+    assert!(rig.has_label(&openrouter_item().why()));
     assert!(rig.has_label("Not allowed yet"));
     rig.click("Details");
     rig.harness.run();
@@ -382,15 +414,8 @@ fn details_never_list_shown_providers_as_missing_under_a_hidden_connection() {
 }
 
 #[test]
-fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
+fn the_specialists_row_shows_only_while_a_provider_is_left_out() {
     let _trace = tracing_guard();
-    let hidden = SetupReport {
-        specialists: vec![polywright_core::setup::SpecialistStanding {
-            provider: "meta".to_string(),
-            ..openrouter_left_out()
-        }],
-        ..ready_report()
-    };
     for preference in [
         ProviderPreference::Unknown,
         ProviderPreference::NotSetUp,
@@ -405,6 +430,13 @@ fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
         assert_eq!(rows(&setup).len(), 4);
         assert_eq!(summary(&rows(&setup)), ALL_SET);
     }
+    let hidden = SetupReport {
+        specialists: vec![polywright_core::setup::SpecialistStanding {
+            provider: "meta".to_string(),
+            ..openrouter_left_out()
+        }],
+        ..ready_report()
+    };
     assert_eq!(
         rows(&loaded(hidden)).len(),
         4,
@@ -414,7 +446,7 @@ fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
     rig.emit(Event::Setup(ready_report()));
     rig.harness.run();
     assert!(rig.has_label(ALL_SET));
-    assert!(!rig.has_label(&Item::Specialists("openrouter").title()));
+    assert!(!rig.has_label(&openrouter_item().title()));
 }
 
 #[test]

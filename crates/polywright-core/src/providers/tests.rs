@@ -53,6 +53,16 @@ fn a_sign_in_provider_connects_by_signing_in() {
 }
 
 #[test]
+fn a_hidden_provider_is_never_named_and_the_user_s_own_is_named_by_its_id() {
+    assert!(is_hidden("meta"));
+    assert!(!is_hidden("openrouter"));
+    assert!(!is_hidden("xai"));
+    assert_eq!(named("meta", "that provider"), "that provider");
+    assert_eq!(named("openrouter", "that provider"), "OpenRouter");
+    assert_eq!(named("acme", "that provider"), "acme");
+}
+
+#[test]
 fn the_sentence_names_only_shown_providers() {
     let text = connect_sentence();
     assert_eq!(

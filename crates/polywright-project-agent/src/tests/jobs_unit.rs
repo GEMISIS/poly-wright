@@ -18,7 +18,7 @@ use serde_json::json;
 use super::kinds::{artist, with_story};
 use super::routing::mine;
 use super::support::*;
-use crate::setup_flow::{NO_HOME, NO_JOBS};
+use crate::setup_flow::NO_JOBS;
 
 #[test]
 fn setup_graphs_pass_the_pinned_leviath_validator() {
@@ -147,12 +147,6 @@ fn nothing_is_carried_on_without_a_jobs_first_record_under_way() {
     homeless.agent = None;
     unit.service.begin_record(homeless);
     unit.service.advance_setup();
-    let args = crate::setup_flow::setup_args("coder", "t", String::new());
-    let coder = unit.rig.catalog.specialist("coder").cloned().unwrap();
-    assert_eq!(
-        unit.service.launch_part("p", args, coder, Vec::new()),
-        Err(NO_HOME.to_string())
-    );
     assert!(steps(&unit.events()).is_empty());
 }
 

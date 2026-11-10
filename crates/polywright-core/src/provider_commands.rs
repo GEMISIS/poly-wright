@@ -33,6 +33,17 @@ pub fn offered(provider: &str) -> Result<&'static ProviderEntry, String> {
     provider_view::offered(provider).ok_or_else(|| UNKNOWN_PROVIDER.to_string())
 }
 
+/// Whether specialists may be let use `provider`, or why a command may not
+/// name it: any provider Leviath may hold but a hidden one (or no name at
+/// all). One outside the catalog is the user's own, connected in Leviath
+/// themselves; Leviath answers whether it has anything set up for it.
+pub fn let_use_target(provider: &str) -> Result<(), String> {
+    match providers::is_hidden(provider) || provider.trim().is_empty() {
+        true => Err(UNKNOWN_PROVIDER.to_string()),
+        false => Ok(()),
+    }
+}
+
 /// The provider a key is for, and the key as pasted with its edges
 /// trimmed, or why it cannot be stored: an unknown provider, one that signs
 /// in instead, or something that is not a key.
@@ -103,7 +114,7 @@ pub fn leviath_keeps_key(entry: &ProviderEntry) -> String {
 /// Why specialists still cannot use `provider` after the user asked; a
 /// hidden provider is "your key".
 pub fn not_preferred(provider: &str) -> String {
-    let what = providers::display_name(provider).unwrap_or("your key");
+    let what = providers::named(provider, "your key");
     format!(
         "Leviath didn’t take the change, so specialists still can’t use {what}. Check Leviath, then try again."
     )
@@ -113,7 +124,7 @@ pub fn not_preferred(provider: &str) -> String {
 /// for it: the fix is connecting it, not checking Leviath. A hidden
 /// provider is "that provider".
 pub fn nothing_set_up(provider: &str) -> String {
-    let what = providers::display_name(provider).unwrap_or("that provider");
+    let what = providers::named(provider, "that provider");
     format!(
         "Leviath has nothing set up for {what} yet, so specialists can’t use it. Connect it first."
     )

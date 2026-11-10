@@ -260,8 +260,17 @@ impl Service {
         }
         self.refresh_setup();
         // The kinds are in: the agents are designed while the project is
-        // scaffolded and its panels are planned.
+        // scaffolded and its panels are planned. Set up through its jobs,
+        // the jobs are worked out beside the scaffolder: they read the
+        // kinds, the workflow and the agents, not the scaffold. (The
+        // scaffolder itself waits for the model: it is told the kinds'
+        // folders to keep out of, and its landing holds it to them.) With
+        // nothing to scaffold the interview ends now, and the jobs start in
+        // the Project Agent's conversation.
         self.start_agents(id, call, &args.agents);
+        if self.jobs_first() && scaffolds {
+            self.derive_jobs(id);
+        }
         if !scaffolds {
             self.progress(CreationStep::Scaffold, StepState::Skipped, None);
             let notice = format!(

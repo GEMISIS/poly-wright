@@ -592,7 +592,7 @@ impl Service {
             Some(read) => read?,
             None => self.snapshot()?,
         };
-        let unfit = self.unfit_marks();
+        let unfit = self.dispatch_unfit(&media);
         // A saved agent whose media stage names one provider's models gets
         // another's as fallbacks, and runs without those a run showed
         // can't do its purpose; the saved agent is left as it is.

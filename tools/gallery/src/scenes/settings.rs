@@ -107,6 +107,11 @@ pub fn scenes() -> Vec<Scene> {
             Launch::Project,
             settings_setup_left_out_adding,
         ),
+        Scene::app(
+            "settings-setup-left-out-elsewhere",
+            Launch::Project,
+            settings_setup_left_out_elsewhere,
+        ),
         Scene::app("settings-advanced", Launch::Project, settings_advanced),
         Scene::app(
             "checklist-compact-partial",
@@ -379,6 +384,22 @@ fn settings_setup_left_out_adding(stage: &mut Stage) {
     project(stage, fixtures::left_out_report());
     open(stage, SettingsSection::Setup);
     press(stage, "Let specialists use it", false);
+}
+
+/// Settings > Setup for a project whose Leviath holds an xAI key the user
+/// gave it themselves, left out of its provider order (the owner's config,
+/// 2026-11-10): xAI isn't one of PolyWright's providers, and its row is
+/// offered all the same, beside OpenRouter's.
+fn settings_setup_left_out_elsewhere(stage: &mut Stage) {
+    let report = SetupReport {
+        specialists: vec![
+            fixtures::left_out("openrouter", "OpenRouter"),
+            fixtures::left_out("xai", "xAI"),
+        ],
+        ..fixtures::ready_report()
+    };
+    project(stage, report);
+    open(stage, SettingsSection::Setup);
 }
 
 fn compact_left_out(stage: &mut Stage) {

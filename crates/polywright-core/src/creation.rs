@@ -50,10 +50,6 @@ pub enum FirstStep {
 pub enum CreationStep {
     /// Saving the project's configuration with its code.
     SaveConfig,
-    /// Measuring what each media model that has no record makes, one
-    /// sample each, so the model is designed within it. Reported only when
-    /// a model needs it.
-    MeasureMedia,
     /// Designing the project's model: its kinds, each part's contract and
     /// spec, and their links, as structured data.
     DesignModel,
@@ -105,6 +101,44 @@ pub struct CreationProgress {
     pub detail: Option<String>,
 }
 
+/// The steps a record written before 2026-11-10 may hold that no longer
+/// run: measuring the media models with a sample each. Each was over
+/// before anything after it ran, so it is read as done, and left out.
+const RETIRED_STEPS: [&str; 1] = ["measure_media"];
+
+/// One step's news as a record holds it, its step not read yet.
+#[derive(Deserialize)]
+struct KeptProgress {
+    /// The step's name.
+    step: String,
+    /// Where it stood.
+    state: StepState,
+    /// More about it.
+    detail: Option<String>,
+}
+
+/// Read a record's steps, leaving out the ones that no longer run
+/// ([`RETIRED_STEPS`]); any other name a step does not have is refused,
+/// naming it.
+fn read_steps<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<CreationProgress>, D::Error> {
+    let kept = Vec::<KeptProgress>::deserialize(deserializer)?;
+    let running = kept
+        .into_iter()
+        .filter(|one| !RETIRED_STEPS.contains(&one.step.as_str()));
+    running
+        .map(|one| {
+            let name = serde::de::value::StrDeserializer::<D::Error>::new(&one.step);
+            Ok(CreationProgress {
+                step: CreationStep::deserialize(name)?,
+                state: one.state,
+                detail: one.detail,
+            })
+        })
+        .collect()
+}
+
 /// The record's file, relative to `.polywright/`.
 pub const CREATION_FILE: &str = "local/creation.json";
 
@@ -140,6 +174,7 @@ pub struct CreationRecord {
     /// The Project Agent's conversation, once the interview has ended.
     pub agent: Option<ConversationId>,
     /// Each step's latest news, in the order the steps run.
+    #[serde(deserialize_with = "read_steps")]
     pub steps: Vec<CreationProgress>,
     /// The tasks setting up runs, by their part in it: [`SCAFFOLD_TASK`],
     /// [`PANELS_TASK`], and whatever parts later steps add.
@@ -308,6 +343,26 @@ mod tests {
         assert!(old.jobs_first);
         assert_eq!(old.steps.len(), 2);
         assert!(old.settled(CreationStep::SlicePlan));
+        // A record written while the media models were measured: that step
+        // is over and left out; the rest read as they were.
+        let measured: CreationRecord = serde_json::from_str(
+            r#"{"steps": [{"step": "save_config", "state": "done", "detail": null},
+                          {"step": "measure_media", "state": "running", "detail": "lyria-002"},
+                          {"step": "design_model", "state": "pending", "detail": null}]}"#,
+        )
+        .unwrap();
+        let steps: Vec<CreationStep> = measured.steps.iter().map(|known| known.step).collect();
+        assert_eq!(steps, [CreationStep::SaveConfig, CreationStep::DesignModel]);
+        let unknown = r#"{"steps": [{"step": "nothing_like_it", "state": "done"}]}"#;
+        let error = serde_json::from_str::<CreationRecord>(unknown).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown variant `nothing_like_it`, expected one of"),
+            "{error}"
+        );
+        // A step that is no step at all is refused too.
+        assert!(serde_json::from_str::<CreationRecord>(r#"{"steps": [1]}"#).is_err());
         let offered = CreationRecord {
             first_step: Some(FirstStep::Offered {
                 question: QuestionId("q_2".to_string()),

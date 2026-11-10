@@ -185,13 +185,6 @@ fn a_provider_that_is_not_set_up_is_never_added() {
     assert_eq!(after(&["openai"], "anthropic", &["openai"], "codex"), None);
 }
 
-#[test]
-fn a_hidden_provider_is_never_named_in_a_refusal() {
-    assert_eq!(named("meta"), "that provider");
-    assert_eq!(named("openrouter"), "OpenRouter");
-    assert_eq!(named("acme"), "acme");
-}
-
 // ─── reading ─────────────────────────────────────────────────────────────────
 
 #[tokio::test]

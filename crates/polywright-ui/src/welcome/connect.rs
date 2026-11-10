@@ -399,10 +399,13 @@ fn specialist(
     let Some(preference) = standing.standing.left_out() else {
         return;
     };
-    let Some(name) = providers::display_name(&standing.provider) else {
-        return;
-    };
+    // The report holds no hidden provider (a guard all the same); one
+    // outside the catalog is the user's own, by Leviath's name.
     let id = standing.provider.as_str();
+    if providers::is_hidden(id) {
+        return;
+    }
+    let name = standing.name.as_str();
     let title = format!("Specialists can’t use {name} yet");
     let body = format!(
         "{name} isn’t in your Leviath provider list yet. Adding it puts it last, so your \

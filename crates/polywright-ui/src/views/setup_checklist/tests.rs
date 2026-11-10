@@ -12,7 +12,10 @@ fn the_agents_row_sends_the_user_to_review_them() {
 
 #[test]
 fn a_specialists_row_names_its_provider() {
-    let item = Item::Specialists("openrouter");
+    let item = Item::Specialists {
+        id: "openrouter".to_string(),
+        name: "OpenRouter".to_string(),
+    };
     assert_eq!(item.title(), "Specialists on OpenRouter");
     assert_eq!(item.action(), SPECIALISTS_ACTION);
     assert_eq!(item.step(), "let specialists use OpenRouter.");
@@ -20,11 +23,7 @@ fn a_specialists_row_names_its_provider() {
         item.why()
             .starts_with("Specialists can’t use OpenRouter yet")
     );
-    assert_eq!(
-        name_of("meta"),
-        "your provider",
-        "a hidden provider is never named"
-    );
+    assert!(item.confirmation().is_none());
 }
 
 #[test]

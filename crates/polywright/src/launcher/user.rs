@@ -266,7 +266,7 @@ impl Launcher {
     /// in Leviath's provider order: add it to the end, and report, with a
     /// refusal about the provider when Leviath did not take it.
     pub(super) fn let_specialists_use(&self, provider: &str) -> Vec<LauncherEvent> {
-        if let Err(refusal) = or_refuse(commands::offered(provider), provider) {
+        if let Err(refusal) = or_refuse(commands::let_use_target(provider), provider) {
             return refusal;
         }
         commands::offer_and_recheck(&LauncherOps(self), None);

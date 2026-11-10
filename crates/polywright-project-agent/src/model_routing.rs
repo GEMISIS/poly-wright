@@ -13,6 +13,7 @@ use std::sync::Arc;
 use polywright_core::MARKER_DIR;
 use polywright_core::capability::resolve::{Catalog, Scope, StageNeed};
 use polywright_core::capability::routing::{self, RetiredRule, Routed, UnfitMarks};
+use polywright_core::capability::tools_refused;
 use polywright_core::capability::{CapabilityStatus, ContentNeed};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 
@@ -43,6 +44,15 @@ impl Service {
             self.warn(problem);
             UnfitMarks::default()
         })
+    }
+
+    /// What a dispatch orders the models of `needs`' stages by: the
+    /// project's unfit marks, with each model whose provider refused the
+    /// tools a media stage sends, on this machine, marked until that lapses
+    /// ([`polywright_core::capability::tools_refused`]).
+    pub(crate) fn dispatch_unfit(&self, needs: &[StageNeed]) -> UnfitMarks {
+        let refused = self.user_settings().tools_refused;
+        tools_refused::as_marks(&refused, needs, self.unfit_marks(), chrono::Utc::now())
     }
 
     /// Change the unfit marks with `change` and save them.
