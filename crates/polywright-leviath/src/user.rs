@@ -61,8 +61,8 @@ pub fn share_key_now(
 
 /// Add `provider` to the end of Leviath's provider order through a
 /// settings server, unless it is already anywhere in it or is not set up
-/// (see [`crate::preference::append`]). Says where it stands, and what was
-/// added.
+/// (an empty order with another default that is set up becomes that
+/// default, then this provider). Says where it stands, and what was added.
 pub async fn append_provider(
     lev: Option<&Path>,
     parts: &LeviathParts,
