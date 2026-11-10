@@ -926,6 +926,23 @@ async fn web_tools_missing_or_out_of_date_are_planned() {
 }
 
 #[tokio::test]
+async fn the_web_tools_are_ready_once_both_are_installed_in_any_version() {
+    let (mock, client) = mock().await;
+    mock.on(
+        "PolywrightBundledTools",
+        bundled(&[("web_search", true, false), ("web_fetch", true, true)]),
+    )
+    .on(
+        "PolywrightBundledTools",
+        bundled(&[("web_search", true, true), ("web_fetch", false, false)]),
+    );
+    assert_eq!(web_tools_installed(&client, T).await, Ok(true));
+    assert_eq!(web_tools_installed(&client, T).await, Ok(false));
+    let (_mock, client) = self::mock().await;
+    assert!(web_tools_installed(&client, T).await.is_err());
+}
+
+#[tokio::test]
 async fn web_tools_this_leviath_does_not_ship_are_refused() {
     let (mock, client) = mock().await;
     mock.on(

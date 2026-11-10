@@ -554,6 +554,10 @@ pub trait Backend: Send + Sync {
         &self,
         brave_key: Option<Secret>,
     ) -> BoxFuture<'_, Result<(), BackendError>>;
+    /// Whether the web search and fetch tools are installed for every
+    /// agent: what the user's consent to web research left behind, and
+    /// what a graph naming them needs to start.
+    fn web_tools_ready(&self) -> BoxFuture<'_, Result<bool, BackendError>>;
     /// Check a specialist's run graph without starting anything: the
     /// problems a spawn of it would be refused for, in plain words; empty
     /// when it is valid.

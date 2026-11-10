@@ -459,6 +459,8 @@ impl Service {
             route
                 .tried
                 .push(format!("You added {named} to the project."));
+            let scouting = crate::limit_scout::Scouting::design(kinds);
+            self.scout_limits(&route.conversation, scouting);
         }
         let route = Route {
             step: Step::Resumed { task: None },

@@ -99,6 +99,8 @@ pub enum FakeBackendCall {
         /// The key.
         brave_key: Option<Secret>,
     },
+    /// `web_tools_ready`.
+    WebToolsReady,
     /// `validate_graph`, with the graph.
     ValidateGraph(serde_json::Value),
     /// `mcp_servers`.
@@ -225,6 +227,7 @@ struct Replies {
     sign_out: VecDeque<DoneReply>,
     states: VecDeque<StatesReply>,
     install: VecDeque<DoneReply>,
+    web_ready: VecDeque<Result<bool, BackendError>>,
     validate: VecDeque<IssuesReply>,
     mcp: VecDeque<McpServersReply>,
     mime_rows: VecDeque<MimeRowsReply>,
@@ -359,6 +362,13 @@ impl FakeBackend {
     /// Queue an answer to `install_web_tools`.
     pub fn on_install_web_tools(&self, reply: DoneReply) -> &Self {
         self.replies().install.push_back(reply);
+        self
+    }
+
+    /// Queue an answer to `web_tools_ready`, which answers `false` until
+    /// one is queued.
+    pub fn on_web_tools_ready(&self, reply: Result<bool, BackendError>) -> &Self {
+        self.replies().web_ready.push_back(reply);
         self
     }
 
@@ -685,6 +695,12 @@ impl Backend for FakeBackend {
     fn install_web_tools(&self, brave_key: Option<Secret>) -> BoxFuture<'_, DoneReply> {
         self.record(FakeBackendCall::InstallWebTools { brave_key });
         let reply = next(&mut self.replies().install, Ok(()));
+        Box::pin(async move { reply })
+    }
+
+    fn web_tools_ready(&self) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.record(FakeBackendCall::WebToolsReady);
+        let reply = next(&mut self.replies().web_ready, Ok(false));
         Box::pin(async move { reply })
     }
 

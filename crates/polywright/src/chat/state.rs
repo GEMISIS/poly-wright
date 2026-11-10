@@ -492,6 +492,7 @@ impl ChatState {
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
             | Event::AgentBlueprints { .. }
+            | Event::MediaLimits { .. }
             | Event::TaskTakesMessages { .. }
             | Event::TaskAgents { .. }
             | Event::AgentDetail { .. }

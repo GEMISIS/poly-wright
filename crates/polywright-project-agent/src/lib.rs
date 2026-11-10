@@ -91,6 +91,7 @@ mod laid_out;
 mod land;
 mod ledger;
 mod leviath_agents;
+mod limit_scout;
 mod limits;
 mod live_gpu;
 mod live_view;

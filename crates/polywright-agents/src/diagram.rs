@@ -22,6 +22,7 @@ pub fn agents() -> Vec<SpecialistDefinition> {
     let mut all = catalog.specialists;
     all.push(catalog.agent_creator);
     all.push(catalog.provider_scout);
+    all.push(catalog.limit_scout);
     all.push(catalog.bug_filer);
     all.push(catalog.conflict_resolver);
     all.push(catalog.project_explorer);

@@ -101,6 +101,7 @@ fn shipped(catalog: &AgentCatalog) -> Vec<(&SpecialistDefinition, bool)> {
         [
             &catalog.agent_creator,
             &catalog.provider_scout,
+            &catalog.limit_scout,
             &catalog.bug_filer,
             &catalog.conflict_resolver,
             &catalog.project_explorer,

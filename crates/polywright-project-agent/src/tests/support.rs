@@ -499,6 +499,7 @@ fn shipped_graph(id: &str) -> Option<Value> {
     let own = [
         catalog.agent_creator,
         catalog.provider_scout,
+        catalog.limit_scout,
         catalog.bug_filer,
         catalog.conflict_resolver,
         catalog.project_explorer,
@@ -842,6 +843,9 @@ impl Backend for TestBackend {
         brave_key: Option<Secret>,
     ) -> BoxFuture<'_, Result<(), BackendError>> {
         self.inner.install_web_tools(brave_key)
+    }
+    fn web_tools_ready(&self) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.inner.web_tools_ready()
     }
     fn validate_graph(&self, graph: Value) -> BoxFuture<'_, Result<Vec<String>, BackendError>> {
         self.inner.validate_graph(graph)
@@ -1318,6 +1322,7 @@ pub(crate) fn catalog() -> AgentCatalog {
         ],
         agent_creator: specialist("agent-creator", true),
         provider_scout: specialist("provider-scout", true),
+        limit_scout: specialist("limit-scout", true),
         bug_filer: SpecialistDefinition {
             graph: json!({"stages": [
                 {"name": BUG_FILER_STAGE, "tools": ["context_append"]},

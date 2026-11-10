@@ -460,11 +460,13 @@ impl Service {
     /// The request is met: close it, and start the dispatch it held, routed
     /// to `route`.
     fn resolve(self: &Arc<Self>, request: &CapabilityRequestId, route: ModelRoute) {
-        let held = self
-            .state()
-            .capabilities
-            .remove(request)
-            .and_then(|closed| closed.held);
+        let closed = self.state().capabilities.remove(request);
+        let held = closed.map(|closed| {
+            let chosen = crate::limit_scout::Scouting::chosen(&route.model, &closed.needs);
+            self.scout_limits(&closed.conversation, chosen);
+            closed.held
+        });
+        let held = held.flatten();
         self.emit(Event::CapabilityResolved {
             request: request.clone(),
             route: route.clone(),

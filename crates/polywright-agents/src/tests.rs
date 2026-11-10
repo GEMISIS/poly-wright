@@ -1411,6 +1411,7 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
         },
         (PROJECT_EXPLORER_ID, "explore") => setup(Open, None, "medium"),
         (PROJECT_EXPLORER_ID, "map") => setup(Defined, None, "low"),
+        (LIMIT_SCOUT_ID, "research" | "report") => setup(Fast, None, "low"),
         (PROVIDER_SCOUT_ID, "research") => setup(Open, None, "medium"),
         // Its report can carry a whole provider script the user then runs.
         (PROVIDER_SCOUT_ID, "report") => setup(Defined, None, "medium"),
@@ -2113,6 +2114,7 @@ fn every_choice_between_stages_falls_back_forward() {
     let internal = [
         &catalog.agent_creator,
         &catalog.provider_scout,
+        &catalog.limit_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
         &catalog.conflict_resolver,
@@ -2174,6 +2176,7 @@ fn every_name_shown_to_people_is_ascii() {
     for s in catalog.specialists.iter().chain([
         &catalog.agent_creator,
         &catalog.provider_scout,
+        &catalog.limit_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
         &catalog.conflict_resolver,
@@ -2369,6 +2372,7 @@ fn the_creator_and_the_scout_are_well_formed_and_answer_in_json() {
     let answers = [
         (creator, tools::specialist_draft()),
         (scout, tools::scout_report()),
+        (&catalog.limit_scout, specialists::limit_report()),
         (filer, tools::bug_filed()),
     ];
     for (s, schema) in answers {
@@ -3000,6 +3004,51 @@ fn the_working_agents_report_what_they_changed_beyond_their_focus() {
 }
 
 #[test]
+fn the_limit_scout_reads_the_provider_s_documentation_and_says_unknown() {
+    let catalog = catalog();
+    let scout = &catalog.limit_scout;
+    assert_eq!(scout.id, LIMIT_SCOUT_ID);
+    assert!(scout.read_only);
+    assert_eq!(catalog.specialist(LIMIT_SCOUT_ID), None, "not dispatchable");
+    let graph = &scout.graph;
+    let research = &stages(graph)[0];
+    assert_eq!(graph["entry"], research["name"]);
+    let tools = tools_of(research);
+    assert!(tools.contains(&"web_search") && tools.contains(&"web_fetch"));
+    assert_eq!(graph["tool_permissions"]["web_search"], "allow");
+    assert_eq!(graph["tool_permissions"]["shell"], "deny");
+    let inputs: Vec<&str> = graph["inputs"]
+        .as_array()
+        .expect("inputs")
+        .iter()
+        .map(|i| i["name"].as_str().expect("a name"))
+        .collect();
+    assert_eq!(inputs, ["task", AUTONOMY_INPUT]);
+    let words = |stage: &Value| {
+        let prompt = stage["system_prompt"].as_str().expect("a prompt");
+        prompt.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let research = words(research);
+    for phrase in [
+        "maximum length of audio or video",
+        "per request",
+        "provider's own documentation first",
+        "\"unknown\" is the right answer",
+        "never a guess",
+    ] {
+        assert!(research.contains(phrase), "research says {phrase:?}");
+    }
+    let report = words(terminal(graph));
+    for field in ["model:", "seconds:", "source_url:", "confidence:", "notes:"] {
+        assert!(report.contains(field), "report names {field}");
+    }
+    assert_eq!(
+        terminal(graph)["output"]["schema"]["required"],
+        json!(["model", "source_url", "confidence", "notes"])
+    );
+}
+
+#[test]
 fn the_scout_searches_the_web_and_prefers_what_already_exists() {
     let catalog = catalog();
     let graph = &catalog.provider_scout.graph;
@@ -3126,6 +3175,7 @@ fn every_graph(catalog: &AgentCatalog) -> Vec<&SpecialistDefinition> {
     all.extend([
         &catalog.agent_creator,
         &catalog.provider_scout,
+        &catalog.limit_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
         &catalog.job_deriver,
@@ -3362,6 +3412,7 @@ fn every_task_graph(catalog: &AgentCatalog) -> Vec<(&str, &Value)> {
     for helper in [
         &catalog.agent_creator,
         &catalog.provider_scout,
+        &catalog.limit_scout,
         &catalog.bug_filer,
         &catalog.project_explorer,
         &catalog.conflict_resolver,

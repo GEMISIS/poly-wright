@@ -630,6 +630,19 @@ pub async fn plan_web_tools(
     Ok(plan)
 }
 
+/// Whether every one of [`WEB_TOOL_NAMES`] is installed for every agent,
+/// in whatever version: what a graph naming them needs to start.
+pub async fn web_tools_installed(client: &Client, timeout: Duration) -> Result<bool, BackendError> {
+    let found: BundledToolsData = ask(client, BUNDLED_TOOLS, json!({}), timeout).await?;
+    let installed = |name: &str| {
+        found
+            .bundled_tools
+            .iter()
+            .any(|tool| tool.name == name && tool.is_installed)
+    };
+    Ok(WEB_TOOL_NAMES.iter().all(|name| installed(name)))
+}
+
 /// Install `plan`'s tools for every agent through `admin`, each from
 /// Leviath's own copy. One that does not compile is refused with the
 /// compiler's words.

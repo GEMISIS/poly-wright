@@ -60,6 +60,11 @@ pub struct AgentCatalog {
     /// The provider scout: researches the web for a model that handles some
     /// content, once the user agrees. Not dispatchable itself.
     pub provider_scout: SpecialistDefinition,
+    /// The limit scout: looks up, with the user's consent to web research,
+    /// the most audio or video a media model makes per request, in its
+    /// documentation. Not dispatchable itself; a project's design starts
+    /// it in the background.
+    pub limit_scout: SpecialistDefinition,
     /// The bug filer: files a bug report the user confirmed on PolyWright's
     /// repository, through the task runner's GitHub tools. Not dispatchable
     /// itself; `Command::FileBugReport` starts it.
@@ -95,7 +100,7 @@ impl AgentCatalog {
 
     /// The built-in specialists that run on a backend, each once: the
     /// dispatchable ones, then the agent creator, the provider scout, the
-    /// bug filer, the conflict resolver, the job deriver and the model
+    /// limit scout, the bug filer, the conflict resolver, the job deriver and the model
     /// designer. A specialist with no graph (`null`) is left out, and so is
     /// the project explorer, whose graph is sized to each project as it
     /// starts, so it always runs inline.
@@ -104,6 +109,7 @@ impl AgentCatalog {
         all.extend([
             &self.agent_creator,
             &self.provider_scout,
+            &self.limit_scout,
             &self.bug_filer,
             &self.conflict_resolver,
             &self.job_deriver,
@@ -209,6 +215,7 @@ mod tests {
             specialists: vec![specialist("coder", false), specialist("investigator", true)],
             agent_creator: specialist("agent-creator", true),
             provider_scout: specialist("provider-scout", true),
+            limit_scout: specialist("limit-scout", true),
             bug_filer: specialist("bug-filer", true),
             conflict_resolver: specialist("conflict_resolver", false),
             project_explorer: specialist("project-explorer", true),
@@ -264,6 +271,7 @@ mod tests {
                 "investigator",
                 "agent-creator",
                 "provider-scout",
+                "limit-scout",
                 "bug-filer",
                 "conflict_resolver",
                 "job-deriver",
@@ -276,7 +284,7 @@ mod tests {
         let mut catalog = catalog();
         catalog.specialists[1].graph = serde_json::json!({"nodes": [null]});
         let shipped = catalog.blueprints("1.2.3");
-        assert_eq!(shipped.len(), 7);
+        assert_eq!(shipped.len(), 8);
         let coder = catalog.shipped("coder", "1.2.3").expect("the coder ships");
         assert_eq!(coder.name, "polywright-coder");
         assert_eq!(coder.agent, "coder");

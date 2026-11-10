@@ -250,6 +250,8 @@ impl Service {
         proposal: Proposal,
     ) {
         let scaffolds = proposal.scaffolds();
+        let scouting = crate::limit_scout::Scouting::design(&proposal.args.kinds);
+        self.scout_limits(id, scouting);
         let args = proposal.args;
         // Set up through its jobs, the panels wait for the jobs; otherwise
         // their designer starts once the scaffold lands.

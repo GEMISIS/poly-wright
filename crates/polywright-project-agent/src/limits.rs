@@ -109,11 +109,13 @@ impl Service {
     }
 
     /// The known limits as the model designer is told them:
-    /// `{"<model>": {"seconds": <the most it made>}}`.
+    /// `{"<model>": {"seconds": <the most it is known to make>}}`, a
+    /// documented limit or a correction counted as a shortfall is
+    /// ([`polywright_core::capability::limits::Observed::limit`]).
     pub(crate) fn known_limits(&self) -> Value {
         let limits = self.user_settings().limits;
         let known = limits.iter().filter_map(|(model, seen)| {
-            let seconds = seen.made()?;
+            let seconds = seen.limit()?;
             Some((model.clone(), json!({"seconds": seconds})))
         });
         Value::Object(known.collect())
