@@ -303,27 +303,28 @@ pub const MAX_ERROR_CHARS: usize = 300;
 
 /// What an engine's exit report starts with, in lower case: Godot's
 /// `Resource still in use: res://a.mp3 (AudioStreamMP3)`, `Leaked
-/// instance: AudioStreamPlaybackMP3:-92` and `Orphan StringName: ...`, and
-/// Unity's `Cleaning up leaked objects in scene ...`. A prefix, so a line
+/// instance: AudioStreamPlaybackMP3:-92`, and Unity's `Cleaning up leaked
+/// objects in scene ...`. A prefix, so a line
 /// that only mentions one (`Leaked instances: 0`) is not a report.
-pub const EXIT_NOTICE_STARTS: [&str; 4] = [
+pub const EXIT_NOTICE_STARTS: [&str; 3] = [
     "resource still in use:",
     "leaked instance:",
     "cleaning up leaked objects",
-    "orphan stringname",
 ];
 
 /// What an engine's exit report says anywhere in a line, in lower case:
 /// Godot's `ERROR: 1 resources still in use at exit.`, `WARNING:
 /// ObjectDB instances leaked at exit`, `WARNING: 2 RIDs of type "Texture"
-/// were leaked at exit` and `N unreferenced StringNames remain`, Unity's
+/// were leaked at exit`, `WARNING: Orphan StringName: ...` and `N
+/// unreferenced StringNames remain`, Unity's
 /// `Some objects were not cleaned up when closing the scene`, and
 /// LeakSanitizer's `SUMMARY: LeakSanitizer: detected memory leaks`.
-pub const EXIT_NOTICE_HAS: [&str; 6] = [
+pub const EXIT_NOTICE_HAS: [&str; 7] = [
     "resources still in use at exit",
     "instances leaked at exit",
     "were leaked at exit",
     "unreferenced stringnames remain",
+    "orphan stringname",
     "were not cleaned up when closing the scene",
     "leaksanitizer: detected memory leaks",
 ];
