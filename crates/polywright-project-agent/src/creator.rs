@@ -16,8 +16,11 @@
 //! that does not land at once says why on its step. Once the
 //! scaffolder finishes (or at once, with nothing to scaffold) the interview
 //! ends and a fresh Project Agent conversation opens on its workspace
-//! generation ([`crate::generate`]), with a notice that says how setting up
-//! went.
+//! generation ([`crate::generate`]), with a notice that says how the
+//! scaffold went and that the agents and panels are still on their way.
+//! That the project is set up is said only once they are all over
+//! ([`crate::setup_agents`]): in the live setup run of 2026-11-10 the
+//! scaffolder's "is set up" came while three agent creators still ran.
 //!
 //! A step that fails after the configuration is saved does not stop the
 //! rest: the project exists by then, so it still opens, with the failure
@@ -44,6 +47,7 @@ use crate::context;
 use crate::conversation::{Purpose, new_message};
 use crate::generate::{Designer, Generation, NO_PANELS_MADE, starting_request};
 use crate::service::{Service, State};
+use crate::setup_agents::STILL_SETTING_UP;
 use crate::starting::{FIX_PROPOSAL, workflow_words};
 use crate::turn::conversation;
 
@@ -275,10 +279,7 @@ impl Service {
         }
         if !scaffolds {
             self.progress(CreationStep::Scaffold, StepState::Skipped, None);
-            let notice = format!(
-                "{} is set up. Tell the Project Agent what to work on next.",
-                args.name
-            );
+            let notice = crate::setup_agents::saved_notice(&args.name);
             let notice = (notice, NoticeTone::Success);
             return self.close_interview(id, call, SET_UP.to_string(), false, notice);
         }
@@ -313,8 +314,8 @@ impl Service {
         let failed = StepState::Failed(SCAFFOLD_NOT_STARTED.to_string());
         self.progress(CreationStep::Scaffold, failed, Some(problem.clone()));
         let notice = format!(
-            "{} is set up, but its starting setup couldn't be created because project setup \
-             could not start. Ask the Project Agent to set it up when you're ready.",
+            "{}'s starting setup couldn't be created because project setup could not start. \
+             Ask the Project Agent to set it up when you're ready. {STILL_SETTING_UP}",
             args.name
         );
         let result = format!(
@@ -362,7 +363,8 @@ impl Service {
         let notice = match landed {
             Some(Ok(())) => {
                 self.progress(CreationStep::Scaffold, StepState::Done, None);
-                let notice = format!("{name} is set up. Its starting setup is in your project.");
+                let notice =
+                    format!("{name}'s starting setup is in your project. {STILL_SETTING_UP}");
                 (notice, NoticeTone::Success)
             }
             Some(Err(reason)) => {
@@ -370,8 +372,8 @@ impl Service {
                 self.progress(CreationStep::Scaffold, StepState::Done, Some(waiting));
                 let reason = reason.trim_end_matches('.');
                 let notice = format!(
-                    "{name} is set up, but its starting setup hasn't fully landed yet: \
-                     {reason}. Its card shows what is left."
+                    "{name}'s starting setup hasn't fully landed yet: {reason}. Its card shows \
+                     what is left. {STILL_SETTING_UP}"
                 );
                 (notice, NoticeTone::Warning)
             }
@@ -382,10 +384,7 @@ impl Service {
                     StepState::Failed(SCAFFOLD_FAILED.to_string()),
                     Some(label.clone()),
                 );
-                let notice = format!(
-                    "{name} is set up; its project setup task {label}. Tell the Project Agent \
-                     what to work on next."
-                );
+                let notice = format!("{name}'s project setup task {label}. {STILL_SETTING_UP}");
                 (notice, NoticeTone::Warning)
             }
         };

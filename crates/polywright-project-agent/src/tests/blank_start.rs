@@ -235,6 +235,10 @@ fn jobs_in_after_the_scaffold_are_told_in_the_project_agent_s_conversation() {
     let told = card_of(&mut h, &deriver);
     assert_eq!(told, home);
     assert_ne!(told, creator);
+    // The card is posted before the jobs are taken in and saved.
+    wait_until("the jobs saved", &mut || {
+        h.rig.store.inner.load_jobs().unwrap().is_some()
+    });
     let saved = h.rig.store.inner.load_jobs().unwrap().unwrap();
     assert!(
         saved.seen.agents.contains(&"tuner".to_string()),

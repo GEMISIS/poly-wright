@@ -50,6 +50,7 @@ use polywright_core::capability::limits::{Ceilings, ceiling_of};
 use polywright_core::capability::routing::UnfitMarks;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::{ConversationKind, MessageContent, NoticeTone, Role};
+use polywright_core::creation::AgentOutcome;
 use polywright_core::kind::{
     ContractRef, DEFAULT_LAYOUT_FILE, KindCatalog, KindDef, KindId, KindRef, Layout, PartSlot,
     RefDef, adopt, contracts, lint,
@@ -356,6 +357,7 @@ impl Service {
         agents: &[ProposedAgent],
     ) {
         let creator = self.catalog.agent_creator.clone();
+        self.agents_starting(agents);
         for agent in agents {
             let args = DispatchArgs {
                 specialist: creator.id.clone(),
@@ -390,6 +392,8 @@ impl Service {
                      design it when you're ready.",
                     agent.name
                 ));
+                let why = format!("its agent creator couldn't start: {problem}");
+                self.agent_came_out(&agent.id, AgentOutcome::Failed(why));
             }
         }
     }
@@ -428,15 +432,15 @@ impl Service {
         };
         let mut state = self.state();
         state.starting_agents.remove(&agent.id);
+        // The advice to call create_specialist again is the Project
+        // Agent's: the user is told what failed, and the setup card offers
+        // Try again ([`crate::setup_agents`]).
+        let said = crate::setup_agents::without_retry(&output);
         if is_error {
-            let why = (agent.name.clone(), output.trim().to_string());
+            let why = (agent.name.clone(), said.clone());
             state.failed_agents.insert(agent.id.clone(), why);
             let id = self.design_home(&state, caller);
-            let text = format!(
-                "The {} agent couldn't be set up: {}",
-                agent.name,
-                output.trim()
-            );
+            let text = format!("The {} agent couldn't be set up: {said}", agent.name);
             let notice = MessageContent::Notice {
                 text,
                 tone: NoticeTone::Warning,
@@ -445,6 +449,7 @@ impl Service {
             self.post(&id, conversation, Role::System, notice);
         }
         drop(state);
+        self.starting_agent_ended(agent, &said, is_error);
     }
 
     /// Why the agent `agent` can't start yet, when it is one the project is

@@ -229,6 +229,7 @@ fn every_event_reaches_its_part_of_the_model() {
                 step: CreationStep::Panels,
                 state: StepState::Running,
                 detail: None,
+                retries: Vec::new(),
             }),
             Event::CreationFinished {
                 conversation: conv(),

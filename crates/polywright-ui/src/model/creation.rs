@@ -38,6 +38,7 @@ pub(crate) fn step_label(step: CreationStep) -> &'static str {
         CreationStep::SaveConfig => "Save project configuration",
         CreationStep::DesignModel => "Design the model",
         CreationStep::ReviewModel => "Review the model",
+        CreationStep::Agents => "Set up the agents",
         CreationStep::Scaffold => "Set up the project",
         CreationStep::SlicePlan => "Plan a working slice",
         CreationStep::ApproveSlice => "Approve the slice and its cost",
@@ -55,6 +56,7 @@ pub(crate) fn step_now(step: CreationStep) -> &'static str {
         CreationStep::SaveConfig => "Saving",
         CreationStep::DesignModel => "Designing the model",
         CreationStep::ReviewModel => "Reviewing the model",
+        CreationStep::Agents => "Setting up agents",
         CreationStep::Scaffold => "Starting setup",
         CreationStep::SlicePlan => "Planning the slice",
         CreationStep::ApproveSlice => "Approving the slice",
@@ -84,6 +86,7 @@ pub(crate) fn phase_of(step: CreationStep) -> Phase {
         CreationStep::SaveConfig
         | CreationStep::DesignModel
         | CreationStep::ReviewModel
+        | CreationStep::Agents
         | CreationStep::Scaffold => Phase::Design,
         // The slice steps are legacy: a record written before 2026-11 may
         // still report them.
@@ -166,10 +169,16 @@ impl Creation {
     }
 
     /// Setting up was picked back up after a restart, by the creator in
-    /// `mode`, as far as `steps` say.
-    pub(crate) fn resumed(&mut self, mode: CreatorMode, steps: Vec<CreationProgress>) {
+    /// `mode`, as far as `steps` say, and `finished` when it was over but
+    /// left agents to try again.
+    pub(crate) fn resumed(
+        &mut self,
+        mode: CreatorMode,
+        steps: Vec<CreationProgress>,
+        finished: bool,
+    ) {
         self.resumed = Some(mode);
-        self.finished = false;
+        self.finished = finished;
         for step in steps {
             self.progressed(step);
         }
@@ -236,6 +245,18 @@ impl Creation {
     pub(crate) fn doing_in(&self, step: CreationStep) -> Option<&Doing> {
         self.doing.get(&step)
     }
+
+    /// The user pressed Try again on the agent `id`: its button goes until
+    /// the Agents step reports again.
+    pub(crate) fn retrying(&mut self, id: &str) {
+        let agents = self
+            .steps
+            .iter_mut()
+            .filter(|known| known.step == CreationStep::Agents);
+        for known in agents {
+            known.retries.retain(|retry| retry.id != id);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -247,6 +268,7 @@ mod tests {
             step,
             state,
             detail: None,
+            retries: Vec::new(),
         }
     }
 
@@ -431,9 +453,13 @@ mod tests {
         creation.resumed(
             CreatorMode::ExistingProject,
             vec![progress(CreationStep::SaveConfig, StepState::Done)],
+            false,
         );
         assert_eq!(creation.resumed, Some(CreatorMode::ExistingProject));
         assert!(creation.under_way());
         assert_eq!(creation.steps.len(), 1);
+        // One over but with agents to try again stays over.
+        creation.resumed(CreatorMode::NewProject, Vec::new(), true);
+        assert!(creation.finished);
     }
 }

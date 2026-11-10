@@ -122,6 +122,10 @@ pub(crate) struct State {
     /// The designs whose run was stopped for its refusals, by their key:
     /// what its task fails with ([`crate::design_check`]).
     pub(crate) refused_designs: BTreeMap<String, String>,
+    /// The problems each design's latest refusal listed, by its key, until
+    /// its task ends: a run that ends without a design says them
+    /// ([`crate::design_check`]).
+    pub(crate) last_refusals: BTreeMap<String, Vec<String>>,
     /// The creator interviews whose proposal was already sent back once
     /// about a kind kept as free text where a structured format fits
     /// ([`crate::starting::Service::format_advice`]): the second proposal
@@ -562,6 +566,9 @@ impl Service {
                 }));
             }
             Command::DeclineSpecialist(proposal) => self.decline_specialist(&proposal),
+            Command::RetrySetupAgent(agent) => {
+                self.spawn(Box::new(move |service| service.retry_setup_agent(&agent)));
+            }
             Command::ConnectProvider { request, how, key } => {
                 self.connect_provider(request, how, key);
             }
@@ -619,12 +626,13 @@ impl Service {
     /// Report a step of setting the project up, record it, and log how
     /// long it took once it is over.
     pub(crate) fn progress(&self, step: CreationStep, state: StepState, detail: Option<String>) {
-        self.time_step(step, &state);
-        let progress = CreationProgress {
-            step,
-            state,
-            detail,
-        };
+        self.report_step(CreationProgress::new(step, state, detail));
+    }
+
+    /// [`Service::progress`], with the whole news: what can be tried again
+    /// besides.
+    pub(crate) fn report_step(&self, progress: CreationProgress) {
+        self.time_step(progress.step, &progress.state);
         self.change_record(&mut |record| record.progressed(progress.clone()));
         self.emit(Event::CreationProgress(progress));
     }

@@ -97,6 +97,7 @@ fn setting_up(stage: &mut Stage) {
             step,
             state,
             detail: None,
+            retries: Vec::new(),
         }));
     }
     stage.emit(Event::CreationDoing {

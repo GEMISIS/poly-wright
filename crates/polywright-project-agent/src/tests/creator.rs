@@ -76,6 +76,7 @@ pub(crate) fn step(step: CreationStep, state: StepState, detail: Option<&str>) -
         step,
         state,
         detail: detail.map(str::to_string),
+        retries: Vec::new(),
     }
 }
 
@@ -420,7 +421,10 @@ fn an_accepted_proposal_creates_and_scaffolds_the_project() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. Its starting setup is in your project.".to_string(),
+            text: format!(
+                "Todo's starting setup is in your project. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Success,
         }
     );
@@ -751,9 +755,11 @@ fn a_scaffolder_that_cannot_start_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         shown[0].content,
         MessageContent::Notice {
-            text: "Todo is set up, but its starting setup couldn't be created because project \
-                   setup could not start. Ask the Project Agent to set it up when you're ready."
-                .to_string(),
+            text: format!(
+                "Todo's starting setup couldn't be created because project setup could not \
+                 start. Ask the Project Agent to set it up when you're ready. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Warning,
         }
     );
@@ -794,10 +800,10 @@ fn a_scaffolder_that_fails_fails_its_step_and_the_project_still_opens() {
     assert_eq!(
         messages[0].content,
         MessageContent::Notice {
-            text:
-                "Todo is set up; its project setup task failed: npm is missing. Tell the Project \
-                   Agent what to work on next."
-                    .to_string(),
+            text: format!(
+                "Todo's project setup task failed: npm is missing. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Warning,
         }
     );
@@ -837,10 +843,19 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
     assert_eq!(
         shown[0].content,
         MessageContent::Notice {
-            text: "Todo is set up. Tell the Project Agent what to work on next.".to_string(),
+            text: format!(
+                "Todo's configuration is saved. {}",
+                crate::setup_agents::STILL_SETTING_UP
+            ),
             tone: NoticeTone::Success,
         }
     );
+    // That it is set up is said once the rest is over.
+    let set_up = MessageContent::Notice {
+        text: "Todo is set up. Tell the Project Agent what to work on next.".to_string(),
+        tone: NoticeTone::Success,
+    };
+    assert!(shown.iter().any(|message| message.content == set_up));
     assert_eq!(
         saved_result(&h.rig, &creator, "p"),
         (crate::creator::SET_UP.to_string(), false)

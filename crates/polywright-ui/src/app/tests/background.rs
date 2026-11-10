@@ -53,6 +53,7 @@ fn progress(step: CreationStep, state: StepState, detail: Option<&str>) -> Event
         step,
         state,
         detail: detail.map(str::to_string),
+        retries: Vec::new(),
     })
 }
 
@@ -314,7 +315,9 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
                 step: CreationStep::SaveConfig,
                 state: StepState::Done,
                 detail: None,
+                retries: Vec::new(),
             }],
+            finished: false,
         });
         rig.harness.run();
         let screen = rig.project_screen();

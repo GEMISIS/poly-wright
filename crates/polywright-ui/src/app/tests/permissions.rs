@@ -621,6 +621,7 @@ fn progress(step: CreationStep, state: StepState, detail: Option<&str>) -> Event
         step,
         state,
         detail: detail.map(str::to_string),
+        retries: Vec::new(),
     })
 }
 

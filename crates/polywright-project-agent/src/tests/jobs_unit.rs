@@ -65,6 +65,7 @@ fn record(mode: CreatorMode, done: &[CreationStep]) -> CreationRecord {
             step: *step,
             state: StepState::Done,
             detail: None,
+            retries: Vec::new(),
         });
     }
     record

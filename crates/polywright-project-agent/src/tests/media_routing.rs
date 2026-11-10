@@ -861,8 +861,12 @@ fn a_starting_agent_whose_design_keeps_failing_is_named_in_its_notice() {
     };
     let record = creator_record(TaskStatus::Succeeded);
     for _ in 0..3 {
-        unit.service
-            .designed(&caller, (&agent, Some("sprite-artist")), &record, &broken);
+        unit.service.designed(
+            &caller,
+            (&agent, Some("sprite-artist")),
+            (&record, false),
+            &broken,
+        );
     }
     // Twice it went back, with the agent's own brief; then the user heard.
     let started = unit.rig.backend.wait_started(2);
@@ -915,7 +919,7 @@ fn a_design_that_cannot_go_back_says_so_at_once() {
     unit.service.designed(
         &caller,
         (&agent, Some("sprite-artist")),
-        &creator_record(TaskStatus::Succeeded),
+        (&creator_record(TaskStatus::Succeeded), false),
         &broken,
     );
     assert!(unit.rig.backend.started().is_empty());

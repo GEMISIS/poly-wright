@@ -647,6 +647,7 @@ fn setting_up() -> FakeService {
             step: CreationStep::Jobs,
             state,
             detail: None,
+            retries: Vec::new(),
         })
     };
     FakeService::new(
@@ -809,6 +810,7 @@ fn a_service_that_stops_fails_a_model_request_answer_and_the_wait_for_setting_up
                     step: polywright_core::CreationStep::Jobs,
                     state: polywright_core::StepState::Running,
                     detail: None,
+                    retries: Vec::new(),
                 }),
             ],
             _ => Vec::new(),

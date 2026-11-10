@@ -53,6 +53,36 @@ impl Service {
         }
     }
 
+    /// `read` of the record as it stands, without copying it, while setting
+    /// up is recorded.
+    pub(crate) fn with_record<T>(&self, read: impl FnOnce(&CreationRecord) -> T) -> Option<T> {
+        let slot = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.as_ref().map(read)
+    }
+
+    /// Mark setting up finished, under the record's lock, when it is not
+    /// yet and none of its agents is still being designed. Only the caller
+    /// that marks it finishes it: two creators ending at once on two
+    /// threads say it once. `Some` with the record as it was finished (or
+    /// `None` when nothing is recorded); `None` when this caller must not
+    /// finish it.
+    pub(crate) fn finish_record(&self) -> Option<Option<CreationRecord>> {
+        let mut slot = self.record.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(record) = slot.as_mut() else {
+            return Some(None);
+        };
+        if record.finished || !record.agents_over() {
+            return None;
+        }
+        record.finished = true;
+        if self.store.exists()
+            && let Err(error) = self.store.save_creation(record)
+        {
+            self.store_failed(&error);
+        }
+        Some(Some(record.clone()))
+    }
+
     /// The record as it stands, while setting up is recorded.
     pub(crate) fn creation_record(&self) -> Option<CreationRecord> {
         self.record

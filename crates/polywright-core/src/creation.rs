@@ -56,6 +56,11 @@ pub enum CreationStep {
     /// Reviewing the model against the request and the contracts, sending
     /// it back to be designed again until it is approved.
     ReviewModel,
+    /// Setting up the project's agents: the agent creator designs each one
+    /// the proposal names, all at once, beside the scaffolder and the job
+    /// deriver once the model is approved. A failed one can be tried again
+    /// on its own ([`CreationProgress::retries`]).
+    Agents,
     /// The scaffolder setting up a new project's toolchain and, at most,
     /// its hello-world skeleton.
     Scaffold,
@@ -99,6 +104,66 @@ pub struct CreationProgress {
     /// More about it: what a running step is doing now, what a finished one
     /// came to (such as "3 panels"), or the technical detail behind a failure.
     pub detail: Option<String>,
+    /// The parts of the step that failed and can each be tried again on
+    /// their own, from the user's own gesture: the agents that could not be
+    /// made, for [`CreationStep::Agents`]. Empty for any other step.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub retries: Vec<StepRetry>,
+}
+
+impl CreationProgress {
+    /// News of `step`, standing at `state`, with `detail` and nothing to
+    /// try again on its own.
+    pub fn new(step: CreationStep, state: StepState, detail: Option<String>) -> Self {
+        Self {
+            step,
+            state,
+            detail,
+            retries: Vec::new(),
+        }
+    }
+}
+
+/// A part of a step the user acts on by itself: one that failed and can
+/// be tried again, or (`awaiting`) one whose design waits for the user's
+/// OK, reviewed where its proposal is.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StepRetry {
+    /// Its id: an agent's, for [`CreationStep::Agents`].
+    pub id: String,
+    /// What the user calls it.
+    pub name: String,
+    /// It did not fail: its design waits for the user's OK, in the
+    /// proposal in the Project Agent's conversation.
+    #[serde(default)]
+    pub awaiting: bool,
+}
+
+/// How an agent the accepted proposal names has come out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentOutcome {
+    /// The agent creator is designing it.
+    Designing,
+    /// Its design is proposed, and waits for the user's OK: nothing runs
+    /// for it, and setting up does not wait for it.
+    AwaitingApproval,
+    /// It is saved in the project.
+    Made,
+    /// It could not be made, for this reason in plain words.
+    Failed(String),
+}
+
+/// An agent the accepted proposal names, as setting up keeps it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupAgent {
+    /// Its name.
+    pub name: String,
+    /// The proposal's brief for it, as the agent creator was given it, so
+    /// a failed one is tried again with the same brief.
+    pub proposal: serde_json::Value,
+    /// How it has come out.
+    pub outcome: AgentOutcome,
 }
 
 /// The steps a record written before 2026-11-10 may hold that no longer
@@ -115,6 +180,10 @@ struct KeptProgress {
     state: StepState,
     /// More about it.
     detail: Option<String>,
+    /// What can be tried again on its own; none in a record written
+    /// before 2026-11-10.
+    #[serde(default)]
+    retries: Vec<StepRetry>,
 }
 
 /// Read a record's steps, leaving out the ones that no longer run
@@ -134,6 +203,7 @@ fn read_steps<'de, D: serde::Deserializer<'de>>(
                 step: CreationStep::deserialize(name)?,
                 state: one.state,
                 detail: one.detail,
+                retries: one.retries,
             })
         })
         .collect()
@@ -204,6 +274,10 @@ pub struct CreationRecord {
     pub gap_rounds: u32,
     /// The guided first step a new project offers once it is set up.
     pub first_step: Option<FirstStep>,
+    /// The agents the accepted proposal names, by id, and how each came
+    /// out. None in a record written before 2026-11-10: its agents were
+    /// not followed as a step.
+    pub agents: BTreeMap<String, SetupAgent>,
 }
 
 impl CreationRecord {
@@ -251,6 +325,23 @@ impl CreationRecord {
     pub fn under_way(&self) -> bool {
         !self.finished && !self.steps.is_empty()
     }
+
+    /// Whether every agent the proposal names has come out, made or not:
+    /// none is still being designed.
+    pub fn agents_over(&self) -> bool {
+        self.agents
+            .values()
+            .all(|agent| agent.outcome != AgentOutcome::Designing)
+    }
+
+    /// The agents the proposal names that could not be made, by id.
+    pub fn failed_agents(&self) -> Vec<&str> {
+        self.agents
+            .iter()
+            .filter(|(_, agent)| matches!(agent.outcome, AgentOutcome::Failed(_)))
+            .map(|(id, _)| id.as_str())
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -258,11 +349,7 @@ mod tests {
     use super::*;
 
     fn progress(step: CreationStep, state: StepState) -> CreationProgress {
-        CreationProgress {
-            step,
-            state,
-            detail: None,
-        }
+        CreationProgress::new(step, state, None)
     }
 
     #[test]
@@ -300,6 +387,62 @@ mod tests {
         assert!(record.settled(CreationStep::Panels));
         record.finished = true;
         assert!(!record.under_way());
+    }
+
+    #[test]
+    fn the_agents_are_over_once_none_is_still_designed_and_read_back_with_their_retries() {
+        let mut record = CreationRecord::default();
+        assert!(record.agents_over(), "a record with no agents");
+        let agent = |outcome| SetupAgent {
+            name: "Composer".to_string(),
+            proposal: serde_json::json!({"id": "composer"}),
+            outcome,
+        };
+        record
+            .agents
+            .insert("composer".to_string(), agent(AgentOutcome::Designing));
+        assert!(!record.agents_over());
+        record
+            .agents
+            .insert("composer".to_string(), agent(AgentOutcome::Made));
+        assert!(record.agents_over());
+        record.agents.insert(
+            "artist".to_string(),
+            agent(AgentOutcome::Failed("cancelled".to_string())),
+        );
+        assert!(record.agents_over());
+        record
+            .agents
+            .insert("coder".to_string(), agent(AgentOutcome::AwaitingApproval));
+        assert!(record.agents_over(), "a design waiting for the user's OK");
+        assert_eq!(record.failed_agents(), ["artist"]);
+        record.progressed(CreationProgress {
+            retries: vec![StepRetry {
+                id: "artist".to_string(),
+                name: "Sprite Artist".to_string(),
+                awaiting: false,
+            }],
+            ..CreationProgress::new(
+                CreationStep::Agents,
+                StepState::Failed("no".to_string()),
+                None,
+            )
+        });
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(
+            serde_json::from_str::<CreationRecord>(&json).unwrap(),
+            record
+        );
+        // The agents step runs between the model and the scaffold.
+        assert!(CreationStep::ReviewModel < CreationStep::Agents);
+        assert!(CreationStep::Agents < CreationStep::Scaffold);
+        // A record from before 2026-11-10 has neither agents nor retries.
+        let old: CreationRecord = serde_json::from_str(
+            r#"{"steps": [{"step": "scaffold", "state": "done", "detail": null}]}"#,
+        )
+        .unwrap();
+        assert!(old.agents.is_empty());
+        assert!(old.steps[0].retries.is_empty());
     }
 
     #[test]

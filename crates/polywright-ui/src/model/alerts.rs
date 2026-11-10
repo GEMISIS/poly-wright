@@ -122,11 +122,13 @@ mod tests {
             step: CreationStep::Panels,
             state: StepState::Done,
             detail: Some("3 panels".to_string()),
+            retries: Vec::new(),
         });
         creation.progressed(CreationProgress {
             step: CreationStep::Scaffold,
             state: StepState::Failed("no".to_string()),
             detail: None,
+            retries: Vec::new(),
         });
         assert_eq!(
             setup_finished(&creation),

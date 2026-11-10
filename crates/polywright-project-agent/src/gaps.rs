@@ -711,6 +711,7 @@ impl Service {
         let missing = crate::references::missing(&self.project.root, &roots);
         // Which of the agents the panels start can run, checked now.
         self.check_agents(None);
+        let failed = self.failed_setup_agents();
         Subjects {
             blocked: self.panels.availability.blocked(),
             unread: self.unread_fields(),
@@ -730,11 +731,17 @@ impl Service {
                 })
                 .collect(),
             commands: commands.collect(),
+            // An agent setting up could not make has no gap: the Agents
+            // step carries it. The live run of 2026-11-10 listed three
+            // agents that did not exist.
             jobs: jobs
                 .jobs
                 .iter()
                 .filter(|job| job.need == Need::Panel)
-                .map(|job| (job.id.clone(), job.agents.clone()))
+                .map(|job| {
+                    let agents = job.agents.iter().filter(|agent| !failed.contains(agent));
+                    (job.id.clone(), agents.cloned().collect())
+                })
                 .collect(),
             ..subjects
         }

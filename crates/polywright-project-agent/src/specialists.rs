@@ -21,6 +21,7 @@ use polywright_core::agent_versions::AgentChange;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction};
 use polywright_core::conversation::NoticeTone;
+use polywright_core::creation::AgentOutcome;
 use polywright_core::decision::{
     DecidedBy, DecisionCategory, DecisionRecord, DecisionStatus, Door, Impact,
 };
@@ -238,6 +239,11 @@ impl Service {
             routing,
         };
         self.state().proposals.insert(proposal.clone(), proposed);
+        // An agent the project starts with now waits for the user, not for
+        // its creator ([`crate::setup_agents`]).
+        if let After::Starting(agent) = &caller.after {
+            self.agent_came_out(&agent.id, AgentOutcome::AwaitingApproval);
+        }
         // A design with problems never gets here: it goes back to the
         // agent creator, or the user is told it failed.
         self.emit(Event::SpecialistProposed {

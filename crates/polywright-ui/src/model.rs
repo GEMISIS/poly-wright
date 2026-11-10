@@ -195,7 +195,11 @@ impl Model {
             }
             Event::CreationProgress(progress) => self.creation.progressed(progress),
             Event::CreationDoing { step, doing } => self.creation.doing_now(step, doing),
-            Event::CreationResumed { mode, steps } => self.creation.resumed(mode, steps),
+            Event::CreationResumed {
+                mode,
+                steps,
+                finished,
+            } => self.creation.resumed(mode, steps, finished),
             Event::CreationFinished { .. } => {
                 self.creation.finished = true;
                 self.alerts.push(alerts::setup_finished(&self.creation));
@@ -478,6 +482,7 @@ impl Model {
             | Command::LoadAgents
             | Command::AcceptSpecialist(_)
             | Command::DeclineSpecialist(_)
+            | Command::RetrySetupAgent(_)
             | Command::RemoveSpecialist(_)
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
@@ -599,6 +604,7 @@ impl Model {
             }
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,
+            Command::RetrySetupAgent(agent) => self.creation.retrying(agent),
             // The agents' own pending states are in `Agents::pending`.
             Command::LoadProjectConfig
             | Command::LoadAgents

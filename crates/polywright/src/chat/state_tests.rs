@@ -1391,6 +1391,7 @@ fn step(step: CreationStep, state: StepState) -> Event {
         step,
         state,
         detail: None,
+        retries: Vec::new(),
     })
 }
 
@@ -1482,7 +1483,9 @@ fn a_setup_that_resumes_or_finishes_outside_the_interview_offers_no_way_out() {
             step: CreationStep::Jobs,
             state: StepState::Running,
             detail: None,
+            retries: Vec::new(),
         }],
+        finished: false,
     });
     assert_eq!(
         text,

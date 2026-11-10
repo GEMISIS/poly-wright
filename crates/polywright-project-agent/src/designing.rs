@@ -129,18 +129,56 @@ pub(crate) enum Ready {
     Hold(Box<(StageNeed, CapabilityStatus)>),
 }
 
+/// What ended an agent creator's run that did not succeed, in words: the
+/// backend's error with its text, a stop PolyWright made (`stopped`: the
+/// user's, or the Project Agent's; the refusal cap says its own problems
+/// before this is asked), or a cancel from Leviath itself. In the live run
+/// of 2026-11-10 the Sprite Artist heard only that "the agent creator
+/// cancelled".
+pub(crate) fn unfinished(status: &TaskStatus, stopped: bool) -> String {
+    match (status, stopped) {
+        (TaskStatus::Failed { message }, _) => format!(
+            "The agent creator's run failed: {}",
+            message.trim_end_matches('.')
+        ),
+        (TaskStatus::Cancelled, true) => "The agent creator's run was stopped before it gave a \
+            design (you or the Project Agent stopped it)"
+            .to_string(),
+        (TaskStatus::Cancelled, false) => {
+            "Leviath cancelled the agent creator's run before it gave a design".to_string()
+        }
+        (status, _) => format!("The agent creator {}", context::status_label(status)),
+    }
+}
+
+/// `problem`, with what the run's latest refused design still had wrong
+/// (`last`, [`Service::last_refusal`]) before the advice to the Project
+/// Agent, which goes on a line of its own.
+pub(crate) fn with_refusal(problem: String, last: Option<String>) -> String {
+    let Some(last) = last else {
+        return problem;
+    };
+    match problem.strip_suffix(RETRY) {
+        Some(head) => format!("{} {last}\n{RETRY}", head.trim_end()),
+        None => format!("{problem} {last}"),
+    }
+}
+
 impl Service {
     /// The agent creator's task finished: repair and check its design, then
     /// save it or propose it, send it back with its problems, or say plainly
-    /// that it failed.
+    /// that it failed. `stopped` says PolyWright stopped its run (the
+    /// user's stop, the Project Agent's, or the refusal cap), so a run that
+    /// ended cancelled says what cancelled it.
     pub(crate) fn designed(
         self: &Arc<Self>,
         caller: &Caller,
         (args, id): (&CreateSpecialistArgs, Option<&str>),
-        record: &TaskRecord,
+        (record, stopped): (&TaskRecord, bool),
         result: &TaskResult,
     ) {
         let key = crate::design_check::design_key(&caller.call, id);
+        let last = self.last_refusal(&key);
         // A run stopped for its refusals is not sent back: its task fails
         // with what was still wrong, never with a design nothing checked.
         if let Some(why) = self.refused_design(&key) {
@@ -148,7 +186,7 @@ impl Service {
             return self.design_failed(caller, why);
         }
         let said = self.said_by_user(&caller.conversation);
-        let problems = match self.design((args, id, &said), record, result) {
+        let problems = match self.design((args, id, &said), (record, stopped), result) {
             Ok(design) if design.issues.is_empty() => {
                 self.state().design_rounds.remove(&key);
                 self.offer_waiting(caller, &design);
@@ -158,7 +196,7 @@ impl Service {
             Err(Unusable::Design(problem)) => vec![problem],
             Err(Unusable::Elsewhere(problem)) => {
                 self.state().design_rounds.remove(&key);
-                return self.answer_design(caller, problem, true);
+                return self.answer_design(caller, with_refusal(problem, last), true);
             }
         };
         let round = {
@@ -285,17 +323,18 @@ impl Service {
     }
 
     /// The agent the creator designed, under the id `id` when one was asked
-    /// for, repaired and checked.
+    /// for, repaired and checked. A run that did not succeed says what
+    /// ended it ([`unfinished`]).
     pub(crate) fn design(
         &self,
         (args, id, said): (&CreateSpecialistArgs, Option<&str>, &str),
-        record: &TaskRecord,
+        (record, stopped): (&TaskRecord, bool),
         result: &TaskResult,
     ) -> Result<Design, Unusable> {
         if record.status != TaskStatus::Succeeded {
-            let status = context::status_label(&record.status);
+            let why = unfinished(&record.status, stopped);
             return Err(Unusable::Elsewhere(format!(
-                "The agent creator {status}, so there is no new specialist. {RETRY}"
+                "{why}, so there is no new specialist. {RETRY}"
             )));
         }
         self.drafted(args, id, &result.summary, By::Creator(said))

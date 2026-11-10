@@ -64,6 +64,7 @@ fn progress(step: CreationStep, state: StepState, detail: Option<&str>) -> Event
         step,
         state,
         detail: detail.map(str::to_string),
+        retries: Vec::new(),
     })
 }
 
@@ -443,6 +444,60 @@ fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
 }
 
 #[test]
+fn each_agent_setting_up_could_not_make_can_be_tried_again_from_the_card() {
+    // The live setup run of 2026-11-10 lost three agents, and the card
+    // showed every step done.
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    let failed = "2 of 6 agents could not be made: Composer (its design was refused 3 times), \
+                  Sprite Artist (Leviath cancelled the agent creator's run).";
+    rig.emit(Event::CreationProgress(CreationProgress {
+        step: CreationStep::Agents,
+        state: StepState::Failed(failed.to_string()),
+        detail: Some("Composer: its design was refused 3 times".to_string()),
+        retries: vec![
+            polywright_core::worker::StepRetry {
+                id: "composer".to_string(),
+                name: "Composer".to_string(),
+                awaiting: false,
+            },
+            polywright_core::worker::StepRetry {
+                id: "sprite-artist".to_string(),
+                name: "Sprite Artist".to_string(),
+                awaiting: false,
+            },
+        ],
+    }));
+    rig.harness.run();
+    assert!(rig.has_label(failed));
+    rig.commands();
+    rig.click("Try again Sprite Artist");
+    rig.harness.run();
+    assert!(
+        rig.commands()
+            .contains(&Command::RetrySetupAgent("sprite-artist".to_string()))
+    );
+    // Its button goes until the step reports again; the other stays.
+    assert!(!rig.has_label("Try again Sprite Artist"));
+    let screen = rig.project_screen();
+    let step = screen
+        .model
+        .creation
+        .steps
+        .iter()
+        .find(|known| known.step == CreationStep::Agents);
+    assert_eq!(step.unwrap().retries.len(), 1);
+    assert_eq!(
+        doing(CreationStep::Agents),
+        "Setting up the project's agents"
+    );
+    use crate::model::creation::{Phase, phase_of, step_label, step_now};
+    assert_eq!(step_label(CreationStep::Agents), "Set up the agents");
+    assert_eq!(step_now(CreationStep::Agents), "Setting up agents");
+    assert_eq!(phase_of(CreationStep::Agents), Phase::Design);
+}
+
+#[test]
 fn going_back_before_the_interview_starts_asks_nothing() {
     let _trace = tracing_guard();
     let mut rig = creating();
@@ -708,6 +763,7 @@ fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
             step,
             state,
             detail: None,
+            retries: Vec::new(),
         });
     }
     assert!(!open_early(&sliced));
@@ -715,8 +771,45 @@ fn a_new_project_opens_once_its_scaffold_lands_while_its_panels_count_down() {
         step: CreationStep::Jobs,
         state: StepState::Running,
         detail: None,
+        retries: Vec::new(),
     });
     assert!(open_early(&sliced));
+    // The agents, designed before the scaffold in order, open it as much.
+    let mut agents = crate::model::creation::Creation::default();
+    for (step, state) in [
+        (CreationStep::Scaffold, StepState::Done),
+        (CreationStep::Agents, StepState::Running),
+    ] {
+        agents.progressed(CreationProgress::new(step, state, None));
+    }
+    assert!(open_early(&agents));
+}
+
+#[test]
+fn a_design_waiting_for_the_user_s_ok_is_reviewed_in_the_project_s_conversation() {
+    use crate::screens::creator::generation::AWAITING;
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(Event::CreationProgress(CreationProgress {
+        retries: vec![polywright_core::worker::StepRetry {
+            id: "composer".to_string(),
+            name: "Composer".to_string(),
+            awaiting: true,
+        }],
+        ..CreationProgress::new(
+            CreationStep::Agents,
+            StepState::Done,
+            Some("1 of 2 made; waiting for your OK: Composer".to_string()),
+        )
+    }));
+    rig.harness.run();
+    assert!(rig.has_label(&format!("Composer{AWAITING}")));
+    rig.click("Review Composer");
+    rig.harness.run();
+    let screen = rig.project_screen();
+    assert_eq!(screen.mode, ProjectMode::Workspace);
+    assert!(screen.ui_state.drawer_open);
+    assert_eq!(screen.ui_state.drawer_tab, DrawerTab::Chat);
 }
 
 #[test]

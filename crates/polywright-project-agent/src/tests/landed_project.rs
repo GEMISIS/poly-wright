@@ -161,6 +161,7 @@ fn the_landed_project_s_record_resumes_from_its_jobs_step_with_its_jobs() {
         step: CreationStep::Jobs,
         state: StepState::Running,
         detail: None,
+        retries: Vec::new(),
     });
     record.tasks.remove(PANELS_TASK);
     record.tasks.remove(GAP_PANELS_TASK);

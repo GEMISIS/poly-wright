@@ -479,9 +479,10 @@ fn a_scaffold_that_cannot_land_says_why_on_its_step() {
         messages[0].content,
         MessageContent::Notice {
             text: format!(
-                "Todo is set up, but its starting setup hasn't fully landed yet: {}. Its card \
-                 shows what is left.",
-                reason.trim_end_matches('.')
+                "Todo's starting setup hasn't fully landed yet: {}. Its card shows what is \
+                 left. {}",
+                reason.trim_end_matches('.'),
+                crate::setup_agents::STILL_SETTING_UP
             ),
             tone: NoticeTone::Warning,
         }
