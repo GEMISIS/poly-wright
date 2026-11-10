@@ -113,6 +113,10 @@ impl Service {
         if status != TaskStatus::Succeeded {
             return status;
         }
+        // A plan of an item's values is judged by whether they were saved.
+        if let Some(verdict) = self.spec_plans().verdict(&record.id) {
+            return verdict.map_or(status, |message| TaskStatus::Failed { message });
+        }
         let own = self.project_specialist(&record.specialist).is_some();
         let verdict = own.then(|| failure(result)).flatten();
         // That nothing landed is said first: it is what the task came to,

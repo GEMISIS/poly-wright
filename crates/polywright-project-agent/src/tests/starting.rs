@@ -620,7 +620,7 @@ fn a_panel_that_starts_an_agent_still_being_set_up_says_so() {
         .service
         .invoke_once("board", "Board", &ask("sprite-artist"));
     assert_eq!(
-        waiting.unwrap_err(),
+        waiting.unwrap_err().said,
         "The Sprite artist agent is still being set up: it is being designed, or waits for you \
          to accept it. Try again once it's added."
     );
@@ -628,6 +628,7 @@ fn a_panel_that_starts_an_agent_still_being_set_up_says_so() {
     assert!(
         unknown
             .unwrap_err()
+            .said
             .starts_with("There is no specialist called \"nobody\"")
     );
 }

@@ -215,7 +215,7 @@ fn only_a_task_aimed_at_a_part_of_several_still_pictures_has_pieces() {
     crowded.fields.insert("pieces".to_owned(), json!(names));
     let at = (&hop_catalog(), Some(&aim), Some(&crowded));
     let many = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
-    assert!(many.unwrap_err().contains("/pieces"));
+    assert!(many.unwrap_err().to_string().contains("/pieces"));
 }
 
 #[test]
@@ -282,7 +282,11 @@ fn asked_for_what_is_missing_it_draws_only_the_tiles_whose_file_is_gone() {
     }
     let at = (&hop_catalog(), Some(&aim), Some(&set));
     let all = prepare((&agent, &agent.graph), &args, at, root.path());
-    assert!(all.unwrap_err().contains("every one of the 6 pieces"));
+    assert!(
+        all.unwrap_err()
+            .to_string()
+            .contains("every one of the 6 pieces")
+    );
 }
 
 fn stage<'a>(graph: &'a Value, name: &str) -> &'a Value {
@@ -508,6 +512,7 @@ fn sheet_job(catalog: &KindCatalog, set: &ItemRecord) -> Result<Option<PiecesJob
         (catalog, Some(&aim), Some(set)),
         root.path(),
     )
+    .map_err(|unplanned| unplanned.to_string())
 }
 
 #[test]
@@ -552,7 +557,11 @@ fn a_sheet_whose_spec_is_not_complete_is_refused_with_what_it_lacks() {
     let aim = key("tileset/pond-tiles");
     let at = (&catalog, Some(&aim), None);
     let job = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
-    assert!(job.unwrap_err().contains("fill the item's spec"));
+    assert!(
+        job.unwrap_err()
+            .to_string()
+            .contains("fill the item's spec")
+    );
     // An item whose sheet would be no project file is refused too.
     let outside = polywright_core::ItemId("../../../away".to_owned());
     let mut far = named_set(&["a"], None);
@@ -591,5 +600,5 @@ fn a_still_picture_part_has_no_pieces_and_a_part_with_no_contract_none_either() 
     odd.fields.insert("width".to_owned(), json!("wide"));
     let at = (&hop_catalog(), Some(&aim), Some(&odd));
     let refused = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
-    assert!(refused.unwrap_err().contains("/width"));
+    assert!(refused.unwrap_err().to_string().contains("/width"));
 }

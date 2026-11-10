@@ -32,6 +32,7 @@ use polywright_core::task::{ItemPlan, TaskLanding};
 use serde_json::Value;
 
 use crate::service::Service;
+use crate::spec_first::Unmade;
 
 /// The context block a task's items are described in.
 pub(crate) const ITEMS: &str = "items";
@@ -228,13 +229,14 @@ impl Service {
 
     /// What the items `args` names give its task, whose graph is `graph` and
     /// whose copy of the project is the folder `copy`; for an agent that
-    /// produces kinds, how its run's files become items.
+    /// produces kinds, how its run's files become items. A part it fills
+    /// whose spec the item can complete is planned first ([`Unmade::Plan`]).
     pub(crate) fn hand_items(
         &self,
         args: &DispatchArgs,
         graph: &Value,
         copy: &Path,
-    ) -> Result<Handed, String> {
+    ) -> Result<Handed, Unmade> {
         let plan = self
             .project_specialist(&args.specialist)
             .filter(|specialist| !specialist.produces.is_empty())
@@ -345,7 +347,7 @@ impl Service {
         specialist: &ProjectSpecialist,
         args: &DispatchArgs,
         (graph, copy): (&Value, &Path),
-    ) -> Result<ItemPlan, String> {
+    ) -> Result<ItemPlan, Unmade> {
         let mut plan = plan(specialist, args)?;
         let (catalog, registry) = self.kinds()?;
         // What the graph it runs makes, which a run that lands nothing owes.
@@ -361,12 +363,16 @@ impl Service {
         };
         let at = (self.project.root.as_path(), copy);
         let aimed = (&catalog, plan.target.as_ref(), target.as_ref());
-        plan.animation = crate::animate::prepare(specialist, args, aimed, at)?;
+        // A part whose spec the item hasn't completed is planned first, or
+        // refused in words ([`crate::spec_first`]).
+        let unmade = |unplanned| self.planned(&catalog, target.as_ref(), unplanned);
+        plan.animation = crate::animate::prepare(specialist, args, aimed, at).map_err(unmade)?;
         // A part of several still pictures is drawn a piece at a time; an
         // animated one is drawn as its frames.
         if plan.animation.is_none() {
             let agent = (specialist, graph);
-            plan.pieces = crate::pieces::prepare(agent, args, aimed, at.0)?;
+            let pieces = crate::pieces::prepare(agent, args, aimed, at.0);
+            plan.pieces = pieces.map_err(unmade)?;
         }
         Ok(plan)
     }

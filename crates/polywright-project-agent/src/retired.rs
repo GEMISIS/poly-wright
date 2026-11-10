@@ -30,6 +30,7 @@ use std::sync::Arc;
 use chrono::{Duration, Utc};
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
+use polywright_core::TaskId;
 use polywright_core::capability::resolve::StageNeed;
 use polywright_core::capability::routing::UNFIT_FILE;
 use polywright_core::capability::{CapabilityStatus, ModelRoute};
@@ -87,6 +88,16 @@ pub(crate) struct Again {
     pub(crate) context: Vec<(String, String)>,
     /// The tools it may call without asking.
     pub(crate) allow: Vec<String>,
+}
+
+/// How `launch` was asked, before PolyWright adds the inputs every task
+/// gets.
+pub(crate) fn began(launch: &Launch) -> Again {
+    Again {
+        args: launch.args.clone(),
+        context: launch.context.clone(),
+        allow: launch.allow.clone(),
+    }
 }
 
 /// A route whose model its provider didn't serve.
@@ -255,12 +266,19 @@ impl Service {
             (Ok((next, definition)), Retry::Once(again)) => {
                 let note = format!("{gone}{RETRIED_WITH}{next}.");
                 let again = (**again).clone();
+                // A plan of an item's values takes its dispatch's call
+                // and its count along ([`crate::spec_first`]).
                 let caller = live.caller.take();
+                let caller = self.spec_plans().restarting(&record.id, caller);
                 match self.again((&record, definition), again, caller, &note) {
-                    Ok(()) => failed(format!(
-                        "{gone}. {} and started the task again on {next}.",
-                        passed_over(&routes, &purpose)
-                    )),
+                    Ok(task) => {
+                        // A panel button follows the task started again.
+                        self.carry_on(&record.id, &task);
+                        failed(format!(
+                            "{gone}. {} and started the task again on {next}.",
+                            passed_over(&routes, &purpose)
+                        ))
+                    }
                     Err(problem) => failed(format!(
                         "{gone}. Starting the task again on {next} failed: {problem}"
                     )),
@@ -358,14 +376,14 @@ impl Service {
     }
 
     /// Start `record`'s task again on `definition`, as `again` says it
-    /// began, for `caller`, with `note` saying why.
+    /// began, for `caller`, with `note` saying why: the task started.
     fn again(
         self: &Arc<Self>,
         (record, definition): (&TaskRecord, SpecialistDefinition),
         again: Again,
         caller: Option<Caller>,
         note: &str,
-    ) -> Result<(), String> {
+    ) -> Result<TaskId, String> {
         let conversation = record
             .conversation
             .clone()
@@ -381,7 +399,7 @@ impl Service {
             filing: false,
             resolving: None,
         };
-        self.launch_again(launch, note.to_string()).map(drop)
+        self.launch_again(launch, note.to_string())
     }
 }
 

@@ -63,6 +63,7 @@ use crate::job_graph::{
     Kept, hidden, image_model, kept, permissions, plan_model, routing, step_model, text_model,
 };
 use crate::outputs::aimed;
+use crate::spec_first::Unplanned;
 
 /// The input the job is described in.
 pub(crate) const ANIMATION: &str = "animation";
@@ -88,13 +89,15 @@ const OWN_REGIONS: [&str; 8] = [
 /// so has one that fills a slot of its target (`args.slot`) that isn't
 /// animated. A
 /// seed that can't be written is left out: the worker then draws from the
-/// key pose alone.
+/// key pose alone. A spec the item hasn't completed is an
+/// [`Unplanned::Gap`], which [`crate::spec_first`] may plan, through the
+/// same path as a tile sheet's.
 pub(crate) fn prepare(
     specialist: &ProjectSpecialist,
     args: &DispatchArgs,
     (catalog, aim, target): (&KindCatalog, Option<&ItemKey>, Option<&ItemRecord>),
     (root, copy): (&Path, &Path),
-) -> Result<Option<AnimationJob>, String> {
+) -> Result<Option<AnimationJob>, Unplanned> {
     let fills = aimed(&specialist.produces, aim.map(|key| &key.kind));
     // A task that fills one slot of its target animates that slot or none.
     let only = args.slot.as_deref().filter(|_| aim.is_some());
@@ -118,7 +121,10 @@ pub(crate) fn prepare(
         .unwrap_or_default();
     let (spec, rules) = catalog
         .animation_spec(named.kind.as_str(), &slot.name, &fields)
-        .map_err(|errors| crate::pieces::spec_problem(&slot.name, &errors))?;
+        .map_err(|errors| {
+            let aim = aim.filter(|key| key.kind == named.kind);
+            Unplanned::gap_of(aim, &slot.name, errors)
+        })?;
     let spec = &spec;
     let index = target
         .and_then(|record| files::load_index(root, record, &slot.name))
