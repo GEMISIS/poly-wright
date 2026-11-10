@@ -182,6 +182,10 @@ impl ViewHost for SceneHost<'_> {
         self.scene.model.kinds.get(kind)?.schema.clone()
     }
 
+    fn kind_extends(&self, kind: &str) -> Option<String> {
+        self.scene.model.kinds.get(kind)?.extends.clone()
+    }
+
     fn pickable(&self, kind: &str) -> Vec<(String, String)> {
         self.scene
             .model

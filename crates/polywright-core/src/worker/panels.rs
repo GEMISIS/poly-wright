@@ -535,6 +535,9 @@ pub struct KindView {
     pub schema: Option<Value>,
     /// What edits its items allow.
     pub policy: EditPolicy,
+    /// The kind it extends, if any (`file` for a script kind), so a view
+    /// treats its items as that kind's too.
+    pub extends: Option<String>,
 }
 
 /// A run waiting for approval.

@@ -73,6 +73,7 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
         playback: Default::default(),
         fill: false,
         alone: false,
+        kind: None,
     };
     let items = items();
     let named = columns_for(
@@ -129,6 +130,85 @@ fn the_columns_come_from_the_prop_then_the_schema_then_the_values() {
     assert_eq!(auto.len(), 1);
     assert_eq!(cell(&blank[0], &auto[0].spec), "z");
     assert!(columns_for(&props(json!({})), &cx, &[]).is_empty());
+}
+
+/// Files with a path and a size, of `kind`.
+fn files(kind: &str) -> Vec<SliceItem> {
+    ["src/main.rs", "README.md"]
+        .iter()
+        .map(|path| item(kind, path, json!({"path": path, "name": path, "size": 120})))
+        .collect()
+}
+
+#[test]
+fn a_files_path_says_which_file_a_row_is_when_the_binding_lists_files() {
+    let mut host = crate::tests::FakeHost::default();
+    host.extends.insert("script".into(), "file".into());
+    let theme = crate::theme::Theme::default();
+    let needs = ViewNeeds::default();
+    let cx = ViewCx {
+        linked: None,
+        theme: &theme,
+        host: &host,
+        id: egui::Id::unique("files"),
+        needs: &needs,
+        selected: &[],
+        empty_hint: "",
+        region: None,
+        playback: Default::default(),
+        fill: false,
+        alone: false,
+        kind: Some("file"),
+    };
+    let named = props(json!({"columns": ["path", "size"]}));
+    let specs = |cx: &ViewCx<'_>, items: &[SliceItem]| -> Vec<String> {
+        columns_for(&named, cx, items)
+            .into_iter()
+            .map(|column| column.spec)
+            .collect()
+    };
+    // The binding lists files: no title in front, full or empty alike.
+    assert_eq!(specs(&cx, &files("file")), ["path", "size"]);
+    assert_eq!(specs(&cx, &[]), ["path", "size"]);
+    // A kind that extends file is a file too.
+    let scripts = ViewCx {
+        kind: Some("script"),
+        ..cx
+    };
+    assert_eq!(specs(&scripts, &files("script")), ["path", "size"]);
+    assert_eq!(specs(&scripts, &[]), ["path", "size"]);
+    // Any other binding keeps the title in front, whatever the rows are:
+    // the columns never follow the rows.
+    for kind in [Some("brand_asset"), None] {
+        let other = ViewCx { kind, ..cx };
+        assert_eq!(specs(&other, &files("file")), ["title", "path", "size"]);
+        assert_eq!(specs(&other, &[]), ["title", "path", "size"]);
+    }
+}
+
+#[test]
+fn a_files_table_in_a_panel_shows_no_title_column() {
+    const FILES: &str = r#"
+panel_id: files
+title: Files
+layout: { single: files }
+components:
+  - slot: files
+    component: view.table
+    bind: { items: [file] }
+    props: { columns: [path, size] }
+"#;
+    let mut host = crate::tests::FakeHost::default();
+    for file in files("file") {
+        host.items.insert(file.key.clone(), file);
+    }
+    let harness = crate::tests::panel_harness(
+        crate::tests::view_of(FILES, None),
+        host,
+        egui::vec2(600.0, 400.0),
+    );
+    assert!(harness.query_by_label("Path").is_some());
+    assert!(harness.query_by_label("Title").is_none());
 }
 
 #[test]
@@ -828,4 +908,46 @@ fn a_caption_shows_with_no_rows_and_in_every_state() {
     let blank = ViewBench::new(files_table()).props(json!({"caption": "   "}));
     let harness = view_harness(Table, blank, size());
     assert!(harness.query_by_label_contains("   ").is_none());
+}
+
+#[test]
+fn an_empty_tables_caption_is_drawn_under_its_empty_state_in_the_window() {
+    // The look's screenshot is a 1200x800 window: the caption under "No
+    // enemies yet" is in it, whole, alone in its pane or beside another.
+    const ENEMIES: &str = r#"
+panel_id: enemies
+title: Enemies
+layout: { split: { direction: horizontal, ratio: 0.5, a: list, b: notes } }
+components:
+  - slot: list
+    component: view.table
+    bind: { items: [enemy] }
+    props: { columns: [name, speed], caption: "Speeds are in tiles per second." }
+  - slot: notes
+    component: view.table
+    bind: { items: [enemy] }
+    props: { caption: "Every enemy, as the game loads it." }
+"#;
+    let size = egui::vec2(1200.0, 800.0);
+    let harness = crate::tests::panel_harness(
+        crate::tests::view_of(ENEMIES, None),
+        crate::tests::FakeHost::default(),
+        size,
+    );
+    let empty: Vec<egui::Rect> = harness
+        .get_all_by_label("No enemies yet")
+        .map(|node| node.rect())
+        .collect();
+    assert_eq!(empty.len(), 2);
+    for (caption, hint) in [
+        ("Speeds are in tiles per second.", empty[0]),
+        ("Every enemy, as the game loads it.", empty[1]),
+    ] {
+        let note = harness.get_by_label(caption).rect();
+        assert!(note.top() >= hint.bottom(), "{note:?} under {hint:?}");
+        assert!(
+            note.bottom() <= size.y && note.right() <= size.x,
+            "{note:?}"
+        );
+    }
 }

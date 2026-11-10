@@ -368,6 +368,10 @@ impl ViewHost for UiHost<'_> {
         self.model.kinds.get(kind)?.schema.clone()
     }
 
+    fn kind_extends(&self, kind: &str) -> Option<String> {
+        self.model.kinds.get(kind)?.extends.clone()
+    }
+
     fn pickable(&self, kind: &str) -> Vec<(String, String)> {
         self.model.pickable.get(kind).cloned().unwrap_or_default()
     }

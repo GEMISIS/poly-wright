@@ -224,6 +224,7 @@ impl Model {
             let view = KindView {
                 schema: def.fields.clone(),
                 policy: def.policy,
+                extends: def.extends.as_ref().map(ToString::to_string),
             };
             snapshot.kinds.insert(def.id.to_string(), view);
         }

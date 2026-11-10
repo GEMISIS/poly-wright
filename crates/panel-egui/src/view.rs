@@ -90,6 +90,11 @@ pub trait ViewHost {
         None
     }
 
+    /// The kind `kind` extends, if any (`file` for a script kind).
+    fn kind_extends(&self, _kind: &str) -> Option<String> {
+        None
+    }
+
     /// The items of `kind` a ref field can point at, as `(key, label)`.
     fn pickable(&self, _kind: &str) -> Vec<(String, String)> {
         Vec::new()
@@ -240,6 +245,28 @@ pub struct ViewCx<'a> {
     /// any) under it: a view that sizes itself to the room (a tile map)
     /// fits the pane, leaving them room under it.
     pub alone: bool,
+    /// The kind its binding lists or holds, as the binding says it (a kind
+    /// query, or a selection declared with a kind): the same whatever the
+    /// rows are, and when there are none.
+    pub kind: Option<&'a str>,
+}
+
+/// How many kinds [`kind_is`] follows up an `extends` chain.
+const MAX_EXTENDS: usize = 8;
+
+/// Whether `kind` is `core` or extends it, as `host` knows the kinds.
+pub fn kind_is(host: &dyn ViewHost, kind: &str, core: &str) -> bool {
+    let mut at = kind.to_owned();
+    for _ in 0..MAX_EXTENDS {
+        if at == core {
+            return true;
+        }
+        match host.kind_extends(&at) {
+            Some(parent) => at = parent,
+            None => return false,
+        }
+    }
+    false
 }
 
 /// Where egui's memory keeps the least height a view said it needs, under

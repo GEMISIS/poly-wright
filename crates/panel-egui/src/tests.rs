@@ -96,6 +96,8 @@ pub(crate) fn brand_schema() -> Value {
 pub(crate) struct FakeHost {
     pub items: BTreeMap<String, SliceItem>,
     pub schemas: BTreeMap<String, Value>,
+    /// The kind each kind extends.
+    pub extends: BTreeMap<String, String>,
     pub tombstones: BTreeMap<String, String>,
     pub log: Vec<LogEntry>,
     pub images: BTreeMap<String, TextureId>,
@@ -257,6 +259,10 @@ impl FakeHost {
 impl ViewHost for FakeHost {
     fn kind_schema(&self, kind: &str) -> Option<Value> {
         self.schemas.get(kind).cloned()
+    }
+
+    fn kind_extends(&self, kind: &str) -> Option<String> {
+        self.extends.get(kind).cloned()
     }
 
     fn pickable(&self, kind: &str) -> Vec<(String, String)> {
@@ -525,6 +531,8 @@ pub(crate) struct ViewBench {
     pub fill: bool,
     /// The items the view's item links to, when it draws from them.
     pub linked: Option<ModelSlice>,
+    /// The kind its binding names.
+    pub kind: Option<String>,
 }
 
 impl ViewBench {
@@ -542,6 +550,7 @@ impl ViewBench {
             playback: Default::default(),
             fill: false,
             linked: None,
+            kind: None,
         }
     }
 
@@ -578,6 +587,7 @@ pub(crate) fn view_harness(
                     linked: bench.linked.as_ref(),
                     fill: bench.fill,
                     alone: bench.fill,
+                    kind: bench.kind.as_deref(),
                 };
                 let props = Props::new(&bench.props);
                 let response = view.render(ui, &cx, &bench.slice, &props, &mut bench.state);

@@ -103,6 +103,7 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         KindView {
             schema: Some(json!({"type": "object"})),
             policy: EditPolicy::Locked,
+            extends: Some("file".to_owned()),
         },
     );
     model
@@ -130,6 +131,8 @@ fn pictures_are_asked_once_uploaded_and_asked_again_when_they_change() {
         assert_eq!(host.actions(), going.to_vec());
         assert_eq!(host.kind_schema("art"), Some(json!({"type": "object"})));
         assert_eq!(host.kind_schema("none"), None);
+        assert_eq!(host.kind_extends("art").as_deref(), Some("file"));
+        assert_eq!(host.kind_extends("none"), None);
         assert_eq!(host.pickable("art").len(), 1);
         assert!(host.pickable("none").is_empty());
         assert_eq!(host.kind_policy("art"), EditPolicy::Locked);

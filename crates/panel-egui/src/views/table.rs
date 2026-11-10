@@ -200,13 +200,19 @@ pub fn human_size(bytes: u64) -> String {
 
 /// The columns for `items`: the prop's, else the schema's, else the
 /// values'. What each row is comes first: a `columns` prop that names
-/// no identity column (only statuses, say) gets the title in front.
+/// no identity column (only statuses, say) gets the title in front. A
+/// file's path says which file it is, when the binding lists files (the
+/// binding decides, never the rows, so the columns stay put as rows come
+/// and go and sort state keeps its column).
 pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<Column> {
     let mut named = props.strings("columns");
+    let files = cx
+        .kind
+        .is_some_and(|kind| crate::view::kind_is(cx.host, kind, FILE_KIND));
     let specs: Vec<String> = if named.is_empty() {
         automatic(cx, items)
     } else {
-        if !named.iter().any(|spec| is_identity(spec)) {
+        if !named.iter().any(|spec| is_identity(spec, files)) {
             named.insert(0, "title".to_owned());
         }
         named
@@ -233,9 +239,10 @@ pub fn columns_for(props: &Props<'_>, cx: &ViewCx<'_>, items: &[SliceItem]) -> V
     )
 }
 
-/// Whether the column `spec` says which item a row is.
-fn is_identity(spec: &str) -> bool {
-    spec == "key" || TITLE_FIELDS.contains(&spec)
+/// Whether the column `spec` says which item a row is: its key or a
+/// title-like field, or its path when the rows are `files`.
+fn is_identity(spec: &str, files: bool) -> bool {
+    spec == "key" || TITLE_FIELDS.contains(&spec) || (files && spec == "path")
 }
 
 /// The title (what each row is), then the first few short fields of the
@@ -263,7 +270,7 @@ fn automatic(cx: &ViewCx<'_>, items: &[SliceItem]) -> Vec<String> {
             .into_iter()
             .filter(|field| {
                 !field.multiline
-                    && !is_identity(&field.key)
+                    && !is_identity(&field.key, false)
                     && !matches!(
                         field.kind,
                         FieldKind::Unsupported
