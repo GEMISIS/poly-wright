@@ -87,7 +87,15 @@ fn it_initializes_lists_both_tools_and_answers_pings() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, vec![FIND_MODELS, REGISTER_MIME_TYPE, CHECK_DESIGN]);
+    assert_eq!(
+        names,
+        vec![
+            FIND_MODELS,
+            REGISTER_MIME_TYPE,
+            CHECK_DESIGN,
+            DESIGN_REFUSAL
+        ]
+    );
     assert_eq!(answers[3]["result"], json!({}));
 }
 
@@ -231,10 +239,12 @@ fn check_design_hands_the_submission_to_the_app_and_answers_with_its_verdict() {
                 asked = design_requests(&desk);
                 !asked.is_empty()
             });
-            let (id, submission) = asked.remove(0);
-            assert_eq!(submission, "{\"id\": \"x\"}");
+            let request = asked.remove(0);
+            assert_eq!(request.submission, "{\"id\": \"x\"}");
+            // The stage Leviath's validator call names comes with it.
+            assert_eq!(request.stage, "fix_design");
             let verdict = json!({"ok": false, "reason": "Fix the id."});
-            write_design_answer(&desk, &id, &verdict);
+            write_design_answer(&desk, &request.id, &verdict);
             // Answered checks are not asked again.
             assert!(design_requests(&desk).is_empty());
         })
@@ -245,7 +255,7 @@ fn check_design_hands_the_submission_to_the_app_and_answers_with_its_verdict() {
         &[call(
             1,
             CHECK_DESIGN,
-            json!({"submission": "{\"id\": \"x\"}"}),
+            json!({"submission": "{\"id\": \"x\"}", "stage": "fix_design"}),
         )],
     );
     app.join().unwrap();
@@ -262,8 +272,11 @@ fn a_design_check_nobody_answers_or_that_cannot_be_asked_passes() {
     let poll = Duration::from_millis(1);
     let verdict = check_design(&desk, &json!({}), Duration::ZERO, poll);
     assert_eq!(verdict, json!({"ok": true}));
-    // An answer that isn't a verdict is no answer.
-    let (id, _) = design_requests(&desk).remove(0);
+    // An answer that isn't a verdict is no answer. A check that names no
+    // stage is the design stage's.
+    let request = design_requests(&desk).remove(0);
+    assert_eq!(request.stage, DESIGN_STAGE);
+    let id = request.id;
     std::fs::write(desk.design_file(&id, "answer"), "{\"maybe\": 1}").unwrap();
     assert!(design_requests(&desk).is_empty());
     // A desk whose folder can't be made can't be asked.
@@ -283,6 +296,39 @@ fn a_design_check_nobody_answers_or_that_cannot_be_asked_passes() {
     std::fs::write(folder.join("c.txt"), "{}").unwrap();
     std::fs::create_dir(folder.join("d.request.json")).unwrap();
     assert!(design_requests(&desk).is_empty());
+}
+
+#[test]
+fn design_refusal_serves_the_last_refusal_the_app_kept_by_region() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = desk(dir.path());
+    let part = |name: &str| call(1, DESIGN_REFUSAL, json!({ PART_ARG: name }));
+    let [design, problems] = REFUSAL_REGIONS;
+    // Nothing refused yet: an empty answer, which leaves Leviath's region
+    // as it was.
+    let answers = served(&desk, Duration::ZERO, &[part(design)]);
+    assert_eq!(text(&answers[0]), ("", false));
+    write_refusal(&desk, "{\"id\": \"x\"}", "- Fix the id.");
+    let answers = served(&desk, Duration::ZERO, &[part(design), part(problems)]);
+    assert_eq!(text(&answers[0]), ("{\"id\": \"x\"}", false));
+    assert_eq!(text(&answers[1]), ("- Fix the id.", false));
+    // A later refusal replaces it.
+    write_refusal(&desk, "{}", "- Name it.");
+    let answers = served(&desk, Duration::ZERO, &[part(design)]);
+    assert_eq!(text(&answers[0]), ("{}", false));
+    // A part that is no region is an error saying what to pass.
+    let answers = served(&desk, Duration::ZERO, &[part("nope")]);
+    let (said, error) = text(&answers[0]);
+    assert!(error);
+    assert!(said.contains("refused_design, design_problems"), "{said}");
+    // A desk where it can't be kept only logs it.
+    let blocked = ModelDesk {
+        dir: dir.path().join("file"),
+    };
+    std::fs::write(&blocked.dir, "").unwrap();
+    let _trace = tracing_guard();
+    write_refusal(&blocked, "{}", "- x");
+    assert_eq!(design_refusal(&blocked, &json!({ PART_ARG: design })).0, "");
 }
 
 #[test]

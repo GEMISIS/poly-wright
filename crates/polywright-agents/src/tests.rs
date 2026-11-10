@@ -1367,6 +1367,9 @@ fn expected_stage(id: &str, name: &str) -> StageSetup {
             reset: &["conversation"],
             ..setup(Defined, None, "medium")
         },
+        // Repairs exactly what PolyWright refused, in a whole definition
+        // that must otherwise come back unchanged: the strongest text model.
+        (AGENT_CREATOR_ID, "fix_design") => setup(Open, None, "high"),
         (BUG_FILER_ID, "file") => setup(Defined, None, "low"),
         (BUG_FILER_ID, "report") => setup(Fast, None, "low"),
         (CODER_ID, "discover" | "plan") => setup(Open, None, "medium"),
@@ -2518,7 +2521,12 @@ fn the_creator_takes_the_specialist_inputs_and_learns_from_the_investigator() {
         given["seed"]["literal"],
         polywright_core::capability::roles::table().words()
     );
-    let prompt = terminal(graph)["system_prompt"].as_str().expect("a prompt");
+    let prompt = stages(graph)
+        .iter()
+        .find(|s| s["name"] == "design")
+        .expect("a design stage")["system_prompt"]
+        .as_str()
+        .expect("a prompt");
     let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
     for phrase in [
         "allows write_file and edit_file",
@@ -3557,7 +3565,8 @@ fn the_creators_keep_the_interview_short() {
 #[test]
 fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     use crate::model_tools::{
-        CHECK_DESIGN, DESIGN_STAGE, FIND_MODELS, MODEL_SERVER, MODEL_STAGES, REGISTER_MIME_TYPE,
+        CHECK_DESIGN, DESIGN_REFUSAL, DESIGN_STAGE, DESIGN_STAGES, FIND_MODELS, FIX_STAGE,
+        MODEL_SERVER, MODEL_STAGES, PART_ARG, REFUSAL_REGIONS, REGISTER_MIME_TYPE, STAGE_ARG,
         SUBMISSION, model_tool_name, tool_specs, with_model_tools,
     };
     let mut graph = catalog().agent_creator.graph;
@@ -3590,26 +3599,63 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     for name in &names {
         assert_eq!(graph["tool_permissions"][name], "allow");
     }
-    // Every design the creator submits is checked by PolyWright first.
+    // Every design the creator submits is checked by PolyWright first,
+    // at the design stage and at its fix stage, each named to the check.
     let validator = model_tool_name(CHECK_DESIGN);
     assert_eq!(graph["tool_permissions"][&validator], "allow");
     let stages = graph["stages"].as_array().unwrap();
-    let design = stages
+    assert_eq!(DESIGN_STAGES, [DESIGN_STAGE, FIX_STAGE]);
+    for name in DESIGN_STAGES {
+        let design = stages.iter().find(|stage| stage["name"] == name).unwrap();
+        assert_eq!(
+            design["output"]["validator_tool"],
+            json!({"tool": "polywright__check_design", "content_arg": SUBMISSION, "args": {STAGE_ARG: name}}),
+            "{name}"
+        );
+        assert_eq!(design["tools"], json!(["submit_output", validator]));
+        // Leviath holds it to the draft's schema first: a definition
+        // followed by a stray brace or a fence is refused back to the
+        // creator before the check sees it.
+        assert_eq!(design["output"]["format"], "json");
+        assert_eq!(design["output"]["schema"], crate::tools::specialist_draft());
+    }
+    for stage in stages
         .iter()
-        .find(|stage| stage["name"] == DESIGN_STAGE)
-        .unwrap();
-    assert_eq!(
-        design["output"]["validator_tool"],
-        json!({"tool": "polywright__check_design", "content_arg": SUBMISSION})
-    );
-    assert_eq!(design["tools"], json!(["submit_output", validator]));
-    // Leviath holds it to the draft's schema first: a definition followed by
-    // a stray brace or a fence is refused back to the creator before the
-    // check sees it.
-    assert_eq!(design["output"]["format"], "json");
-    assert_eq!(design["output"]["schema"], crate::tools::specialist_draft());
-    for stage in stages.iter().filter(|stage| stage["name"] != DESIGN_STAGE) {
+        .filter(|stage| !DESIGN_STAGES.iter().any(|name| stage["name"] == *name))
+    {
         assert_eq!(stage["output"].get("validator_tool"), None);
+    }
+    // The last refusal is read into its regions as each stage starts, by a
+    // tool no stage offers its model.
+    let refusal = model_tool_name(DESIGN_REFUSAL);
+    assert_eq!(graph["tool_permissions"][&refusal], "allow");
+    let regions = graph["layout"]["regions"].as_array().unwrap();
+    for name in REFUSAL_REGIONS {
+        let region = regions
+            .iter()
+            .find(|region| region["name"] == name)
+            .unwrap();
+        assert_eq!(
+            region["seed"],
+            json!({"tools": {
+                "calls": [{"tool": "polywright__design_refusal", "args": {PART_ARG: name}}],
+                "refresh": "each_stage"
+            }}),
+            "{name}"
+        );
+    }
+    let seeded = regions.iter().filter(|region| region.get("seed").is_some());
+    assert_eq!(
+        seeded.count(),
+        6,
+        "architecture, tree, examples, roles and the two"
+    );
+    for stage in stages {
+        assert!(
+            !stage["tools"].to_string().contains(DESIGN_REFUSAL),
+            "{}",
+            stage["name"]
+        );
     }
     assert_eq!(
         graph["mcp_servers"],
@@ -3619,16 +3665,23 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     with_model_tools(&mut graph, std::path::Path::new("/bin/other"), &[]);
     assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
     // A stage that plans no models is left alone, and one with no tools
-    // is given none.
+    // is given none; a graph with no regions to seed seeds none.
     let mut other = json!({"stages": [{"name": "summary", "tools": []}, {"name": "plan"}]});
     with_model_tools(&mut other, std::path::Path::new("/bin/polywright"), &[]);
     assert_eq!(other["stages"][0]["tools"], json!([]));
     assert_eq!(other["stages"][1].get("tools"), None);
+    assert_eq!(other.get("layout"), None);
     let specs: Vec<Value> = tool_specs();
     assert_eq!(specs[0]["name"], FIND_MODELS);
     assert_eq!(specs[1]["name"], REGISTER_MIME_TYPE);
     assert_eq!(specs[2]["name"], CHECK_DESIGN);
     assert_eq!(specs[2]["inputSchema"]["required"], json!([SUBMISSION]));
+    assert_eq!(specs[3]["name"], DESIGN_REFUSAL);
+    assert_eq!(specs[3]["inputSchema"]["required"], json!([PART_ARG]));
+    assert_eq!(
+        specs[3]["inputSchema"]["properties"][PART_ARG]["enum"],
+        json!(REFUSAL_REGIONS)
+    );
     assert_eq!(
         specs[1]["inputSchema"]["required"],
         json!(["mime", "family", "is_text", "extensions", "why"])
@@ -3705,6 +3758,146 @@ fn no_agent_creator_stage_lacks_a_tool_its_history_called() {
     let design = stages.iter().find(|s| s["name"] == "design").unwrap();
     assert_eq!(design["reset"], json!(["conversation"]));
     assert_eq!(creator_tools(&graph, "design"), ["submit_output"]);
+    // The fix stage keeps the design stage's conversation, which holds
+    // only its submissions.
+    let fix = stages.iter().find(|s| s["name"] == "fix_design").unwrap();
+    assert_eq!(fix.get("reset"), None);
+    assert_eq!(creator_tools(&graph, "fix_design"), ["submit_output"]);
+}
+
+/// A live setup run (magic-demo, 2026-11-10): agent creator runs submitted
+/// one refused design again and again until the run was stopped or ended
+/// cancelled. The design stage now gets two submissions, and the run goes
+/// on to a fix stage that repairs exactly what PolyWright listed.
+#[test]
+fn a_refused_design_goes_on_to_a_fix_stage_that_repairs_only_what_was_listed() {
+    use crate::model_tools::{DESIGN_REFUSALS, DESIGN_STAGE, FIX_STAGE, REFUSAL_REGIONS};
+    let graph = catalog().agent_creator.graph;
+    let stage = |name: &str| {
+        stages(&graph)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .expect("the stage")
+            .clone()
+    };
+    let design = stage(DESIGN_STAGE);
+    // One reply, and the one more, only to submit, Leviath gives an
+    // output stage that owes its answer at its cap.
+    assert_eq!(design["max_iterations"], json!(DESIGN_REFUSALS - 1));
+    let fix = stage(FIX_STAGE);
+    assert_eq!(fix["mode"], "output");
+    assert_eq!(fix["max_iterations"], 4);
+    assert_eq!(fix["require_output"], true);
+    assert_eq!(fix["output"]["format"], "json");
+    assert_eq!(fix["output"]["schema"], crate::tools::specialist_draft());
+    // Out of replies or failed, the design goes to the fix stage; it has
+    // no normal edge, so an accepted design ends the run, and it never
+    // dead-ends.
+    let edges = graph["edges"].as_array().expect("edges");
+    let leaving = |from: &str| -> Vec<(String, String)> {
+        edges
+            .iter()
+            .filter(|edge| edge["from"] == from)
+            .map(|edge| {
+                let when = edge["when"].as_str().unwrap_or("always");
+                (when.to_string(), edge["to"].as_str().unwrap().to_string())
+            })
+            .collect()
+    };
+    let to_fix = |when: &str| (when.to_string(), FIX_STAGE.to_string());
+    assert_eq!(
+        leaving(DESIGN_STAGE),
+        [to_fix("max_iterations"), to_fix("error")]
+    );
+    assert!(leaving(FIX_STAGE).is_empty());
+    let regions = graph["layout"]["regions"].as_array().expect("regions");
+    for name in REFUSAL_REGIONS {
+        let region = regions.iter().find(|region| region["name"] == name);
+        assert!(region.is_some(), "{name}");
+    }
+    let words = |stage: &Value| {
+        let prompt = stage["system_prompt"].as_str().unwrap();
+        prompt.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    for phrase in [
+        "`refused_design` holds the design stage's last refused submission",
+        "`design_problems` every problem PolyWright found in it",
+        // Leviath heads a tool seed's block with the tool's name.
+        "heading line (`--- polywright__design_refusal ---`) that is not part of it",
+        "the submission is the JSON object below that line",
+        // The regions never change for the stage's own refusals: a second
+        // try starts from its own latest submission, keeping its fixes.
+        "start from your latest submission instead",
+        "keeping every fix you made before",
+        // The design stage failed, or Leviath's schema check refused it:
+        // nothing was kept.
+        "When `refused_design` is empty, start from the latest submission in this conversation",
+        "When nothing was submitted at all, design the definition from `workflow_plan`",
+        "Fix exactly the problems listed, and nothing else",
+        "Keep every other field, stage, edge, region, prompt, model and word identical to the \
+         submission you start from",
+        "Do not redesign",
+        "submit the whole corrected definition",
+        "fix those in your latest submission",
+    ] {
+        assert!(words(&fix).contains(phrase), "{phrase:?}");
+    }
+    // The design stage's refused reply gets exactly one more, which Leviath
+    // offers only submit_output.
+    assert!(
+        words(&design).contains(
+            "you get exactly one more reply: it must be the whole corrected definition, every \
+             problem fixed, submitted with submit_output, and nothing else"
+        ),
+        "{}",
+        words(&design)
+    );
+}
+
+/// A refused design larger than its region is dropped by Leviath, so the
+/// region fits the largest definition PolyWright ships, as JSON, with room
+/// for a design's own fields; at least what `examples` gets.
+#[test]
+fn the_refused_design_region_fits_the_largest_shipped_definition() {
+    let catalog = catalog();
+    let regions = catalog.agent_creator.graph["layout"]["regions"].clone();
+    let named = |name: &str| region(&catalog.agent_creator.graph, name).clone();
+    let refused = named("refused_design");
+    let largest = every_graph(&catalog)
+        .into_iter()
+        .map(|definition| {
+            serde_json::to_string_pretty(&definition.graph)
+                .unwrap()
+                .len()
+        })
+        .max()
+        .unwrap();
+    // Leviath counts a token per four bytes.
+    let tokens = largest.div_ceil(4);
+    let cap = refused["budget"]["max"].as_u64().unwrap() as usize;
+    assert!(tokens + tokens / 2 < cap, "{tokens} tokens, cap {cap}");
+    let percent = |value: &Value| -> u32 {
+        value
+            .as_str()
+            .unwrap()
+            .trim_end_matches('%')
+            .parse()
+            .unwrap()
+    };
+    let examples = named("examples");
+    assert!(percent(&refused["budget"]["percent"]) >= percent(&examples["budget"]));
+    assert_eq!(named("design_problems")["budget"], "3%");
+    // The whole layout still fits its window.
+    let total: u32 = regions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|region| match &region["budget"] {
+            Value::String(_) => percent(&region["budget"]),
+            budget => percent(&budget["percent"]),
+        })
+        .sum();
+    assert!(total <= 100, "{total}%");
 }
 
 /// Leviath sends a graph's stable regions first, as the head a provider

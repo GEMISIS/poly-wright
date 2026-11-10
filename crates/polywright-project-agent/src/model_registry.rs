@@ -173,7 +173,7 @@ impl Service {
         self.runtime.spawn(async move {
             let started = Instant::now();
             let mut seen = false;
-            let mut refusals = 0;
+            let mut refusals = crate::design_check::Refusals::default();
             loop {
                 let every = service.model_desk_poll_ms.load(Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(every)).await;

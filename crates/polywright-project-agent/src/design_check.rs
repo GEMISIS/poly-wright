@@ -15,12 +15,24 @@
 //!
 //! A design is never let through unchecked. What PolyWright can't check
 //! now (the task runner out of reach, the kinds unreadable) passes here
-//! and is checked again after the run. After [`MOST_REFUSALS`] refusals in
-//! one run the run is stopped, and the task fails with the problems the
-//! last refusal listed ([`Service::refused_design`]).
+//! and is checked again after the run.
+//!
+//! In a live setup run (magic-demo, 2026-11-10) three runs resubmitted the
+//! same refused design until PolyWright stopped the run or its design stage
+//! ran out of replies and the run ended cancelled. So each refusal is kept
+//! on the run's desk ([`model_tools::write_refusal`]), where Leviath reads
+//! it into the `refused_design` and `design_problems` regions as a stage
+//! starts. The design stage gets
+//! [`DESIGN_REFUSALS`](polywright_agents::model_tools::DESIGN_REFUSALS)
+//! submissions, which its replies bound, and the run goes on to its fix
+//! stage ([`FIX_STAGE`]), which repairs exactly what the last refusal
+//! listed. After [`FIX_REFUSALS`] refusals there, or [`MOST_REFUSALS`] in
+//! all whatever stage each names, the run is stopped, and the task fails
+//! with the problems the last refusal listed ([`Service::refused_design`]).
 
 use std::sync::Arc;
 
+use polywright_agents::model_tools::{DESIGN_REFUSALS, FIX_STAGE};
 use polywright_backend::tools::{CreateSpecialistArgs, SpecialistDraft};
 use polywright_core::worker::Subject;
 use serde_json::{Value, json};
@@ -30,9 +42,35 @@ use crate::model_tools::{self, ModelDesk};
 use crate::service::Service;
 use crate::specialists::RETRY;
 
-/// How many submissions of one run the check refuses before it stops the
-/// run and fails the task.
-pub(crate) const MOST_REFUSALS: u32 = 3;
+/// How many submissions of the fix stage ([`FIX_STAGE`]) the check
+/// refuses before it stops the run and fails the task. The design stage's
+/// refusals don't count here: Leviath moves the run on to the fix stage.
+pub(crate) const FIX_REFUSALS: u32 = 2;
+
+/// How many submissions of one run the check refuses, whatever stage each
+/// says it came from, before it stops the run: the design stage's and the
+/// fix stage's. A run whose submissions name no stage (launched without
+/// the validator's arguments) is still bounded.
+pub(crate) const MOST_REFUSALS: u32 = DESIGN_REFUSALS + FIX_REFUSALS;
+
+/// The refusals one run's submissions have had so far.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Refusals {
+    /// Every refusal, whatever stage submitted.
+    pub(crate) all: u32,
+    /// The fix stage's.
+    pub(crate) fixes: u32,
+    /// Whether the run was stopped for them.
+    pub(crate) stopped: bool,
+}
+
+impl Refusals {
+    /// Whether the run has had as many refusals as it gets: [`FIX_REFUSALS`]
+    /// at its fix stage, or [`MOST_REFUSALS`] in all.
+    fn spent(&self) -> bool {
+        self.fixes >= FIX_REFUSALS || self.all >= MOST_REFUSALS
+    }
+}
 
 /// What an agent creator run was asked to design.
 #[derive(Debug, Clone)]
@@ -67,8 +105,8 @@ pub(crate) fn design_key(call: &str, id: Option<&str>) -> String {
 pub(crate) const REFUSED: &str = "PolyWright can't use this design yet. Fix every problem \
     below, then submit the whole corrected definition again:";
 
-/// What a task whose design was refused [`MOST_REFUSALS`] times says,
-/// before the problems.
+/// What a task whose design was refused too often says, before how often
+/// and the problems.
 pub(crate) const GAVE_UP: &str = "its design was refused";
 
 /// The problems `problems`, a line each.
@@ -80,55 +118,75 @@ fn listed(problems: &[String]) -> String {
     lines.join("\n")
 }
 
-/// The verdict Leviath reads: one that lets a design through, or refuses
-/// it for its problems.
-fn verdict(checked: &Result<(), Vec<String>>) -> Value {
-    match checked {
-        Ok(()) => json!({"ok": true}),
-        Err(problems) => {
-            json!({"ok": false, "reason": format!("{REFUSED}\n{}", listed(problems))})
-        }
-    }
+/// The verdict Leviath reads that lets a design through.
+fn passed() -> Value {
+    json!({"ok": true})
+}
+
+/// The verdict Leviath reads that refuses a design for `problems`.
+fn refused(problems: &[String]) -> Value {
+    json!({"ok": false, "reason": format!("{REFUSED}\n{}", listed(problems))})
 }
 
 impl Service {
     /// Answer each design check asked in `desk`, for the run asked to
-    /// design `asked`, whose submissions were refused `refusals` times so
-    /// far; how many times they have been now. The refusal that makes
-    /// [`MOST_REFUSALS`] stops the run ([`Service::give_up_design`]). A run
+    /// design `asked`, whose submissions had `refusals` so far; the ones
+    /// they have had now. Each refusal is kept on the desk for the fix
+    /// stage to read, and the refusal that spends the run's (see
+    /// [`Refusals`]) stops it, once ([`Service::give_up_design`]). A run
     /// with nothing asked (it wasn't started for a design) has each
     /// submission pass.
     pub(crate) fn answer_designs(
         self: &Arc<Self>,
         desk: &ModelDesk,
         asked: Option<&DesignAsk>,
-        refusals: u32,
-    ) -> u32 {
+        refusals: Refusals,
+    ) -> Refusals {
         let mut refusals = refusals;
-        for (id, submission) in model_tools::design_requests(desk) {
+        for request in model_tools::design_requests(desk) {
             let checked = match asked {
-                Some(asked) => self.checked_design(asked, &submission),
+                Some(asked) => self.checked_design(asked, &request.submission),
                 None => Ok(()),
             };
-            model_tools::write_design_answer(desk, &id, &verdict(&checked));
             let (Some(asked), Err(problems)) = (asked, checked) else {
+                model_tools::write_design_answer(desk, &request.id, &passed());
                 continue;
             };
-            refusals += 1;
-            if refusals == MOST_REFUSALS {
-                self.give_up_design(asked, problems);
+            // Kept before the answer: the stage a refusal ends starts after
+            // the answer, and reads it.
+            model_tools::write_refusal(desk, &request.submission, &listed(&problems));
+            model_tools::write_design_answer(desk, &request.id, &refused(&problems));
+            refusals.all += 1;
+            refusals.fixes += u32::from(request.stage == FIX_STAGE);
+            if refusals.spent() && !refusals.stopped {
+                refusals.stopped = true;
+                self.give_up_design(asked, &refusals, &problems);
             }
         }
         refusals
     }
 
-    /// Stop the run designing `asked`, its submissions refused
-    /// [`MOST_REFUSALS`] times, the last for `problems`: keep them for its
-    /// task's end ([`Service::refused_design`]) and stop its task.
-    fn give_up_design(self: &Arc<Self>, asked: &DesignAsk, problems: Vec<String>) {
+    /// Stop the run designing `asked`, its submissions refused as
+    /// `refusals` count, the last for `problems`: keep why for its task's
+    /// end ([`Service::refused_design`]) and stop its task.
+    fn give_up_design(
+        self: &Arc<Self>,
+        asked: &DesignAsk,
+        refusals: &Refusals,
+        problems: &[String],
+    ) {
+        let after_fix = match refusals.fixes {
+            0 => String::new(),
+            fixes => format!(", the last {fixes} after its fix stage"),
+        };
+        let why = format!(
+            "{GAVE_UP} {} times{after_fix}, so PolyWright stopped it. What was still wrong:\n{}",
+            refusals.all,
+            listed(problems)
+        );
         let task = {
             let mut state = self.state();
-            state.refused_designs.insert(asked.key(), problems);
+            state.refused_designs.insert(asked.key(), why);
             let creator = &self.catalog.agent_creator.id;
             state
                 .tasks
@@ -149,14 +207,11 @@ impl Service {
     }
 
     /// Why the design keyed `key` failed, when its run was stopped for its
-    /// refusals ([`Service::give_up_design`]): the problems its last
-    /// refusal listed. Taken, so it is said once.
+    /// refusals ([`Service::give_up_design`]): how often it was refused,
+    /// how often after its fix stage, and the problems its last refusal
+    /// listed. Taken, so it is said once.
     pub(crate) fn refused_design(&self, key: &str) -> Option<String> {
-        let problems = self.state().refused_designs.remove(key)?;
-        Some(format!(
-            "{GAVE_UP} {MOST_REFUSALS} times, so PolyWright stopped it. What was still wrong:\n{}",
-            listed(&problems)
-        ))
+        self.state().refused_designs.remove(key)
     }
 
     /// Whether PolyWright can use `submission`, a design of what `asked`

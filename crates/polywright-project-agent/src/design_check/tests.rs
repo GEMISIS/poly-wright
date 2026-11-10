@@ -21,7 +21,10 @@ fn asked() -> DesignAsk {
 impl Service {
     /// The verdict on `submission`, as Leviath reads it.
     fn check_design(&self, asked: &DesignAsk, submission: &str) -> Value {
-        verdict(&self.checked_design(asked, submission))
+        match self.checked_design(asked, submission) {
+            Ok(()) => passed(),
+            Err(problems) => refused(&problems),
+        }
     }
 }
 
@@ -200,7 +203,10 @@ fn a_design_that_cannot_be_checked_now_passes_for_the_check_after_the_run() {
 }
 
 #[test]
-fn each_check_on_the_desk_is_answered_and_the_most_refusals_stop_the_run() {
+fn each_check_on_the_desk_is_answered_and_the_fix_stage_s_refusals_stop_the_run() {
+    use polywright_agents::model_tools::{
+        DESIGN_REFUSAL, DESIGN_REFUSALS, DESIGN_STAGE, PART_ARG, REFUSAL_REGIONS,
+    };
     let unit = Rig::new(Vec::new()).unit();
     let dir = tempfile::tempdir().unwrap();
     let desk = ModelDesk {
@@ -208,37 +214,104 @@ fn each_check_on_the_desk_is_answered_and_the_most_refusals_stop_the_run() {
     };
     let folder = desk.dir.join(model_tools::DESIGNS_DIR);
     std::fs::create_dir_all(&folder).unwrap();
-    let ask = |id: &str, submission: &str| {
-        let request = json!({"submission": submission}).to_string();
+    let ask = |id: &str, stage: &str, submission: &str| {
+        let request = json!({"submission": submission, "stage": stage}).to_string();
         std::fs::write(folder.join(format!("{id}.request.json")), request).unwrap();
     };
     let answer = |id: &str| -> Value {
         let text = std::fs::read_to_string(folder.join(format!("{id}.answer.json"))).unwrap();
         serde_json::from_str(&text).unwrap()
     };
-    ask("1", "not json");
-    ask("2", "not json either");
+    // What the next stage reads, as Leviath's seed call reads it.
+    let region = |name: &str| {
+        let (text, error) = model_tools::design_refusal(&desk, &json!({ PART_ARG: name }));
+        assert!(!error, "{DESIGN_REFUSAL}: {text}");
+        text
+    };
+    let [design, problems] = REFUSAL_REGIONS;
+    assert_eq!(region(design), "", "nothing refused yet");
+    // The design stage's refusals never stop the run: Leviath moves it on
+    // to the fix stage after its replies.
+    ask("1", DESIGN_STAGE, "not json");
+    ask("2", DESIGN_STAGE, "{\"id\": 3}");
     let asked = asked();
-    let refusals = unit.service.answer_designs(&desk, Some(&asked), 1);
-    assert_eq!(refusals, 3);
+    let refusals = unit
+        .service
+        .answer_designs(&desk, Some(&asked), Refusals::default());
+    let counted = |all, fixes, stopped| Refusals {
+        all,
+        fixes,
+        stopped,
+    };
+    assert_eq!(refusals, counted(2, 0, false));
     assert_eq!(answer("1")["ok"], false);
     assert_eq!(answer("2")["ok"], false);
+    assert_eq!(DESIGN_REFUSALS, 2);
+    assert_eq!(MOST_REFUSALS, 4);
+    assert_eq!(unit.service.refused_design(&asked.key()), None);
+    // Its last refusal is kept whole for the fix stage: the design as it
+    // was submitted, and every problem, a line each.
+    assert_eq!(region(design), "{\"id\": 3}");
+    assert!(region(problems).starts_with("- The answer is not a specialist definition"));
+    // The fix stage gets its own refusals; its last stops the run.
+    ask("3", FIX_STAGE, "still not json");
+    let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
+    assert_eq!(refusals, counted(3, 1, false));
+    assert_eq!(region(design), "still not json");
+    assert_eq!(unit.service.refused_design(&asked.key()), None);
+    ask("4", FIX_STAGE, "never json");
+    let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
+    assert_eq!(refusals, counted(4, FIX_REFUSALS, true));
     // The most refusals are kept for the task's end, which fails with
-    // them; no design passes unchecked.
+    // them, saying the fix stage ran; no design passes unchecked.
     let said = unit.service.refused_design(&asked.key()).unwrap();
-    assert!(said.starts_with(GAVE_UP), "{said}");
-    assert!(said.contains("is not a specialist definition"), "{said}");
+    assert!(
+        said.starts_with(&format!(
+            "{GAVE_UP} 4 times, the last {FIX_REFUSALS} after its fix stage, so PolyWright \
+             stopped it. What was still wrong:\n- The answer is not a specialist definition"
+        )),
+        "{said}"
+    );
     assert_eq!(unit.service.refused_design(&asked.key()), None, "said once");
     // Answered checks are not asked again; past the most refusals, a
-    // submission is still refused.
-    ask("3", "still not json");
+    // submission is still refused, and the run is not stopped again.
+    ask("5", FIX_STAGE, "still not json");
     let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
-    assert_eq!(refusals, MOST_REFUSALS + 1);
-    assert_eq!(answer("3")["ok"], false);
-    // A run that wasn't asked for a design has each submission pass.
-    ask("4", "not json");
-    assert_eq!(unit.service.answer_designs(&desk, None, 0), 0);
-    assert_eq!(answer("4"), json!({"ok": true}));
+    assert_eq!(refusals, counted(5, FIX_REFUSALS + 1, true));
+    assert_eq!(answer("5")["ok"], false);
+    assert_eq!(unit.service.refused_design(&asked.key()), None);
+    // A run that wasn't asked for a design has each submission pass, and
+    // keeps nothing.
+    ask("6", FIX_STAGE, "not json");
+    let none = unit
+        .service
+        .answer_designs(&desk, None, Refusals::default());
+    assert_eq!(none, Refusals::default());
+    assert_eq!(answer("6"), json!({"ok": true}));
+    assert_eq!(region(design), "still not json");
+}
+
+#[test]
+fn a_refusal_the_desk_cannot_keep_is_still_answered() {
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let folder = desk.dir.join(model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    // Where the refusal is kept is a folder: it can't be written.
+    std::fs::create_dir_all(desk.dir.join(model_tools::REFUSAL_FILE)).unwrap();
+    let request = json!({"submission": "nope"}).to_string();
+    std::fs::write(folder.join("1.request.json"), request).unwrap();
+    let _trace = polywright_testkit::tracing_guard();
+    let refusals = unit
+        .service
+        .answer_designs(&desk, Some(&asked()), Refusals::default());
+    assert_eq!(refusals.all, 1);
+    let text = std::fs::read_to_string(folder.join("1.answer.json")).unwrap();
+    let verdict: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(verdict["ok"], false);
 }
 
 #[test]
@@ -308,4 +381,35 @@ fn a_design_making_two_kinds_one_after_another_branches_by_the_task() {
     assert!(!leads("make_character_sheets", "make_tiles"));
     assert!(leads("brief_and_style", "make_tiles"));
     assert!(leads("make_character_sheets", "deliver"));
+}
+
+#[test]
+fn a_run_whose_submissions_name_no_stage_is_still_stopped_at_the_most_refusals() {
+    // A run launched without the validator's arguments: every request
+    // reads as the design stage's, and the fix stage's count never moves.
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let folder = desk.dir.join(model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    let asked = asked();
+    let mut refusals = Refusals::default();
+    for at in 1..=MOST_REFUSALS {
+        assert_eq!(unit.service.refused_design(&asked.key()), None, "{at}");
+        let request = json!({"submission": "not json"}).to_string();
+        std::fs::write(folder.join(format!("{at}.request.json")), request).unwrap();
+        refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
+    }
+    assert_eq!(refusals.fixes, 0);
+    assert!(refusals.stopped);
+    // No fix stage ran, so the notice doesn't say one did.
+    let said = unit.service.refused_design(&asked.key()).unwrap();
+    assert!(
+        said.starts_with(&format!(
+            "{GAVE_UP} {MOST_REFUSALS} times, so PolyWright stopped it. What was still wrong:"
+        )),
+        "{said}"
+    );
 }

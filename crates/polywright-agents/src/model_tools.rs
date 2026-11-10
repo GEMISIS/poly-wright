@@ -6,10 +6,18 @@
 //! by Leviath with the arguments the service gives it
 //! (`models-mcp --desk <dir>`), speaking MCP over stdio. [`with_model_tools`] declares it and
 //! gives its tools to the stages that plan the models ([`MODEL_STAGES`]),
-//! and makes [`CHECK_DESIGN`] the validator of the stage that hands the
-//! design back ([`DESIGN_STAGE`]): PolyWright's whole design check runs on
+//! and makes [`CHECK_DESIGN`] the validator of the stages that hand the
+//! design back ([`DESIGN_STAGES`]): PolyWright's whole design check runs on
 //! every submission, and one it can't use is refused with what to fix, so
 //! the creator fixes it in the same run instead of in a new one.
+//!
+//! A live setup run (magic-demo, 2026-11-10) showed one design stage
+//! submitting the same refused design until its run ended. So the design
+//! stage gets [`DESIGN_REFUSALS`] submissions, and the run goes on to
+//! [`FIX_STAGE`], which repairs exactly what the design stage's last refusal
+//! listed. It reads that refusal in [`REFUSAL_REGIONS`], which
+//! [`DESIGN_REFUSAL`] fills from the run's desk as the stage starts; its own
+//! refusals are in its conversation.
 //! [`tool_specs`] are the tools as its `tools/list` describes them.
 
 use std::path::Path;
@@ -33,6 +41,35 @@ pub const CHECK_DESIGN: &str = "check_design";
 
 /// The agent creator's stage that hands the design back.
 pub const DESIGN_STAGE: &str = "design";
+
+/// The agent creator's stage that repairs a design PolyWright refused at
+/// [`DESIGN_STAGE`], and hands it back.
+pub const FIX_STAGE: &str = "fix_design";
+
+/// The stages whose submissions [`CHECK_DESIGN`] checks.
+pub const DESIGN_STAGES: [&str; 2] = [DESIGN_STAGE, FIX_STAGE];
+
+/// How many submissions [`DESIGN_STAGE`] makes before the run goes on to
+/// [`FIX_STAGE`]: its one reply (`max_iterations = 1`) and the one more,
+/// able only to submit, that Leviath gives an output stage still owing its
+/// answer at its cap. A validator can only pass or refuse, so the stage's
+/// replies are what bound it; PolyWright counts them too, into the most
+/// refusals it lets a run have whatever stage says it submitted.
+pub const DESIGN_REFUSALS: u32 = 2;
+
+/// The fixed argument [`CHECK_DESIGN`] is told the submitting stage in.
+pub const STAGE_ARG: &str = "stage";
+
+/// The tool that reads the last refused design and its problems from the
+/// run's desk, which fills [`REFUSAL_REGIONS`]: never the model's.
+pub const DESIGN_REFUSAL: &str = "design_refusal";
+
+/// The argument [`DESIGN_REFUSAL`] takes the region it fills in.
+pub const PART_ARG: &str = "part";
+
+/// The regions the last refusal is read into: the design as it was
+/// submitted, and every problem it was refused for.
+pub const REFUSAL_REGIONS: [&str; 2] = ["refused_design", "design_problems"];
 
 /// The argument [`CHECK_DESIGN`] takes the submission in.
 pub const SUBMISSION: &str = "submission";
@@ -91,8 +128,22 @@ pub fn tool_specs() -> Vec<Value> {
                 runs on each submission before it is recorded: never call it yourself.",
             "inputSchema": {
                 "type": "object",
-                "properties": {SUBMISSION: {"type": "string", "description": "The submission, as JSON text."}},
+                "properties": {
+                    SUBMISSION: {"type": "string", "description": "The submission, as JSON text."},
+                    STAGE_ARG: {"type": "string", "description": "The stage that submitted it."}
+                },
                 "required": [SUBMISSION]
+            }
+        }),
+        json!({
+            "name": DESIGN_REFUSAL,
+            "description": "The design PolyWright refused last in this run, or every problem it \
+                was refused for, which Leviath reads into a region as a stage starts: never \
+                call it yourself.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {PART_ARG: {"type": "string", "enum": REFUSAL_REGIONS, "description": "Which: the refused design or its problems."}},
+                "required": [PART_ARG]
             }
         }),
     ]
@@ -102,9 +153,10 @@ pub fn tool_specs() -> Vec<Value> {
 /// started as `program` with `args`, beside any it declares, every tool
 /// allowed without asking (PolyWright decides a registration under the
 /// user's autonomy setting itself), the model tools given to each of
-/// [`MODEL_STAGES`], and [`CHECK_DESIGN`] the validator of
-/// [`DESIGN_STAGE`]'s output: its refusal reaches the creator as the
-/// submission's.
+/// [`MODEL_STAGES`], [`CHECK_DESIGN`] the validator of each of
+/// [`DESIGN_STAGES`]' output, told which stage submitted (its refusal
+/// reaches the creator as the submission's), and each of
+/// [`REFUSAL_REGIONS`] seeded by [`DESIGN_REFUSAL`] as each stage starts.
 pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
     let server = json!({
         "name": MODEL_SERVER,
@@ -120,13 +172,15 @@ pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
         model_tool_name(REGISTER_MIME_TYPE),
     ];
     let validator = model_tool_name(CHECK_DESIGN);
-    for name in names.iter().chain([&validator]) {
+    let refusal = model_tool_name(DESIGN_REFUSAL);
+    for name in names.iter().chain([&validator, &refusal]) {
         graph["tool_permissions"][name] = json!("allow");
     }
+    seed_refusal_regions(graph, &refusal);
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     for stage in stages {
         let planning = MODEL_STAGES.iter().any(|name| stage["name"] == *name);
-        let designing = stage["name"] == DESIGN_STAGE;
+        let designing = DESIGN_STAGES.iter().any(|name| stage["name"] == *name);
         let given: Vec<&String> = match (planning, designing) {
             (true, _) => names.iter().collect(),
             // Leviath calls only a validator the stage is given.
@@ -140,7 +194,27 @@ pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
             stage["output"]["validator_tool"] = json!({
                 "tool": validator,
                 "content_arg": SUBMISSION,
+                "args": {STAGE_ARG: stage["name"]},
             });
         }
+    }
+}
+
+/// Seed each of [`REFUSAL_REGIONS`] `graph` declares with a call to
+/// `tool` ([`DESIGN_REFUSAL`]), run again as each stage starts. Leviath
+/// keeps a region as it was when the call answers nothing, so they stay
+/// empty until a submission is refused, and the stage after one reads it.
+fn seed_refusal_regions(graph: &mut Value, tool: &str) {
+    let regions = graph
+        .pointer_mut("/layout/regions")
+        .and_then(Value::as_array_mut);
+    for region in regions.into_iter().flatten() {
+        let Some(part) = REFUSAL_REGIONS.iter().find(|name| region["name"] == **name) else {
+            continue;
+        };
+        region["seed"] = json!({"tools": {
+            "calls": [{"tool": tool, "args": {PART_ARG: part}}],
+            "refresh": "each_stage",
+        }});
     }
 }
