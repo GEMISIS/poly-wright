@@ -144,12 +144,27 @@ fn only_the_user_s_own_words_ask_for_a_model_never_the_request_s_purpose() {
     let design = design.to_string();
     let mut asked = asked();
     asked.args.purpose = "Check the game's meshes for holes, on gpt-5.5".to_owned();
+    // Not asked for, the list is no role's: the stage is given the role of
+    // its first model, and the design says so.
     let verdict = unit.service.check_design(&asked, &design);
-    assert_eq!(verdict["ok"], false, "{verdict}");
-    let reason = verdict["reason"].as_str().unwrap();
+    assert_eq!(verdict, json!({"ok": true}));
+    let drafted = unit
+        .service
+        .drafted(
+            &asked.args,
+            None,
+            &design,
+            crate::designing::By::Creator(&asked.said),
+        )
+        .map(Design::by_creator)
+        .unwrap_or_else(|_| panic!("the design is read"));
     assert!(
-        reason.contains("inspect names muse-spark-1.3, gpt-5.5"),
-        "{reason}"
+        drafted.specialist.model_reason.ends_with(
+            "PolyWright gave the inspect stage the defined role: it named muse-spark-1.3, \
+             gpt-5.5 rather than a role."
+        ),
+        "{}",
+        drafted.specialist.model_reason
     );
     // The user's own words do.
     asked.said = "Check my meshes, on GPT-5.5 please".to_owned();

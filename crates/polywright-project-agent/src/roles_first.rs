@@ -74,7 +74,7 @@ fn role_for(
     table: &roles::Roles,
     graph: &Value,
     (stage, models): (&str, &[String]),
-    text: impl Fn(&Value) -> bool,
+    text: &dyn Fn(&Value) -> bool,
 ) -> (Role, Option<String>) {
     let home = models
         .first()
@@ -135,7 +135,7 @@ fn check_with(
         if fine {
             continue;
         }
-        let (role, reviews) = role_for(table, graph, (&stage.stage, &stage.models), text);
+        let (role, reviews) = role_for(table, graph, (&stage.stage, &stage.models), &text);
         given.push((stage, role, reviews));
     }
     for (stage, role, reviews) in &given {

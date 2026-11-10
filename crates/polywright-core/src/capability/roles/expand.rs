@@ -196,7 +196,7 @@ fn declared_text(stage: &Value) -> bool {
 pub fn reviewed_by_graph(
     graph: &Value,
     review: &str,
-    text: impl Fn(&Value) -> bool,
+    text: &dyn Fn(&Value) -> bool,
 ) -> Option<String> {
     let stages = graph["stages"].as_array().map_or(&[][..], Vec::as_slice);
     let candidate = |stage: &Value| {
@@ -293,7 +293,7 @@ pub fn expand_noting(graph: &mut Value) -> Result<(Vec<StageRole>, Vec<Inferred>
         let mut want = declared(stage)?;
         if let Some((Role::Review, reviews @ None)) = &mut want {
             let review = name_of(stage);
-            *reviews = reviewed_by_graph(graph, &review, declared_text);
+            *reviews = reviewed_by_graph(graph, &review, &declared_text);
             if let Some(reviewed) = reviews {
                 inferred.push((review, reviewed.clone()));
             }

@@ -187,9 +187,9 @@ fn a_stage_that_reviews_the_review_is_not_what_it_reviews() {
         ],
         "edges": [{"from": "audit", "to": "check"}],
     });
-    assert_eq!(reviewed_by_graph(&graph, "check", |_| true), None);
-    assert_eq!(reviewed_by_graph(&graph, "ghost", |_| true), None);
-    assert_eq!(reviewed_by_graph(&json!({}), "check", |_| true), None);
+    assert_eq!(reviewed_by_graph(&graph, "check", &|_| true), None);
+    assert_eq!(reviewed_by_graph(&graph, "ghost", &|_| true), None);
+    assert_eq!(reviewed_by_graph(&json!({}), "check", &|_| true), None);
 }
 
 #[test]
