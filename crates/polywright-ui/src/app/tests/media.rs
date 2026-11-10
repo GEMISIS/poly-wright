@@ -11,7 +11,7 @@ use polywright_testkit::tracing_guard;
 use super::{Rig, startup_commands, summary};
 use crate::screens::settings::SettingsSection;
 use crate::tests::fixtures::ready_report;
-use crate::views::settings_view::media::{ASKED, INTRO, NOT_A_TYPE};
+use crate::views::settings_view::media::{ASKED, INTRO, NOT_A_TYPE, limits};
 
 /// A project window with Settings open at Models & media.
 fn opened() -> Rig {
@@ -29,6 +29,10 @@ fn opened() -> Rig {
         .state_mut()
         .open_settings(Some(SettingsSection::Media));
     rig.harness.run();
+    // Opening it reads the media models' limits, once: a read, no run.
+    assert_eq!(rig.commands(), [Command::LoadMediaLimits]);
+    rig.harness.run();
+    assert_eq!(rig.commands(), Vec::<Command>::new());
     rig
 }
 
@@ -43,8 +47,9 @@ impl Rig {
 fn find_a_model_asks_for_the_content_and_what_it_is_for() {
     let _trace = tracing_guard();
     let mut rig = opened();
-    // Opening the section reads nothing: there is no table.
+    // Opening the section reads nothing more: there is no table.
     assert_eq!(rig.commands(), Vec::<Command>::new());
+    assert!(rig.has_label(limits::LOADING));
     assert!(rig.has_label(INTRO));
     assert!(rig.off("Find a model"));
     rig.type_into(Role::TextInput, "Content type", "audio");
@@ -103,4 +108,129 @@ fn a_refusal_shows_above_the_form_and_trying_again_clears_it() {
     rig.click("Find a model");
     rig.harness.run();
     assert!(!rig.has_label("Could not read which models the task runner can use."));
+}
+
+/// The limits Models & media is told: Lyria's from its documentation,
+/// Veo's unknown, and Stable Audio's the user corrected.
+fn told(rig: &mut Rig, web_research: bool) {
+    use polywright_core::capability::limits::{LimitSource, MediaLimit};
+    let row = |model: &str, seconds: Option<f64>, source: LimitSource| MediaLimit {
+        model: model.to_string(),
+        seconds,
+        source,
+    };
+    rig.emit(Event::MediaLimits {
+        limits: vec![
+            row(
+                "lyria-3-clip-preview",
+                Some(30.0),
+                LimitSource::Documented {
+                    source_url: "https://ai.google.dev/lyria".to_string(),
+                },
+            ),
+            row(
+                "stable-audio-2",
+                Some(47.0),
+                LimitSource::Corrected { source_url: None },
+            ),
+            row("veo-3.1-lite", None, LimitSource::Unknown),
+        ],
+        web_research,
+    });
+    rig.harness.run();
+}
+
+#[test]
+fn each_media_model_shows_its_limit_and_where_it_comes_from() {
+    let _trace = tracing_guard();
+    let mut rig = opened();
+    told(&mut rig, false);
+    assert!(rig.has_label(limits::LIMITS_INTRO));
+    assert!(rig.has_label("Up to 30 s"));
+    assert!(rig.has_label(&format!("· {}", limits::FROM_DOCS)));
+    assert!(rig.has_label(&format!("· {}", limits::CORRECTED)));
+    assert!(rig.has_label(limits::NO_RESEARCH));
+    // Only the documented one has a source to open.
+    assert!(rig.has_label(limits::SOURCE));
+    rig.control(limits::SOURCE).click_accesskit();
+    rig.harness.step();
+    let opened: Vec<String> = rig
+        .harness
+        .output()
+        .platform_output
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            eframe::egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, ["https://ai.google.dev/lyria"]);
+    told(&mut rig, true);
+    assert!(rig.has_label(limits::NOT_YET));
+    rig.emit(Event::MediaLimits {
+        limits: Vec::new(),
+        web_research: true,
+    });
+    rig.harness.run();
+    assert!(rig.has_label(limits::NONE));
+}
+
+#[test]
+fn the_limits_are_read_again_each_time_the_section_opens() {
+    let _trace = tracing_guard();
+    let mut rig = opened();
+    told(&mut rig, true);
+    // Another section, then back: read again.
+    rig.harness
+        .state_mut()
+        .open_settings(Some(SettingsSection::General));
+    rig.harness.run();
+    rig.harness
+        .state_mut()
+        .open_settings(Some(SettingsSection::Media));
+    rig.harness.run();
+    assert_eq!(rig.commands(), [Command::LoadMediaLimits]);
+    // Closed, then opened again: read again.
+    rig.click(crate::screens::settings::CLOSE);
+    rig.harness.run();
+    rig.harness
+        .state_mut()
+        .open_settings(Some(SettingsSection::Media));
+    rig.harness.run();
+    assert_eq!(rig.commands(), [Command::LoadMediaLimits]);
+}
+
+#[test]
+fn a_correction_is_sent_once_it_is_a_length() {
+    let _trace = tracing_guard();
+    let mut rig = opened();
+    told(&mut rig, true);
+    let field = limits::field_name("lyria-3-clip-preview");
+    let save = limits::save_name("lyria-3-clip-preview");
+    rig.type_into(Role::TextInput, &field, "zero");
+    assert!(rig.off(&save));
+    let mut rig = opened();
+    told(&mut rig, true);
+    rig.type_into(Role::TextInput, &field, "45");
+    assert!(!rig.off(&save));
+    rig.reveal_and_click(&save);
+    assert_eq!(
+        rig.commands(),
+        [Command::CorrectMediaLimit {
+            model: "lyria-3-clip-preview".to_string(),
+            seconds: 45.0,
+        }]
+    );
+    // Return in the field sends it as well.
+    rig.type_into(Role::TextInput, &field, "12");
+    rig.harness.key_press(eframe::egui::Key::Enter);
+    rig.harness.step();
+    assert_eq!(
+        rig.commands(),
+        [Command::CorrectMediaLimit {
+            model: "lyria-3-clip-preview".to_string(),
+            seconds: 12.0,
+        }]
+    );
 }

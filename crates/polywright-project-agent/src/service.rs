@@ -548,6 +548,14 @@ impl Service {
             Command::FindModel(need) => {
                 self.spawn(Box::new(move |service| service.find_model(need)))
             }
+            Command::LoadMediaLimits => {
+                self.spawn(Box::new(|service| service.report_media_limits()));
+            }
+            Command::CorrectMediaLimit { model, seconds } => {
+                self.spawn(Box::new(move |service| {
+                    service.correct_media_limit(&model, seconds);
+                }));
+            }
             Command::AcceptSpecialist(proposal) => {
                 self.spawn(Box::new(move |service| {
                     service.accept_specialist(&proposal);

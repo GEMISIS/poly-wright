@@ -342,6 +342,18 @@ pub enum Command {
     /// request ([`Event::CapabilityNeeded`]) for it, which offers a provider
     /// Leviath knows, or the provider scout.
     FindModel(ContentNeed),
+    /// Read how long each media model's sound or clip can run, for Models
+    /// & media; answers with [`Event::MediaLimits`].
+    LoadMediaLimits,
+    /// The user's correction of how long a media model's sound or clip
+    /// can run, from Models & media: kept on this machine over whatever
+    /// was found or seen; answers with [`Event::MediaLimits`].
+    CorrectMediaLimit {
+        /// The model's bare name.
+        model: String,
+        /// The most it makes, in seconds.
+        seconds: f64,
+    },
     /// Connect a provider in Leviath, passing the key straight through:
     /// PolyWright stores nothing. Refusals use [`Subject::Capability`].
     ConnectProvider {
@@ -799,6 +811,15 @@ pub enum Event {
         needs: Vec<ContentNeed>,
         /// What the capability check found.
         status: CapabilityStatus,
+    },
+    /// How long each media model's sound or clip can run, as Models &
+    /// media shows it ([`crate::capability::limits::documented`]).
+    MediaLimits {
+        /// A row per model.
+        limits: Vec<crate::capability::limits::MediaLimit>,
+        /// Whether the user agreed to web research, which looking a limit
+        /// up needs.
+        web_research: bool,
     },
     /// The provider scout started researching the web.
     ScoutStarted {

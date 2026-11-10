@@ -43,6 +43,18 @@ pub(crate) struct SetupState {
     pub(crate) state_refused: bool,
     /// PolyWright's built-in agents in Leviath, once the user checked.
     pub(crate) agents: AgentsInLeviath,
+    /// How long each media model's sound or clip can run, once Models &
+    /// media asked.
+    pub(crate) media_limits: Option<MediaLimits>,
+}
+
+/// How long each media model's sound or clip can run, as the worker said.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct MediaLimits {
+    /// A row per model.
+    pub(crate) rows: Vec<polywright_core::capability::limits::MediaLimit>,
+    /// Whether the user agreed to web research, which looking one up needs.
+    pub(crate) web_research: bool,
 }
 
 /// One thing setup is missing, as the setup banner lists it.

@@ -223,6 +223,12 @@ impl LeviathBackend {
         }
     }
 
+    /// Whether the web tools are installed for every agent.
+    pub(crate) async fn web_tools_in(&self) -> Result<bool, BackendError> {
+        let live = self.live().await?;
+        catalog::web_tools_installed(&live.client, self.parts.timings.request).await
+    }
+
     /// Install the web tools for every agent, and store `brave_key` for
     /// `web_search` when one is given: nothing to do when the tools are
     /// already there as this Leviath ships them and there is no key.

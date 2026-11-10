@@ -25,6 +25,13 @@
 //! sample to learn a limit, so the user never waits on one. A record an
 //! older PolyWright kept from such a sample is dropped when the settings
 //! are read ([`read_kept`]).
+//!
+//! - **Documented.** A model's own documentation often says the most it
+//!   makes per request; the limit scout reads it ([`documented`]) and the
+//!   finding is kept with its source, as a user's correction of it is. A
+//!   correction wins over everything; a documented limit counts as the
+//!   most the model makes until a later shortfall shows less
+//!   ([`Observed::limit`]).
 
 use std::collections::BTreeMap;
 
@@ -39,6 +46,9 @@ use super::purposes;
 use super::resolve::{Catalog, StageNeed, bare_id};
 use super::routing::{UnfitMarks, makers_of};
 use super::{ModelInfo, overlaps};
+
+pub mod documented;
+pub use documented::{Documented, LimitSource, Lookup, LookupState, MediaLimit};
 
 /// A sound or clip a model made shorter than it was asked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -57,6 +67,14 @@ pub struct Observed {
     /// The longest sound or clip it made when asked for more, when it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seconds: Option<Shortfall>,
+    /// What its documentation says it makes at most, or what the user
+    /// corrected that to, when either is known ([`documented`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub documented: Option<Documented>,
+    /// Where looking its limit up stands, when it was looked up and found
+    /// nothing, failed, or is under way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lookup: Option<Lookup>,
 }
 
 impl Observed {
@@ -97,7 +115,8 @@ pub fn note_shortfall(
         return false;
     }
     let entry = limits.entry(bare_id(model).to_string()).or_default();
-    if entry.seconds.as_ref().is_some_and(|kept| kept.made >= made) {
+    let longer_kept = entry.seconds.as_ref().is_some_and(|kept| kept.made >= made);
+    if longer_kept && !entry.belies_docs(made, at) {
         return false;
     }
     entry.seconds = Some(Shortfall { asked, made, at });
@@ -110,9 +129,26 @@ pub fn note_shortfall(
 pub fn ceiling(makers: &[ModelInfo], limits: &Limits) -> Option<f64> {
     let known = makers
         .iter()
-        .map(|model| limits.get(bare_id(&model.model))?.made())
+        .map(|model| limits.get(bare_id(&model.model))?.limit())
         .collect::<Option<Vec<_>>>()?;
     known.into_iter().reduce(f64::max)
+}
+
+/// The models set up that could make a sound or clip of the family `mime`
+/// for `purpose` ([`makers_of`]), in the catalog's order.
+pub(crate) fn makers_for(
+    catalog: &Catalog<'_>,
+    unfit: &UnfitMarks,
+    mime: &str,
+    purpose: Option<String>,
+) -> Vec<ModelInfo> {
+    let need = StageNeed {
+        stage: mime.to_string(),
+        writes: vec![mime.to_string()],
+        purpose,
+        ..StageNeed::default()
+    };
+    makers_of(&need, catalog, unfit)
 }
 
 /// The ceiling of every timed media family for every purpose PolyWright
@@ -127,13 +163,7 @@ pub fn ceilings(catalog: &Catalog<'_>, unfit: &UnfitMarks, limits: &Limits) -> V
     let mut found = Vec::new();
     for purpose in purposes {
         for mime in TIMED {
-            let need = StageNeed {
-                stage: mime.to_string(),
-                writes: vec![mime.to_string()],
-                purpose: purpose.clone(),
-                ..StageNeed::default()
-            };
-            let makers = makers_of(&need, catalog, unfit);
+            let makers = makers_for(catalog, unfit, mime, purpose.clone());
             if let Some(seconds) = ceiling(&makers, limits) {
                 found.push(Ceiling {
                     mime: mime.to_string(),

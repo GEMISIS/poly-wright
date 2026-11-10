@@ -855,6 +855,30 @@ pub struct ScoutReport {
     pub serves: Vec<String>,
 }
 
+/// What the limit scout hands back: the most the model it was asked about
+/// makes per request, and the page that says so, or that nothing says.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LimitReport {
+    /// The model, by the bare name it was asked about.
+    pub model: String,
+    /// The most audio or video it makes per request, in seconds; `None`
+    /// when no page says ("unknown").
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    /// The page that says so: the provider's model card or API reference
+    /// first. Empty when unknown.
+    #[serde(default)]
+    pub source_url: String,
+    /// How sure it is: `high` for the provider's own documentation,
+    /// `medium` for another primary source, `low` otherwise.
+    #[serde(default)]
+    pub confidence: String,
+    /// Anything worth knowing, in a sentence: a limit that differs by
+    /// plan, mode or endpoint.
+    #[serde(default)]
+    pub notes: String,
+}
+
 /// The stage of the bug filer's graph that the service adds the GitHub
 /// server's tools to, by name, when it starts it.
 pub const BUG_FILER_STAGE: &str = "file";
@@ -1315,6 +1339,28 @@ mod tests {
                 needs_key: false,
             })
         );
+    }
+
+    #[test]
+    fn a_limit_report_says_unknown_with_no_seconds() {
+        let report: LimitReport =
+            serde_json::from_value(json!({"model": "lyria-3-clip-preview"})).unwrap();
+        assert_eq!(
+            report,
+            LimitReport {
+                model: "lyria-3-clip-preview".to_string(),
+                seconds: None,
+                source_url: String::new(),
+                confidence: String::new(),
+                notes: String::new(),
+            }
+        );
+        let found: LimitReport = serde_json::from_value(json!({
+            "model": "lyria-3-clip-preview", "seconds": 30.0,
+            "source_url": "https://ai.google.dev/lyria", "confidence": "high", "notes": ""
+        }))
+        .unwrap();
+        assert_eq!(found.seconds, Some(30.0));
     }
 
     #[test]

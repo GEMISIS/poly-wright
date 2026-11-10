@@ -22,6 +22,8 @@ use eframe::egui::Ui;
 use polywright_core::Command;
 use polywright_core::capability::{ContentNeed, Direction, purposes};
 
+pub(crate) mod limits;
+
 use super::{ProjectCtx, group, note, refusal, row_divider, wide_row};
 use crate::theme::{Text, colors, space};
 use crate::widgets::{Button, Size, segmented, text_field};
@@ -52,6 +54,11 @@ pub(crate) struct MediaUi {
     pub(crate) purpose: String,
     /// Whether a request was opened from here.
     pub(crate) asked: bool,
+    /// The pass the media models' limits were last drawn in: a section
+    /// not drawn in the pass before asks for them again.
+    pub(crate) limits_drawn: Option<u64>,
+    /// The corrections typed, by model.
+    pub(crate) drafts: std::collections::BTreeMap<String, String>,
 }
 
 /// Draw Models & media.
@@ -97,6 +104,17 @@ pub(crate) fn show(ui: &mut Ui, project: &mut ProjectCtx<'_, '_>) {
         ui.add_space(space::S8);
         note(ui, ASKED);
     }
+    // The limits are read each time the section opens, a frame it was not
+    // drawn in before this one: a read, no run.
+    let media = &mut project.ui_state.media;
+    let pass = ui.ctx().cumulative_pass_nr();
+    if media.limits_drawn.is_none_or(|last| last + 1 < pass) {
+        project.out.outbox.push(Command::LoadMediaLimits);
+    }
+    media.limits_drawn = Some(pass);
+    ui.add_space(space::S20);
+    let limits = project.setup.media_limits.as_ref();
+    limits::show(ui, limits, &mut media.drafts, project.out.outbox);
 }
 
 /// The content `media` asks a model for. What it is for is read as one of

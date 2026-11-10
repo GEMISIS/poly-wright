@@ -60,7 +60,7 @@ use serde_json::{Value, json};
 
 use crate::{
     AGENT_CREATOR_ID, BUG_FILER_ID, CODER_ID, CONFLICT_RESOLVER_ID, INVESTIGATOR_ID,
-    PANEL_DESIGNER_ID, PANEL_WRITER_STAGE, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
+    LIMIT_SCOUT_ID, PANEL_DESIGNER_ID, PANEL_WRITER_STAGE, PROVIDER_SCOUT_ID, SCAFFOLDER_ID,
 };
 
 const CODER: &str = include_str!("graphs/coder.toml");
@@ -68,6 +68,7 @@ const INVESTIGATOR: &str = include_str!("graphs/investigator.toml");
 const SCAFFOLDER: &str = include_str!("graphs/scaffolder.toml");
 const AGENT_CREATOR: &str = include_str!("graphs/agent_creator.toml");
 const PROVIDER_SCOUT: &str = include_str!("graphs/provider_scout.toml");
+const LIMIT_SCOUT: &str = include_str!("graphs/limit_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
 const CONFLICT_RESOLVER: &str = include_str!("graphs/conflict_resolver.toml");
 const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
@@ -153,6 +154,55 @@ pub(crate) fn provider_scout() -> SpecialistDefinition {
     );
     set_schema(&mut definition.graph, crate::tools::scout_report());
     definition
+}
+
+/// The limit scout. Its output stage's schema is the `LimitReport`
+/// PolyWright parses its answer into.
+pub(crate) fn limit_scout() -> SpecialistDefinition {
+    let mut definition = specialist(
+        LIMIT_SCOUT_ID,
+        "Limit scout",
+        "Looks up, with the user's consent to web research, the most audio or video one media \
+         model makes per request, in the provider's own documentation first, and hands back the \
+         length with the page that says so, or that no page says it.",
+        true,
+        LIMIT_SCOUT,
+    );
+    set_schema(&mut definition.graph, limit_report());
+    definition
+}
+
+/// The limit scout's answer: a `LimitReport`.
+pub(crate) fn limit_report() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "model": {
+                "type": "string",
+                "description": "The bare model name the task gave, exactly."
+            },
+            "seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "The most audio or video it makes per request, in seconds; left out when no page states it (unknown)."
+            },
+            "source_url": {
+                "type": "string",
+                "description": "The page that states it, the provider's own documentation first; empty when unknown."
+            },
+            "confidence": {
+                "type": "string",
+                "enum": ["high", "medium", "low"],
+                "description": "high: the provider's own documentation. medium: a gateway's model page or another primary source. low: anything else."
+            },
+            "notes": {
+                "type": "string",
+                "description": "One short sentence when the limit depends on the plan, mode or endpoint; else empty."
+            }
+        },
+        "required": ["model", "source_url", "confidence", "notes"],
+        "additionalProperties": false
+    })
 }
 
 /// The bug filer. Its output stage's schema is the `BugFiled` PolyWright

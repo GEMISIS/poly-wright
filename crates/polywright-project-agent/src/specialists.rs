@@ -179,7 +179,11 @@ impl Service {
             .catalog
             .specialists
             .iter()
-            .chain([&self.catalog.agent_creator, &self.catalog.provider_scout])
+            .chain([
+                &self.catalog.agent_creator,
+                &self.catalog.provider_scout,
+                &self.catalog.limit_scout,
+            ])
             .any(|known| known.id == id);
         built_in.then(|| format!("its id \"{id}\" is a built-in specialist's."))
     }

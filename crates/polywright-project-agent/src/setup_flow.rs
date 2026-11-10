@@ -191,6 +191,9 @@ impl Service {
         if part == crate::gaps::REFRESH_JOBS {
             return self.jobs_refreshed(task);
         }
+        if part.starts_with(crate::limit_scout::LIMIT_PART) {
+            return self.limit_scouted(part, task);
+        }
         if part == polywright_core::creation::MODEL_TASK {
             return self.model_designed(task);
         }

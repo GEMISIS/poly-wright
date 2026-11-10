@@ -237,6 +237,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
     );
     unavailable(backend.connect(api_key(), Some(key())).await.map(drop));
     unavailable(backend.install_web_tools(None).await);
+    unavailable(backend.web_tools_ready().await.map(drop));
     unavailable(
         backend
             .share_key("openrouter".into(), key())
@@ -727,6 +728,19 @@ async fn closing_the_window_stops_waiting_for_a_sign_in() {
     rig.mock.wait_for("PolywrightProvider", 1).await;
     backend.shutdown().await;
     eventually("the settings server to close", &mut || admin.child.killed()).await;
+}
+
+#[tokio::test]
+async fn the_backend_says_whether_the_web_tools_are_installed() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    rig.mock.on(
+        "PolywrightBundledTools",
+        bundled(&[("web_search", true, true), ("web_fetch", true, true)]),
+    );
+    let backend = backend(&rig, fast());
+    assert_eq!(backend.web_tools_ready().await, Ok(true));
+    backend.shutdown().await;
 }
 
 #[tokio::test]

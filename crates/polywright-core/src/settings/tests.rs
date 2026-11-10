@@ -39,6 +39,7 @@ fn custom() -> UserSettings {
                         .unwrap()
                         .to_utc(),
                 }),
+                ..Default::default()
             },
         )]
         .into(),

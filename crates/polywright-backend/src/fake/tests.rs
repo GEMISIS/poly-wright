@@ -109,6 +109,15 @@ fn outcome(text: &str) -> TurnOutcome {
 }
 
 #[tokio::test]
+async fn the_web_tools_are_not_ready_until_said_so() {
+    let backend = FakeBackend::new(ready(), vec![]);
+    assert_eq!(backend.web_tools_ready().await, Ok(false));
+    backend.on_web_tools_ready(Ok(true));
+    assert_eq!(backend.web_tools_ready().await, Ok(true));
+    assert!(backend.calls().contains(&FakeBackendCall::WebToolsReady));
+}
+
+#[tokio::test]
 async fn probe_reports_the_given_status() {
     let backend = FakeBackend::new(ready(), vec![]);
     assert_eq!(backend.probe().await, ready());

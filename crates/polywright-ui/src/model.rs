@@ -168,6 +168,15 @@ impl Model {
             Event::SummaryLoaded(Ok(summary)) => self.summary = SummaryState::Loaded(summary),
             Event::SummaryLoaded(Err(message)) => self.summary = SummaryState::Failed(message),
             Event::Setup(report) => self.setup.loaded(report),
+            Event::MediaLimits {
+                limits,
+                web_research,
+            } => {
+                self.setup.media_limits = Some(setup::MediaLimits {
+                    rows: limits,
+                    web_research,
+                });
+            }
             Event::AgentBlueprints { rows, installed } => {
                 self.setup.agents.arrived(rows, installed.as_deref());
             }
@@ -423,6 +432,7 @@ impl Model {
             | Command::SaveProjectConfig(_)
             | Command::InitGit
             | Command::FindModel(_)
+            | Command::CorrectMediaLimit { .. }
             => self.setup.clear_refusal(),
             Command::SendMessage { .. }
             | Command::AskAboutFile { .. }
@@ -489,6 +499,7 @@ impl Model {
             | Command::SetDefaultProvider(_)
             | Command::LetSpecialistsUse(_)
             | Command::CheckAgentBlueprints
+            | Command::LoadMediaLimits
             | Command::InstallAgentBlueprint { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.refusal = None,
             // A file's own pending state clears its refusal.
@@ -599,6 +610,8 @@ impl Model {
             | Command::ApproveScript { .. }
             | Command::DismissCapability(_)
             | Command::FindModel(_)
+            | Command::LoadMediaLimits
+            | Command::CorrectMediaLimit { .. }
             | Command::LoadPanelVersions(_)
             | Command::LoadPanelVersion { .. } => {}
             Command::FileBugReport { .. } => self.bug_report.filing = true,

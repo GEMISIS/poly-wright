@@ -1,0 +1,143 @@
+# PolyWright's limit scout: looks up the most audio or video one media model
+# makes per request, in the provider's own documentation, and hands it back
+# as JSON with the page that says so.
+#
+# research -> report
+#
+# No provider catalog carries a length, so PolyWright asks: once a project's
+# design holds a sound or clip a model would make, and the user agreed to web
+# research, one run of this graph per model with no documented limit runs in
+# the background. Nothing waits on it. `task` names the model and what it
+# makes. A finding is kept with its source on this machine, the user can
+# correct it, and "unknown" keeps nothing.
+#
+# web_search and web_fetch are the global script tools PolyWright installs in
+# the user's Leviath when they consent to web research (see
+# provider_scout.toml): PolyWright starts this graph only after that consent.
+#
+# No file tools and no shell: every tool that writes or runs anything is
+# denied for the whole graph. The report stage's output `schema` is set by
+# PolyWright from the `LimitReport` type it parses the answer into.
+#
+# Stages carry a role whose models PolyWright fills in at load, naming no provider (the provider route is Leviath's), and there is no compaction model.
+
+[graph]
+title = "PolyWright limit scout"
+description = "Looks up the most audio or video a media model makes per request, in its documentation"
+entry = "research"
+
+# The two web tools run without asking: the user consented to web research
+# before this run was started. A `deny` cannot be lifted by a launch flag.
+tool_permissions = { web_search = "allow", web_fetch = "allow", write_file = "deny", edit_file = "deny", shell = "deny", bash = "deny", context_export = "deny", install_self_tool = "deny", install_global_tool = "deny" }
+
+[[graph.inputs]]
+name = "task"
+type = { kind = "text", multiline = true }
+required = true
+description = "The model to look up, by its bare name, and what it makes."
+binds = [{ region = "task" }]
+
+# Every task PolyWright starts is given the user's autonomy. The scout asks
+# nothing, so it only reads it.
+[[graph.inputs]]
+name = "autonomy"
+type = { kind = "text", multiline = true }
+description = "How much the user wants to be consulted, in words. The scout never asks: the user agreed to this search."
+binds = [{ region = "autonomy" }]
+
+[graph.layout]
+total_budget_tokens = 0
+regions = [
+    { name = "task", kind = "pinned", budget = "2%", required = true, required_message = "The limit scout needs a task: the model to look up.", volatility = "stable" },
+    { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    # What each page read says of the limit, with its URL. The report is
+    # written from this, and the edge into it waits until it holds something.
+    { name = "findings", kind = "pinned", budget = "6%", volatility = "grows" },
+    { name = "error_report", kind = "pinned", budget = "1%" },
+    { name = "research", kind = "compacting", budget = { percent = "40%", max = 16000 }, compact_at = 0.8, volatility = "grows" },
+    { name = "research_history", kind = { kind = "compact_history", source = "research" }, budget = { percent = "3%", max = 16000 }, volatility = "grows" },
+    { name = "conversation", kind = { kind = "sliding_window", max_items = 30, eviction = { bulk = 15 } }, budget = { percent = "19%", max = 16000 } },
+]
+
+# ─── Stage 1: Research ───────────────────────────────────────────────────────
+[[graph.stages]]
+name = "research"
+description = "Find the most audio or video the model makes per request, in its documentation"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+tools = ["web_search", "web_fetch", "context_write", "context_append", "context_read"]
+max_iterations = 12
+max_revisits = 1
+tool_routing = { default_region = "conversation", tool_regions = { web_search = "research", web_fetch = "research" }, keep_results = true }
+system_prompt = """
+You are PolyWright's limit scout. `task` names one media model by its bare
+name and says what it makes (audio or video). Find the maximum length of
+audio or video that model makes per request, in seconds. The user already
+agreed to this search: never ask them anything.
+
+Look in the provider's own documentation first: the model's card, or the
+API reference of the endpoint that serves it (its duration or length
+parameter, and the most that parameter takes). A gateway's model page, such
+as OpenRouter's, is the next best. A blog post, a roundup or a forum thread
+is a lead to a primary page, never the evidence.
+
+Use web_search to find the page and web_fetch to read it. Record what each
+page says of the length (context_append to `findings`), with its URL, word
+for word where it states a number. When the limit depends on the plan, the
+mode or the endpoint, record each and the one a plain API request gets.
+
+If no page you read states the limit, record that: "unknown" is the right
+answer then, never a guess, an estimate or a length from a similar model.
+
+Only search and read pages. Never sign up for anything, and never send
+anything else anywhere. Then take the `report` edge."""
+
+[[graph.edges]]
+name = "report"
+from = "research"
+to = "report"
+hint = "You found the limit and the page that says it, or that no page says it"
+gate = { require_regions = ["findings"], max_attempts = 2, message = "Record what the pages say in `findings` (context_append), each with its URL, or that none says it, before reporting." }
+
+# A failed inference or a revisit-exhausted stage still reports what was
+# found.
+[[graph.edges]]
+name = "report_error"
+from = "research"
+to = "report"
+when = "error"
+
+[[graph.edges]]
+name = "report_dead_end"
+from = "research"
+to = "report"
+when = "dead_end"
+
+# ─── Final output ────────────────────────────────────────────────────────────
+[[graph.stages]]
+name = "report"
+description = "Hand back the limit and its source, or unknown"
+model_role = "fast"
+model = { allow_user_default = false, effort = "low" }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 6
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object: model, seconds, source_url, confidence and notes, as the system prompt describes." }
+system_prompt = """
+Hand back the model's limit from `findings`, as one JSON object
+(submit_output):
+- model: the bare name `task` gave, exactly.
+- seconds: the most audio or video it makes per request, in seconds, as a
+  number. Leave it out when no page states it: that is "unknown", and is
+  the right answer whenever the pages don't say. Never guess.
+- source_url: the page that states it, the provider's own model card or API
+  reference first. Empty when unknown.
+- confidence: "high" for the provider's own documentation, "medium" for a
+  gateway's model page or another primary source, "low" otherwise.
+- notes: one short sentence when the limit depends on the plan, the mode or
+  the endpoint, else empty.
+
+Call submit_output once. When it is accepted, you are done: end your turn
+with a short reply and no tool call. Never submit the same answer again."""

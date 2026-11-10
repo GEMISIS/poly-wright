@@ -5,6 +5,7 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::os::OperatingSystem;
 use egui_kittest::kittest::{NodeT, Queryable};
 use polywright_core::Event;
+use polywright_core::capability::limits::{LimitSource, MediaLimit};
 use polywright_core::setup::{BackendStatus, SetupReport};
 use polywright_ui::SettingsSection;
 
@@ -113,6 +114,17 @@ pub fn scenes() -> Vec<Scene> {
             settings_setup_left_out_elsewhere,
         ),
         Scene::app("settings-advanced", Launch::Project, settings_advanced),
+        Scene::app("settings-media-limit-found", Launch::Project, limit_found),
+        Scene::app(
+            "settings-media-limit-unknown",
+            Launch::Project,
+            limit_unknown,
+        ),
+        Scene::app(
+            "settings-media-limit-corrected",
+            Launch::Project,
+            limit_corrected,
+        ),
         Scene::app(
             "checklist-compact-partial",
             Launch::Project,
@@ -404,6 +416,80 @@ fn settings_setup_left_out_elsewhere(stage: &mut Stage) {
 
 fn compact_left_out(stage: &mut Stage) {
     project(stage, fixtures::left_out_report());
+}
+
+/// Models & media told `limits`, scrolled to them.
+fn media_limits(stage: &mut Stage, limits: Vec<MediaLimit>, web_research: bool) {
+    project(stage, fixtures::ready_report());
+    open(stage, SettingsSection::Media);
+    let last = limits.last().map(|row| row.model.clone());
+    stage.emit(Event::MediaLimits {
+        limits,
+        web_research,
+    });
+    stage.settle();
+    if let Some(model) = last {
+        let save = format!("Correct the limit of {model}");
+        stage.harness.get_by_label(&save).scroll_to_me();
+    }
+    stage.settle();
+}
+
+/// A music model's limit found in its documentation.
+fn limit_found(stage: &mut Stage) {
+    let found = MediaLimit {
+        model: "lyria-3-clip-preview".to_string(),
+        seconds: Some(30.0),
+        source: LimitSource::Documented {
+            source_url: "https://ai.google.dev/gemini-api/docs/music-generation".to_string(),
+        },
+    };
+    let seen = MediaLimit {
+        model: "stable-audio-2.5".to_string(),
+        seconds: Some(47.0),
+        source: LimitSource::Seen,
+    };
+    media_limits(stage, vec![found, seen], true);
+}
+
+/// A music model being looked up, one not looked up yet, and a video
+/// model whose documentation says nothing.
+fn limit_unknown(stage: &mut Stage) {
+    let unknown = |model: &str, source: LimitSource| MediaLimit {
+        model: model.to_string(),
+        seconds: None,
+        source,
+    };
+    let again = chrono::Utc::now() + chrono::Duration::days(29);
+    let rows = vec![
+        unknown("lyria-3-clip-preview", LimitSource::Looking),
+        unknown("stable-audio-2.5", LimitSource::Unknown),
+        unknown("veo-3.1-lite", LimitSource::NotSaid { again }),
+    ];
+    media_limits(stage, rows, true);
+}
+
+/// The user corrected a limit, over the page it came from, with another
+/// correction typed.
+fn limit_corrected(stage: &mut Stage) {
+    let corrected = MediaLimit {
+        model: "lyria-3-clip-preview".to_string(),
+        seconds: Some(45.0),
+        source: LimitSource::Corrected {
+            source_url: Some(
+                "https://ai.google.dev/gemini-api/docs/music-generation".to_string(),
+            ),
+        },
+    };
+    let documented = MediaLimit {
+        model: "veo-3.1-lite".to_string(),
+        seconds: Some(8.0),
+        source: LimitSource::Documented {
+            source_url: "https://ai.google.dev/gemini-api/docs/video".to_string(),
+        },
+    };
+    media_limits(stage, vec![corrected, documented], true);
+    type_into(stage, Role::TextInput, "Seconds veo-3.1-lite makes at most", "6");
 }
 
 fn settings_advanced(stage: &mut Stage) {

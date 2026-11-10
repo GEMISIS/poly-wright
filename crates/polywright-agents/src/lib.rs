@@ -47,13 +47,16 @@
 //! through PolyWright's context tools and answering with `{id, title}`; and
 //! it ends with a [`polywright_backend::tools::PanelsDesigned`].
 //!
-//! Four more graphs are not dispatchable, and answer in JSON rather than
+//! Five more graphs are not dispatchable, and answer in JSON rather than
 //! Markdown, each against a schema written to match its type in
 //! [`polywright_backend::tools`]: the agent creator, which designs a project
 //! specialist ([`polywright_backend::tools::SpecialistDraft`]) when the
 //! Project Agent calls `create_specialist`; the provider scout, which
 //! researches the web for a model that handles some content
 //! ([`polywright_backend::tools::ScoutReport`]) once the user consents; the
+//! limit scout, which looks up the most audio or video a media model makes
+//! per request ([`polywright_backend::tools::LimitReport`]), with the same
+//! consent; the
 //! bug filer, which files a bug report the user confirmed on GitHub
 //! ([`polywright_backend::tools::BugFiled`]) through a GitHub MCP server the
 //! user set up in Leviath (its graph names no GitHub tool: the service adds
@@ -106,6 +109,8 @@ pub const PANEL_WRITER_STAGE: &str = "write_panel";
 pub const AGENT_CREATOR_ID: &str = "agent-creator";
 /// The provider scout's id: finds a model that handles some content.
 pub const PROVIDER_SCOUT_ID: &str = "provider-scout";
+/// The limit scout's id: looks up the most a media model makes per request.
+pub const LIMIT_SCOUT_ID: &str = "limit-scout";
 /// The bug filer's id: files a confirmed bug report on GitHub.
 pub const BUG_FILER_ID: &str = "bug-filer";
 /// The conflict resolver's id: settles the files a landing task and the
@@ -225,6 +230,7 @@ pub fn catalog() -> AgentCatalog {
         specialists,
         agent_creator: specialists::agent_creator(),
         provider_scout: specialists::provider_scout(),
+        limit_scout: specialists::limit_scout(),
         bug_filer: specialists::bug_filer(),
         conflict_resolver: specialists::conflict_resolver(),
         project_explorer: explorer::project_explorer(),

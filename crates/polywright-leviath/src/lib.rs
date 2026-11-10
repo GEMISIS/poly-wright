@@ -785,6 +785,10 @@ impl Backend for LeviathBackend {
         })
     }
 
+    fn web_tools_ready(&self) -> BoxFuture<'_, Result<bool, BackendError>> {
+        Box::pin(self.web_tools_in())
+    }
+
     fn validate_graph(
         &self,
         graph: serde_json::Value,
