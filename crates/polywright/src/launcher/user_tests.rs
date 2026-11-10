@@ -465,7 +465,6 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
             LauncherCommand::SetDefaultProvider(name()),
             LauncherCommand::SignIn(name()),
             LauncherCommand::SignOut(name()),
-            LauncherCommand::LetSpecialistsUse(name()),
         ];
         for command in commands {
             assert_eq!(
@@ -475,7 +474,34 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
             );
         }
     }
+    // Letting specialists use one is refused only for a hidden provider.
+    assert_eq!(
+        launcher.handle(LauncherCommand::LetSpecialistsUse("meta".to_string())),
+        [refusal(about("meta"), commands::UNKNOWN_PROVIDER)]
+    );
     assert!(leviath.calls().is_empty());
+}
+
+#[test]
+fn letting_specialists_use_a_provider_connected_only_in_leviath_appends_it() {
+    // The owner's xAI key, in Leviath but left out of its order.
+    let leviath = Arc::new(FakeLeviath {
+        append: Ok(PreferenceChange {
+            standing: preferred(),
+            added: vec!["xai".to_string()],
+        }),
+        ..FakeLeviath::default()
+    });
+    let settings = Arc::new(MemorySettingsStore::default());
+    let launcher = checked(
+        Arc::new(Keys::default()),
+        settings.clone(),
+        Arc::clone(&leviath),
+    );
+    let events = launcher.handle(LauncherCommand::LetSpecialistsUse("xai".to_string()));
+    assert_eq!(events[1..], [done("xai", None)]);
+    assert_eq!(leviath.calls(), ["append xai"]);
+    assert_eq!(settings.load().unwrap().preferred_by_polywright, ["xai"]);
 }
 
 #[test]
