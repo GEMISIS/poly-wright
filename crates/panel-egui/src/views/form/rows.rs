@@ -224,10 +224,9 @@ impl Outcome {
             return None;
         }
         let mut rows = rows.to_vec();
+        // Each is an object ([`rows_of`]) the cell was drawn from.
         for (at, key, value) in self.cells {
-            if let Some(row) = rows.get_mut(at).and_then(Value::as_object_mut) {
-                row.insert(key, value);
-            }
+            rows[at][key.as_str()] = value;
         }
         if self.added {
             rows.push(new_row(columns));
