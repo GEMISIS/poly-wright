@@ -1011,6 +1011,19 @@ fn an_answer_is_checked_against_the_item_as_it_is_now() {
         assert!(service.check_plan(&pending, &tiles).is_err(), "{failing}");
         unit.rig.store.fail.clear(failing);
     }
+    // A plan ending then can't have its answer saved.
+    let task = TaskId("p1".to_owned());
+    service.spec_plans().put(&task, pending.clone());
+    unit.rig.store.fail.set("load_kinds");
+    let mut result = polywright_core::task::TaskResult {
+        summary: tiles.clone(),
+        ..Default::default()
+    };
+    let ended = plan_record(TaskStatus::Succeeded);
+    assert!(service.read_plan(&ended, &TaskStatus::Succeeded, &mut result));
+    unit.rig.store.fail.clear("load_kinds");
+    let verdict = service.spec_plans().verdict(&task).unwrap().unwrap();
+    assert!(verdict.starts_with("PolyWright couldn't read"), "{verdict}");
     // Saved against a version the item has moved on from, it is held.
     let mut stale = *item;
     stale.version += 7;
