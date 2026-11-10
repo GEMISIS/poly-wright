@@ -187,4 +187,16 @@ fn a_part_joins_as_a_wav_or_an_mp4_by_its_contract() {
     );
     assert_eq!(video, Some((Media::Video, Some(8.0), "mp4")));
     assert_eq!(joined_as(Contract::Image, &json!({})), None);
+    // A spec that isn't one is nothing to join at.
+    assert_eq!(joined_as(Contract::Audio, &json!(3)), None);
+    assert_eq!(joined_as(Contract::Video, &json!(3)), None);
+}
+
+#[test]
+fn arguments_that_dont_fit_are_refused() {
+    let f = hop();
+    let run = Run::open(&f.site).unwrap();
+    let args = json!({"item": "level/one", "slot": "music", "segments": [], "seconds": 3});
+    let refused = media_join(&run, &args, Duration::ZERO).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::SchemaViolation);
 }

@@ -71,14 +71,17 @@ pub(super) fn media_join(run: &Run, args: &Value, wait: Duration) -> Result<Valu
         );
         return Err(refused(ErrorCode::SchemaViolation, why));
     }
-    let catalog = run.store.catalog().map_err(failed)?;
     let record = record_of(run, &item)?;
-    let spec = catalog.part_spec(record.kind.as_str(), &slot, &record.fields);
+    let catalog = run.store.catalog().ok();
+    let spec = catalog.and_then(|catalog| {
+        let spec = catalog.part_spec(record.kind.as_str(), &slot, &record.fields);
+        spec.and_then(Result::ok)
+    });
     let unjoinable = || {
         let why = format!("{item}'s {slot} is no sound or clip with a complete spec to join into");
         refused(ErrorCode::BindingUnresolvable, why)
     };
-    let spec = spec.and_then(Result::ok).ok_or_else(unjoinable)?;
+    let spec = spec.ok_or_else(unjoinable)?;
     let (media, target, extension) =
         joined_as(spec.contract.contract, &spec.spec).ok_or_else(unjoinable)?;
     let Some(copy) = run.desk.workspace.clone() else {

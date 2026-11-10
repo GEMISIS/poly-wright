@@ -18,7 +18,8 @@
 //!   the item is held if the item changes after.
 //! - **Propose:** `propose_create`, `propose_set_field`, `propose_set_asset`,
 //!   `propose_link`, `propose_unlink`, `propose_annotate`, `propose_layer`,
-//!   `register_type`, and in a slice run `propose_replacement`
+//!   `register_type`, `media_join` (segments joined into a part's file in
+//!   the run's copy: `join`), and in a slice run `propose_replacement`
 //!   (PolyWright's slice dispatch). Nothing is written: each proposal is
 //!   judged at once against the run's scope and the kinds' schemas,
 //!   rehearsed on top of the run's earlier proposals
