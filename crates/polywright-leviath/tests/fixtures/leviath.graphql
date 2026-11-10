@@ -1315,7 +1315,7 @@ type BlueprintOutput implements Node {
 		filter: ToolInput,
 		"Sort keys, in priority order. Omitted means name ascending."
 		orderBy: [ToolOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 500. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -1331,7 +1331,7 @@ type BlueprintOutput implements Node {
 		filter: ScriptInput,
 		"Sort keys, in priority order. Omitted means id ascending."
 		orderBy: [ScriptOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -1507,6 +1507,11 @@ type BundledToolOutput {
 	is missing, older, or edited, which is when an install changes it.
 	"""
 	isCurrent: Boolean!
+	"""
+	The global copy on this machine, as the script it is. Null when no
+	global tool by this name is installed.
+	"""
+	script: ScriptOutput
 }
 
 "How a failed model call failed, and what happened next."
@@ -3716,10 +3721,11 @@ type DaemonStatusOutput {
 }
 
 """
-An exact decimal, serialized as a JSON string. Money is never a `Float` on
+A decimal figure, serialized as a JSON string. Money is never a `Float` on
 the wire: a cost figure that a JSON parser silently re-rounds is a lie
-about spend. The daemon keeps costs as `f64`, so this carries that number's
-shortest round-tripping form rather than inventing precision.
+about spend. The daemon keeps costs as `f64`, so this is that number's
+shortest round-tripping form: exactly what the daemon holds, and no more
+precise than a double is.
 """
 scalar Decimal
 
@@ -7754,6 +7760,10 @@ input MimeRowInput {
 	Filter on `MimeRowOutput.check`.
 	
 	A script the bytes must pass before they are stored as this type.
+	
+	An empty string names no script: it lifts a check a broader row put on
+	the type. Null means the row says nothing about checks, which leaves a
+	broader row's check in place.
 	"""
 	check: StringFilter
 	"Every filter in this list has to hold."
@@ -7864,7 +7874,13 @@ type MimeRowOutput {
 	magic: String
 	"What a consumer that cannot take this type sees in the part's place."
 	standIn: String
-	"A script the bytes must pass before they are stored as this type."
+	"""
+	A script the bytes must pass before they are stored as this type.
+	
+	An empty string names no script: it lifts a check a broader row put on
+	the type. Null means the row says nothing about checks, which leaves a
+	broader row's check in place.
+	"""
 	check: String
 }
 
@@ -10151,7 +10167,7 @@ type Query {
 		filter: BlueprintInput,
 		"Sort keys, in priority order. Omitted means name ascending."
 		orderBy: [BlueprintOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10198,7 +10214,7 @@ type Query {
 		filter: McpServerInput,
 		"Sort keys, in priority order. Omitted means name ascending."
 		orderBy: [McpServerOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10229,7 +10245,7 @@ type Query {
 		filter: YoloProfileInput,
 		"Sort keys, in priority order. Omitted means name ascending."
 		orderBy: [YoloProfileOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10256,7 +10272,7 @@ type Query {
 		filter: MimeRowInput,
 		"Sort keys, in priority order. Omitted means mime type ascending."
 		orderBy: [MimeRowOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10273,7 +10289,7 @@ type Query {
 		filter: ScriptInput,
 		"Sort keys, in priority order. Omitted means id ascending."
 		orderBy: [ScriptOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10316,7 +10332,7 @@ type Query {
 		filter: ModelInput,
 		"Sort keys, in priority order. Omitted means id ascending."
 		orderBy: [ModelOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 500. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10346,7 +10362,7 @@ type Query {
 		filter: CatalogModelInput,
 		"Sort keys, in priority order. Omitted means provider, then model id, ascending."
 		orderBy: [CatalogModelOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 500. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10369,7 +10385,7 @@ type Query {
 		filter: ProviderInput,
 		"Sort keys, in priority order. Omitted means name ascending."
 		orderBy: [ProviderOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 500. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10399,7 +10415,7 @@ type Query {
 		filter: ToolInput,
 		"Sort keys, in priority order. Omitted means name ascending."
 		orderBy: [ToolOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 500. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10497,7 +10513,7 @@ type Query {
 		filter: UpdateJobInput,
 		"Sort keys, in priority order. Omitted means id ascending."
 		orderBy: [UpdateJobOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10526,7 +10542,7 @@ type Query {
 		filter: InteractionInput,
 		"Sort key and direction. Omitted means the order they were read."
 		orderBy: [InteractionOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10547,7 +10563,7 @@ type Query {
 		filter: InteractionInput,
 		"Sort key and direction. Omitted means the order they were read."
 		orderBy: [InteractionOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10573,7 +10589,7 @@ type Query {
 		search: RunSearchOptions,
 		"Sort keys, in priority order. Omitted means newest first."
 		orderBy: [RunOrder!],
-		"Page size; capped by the server's page-size limit."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -10990,6 +11006,14 @@ input RegionInput {
 	"""
 	compactAt: FloatFilter
 	"""
+	Filter on `RegionOutput.evictTo`.
+	
+	The share of its budget a region that rolls its oldest entries off
+	drops back to when a write does not fit, when the blueprint sets one.
+	Null is the runtime's default, 0.75.
+	"""
+	evictTo: FloatFilter
+	"""
 	Filter on `RegionOutput.accepts`.
 	
 	The mime patterns this region takes as parts. Empty means anything.
@@ -11296,6 +11320,12 @@ type RegionOutput {
 	onContinue: RegionContinuePolicy!
 	"The fraction of the budget at which a compacting region compacts."
 	compactAt: Float
+	"""
+	The share of its budget a region that rolls its oldest entries off
+	drops back to when a write does not fit, when the blueprint sets one.
+	Null is the runtime's default, 0.75.
+	"""
+	evictTo: Float
 	"The mime patterns this region takes as parts. Empty means anything."
 	accepts: [String!]!
 	"""
@@ -12207,6 +12237,24 @@ type RunExportOutput implements Node {
 	complete, because there is nothing to fetch before then.
 	"""
 	downloadUrl: String
+	"""
+	When the link in `downloadUrl` stops working. Null when there is no
+	link.
+	
+	A few minutes from now, on purpose: each read of this export mints a
+	fresh link, so a client that is late asks again rather than keeping
+	one.
+	"""
+	downloadUrlExpiresAt: Timestamp
+	"When the export was asked for."
+	startedAt: Timestamp!
+	"""
+	When the export stops being kept, which is an hour after it started.
+	
+	The next export to start after this removes the file and this record,
+	so one that is still wanted is fetched before then or asked for again.
+	"""
+	expiresAt: Timestamp!
 }
 
 """
@@ -12528,7 +12576,12 @@ input RunInput {
 	"""
 	Filter on `RunOutput.updatedAt`.
 	
-	Last state change, unix epoch seconds.
+	When the run's record was last written, unix epoch seconds.
+	
+	Not when the run last changed: the daemon rewrites the record of a run
+	it holds every 30 seconds, so this stays fresh on a run that is stuck.
+	It says the daemon is alive and nothing about the run. Read
+	`lastProgressAt` for when the run last moved.
 	"""
 	updatedAt: TimestampFilter
 	"""
@@ -12821,7 +12874,14 @@ type RunOutput implements Node {
 	toolCallCount: Int!
 	"Unix epoch seconds, as the daemon stores it."
 	startedAt: Timestamp!
-	"Last state change, unix epoch seconds."
+	"""
+	When the run's record was last written, unix epoch seconds.
+	
+	Not when the run last changed: the daemon rewrites the record of a run
+	it holds every 30 seconds, so this stays fresh on a run that is stuck.
+	It says the daemon is alive and nothing about the run. Read
+	`lastProgressAt` for when the run last moved.
+	"""
 	updatedAt: Timestamp!
 	"When the run last actually moved. Age a wedged run against this."
 	lastProgressAt: Timestamp
@@ -12921,7 +12981,7 @@ type RunOutput implements Node {
 		filter: StageRecordInput,
 		"Sort keys, in priority order. Omitted means declared order."
 		orderBy: [StageRecordOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -12950,7 +13010,7 @@ type RunOutput implements Node {
 		filter: RunInput,
 		"Sort keys, in priority order. Omitted means newest first."
 		orderBy: [RunOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13002,7 +13062,7 @@ type RunOutput implements Node {
 		filter: BlobEntryInput,
 		"Sort keys, in priority order. Omitted means declared order."
 		orderBy: [BlobEntryOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13019,7 +13079,7 @@ type RunOutput implements Node {
 		filter: ArtifactInput,
 		"Sort keys, in priority order. Omitted means declared order."
 		orderBy: [ArtifactOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13076,7 +13136,7 @@ type RunOutput implements Node {
 		source: FileSource! = MODIFIED,
 		"Which entries to include. Omitted means all of them."
 		filter: FileEntryInput,
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 1000. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13108,7 +13168,7 @@ type RunOutput implements Node {
 		filter: ToolExecutionInput,
 		"Sort key and direction. Omitted means dispatch order."
 		orderBy: [ToolExecutionOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13137,7 +13197,7 @@ type RunOutput implements Node {
 		filter: InteractionInput,
 		"Sort key and direction. Omitted means the order the run asked them."
 		orderBy: [InteractionOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13160,7 +13220,7 @@ type RunOutput implements Node {
 		filter: InferenceAttemptInput,
 		"Sort key and direction. Omitted means the order they were made."
 		orderBy: [InferenceAttemptOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13188,7 +13248,7 @@ type RunOutput implements Node {
 		filter: ContextChangeInput,
 		"Sort key and direction. Omitted means the order they landed."
 		orderBy: [ContextChangeOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 200. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -13213,7 +13273,7 @@ type RunOutput implements Node {
 		filter: ContextSnapshotPointInput,
 		"Sort key and direction. Omitted means chronological."
 		orderBy: [ContextHistoryOrder!],
-		"Page size; capped by the server's page-size cap."
+		"Page size, at most 100. A larger one is refused, not cut down."
 		first: Int! = 50,
 		"Cursor from the previous page."
 		after: Cursor
@@ -14177,6 +14237,19 @@ type ScriptOutput implements Node {
 	"Why it does not compile, when it does not."
 	compileError: String
 	"""
+	The tool this file offers, under the name the model calls it by.
+	
+	Null for a script of any other kind, and for a tool script that is not
+	offered: one that does not compile, or one whose name a tool ahead of it
+	already has. Those are in the `skipped` list of the tool listing, with
+	the reason.
+	
+	Answered for the scope this script was listed in. Under a blueprint,
+	the blueprint's own script wins a name over a global one, so a global
+	script can offer a tool to the machine and none to that blueprint.
+	"""
+	tool: ScriptToolOutput
+	"""
 	The script's source.
 	
 	Read from disk when this field is selected and not before, so a listing
@@ -14260,6 +14333,15 @@ type ScriptToolOutput implements Tool {
 	machine meets.
 	"""
 	requires: [String!]!
+	"""
+	The same file as a script: what `scripts` lists it as, with its id, its
+	source and whether it compiles.
+	
+	A tool is called by the name its `@tool` line declares and a script is
+	filed under its file's name, and the two need not match. This is the
+	step from one to the other.
+	"""
+	script: ScriptOutput!
 }
 
 "Whether a script compiles."
@@ -15156,6 +15238,13 @@ type SkippedToolOutput {
 	path: String!
 	"Why it could not be offered."
 	reason: String!
+	"""
+	The tool that has the name this file declares, when that is why the
+	file was skipped: a built-in, a sub-agent tool, or a blueprint's own
+	script ahead of a global one. Null for a file skipped for any other
+	reason, such as one that does not compile.
+	"""
+	takenBy: Tool
 }
 
 """
@@ -15794,7 +15883,8 @@ input StageInput {
 	resolve at spawn.
 	
 	Names rather than tools: a blueprint may name a tool this machine does
-	not have, and resolving would drop it. Read `tools` for what is here.
+	not have, and resolving would drop it. Read `BlueprintOutput.tools` for
+	the tools this machine has for the blueprint.
 	"""
 	availableTools: StringListFilter
 	"""
@@ -16255,7 +16345,8 @@ type StageOutput {
 	resolve at spawn.
 	
 	Names rather than tools: a blueprint may name a tool this machine does
-	not have, and resolving would drop it. Read `tools` for what is here.
+	not have, and resolving would drop it. Read `BlueprintOutput.tools` for
+	the tools this machine has for the blueprint.
 	"""
 	availableTools: [String!]!
 	"""
@@ -18253,6 +18344,19 @@ type ToolExecutionOutput {
 	"The call this attempt was carrying out, typed by its tool."
 	call: ToolCall!
 	"""
+	The tool as this run's stage was given it: its description and the
+	schema of its arguments, as the model read them when it made the call.
+	
+	Read from the run's own file, which froze every stage's tools when the
+	run was resolved, so it stays what the model saw whatever this build or
+	this machine describes the tool as now. A script tool carries the
+	digest of the code that ran, and an MCP tool its server.
+	
+	Null for a run with no run file, and for a call to a name the stage did
+	not offer.
+	"""
+	definition: ToolDefOutput
+	"""
 	The provider's own id for the call, kept as correlation.
 	
 	Not an identity: a provider may reuse one across a retry or a reissue. It
@@ -19827,6 +19931,29 @@ input UpdateJobInput {
 	whatever the request was.
 	"""
 	steps: UpdateJobStepListInput
+	"""
+	Filter on `UpdateJobOutput.startedAt`.
+	
+	When the job was started.
+	"""
+	startedAt: TimestampFilter
+	"""
+	Filter on `UpdateJobOutput.finishedAt`.
+	
+	When it reached `COMPLETE` or `FAILED`. Null while it is still going.
+	"""
+	finishedAt: TimestampFilter
+	"""
+	Filter on `UpdateJobOutput.restartRequired`.
+	
+	Whether the binary on disk is now newer than the processes serving
+	this. Both keep running the old build until they are restarted.
+	
+	Decided when the job finishes, so it is false on one still going, and
+	true only when the binary step ran and succeeded. The same answer the
+	job's last frame carries, for a client that polls.
+	"""
+	restartRequired: BooleanFilter
 	"Every filter in this list has to hold."
 	and: [UpdateJobInput!]
 	"At least one filter in this list has to hold."
@@ -19874,6 +20001,19 @@ type UpdateJobOutput implements Node {
 	whatever the request was.
 	"""
 	steps: [UpdateJobStepOutput!]!
+	"When the job was started."
+	startedAt: Timestamp!
+	"When it reached `COMPLETE` or `FAILED`. Null while it is still going."
+	finishedAt: Timestamp
+	"""
+	Whether the binary on disk is now newer than the processes serving
+	this. Both keep running the old build until they are restarted.
+	
+	Decided when the job finishes, so it is false on one still going, and
+	true only when the binary step ran and succeeded. The same answer the
+	job's last frame carries, for a client that polls.
+	"""
+	restartRequired: Boolean!
 }
 
 "Where an update run as a whole got to."
@@ -20774,8 +20914,8 @@ type YoloProfileOutput implements Node {
 	decide(
 		"The tool the model would call."
 		tool: String!,
-		"Where that tool comes from, which is what a `@group` token matches on."
-		kind: ToolKind!,
+		"Where that tool comes from, which is what a `@group` token matches on. Omitted, the server works it out the way dispatch does: a built-in or sub-agent tool by its name, a script by the machine's tools directory, anything else as an MCP tool. A script only one blueprint carries is not found that way, so pass `SCRIPT` for one."
+		kind: ToolKind,
 		"The call's arguments. The shell reads its line from `command` here."
 		args: JSON
 	): YoloDecisionOutput!
