@@ -4,6 +4,15 @@
 //! a review stage) instead of a `models` list. [`expand`] fills each stage's
 //! `model.models` from the role table and removes the two keys, which
 //! Leviath's `ModelChoice` and stage reject.
+//!
+//! A review stage that names no stage in `reviews` has one inferred
+//! ([`reviewed_by_graph`]): the one stage whose edge leads into it, else the
+//! text stage just before it. The live setup run of 2026-11-10 lost three of
+//! six agents to two mechanical slips the creator's prompt already warns
+//! against; two of them, Composer and Sound Designer, were review stages
+//! with no `reviews`, refused three times and dropped. The graph says what
+//! the review follows, so PolyWright reads it there and refuses only when
+//! it can't: the refusal then lists the stages there are.
 
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -16,16 +25,31 @@ pub enum ExpandError {
     /// A stage names a role and also lists its own models.
     #[error("stage `{0}` names a role and lists models; give it one or the other")]
     Both(String),
-    /// A review stage does not say which stage it reviews.
-    #[error("review stage `{0}` must name the stage it reviews in `reviews`")]
-    NoReviewed(String),
+    /// A review stage does not say which stage it reviews, and the graph
+    /// does not show one: no single stage leads into it and the stage before
+    /// it is no text stage.
+    #[error(
+        "review stage `{stage}` must name the stage it reviews in `reviews`; the graph's stages \
+         are {known}"
+    )]
+    NoReviewed {
+        /// The review stage.
+        stage: String,
+        /// The graph's stage names, for the author to pick from.
+        known: String,
+    },
     /// A review stage names a stage the graph does not have.
-    #[error("stage `{stage}` reviews `{reviewed}`, which is not a stage of the graph")]
+    #[error(
+        "stage `{stage}` reviews `{reviewed}`, which is not a stage of the graph; its stages \
+         are {known}"
+    )]
     UnknownReviewed {
         /// The review stage.
         stage: String,
         /// The stage it names.
         reviewed: String,
+        /// The graph's stage names, for the author to pick from.
+        known: String,
     },
     /// A stage uses `role`, the spelling before `model_role`; the creator's
     /// workflow stages use `role` for something else.
@@ -73,7 +97,7 @@ impl ExpandError {
     pub fn stage(&self) -> &str {
         match self {
             Self::Both(stage)
-            | Self::NoReviewed(stage)
+            | Self::NoReviewed { stage, .. }
             | Self::OldRoleKey(stage)
             | Self::SelfReview(stage)
             | Self::ChatRole(stage)
@@ -146,6 +170,62 @@ fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError
     Ok(Some((role, reviews)))
 }
 
+/// The names of `stages`, in order, as text for a refusal.
+fn known(stages: &[Value]) -> String {
+    stages
+        .iter()
+        .map(|stage| format!("`{}`", name_of(stage)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Whether `stage`, before expanding, is a text stage: it names a role, or
+/// lists no models. A stage that lists its own models may make media.
+fn declared_text(stage: &Value) -> bool {
+    stage.get("model_role").is_some()
+        || stage["model"]["models"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+}
+
+/// The stage the review stage `review` of `graph` reviews when it names
+/// none: the one stage with an edge into it (an `error` or `dead_end` edge
+/// aside), else the stage just before it when `text` says that one is a
+/// text stage and it does not review `review` itself. None when the graph
+/// shows neither.
+pub fn reviewed_by_graph(
+    graph: &Value,
+    review: &str,
+    text: impl Fn(&Value) -> bool,
+) -> Option<String> {
+    let stages = graph["stages"].as_array().map_or(&[][..], Vec::as_slice);
+    let candidate = |stage: &Value| {
+        let name = stage["name"].as_str().unwrap_or_default();
+        name != review && stage["reviews"] != review
+    };
+    let mut sources: Vec<&str> = graph["edges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|edge| edge["to"] == review)
+        .filter(|edge| !matches!(edge["when"].as_str(), Some("error" | "dead_end")))
+        .filter_map(|edge| edge["from"].as_str())
+        .filter(|from| {
+            stages
+                .iter()
+                .any(|stage| stage["name"] == *from && candidate(stage))
+        })
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    if let [source] = sources.as_slice() {
+        return Some((*source).to_string());
+    }
+    let at = stages.iter().position(|stage| stage["name"] == review)?;
+    let before = &stages[at.checked_sub(1)?];
+    (candidate(before) && text(before)).then(|| name_of(before))
+}
+
 /// The models of the review stage `stage` of `stages`: the review list, with
 /// the maker of the first model of the stage it reviews after the others.
 fn reviewers(
@@ -153,13 +233,17 @@ fn reviewers(
     stage: &Value,
     reviewed: Option<&str>,
 ) -> Result<Vec<Value>, ExpandError> {
-    let reviewed = reviewed.ok_or_else(|| ExpandError::NoReviewed(name_of(stage)))?;
+    let reviewed = reviewed.ok_or_else(|| ExpandError::NoReviewed {
+        stage: name_of(stage),
+        known: known(stages),
+    })?;
     let author = stages
         .iter()
         .find(|other| other["name"] == reviewed)
         .ok_or_else(|| ExpandError::UnknownReviewed {
             stage: name_of(stage),
             reviewed: reviewed.to_string(),
+            known: known(stages),
         })?;
     let roles = table();
     let family = head_of(author).and_then(|head| roles.family_of(head));
@@ -171,28 +255,54 @@ fn reviewers(
 }
 
 /// Fill every stage of `graph` that names a `model_role` with its models, and
-/// say which role each one has.
+/// say which role each one has. [`expand_noting`] also says which reviews
+/// PolyWright inferred.
 ///
 /// A stage's `models` become the role's bare names, best first; a review
 /// stage's become the review list with the maker of the reviewed stage's
 /// first model after the others. Reviews are filled after every other
 /// stage, so a review reads its author's list wherever the author stands;
-/// a review of a review reads that one as it stands. Stages without a
-/// `model_role` are left as they are.
+/// a review of a review reads that one as it stands. A review that names no
+/// stage reviews the one the graph shows ([`reviewed_by_graph`]). Stages
+/// without a `model_role` are left as they are.
 ///
 /// # Errors
 ///
 /// A stage that names a role and lists models, a role word that is not one,
 /// the old `role` key, a `model` or `reviews` of the wrong shape, a review
-/// that names no stage, itself, or one the graph does not have.
+/// that names itself or a stage the graph does not have, or names none and
+/// the graph shows none.
 pub fn expand(graph: &mut Value) -> Result<Vec<StageRole>, ExpandError> {
-    let Some(stages) = graph.get_mut("stages").and_then(Value::as_array_mut) else {
-        return Ok(Vec::new());
-    };
+    expand_noting(graph).map(|(roles, _)| roles)
+}
+
+/// A review stage PolyWright gave a reviewed stage, and that stage:
+/// (review, reviewed).
+pub type Inferred = (String, String);
+
+/// [`expand`], and each review stage PolyWright gave a reviewed stage
+/// because it named none, as (review, reviewed), so the design can say so.
+///
+/// # Errors
+///
+/// As [`expand`].
+pub fn expand_noting(graph: &mut Value) -> Result<(Vec<StageRole>, Vec<Inferred>), ExpandError> {
     let mut wanted = Vec::new();
-    for stage in stages.iter() {
-        wanted.push(declared(stage)?);
+    let mut inferred = Vec::new();
+    for stage in graph["stages"].as_array().into_iter().flatten() {
+        let mut want = declared(stage)?;
+        if let Some((Role::Review, reviews @ None)) = &mut want {
+            let review = name_of(stage);
+            *reviews = reviewed_by_graph(graph, &review, declared_text);
+            if let Some(reviewed) = reviews {
+                inferred.push((review, reviewed.clone()));
+            }
+        }
+        wanted.push(want);
     }
+    let Some(stages) = graph.get_mut("stages").and_then(Value::as_array_mut) else {
+        return Ok((Vec::new(), inferred));
+    };
     for review in [false, true] {
         for (index, want) in wanted.iter().enumerate() {
             let Some((role, reviews)) = want else {
@@ -214,7 +324,7 @@ pub fn expand(graph: &mut Value) -> Result<Vec<StageRole>, ExpandError> {
             });
         }
     }
-    Ok(wanted
+    let roles = wanted
         .into_iter()
         .zip(stages.iter())
         .filter_map(|(want, stage)| {
@@ -224,7 +334,8 @@ pub fn expand(graph: &mut Value) -> Result<Vec<StageRole>, ExpandError> {
                 reviews,
             })
         })
-        .collect())
+        .collect();
+    Ok((roles, inferred))
 }
 
 #[cfg(test)]

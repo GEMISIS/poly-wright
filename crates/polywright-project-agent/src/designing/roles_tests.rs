@@ -77,6 +77,30 @@ fn a_review_stage_keeps_the_stage_it_reviews() {
 }
 
 #[test]
+fn a_review_that_names_no_stage_reviews_the_one_before_it_and_says_so() {
+    // Live setup run 2026-11-10: Composer and Sound Designer were dropped
+    // for a review stage with no `reviews`.
+    let unit = Rig::new(Vec::new()).unit();
+    let answer = changed(|stages| stages[1]["model_role"] = json!("review"));
+    let design = unit
+        .service
+        .drafted(&args(), None, &answer, By::Creator(""))
+        .unwrap_or_else(|_| panic!("the draft is read"));
+    assert_eq!(
+        design.specialist.roles[1],
+        role("report", Role::Review, Some("inspect"))
+    );
+    assert_eq!(design.issues, Vec::<String>::new());
+    assert!(
+        design.specialist.model_reason.ends_with(
+            "PolyWright set the report stage to review the inspect stage: the design named none."
+        ),
+        "{}",
+        design.specialist.model_reason
+    );
+}
+
+#[test]
 fn roles_that_cannot_be_expanded_go_back_to_the_creator() {
     let unit = Rig::new(Vec::new()).unit();
     let cases: Vec<(Change, &str)> = vec![
@@ -85,8 +109,9 @@ fn roles_that_cannot_be_expanded_go_back_to_the_creator() {
             "stage `inspect` names a role and lists models",
         ),
         (
-            Box::new(|stages| stages[1]["model_role"] = json!("review")),
-            "review stage `report` must name the stage it reviews",
+            Box::new(|stages| stages[0]["model_role"] = json!("review")),
+            "review stage `inspect` must name the stage it reviews in `reviews`; the graph's \
+             stages are `inspect`, `report`",
         ),
         (
             Box::new(|stages| {

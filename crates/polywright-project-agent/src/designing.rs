@@ -9,6 +9,15 @@
 //! ([`crate::fallbacks`]). PolyWright checks model capability and reports
 //! gaps; it does not rewrite the graph to fix them.
 //!
+//! **Graph conventions** it repairs instead of refusing: the live setup run
+//! of 2026-11-10 lost three of six agents (Composer, Sound Designer, Sprite
+//! Artist) to a review stage with no `reviews` and a text stage that listed
+//! models rather than a role, refused round after round although the
+//! creator's prompt explains both. A review that names no stage reviews the
+//! one the graph shows ([`roles::expand_noting`]), and a creator's text stage
+//! on a list of its own is given a role ([`crate::roles_first`]); each repair
+//! is said in the agent's `model_reason`.
+//!
 //! **Problems** the code can't fix go back to the agent creator with the
 //! list, up to [`DESIGN_ROUNDS`] times. After that the user gets a notice
 //! saying what failed, why and what to do; nothing fails silently.
@@ -82,8 +91,8 @@ pub(crate) struct Design {
 
 impl Design {
     /// The design as the agent creator's is held: a text stage on a role
-    /// list, one that names another list sent back as a problem, and a
-    /// model the user asked for said in its `model_reason`. A design the
+    /// list, what could not be made a role sent back as a problem, and a
+    /// model the user asked for or a role given said in its `model_reason`. A design the
     /// user edits on an agent's page isn't: a model the user picks is the
     /// user asking for it.
     pub(crate) fn by_creator(mut self) -> Self {
@@ -292,8 +301,9 @@ impl Service {
     /// The design the agent creator `answer`ed, under the id `id` when one
     /// was asked for, repaired and checked: the check a finished run's
     /// design gets, and the one each submission gets while the run goes
-    /// on ([`crate::design_check`]). `user_words` are the user's own words in
-    /// the conversation that asked for it ([`Service::said_by_user`]):
+    /// on ([`crate::design_check`]). The words [`By::Creator`] carries are
+    /// the user's own in the conversation that asked for it
+    /// ([`Service::said_by_user`]):
     /// only they count as asking for a model, never the request's purpose,
     /// which the Project Agent or a proposal wrote (live run 10's Composer
     /// kept lyria-3-clip-preview "because you asked for it" when only the
@@ -327,8 +337,9 @@ impl Service {
         let mut graph = draft.graph;
         // A stage that names a `model_role` gets the role's models, which
         // Leviath reads; the role is kept so a dispatch can re-partition a
-        // review by what is connected.
-        let expanded = roles::expand(&mut graph).map_err(|error| {
+        // review by what is connected. A review that names no stage reviews
+        // the one the graph shows, and the design says so.
+        let (expanded, inferred) = roles::expand_noting(&mut graph).map_err(|error| {
             Unusable::Design(match by {
                 By::Creator(_) => {
                     format!("The agent creator's design cannot be used: {error}. {RETRY}")
@@ -397,10 +408,6 @@ impl Service {
                 repair::stage_problems(&needs, &stages, &graph, &produces)
             }
         };
-        let user_words = match by {
-            By::Creator(words) => words,
-            By::User(_) => "",
-        };
         let unfit = self.unfit_marks();
         let catalog = Catalog {
             models: &snapshot.0,
@@ -409,6 +416,13 @@ impl Service {
         };
         let added = fallbacks::media_fallbacks(&mut graph, &needs, &catalog, &unfit, &registry);
         let mut model_reason = draft.model_reason;
+        for (review, reviewed) in inferred {
+            let said = format!(
+                "PolyWright set the {review} stage to review the {reviewed} stage: the design \
+                 named none."
+            );
+            model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
+        }
         if let Some(said) = crate::bare_names::said(&bared) {
             model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
         }
@@ -429,7 +443,14 @@ impl Service {
                     .as_ref()
                     .is_none_or(|reviewed| names.contains(reviewed))
         });
-        let roles_first = crate::roles_first::check(&graph, &needs, &stage_roles, user_words);
+        // Only the creator's text stages are held to the role lists: a
+        // model the user picks on an agent's page is the user asking for it.
+        let roles_first = match by {
+            By::Creator(words) => {
+                crate::roles_first::check(&mut graph, &needs, &mut stage_roles, words)
+            }
+            By::User(_) => crate::roles_first::Verdict::default(),
+        };
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
         let mut model_issues = Vec::new();
