@@ -18,6 +18,7 @@ use serde_json::json;
 
 use super::designer::{designed, finish, record, with_designer, write_spec};
 use super::support::*;
+use crate::context::EARLIER;
 use crate::kinds_first::{
     ADD_KINDS_TASK, ADD_THEM, ADDED_FOR_IT, NO_MODEL_DESIGNER, NOT_NOW, REPORT_LEAD, RESUMED,
     ROUTES_FILE, Route, Routes, Step as RouteStep,
@@ -321,6 +322,57 @@ fn a_panel_that_needs_a_kind_has_it_designed_added_and_then_made() {
     // No report, and no turn of the Project Agent's but the user's.
     h.sync();
     assert_eq!(h.rig.reasoner.request_count(), 3);
+    h.stop();
+}
+
+#[test]
+fn a_second_panel_request_is_its_tasks_request_and_the_first_only_earlier_context() {
+    const FILES: &str = "Make me a Files panel listing every file with its size";
+    let files = calls(vec![call(
+        "f",
+        DISPATCH_SPECIALIST,
+        json!({"specialist": PANEL_DESIGNER, "title": "Make a files panel",
+               "task": "One panel listing the project's files."}),
+    )]);
+    let steps = vec![
+        files,
+        reply("I started the files panel."),
+        dispatch(),
+        reply("I started the level panel."),
+    ];
+    let mut rig = with_designer(Rig::new(steps)).with_lander();
+    rig.catalog.model_designer.graph = json!({"stages": [{"name": "design"}]});
+    rig.store.inner.save_kind(&tileset()).unwrap();
+    let mut h = rig.start();
+    let conversation = h.open();
+    h.say(&conversation, FILES);
+    let built = h.task_started();
+    h.turn_finished();
+    let request = |h: &Harness, task: &TaskId| {
+        let started = h.rig.backend.started_task(task);
+        let found = started.context.iter().find(|(key, _)| key == "request");
+        found.map(|(_, text)| text.clone()).unwrap()
+    };
+    assert_eq!(request(&h, &built), FILES);
+    h.say(&conversation, ASKED);
+    let second = h.task_started();
+    // The level panel is what the second task is for; the files panel is
+    // only what was said before it.
+    let words = format!("{ASKED}\n\n{EARLIER}\n\n{FILES}");
+    assert_eq!(request(&h, &second), words);
+    // When it needs a kind first, it resumes on the same request.
+    plans_nothing(&h, &second, &["level"]);
+    card(&mut h, &second);
+    let designer = h.task_started();
+    h.notice_message();
+    finish(&h, &designer, TaskStatus::Succeeded, &level());
+    let question = h.question();
+    answer(&h, &conversation, &question, 0);
+    let resumed = h.task_started();
+    assert_eq!(
+        request(&h, &resumed),
+        format!("{words}\n\n{ADDED_FOR_IT} level.")
+    );
     h.stop();
 }
 

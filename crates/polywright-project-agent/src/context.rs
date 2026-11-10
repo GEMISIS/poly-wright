@@ -46,6 +46,10 @@ pub(crate) const MAX_OUTPUT_TOKENS: u32 = 8192;
 pub(crate) const TASK_SUMMARY_BYTES: usize = 600;
 /// How many of the user's latest messages a specialist is given.
 pub(crate) const REQUEST_MESSAGES: usize = 3;
+/// What heads the user's earlier messages in a specialist's request: they
+/// are context for the latest one, not what this task is for.
+pub(crate) const EARLIER: &str = "Earlier in the conversation, for context only: the request is the \
+     message above, and what these asked for may already be done.";
 /// How many of the latest tool rounds a request carries in full.
 pub(crate) const FULL_ROUNDS: usize = 6;
 /// The most bytes an older tool result keeps in a request.
@@ -574,10 +578,12 @@ pub(crate) fn messages(records: &[TranscriptRecord]) -> Vec<Message> {
         .collect()
 }
 
-/// The user's latest messages, oldest first: what a specialist is told the
-/// user asked for.
+/// The user's latest message, which is the request, then the few before it
+/// under [`EARLIER`], oldest first: what a specialist is told the user asked
+/// for. Earlier messages explain the latest one, but what they asked for
+/// may already be done, so they are never the request themselves.
 pub(crate) fn latest_requests(records: &[TranscriptRecord]) -> String {
-    let texts: Vec<String> = messages(records)
+    let mut texts: Vec<String> = messages(records)
         .into_iter()
         .filter(|message| message.role == Role::User)
         .filter_map(|message| match message.content {
@@ -585,8 +591,14 @@ pub(crate) fn latest_requests(records: &[TranscriptRecord]) -> String {
             _ => None,
         })
         .collect();
-    let skip = texts.len().saturating_sub(REQUEST_MESSAGES);
-    texts[skip..].join("\n\n")
+    let Some(latest) = texts.pop() else {
+        return String::new();
+    };
+    let skip = texts.len().saturating_sub(REQUEST_MESSAGES - 1);
+    match &texts[skip..] {
+        [] => latest,
+        earlier => format!("{latest}\n\n{EARLIER}\n\n{}", earlier.join("\n\n")),
+    }
 }
 
 #[cfg(test)]

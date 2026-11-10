@@ -173,7 +173,7 @@ fn dangling_calls_are_the_ones_without_a_result() {
 }
 
 #[test]
-fn a_specialist_gets_the_users_last_three_messages() {
+fn a_specialist_gets_the_users_latest_message_as_the_request_and_two_earlier_as_context() {
     let records = vec![
         text(Role::User, "one"),
         text(Role::Agent, "reply"),
@@ -195,7 +195,11 @@ fn a_specialist_gets_the_users_last_three_messages() {
         ),
         text(Role::User, "four"),
     ];
-    assert_eq!(latest_requests(&records), "two\n\nthree\n\nfour");
+    assert_eq!(
+        latest_requests(&records),
+        format!("four\n\n{EARLIER}\n\ntwo\n\nthree")
+    );
+    assert_eq!(latest_requests(&records[..1]), "one");
     assert_eq!(latest_requests(&[]), "");
 }
 
