@@ -44,12 +44,17 @@ pub(crate) const MAX_OUTPUT_TOKENS: u32 = 8192;
 /// The most bytes of a finished task's summary its entry in the `tasks`
 /// region carries.
 pub(crate) const TASK_SUMMARY_BYTES: usize = 600;
-/// How many of the user's latest messages a specialist is given.
-pub(crate) const REQUEST_MESSAGES: usize = 3;
-/// What heads the user's earlier messages in a specialist's request: they
-/// are context for the latest one, not what this task is for.
-pub(crate) const EARLIER: &str = "Earlier in the conversation, for context only: the request is the \
-     message above, and what these asked for may already be done.";
+/// The most of the user's messages since the last task was started that a
+/// specialist's request carries.
+pub(crate) const REQUEST_MESSAGES: usize = 6;
+/// The most of the user's messages from before that a request carries, as
+/// earlier context.
+pub(crate) const EARLIER_MESSAGES: usize = 2;
+/// What heads the user's earlier messages in a specialist's request: an
+/// earlier task already took them up, so they are context for the request,
+/// not what this task is for.
+pub(crate) const EARLIER_CONTEXT: &str = "Earlier in the conversation, for context only: an \
+     earlier task already took these up, so what they asked for may already be done.";
 /// How many of the latest tool rounds a request carries in full.
 pub(crate) const FULL_ROUNDS: usize = 6;
 /// The most bytes an older tool result keeps in a request.
@@ -578,26 +583,61 @@ pub(crate) fn messages(records: &[TranscriptRecord]) -> Vec<Message> {
         .collect()
 }
 
-/// The user's latest message, which is the request, then the few before it
-/// under [`EARLIER`], oldest first: what a specialist is told the user asked
-/// for. Earlier messages explain the latest one, but what they asked for
-/// may already be done, so they are never the request themselves.
-pub(crate) fn latest_requests(records: &[TranscriptRecord]) -> String {
-    let mut texts: Vec<String> = messages(records)
+/// What the user asked a task for, in their words: the request, and what
+/// they said before it that an earlier task already took up.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Requests {
+    /// The user's messages since the last task was started, as peers: what
+    /// this task is for.
+    pub(crate) latest: String,
+    /// The few before them, which an earlier task took up: context only.
+    pub(crate) earlier: String,
+}
+
+impl Requests {
+    /// `request` (the latest words, or what is made of them), then the
+    /// earlier ones under [`EARLIER_CONTEXT`] when there are any.
+    pub(crate) fn around(&self, request: &str) -> String {
+        match self.earlier.is_empty() {
+            true => request.to_owned(),
+            false => format!("{request}\n\n{EARLIER_CONTEXT}\n\n{}", self.earlier),
+        }
+    }
+
+    /// The request, then the earlier context.
+    pub(crate) fn text(&self) -> String {
+        self.around(&self.latest)
+    }
+}
+
+/// What the user asked for, split at the last task started before their
+/// latest message: every message of theirs after it is the request, as
+/// peers (an answer to a question with what it answers), and the few before
+/// it are earlier context, which that task took up. With no task started
+/// before, all of them are the request.
+pub(crate) fn requests(records: &[TranscriptRecord]) -> Requests {
+    let mut said: Vec<(String, usize)> = Vec::new();
+    let mut started: Vec<usize> = Vec::new();
+    for (at, message) in messages(records).into_iter().enumerate() {
+        match (message.role, message.content) {
+            (Role::User, MessageContent::Text { text }) => said.push((text, at)),
+            (_, MessageContent::TaskStarted { .. }) => started.push(at),
+            _ => {}
+        }
+    }
+    let last = said.last().map_or(0, |(_, at)| *at);
+    let cut = started.into_iter().rfind(|at| *at < last);
+    let (before, after): (Vec<_>, Vec<_>) = said
         .into_iter()
-        .filter(|message| message.role == Role::User)
-        .filter_map(|message| match message.content {
-            MessageContent::Text { text } => Some(text),
-            _ => None,
-        })
-        .collect();
-    let Some(latest) = texts.pop() else {
-        return String::new();
+        .partition(|(_, at)| cut.is_some_and(|cut| *at < cut));
+    let join = |texts: Vec<(String, usize)>, most: usize| {
+        let skip = texts.len().saturating_sub(most);
+        let kept: Vec<String> = texts.into_iter().skip(skip).map(|(text, _)| text).collect();
+        kept.join("\n\n")
     };
-    let skip = texts.len().saturating_sub(REQUEST_MESSAGES - 1);
-    match &texts[skip..] {
-        [] => latest,
-        earlier => format!("{latest}\n\n{EARLIER}\n\n{}", earlier.join("\n\n")),
+    Requests {
+        latest: join(after, REQUEST_MESSAGES),
+        earlier: join(before, EARLIER_MESSAGES),
     }
 }
 

@@ -84,8 +84,12 @@ pub(crate) struct Route {
     pub(crate) conversation: ConversationId,
     /// The panel request, as the Project Agent dispatched it.
     pub(crate) args: DispatchArgs,
-    /// The user's words when it was dispatched.
+    /// The user's words when it was dispatched: the request.
     pub(crate) request: String,
+    /// What they said before it, which an earlier task took up: context
+    /// only, after the request ([`crate::context::Requests`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) earlier: String,
     /// The kinds the panel designer found missing.
     pub(crate) missing: Vec<String>,
     /// What was tried so far, a sentence each, for the report.
@@ -102,7 +106,7 @@ pub(crate) struct Dispatched {
     /// Its dispatch.
     pub(crate) args: DispatchArgs,
     /// The user's words then.
-    pub(crate) request: String,
+    pub(crate) request: crate::context::Requests,
 }
 
 /// What the ledger keeps.

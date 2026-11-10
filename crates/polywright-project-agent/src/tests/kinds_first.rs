@@ -18,7 +18,7 @@ use serde_json::json;
 
 use super::designer::{designed, finish, record, with_designer, write_spec};
 use super::support::*;
-use crate::context::EARLIER;
+use crate::context::EARLIER_CONTEXT;
 use crate::kinds_first::{
     ADD_KINDS_TASK, ADD_THEM, ADDED_FOR_IT, NO_MODEL_DESIGNER, NOT_NOW, REPORT_LEAD, RESUMED,
     ROUTES_FILE, Route, Routes, Step as RouteStep,
@@ -358,9 +358,11 @@ fn a_second_panel_request_is_its_tasks_request_and_the_first_only_earlier_contex
     let second = h.task_started();
     // The level panel is what the second task is for; the files panel is
     // only what was said before it.
-    let words = format!("{ASKED}\n\n{EARLIER}\n\n{FILES}");
+    let earlier = format!("{EARLIER_CONTEXT}\n\n{FILES}");
+    let words = format!("{ASKED}\n\n{earlier}");
     assert_eq!(request(&h, &second), words);
-    // When it needs a kind first, it resumes on the same request.
+    // When it needs a kind first, it resumes on the same request, the
+    // kinds' line with the request, before the earlier words.
     plans_nothing(&h, &second, &["level"]);
     card(&mut h, &second);
     let designer = h.task_started();
@@ -371,8 +373,12 @@ fn a_second_panel_request_is_its_tasks_request_and_the_first_only_earlier_contex
     let resumed = h.task_started();
     assert_eq!(
         request(&h, &resumed),
-        format!("{words}\n\n{ADDED_FOR_IT} level.")
+        format!("{ASKED}\n\n{ADDED_FOR_IT} level.\n\n{earlier}")
     );
+    // The model designer is given the request alone.
+    let asked = h.rig.backend.started_task(&designer);
+    let told = asked.context.iter().find(|(key, _)| key == "request");
+    assert!(!told.unwrap().1.contains(FILES), "{told:?}");
     h.stop();
 }
 
@@ -764,6 +770,7 @@ fn a_route_cut_short_by_a_restart_launches_nothing_and_is_reported() {
         conversation: home.clone(),
         args: crate::setup_flow::setup_args(PANEL_DESIGNER, TITLE, TASK.to_string()),
         request: ASKED.to_string(),
+        earlier: String::new(),
         missing: vec!["level".to_string()],
         tried: Vec::new(),
         step,

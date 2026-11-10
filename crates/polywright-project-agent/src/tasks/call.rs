@@ -31,8 +31,8 @@ impl Service {
         after: After,
         definition: SpecialistDefinition,
     ) -> Result<TaskId, String> {
-        let requests = context::latest_requests(&conversation(&mut self.state(), id).records);
-        let context = self.call_context(&args, requests.clone());
+        let requests = context::requests(&conversation(&mut self.state(), id).records);
+        let context = self.call_context(&args, requests.text());
         let panels = matches!(after, After::Report) && args.specialist == PANEL_DESIGNER;
         let noted = panels.then(|| Dispatched {
             conversation: id.clone(),
