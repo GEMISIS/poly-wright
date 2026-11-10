@@ -829,8 +829,9 @@ impl Backend for TestBackend {
     fn withdraw_provider(
         &self,
         provider: String,
+        own_default: Option<Vec<String>>,
     ) -> BoxFuture<'_, Result<polywright_core::setup::Withdrawal, BackendError>> {
-        self.inner.withdraw_provider(provider)
+        self.inner.withdraw_provider(provider, own_default)
     }
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
         self.inner.forget_key(provider)

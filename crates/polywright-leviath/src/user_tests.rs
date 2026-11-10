@@ -194,7 +194,13 @@ async fn withdrawing_a_provider_uses_a_settings_server_of_its_own() {
         )
         .on("PolywrightUpdateConfig", updated());
     let parts = rig.parts(fast());
-    let withdrawn = withdraw_provider(lev(), &parts, "openrouter").await;
+    let withdrawn = withdraw_provider(
+        lev(),
+        &parts,
+        "openrouter",
+        Some(&["openrouter".to_string(), "codex".to_string()][..]),
+    )
+    .await;
     let promoted = Some("codex".to_string());
     assert_eq!(withdrawn.map(|w| w.promoted), Ok(promoted));
     assert!(admin.child.killed());
@@ -202,6 +208,25 @@ async fn withdrawing_a_provider_uses_a_settings_server_of_its_own() {
     assert_eq!(
         writes(&rig),
         vec![json!({ "set": { "providerOrder": ["codex"], "defaultProvider": "codex" } })]
+    );
+}
+
+#[tokio::test]
+async fn withdrawing_leaves_a_default_polywright_did_not_fill() {
+    let rig = Rig::new(false).await;
+    let _admin = rig.serve();
+    rig.mock
+        .on(
+            "PolywrightConfig",
+            config(&["openrouter", "codex"], "openrouter", &["codex"]),
+        )
+        .on("PolywrightUpdateConfig", updated());
+    let parts = rig.parts(fast());
+    let withdrawn = withdraw_provider(lev(), &parts, "openrouter", None).await;
+    assert_eq!(withdrawn.map(|w| w.promoted), Ok(None));
+    assert_eq!(
+        writes(&rig),
+        vec![json!({ "set": { "providerOrder": ["codex"] } })]
     );
 }
 
@@ -460,7 +485,7 @@ fn every_blocking_call_makes_its_own_runtime() {
     says_lev_is_broken(provider_states_now(&parts));
     says_lev_is_broken(sign_out_now(&parts, "codex"));
     says_lev_is_broken(forget_key_now(&parts, "openrouter"));
-    says_lev_is_broken(withdraw_now(&parts, "openrouter"));
+    says_lev_is_broken(withdraw_now(&parts, "openrouter", None));
     let how = ConnectHow::SignIn {
         provider: "codex".into(),
     };
@@ -499,7 +524,7 @@ async fn a_settings_server_that_cannot_start_is_reported() {
     says_lev_is_broken(provider_states(lev(), &parts).await);
     says_lev_is_broken(sign_out(lev(), &parts, "codex").await);
     says_lev_is_broken(forget_key(lev(), &parts, "openrouter").await);
-    says_lev_is_broken(withdraw_provider(lev(), &parts, "openrouter").await);
+    says_lev_is_broken(withdraw_provider(lev(), &parts, "openrouter", None).await);
 }
 
 #[tokio::test]

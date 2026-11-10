@@ -209,6 +209,12 @@ impl PreferenceChange {
             added: Vec::new(),
         }
     }
+
+    /// Whether PolyWright filled the default provider in this change: the
+    /// first fill of an empty preference.
+    pub fn filled_default(&self) -> bool {
+        self.standing == ProviderPreference::Preferred { made_default: true }
+    }
 }
 
 /// What taking a provider out of Leviath's provider preference came to,
@@ -432,6 +438,12 @@ mod tests {
         let change = PreferenceChange::unchanged(ProviderPreference::NotSetUp);
         assert_eq!(change.standing, ProviderPreference::NotSetUp);
         assert!(change.added.is_empty());
+        assert!(!change.filled_default());
+        let filled = PreferenceChange {
+            standing: ProviderPreference::Preferred { made_default: true },
+            ..change
+        };
+        assert!(filled.filled_default());
     }
 
     #[test]

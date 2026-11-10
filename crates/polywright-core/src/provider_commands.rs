@@ -10,8 +10,7 @@ use crate::provider_view;
 use crate::providers::{self, ProviderEntry};
 use crate::secret::Secret;
 use crate::setup::{
-    BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange, ProviderPreference,
-    Withdrawal,
+    BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange, Withdrawal,
 };
 
 /// Why a provider command names a provider PolyWright does not offer.
@@ -139,8 +138,8 @@ pub fn specialists_left_out(name: &str) -> String {
 /// (it added to a preference that was already there). True whenever a fill
 /// happened: Leviath had no preference before.
 pub fn filled_notice(change: &PreferenceChange) -> Option<String> {
-    let filled = change.standing == ProviderPreference::Preferred { made_default: true };
-    let name = filled
+    let name = change
+        .filled_default()
         .then_some(change)?
         .added
         .iter()
@@ -228,11 +227,15 @@ pub trait ProviderOps {
         by_polywright: &[String],
     ) -> Result<PreferenceChange, LeviathError>;
     /// Take `provider` out of Leviath's preference when Leviath can no
-    /// longer use it, the default moving to the best provider left when it
-    /// was the default; what it came to.
+    /// longer use it; when it was the default and PolyWright filled it (as
+    /// recorded, see [`UserSettings::own_default_for`](crate::settings::UserSettings::own_default_for)), the default moves
+    /// to the best provider PolyWright added that is left, and stays when
+    /// there is none. What it came to.
     fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError>;
-    /// Record that PolyWright took `provider` back out of the preference.
-    fn dropped(&self, provider: &str);
+    /// Record what `withdrawal` of `provider` came to: it left the
+    /// preference, and the default moved to a provider PolyWright added,
+    /// in one save.
+    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal);
     /// Remember `status` as Leviath's until it is checked again.
     fn remember(&self, status: BackendStatus);
     /// Check Leviath again, and remember what it says.
@@ -301,7 +304,9 @@ pub fn settle(ops: &dyn ProviderOps, provider: &str, change: PreferenceChange) -
 /// Leviath, whether or not it reported success: when PolyWright put it in
 /// the preference and Leviath, read now, can no longer use it, take it
 /// back out (the default moving to the best provider left) and record
-/// that, the provider promoted to default as PolyWright's own; so bare
+/// that, the provider promoted to default as the one PolyWright filled it
+/// with, among those it added (with none, the default stays: Leviath cannot
+/// leave it unset); a default the user or Leviath set stays; so bare
 /// model names never wait on a provider that is gone, and a later change
 /// may move what PolyWright wrote. One Leviath can still use (a key an
 /// environment variable gives, a copy Leviath kept) stays where it is, and
@@ -312,19 +317,7 @@ pub fn withdraw(ops: &dyn ProviderOps, provider: &str) {
         return;
     }
     match ops.withdraw(provider) {
-        Ok(withdrawal) => {
-            if withdrawal.removed {
-                ops.dropped(provider);
-            }
-            if let Some(promoted) = withdrawal.promoted {
-                ops.took(&PreferenceChange {
-                    standing: ProviderPreference::Preferred {
-                        made_default: false,
-                    },
-                    added: vec![promoted],
-                });
-            }
-        }
+        Ok(withdrawal) => ops.withdrawn(provider, &withdrawal),
         Err(error) => {
             tracing::warn!(provider, %error, "Leviath kept a provider in its preference");
             note_refusal(ops, &error);

@@ -139,9 +139,16 @@ impl ProviderOps for Ops {
         self.call(&format!("withdraw {provider}"));
         self.withdraw.clone()
     }
-    fn dropped(&self, provider: &str) {
-        self.call(&format!("dropped {provider}"));
-        self.ours.borrow_mut().retain(|name| name != provider);
+    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal) {
+        let promoted = withdrawal.promoted.as_deref().unwrap_or("none");
+        self.call(&format!("withdrawn {provider} promoted {promoted}"));
+        let mut ours = self.ours.borrow_mut();
+        if withdrawal.removed {
+            ours.retain(|name| name != provider);
+        }
+        if let Some(promoted) = &withdrawal.promoted {
+            ours.push(promoted.clone());
+        }
     }
     fn remember(&self, status: BackendStatus) {
         self.remembered.borrow_mut().push(status);
@@ -250,7 +257,10 @@ fn a_provider_taken_away_leaves_the_preference_only_when_polywright_put_it_there
         .borrow_mut()
         .extend(names(&["openrouter", "codex"]));
     withdraw(&ops, "openrouter");
-    assert_eq!(ops.calls(), ["withdraw openrouter", "dropped openrouter"]);
+    assert_eq!(
+        ops.calls(),
+        ["withdraw openrouter", "withdrawn openrouter promoted none"]
+    );
     assert_eq!(*ops.ours.borrow(), ["codex"]);
     // Leviath can still use it (a key from the environment, a copy it
     // kept): nothing is dropped.

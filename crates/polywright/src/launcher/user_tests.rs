@@ -236,8 +236,13 @@ impl ProviderSettings for FakeLeviath {
         self.forget.clone()
     }
 
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
-        self.called(format!("withdraw {provider}"));
+    fn withdraw(
+        &self,
+        provider: &str,
+        own_default: Option<&[String]>,
+    ) -> Result<Withdrawal, LeviathError> {
+        let own = own_default.map_or("-".to_string(), |ours| ours.join("+"));
+        self.called(format!("withdraw {provider} {own}"));
         self.withdraw.clone()
     }
 }
@@ -1227,12 +1232,110 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
         leviath.calls(),
         [
             "forget openrouter",
-            "withdraw openrouter",
+            "withdraw openrouter openrouter+codex",
             "sign out codex",
-            "withdraw codex"
+            "withdraw codex codex"
         ]
     );
     assert!(settings.load().unwrap().preferred_by_polywright.is_empty());
+}
+
+/// A launcher over `settings` and a Leviath that answers `withdraw` to a
+/// forgotten OpenRouter key, with the calls it saw.
+fn forgetting_openrouter(
+    settings: UserSettings,
+    withdraw: Withdrawal,
+) -> (Vec<String>, UserSettings) {
+    let leviath = Arc::new(FakeLeviath {
+        withdraw: Ok(withdraw),
+        ..FakeLeviath::default()
+    });
+    let settings = Arc::new(MemorySettingsStore::with(settings));
+    let launcher = checked(
+        Arc::new(Keys::default()),
+        settings.clone(),
+        Arc::clone(&leviath),
+    );
+    launcher.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
+    (leviath.calls(), settings.load().unwrap())
+}
+
+fn gone_for_good(promoted: Option<&str>) -> Withdrawal {
+    Withdrawal {
+        removed: true,
+        promoted: promoted.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_default_polywright_filled_stays_when_nothing_of_ours_is_left() {
+    let filled = UserSettings {
+        preferred_by_polywright: vec!["openrouter".to_string()],
+        default_filled_by_polywright: Some("openrouter".to_string()),
+        ..UserSettings::default()
+    };
+    let (calls, after) = forgetting_openrouter(filled, gone_for_good(None));
+    assert_eq!(
+        calls,
+        ["forget openrouter", "withdraw openrouter openrouter"]
+    );
+    assert!(after.preferred_by_polywright.is_empty());
+    assert_eq!(
+        after.default_filled_by_polywright.as_deref(),
+        Some("openrouter"),
+        "the record stays, as the default does"
+    );
+}
+
+#[test]
+fn a_promoted_default_is_recorded_as_the_one_polywright_filled() {
+    let filled = UserSettings {
+        preferred_by_polywright: vec!["openrouter".to_string(), "codex".to_string()],
+        default_filled_by_polywright: Some("openrouter".to_string()),
+        ..UserSettings::default()
+    };
+    let (_, after) = forgetting_openrouter(filled, gone_for_good(Some("codex")));
+    assert_eq!(after.preferred_by_polywright, ["codex"]);
+    assert_eq!(after.default_filled_by_polywright.as_deref(), Some("codex"));
+}
+
+#[test]
+fn a_default_set_after_polywright_filled_one_is_not_polywright_s_to_move() {
+    // PolyWright filled the default with codex; OpenRouter is in its list
+    // too. Forgetting OpenRouter's key is told there is no default of its.
+    let filled = UserSettings {
+        preferred_by_polywright: vec!["codex".to_string(), "openrouter".to_string()],
+        default_filled_by_polywright: Some("codex".to_string()),
+        ..UserSettings::default()
+    };
+    let (calls, after) = forgetting_openrouter(filled, gone_for_good(None));
+    assert_eq!(calls, ["forget openrouter", "withdraw openrouter -"]);
+    assert_eq!(after.preferred_by_polywright, ["codex"]);
+    assert_eq!(after.default_filled_by_polywright.as_deref(), Some("codex"));
+}
+
+#[test]
+fn filling_the_default_is_recorded_when_a_key_is_stored() {
+    let leviath = Arc::new(FakeLeviath {
+        share: Ok(PreferenceChange {
+            standing: ProviderPreference::Preferred { made_default: true },
+            added: vec!["openrouter".to_string()],
+        }),
+        ..FakeLeviath::default()
+    });
+    let settings = Arc::new(MemorySettingsStore::with(UserSettings::default()));
+    let launcher = checked(
+        Arc::new(Keys::default()),
+        settings.clone(),
+        Arc::clone(&leviath),
+    );
+    launcher.handle(store("openrouter"));
+    let after = settings.load().unwrap();
+    assert_eq!(after.preferred_by_polywright, ["openrouter"]);
+    assert_eq!(
+        after.default_filled_by_polywright.as_deref(),
+        Some("openrouter")
+    );
 }
 
 #[test]
@@ -1260,7 +1363,7 @@ fn a_removal_is_judged_by_what_leviath_holds_after_it() {
     launcher.handle(LauncherCommand::ForgetKey("openrouter".to_string()));
     assert_eq!(
         refreshing.calls(),
-        ["forget openrouter", "withdraw openrouter"]
+        ["forget openrouter", "withdraw openrouter openrouter"]
     );
     // The default PolyWright moved to codex is now its own.
     assert_eq!(settings.load().unwrap().preferred_by_polywright, ["codex"]);

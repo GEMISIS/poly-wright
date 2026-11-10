@@ -469,7 +469,9 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
         preferred
     );
     assert_eq!(
-        backend.withdraw_provider("openrouter".to_string()).await,
+        backend
+            .withdraw_provider("openrouter".to_string(), Some(vec!["codex".to_string()]))
+            .await,
         Ok(Withdrawal::default())
     );
     assert_eq!(backend.forget_key("openrouter".to_string()).await, Ok(()));
@@ -509,7 +511,10 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
                 provider: "codex".to_string(),
                 by_polywright: vec!["openrouter".to_string()],
             },
-            FakeBackendCall::WithdrawProvider("openrouter".to_string()),
+            FakeBackendCall::WithdrawProvider {
+                provider: "openrouter".to_string(),
+                own_default: Some(vec!["codex".to_string()]),
+            },
             FakeBackendCall::ForgetKey("openrouter".to_string()),
             FakeBackendCall::SignOut("codex".to_string()),
             FakeBackendCall::ProviderStates,
@@ -629,7 +634,9 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
             .await;
         let filled = backend.fill_default("openrouter".to_string()).await;
         let forgot = backend.forget_key("openrouter".to_string()).await;
-        let withdrawn = backend.withdraw_provider("openrouter".to_string()).await;
+        let withdrawn = backend
+            .withdraw_provider("openrouter".to_string(), None)
+            .await;
         let signed_out = backend.sign_out("codex".to_string()).await;
         let states = backend.provider_states().await;
         let brave = Some(Secret::new("brave".to_string()));
