@@ -132,21 +132,21 @@ fn a_press_runs_the_app_into_a_live_view_that_closes_when_it_ends() {
     press(&unit);
     // The app ends at once, so its preview may close in the same batch of
     // events it opened in: both are gathered, not waited for one by one.
-    let mut surfaces = Vec::new();
-    wait_until("the preview to open and close", &mut || {
+    let mut surfaces: Vec<Option<String>> = Vec::new();
+    let closed_after_open = |surfaces: &[Option<String>]| {
+        let opened = surfaces.iter().position(Option::is_some);
+        opened.is_some_and(|at| surfaces[at..].iter().any(Option::is_none))
+    };
+    wait_until("the preview to open and then close", &mut || {
         let drained = unit.link.drain().into_iter();
         surfaces.extend(drained.filter_map(|event| match event {
             Event::Panel(PanelEvent::Preview { surface, .. }) => Some(surface),
             _ => None,
         }));
-        surfaces.len() >= 2
+        closed_after_open(&surfaces)
     });
-    assert!(
-        surfaces[0]
-            .as_ref()
-            .is_some_and(|surface| !surface.is_empty())
-    );
-    assert_eq!(surfaces[1], None);
+    let opened = surfaces.iter().flatten().next().unwrap();
+    assert!(!opened.is_empty());
     assert!(
         unit.service.panels.previews.registry.get().is_some(),
         "shared"

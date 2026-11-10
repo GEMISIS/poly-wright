@@ -18,7 +18,6 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use polywright_backend::StageTime;
 use polywright_context::stage::{Placement, RunDesk};
@@ -31,6 +30,7 @@ use serde_json::Value;
 use crate::context_mcp::Access;
 use crate::fence::{Scope, new_panels_in};
 use crate::panels::PANEL_DESIGNER;
+use crate::readers::Desk;
 use crate::service::{Service, State};
 
 /// How often a running designer's look desk is read, in milliseconds.
@@ -138,38 +138,12 @@ impl Service {
     }
 
     /// Answer `task`'s looks every [`Service::looks_poll_ms`] while it
-    /// runs, on the async runtime, each read on a blocking thread. One
-    /// reader a task: a task whose looks are read already keeps its reader.
+    /// runs ([`crate::readers`]).
     pub(crate) fn poll_looks(self: &Arc<Self>, task: &TaskId) {
-        if !self.state().looks_read.insert(task.clone()) {
-            return;
-        }
-        let service = Arc::clone(self);
-        let task = task.clone();
-        self.runtime.spawn(async move {
-            loop {
-                let every = service.looks_poll_ms.load(Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(every)).await;
-                if !service.keep_reading_looks(&task) {
-                    break;
-                }
-                let reader = Arc::clone(&service);
-                let read = task.clone();
-                let _ = tokio::task::spawn_blocking(move || reader.answer_looks(&read)).await;
-            }
+        let every = |service: &Service| service.looks_poll_ms.load(Ordering::SeqCst);
+        self.read_desk(task, Desk::Looks, every, |service, task| {
+            service.answer_looks(task);
         });
-    }
-
-    /// Whether panel designer task `task` still runs, so its looks are
-    /// read again; once it does not, its reader is let go, under the same
-    /// lock that starts one, so a task picked up meanwhile gets its own.
-    fn keep_reading_looks(&self, task: &TaskId) -> bool {
-        let mut state = self.state();
-        let running = state.panel_tasks.contains_key(task) && state.tasks.contains_key(task);
-        if !running {
-            state.looks_read.remove(task);
-        }
-        running
     }
 
     /// Answer the looks `task`'s writers asked for in its copy of the

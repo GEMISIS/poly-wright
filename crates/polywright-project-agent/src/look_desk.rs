@@ -306,9 +306,10 @@ pub(crate) fn read_verdict(work: &Path, id: &str) -> Option<LookVerdict> {
     serde_json::from_str(&text).ok()
 }
 
-/// Leave `verdict` on panel `id` in the workspace at `work`, and take its
-/// request away. One that can't be written is only logged: the check then
-/// stops waiting at [`LOOK_WAIT`].
+/// Leave `verdict` on panel `id` in the workspace at `work`, its request
+/// taken away first: a look asked again once the verdict is seen is never
+/// the one taken away. One that can't be written is only logged: the
+/// check then stops waiting at [`LOOK_WAIT`].
 pub(crate) fn write_verdict(work: &Path, id: &str, verdict: &LookVerdict) {
     let (Some(file), Some(request)) = (
         desk_file(work, id, "verdict"),
@@ -316,13 +317,13 @@ pub(crate) fn write_verdict(work: &Path, id: &str, verdict: &LookVerdict) {
     ) else {
         return tracing::warn!(panel = %id, "a look verdict for no panel's id was not written");
     };
+    let _ = std::fs::remove_file(request);
     let text = serde_json::to_string_pretty(verdict).expect("a verdict is JSON");
     let written =
         std::fs::create_dir_all(work.join(LOOK_DIR)).and_then(|()| std::fs::write(&file, text));
     if let Err(error) = written {
         tracing::warn!(panel = %id, %error, "a panel's look verdict could not be written");
     }
-    let _ = std::fs::remove_file(request);
 }
 
 /// The looks asked for in the workspace at `work`, by panel id, that no

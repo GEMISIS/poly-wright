@@ -96,23 +96,28 @@ pub(crate) fn plain(status: TaskStatus, refused: &RefusedOutput) -> TaskStatus {
 
 impl Service {
     /// Keep the argument names of a refused `submit_output` call of the
-    /// live task `task`, on its record, so a restart keeps them too.
+    /// live task `task`, on its record, so a restart keeps them too: saved
+    /// only when it names one not kept yet.
     pub(crate) fn note_refusal(&self, task: &TaskId, keys: Vec<String>) {
         let mut state = self.state();
         let live = state.tasks.get_mut(task);
         let live = live.expect("a watched task stays live until it finishes");
+        let kept = live.record.refused.keys.len();
         live.record.refused.keys.extend(keys);
-        self.save_task(&live.record);
+        if live.record.refused.keys.len() > kept {
+            self.save_task(&live.record);
+        }
     }
 
     /// Keep the property names the output stage of `graph`, the one just
-    /// dispatched as the live task `task`, declares, on its record.
+    /// dispatched as the live task `task`, declares, on its record. Not
+    /// saved here: the record's next save, when its run is accepted and
+    /// before anything is refused, keeps them.
     pub(crate) fn note_output(&self, task: &TaskId, graph: &Value) {
         let mut state = self.state();
         let live = state.tasks.get_mut(task);
         let live = live.expect("the task was just made live");
         declare(&mut live.record.refused, graph);
-        self.save_task(&live.record);
     }
 }
 

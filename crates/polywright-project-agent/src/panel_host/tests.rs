@@ -382,8 +382,11 @@ fn files_seen_on_disk_reach_the_store_and_the_workspace() {
     let (mut sent, mut renamed) = (false, false);
     wait_until("the workspace and the panels renamed", &mut || {
         for event in unit.link.drain() {
-            sent |= matches!(&event, Event::Workspace(w) if w.views[0].title == "Brands");
-            renamed |= listed(&event).is_some_and(|panels| panels[0].title == "Brands");
+            let brands = |title: &str| title == "Brands";
+            sent |= matches!(&event, Event::Workspace(w)
+                if w.views.first().is_some_and(|view| brands(&view.title)));
+            renamed |= listed(&event)
+                .is_some_and(|panels| panels.first().is_some_and(|panel| brands(&panel.title)));
         }
         sent && renamed
     });

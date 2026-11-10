@@ -750,6 +750,7 @@ impl Service {
             .remove(task)
             .expect("a watched task stays live until it finishes");
         state.targets.remove(&live.activity);
+        crate::readers::stop_readers(&mut state, task);
         live
     }
 

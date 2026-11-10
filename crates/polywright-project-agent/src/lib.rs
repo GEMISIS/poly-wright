@@ -118,6 +118,7 @@ mod place;
 pub mod policy;
 mod probe;
 mod provider_setup;
+mod readers;
 mod record;
 mod references;
 mod refusals;

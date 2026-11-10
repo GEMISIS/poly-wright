@@ -12,6 +12,7 @@ use serde_json::json;
 use super::*;
 use crate::fence::NEW_PANELS_LINE;
 use crate::look_desk::{LOOK_DIR, LookRequest, LookVerdict, read_verdict};
+use crate::readers::Desk;
 use crate::tasks::Launch;
 use crate::tests::support::{Rig, Unit};
 
@@ -127,17 +128,18 @@ fn designing(unit: &Unit, task: &TaskId) -> bool {
 
 /// Whether `task`'s looks are being read.
 fn reading_looks(unit: &Unit, task: &TaskId) -> bool {
-    unit.service.state().looks_read.contains(task)
+    let state = unit.service.state();
+    let readers = state.readers.get(task);
+    readers.is_some_and(|readers| readers.contains_key(&Desk::Looks))
 }
 
-/// Wait until the look at panel `id` in the copy at `work` is answered:
-/// its verdict written and then its request taken away. The verdict is
-/// written first, so waiting on it alone races the request's removal,
-/// which would take away a request asked for meanwhile.
+/// Wait until the look at panel `id` in the copy at `work` is answered,
+/// as its writer sees it: its verdict is there. Its request is taken away
+/// before the verdict is written, so a look asked again from here on is
+/// never the one taken away.
 fn answered(work: &Path, id: &str) {
-    let request = work.join(LOOK_DIR).join(format!("{id}.request.json"));
     wait_until("the look to be answered", &mut || {
-        read_verdict(work, id).is_some() && !request.exists()
+        read_verdict(work, id).is_some()
     });
 }
 
@@ -188,8 +190,8 @@ fn a_designer_s_desk_names_its_panels_and_its_looks_are_answered_while_it_runs()
         read_verdict(&request.workdir, "board"),
         Some(LookVerdict::unjudged("h1", crate::panel_look::NO_CAMERA))
     );
-    // Asked again for the same file, it is not looked at again: the
-    // request stays, unanswered.
+    // Asked again for the same file as soon as the verdict is seen, it is
+    // not looked at again: the request stays, unanswered.
     std::fs::remove_file(request.workdir.join(LOOK_DIR).join("board.verdict.json")).unwrap();
     ask(&request.workdir, "board", "h1");
     unit.service.answer_looks(&task);
@@ -228,7 +230,11 @@ fn another_task_has_no_desk_and_no_looks() {
     unit.service.resume_designer(&task);
     assert!(!designing(&unit, &task));
     assert!(!reading_looks(&unit, &task));
-    unit.service.answer_looks(&TaskId("gone".to_string()));
+    // A task that is not live gets no reader.
+    let gone = TaskId("gone".to_string());
+    unit.service.poll_looks(&gone);
+    assert!(!reading_looks(&unit, &gone));
+    unit.service.answer_looks(&gone);
     let mut graph = json!({});
     unit.service
         .designer_desk(&TaskId("gone".to_string()), &request.workdir, &mut graph);
@@ -251,18 +257,16 @@ fn a_designer_picked_up_after_a_restart_goes_on_answering_looks() {
         (desk.panels.clone(), desk.new_panels),
         (vec!["roadmap".to_string()], 1)
     );
-    // Forgotten, as after a restart: its reader lets go.
+    // Forgotten, as after a restart, and picked up again, twice: still
+    // live, it keeps its one reader.
+    let reader = |unit: &Unit| unit.service.state().readers[&task][&Desk::Looks].id();
+    let first = reader(&unit);
     unit.service.state().panel_tasks.clear();
     assert!(!designing(&unit, &task));
-    wait_until("the looks to stop being read", &mut || {
-        !reading_looks(&unit, &task)
-    });
+    unit.service.resume_designer(&task);
     unit.service.resume_designer(&task);
     assert!(designing(&unit, &task));
-    assert!(reading_looks(&unit, &task));
-    // Picked up twice, it still has the one reader.
-    unit.service.resume_designer(&task);
-    assert!(reading_looks(&unit, &task));
+    assert_eq!(reader(&unit), first);
     ask(&request.workdir, "notes", "h2");
     answered(&request.workdir, "notes");
     // A desk that can't be written leaves the run without the tools.

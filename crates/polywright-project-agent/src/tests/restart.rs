@@ -111,10 +111,10 @@ fn activity(h: &mut Harness, label: &str) -> ActivityId {
 fn open(h: &mut Harness) -> (ActivityId, ConversationId) {
     h.send(Command::OpenConversation);
     let a = activity(h, "coder: Task a");
-    let opened = |e: &Event| matches!(e, Event::ConversationOpened { .. });
-    h.until("the conversation", &|seen| seen.iter().any(opened));
-    match h.all().into_iter().find(opened) {
-        Some(Event::ConversationOpened { conversation, .. }) => (a, conversation),
+    match h.peek("the conversation", &|e| {
+        matches!(e, Event::ConversationOpened { .. })
+    }) {
+        Event::ConversationOpened { conversation, .. } => (a, conversation),
         other => unreachable!("{other:?}"),
     }
 }

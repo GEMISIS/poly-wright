@@ -36,6 +36,7 @@ use polywright_context::stage::StagedRun;
 use polywright_core::TaskId;
 use serde::{Deserialize, Serialize};
 
+use crate::readers::Desk;
 use crate::service::Service;
 
 /// Where, in a run's staged folder, made files are asked for and answered.
@@ -106,9 +107,12 @@ fn read_answer(staged: &Path, id: &str) -> Option<MadeAnswer> {
 }
 
 /// Leave `answer` for `id` in the desk at `staged`, with `bytes` as its
-/// file when there is one, and take its request away. One that can't be
-/// written is only logged: the check then stops waiting at [`MADE_WAIT`].
+/// file when there is one, its request taken away first: a request asked
+/// again once the answer is seen is never the one taken away. One that
+/// can't be written is only logged: the check then stops waiting at
+/// [`MADE_WAIT`].
 pub(crate) fn write_answer(staged: &Path, id: &str, answer: &MadeAnswer, bytes: Option<&[u8]>) {
+    let _ = std::fs::remove_file(desk_file(staged, id, "request.json"));
     let text = serde_json::to_string_pretty(answer).expect("an answer is JSON");
     let written = std::fs::create_dir_all(staged.join(MADE_DIR))
         .and_then(|()| match bytes {
@@ -119,7 +123,6 @@ pub(crate) fn write_answer(staged: &Path, id: &str, answer: &MadeAnswer, bytes: 
     if let Err(error) = written {
         tracing::warn!(%id, %error, "a made file's answer could not be written");
     }
-    let _ = std::fs::remove_file(desk_file(staged, id, "request.json"));
 }
 
 /// The requests in the desk at `staged` that no answer answers yet, by id.
@@ -194,38 +197,12 @@ pub(crate) fn ask(
 impl Service {
     /// Answer `task`'s requests for made files every
     /// [`Service::made_poll_ms`] while it runs, on the async runtime, each
-    /// read on a blocking thread. One reader a task: a task whose desk is
-    /// read already keeps its reader.
+    /// read on a blocking thread ([`crate::readers`]).
     pub(crate) fn poll_made(self: &Arc<Self>, task: &TaskId) {
-        if !self.state().made_read.insert(task.clone()) {
-            return;
-        }
-        let service = Arc::clone(self);
-        let task = task.clone();
-        self.runtime.spawn(async move {
-            loop {
-                let every = service.made_poll_ms.load(Ordering::SeqCst);
-                tokio::time::sleep(Duration::from_millis(every)).await;
-                if !service.keep_reading_made(&task) {
-                    break;
-                }
-                let reader = Arc::clone(&service);
-                let read = task.clone();
-                let _ = tokio::task::spawn_blocking(move || reader.answer_made(&read)).await;
-            }
+        let every = |service: &Service| service.made_poll_ms.load(Ordering::SeqCst);
+        self.read_desk(task, Desk::Made, every, |service, task| {
+            service.answer_made(task);
         });
-    }
-
-    /// Whether `task` still runs, so its desk is read again; once it does
-    /// not, its reader is let go, under the same lock that starts one, so
-    /// a task picked up meanwhile gets its own.
-    fn keep_reading_made(&self, task: &TaskId) -> bool {
-        let mut state = self.state();
-        let running = state.tasks.contains_key(task);
-        if !running {
-            state.made_read.remove(task);
-        }
-        running
     }
 
     /// Answer every request for a made file in `task`'s desk: each fetched

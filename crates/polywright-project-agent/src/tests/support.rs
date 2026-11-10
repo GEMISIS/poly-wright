@@ -1638,6 +1638,16 @@ impl Harness {
         self.seen[index].clone()
     }
 
+    /// The first event after the last one waited for that matches `want`,
+    /// leaving the cursor where it is: events from another thread that
+    /// came before it are still found by the next wait.
+    pub(crate) fn peek(&mut self, what: &str, want: &dyn Fn(&Event) -> bool) -> Event {
+        let cursor = self.cursor;
+        let found = self.next(what, want);
+        self.cursor = cursor;
+        found
+    }
+
     /// Wait until `ready` holds for every event seen so far.
     pub(crate) fn until(&mut self, what: &str, ready: &dyn Fn(&[Event]) -> bool) {
         let link = self.link.as_ref().unwrap();
