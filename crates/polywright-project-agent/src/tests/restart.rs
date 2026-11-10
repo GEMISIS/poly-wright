@@ -104,13 +104,16 @@ fn activity(h: &mut Harness, label: &str) -> ActivityId {
 
 /// Open the conversation: the tasks left running are picked up first, so
 /// task `a`'s activity starts before the conversation opens. Returns both.
+/// What picking them up leads to comes from their watchers, which may get
+/// there before the conversation opens: the next event waited for is
+/// looked for from task `a`'s activity on, not from the conversation's.
 fn open(h: &mut Harness) -> (ActivityId, ConversationId) {
     h.send(Command::OpenConversation);
     let a = activity(h, "coder: Task a");
-    match h.next("the conversation", &|e| {
-        matches!(e, Event::ConversationOpened { .. })
-    }) {
-        Event::ConversationOpened { conversation, .. } => (a, conversation),
+    let opened = |e: &Event| matches!(e, Event::ConversationOpened { .. });
+    h.until("the conversation", &|seen| seen.iter().any(opened));
+    match h.all().into_iter().find(opened) {
+        Some(Event::ConversationOpened { conversation, .. }) => (a, conversation),
         other => unreachable!("{other:?}"),
     }
 }
