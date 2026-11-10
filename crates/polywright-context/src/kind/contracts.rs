@@ -20,8 +20,11 @@
 //! problem is a [`ContractError`] whose pointer is into the kind
 //! (`/parts/0/spec/tile_size`), with how to fix it. A sound's or clip's
 //! `seconds` is also held to what the models that could make it were seen
-//! to manage ([`Ceiling`]), when the caller knows that: a length no model
-//! connected has made is refused before anything is spent on it.
+//! to manage ([`Ceiling`]), when the caller knows that. A length past one
+//! request is made in segments its agent joins ([`crate::join`]), so the
+//! kind is refused only past what [`MOST_SEGMENTS`] segments make
+//! ([`over_segments`]); whether the agent that makes it has the join is
+//! its own design's check ([`over_limit`]).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -393,30 +396,73 @@ pub fn exceeds(seconds: f64, limit: f64) -> bool {
     seconds > band(limit).1
 }
 
-/// The problem with a sound or clip (`contract`) whose spec asks for
-/// `seconds` when `limit` is the most any model that could make it was
-/// seen to make: the one finding the design check, the gap review and a
-/// dispatch share. Its pointer is into the spec.
-pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError {
-    let what = match contract {
+/// The most segments one part is made in: past them a length is refused
+/// at design, however it would be joined, so a spec can't ask for a run
+/// of paid requests without end.
+pub const MOST_SEGMENTS: u32 = 10;
+
+/// How many segments of at most `limit` seconds make `seconds`.
+pub fn segments_for(seconds: f64, limit: f64) -> u32 {
+    let count = (seconds / limit.max(f64::MIN_POSITIVE)).ceil();
+    count.clamp(1.0, f64::from(u32::MAX)) as u32
+}
+
+/// A sound or a clip, as a finding names it.
+fn what(contract: Contract) -> &'static str {
+    match contract {
         Contract::Video => "clip",
         _ => "sound",
-    };
+    }
+}
+
+/// The problem with a sound or clip (`contract`) whose spec asks for
+/// `seconds` when `limit` is the most any model that could make it was
+/// seen to make in one request, made by an agent with no join for it: the
+/// one finding the agent's design check, the gap review and a dispatch
+/// share. Its fix is the segments and the join. Its pointer is into the
+/// spec.
+pub fn over_limit(contract: Contract, seconds: f64, limit: f64) -> ContractError {
+    let what = what(contract);
+    let count = segments_for(seconds, limit);
     ContractError::new(
         "/seconds",
         format!(
-            "a {what} of at most {limit} s: the most any model connected that makes it was seen \
-             to make"
+            "a {what} of at most {limit} s, the most any model connected that makes it was seen \
+             to make in one request, or an agent that makes it in segments and joins them"
         ),
         format!("{seconds} s"),
     )
     .fix(format!(
-        "lower seconds to {limit} or less, or connect a model that makes a {what} that long"
+        "make it in {count} segments of at most {limit} s and join them: the agent that makes it \
+         needs a stage that makes the segments one after another, each told how the last one \
+         ended, and a join stage that calls items__media_join with them and names this part; \
+         or lower seconds to {limit} or less, or connect a model that makes a {what} that long"
     ))
 }
 
-/// [`over_limit`] for `slot` of `def`, when it holds a sound or clip whose
-/// spec's `seconds` is over what `ceiling` says can be made.
+/// The problem with a sound or clip (`contract`) whose spec asks for
+/// `seconds` when even [`MOST_SEGMENTS`] segments of `limit` seconds, the
+/// most a model makes in one request, are shorter: the kind's design
+/// check's. Its pointer is into the spec.
+pub fn over_segments(contract: Contract, seconds: f64, limit: f64) -> ContractError {
+    let what = what(contract);
+    let most = limit * f64::from(MOST_SEGMENTS);
+    ContractError::new(
+        "/seconds",
+        format!(
+            "a {what} of at most {most} s: {MOST_SEGMENTS} segments joined, each the {limit} s \
+             the most any model connected that makes it was seen to make in one request"
+        ),
+        format!("{seconds} s"),
+    )
+    .fix(format!(
+        "lower seconds to {most} or less, or connect a model that makes a longer {what}"
+    ))
+}
+
+/// [`over_segments`] for `slot` of `def`, when it holds a sound or clip
+/// whose spec's `seconds` is over what [`MOST_SEGMENTS`] segments of what
+/// `ceiling` says one request makes can make.
 fn length_error(def: &KindDef, slot: &PartSlot, ceiling: Ceilings<'_>) -> Option<ContractError> {
     let contract = slot.contract?.contract;
     if !matches!(contract, Contract::Audio | Contract::Video) {
@@ -424,14 +470,16 @@ fn length_error(def: &KindDef, slot: &PartSlot, ceiling: Ceilings<'_>) -> Option
     }
     let seconds = slot.spec.get("seconds").and_then(Value::as_f64)?;
     let limit = ceiling(def, slot)?;
-    exceeds(seconds, limit).then(|| over_limit(contract, seconds, limit).under("/spec"))
+    let most = limit * f64::from(MOST_SEGMENTS);
+    exceeds(seconds, most).then(|| over_segments(contract, seconds, limit).under("/spec"))
 }
 
 /// Every problem with `def`'s parts' contracts, its links considered:
 /// each of its slots ([`slot_errors`]), each tile map's tile set a
 /// one-item ref of `def` to a kind `kind_of` finds whose part is a tile
-/// sheet, and each sound's or clip's length within what `ceiling` says
-/// can be made ([`over_limit`]). Pointers are into the kind.
+/// sheet, and each sound's or clip's length within what [`MOST_SEGMENTS`]
+/// segments of what `ceiling` says one request makes can make
+/// ([`over_segments`]). Pointers are into the kind.
 pub fn design_errors(
     def: &KindDef,
     kind_of: &dyn Fn(&str) -> Option<KindDef>,

@@ -232,11 +232,12 @@ fn a_slot_s_ceiling_is_looked_up_by_its_type_and_the_purpose_its_words_say() {
     assert_eq!(ceiling_of(&known, &clip, &clip.parts[0]), Some(8.0));
     let plain = kind("thing", ("noise", "audio/*", "whatever"), json!({}));
     assert_eq!(ceiling_of(&known, &plain, &plain.parts[0]), None);
-    // And the design check reads it through the same lookup.
+    // And the design check reads it through the same lookup: past what
+    // the most segments joined make.
     let over = kind(
         "level",
         ("music", "audio/*", "music"),
-        json!({"seconds": 60}),
+        json!({"seconds": 600}),
     );
     let ceiling: Ceilings<'_> = &|kind, slot| ceiling_of(&known, kind, slot);
     let errors = polywright_context::kind::contracts::design_errors(&over, &|_| None, ceiling);

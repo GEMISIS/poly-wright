@@ -285,45 +285,76 @@ fn track(seconds: f64) -> KindDef {
 }
 
 #[test]
-fn a_length_over_what_every_model_connected_makes_is_refused_at_design() {
+fn a_length_past_what_joined_segments_make_is_refused_at_design() {
     // Live run 16: the model designer asked for 60 s of music, and the one
-    // music model connected was seen to make 30.8 s. With that known, the
-    // spec is refused at its seconds, with the limit and both ways out.
+    // music model connected was seen to make 30.8 s a request. Its agent
+    // makes it in two segments and joins them, so the kind holds; a length
+    // past ten such segments is refused, with the limit and the ways out.
     let known = |_: &KindDef, _: &PartSlot| Some(30.8);
-    let errors = design_errors(&track(60.0), &|_| None, &known);
+    assert!(design_errors(&track(60.0), &|_| None, &known).is_empty());
+    assert!(design_errors(&track(308.0), &|_| None, &known).is_empty());
+    let errors = design_errors(&track(400.0), &|_| None, &known);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].pointer, "/parts/0/spec/seconds");
-    assert_eq!(errors[0].actual, "60 s");
+    assert_eq!(errors[0].actual, "400 s");
     assert!(
-        errors[0].expected.contains("a sound of at most 30.8 s"),
+        errors[0]
+            .expected
+            .contains("a sound of at most 308 s: 10 segments joined, each the 30.8 s"),
         "{}",
         errors[0]
     );
     assert!(
-        errors[0].fix.contains("lower seconds to 30.8 or less"),
+        errors[0].fix.contains("lower seconds to 308 or less"),
         "{}",
         errors[0]
     );
     assert!(
         errors[0]
             .fix
-            .contains("or connect a model that makes a sound that long")
+            .contains("or connect a model that makes a longer sound")
     );
-    // A length within the limit passes, as does one over it by no more
-    // than a landed length may run off its spec; a part asking no length
-    // has nothing to refuse.
-    assert!(design_errors(&track(30.0), &|_| None, &known).is_empty());
-    assert!(design_errors(&track(31.0), &|_| None, &known).is_empty());
+    // A part asking no length has nothing to refuse, and with nothing
+    // known to be short, any length passes.
     let mut open = track(1.0);
     open.parts[0].spec.remove("seconds");
     assert!(design_errors(&open, &|_| None, &known).is_empty());
-    // And with nothing known to be short, any length passes.
     assert!(design_errors(&track(600.0), &|_| None, &no_ceiling).is_empty());
-    // A clip is said to be one.
-    let clip = over_limit(Contract::Video, 12.0, 8.0);
-    assert!(clip.expected.starts_with("a clip of at most 8 s"), "{clip}");
-    assert!(clip.fix.ends_with("a clip that long"), "{clip}");
+    let clip = over_segments(Contract::Video, 120.0, 8.0);
+    assert!(
+        clip.expected.starts_with("a clip of at most 80 s"),
+        "{clip}"
+    );
     assert!(exceeds(8.3, 8.0) && !exceeds(8.2, 8.0));
+}
+
+#[test]
+fn a_length_past_one_request_says_how_to_make_it_in_segments() {
+    let sound = over_limit(Contract::Audio, 60.0, 30.8);
+    assert_eq!(sound.pointer, "/seconds");
+    assert_eq!(sound.actual, "60 s");
+    assert!(
+        sound.expected.starts_with("a sound of at most 30.8 s"),
+        "{sound}"
+    );
+    assert!(
+        sound
+            .fix
+            .starts_with("make it in 2 segments of at most 30.8 s and join them"),
+        "{sound}"
+    );
+    assert!(sound.fix.contains("items__media_join"), "{sound}");
+    assert!(
+        sound.fix.contains("lower seconds to 30.8 or less"),
+        "{sound}"
+    );
+    let clip = over_limit(Contract::Video, 20.0, 8.0);
+    assert!(clip.fix.contains("3 segments of at most 8 s"), "{clip}");
+    assert!(clip.fix.ends_with("a clip that long"), "{clip}");
+    assert_eq!(segments_for(30.0, 30.0), 1);
+    assert_eq!(segments_for(0.0, 30.0), 1);
+    assert_eq!(segments_for(61.0, 30.0), 3);
+    assert_eq!(segments_for(10.0, 0.0), u32::MAX);
 }
 
 #[test]
