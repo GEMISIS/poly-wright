@@ -4,12 +4,13 @@
 //!
 //! Enums are dropdowns, lists of enums are chips, refs are item pickers,
 //! booleans are toggles, bounded numbers are sliders or number fields,
-//! and multiline text is a text area. They are read-only until a pack that
+//! multiline text is a text area, and a list of objects is a table of rows
+//! (its `rows` module). They are read-only until a pack that
 //! takes edits (`ctl.field_edit`) is attached and the item's edit policy
 //! permits it; an edit is committed when it settles and reported in the
 //! [`ViewResponse`], never written here.
 
-use egui::{Id, Margin, Ui, vec2};
+use egui::{Id, Margin, Response, Ui, vec2};
 use panel_spec::length;
 use panel_spec::slice::{ModelSlice, MutationKind, SliceItem};
 use serde_json::{Value, json};
@@ -199,9 +200,9 @@ fn draw_fields(
     let column = (width - gap * (across - 1) as f32) / across as f32;
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = cx.theme.field_gap;
-        for row in fields.chunks(across) {
-            if across == 1 {
-                grid.field(ui, &row[0]);
+        for row in lines(fields, across) {
+            if across == 1 || is_wide(row[0]) {
+                grid.field(ui, row[0]);
                 continue;
             }
             ui.horizontal_top(|ui| {
@@ -217,6 +218,36 @@ fn draw_fields(
             });
         }
     });
+    out
+}
+
+/// Whether `field` takes a line of the form to itself, however wide the
+/// form: a table of rows needs the room for its columns.
+fn is_wide(field: &Field) -> bool {
+    matches!(field.kind, FieldKind::Rows(_))
+}
+
+/// `fields` in lines of up to `across`, each wide one ([`is_wide`]) on a
+/// line of its own, in order.
+fn lines(fields: &[Field], across: usize) -> Vec<Vec<&Field>> {
+    let mut out = Vec::new();
+    let mut line = Vec::new();
+    for field in fields {
+        if is_wide(field) {
+            if !line.is_empty() {
+                out.push(std::mem::take(&mut line));
+            }
+            out.push(vec![field]);
+            continue;
+        }
+        line.push(field);
+        if line.len() == across {
+            out.push(std::mem::take(&mut line));
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
     out
 }
 
@@ -452,6 +483,10 @@ impl Grid<'_> {
                 (Some(unit), _) => format!("{} {unit}", json_text(value)),
                 (None, _) => json_text(value),
             },
+            (FieldKind::Rows(columns), value) => match rows::rows_of(value) {
+                Some(rows) => rows::summary(field, columns, &rows),
+                None => json_text(value),
+            },
             (_, value) => json_text(value),
         }
     }
@@ -487,6 +522,7 @@ impl Grid<'_> {
                 let items = self.cx.host.pickable(kind);
                 self.item(ui, field, id, items, *many, current);
             }
+            FieldKind::Rows(columns) => self.rows(ui, field, id, columns, current),
             FieldKind::Object(_) | FieldKind::Unsupported => self.read_only(ui, field, current),
         }
     }
@@ -502,27 +538,9 @@ impl Grid<'_> {
 
     /// A number input, committed when it settles.
     fn number(&mut self, ui: &mut Ui, field: &Field, current: &Value) {
-        let integer = field.kind == FieldKind::Integer;
-        let low = field.min.unwrap_or(f64::NEG_INFINITY);
-        let high = field.max.unwrap_or(f64::INFINITY);
-        let mut number = current.as_f64().unwrap_or(0.0).clamp(low, high.max(low));
-        let spec = NumberSpec {
-            label: &field.label,
-            min: field.min,
-            max: field.max,
-            step: match (integer, field.slider) {
-                (true, _) => Some(1.0),
-                (false, true) => Some(slider_step(low, high)),
-                (false, false) => None,
-            },
-            slider: field.slider,
-            integer,
-            unit: field.unit.as_deref(),
-        };
-        let response = controls::number(ui, &spec, &mut number);
+        let (response, number) = number_control(ui, field, &field.label, current);
         if response.changed() || settled(&response) {
-            let number = if integer { number.round() } else { number };
-            self.edited(field, number_json(number), settled(&response));
+            self.edited(field, number, settled(&response));
         }
     }
 
@@ -542,13 +560,7 @@ impl Grid<'_> {
             .map(|option| chosen.contains(option))
             .collect();
         if controls::chips(ui, id, &field.label, labels, &mut picked).changed() {
-            let kept = chosen.iter().filter(|value| !options.contains(value));
-            let lit = options
-                .iter()
-                .zip(&picked)
-                .filter_map(|(option, on)| on.then_some(option));
-            let value = Value::Array(kept.chain(lit).cloned().collect());
-            self.edited(field, value, true);
+            self.edited(field, chosen_after(options, chosen, &picked), true);
         }
     }
 
@@ -644,6 +656,45 @@ impl Grid<'_> {
         }
     }
 }
+
+/// A number control for `field`, labelled `label`: its response, and the
+/// number it holds now (kept within the field's bounds, whole for an
+/// integer).
+fn number_control(ui: &mut Ui, field: &Field, label: &str, current: &Value) -> (Response, Value) {
+    let integer = field.kind == FieldKind::Integer;
+    let low = field.min.unwrap_or(f64::NEG_INFINITY);
+    let high = field.max.unwrap_or(f64::INFINITY);
+    let mut number = current.as_f64().unwrap_or(0.0).clamp(low, high.max(low));
+    let spec = NumberSpec {
+        label,
+        min: field.min,
+        max: field.max,
+        step: match (integer, field.slider) {
+            (true, _) => Some(1.0),
+            (false, true) => Some(slider_step(low, high)),
+            (false, false) => None,
+        },
+        slider: field.slider,
+        integer,
+        unit: field.unit.as_deref(),
+    };
+    let response = controls::number(ui, &spec, &mut number);
+    let number = if integer { number.round() } else { number };
+    (response, number_json(number))
+}
+
+/// What a multi-select holds once its chips are `picked`: the `chosen`
+/// values its `options` lack, kept in front, then the options lit.
+fn chosen_after(options: &[Value], chosen: &[Value], picked: &[bool]) -> Value {
+    let kept = chosen.iter().filter(|value| !options.contains(value));
+    let lit = options
+        .iter()
+        .zip(picked)
+        .filter_map(|(option, on)| on.then_some(option));
+    Value::Array(kept.chain(lit).cloned().collect())
+}
+
+mod rows;
 
 #[cfg(test)]
 mod tests;

@@ -13,7 +13,7 @@ use egui::{Margin, Sense, Stroke, Ui, pos2, vec2};
 use panel_spec::slice::{ModelSlice, SliceItem};
 use serde_json::{Value, json};
 
-use crate::fields::{FieldKind, from_schema, from_values, humanize, json_text};
+use crate::fields::{FieldKind, count_of, from_schema, from_values, humanize, json_text, singular};
 use crate::fit;
 use crate::states;
 use crate::view::{ComponentState, Props, ViewComponent, ViewCx, ViewResponse};
@@ -334,6 +334,11 @@ fn cell_as(item: &SliceItem, spec: &str, file: bool) -> String {
         }
         _ => match item.fields.get(spec) {
             Some(Value::Bool(on)) => (if *on { "Yes" } else { "No" }).to_owned(),
+            // A list of objects by how many, as "6 tiles", not as JSON
+            // (live run 2026-11-10's tile sets).
+            Some(Value::Array(rows)) if !rows.is_empty() && rows.iter().all(Value::is_object) => {
+                count_of(rows.len(), &singular(&humanize(spec)))
+            }
             Some(value) => json_text(value),
             None => String::new(),
         },
