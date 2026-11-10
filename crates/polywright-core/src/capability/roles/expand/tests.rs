@@ -312,6 +312,11 @@ fn every_error_names_its_stage() {
             found: "3".to_string(),
         },
         ExpandError::ChatRole(s()),
+        ExpandError::ReviewCycle {
+            stage: s(),
+            reviewed: "r".to_string(),
+            known: "`s`".to_string(),
+        },
         ExpandError::UnknownRole {
             stage: s(),
             role: "deep".to_string(),
@@ -321,4 +326,135 @@ fn every_error_names_its_stage() {
     for error in errors {
         assert_eq!(error.stage(), "s", "{error}");
     }
+}
+
+/// The bare names stage `index` of `graph` runs on.
+fn models_at(graph: &Value, index: usize) -> Vec<String> {
+    bare(&graph["stages"][index])
+}
+
+/// The review list for work by `family`.
+fn reviewing(family: &str) -> Vec<String> {
+    table()
+        .reviewer_list(Some(family))
+        .iter()
+        .map(|model| model.id.clone())
+        .collect()
+}
+
+#[test]
+fn the_one_stage_leading_into_a_review_must_be_a_text_stage() {
+    // A media stage leads in: the text stage before the review is the one.
+    let mut graph = json!({
+        "stages": [
+            {"name": "draw", "model": {"models": [{"model": "muse-image-1.0"}]}},
+            {"name": "plan", "model_role": "open", "model": {}},
+            {"name": "review", "model_role": "review", "model": {}},
+        ],
+        "edges": [{"from": "draw", "to": "review"}],
+    });
+    let (_, inferred) = expand_noting(&mut graph).expect("expands");
+    assert_eq!(inferred, [("review".to_string(), "plan".to_string())]);
+    // With the media stage just before it as well, nothing is shown.
+    let mut graph = json!({
+        "stages": [
+            {"name": "plan", "model_role": "open", "model": {}},
+            {"name": "draw", "model": {"models": [{"model": "muse-image-1.0"}]}},
+            {"name": "review", "model_role": "review", "model": {}},
+        ],
+        "edges": [{"from": "draw", "to": "review"}],
+    });
+    let error = expand(&mut graph).expect_err("refused");
+    assert!(matches!(error, ExpandError::NoReviewed { .. }), "{error}");
+}
+
+#[test]
+fn a_stage_that_reviews_a_review_is_never_inferred_as_its_work() {
+    let mut graph = json!({
+        "stages": [
+            {"name": "plan", "model_role": "open", "model": {}},
+            {"name": "a", "model_role": "review", "reviews": "b", "model": {}},
+            {"name": "b", "model_role": "review", "model": {}},
+        ],
+        "edges": [{"from": "plan", "to": "a"}, {"from": "a", "to": "b"}],
+    });
+    assert_eq!(
+        expand(&mut graph),
+        Err(ExpandError::NoReviewed {
+            stage: "b".into(),
+            known: "`plan`, `a`, `b`".into()
+        })
+    );
+}
+
+#[test]
+fn reviews_round_a_loop_are_refused_with_the_stages() {
+    let mut graph = json!({
+        "stages": [
+            {"name": "x", "model_role": "review", "model": {}},
+            {"name": "y", "model_role": "review", "model": {}},
+        ],
+        "edges": [{"from": "x", "to": "y"}, {"from": "y", "to": "x"}],
+    });
+    let error = expand(&mut graph).expect_err("refused");
+    assert_eq!(
+        error,
+        ExpandError::ReviewCycle {
+            stage: "x".into(),
+            reviewed: "y".into(),
+            known: "`x`, `y`".into()
+        }
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("The graph's stages are `x`, `y`")
+    );
+    // A review that leads into a loop is refused from the loop's own stage.
+    let mut graph = json!({"stages": [
+        {"name": "a", "model_role": "review", "reviews": "b", "model": {}},
+        {"name": "b", "model_role": "review", "reviews": "c", "model": {}},
+        {"name": "c", "model_role": "review", "reviews": "b", "model": {}},
+    ]});
+    let error = expand(&mut graph).expect_err("refused");
+    assert_eq!(error.stage(), "b");
+}
+
+#[test]
+fn a_review_of_a_review_reads_it_once_it_is_filled() {
+    let mut graph = json!({"stages": [
+        {"name": "audit", "model_role": "review", "reviews": "check", "model": {}},
+        {"name": "check", "model_role": "review", "reviews": "plan", "model": {}},
+        {"name": "plan", "model_role": "open", "model": {}},
+    ]});
+    expand(&mut graph).expect("expands");
+    let check = reviewing("anthropic");
+    assert_eq!(models_at(&graph, 1), check);
+    let head = table().family_of(&check[0]).expect("a maker").to_string();
+    assert_ne!(head, "anthropic");
+    assert_eq!(models_at(&graph, 0), reviewing(&head));
+}
+
+#[test]
+fn only_a_review_keeps_a_reviews_key() {
+    let mut graph = json!({"stages": [
+        {"name": "plan", "model_role": "defined", "reviews": "x", "model": {}},
+        {"name": "draw", "reviews": "plan", "model": {"models": [{"model": "muse-image-1.0"}]}},
+    ]});
+    let roles = expand(&mut graph).expect("expands");
+    assert_eq!(
+        roles,
+        [StageRole {
+            stage: "plan".into(),
+            role: Role::Defined,
+            reviews: None
+        }]
+    );
+    assert!(
+        graph["stages"]
+            .as_array()
+            .expect("stages")
+            .iter()
+            .all(|stage| stage.get("reviews").is_none())
+    );
 }

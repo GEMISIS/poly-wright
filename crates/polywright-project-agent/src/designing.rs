@@ -13,10 +13,12 @@
 //! of 2026-11-10 lost three of six agents (Composer, Sound Designer, Sprite
 //! Artist) to a review stage with no `reviews` and a text stage that listed
 //! models rather than a role, refused round after round although the
-//! creator's prompt explains both. A review that names no stage reviews the
-//! one the graph shows ([`roles::expand_noting`]), and a creator's text stage
-//! on a list of its own is given a role ([`crate::roles_first`]); each repair
-//! is said in the agent's `model_reason`.
+//! creator's prompt explains both. A creator's text stage on a list of its
+//! own is given a role first ([`crate::roles_first`]); then one expansion
+//! fills every role and has a review that names no stage review the one
+//! the graph shows ([`roles::expand_noting`]). Both run on the graph the
+//! other repairs leave, so every role and every sentence about one, said
+//! in the agent's `model_reason`, names a stage as it finally stands.
 //!
 //! **Problems** the code can't fix go back to the agent creator with the
 //! list, up to [`DESIGN_ROUNDS`] times. After that the user gets a notice
@@ -84,26 +86,28 @@ pub(crate) struct Design {
     pub(crate) routing: String,
     /// The stages that wait for a provider, and where each stands.
     pub(crate) waiting: Vec<(StageNeed, CapabilityStatus)>,
-    /// Its text stages' models against the role lists
+    /// What was done to its text stages' models for the role lists
     /// ([`crate::roles_first`]).
     pub(crate) roles_first: crate::roles_first::Verdict,
 }
 
 impl Design {
-    /// The design as the agent creator's is held: a text stage on a role
-    /// list, what could not be made a role sent back as a problem, and a
-    /// model the user asked for or a role given said in its `model_reason`.
-    /// A design the user edits on an agent's page isn't: a model the user
+    /// The design as the agent creator's is held: a model the user asked
+    /// for, or a role a stage was given, said in its `model_reason`. A
+    /// design the user edits on an agent's page isn't: a model the user
     /// picks is the user asking for it.
     pub(crate) fn by_creator(mut self) -> Self {
         let verdict = std::mem::take(&mut self.roles_first);
-        self.issues.splice(0..0, verdict.problems);
-        let reason = &mut self.specialist.model_reason;
         for said in verdict.reasons {
-            *reason = format!("{} {said}", reason.trim()).trim().to_string();
+            append_reason(&mut self.specialist.model_reason, &said);
         }
         self
     }
+}
+
+/// Add the sentence `said` to the agent's `reason` for its models.
+pub(crate) fn append_reason(reason: &mut String, said: &str) {
+    *reason = format!("{} {said}", reason.trim()).trim().to_string();
 }
 
 /// Why a design can't be used.
@@ -335,29 +339,6 @@ impl Service {
         let consumes = merged_kinds(&args.consumes, &draft.consumes);
         let produces = merged_kinds(&args.produces, &draft.produces);
         let mut graph = draft.graph;
-        // A stage that names a `model_role` gets the role's models, which
-        // Leviath reads; the role is kept so a dispatch can re-partition a
-        // review by what is connected. A review that names no stage reviews
-        // the one the graph shows, and the design says so.
-        let (expanded, inferred) = roles::expand_noting(&mut graph).map_err(|error| {
-            Unusable::Design(match by {
-                By::Creator(_) => {
-                    format!("The agent creator's design cannot be used: {error}. {RETRY}")
-                }
-                By::User(_) => format!(
-                    "This agent's stage {} cannot be saved: {error}.",
-                    error.stage()
-                ),
-            })
-        })?;
-        let mut stage_roles = match by {
-            By::User(kept) => kept.to_vec(),
-            By::Creator(_) => Vec::new(),
-        };
-        for role in expanded {
-            stage_roles.retain(|kept| kept.stage != role.stage);
-            stage_roles.push(role);
-        }
         let mut stages = draft.stages;
         repair::region_shapes(&mut graph);
         let bared = crate::bare_names::bare_models(&mut graph);
@@ -408,6 +389,15 @@ impl Service {
                 repair::stage_problems(&needs, &stages, &graph, &produces)
             }
         };
+        // Roles are settled on the repaired graph, so every role and every
+        // review names a stage as it finally stands. Only the creator's text
+        // stages are held to the role lists, and given a role first: a model
+        // the user picks on an agent's page is the user asking for it.
+        let roles_first = match by {
+            By::Creator(words) => crate::roles_first::check(&mut graph, &needs, words),
+            By::User(_) => crate::roles_first::Verdict::default(),
+        };
+        let (stage_roles, inferred) = expanded(&mut graph, by)?;
         let unfit = self.unfit_marks();
         let catalog = Catalog {
             models: &snapshot.0,
@@ -417,40 +407,26 @@ impl Service {
         let added = fallbacks::media_fallbacks(&mut graph, &needs, &catalog, &unfit, &registry);
         let mut model_reason = draft.model_reason;
         for (review, reviewed) in inferred {
-            let said = format!(
-                "PolyWright set the {review} stage to review the {reviewed} stage: the design \
-                 named none."
+            append_reason(
+                &mut model_reason,
+                &format!(
+                    "PolyWright set the {review} stage to review the {reviewed} stage: the \
+                     design named none."
+                ),
             );
-            model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
         }
         if let Some(said) = crate::bare_names::said(&bared) {
-            model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
+            append_reason(&mut model_reason, &said);
         }
         for (stage, models) in added {
-            let said = format!(
-                "PolyWright added {} to the {stage} stage as fallbacks from another provider.",
-                models.join(", ")
+            append_reason(
+                &mut model_reason,
+                &format!(
+                    "PolyWright added {} to the {stage} stage as fallbacks from another provider.",
+                    models.join(", ")
+                ),
             );
-            model_reason = format!("{} {said}", model_reason.trim()).trim().to_string();
         }
-        // Repairs may rename a stage: a role kept for one no longer there,
-        // or reviewing one no longer there, is dropped.
-        let names = repair::stage_names(&graph);
-        stage_roles.retain(|role| {
-            names.contains(&role.stage)
-                && role
-                    .reviews
-                    .as_ref()
-                    .is_none_or(|reviewed| names.contains(reviewed))
-        });
-        // Only the creator's text stages are held to the role lists: a
-        // model the user picks on an agent's page is the user asking for it.
-        let roles_first = match by {
-            By::Creator(words) => {
-                crate::roles_first::check(&mut graph, &needs, &mut stage_roles, words)
-            }
-            By::User(_) => crate::roles_first::Verdict::default(),
-        };
         let routed = self.route_stages(&needs, Scope::Agent, &snapshot);
         let named = stage_models(&graph);
         let mut model_issues = Vec::new();
@@ -846,6 +822,45 @@ pub(crate) fn chosen_focus(drafted: Option<&str>, asked: Option<&str>) -> Option
         .into_iter()
         .flatten()
         .find_map(crate::focus::one_line)
+}
+
+/// The roles of `graph`'s stages, which `by` wrote, once each stage that
+/// names a `model_role` is filled with its models
+/// ([`roles::expand_noting`]), and each review PolyWright gave a stage to
+/// judge. A role the user's edit kept is kept while its stage, and any
+/// stage it reviews, is still there.
+fn expanded(
+    graph: &mut Value,
+    by: By<'_>,
+) -> Result<(Vec<StageRole>, Vec<roles::Inferred>), Unusable> {
+    let (expanded, inferred) = roles::expand_noting(graph).map_err(|error| {
+        Unusable::Design(match by {
+            By::Creator(_) => {
+                format!("The agent creator's design cannot be used: {error}. {RETRY}")
+            }
+            By::User(_) => format!(
+                "This agent's stage {} cannot be saved: {error}.",
+                error.stage()
+            ),
+        })
+    })?;
+    let names = repair::stage_names(graph);
+    let mut stage_roles = match by {
+        By::User(kept) => kept.to_vec(),
+        By::Creator(_) => Vec::new(),
+    };
+    stage_roles.retain(|role| {
+        names.contains(&role.stage)
+            && role
+                .reviews
+                .as_ref()
+                .is_none_or(|reviewed| names.contains(reviewed))
+    });
+    for role in expanded {
+        stage_roles.retain(|kept| kept.stage != role.stage);
+        stage_roles.push(role);
+    }
+    Ok((stage_roles, inferred))
 }
 
 #[cfg(test)]

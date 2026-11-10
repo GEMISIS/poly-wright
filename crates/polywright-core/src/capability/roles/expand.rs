@@ -6,13 +6,20 @@
 //! Leviath's `ModelChoice` and stage reject.
 //!
 //! A review stage that names no stage in `reviews` has one inferred
-//! ([`reviewed_by_graph`]): the one stage whose edge leads into it, else the
-//! text stage just before it. The live setup run of 2026-11-10 lost three of
-//! six agents to two mechanical slips the creator's prompt already warns
-//! against; two of them, Composer and Sound Designer, were review stages
-//! with no `reviews`, refused three times and dropped. The graph says what
-//! the review follows, so PolyWright reads it there and refuses only when
-//! it can't: the refusal then lists the stages there are.
+//! ([`reviewed_by_graph`]): the one text stage whose edge leads into it,
+//! else the text stage just before it. The live setup run of 2026-11-10 lost
+//! three of six agents to two mechanical slips the creator's prompt already
+//! warns against; two of them, Composer and Sound Designer, were review
+//! stages with no `reviews`, refused three times and dropped. The graph says
+//! what the review follows, so PolyWright reads it there and refuses only
+//! when it can't: the refusal then lists the stages there are.
+//!
+//! Every review's stage is settled on the graph as written, before any
+//! stage is filled, so a declared `reviews` is seen by every inference and
+//! no review is taken for the work of a stage that reviews it. Reviews that
+//! review each other round a loop are refused ([`ExpandError::ReviewCycle`]):
+//! each review's list puts the maker of its reviewed stage's first model
+//! last, so the reviewed stage is filled first, and a loop has no first.
 
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -84,6 +91,20 @@ pub enum ExpandError {
         /// The roles there are.
         known: String,
     },
+    /// Review stages review each other round a loop, so none has work of
+    /// its own stage to judge.
+    #[error(
+        "review stage `{stage}` reviews `{reviewed}`, which reviews its way back to it; name \
+         a stage that does the work. The graph's stages are {known}"
+    )]
+    ReviewCycle {
+        /// A review stage of the loop.
+        stage: String,
+        /// The stage it reviews.
+        reviewed: String,
+        /// The graph's stage names, for the author to pick from.
+        known: String,
+    },
     /// A stage names the chat role, which is the Project Agent's own.
     #[error(
         "stage `{0}` names the role `chat`, which is for the Project Agent's own conversation \
@@ -102,6 +123,7 @@ impl ExpandError {
             | Self::SelfReview(stage)
             | Self::ChatRole(stage)
             | Self::UnknownReviewed { stage, .. }
+            | Self::ReviewCycle { stage, .. }
             | Self::BadModelShape { stage, .. }
             | Self::BadReviews { stage, .. }
             | Self::UnknownRole { stage, .. } => stage,
@@ -119,8 +141,11 @@ fn head_of(stage: &Value) -> Option<&str> {
     stage["model"]["models"][0]["model"].as_str()
 }
 
-/// `stage`'s role and the stage it reviews, when it names a role.
-fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError> {
+/// A stage's role and the stage it reviews, when it names a role.
+type Wanted = Option<(Role, Option<String>)>;
+
+/// `stage`'s role and, for a review, the stage it names in `reviews`.
+fn declared(stage: &Value) -> Result<Wanted, ExpandError> {
     let name = name_of(stage);
     if stage.get("role").is_some() {
         return Err(ExpandError::OldRoleKey(name));
@@ -154,6 +179,9 @@ fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError
     if model.get("models").is_some() {
         return Err(ExpandError::Both(name));
     }
+    if role != Role::Review {
+        return Ok(Some((role, None)));
+    }
     let reviews = match stage.get("reviews") {
         None => None,
         Some(Value::String(reviewed)) if *reviewed == name => {
@@ -171,16 +199,16 @@ fn declared(stage: &Value) -> Result<Option<(Role, Option<String>)>, ExpandError
 }
 
 /// The names of `stages`, in order, as text for a refusal.
-fn known(stages: &[Value]) -> String {
-    stages
+fn known(names: &[String]) -> String {
+    names
         .iter()
-        .map(|stage| format!("`{}`", name_of(stage)))
+        .map(|name| format!("`{name}`"))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// Whether `stage`, before expanding, is a text stage: it names a role, or
-/// lists no models. A stage that lists its own models may make media.
+/// Whether `stage`, as written, is a text stage: it names a role, or lists
+/// no models. A stage that lists its own models makes media.
 fn declared_text(stage: &Value) -> bool {
     stage.get("model_role").is_some()
         || stage["model"]["models"]
@@ -190,9 +218,9 @@ fn declared_text(stage: &Value) -> bool {
 
 /// The stage the review stage `review` of `graph` reviews when it names
 /// none: the one stage with an edge into it (an `error` or `dead_end` edge
-/// aside), else the stage just before it when `text` says that one is a
-/// text stage and it does not review `review` itself. None when the graph
-/// shows neither.
+/// aside) when `text` says it is a text stage, else the stage just before
+/// it when `text` says that one is. A stage that reviews `review` is never
+/// the one. None when the graph shows neither.
 pub fn reviewed_by_graph(
     graph: &Value,
     review: &str,
@@ -201,57 +229,55 @@ pub fn reviewed_by_graph(
     let stages = graph["stages"].as_array().map_or(&[][..], Vec::as_slice);
     let candidate = |stage: &Value| {
         let name = stage["name"].as_str().unwrap_or_default();
-        name != review && stage["reviews"] != review
+        name != review && stage["reviews"] != review && text(stage)
     };
-    let mut sources: Vec<&str> = graph["edges"]
+    let mut sources: Vec<&Value> = graph["edges"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|edge| edge["to"] == review)
+        .filter(|edge| edge["to"] == review && edge["from"] != review)
         .filter(|edge| !matches!(edge["when"].as_str(), Some("error" | "dead_end")))
-        .filter_map(|edge| edge["from"].as_str())
-        .filter(|from| {
-            stages
-                .iter()
-                .any(|stage| stage["name"] == *from && candidate(stage))
-        })
+        .filter_map(|edge| stages.iter().find(|stage| stage["name"] == edge["from"]))
         .collect();
-    sources.sort_unstable();
-    sources.dedup();
-    if let [source] = sources.as_slice() {
-        return Some((*source).to_string());
+    sources.sort_by_key(|stage| stage["name"].as_str());
+    sources.dedup_by(|one, other| one["name"] == other["name"]);
+    if let [source] = sources.as_slice()
+        && candidate(source)
+    {
+        return Some(name_of(source));
     }
     let at = stages.iter().position(|stage| stage["name"] == review)?;
     let before = &stages[at.checked_sub(1)?];
-    (candidate(before) && text(before)).then(|| name_of(before))
+    candidate(before).then(|| name_of(before))
 }
 
-/// The models of the review stage `stage` of `stages`: the review list, with
-/// the maker of the first model of the stage it reviews after the others.
-fn reviewers(
-    stages: &[Value],
-    stage: &Value,
-    reviewed: Option<&str>,
-) -> Result<Vec<Value>, ExpandError> {
-    let reviewed = reviewed.ok_or_else(|| ExpandError::NoReviewed {
-        stage: name_of(stage),
-        known: known(stages),
-    })?;
-    let author = stages
-        .iter()
-        .find(|other| other["name"] == reviewed)
-        .ok_or_else(|| ExpandError::UnknownReviewed {
-            stage: name_of(stage),
-            reviewed: reviewed.to_string(),
-            known: known(stages),
-        })?;
+/// The models of a review stage whose reviewed stage is `author`, already
+/// filled: the review list, with the maker of `author`'s first model after
+/// the others.
+fn reviewers(author: &Value) -> Vec<Value> {
     let roles = table();
     let family = head_of(author).and_then(|head| roles.family_of(head));
-    Ok(roles
+    roles
         .reviewer_list(family)
         .iter()
         .map(|model| json!({"model": model.id}))
-        .collect())
+        .collect()
+}
+
+/// Whether following each review to the stage it reviews (`authors`, by
+/// index) from the review `start` comes back to it.
+fn loops(authors: &[Option<usize>], start: usize) -> bool {
+    let mut at = authors[start];
+    for _ in 0..authors.len() {
+        match at {
+            Some(next) if next == start => return true,
+            Some(next) => at = authors[next],
+            None => return false,
+        }
+    }
+    // A loop that does not pass through `start`: refused from one of its
+    // own stages.
+    false
 }
 
 /// Fill every stage of `graph` that names a `model_role` with its models, and
@@ -260,18 +286,18 @@ fn reviewers(
 ///
 /// A stage's `models` become the role's bare names, best first; a review
 /// stage's become the review list with the maker of the reviewed stage's
-/// first model after the others. Reviews are filled after every other
-/// stage, so a review reads its author's list wherever the author stands;
-/// a review of a review reads that one as it stands. A review that names no
-/// stage reviews the one the graph shows ([`reviewed_by_graph`]). Stages
-/// without a `model_role` are left as they are.
+/// first model after the others, read once that stage is filled. A review
+/// that names no stage reviews the one the graph shows
+/// ([`reviewed_by_graph`]). Only a review keeps a `reviews`: the key is
+/// removed from every stage. Stages without a `model_role` keep their
+/// models.
 ///
 /// # Errors
 ///
 /// A stage that names a role and lists models, a role word that is not one,
 /// the old `role` key, a `model` or `reviews` of the wrong shape, a review
-/// that names itself or a stage the graph does not have, or names none and
-/// the graph shows none.
+/// that names itself or a stage the graph does not have, names none and the
+/// graph shows none, or reviews round a loop of reviews.
 pub fn expand(graph: &mut Value) -> Result<Vec<StageRole>, ExpandError> {
     expand_noting(graph).map(|(roles, _)| roles)
 }
@@ -287,9 +313,11 @@ pub type Inferred = (String, String);
 ///
 /// As [`expand`].
 pub fn expand_noting(graph: &mut Value) -> Result<(Vec<StageRole>, Vec<Inferred>), ExpandError> {
+    let written = graph["stages"].as_array().map_or(&[][..], Vec::as_slice);
+    let names: Vec<String> = written.iter().map(name_of).collect();
     let mut wanted = Vec::new();
     let mut inferred = Vec::new();
-    for stage in graph["stages"].as_array().into_iter().flatten() {
+    for stage in written {
         let mut want = declared(stage)?;
         if let Some((Role::Review, reviews @ None)) = &mut want {
             let review = name_of(stage);
@@ -300,42 +328,82 @@ pub fn expand_noting(graph: &mut Value) -> Result<(Vec<StageRole>, Vec<Inferred>
         }
         wanted.push(want);
     }
-    let Some(stages) = graph.get_mut("stages").and_then(Value::as_array_mut) else {
-        return Ok((Vec::new(), inferred));
-    };
-    for review in [false, true] {
-        for (index, want) in wanted.iter().enumerate() {
-            let Some((role, reviews)) = want else {
-                continue;
-            };
-            if (*role == Role::Review) != review {
-                continue;
-            }
-            let entries = if review {
-                reviewers(stages, &stages[index], reviews.as_deref())?
-            } else {
-                table().entries(*role)
-            };
-            let stage = &mut stages[index];
-            stage["model"]["models"] = Value::Array(entries);
-            stage.as_object_mut().into_iter().for_each(|object| {
-                object.remove("model_role");
-                object.remove("reviews");
-            });
-        }
+    let mut authors = vec![None; wanted.len()];
+    for (index, want) in wanted.iter().enumerate() {
+        let Some((Role::Review, reviews)) = want else {
+            continue;
+        };
+        let reviewed = reviews.as_deref().ok_or_else(|| ExpandError::NoReviewed {
+            stage: names[index].clone(),
+            known: known(&names),
+        })?;
+        let at = names
+            .iter()
+            .position(|name| name == reviewed)
+            .ok_or_else(|| ExpandError::UnknownReviewed {
+                stage: names[index].clone(),
+                reviewed: reviewed.to_string(),
+                known: known(&names),
+            })?;
+        authors[index] = Some(at);
+    }
+    if let Some(start) = (0..authors.len()).find(|start| loops(&authors, *start)) {
+        let reviewed = authors[start]
+            .map(|at| names[at].clone())
+            .unwrap_or_default();
+        return Err(ExpandError::ReviewCycle {
+            stage: names[start].clone(),
+            reviewed,
+            known: known(&names),
+        });
+    }
+    if let Some(stages) = graph.get_mut("stages").and_then(Value::as_array_mut) {
+        fill(stages, &wanted, &authors);
     }
     let roles = wanted
         .into_iter()
-        .zip(stages.iter())
+        .zip(names)
         .filter_map(|(want, stage)| {
             want.map(|(role, reviews)| StageRole {
-                stage: name_of(stage),
+                stage,
                 role,
                 reviews,
             })
         })
         .collect();
     Ok((roles, inferred))
+}
+
+/// Fill `stages` with the models each one's `wanted` role gives, reviews
+/// after the stage each reviews (`authors`), and take the role keys off
+/// every stage.
+fn fill(stages: &mut [Value], wanted: &[Wanted], authors: &[Option<usize>]) {
+    for (index, want) in wanted.iter().enumerate() {
+        if let Some((role, _)) = want
+            && *role != Role::Review
+        {
+            stages[index]["model"]["models"] = Value::Array(table().entries(*role));
+        }
+    }
+    let mut pending: Vec<(usize, usize)> = authors
+        .iter()
+        .enumerate()
+        .filter_map(|(review, author)| author.map(|author| (review, author)))
+        .collect();
+    while !pending.is_empty() {
+        let next = pending
+            .iter()
+            .position(|(_, author)| !pending.iter().any(|(review, _)| review == author))
+            .unwrap_or_default();
+        let (review, author) = pending.remove(next);
+        stages[review]["model"]["models"] = Value::Array(reviewers(&stages[author]));
+    }
+    for stage in stages.iter_mut() {
+        stage.as_object_mut().into_iter().for_each(|object| {
+            object.remove("model_role");
+            object.remove("reviews");
+        });
+    }
 }
 
 #[cfg(test)]

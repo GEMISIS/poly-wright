@@ -175,11 +175,21 @@ pub(crate) fn output_stage(graph: &mut Value) -> Vec<String> {
         .into_iter()
         .find(|name| !taken.iter().any(|known| known == name))
         .unwrap_or("report_output");
-    let model = graph["stages"]
-        .as_array()
-        .and_then(|stages| stages.last())
-        .and_then(|last| last.get("model"))
-        .cloned();
+    // The report runs on what the last stage runs on: its models, or the
+    // role it names, which is filled after the repairs. A review's report
+    // judges what the review judged, or the review itself when it names
+    // nothing.
+    let last = graph["stages"].as_array().and_then(|stages| stages.last());
+    let model = last.and_then(|last| last.get("model")).cloned();
+    let role = last.and_then(|last| {
+        let role = last.get("model_role")?.clone();
+        let reviews = (role == "review").then(|| {
+            last.get("reviews")
+                .cloned()
+                .unwrap_or_else(|| last["name"].clone())
+        });
+        Some((role, reviews))
+    });
     let mut report = json!({
         "name": name,
         "description": "Report what the run did",
@@ -193,6 +203,12 @@ pub(crate) fn output_stage(graph: &mut Value) -> Vec<String> {
     });
     if let Some(model) = model {
         report["model"] = model;
+    }
+    if let Some((role, reviews)) = role {
+        report["model_role"] = role;
+        if let Some(reviews) = reviews {
+            report["reviews"] = reviews;
+        }
     }
     let ends: Vec<String> = taken
         .iter()

@@ -249,6 +249,39 @@ fn a_graph_with_no_output_stage_gets_the_report_stage() {
 }
 
 #[test]
+fn the_added_report_stage_runs_on_the_last_stage_s_role() {
+    // Roles are filled after the repairs, so the report takes the role the
+    // last stage names; a review's report judges what the review judges,
+    // or the review when it names nothing.
+    let cases = [
+        (json!({"model_role": "defined"}), json!("defined"), None),
+        (
+            json!({"model_role": "review", "reviews": "plan"}),
+            json!("review"),
+            Some(json!("plan")),
+        ),
+        (
+            json!({"model_role": "review"}),
+            json!("review"),
+            Some(json!("design")),
+        ),
+    ];
+    for (keys, role, reviews) in cases {
+        let mut work = stage("design");
+        work["model"] = json!({"effort": "low"});
+        for (key, value) in keys.as_object().unwrap() {
+            work[key] = value.clone();
+        }
+        let mut graph = json!({"entry": "design", "stages": [work]});
+        wiring(&mut graph);
+        let report = &graph["stages"][1];
+        assert_eq!(report["model_role"], role);
+        assert_eq!(report.get("reviews").cloned(), reviews);
+        assert_eq!(report["model"], json!({"effort": "low"}));
+    }
+}
+
+#[test]
 fn the_added_report_stage_takes_a_free_name_and_skips_wired_stages() {
     let mut graph = json!({
         "entry": "plan",
