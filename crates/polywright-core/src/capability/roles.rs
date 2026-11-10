@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::clarity::Clarity;
 
 mod expand;
-pub use expand::{ExpandError, expand};
+pub use expand::{ExpandError, Inferred, expand, expand_noting, reviewed_by_graph};
 
 mod dispatch;
 pub use dispatch::{SameFamily, effective_head, repartition};

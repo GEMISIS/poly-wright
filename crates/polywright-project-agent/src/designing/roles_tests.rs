@@ -77,6 +77,30 @@ fn a_review_stage_keeps_the_stage_it_reviews() {
 }
 
 #[test]
+fn a_review_that_names_no_stage_reviews_the_one_before_it_and_says_so() {
+    // Live setup run 2026-11-10: Composer and Sound Designer were dropped
+    // for a review stage with no `reviews`.
+    let unit = Rig::new(Vec::new()).unit();
+    let answer = changed(|stages| stages[1]["model_role"] = json!("review"));
+    let design = unit
+        .service
+        .drafted(&args(), None, &answer, By::Creator(""))
+        .unwrap_or_else(|_| panic!("the draft is read"));
+    assert_eq!(
+        design.specialist.roles[1],
+        role("report", Role::Review, Some("inspect"))
+    );
+    assert_eq!(design.issues, Vec::<String>::new());
+    assert!(
+        design.specialist.model_reason.ends_with(
+            "PolyWright set the report stage to review the inspect stage: the design named none."
+        ),
+        "{}",
+        design.specialist.model_reason
+    );
+}
+
+#[test]
 fn roles_that_cannot_be_expanded_go_back_to_the_creator() {
     let unit = Rig::new(Vec::new()).unit();
     let cases: Vec<(Change, &str)> = vec![
@@ -85,8 +109,9 @@ fn roles_that_cannot_be_expanded_go_back_to_the_creator() {
             "stage `inspect` names a role and lists models",
         ),
         (
-            Box::new(|stages| stages[1]["model_role"] = json!("review")),
-            "review stage `report` must name the stage it reviews",
+            Box::new(|stages| stages[0]["model_role"] = json!("review")),
+            "review stage `inspect` must name the stage it reviews in `reviews`; the graph's \
+             stages are `inspect`, `report`",
         ),
         (
             Box::new(|stages| {
@@ -111,7 +136,10 @@ fn roles_that_cannot_be_expanded_go_back_to_the_creator() {
             "stage `inspect` has a `model` that is \"gpt-6.1-sol\", not an object",
         ),
         (
-            Box::new(|stages| stages[1]["reviews"] = json!(3)),
+            Box::new(|stages| {
+                stages[1]["model_role"] = json!("review");
+                stages[1]["reviews"] = json!(3);
+            }),
             "stage `report` has `reviews` 3, not a stage name",
         ),
         (
@@ -156,4 +184,88 @@ fn a_users_edit_keeps_the_roles_its_stages_carry() {
         .unwrap_or_else(|_| panic!("the edit is read"));
     // A role for a stage no longer there, or reviewing one, is dropped.
     assert_eq!(edited.specialist.roles, kept[..2]);
+}
+
+#[test]
+fn a_listed_stage_and_a_review_that_names_nothing_are_settled_together() {
+    // Live setup run 2026-11-10: Sprite Artist's text stage listed a model,
+    // and Composer's review named no stage; one design may do both.
+    let unit = Rig::new(Vec::new()).unit();
+    let answer = changed(|stages| {
+        stages[0].as_object_mut().unwrap().remove("model_role");
+        stages[0]["model"] = json!({"models": [{"model": "claude-opus-5.5"}]});
+        stages[1]["model_role"] = json!("review");
+    });
+    let design = unit
+        .service
+        .drafted(&args(), None, &answer, By::Creator(""))
+        .map(Design::by_creator)
+        .unwrap_or_else(|_| panic!("the draft is read"));
+    assert_eq!(design.issues, Vec::<String>::new());
+    assert_eq!(
+        design.specialist.roles,
+        [
+            role("inspect", Role::Open, None),
+            role("report", Role::Review, Some("inspect"))
+        ]
+    );
+    let reason = &design.specialist.model_reason;
+    assert!(
+        reason.contains(
+            "PolyWright set the report stage to review the inspect stage: the design named none."
+        ),
+        "{reason}"
+    );
+    assert!(
+        reason.ends_with(
+            "PolyWright gave the inspect stage the open role: it named claude-opus-5.5 rather \
+             than a role."
+        ),
+        "{reason}"
+    );
+}
+
+#[test]
+fn roles_name_the_stages_the_repairs_leave() {
+    // The review is no output stage, so the repairs add a report after it,
+    // which judges the review; every role names a stage that is there.
+    let unit = Rig::new(Vec::new()).unit();
+    let answer = changed(|stages| {
+        let review = stages[1].as_object_mut().unwrap();
+        for key in ["mode", "allow_complete", "require_output"] {
+            review.remove(key);
+        }
+        review.insert("model_role".into(), json!("review"));
+        review.insert("tools".into(), json!(["read_file"]));
+    });
+    let design = unit
+        .service
+        .drafted(&args(), None, &answer, By::Creator(""))
+        .unwrap_or_else(|_| panic!("the draft is read"));
+    assert_eq!(
+        design.specialist.roles,
+        [
+            role("inspect", Role::Defined, None),
+            role("report", Role::Review, Some("inspect")),
+            role("final_report", Role::Review, Some("report")),
+        ]
+    );
+    assert!(
+        design
+            .specialist
+            .model_reason
+            .contains("PolyWright set the report stage to review the inspect stage"),
+        "{}",
+        design.specialist.model_reason
+    );
+}
+
+#[test]
+fn a_reason_gains_each_sentence_with_single_spaces() {
+    let mut reason = "  Picked for code. ".to_string();
+    append_reason(&mut reason, "Then this.");
+    assert_eq!(reason, "Picked for code. Then this.");
+    let mut empty = String::new();
+    append_reason(&mut empty, "Only this.");
+    assert_eq!(empty, "Only this.");
 }
