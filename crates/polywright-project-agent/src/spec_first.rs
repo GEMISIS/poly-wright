@@ -173,8 +173,9 @@ impl fmt::Display for Unplanned {
 /// The parameters `errors` are about, each once, when every one is the
 /// item's own to give: one of `slot`'s item parameters ([`item_params`])
 /// whose value the item gives in its field ([`spec_field`]) among
-/// `fields`, or lacks while `def` (the kind) gives none; and whether the
-/// item lacks every one (no value, or an empty one). `None` when any is
+/// `fields` (an empty one too: it stands over the kind's), or lacks while
+/// `def` (the kind) gives none; and whether the item lacks every one (no
+/// value, or an empty one). `None` when any is
 /// the kind's own value, the whole spec, or no parameter: that is the
 /// kind's to fix.
 pub(crate) fn item_level(
@@ -191,7 +192,10 @@ pub(crate) fn item_level(
         let name = rest.split('/').next().unwrap_or_default();
         let value = fields.get(&spec_field(def, &slot.name, name));
         let lacks = value.is_none_or(|value| empty.contains(value));
-        let item_gives = !lacks | !slot.spec.contains_key(name);
+        // A null is left out of the spec, so the kind's value stands; any
+        // other value, empty or not, is the item's own.
+        let own = value.is_some_and(|value| !value.is_null());
+        let item_gives = own | !slot.spec.contains_key(name);
         if !(params.iter().any(|param| param == name) & item_gives) {
             return None;
         }

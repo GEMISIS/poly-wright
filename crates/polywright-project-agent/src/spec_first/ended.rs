@@ -196,7 +196,7 @@ impl Service {
     /// and whoever asked hears in detail, in the conversation it was asked
     /// in, where the Project Agent takes it up; with none open, the user
     /// hears.
-    fn report_plan(
+    pub(super) fn report_plan(
         self: &Arc<Self>,
         record: &mut TaskRecord,
         pending: &Pending,
