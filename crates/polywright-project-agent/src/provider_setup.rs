@@ -87,30 +87,20 @@ impl ProviderOps for WorkerOps<'_> {
         preferred.map_err(LeviathError::from)
     }
 
-    fn default_filled(&self) -> bool {
-        self.0.user_settings().default_filled_by_polywright
-    }
-
-    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError> {
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
+        let own_default = self.0.user_settings().own_default_for(provider);
         let withdrawn = self.0.runtime.block_on(
             self.0
                 .backend
-                .withdraw_provider(provider.to_string(), default_filled),
+                .withdraw_provider(provider.to_string(), own_default),
         );
         withdrawn.map_err(LeviathError::from)
     }
 
-    fn default_cleared(&self) {
-        let what = "that it cleared the default provider it had filled";
-        self.0.record_in_settings(what, &mut |settings| {
-            settings.drop_default_filled();
-        });
-    }
-
-    fn dropped(&self, provider: &str) {
+    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal) {
         let what = "a provider it took out of Leviath's preference";
         self.0.record_in_settings(what, &mut |settings| {
-            settings.drop_preferred(provider);
+            settings.record_withdrawal(provider, withdrawal);
         });
     }
 
@@ -225,10 +215,10 @@ impl Service {
     /// when it `filled` an empty preference, tell the user which provider
     /// specialists will use.
     fn took(&self, change: &PreferenceChange, filled: bool) {
-        let mut settings = self.user_settings();
-        if settings.record_change(change) {
-            self.save_settings(&settings);
-        }
+        let what = "a provider it put into Leviath's preference";
+        self.record_in_settings(what, &mut |settings| {
+            settings.record_change(change);
+        });
         if let (true, Some(text)) = (filled, commands::filled_notice(change)) {
             self.emit(Event::Notice {
                 level: NoticeLevel::Info,

@@ -279,9 +279,9 @@ impl launcher::ProviderSettings for LeviathSettings {
     fn withdraw(
         &self,
         provider: &str,
-        default_filled: bool,
+        own_default: Option<&[String]>,
     ) -> Result<polywright_core::setup::Withdrawal, LeviathError> {
-        polywright_leviath::withdraw_now(&self.parts(), provider, default_filled)
+        polywright_leviath::withdraw_now(&self.parts(), provider, own_default)
             .map_err(LeviathError::from)
     }
 

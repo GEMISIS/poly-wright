@@ -146,8 +146,9 @@ fn a_key_goes_to_leviath_when_it_is_ready() {
     );
     let settings = h.rig.settings.inner.load().unwrap();
     assert_eq!(settings.preferred_by_polywright, ["openrouter"]);
-    assert!(
-        settings.default_filled_by_polywright,
+    assert_eq!(
+        settings.default_filled_by_polywright.as_deref(),
+        Some("openrouter"),
         "the fill is recorded"
     );
     assert_eq!(h.rig.reasoner.forgotten(), 1);
@@ -717,7 +718,6 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
     let gone = polywright_core::setup::Withdrawal {
         removed: true,
         promoted: None,
-        cleared: false,
     };
     h.rig.backend.inner.on_withdraw_provider(Ok(gone));
     // Leviath removed the key, then could not list the models again: it
@@ -733,10 +733,15 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
     h.setup();
     assert_eq!(done(&mut h, "codex"), None);
     let calls = h.rig.backend.calls();
-    for provider in ["openrouter", "codex"] {
+    // No record of a fill: a provider PolyWright added is taken as the one
+    // it filled the default with, and may move among what it added.
+    for (provider, ours) in [
+        ("openrouter", vec!["openrouter", "codex"]),
+        ("codex", vec!["codex"]),
+    ] {
         let withdrawn = FakeBackendCall::WithdrawProvider {
             provider: provider.to_string(),
-            default_filled: false,
+            own_default: Some(ours.iter().map(ToString::to_string).collect()),
         };
         assert!(calls.contains(&withdrawn), "{calls:?}");
     }
@@ -746,28 +751,44 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
 }
 
 #[test]
-fn forgetting_the_only_key_clears_the_default_polywright_filled() {
+fn a_promoted_default_is_recorded_and_a_default_of_the_users_is_not_moved() {
+    // PolyWright filled the default with OpenRouter; forgetting it promotes
+    // ChatGPT, which is then the provider PolyWright filled it with.
     let filled = UserSettings {
-        default_filled_by_polywright: true,
-        ..ours(&["openrouter"])
+        default_filled_by_polywright: Some("openrouter".to_string()),
+        ..ours(&["openrouter", "codex"])
     };
     let mut h = ready(Rig::new(Vec::new()).settings(filled));
-    let cleared = polywright_core::setup::Withdrawal {
+    let promoted = polywright_core::setup::Withdrawal {
         removed: true,
-        promoted: None,
-        cleared: true,
+        promoted: Some("codex".to_string()),
     };
-    h.rig.backend.inner.on_withdraw_provider(Ok(cleared));
+    h.rig.backend.inner.on_withdraw_provider(Ok(promoted));
+    h.send(Command::ForgetKey("openrouter".to_string()));
+    h.setup();
+    assert_eq!(done(&mut h, "openrouter"), None);
+    let settings = h.rig.settings.inner.load().unwrap();
+    assert_eq!(settings.preferred_by_polywright, ["codex"]);
+    assert_eq!(
+        settings.default_filled_by_polywright.as_deref(),
+        Some("codex")
+    );
+    h.stop();
+
+    // The record names ChatGPT, so OpenRouter's removal is told PolyWright
+    // has no default of its own to move.
+    let filled = UserSettings {
+        default_filled_by_polywright: Some("codex".to_string()),
+        ..ours(&["codex", "openrouter"])
+    };
+    let mut h = ready(Rig::new(Vec::new()).settings(filled));
     h.send(Command::ForgetKey("openrouter".to_string()));
     h.setup();
     assert_eq!(done(&mut h, "openrouter"), None);
     let withdrawn = FakeBackendCall::WithdrawProvider {
         provider: "openrouter".to_string(),
-        default_filled: true,
+        own_default: None,
     };
     assert!(h.rig.backend.calls().contains(&withdrawn));
-    let settings = h.rig.settings.inner.load().unwrap();
-    assert!(settings.preferred_by_polywright.is_empty());
-    assert!(!settings.default_filled_by_polywright, "no longer ours");
     h.stop();
 }

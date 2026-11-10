@@ -60,7 +60,7 @@ fn custom() -> UserSettings {
         .into(),
         default_provider: "codex".to_string(),
         preferred_by_polywright: vec!["codex".to_string()],
-        default_filled_by_polywright: true,
+        default_filled_by_polywright: named("codex"),
         installed_agents: [(
             "polywright-coder".to_string(),
             InstalledAgent {
@@ -110,7 +110,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             limits: Limits::new(),
             default_provider: "openrouter".to_string(),
             preferred_by_polywright: Vec::new(),
-            default_filled_by_polywright: false,
+            default_filled_by_polywright: None,
             installed_agents: BTreeMap::new(),
             kept_agents: BTreeMap::new(),
             saved_agents: BTreeMap::new(),
@@ -152,7 +152,7 @@ fn the_provider_fields_default_and_round_trip() {
     let old: UserSettings = toml::from_str("autonomy = \"guide_me\"").unwrap();
     assert_eq!(old.default_provider, "openrouter");
     assert!(old.preferred_by_polywright.is_empty());
-    assert!(!old.default_filled_by_polywright, "missing means not ours");
+    assert_eq!(old.default_filled_by_polywright, None, "missing means none");
     let text = toml::to_string(&old).unwrap();
     assert!(!text.contains("preferred_by_polywright"), "{text}");
     assert!(!text.contains("default_filled_by_polywright"), "{text}");
@@ -419,8 +419,12 @@ decided_at = "2027-01-15T08:00:00Z"
     assert!(!written.contains("routing"), "{written}");
 }
 
+fn named(provider: &str) -> Option<String> {
+    Some(provider.to_string())
+}
+
 #[test]
-fn filling_the_default_is_recorded_with_what_was_added_and_dropped_on_a_clear() {
+fn filling_the_default_records_the_provider_it_was_filled_with() {
     use crate::setup::ProviderPreference;
     let change = |made_default, added: &[&str]| PreferenceChange {
         standing: ProviderPreference::Preferred { made_default },
@@ -429,26 +433,82 @@ fn filling_the_default_is_recorded_with_what_was_added_and_dropped_on_a_clear() 
     let mut settings = UserSettings::default();
     // Joining a preference fills no default.
     assert!(settings.record_change(&change(false, &["codex"])));
-    assert!(!settings.default_filled_by_polywright);
+    assert_eq!(settings.default_filled_by_polywright, None);
     assert!(!settings.record_change(&change(false, &["codex"])));
-    // A first fill records it, once.
+    // A first fill records the provider, once.
     assert!(settings.record_change(&change(true, &["codex"])));
-    assert!(settings.default_filled_by_polywright);
+    assert_eq!(settings.default_filled_by_polywright, named("codex"));
     assert!(!settings.record_change(&change(true, &["codex"])));
+    let written = toml::to_string(&settings).unwrap();
     assert!(
-        toml::to_string(&settings)
-            .unwrap()
-            .contains("default_filled")
+        written.contains("default_filled_by_polywright"),
+        "{written}"
     );
-    // Clearing drops it, and a later fill records it again.
-    assert!(settings.drop_default_filled());
-    assert!(!settings.drop_default_filled());
-    assert!(settings.record_change(&change(true, &["codex"])));
-    assert!(settings.default_filled_by_polywright);
-    // A fill with nothing new added still records the fact.
+    // A later fill (after the first provider went) records the new one.
+    assert!(settings.record_change(&change(true, &["openrouter"])));
+    assert_eq!(settings.default_filled_by_polywright, named("openrouter"));
+    // A fill that added nothing names no provider, so records none.
     let mut settings = UserSettings::default();
-    assert!(settings.record_change(&change(true, &[])));
-    assert!(settings.default_filled_by_polywright);
+    assert!(!settings.record_change(&change(true, &[])));
+    assert_eq!(settings.default_filled_by_polywright, None);
+}
+
+#[test]
+fn only_a_default_polywright_filled_with_the_provider_may_move_with_it() {
+    let with = |record: Option<&str>, ours: &[&str]| UserSettings {
+        default_filled_by_polywright: record.map(str::to_string),
+        preferred_by_polywright: ours.iter().map(ToString::to_string).collect(),
+        ..UserSettings::default()
+    };
+    // Recorded: only that provider's removal moves the default, and only
+    // among what PolyWright added.
+    let settings = with(Some("openrouter"), &["openrouter", "codex"]);
+    assert_eq!(
+        settings.own_default_for("openrouter"),
+        Some(vec!["openrouter".to_string(), "codex".to_string()])
+    );
+    assert_eq!(
+        settings.own_default_for("codex"),
+        None,
+        "the user's default"
+    );
+    // No record (filled before it was kept): a provider PolyWright added
+    // is taken as the one it filled the default with.
+    let settings = with(None, &["openrouter"]);
+    assert!(settings.own_default_for("openrouter").is_some());
+    assert_eq!(settings.own_default_for("codex"), None);
+    assert_eq!(with(None, &[]).own_default_for("openrouter"), None);
+}
+
+#[test]
+fn a_withdrawal_is_recorded_in_one_change() {
+    let mut settings = UserSettings {
+        default_filled_by_polywright: named("openrouter"),
+        preferred_by_polywright: vec!["openrouter".to_string(), "codex".to_string()],
+        ..UserSettings::default()
+    };
+    // Gone with nothing to promote: it leaves the list, the record stays.
+    let gone = Withdrawal {
+        removed: true,
+        promoted: None,
+    };
+    assert!(settings.record_withdrawal("openrouter", &gone));
+    assert_eq!(settings.preferred_by_polywright, ["codex"]);
+    assert_eq!(settings.default_filled_by_polywright, named("openrouter"));
+    assert!(
+        !settings.record_withdrawal("openrouter", &gone),
+        "nothing new"
+    );
+    // Still usable: nothing changes.
+    assert!(!settings.record_withdrawal("codex", &Withdrawal::default()));
+    // Promoted: the default is recorded as the promoted one's.
+    let moved = Withdrawal {
+        removed: true,
+        promoted: named("codex"),
+    };
+    assert!(settings.record_withdrawal("openrouter", &moved));
+    assert_eq!(settings.default_filled_by_polywright, named("codex"));
+    assert!(!settings.record_withdrawal("openrouter", &moved));
 }
 
 #[test]

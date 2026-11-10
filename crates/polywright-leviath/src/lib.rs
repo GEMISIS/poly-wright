@@ -755,9 +755,9 @@ impl Backend for LeviathBackend {
     fn withdraw_provider(
         &self,
         provider: String,
-        default_filled: bool,
+        own_default: Option<Vec<String>>,
     ) -> BoxFuture<'_, Result<Withdrawal, BackendError>> {
-        Box::pin(async move { self.unprefer(&provider, default_filled).await })
+        Box::pin(async move { self.unprefer(&provider, own_default.as_deref()).await })
     }
 
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {

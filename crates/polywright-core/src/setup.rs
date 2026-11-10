@@ -229,11 +229,6 @@ pub struct Withdrawal {
     /// The provider PolyWright made the default in its place, which the
     /// caller records as PolyWright's.
     pub promoted: Option<String>,
-    /// The default provider PolyWright had filled was cleared, since no
-    /// provider was left to promote; the caller records that PolyWright no
-    /// longer holds the default.
-    #[serde(default)]
-    pub cleared: bool,
 }
 
 /// Everything the Setup panel shows.

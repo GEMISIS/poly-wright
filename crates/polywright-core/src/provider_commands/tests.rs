@@ -82,8 +82,6 @@ struct Ops {
     ours: RefCell<Vec<String>>,
     prefer: Result<PreferenceChange, LeviathError>,
     withdraw: Result<Withdrawal, LeviathError>,
-    /// Whether PolyWright recorded filling the default provider.
-    filled: RefCell<bool>,
 }
 
 impl Ops {
@@ -137,20 +135,20 @@ impl ProviderOps for Ops {
         ));
         self.prefer.clone()
     }
-    fn default_filled(&self) -> bool {
-        *self.filled.borrow()
-    }
-    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError> {
-        self.call(&format!("withdraw {provider} {default_filled}"));
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
+        self.call(&format!("withdraw {provider}"));
         self.withdraw.clone()
     }
-    fn default_cleared(&self) {
-        self.call("cleared");
-        *self.filled.borrow_mut() = false;
-    }
-    fn dropped(&self, provider: &str) {
-        self.call(&format!("dropped {provider}"));
-        self.ours.borrow_mut().retain(|name| name != provider);
+    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal) {
+        let promoted = withdrawal.promoted.as_deref().unwrap_or("none");
+        self.call(&format!("withdrawn {provider} promoted {promoted}"));
+        let mut ours = self.ours.borrow_mut();
+        if withdrawal.removed {
+            ours.retain(|name| name != provider);
+        }
+        if let Some(promoted) = &withdrawal.promoted {
+            ours.push(promoted.clone());
+        }
     }
     fn remember(&self, status: BackendStatus) {
         self.remembered.borrow_mut().push(status);
@@ -178,9 +176,7 @@ fn ops(ready: bool, share: Result<(), LeviathError>, store: Result<(), &str>) ->
         withdraw: Ok(Withdrawal {
             removed: true,
             promoted: None,
-            cleared: false,
         }),
-        filled: RefCell::new(false),
     }
 }
 
@@ -263,7 +259,7 @@ fn a_provider_taken_away_leaves_the_preference_only_when_polywright_put_it_there
     withdraw(&ops, "openrouter");
     assert_eq!(
         ops.calls(),
-        ["withdraw openrouter false", "dropped openrouter"]
+        ["withdraw openrouter", "withdrawn openrouter promoted none"]
     );
     assert_eq!(*ops.ours.borrow(), ["codex"]);
     // Leviath can still use it (a key from the environment, a copy it
@@ -276,26 +272,9 @@ fn a_provider_taken_away_leaves_the_preference_only_when_polywright_put_it_there
     ops.withdraw = Ok(Withdrawal {
         removed: true,
         promoted: Some("openrouter".to_string()),
-        cleared: false,
     });
     withdraw(&ops, "codex");
     assert_eq!(*ops.ours.borrow(), ["openrouter"]);
-    // The default PolyWright filled was cleared: the fact is dropped, and
-    // the next withdrawal is told the default is not PolyWright's.
-    *ops.filled.borrow_mut() = true;
-    ops.withdraw = Ok(Withdrawal {
-        removed: true,
-        promoted: None,
-        cleared: true,
-    });
-    ops.calls.borrow_mut().clear();
-    withdraw(&ops, "openrouter");
-    assert_eq!(
-        ops.calls(),
-        ["withdraw openrouter true", "dropped openrouter", "cleared"]
-    );
-    assert!(!ops.default_filled());
-    ops.ours.borrow_mut().push("openrouter".to_string());
     // Refused: still recorded as PolyWright's, so it is tried again.
     ops.withdraw = Err(outdated());
     withdraw(&ops, "openrouter");

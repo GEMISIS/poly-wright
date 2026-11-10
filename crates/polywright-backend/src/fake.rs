@@ -96,13 +96,13 @@ pub enum FakeBackendCall {
         /// What PolyWright had added to the preference.
         by_polywright: Vec<String>,
     },
-    /// `withdraw_provider`, with the provider and whether PolyWright had
-    /// filled the default.
+    /// `withdraw_provider`, with the provider and, when PolyWright had
+    /// filled the default, what it added.
     WithdrawProvider {
         /// The provider.
         provider: String,
-        /// Whether PolyWright had filled the default provider.
-        default_filled: bool,
+        /// What PolyWright had added, when it filled the default provider.
+        own_default: Option<Vec<String>>,
     },
     /// `forget_key`, with the provider.
     ForgetKey(String),
@@ -699,11 +699,11 @@ impl Backend for FakeBackend {
     fn withdraw_provider(
         &self,
         provider: String,
-        default_filled: bool,
+        own_default: Option<Vec<String>>,
     ) -> BoxFuture<'_, WithdrawalReply> {
         self.record(FakeBackendCall::WithdrawProvider {
             provider,
-            default_filled,
+            own_default,
         });
         let reply = next(&mut self.replies().withdraw, Ok(Withdrawal::default()));
         Box::pin(async move { reply })

@@ -125,12 +125,12 @@ impl LeviathBackend {
     pub(crate) async fn unprefer(
         &self,
         provider: &str,
-        default_filled: bool,
+        own_default: Option<&[String]>,
     ) -> Result<Withdrawal, BackendError> {
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
-        let withdrawn = preference::withdraw(session.client(), provider, default_filled, timeout);
-        let withdrawn = withdrawn.await;
+        let withdrawn =
+            preference::withdraw(session.client(), provider, own_default, timeout).await;
         session.close().await;
         withdrawn
     }

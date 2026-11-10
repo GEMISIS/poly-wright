@@ -62,9 +62,13 @@ pub trait ProviderSettings: Send + Sync {
     ) -> Result<PreferenceChange, LeviathError>;
     /// Take `provider` out of the preference when Leviath can no longer
     /// use it; when it was the default and PolyWright filled it
-    /// (`default_filled`), the default moves to the best provider left, or
-    /// is cleared when none is. What it came to.
-    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError>;
+    /// (`own_default` holds what it added), the default moves to the best
+    /// of those left, and stays when there is none. What it came to.
+    fn withdraw(
+        &self,
+        provider: &str,
+        own_default: Option<&[String]>,
+    ) -> Result<Withdrawal, LeviathError>;
     /// Forget `provider`'s sign-in.
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError>;
     /// Take `provider`'s key out of Leviath's settings.
@@ -126,22 +130,15 @@ impl ProviderOps for LauncherOps<'_> {
         self.0.parts.providers.prefer(provider, by_polywright)
     }
 
-    fn default_filled(&self) -> bool {
-        self.0.settings_or_default().default_filled_by_polywright
+    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
+        let own_default = self.0.settings_or_default().own_default_for(provider);
+        let providers = &self.0.parts.providers;
+        providers.withdraw(provider, own_default.as_deref())
     }
 
-    fn withdraw(&self, provider: &str, default_filled: bool) -> Result<Withdrawal, LeviathError> {
-        self.0.parts.providers.withdraw(provider, default_filled)
-    }
-
-    fn default_cleared(&self) {
+    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal) {
         self.0
-            .record(&mut |settings| settings.drop_default_filled());
-    }
-
-    fn dropped(&self, provider: &str) {
-        self.0
-            .record(&mut |settings| settings.drop_preferred(provider));
+            .record(&mut |settings| settings.record_withdrawal(provider, withdrawal));
     }
 
     fn remember(&self, status: BackendStatus) {

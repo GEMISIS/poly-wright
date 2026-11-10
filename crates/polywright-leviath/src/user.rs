@@ -86,19 +86,19 @@ pub fn prefer_now(
 
 /// Take `provider` out of Leviath's provider preference through a settings
 /// server, after its key or sign-in was taken away: out of the order, the
-/// default moving to the best provider left (or cleared when none is) when
-/// it was the default and PolyWright filled it (`default_filled`). Only for
-/// a provider PolyWright added, which the caller checks.
+/// default moving to the best of the providers PolyWright added that are
+/// left when it was the default and PolyWright filled it (`own_default`
+/// holds what it added); with none it stays. Only for a provider PolyWright
+/// added, which the caller checks.
 pub async fn withdraw_provider(
     lev: Option<&Path>,
     parts: &LeviathParts,
     provider: &str,
-    default_filled: bool,
+    own_default: Option<&[String]>,
 ) -> Result<Withdrawal, BackendError> {
     let session = AdminSession::open(lev, parts, "withdraw").await?;
     let timeout = parts.timings.request;
-    let withdrawn = preference::withdraw(session.client(), provider, default_filled, timeout);
-    let withdrawn = withdrawn.await;
+    let withdrawn = preference::withdraw(session.client(), provider, own_default, timeout).await;
     session.close().await;
     withdrawn
 }
@@ -107,9 +107,9 @@ pub async fn withdraw_provider(
 pub fn withdraw_now(
     parts: &LeviathParts,
     provider: &str,
-    default_filled: bool,
+    own_default: Option<&[String]>,
 ) -> Result<Withdrawal, BackendError> {
-    runtime().block_on(withdraw_provider(None, parts, provider, default_filled))
+    runtime().block_on(withdraw_provider(None, parts, provider, own_default))
 }
 
 /// Fill an empty provider preference through a settings server: when
