@@ -399,6 +399,19 @@ fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_
     settings.tools_refused.get_mut("tunesmith-1").unwrap().until = lapsed;
     unit.rig.settings.inner.save(&settings).unwrap();
     assert!(unit.service.dispatch_unfit(needs).unfit.is_empty());
+    // Settings that can't be saved are warned about; the task still says
+    // what happened.
+    unit.rig.settings.fail.set("save");
+    let said = unit
+        .service
+        .media_refusal((&record, Some("render")), failed(refusal.to_string()));
+    assert!(
+        matches!(said, TaskStatus::Failed { message } if message.contains("refused the tools"))
+    );
+    let warned = unit.events().into_iter().any(|event| {
+        matches!(event, Event::Notice { text, .. } if text.starts_with("Could not save your settings"))
+    });
+    assert!(warned);
 }
 
 #[test]
