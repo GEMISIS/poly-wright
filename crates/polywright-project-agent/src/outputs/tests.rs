@@ -1328,6 +1328,18 @@ fn a_part_its_run_joined_from_segments_lands_on_its_item_from_the_copy() {
         )
     });
     assert!(!fetched);
+    // Joined again, the part is replaced, never kept twice.
+    joined_file(&dir, "level/one", "music.wav", &bytes);
+    let mut again = TaskResult::default();
+    unit.service
+        .keep_outputs(&record(plan.clone()), &TaskStatus::Succeeded, &mut again);
+    let item = saved(&dir, "level/one").unwrap();
+    let held = item
+        .parts
+        .iter()
+        .filter(|part| part.slot == "music")
+        .count();
+    assert_eq!(held, 1);
     // A task that failed leaves no joined folder either.
     joined_file(&dir, "level/one", "music.wav", &bytes);
     let failed = TaskStatus::Failed {
