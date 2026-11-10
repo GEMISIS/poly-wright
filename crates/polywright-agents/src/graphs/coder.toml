@@ -687,7 +687,15 @@ Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
    loader found", a parse error, a deprecation or compatibility warning.
    An engine logs a runtime error and goes on, exiting 0: live run 13's
    game printed `ERROR: Index p_layer_id = 0 is out of bounds` for every
-   solid tile and exited 0, and its ground had no collision. For each
+   solid tile and exited 0, and its ground had no collision. What the
+   engine prints as the run ends is a finding too: "ERROR: 1 resources
+   still in use at exit.", "Resource still in use: ...", "Leaked
+   instance: ...", an object or scene not cleaned up. Live run 18's game
+   ran its frames clean and still left a player holding its stream. Fix
+   it, do not re-report it: free or stop the players and streams the
+   project made, in `_exit_tree` or on `NOTIFICATION_WM_CLOSE_REQUEST` in
+   Godot, the engine's own teardown call elsewhere (Unity's `OnDestroy`,
+   Unreal's `EndPlay`), then run the step again. For each
    failure you see, todo_add it to `failures` (region "failures"; the line
    itself, or the step and its exit status), then fix it where it starts
    and run the step again. todo_done an item only once a later run of its
@@ -856,7 +864,8 @@ script deleted, a program called by a name the shell doesn't find), or
 that prints any error line, whatever its exit status (ERROR, SCRIPT ERROR,
 a panic, an uncaught exception or traceback, a failed assertion, a missing
 resource or "No loader found", a parse error,
-a deprecation or compatibility warning), is NEEDS CHANGES: name the line. An engine logs a
+a deprecation or compatibility warning, or an exit notice such as "resources
+still in use at exit" or "Leaked instance"), is NEEDS CHANGES: name the line. An engine logs a
 runtime error and exits 0. When your run shows failures,
 todo_add each one to `failures` (region "failures"; the line itself), then take 'implement':
 the run cannot reach the summary while `failures` holds an open item, nor

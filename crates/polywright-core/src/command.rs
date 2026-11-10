@@ -298,6 +298,25 @@ pub const MAX_ERROR_LINES: usize = 20;
 /// The most characters of one error line a command keeps.
 pub const MAX_ERROR_CHARS: usize = 300;
 
+/// What an engine prints as it exits, on either stream, when the run left
+/// something behind, in lower case: Godot's `ERROR: 1 resources still in
+/// use at exit.`, `Resource still in use: ...`, `Leaked instance: ...` and
+/// `WARNING: ObjectDB instances leaked at exit`, Unity's `Some objects were
+/// not cleaned up when closing the scene` and `Cleaning up leaked
+/// objects`, and the leak reports of Unreal and the like. Each is an error
+/// line ([`error_lines`]) whether or not the command declares `fails_on`,
+/// so the run is not clean until what it left is freed.
+pub const EXIT_NOTICES: [&str; 8] = [
+    "still in use at exit",
+    "resource still in use",
+    "leaked instance",
+    "objectdb instances leaked",
+    "were not cleaned up when closing the scene",
+    "cleaning up leaked objects",
+    "memory leak detected",
+    "detected memory leak",
+];
+
 /// The error lines of a run that said `stdout` and `stderr`, in order. A
 /// command that declares what means it failed (`fails_on`) has each line
 /// of either stream holding one of those. One that declares none has the
@@ -308,7 +327,8 @@ pub const MAX_ERROR_CHARS: usize = 300;
 /// under them, and never its output stream, where a tool may print the
 /// word in passing (a test named for it). A run that `failed` saying
 /// none of those gives its error stream's last line, which is where a
-/// failure says why. At most [`MAX_ERROR_LINES`], each cut to
+/// failure says why. A line of either stream that is an engine's exit
+/// notice ([`EXIT_NOTICES`]) is an error line too. At most [`MAX_ERROR_LINES`], each cut to
 /// [`MAX_ERROR_CHARS`] characters.
 pub fn error_lines(stdout: &str, stderr: &str, fails_on: &[String], failed: bool) -> Vec<String> {
     let declared = |line: &&str| fails_on.iter().any(|said| line.contains(said.as_str()));
@@ -321,17 +341,25 @@ pub fn error_lines(stdout: &str, stderr: &str, fails_on: &[String], failed: bool
                 .iter()
                 .any(|said| lower.contains(said))
     };
+    let leaves = |line: &&str| {
+        let lower = line.to_lowercase();
+        EXIT_NOTICES.iter().any(|said| lower.contains(said))
+    };
     let mut lines = stderr
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty());
-    let mut errors: Vec<&str> = match fails_on.is_empty() {
-        true => lines.clone().filter(says_error).collect(),
-        false => {
-            let out = stdout.lines().map(str::trim);
-            out.chain(lines.clone()).filter(declared).collect()
-        }
-    };
+    let out = stdout.lines().map(str::trim);
+    let tagged = out
+        .map(|line| (false, line))
+        .chain(lines.clone().map(|line| (true, line)));
+    let mut errors: Vec<&str> = tagged
+        .filter(|(on_stderr, line)| match fails_on.is_empty() {
+            true => leaves(line) || (*on_stderr && says_error(line)),
+            false => declared(line) || leaves(line),
+        })
+        .map(|(_, line)| line)
+        .collect();
     if errors.is_empty() && failed {
         errors.extend(lines.next_back());
     }
@@ -396,6 +424,38 @@ mod tests {
             ),
             ["FAIL: hop", "No loader found: a"]
         );
+    }
+
+    const CLEAN_RUN: &str = "Godot Engine v4.4.1.stable\nLevel loaded\n120 frames\n";
+    const EXIT_SHAPE: &str = "ERROR: 1 resources still in use at exit.\n\
+        Resource still in use: res://levels/ponds-edge-music.mp3 (AudioStreamMP3)\n\
+        Leaked instance: AudioStreamPlaybackMP3:-9223372000 - Resource ID: 1\n";
+
+    #[test]
+    fn a_clean_run_has_no_error_lines() {
+        assert!(error_lines(CLEAN_RUN, "", &[], false).is_empty());
+        let declared = ["FAIL".to_owned()];
+        assert!(error_lines(CLEAN_RUN, "", &declared, false).is_empty());
+    }
+
+    #[test]
+    fn a_run_whose_only_problem_is_an_exit_notice_is_not_clean() {
+        let want = [
+            "ERROR: 1 resources still in use at exit.",
+            "Resource still in use: res://levels/ponds-edge-music.mp3 (AudioStreamMP3)",
+            "Leaked instance: AudioStreamPlaybackMP3:-9223372000 - Resource ID: 1",
+        ];
+        // On the error stream, with and without `fails_on`.
+        assert_eq!(error_lines(CLEAN_RUN, EXIT_SHAPE, &[], false), want);
+        let declared = ["SCRIPT ERROR".to_owned()];
+        assert_eq!(error_lines(CLEAN_RUN, EXIT_SHAPE, &declared, false), want);
+        // On the output stream, only the notices count, not a stray word.
+        let said = format!("error: in passing\n{EXIT_SHAPE}");
+        assert_eq!(error_lines(&said, "", &[], false), want);
+        // Other engines' notices.
+        let others = "WARNING: ObjectDB instances leaked at exit (run with --verbose)\n\
+            Some objects were not cleaned up when closing the scene.\n";
+        assert_eq!(error_lines("", others, &[], false).len(), 2);
     }
 
     #[test]

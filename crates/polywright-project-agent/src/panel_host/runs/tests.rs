@@ -542,6 +542,32 @@ fn a_command_keeps_how_it_last_ran_with_its_error_lines() {
 
 #[cfg(unix)]
 #[test]
+fn a_run_whose_only_problem_is_an_exit_notice_fails_with_those_lines() {
+    // Issue 146: 120 clean frames, then the engine's exit notices.
+    let script = "echo 'Godot Engine v4.5'; echo '120 frames'; \
+                  echo 'ERROR: 1 resources still in use at exit.' >&2; \
+                  echo 'Resource still in use: res://m.mp3 (AudioStreamMP3)'; \
+                  echo 'Leaked instance: AudioStreamPlaybackMP3:-92' >&2; exit 0";
+    let unit = unit_with(
+        AutonomyLevel::Autonomous,
+        &[("check", &["sh", "-c", script], "check")],
+    );
+    press(&unit, "check");
+    let last = last_run(&unit, "check");
+    assert_eq!(last["status"], "failed");
+    assert_eq!(last["exit"], 0);
+    assert_eq!(
+        last["errors"],
+        json!([
+            "Resource still in use: res://m.mp3 (AudioStreamMP3)",
+            "ERROR: 1 resources still in use at exit.",
+            "Leaked instance: AudioStreamPlaybackMP3:-92"
+        ])
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn a_command_that_fails_quietly_keeps_its_last_line_as_its_error() {
     let unit = unit_with(
         AutonomyLevel::Autonomous,
