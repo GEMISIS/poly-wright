@@ -125,6 +125,38 @@ fn a_join_stops_at_its_target_or_says_how_short_it_is() {
 }
 
 #[test]
+fn a_cut_of_a_few_ms_still_fades_out_over_a_whole_crossfade() {
+    let dir = tempfile::tempdir().unwrap();
+    let parts: Vec<PathBuf> = (0..2)
+        .map(|n| {
+            tone(
+                dir.path(),
+                &format!("{n}.wav"),
+                (440.0, 0.5),
+                1.0,
+                (8_000, 1),
+            )
+        })
+        .collect();
+    let out = dir.path().join("joined.wav");
+    // 1.95 s joined; asked 1.947 s: 3 ms over.
+    let cut = join(Media::Audio, &parts, &out, Some(1.947)).unwrap();
+    assert_eq!((cut.seconds, cut.trimmed), (1.947, 0.003));
+    let joined = samples(&out);
+    let fade = (CROSSFADE_MS * 8) as usize;
+    // The last 50 ms ramp down to silence: halfway through, at most half.
+    let tail = &joined[joined.len() - fade..];
+    let half = tail[fade / 2..]
+        .iter()
+        .fold(0.0_f32, |most, sample| most.max(sample.abs()));
+    assert!(half <= 0.26, "{half}");
+    let before = joined[joined.len() - fade - 40..joined.len() - fade]
+        .iter()
+        .fold(0.0_f32, |most, sample| most.max(sample.abs()));
+    assert!(before > 0.4, "untouched before the fade: {before}");
+}
+
+#[test]
 fn sounds_that_differ_are_not_joined() {
     let dir = tempfile::tempdir().unwrap();
     let mono = tone(dir.path(), "mono.wav", (220.0, 0.5), 0.5, (8_000, 1));
@@ -217,6 +249,12 @@ fn a_clip_join_that_fails_says_why() {
     let out = dir.path().join("joined.mp4");
     let missing = join(Media::Video, &[clip(), gone], &out, None).unwrap_err();
     assert!(missing.starts_with("no file at"), "{missing}");
+    let rotated = clip().with_file_name("rotated.mp4");
+    let turned = join(Media::Video, &[clip(), rotated], &out, None).unwrap_err();
+    assert!(
+        turned.contains("segment 2 is turned differently"),
+        "{turned}"
+    );
     let nowhere = dir.path().join("no-folder").join("joined.mp4");
     let unwritten = join(Media::Video, &[clip()], &nowhere, None).unwrap_err();
     assert!(unwritten.starts_with("couldn't decode"), "{unwritten}");

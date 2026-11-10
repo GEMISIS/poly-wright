@@ -33,8 +33,8 @@
 //! pieces ([`crate::pieces`]) are handed back in staging folders of their
 //! own, and land as their jobs planned them: the frames as the part's
 //! sheet and index, each piece at its file, in the pieces' order. A part
-//! its run made in segments and joined lands as one more file it handed
-//! back ([`joined`]).
+//! its run made in segments and joined lands on the item and part it was
+//! joined for ([`joined`]).
 //!
 //! A new item is named after what its output is of: the name the run gave
 //! the file, else the subject of the request, else the kind, and never the
@@ -174,6 +174,11 @@ impl Service {
             .as_ref()
             .and_then(|landing| landing.items.as_ref());
         let workspace = self.lander.find(&record.id);
+        // A joined part never lands as a file of its own, however this
+        // ends: its folder goes when this returns.
+        let _joined = workspace
+            .as_ref()
+            .map(|workspace| joined::Cleared(&workspace.dir));
         let (Some(plan), Some(run), Some(workspace), TaskStatus::Succeeded) =
             (plan, &record.run_id, &workspace, status)
         else {
@@ -188,10 +193,6 @@ impl Service {
             if let Some(workspace) = workspace.as_ref().filter(|_| pieced) {
                 pieces::clear(&workspace.dir);
             }
-            // Nor does a joined part, of a task that failed.
-            workspace
-                .iter()
-                .for_each(|workspace| joined::clear(&workspace.dir));
             return Kept::default();
         };
         let (catalog, registry) = match self.kinds() {
@@ -221,8 +222,7 @@ impl Service {
             catalog,
             registry,
         };
-        let mut outputs = result.outputs.clone();
-        outputs.extend(joined::outputs(&workspace.dir));
+        let outputs = result.outputs.clone();
         let mut misnamed = Vec::new();
         let mut checked = Checked::default();
         let (mut kept, mut landed, aimed) = self.land_outputs(
@@ -230,7 +230,9 @@ impl Service {
             &outputs,
             (&mut result.notes, &mut misnamed, &mut checked),
         );
-        joined::clear(&workspace.dir);
+        let (lines, joins) = self.land_joined(&landing, (&mut result.notes, &mut checked));
+        kept.extend(lines);
+        landed += joins;
         result.summary = restated(&result.summary, &misnamed);
         retyped(&mut result.outputs, &misnamed);
         // Fewer files than were asked for is said, never taken as done.

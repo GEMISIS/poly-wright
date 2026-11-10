@@ -107,6 +107,12 @@ fn a_join_stage_calls_the_join_and_names_its_part() {
     let talks = json!({"name": "talk", "tools": ["read_file"], "description": "the music"});
     assert!(!joins(&graph(&[talks]), "music"));
     assert!(!joins(&json!({}), "music"));
+    // A slot's name with a dash or an underscore is one word: the whole
+    // name, never a part of it.
+    assert!(joins(&graph(&[join_stage("bg-music")]), "bg-music"));
+    assert!(joins(&graph(&[join_stage("boss_theme")]), "boss_theme"));
+    assert!(!joins(&graph(&[join_stage("bg-music")]), "bg"));
+    assert!(!joins(&graph(&[join_stage("bg-music")]), "music"));
     let described =
         json!({"name": "join", "tools": ["items__media_join"], "description": "Joins the music."});
     assert!(joins(&graph(&[described]), "music"));

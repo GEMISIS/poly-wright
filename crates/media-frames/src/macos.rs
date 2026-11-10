@@ -54,8 +54,8 @@ use objc2_core_media::{CMTime, CMTimeFlags, CMTimeRange};
 use objc2_foundation::{NSArray, NSError, NSURL};
 
 use crate::{
-    Frame, FrameError, JOIN_TIMEOUT, TIMEOUT, VideoInfo, bound, rgba_len, share, shown_at, to_ms,
-    transformed, unpremultiply,
+    Frame, FrameError, JOIN_TIMEOUT, Joined, TIMEOUT, VideoInfo, bound, rgba_len, share, shown_at,
+    to_ms, transformed, unpremultiply,
 };
 
 /// How far from the asked time a frame may be, either side, in ms: about
@@ -282,25 +282,55 @@ pub(crate) fn join(
     segments: &[PathBuf],
     out: &Path,
     most_ms: Option<u64>,
-) -> Result<VideoInfo, FrameError> {
+) -> Result<Joined, FrameError> {
     autoreleasepool(|_| {
         let deadline = Instant::now() + JOIN_TIMEOUT;
         // SAFETY: an empty composition, owned and changed here only.
         let composition = unsafe { AVMutableComposition::composition() };
         let mut tracks = Vec::new();
-        segments
+        let mut lengths = Vec::new();
+        let mut first: Option<Track> = None;
+        let joined = segments
             .iter()
-            .try_fold(0, |taken, path| {
-                let asset = asset_of(path)
-                    .and_then(|asset| load_track(&asset, path, deadline).map(|_| asset));
-                asset.and_then(|asset| {
-                    let joining = (&*composition, &mut tracks);
-                    append(joining, &asset, (taken, most_ms))
-                })
-            })
+            .enumerate()
+            .try_fold(0, |taken, (at, path)| {
+                let asset = asset_of(path).and_then(|asset| {
+                    load_track(&asset, path, deadline).map(|track| (asset, track))
+                });
+                asset
+                    .and_then(|(asset, track)| {
+                        turned_alike(*first.get_or_insert(track), track, at + 1).map(|()| asset)
+                    })
+                    .and_then(|asset| {
+                        let joining = (&*composition, &mut tracks);
+                        append(joining, &asset, (taken, most_ms))
+                    })
+                    .map(|(taken, whole)| {
+                        lengths.push(whole);
+                        taken
+                    })
+            });
+        joined
             .and_then(|_| export(&composition, out, deadline))
             .and_then(|()| probe(out))
+            .map(|info| Joined {
+                info,
+                segments_ms: lengths,
+            })
     })
+}
+
+/// Whether segment `n`'s video `track` turns as the first segment's
+/// (`first`) does: a joined video plays every segment one way up, so one
+/// turned otherwise is refused, named.
+fn turned_alike(first: Track, track: Track, n: usize) -> Result<(), FrameError> {
+    match first.transform == track.transform {
+        true => Ok(()),
+        false => Err(FrameError::Decode(format!(
+            "segment {n} is turned differently from segment 1, and a joined video plays every \
+             segment one way up: make the segments the same way up"
+        ))),
+    }
 }
 
 /// `ms` as CoreMedia's signed count.
@@ -314,12 +344,13 @@ type Tracks = Vec<(Retained<AVMediaType>, Retained<AVMutableCompositionTrack>)>;
 /// Insert as much of each of `asset`'s tracks as the join takes, with
 /// `taken` ms joined before it and the join stopping at `most_ms`
 /// ([`share`]), at the end of `composition`, on its track of the same
-/// media type (`tracks`). How much is joined after it.
+/// media type (`tracks`). How much is joined after it, and how long it
+/// is.
 fn append(
     (composition, tracks): (&AVMutableComposition, &mut Tracks),
     asset: &AVURLAsset,
     (taken, most_ms): (u64, Option<u64>),
-) -> Result<u64, FrameError> {
+) -> Result<(u64, u64), FrameError> {
     // SAFETY: property reads on the composition only this call changes,
     // and on an asset whose tracks are loaded.
     let (end, duration, sources) =
@@ -345,7 +376,7 @@ fn append(
             })
         })
         .collect::<Result<Vec<()>, FrameError>>()
-        .map(|_| taken + part)
+        .map(|_| (taken + part, whole))
 }
 
 /// The track of `composition` that takes `source`'s media type: the one

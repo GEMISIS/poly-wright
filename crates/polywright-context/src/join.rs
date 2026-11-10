@@ -19,7 +19,8 @@
 //!   or re-encoded. Where the system has none (every platform but macOS
 //!   for now) the join is refused saying so ([`UNSUPPORTED`]).
 //! - **Length.** With a target length the joined file stops there: a sound
-//!   is cut with a short fade out, a clip at the cut. One that falls short
+//!   is cut with a fade out of [`CROSSFADE_MS`] however little is cut, a
+//!   clip at the cut. One that falls short
 //!   is kept as it is and the report says by how much, so the part's own
 //!   check (its contract) decides whether it lands.
 //!
@@ -232,7 +233,12 @@ fn audio(segments: &[PathBuf], out: &Path, target: Option<f64>) -> Result<Report
         let wanted = (target * f64::from(rate)).round() as usize;
         wanted.min(frames)
     });
-    let fade = fade_frames(rate, most, most).min(frames - most);
+    // Anything cut, however little, fades out over a whole crossfade: a
+    // fade only as long as the cut would click.
+    let fade = match frames > most {
+        true => fade_frames(rate, most, most),
+        false => 0,
+    };
     cut(&mut joined, channels, most, fade);
     let written = wav(&joined, channels, rate);
     std::fs::write(out, written)
@@ -283,14 +289,14 @@ fn said(error: FrameError) -> String {
 
 /// The clips at `segments`, joined at `out` cut to cut.
 fn video(segments: &[PathBuf], out: &Path, target: Option<f64>) -> Result<Report, String> {
-    let lengths = segments
-        .iter()
-        .map(|segment| media_frames::probe(segment).map(|info| info.duration_ms as f64 / 1_000.0))
-        .collect::<Result<Vec<f64>, FrameError>>()
-        .map_err(said)?;
     let most_ms = target.map(|target| (target * 1_000.0).round() as u64);
     let joined = media_frames::join(segments, out, most_ms).map_err(said)?;
-    let seconds = ms(joined.duration_ms as f64 / 1_000.0);
+    let lengths: Vec<f64> = joined
+        .segments_ms
+        .iter()
+        .map(|length| ms(*length as f64 / 1_000.0))
+        .collect();
+    let seconds = ms(joined.info.duration_ms as f64 / 1_000.0);
     let mut seams = Vec::new();
     let mut end = 0.0;
     for (at, length) in lengths.iter().enumerate().take(lengths.len() - 1) {

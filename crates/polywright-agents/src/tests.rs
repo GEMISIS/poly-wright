@@ -3992,7 +3992,8 @@ fn the_agent_creator_designs_a_long_part_as_segments_and_a_join() {
     for said in [
         "longer than one request of its model makes",
         "\"output_routing\" sending what it makes to a region named \"segments\"",
-        "\"tools\": [\"items__media_join\"]",
+        "\"tools\": [\"context_list\", \"items__media_join\"]",
+        "each segment's sha256, in order",
         "with no join stage naming it is refused",
     ] {
         assert!(design.contains(said), "{said}");

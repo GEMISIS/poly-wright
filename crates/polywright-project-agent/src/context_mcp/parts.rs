@@ -37,7 +37,7 @@ pub(super) fn record_of(run: &Run, key: &str) -> Result<ItemRecord, PanelError> 
 }
 
 /// `key`'s item, as the store has it.
-fn lookup(run: &Run, key: &ItemKey) -> Option<ItemRecord> {
+pub(super) fn lookup(run: &Run, key: &ItemKey) -> Option<ItemRecord> {
     run.store.backend().load_item(key).ok().flatten()
 }
 

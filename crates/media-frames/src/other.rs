@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{Frame, FrameError, VideoInfo};
+use crate::{Frame, FrameError, Joined, VideoInfo};
 
 /// See [`crate::probe`].
 pub(crate) fn probe(_path: &Path) -> Result<VideoInfo, FrameError> {
@@ -25,6 +25,6 @@ pub(crate) fn join(
     _segments: &[PathBuf],
     _out: &Path,
     _most_ms: Option<u64>,
-) -> Result<VideoInfo, FrameError> {
+) -> Result<Joined, FrameError> {
     Err(FrameError::Unsupported)
 }

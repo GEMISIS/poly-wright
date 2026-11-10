@@ -197,13 +197,15 @@ fn clips_join_cut_to_cut_into_one_file() {
     let clip = fixture("red-blue.mp4");
     let joined = join(&[clip.clone(), clip.clone()], &out, None).unwrap();
     assert_eq!(
-        joined,
+        joined.info,
         VideoInfo {
             duration_ms: 4_000,
             width: 64,
             height: 48
         }
     );
+    // Each segment's length, read once as it was joined.
+    assert_eq!(joined.segments_ms, vec![2_000, 2_000]);
     // Each segment's solid frames, in order, at its own time.
     assert!(mostly(at(&frame_at(&out, 200, None).unwrap(), 32, 4), 0));
     assert!(mostly(at(&frame_at(&out, 1_500, None).unwrap(), 32, 24), 2));
@@ -211,7 +213,7 @@ fn clips_join_cut_to_cut_into_one_file() {
     assert!(mostly(at(&frame_at(&out, 3_500, None).unwrap(), 32, 24), 2));
     // A file there already is replaced.
     let again = join(&[clip], &out, None).unwrap();
-    assert_eq!(again.duration_ms, 2_000);
+    assert_eq!(again.info.duration_ms, 2_000);
 }
 
 #[test]
@@ -220,8 +222,28 @@ fn a_join_stops_where_it_was_asked_to() {
     let out = dir.path().join("joined.mov");
     let clip = fixture("red-blue.mp4");
     let joined = join(&[clip.clone(), clip.clone(), clip], &out, Some(3_000)).unwrap();
-    assert_eq!(joined.duration_ms, 3_000);
+    assert_eq!(joined.info.duration_ms, 3_000);
+    assert_eq!(joined.segments_ms, vec![2_000, 2_000, 2_000]);
     assert!(mostly(at(&frame_at(&out, 2_200, None).unwrap(), 32, 4), 0));
+}
+
+#[test]
+fn a_segment_turned_otherwise_than_the_first_is_refused_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let joined = join(
+        &[fixture("red-blue.mp4"), fixture("rotated.mp4")],
+        &dir.path().join("joined.mp4"),
+        None,
+    );
+    let Err(FrameError::Decode(why)) = joined else {
+        panic!("{joined:?}");
+    };
+    assert!(why.starts_with("segment 2 is turned differently"), "{why}");
+    assert!(!dir.path().join("joined.mp4").exists());
+    // Two turned alike join.
+    let rotated = fixture("rotated.mp4");
+    let alike = join(&[rotated.clone(), rotated], &dir.path().join("r.mp4"), None).unwrap();
+    assert_eq!((alike.info.width, alike.info.height), (48, 64));
 }
 
 #[test]

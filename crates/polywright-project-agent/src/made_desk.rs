@@ -23,7 +23,8 @@
 //! The tool never reads outside the run's folder: a request is resolved
 //! only through the run's own id, so a sha256 of some other run's part, or
 //! a path, is nothing this run made. An answer that doesn't come in time
-//! is written by the tool itself, so the wait happens once.
+//! is no answer: the request stays for the service, and asking again reads
+//! the file once it comes.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -168,30 +169,33 @@ pub(crate) fn ask(
     if let Some(answer) = read_answer(staged, &id) {
         return found(answer);
     }
-    let request = MadeRequest {
-        made: made.to_owned(),
-    };
-    let text = serde_json::to_string_pretty(&request).expect("a request is JSON");
-    let asked = std::fs::create_dir_all(staged.join(MADE_DIR))
-        .and_then(|()| std::fs::write(desk_file(staged, &id, "request.json"), text));
-    if let Err(error) = asked {
-        return Err(format!("the made file couldn't be asked for: {error}"));
-    }
+    post(staged, made)?;
     let started = Instant::now();
     loop {
         if let Some(answer) = read_answer(staged, &id) {
             return found(answer);
         }
         if started.elapsed() >= wait {
-            let late = MadeAnswer {
-                made: made.to_owned(),
-                error: Some(format!("{made:?} wasn't fetched in time")),
-            };
-            write_answer(staged, &id, &late, None);
-            return found(late);
+            // No answer is written: the service may still answer, and a
+            // later ask reads it.
+            return Err(format!("{made:?} wasn't fetched in time"));
         }
         std::thread::sleep(poll);
     }
+}
+
+/// Leave the request for `made` in the desk at `staged` for the service,
+/// without waiting for its answer, so several asked one after another are
+/// fetched together.
+pub(crate) fn post(staged: &Path, made: &str) -> Result<(), String> {
+    let request = MadeRequest {
+        made: made.to_owned(),
+    };
+    let text = serde_json::to_string_pretty(&request).expect("a request is JSON");
+    let id = request_id(made);
+    std::fs::create_dir_all(staged.join(MADE_DIR))
+        .and_then(|()| std::fs::write(desk_file(staged, &id, "request.json"), text))
+        .map_err(|error| format!("the made file couldn't be asked for: {error}"))
 }
 
 impl Service {

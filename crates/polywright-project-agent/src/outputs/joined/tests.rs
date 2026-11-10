@@ -1,48 +1,55 @@
 use super::*;
 
 #[test]
-fn each_joined_file_is_a_file_the_run_handed_back_typed_by_its_name() {
+fn each_joined_file_is_for_the_item_its_folder_names_typed_by_its_name() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(outputs(dir.path()), vec![]);
-    let folder = dir.path().join(JOINED);
-    std::fs::create_dir_all(&folder).unwrap();
-    for name in ["music.wav", "intro.mov", "clip.mp4"] {
-        std::fs::write(folder.join(name), name).unwrap();
+    let root = dir.path().join(JOINED);
+    for (folder, name) in [
+        ("level/one", "music.wav"),
+        ("cutscene/intro", "clip.mov"),
+        ("cutscene/outro", "clip.mp4"),
+        ("Not A Kind/x", "music.wav"),
+    ] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+        std::fs::write(root.join(folder).join(name), name).unwrap();
     }
     let found = outputs(dir.path());
-    let said: Vec<(&str, &str, &str)> = found
+    let said: Vec<(String, &str, &str)> = found
         .iter()
-        .map(|output| {
-            (
-                output.name.as_str(),
-                output.path.as_str(),
-                output.mime.as_str(),
-            )
-        })
+        .map(|(key, output)| (key.to_string(), output.path.as_str(), output.mime.as_str()))
         .collect();
     assert_eq!(
         said,
         vec![
-            ("clip.mp4", ".pw-joined/clip.mp4", "video/mp4"),
-            ("intro.mov", ".pw-joined/intro.mov", "video/quicktime"),
-            ("music.wav", ".pw-joined/music.wav", "audio/wav"),
-        ]
+            (
+                "cutscene/intro".to_owned(),
+                ".pw-joined/cutscene/intro/clip.mov",
+                "video/quicktime"
+            ),
+            (
+                "cutscene/outro".to_owned(),
+                ".pw-joined/cutscene/outro/clip.mp4",
+                "video/mp4"
+            ),
+            (
+                "level/one".to_owned(),
+                ".pw-joined/level/one/music.wav",
+                "audio/wav"
+            ),
+        ],
+        "a folder that names no item is passed over"
     );
-    assert!(
-        found
-            .iter()
-            .all(|output| !output.part && output.sha256.is_none())
-    );
+    let music = &found[2].1;
+    assert!(!music.part && music.sha256.is_none());
     // Read from the copy, never fetched; any other file is the run's.
-    assert_eq!(
-        staged(dir.path(), &found[2]),
-        Some(Ok(b"music.wav".to_vec()))
-    );
-    let mut other = found[2].clone();
+    assert_eq!(staged(dir.path(), music), Some(Ok(b"music.wav".to_vec())));
+    let mut other = music.clone();
     other.path = "music.wav".to_owned();
     assert_eq!(staged(dir.path(), &other), None);
-    clear(dir.path());
-    let gone = staged(dir.path(), &found[2]).unwrap().unwrap_err();
+    // Gone once its guard is dropped.
+    drop(Cleared(dir.path()));
+    let gone = staged(dir.path(), music).unwrap().unwrap_err();
     assert!(
         gone.starts_with("PolyWright couldn't read the joined file"),
         "{gone}"

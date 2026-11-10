@@ -143,9 +143,19 @@ pub fn frame_at(
     backend::frame_at(path, at_ms, max_size)
 }
 
+/// What [`join`] wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Joined {
+    /// The joined file's length and display size.
+    pub info: VideoInfo,
+    /// How long each segment it read runs, in ms, in order.
+    pub segments_ms: Vec<u64>,
+}
+
 /// The videos at `segments`, in their order, written one after another
 /// as one file at `out` (QuickTime for a `.mov`, else MPEG-4), cut to cut
-/// and never re-encoded; its length and display size. With `most_ms`, the
+/// and never re-encoded: its length and display size, and each segment's
+/// length. Every segment's video must be turned one way. With `most_ms`, the
 /// joined file stops there: the last segment it reaches is cut short, and
 /// any after it are left out. A file already at `out` is replaced.
 ///
@@ -153,15 +163,12 @@ pub fn frame_at(
 ///
 /// [`FrameError::Decode`] with no segments, or when the system can't read
 /// one or write the joined file (two segments in formats one file can't
-/// hold together, a folder that isn't there); [`FrameError::NotFound`] for
+/// hold together, a segment turned otherwise than the first, a folder that
+/// isn't there); [`FrameError::NotFound`] for
 /// a segment that isn't there, [`FrameError::NoVideo`] for one with no
 /// video track, [`FrameError::TimedOut`] past [`JOIN_TIMEOUT`],
 /// [`FrameError::Unsupported`] off macOS.
-pub fn join(
-    segments: &[PathBuf],
-    out: &Path,
-    most_ms: Option<u64>,
-) -> Result<VideoInfo, FrameError> {
+pub fn join(segments: &[PathBuf], out: &Path, most_ms: Option<u64>) -> Result<Joined, FrameError> {
     if segments.is_empty() {
         return Err(FrameError::Decode("there are no videos to join".to_owned()));
     }

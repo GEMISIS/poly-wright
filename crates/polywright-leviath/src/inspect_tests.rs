@@ -195,6 +195,32 @@ async fn a_run_s_files_are_fetched_from_its_byte_routes() {
 }
 
 #[tokio::test]
+async fn a_segment_outside_the_made_region_is_fetched_by_its_hash_and_never_an_output() {
+    // A join stage's segments sit in a region of their own: the run's
+    // stored parts serve any part its context holds by its hash, whatever
+    // its region, while a finished run's outputs are read from the `made`
+    // region alone, so a segment is fetched for the join and never lands.
+    let (mock, client) = mock().await;
+    let segment = "cd".repeat(32);
+    mock.on_get(&format!("/api/runs/run_1/blobs/{segment}"), 200, b"RIFF");
+    let fetched = run_file(&client, "run_1", &RunFile::Blob(segment.clone()), T).await;
+    assert_eq!(fetched, Ok(b"RIFF".to_vec()));
+    assert_eq!(
+        mock.requests(&format!("/api/runs/run_1/blobs/{segment}"))
+            .len(),
+        1
+    );
+    let made_only = crate::ops::RESULT
+        .lines()
+        .filter(|line| line.contains("blobs("))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        made_only,
+        ["    made: blobs(filter: { regions: { has: \"made\" } }, first: 100) {"]
+    );
+}
+
+#[tokio::test]
 async fn stage_times_of_a_run_that_is_not_there_or_a_failed_read_say_so() {
     let (mock, client) = mock().await;
     mock.on("PolywrightStageTimes", data(json!({ "run": null })));

@@ -691,11 +691,13 @@ same. Build it as Leviath runs media:
   off. One make stage per segment, in order, each with "prompt_regions"
   naming the brief and its own segment's region (and the one before), and
   "output_routing" sending what it makes to a region named "segments"
-  (never "made"), declared "make" in `stages`. Then a join stage on a role
-  list, "tools": ["items__media_join"], whose system_prompt names the part
-  ("Join the segments into the level's music with items__media_join"): it
-  calls items__media_join ({"item", "slot", "segments": [each segment's
-  made entry, in order]}), declared "work" with purpose "prose". PolyWright
+  (never "made", whose parts land), declared "make" in `stages`. Then a
+  join stage on a role list, "tools": ["context_list", "items__media_join"],
+  seeing the segments region, whose system_prompt names the part ("Join
+  the segments into the level's music with items__media_join"): it lists
+  the segments region with context_list and calls items__media_join
+  ({"item", "slot", "segments": [each segment's sha256, in order]}),
+  declared "work" with purpose "prose". PolyWright
   joins them, a sound as one WAV with a short crossfade at each seam, a
   clip cut to cut, at the length the part's spec asks, and the joined file
   lands as the part; a segment never does. A design that makes such a part

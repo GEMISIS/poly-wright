@@ -1275,17 +1275,23 @@ fn the_same_wrong_file_is_refused_by_landing_with_the_one_check_s_error() {
     }
 }
 
+/// Write a joined file of `bytes` for `key`'s `name` in the copy at `dir`.
+fn joined_file(dir: &Path, key: &str, name: &str, bytes: &[u8]) {
+    let folder = dir.join(crate::context_mcp::JOINED).join(key);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(name), bytes).unwrap();
+}
+
 #[test]
-fn a_part_its_run_joined_from_segments_lands_from_the_copy_and_its_folder_goes() {
+fn a_part_its_run_joined_from_segments_lands_on_its_item_from_the_copy() {
     let (unit, dir) = hop_rig();
     let joined = crate::context_mcp::JOINED;
     let bytes = crate::tests::wrong_files::wav(60.0);
-    std::fs::create_dir_all(dir.join(joined)).unwrap();
-    std::fs::write(dir.join(joined).join("music.wav"), &bytes).unwrap();
-    let staged = format!("{joined}/music.wav");
-    unit.rig
-        .lander
-        .set_changes(&task(), vec![FileChange::Added(staged.clone())]);
+    joined_file(&dir, "level/one", "music.wav", &bytes);
+    // A second item's join in the same run lands on that item, not this
+    // task's target; a part its kind lacks is said and kept nowhere.
+    joined_file(&dir, "level/two", "music.wav", &bytes);
+    joined_file(&dir, "level/one", "nothing.wav", &bytes);
     let mut plan = plan(&[("level", Some("music"))], Some("level/one"));
     plan.slot = Some("music".to_owned());
     plan.makes = vec!["audio/*".to_owned()];
@@ -1295,14 +1301,24 @@ fn a_part_its_run_joined_from_segments_lands_from_the_copy_and_its_folder_goes()
             .keep_outputs(&record(plan.clone()), &TaskStatus::Succeeded, &mut result);
     assert_eq!(kept.missing, None, "{:?}", result.notes);
     assert!(
-        !result.notes.iter().any(|note| note.contains("wasn't kept")),
+        kept.lines
+            .contains(&"Kept as level/one: its music, joined from segments.".to_owned()),
         "{:?}",
-        result.notes
+        kept.lines
     );
-    let item = saved(&dir, "level/one").unwrap();
-    let music = item.parts.iter().find(|part| part.slot == "music").unwrap();
-    assert!(!music.path.as_str().starts_with(joined), "{}", music.path);
-    assert_eq!(std::fs::read(dir.join(music.path.as_str())).unwrap(), bytes);
+    let wasnt: Vec<&String> = result
+        .notes
+        .iter()
+        .filter(|note| note.contains("wasn't kept"))
+        .collect();
+    assert_eq!(wasnt.len(), 1, "{:?}", result.notes);
+    assert!(wasnt[0].starts_with("level/one's joined nothing wasn't kept: level has no part"));
+    for id in ["level/one", "level/two"] {
+        let item = saved(&dir, id).unwrap();
+        let music = item.parts.iter().find(|part| part.slot == "music").unwrap();
+        assert!(!music.path.as_str().starts_with(joined), "{}", music.path);
+        assert_eq!(std::fs::read(dir.join(music.path.as_str())).unwrap(), bytes);
+    }
     assert!(!dir.join(joined).exists(), "the joined folder never lands");
     // Read from the copy, never fetched from the run.
     let fetched = unit.rig.backend.calls().into_iter().any(|call| {
@@ -1313,11 +1329,20 @@ fn a_part_its_run_joined_from_segments_lands_from_the_copy_and_its_folder_goes()
     });
     assert!(!fetched);
     // A task that failed leaves no joined folder either.
-    std::fs::create_dir_all(dir.join(joined)).unwrap();
+    joined_file(&dir, "level/one", "music.wav", &bytes);
     let failed = TaskStatus::Failed {
         message: "no".to_string(),
     };
     let mut said = TaskResult::default();
-    unit.service.keep_outputs(&record(plan), &failed, &mut said);
+    unit.service
+        .keep_outputs(&record(plan.clone()), &failed, &mut said);
+    assert!(!dir.join(joined).exists());
+    // Nor does one whose kinds can't be read.
+    joined_file(&dir, "level/one", "music.wav", &bytes);
+    unit.rig.store.fail.set("load_kinds");
+    let mut said = TaskResult::default();
+    unit.service
+        .keep_outputs(&record(plan), &TaskStatus::Succeeded, &mut said);
+    assert!(!said.notes.is_empty());
     assert!(!dir.join(joined).exists());
 }

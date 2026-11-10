@@ -42,9 +42,10 @@ use crate::service::Service;
 /// The words of a stage a join stage names its part in.
 const WORDS: [&str; 3] = ["system_prompt", "prompt", "description"];
 
-/// Whether `words` name `slot`, as a word of its own.
+/// Whether `words` name `slot` as a word of its own: a slot's name may
+/// hold `-` and `_`, so those are part of a word.
 fn names(words: &str, slot: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     words
         .split(|c: char| !word(c))
         .any(|said| said.eq_ignore_ascii_case(slot))
