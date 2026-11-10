@@ -93,6 +93,17 @@ impl Going {
             .insert(key.clone(), Some((task, title)));
     }
 
+    /// The press whose task is `from` goes on as `to`: a plan task
+    /// ([`crate::spec_first`]) followed by the task it stood in for.
+    pub(crate) fn follow_on(&self, from: &TaskId, to: &TaskId) {
+        let mut going = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for (task, _) in going.values_mut().flatten() {
+            if task == from {
+                *task = to.clone();
+            }
+        }
+    }
+
     /// Let `key` go: its press started nothing.
     pub(crate) fn release(&self, key: &ActionKey) {
         self.0

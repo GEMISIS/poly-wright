@@ -203,6 +203,15 @@ fn a_dispatch_for_a_set_of_more_pieces_than_a_task_draws_is_refused_before_it_st
         ..handing("sprite-artist", &[], Some("tileset/pond-tiles"))
     };
     let graph = sprite_artist().graph;
+    // The item's own pieces are too many: the user's list is never
+    // replaced by a plan, so it is refused with what to fix.
     let refused = unit.service.hand_items(&args, &graph, copy.path());
-    assert!(refused.unwrap_err().contains("/pieces"));
+    let Err(crate::spec_first::Unmade::Said(refused)) = refused else {
+        panic!("refused in words");
+    };
+    assert!(refused.contains("/pieces"), "{refused}");
+    assert!(
+        refused.starts_with("Fix the tile set's pieces"),
+        "{refused}"
+    );
 }

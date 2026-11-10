@@ -195,6 +195,23 @@ impl Actions {
         by_key.into_values().collect()
     }
 
+    /// The call whose task is `from` goes on as `to`, the task its plan
+    /// ([`crate::spec_first`]) stood in for: going again, and kept so. The
+    /// panel whose call it is, when a button started it.
+    pub(crate) fn follow_on(&self, from: &TaskId, to: &TaskId) -> Option<String> {
+        let mut calls = lock(&self.calls);
+        let call = calls
+            .iter_mut()
+            .flatten()
+            .find(|call| call.task == from.0)?;
+        call.task = to.0.clone();
+        call.state = ActionState::Running;
+        call.since_ms = now_ms();
+        let panel = call.panel.clone();
+        self.write(calls.as_deref().unwrap_or_default());
+        Some(panel)
+    }
+
     /// Note what `record` says of a call a button started, in memory: the
     /// panel whose call it is, when its state changed.
     fn task_changed(&self, record: &TaskRecord) -> Option<String> {

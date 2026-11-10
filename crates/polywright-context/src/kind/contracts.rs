@@ -199,8 +199,9 @@ pub(crate) fn not_a(slot: &str, contract: Contract) -> Vec<ContractError> {
 }
 
 /// The parameters of `slot`'s contract an item may give: those the kind
-/// gives, and those an item needs to be made.
-fn item_params(slot: &PartSlot) -> Vec<String> {
+/// gives, and those an item needs to be made. Each is held in the item's
+/// field [`spec_field`] names.
+pub fn item_params(slot: &PartSlot) -> Vec<String> {
     let Some(contract) = slot.contract.map(|c| c.contract) else {
         return Vec::new();
     };

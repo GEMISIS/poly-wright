@@ -144,6 +144,7 @@ mod setup_flow;
 mod setup_summary;
 mod shell_command;
 mod slice_dispatch;
+mod spec_first;
 mod spec_fixes;
 mod specialists;
 mod starting;

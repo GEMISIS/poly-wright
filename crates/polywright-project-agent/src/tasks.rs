@@ -374,12 +374,28 @@ impl Service {
             .map_err(|error| with_details(NO_COPY, &error.to_string()))?;
         // Its items are handed from its copy: what the copy lacks goes as
         // bytes, or is said to be out of reach.
-        let handed = match self.hand_items(&args, &definition.graph, &workspace.dir) {
-            Ok(handed) => handed,
+        let found = self.hand_or_plan(&args, &definition.graph, &workspace.dir);
+        let (handed, ask) = match found {
+            Ok(found) => found,
             Err(problem) => {
                 let _ = self.lander.close(&workspace);
                 return Err(problem);
             }
+        };
+        // A part whose spec the item can complete is planned first: this
+        // task asks for the item's values ([`crate::spec_first`]).
+        let mut graph = definition.graph;
+        let planning = ask.is_some();
+        let (args, caller) = match ask {
+            Some(ask) => {
+                let began = (args, &mut context, allow.as_slice(), &retry);
+                let asked = (&owner, caller);
+                (
+                    self.plan_first(&task, (ask, &mut graph), began, asked),
+                    None,
+                )
+            }
+            None => (args, caller),
         };
         context.extend(handed.context.clone());
         context.extend(handed.guide.clone());
@@ -470,7 +486,6 @@ impl Service {
         );
         self.track_designer(&mut state, &task, &args.specialist, &owner, asked);
         drop(state);
-        let mut graph = definition.graph;
         // A built-in runs by its installed blueprint's name unless what
         // follows changes its graph for this run.
         let mut tracker = self.track_blueprint(&args.specialist, &graph);
@@ -490,8 +505,10 @@ impl Service {
         }
         tracker.note(&graph, why::JOB);
         // A project agent's graph is a design, so what this task sends is
-        // declared on it; a built-in graph declares its own inputs.
-        if let Some(specialist) = self.project_specialist(&args.specialist) {
+        // declared on it; a built-in graph declares its own inputs, and a
+        // plan's is built whole.
+        let designed = self.project_specialist(&args.specialist);
+        if let Some(specialist) = designed.filter(|_| !planning) {
             // A saved agent may predate the rules: its conversation is
             // kept a dialogue, and a gated brief is seeded before the
             // context is declared, so the brief's input binds its region.
@@ -811,6 +828,8 @@ impl Service {
         // A part that breaks its contract is sent for repair once what it
         // made is in the project.
         self.mend(&mut record, checked);
+        // A plan of an item's values starts what it stood in for.
+        self.plan_ended(&mut record);
         // Landing keeps only what reached the project among its changed
         // files.
         let result = record.result.clone().unwrap_or(result);

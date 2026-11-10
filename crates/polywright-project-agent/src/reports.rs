@@ -23,7 +23,8 @@ impl Service {
         status: &TaskStatus,
         result: &mut TaskResult,
     ) {
-        if *status == TaskStatus::Cancelled {
+        // A plan of an item's values answers with them, never a report.
+        if self.read_plan(record, status, result) || *status == TaskStatus::Cancelled {
             return;
         }
         if record.specialist == CODER {

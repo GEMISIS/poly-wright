@@ -139,6 +139,9 @@ pub(crate) struct PanelHost {
     pub(crate) repairs: crate::mend::Repairs,
     /// The panel requests waiting on kinds ([`crate::kinds_first`]).
     pub(crate) routes: crate::kinds_first::Routes,
+    /// The dispatches waiting on a plan of their item's values
+    /// ([`crate::spec_first`]).
+    pub(crate) spec_plans: crate::spec_first::Plans,
     /// The transforms bindings are resolved with, once made.
     transforms: OnceLock<polywright_context::transforms::Transforms>,
     /// Live previews, open while their runs go.
@@ -199,6 +202,7 @@ impl PanelHost {
             actions: actions::Actions::new(root),
             duplicates: crate::place::Duplicates::new(root),
             repairs: crate::mend::Repairs::new(root),
+            spec_plans: crate::spec_first::Plans::new(root),
             routes: crate::kinds_first::Routes::new(root),
             transforms: OnceLock::new(),
             previews: Previews::default(),
@@ -762,8 +766,7 @@ impl Service {
                 text: format!("“{title}” is already working on this."),
             }),
             Err(why) => {
-                let error = PanelError::new(ErrorCode::MutationNotPermitted, why)
-                    .at(Where::new().panel(panel));
+                let error = self.press_refusal(panel, ask, &why);
                 self.refused(panel, vec![error]);
             }
         }

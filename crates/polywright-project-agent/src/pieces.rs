@@ -47,13 +47,12 @@
 use std::path::Path;
 
 use leviath_core::mime::MimeType;
-use panel_spec::contract;
 use panel_spec::contract::image;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::pieces::{PieceShape, PiecesJob, STAGING};
 use polywright_core::kind::{
-    Contract, ContractError, DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot, PartSpec,
+    Contract, DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot, PartSpec,
 };
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::MADE_REGION;
@@ -63,6 +62,7 @@ use crate::context_mcp::OWN_TOOLS;
 use crate::job_graph::{
     Kept, hidden, image_model, kept, permissions, plan_model, routing, step_model, text_model,
 };
+use crate::spec_first::Unplanned;
 
 /// The input the job is described in.
 pub(crate) const PIECES: &str = "pieces";
@@ -117,13 +117,14 @@ pub(crate) fn draws_pieces(design: &Value) -> bool {
 /// fills no such part, when it is aimed at no item (a piece's file is
 /// named after its item), and when the design has no text stage and no
 /// picture stage to build the graph from. Files are looked for in the
-/// project at `root`.
+/// project at `root`. A spec the item hasn't completed is an
+/// [`Unplanned::Gap`], which [`crate::spec_first`] may plan.
 pub(crate) fn prepare(
     (specialist, design): (&ProjectSpecialist, &Value),
     args: &DispatchArgs,
     (catalog, aim, target): (&KindCatalog, Option<&ItemKey>, Option<&ItemRecord>),
     root: &Path,
-) -> Result<Option<PiecesJob>, String> {
+) -> Result<Option<PiecesJob>, Unplanned> {
     let Some(aim) = aim else {
         return Ok(None);
     };
@@ -163,7 +164,7 @@ pub(crate) fn prepare(
         .map(|record| record.fields.clone())
         .unwrap_or_default();
     let spec = match catalog.part_spec(kind, &slot.name, &fields) {
-        Some(Err(errors)) => return Err(spec_problem(&slot.name, &errors)),
+        Some(Err(errors)) => return Err(Unplanned::gap(aim, &slot.name, errors)),
         found => found.and_then(Result::ok),
     };
     let rules = spec.as_ref().and_then(PartSpec::picture_rules);
@@ -182,32 +183,23 @@ pub(crate) fn prepare(
     Ok(Some(job))
 }
 
-/// What a dispatch is told when the part's spec can't make it: each
-/// problem, and that the spec is the item's fields to fill.
-pub(crate) fn spec_problem(slot: &str, errors: &[ContractError]) -> String {
-    format!(
-        "the {slot} part's spec isn't complete, so it can't be made: fill the item's spec \
-         fields first.\n{}",
-        contract::lines(errors)
-    )
-}
-
 /// The job for the tile sheet `slot` of the item `aim`, whose record is
 /// `target`: each tile its spec names drawn alone as a piece, then packed
 /// into the sheet's grid ([`SheetSpec`], always, whatever the kind's other
 /// values) at its file (the item's own PNG, else the one `layout` names).
-/// `Err` when the item's spec is not complete (it names no tiles, say).
+/// [`Unplanned::Gap`] when the item's spec is not complete (it names no
+/// tiles, say).
 fn packed(
     (aim, slot): (&ItemKey, &PartSlot),
     (catalog, target): (&KindCatalog, Option<&ItemRecord>),
     layout: &Layout,
-) -> Result<PiecesJob, String> {
+) -> Result<PiecesJob, Unplanned> {
     let fields = target
         .map(|record| record.fields.clone())
         .unwrap_or_default();
     let (sheet, rules) = catalog
         .sheet_spec(aim.kind.as_str(), &slot.name, &fields)
-        .map_err(|errors| spec_problem(&slot.name, &errors))?;
+        .map_err(|errors| Unplanned::gap(aim, &slot.name, errors))?;
     let held = target.and_then(|record| {
         record
             .parts

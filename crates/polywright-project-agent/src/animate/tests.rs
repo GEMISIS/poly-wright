@@ -84,7 +84,8 @@ fn a_job_is_planned_against_the_target_s_part_and_seeded() {
         (&catalog(), Some(&odd.key()), Some(&odd)),
         at,
     )
-    .unwrap_err();
+    .unwrap_err()
+    .to_string();
     assert!(refused.contains("/states"), "{refused}");
     assert_eq!(job.states[0].count, 3);
     assert!(copy.path().join(".pw-animation/key.png").exists());
