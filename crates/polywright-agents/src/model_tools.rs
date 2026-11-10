@@ -14,9 +14,10 @@
 //! A live setup run (magic-demo, 2026-11-10) showed one design stage
 //! submitting the same refused design until its run ended. So the design
 //! stage gets [`DESIGN_REFUSALS`] submissions, and the run goes on to
-//! [`FIX_STAGE`], which repairs exactly what the last refusal listed. It
-//! reads that refusal in [`REFUSAL_REGIONS`], which [`DESIGN_REFUSAL`] fills
-//! from the run's desk as each stage starts.
+//! [`FIX_STAGE`], which repairs exactly what the design stage's last refusal
+//! listed. It reads that refusal in [`REFUSAL_REGIONS`], which
+//! [`DESIGN_REFUSAL`] fills from the run's desk as the stage starts; its own
+//! refusals are in its conversation.
 //! [`tool_specs`] are the tools as its `tools/list` describes them.
 
 use std::path::Path;
@@ -52,7 +53,8 @@ pub const DESIGN_STAGES: [&str; 2] = [DESIGN_STAGE, FIX_STAGE];
 /// [`FIX_STAGE`]: its one reply (`max_iterations = 1`) and the one more,
 /// able only to submit, that Leviath gives an output stage still owing its
 /// answer at its cap. A validator can only pass or refuse, so the stage's
-/// replies are what bound it.
+/// replies are what bound it; PolyWright counts them too, into the most
+/// refusals it lets a run have whatever stage says it submitted.
 pub const DESIGN_REFUSALS: u32 = 2;
 
 /// The fixed argument [`CHECK_DESIGN`] is told the submitting stage in.

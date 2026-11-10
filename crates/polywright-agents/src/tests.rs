@@ -3790,8 +3790,9 @@ fn a_refused_design_goes_on_to_a_fix_stage_that_repairs_only_what_was_listed() {
     assert_eq!(fix["require_output"], true);
     assert_eq!(fix["output"]["format"], "json");
     assert_eq!(fix["output"]["schema"], crate::tools::specialist_draft());
-    // Out of replies, failed, or dead-ended, the design goes to the fix
-    // stage; it has no normal edge, so an accepted design ends the run.
+    // Out of replies or failed, the design goes to the fix stage; it has
+    // no normal edge, so an accepted design ends the run, and it never
+    // dead-ends.
     let edges = graph["edges"].as_array().expect("edges");
     let leaving = |from: &str| -> Vec<(String, String)> {
         edges
@@ -3806,11 +3807,7 @@ fn a_refused_design_goes_on_to_a_fix_stage_that_repairs_only_what_was_listed() {
     let to_fix = |when: &str| (when.to_string(), FIX_STAGE.to_string());
     assert_eq!(
         leaving(DESIGN_STAGE),
-        [
-            to_fix("max_iterations"),
-            to_fix("error"),
-            to_fix("dead_end")
-        ]
+        [to_fix("max_iterations"), to_fix("error")]
     );
     assert!(leaving(FIX_STAGE).is_empty());
     let regions = graph["layout"]["regions"].as_array().expect("regions");
@@ -3818,18 +3815,89 @@ fn a_refused_design_goes_on_to_a_fix_stage_that_repairs_only_what_was_listed() {
         let region = regions.iter().find(|region| region["name"] == name);
         assert!(region.is_some(), "{name}");
     }
-    let prompt = fix["system_prompt"].as_str().unwrap();
-    let words = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = |stage: &Value| {
+        let prompt = stage["system_prompt"].as_str().unwrap();
+        prompt.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
     for phrase in [
-        "`refused_design` holds that definition as it was submitted",
+        "`refused_design` holds the design stage's last refused submission",
         "`design_problems` every problem PolyWright found in it",
+        // Leviath heads a tool seed's block with the tool's name.
+        "heading line (`--- polywright__design_refusal ---`) that is not part of it",
+        "the submission is the JSON object below that line",
+        // The regions never change for the stage's own refusals: a second
+        // try starts from its own latest submission, keeping its fixes.
+        "start from your latest submission instead",
+        "keeping every fix you made before",
+        // The design stage failed, or Leviath's schema check refused it:
+        // nothing was kept.
+        "When `refused_design` is empty, start from the latest submission in this conversation",
+        "When nothing was submitted at all, design the definition from `workflow_plan`",
         "Fix exactly the problems listed, and nothing else",
-        "Keep every other field, stage, edge, region, prompt, model and word identical",
+        "Keep every other field, stage, edge, region, prompt, model and word identical to the \
+         submission you start from",
         "Do not redesign",
         "submit the whole corrected definition",
+        "fix those in your latest submission",
     ] {
-        assert!(words.contains(phrase), "{phrase:?}");
+        assert!(words(&fix).contains(phrase), "{phrase:?}");
     }
+    // The design stage's refused reply gets exactly one more, which Leviath
+    // offers only submit_output.
+    assert!(
+        words(&design).contains(
+            "you get exactly one more reply: it must be the whole corrected definition, every \
+             problem fixed, submitted with submit_output, and nothing else"
+        ),
+        "{}",
+        words(&design)
+    );
+}
+
+/// A refused design larger than its region is dropped by Leviath, so the
+/// region fits the largest definition PolyWright ships, as JSON, with room
+/// for a design's own fields; at least what `examples` gets.
+#[test]
+fn the_refused_design_region_fits_the_largest_shipped_definition() {
+    let catalog = catalog();
+    let regions = catalog.agent_creator.graph["layout"]["regions"].clone();
+    let named = |name: &str| region(&catalog.agent_creator.graph, name).clone();
+    let refused = named("refused_design");
+    let largest = every_graph(&catalog)
+        .into_iter()
+        .map(|definition| {
+            serde_json::to_string_pretty(&definition.graph)
+                .unwrap()
+                .len()
+        })
+        .max()
+        .unwrap();
+    // Leviath counts a token per four bytes.
+    let tokens = largest.div_ceil(4);
+    let cap = refused["budget"]["max"].as_u64().unwrap() as usize;
+    assert!(tokens + tokens / 2 < cap, "{tokens} tokens, cap {cap}");
+    let percent = |value: &Value| -> u32 {
+        value
+            .as_str()
+            .unwrap()
+            .trim_end_matches('%')
+            .parse()
+            .unwrap()
+    };
+    let examples = named("examples");
+    assert!(percent(&refused["budget"]["percent"]) >= percent(&examples["budget"]));
+    assert_eq!(named("design_problems")["budget"], "3%");
+    // The whole layout still fits its window.
+    let total: u32 = regions
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|region| match &region["budget"] {
+            Value::String(_) => percent(&region["budget"]),
+            budget => percent(&budget["percent"]),
+        })
+        .sum();
+    assert!(total <= 100, "{total}%");
 }
 
 /// Leviath sends a graph's stable regions first, as the head a provider

@@ -385,9 +385,11 @@ fn a_run_whose_fix_stage_is_refused_the_most_times_is_stopped_and_fails_with_the
     assert!(is_error);
     assert!(
         text.starts_with(&format!(
-            "The new agent couldn't be set up: {} {fixes} times after its fix stage, so \
-             PolyWright stopped it. What was still wrong:\n- stages.0: no usable provider",
+            "The new agent couldn't be set up: {} {} times, the last {fixes} after its fix \
+             stage, so PolyWright stopped it. What was still wrong:\n- stages.0: no usable \
+             provider",
             crate::design_check::GAVE_UP,
+            crate::design_check::MOST_REFUSALS,
         )),
         "{text}"
     );

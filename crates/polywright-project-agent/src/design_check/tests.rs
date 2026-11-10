@@ -235,11 +235,19 @@ fn each_check_on_the_desk_is_answered_and_the_fix_stage_s_refusals_stop_the_run(
     ask("1", DESIGN_STAGE, "not json");
     ask("2", DESIGN_STAGE, "{\"id\": 3}");
     let asked = asked();
-    let refusals = unit.service.answer_designs(&desk, Some(&asked), 0);
-    assert_eq!(refusals, 0);
+    let refusals = unit
+        .service
+        .answer_designs(&desk, Some(&asked), Refusals::default());
+    let counted = |all, fixes, stopped| Refusals {
+        all,
+        fixes,
+        stopped,
+    };
+    assert_eq!(refusals, counted(2, 0, false));
     assert_eq!(answer("1")["ok"], false);
     assert_eq!(answer("2")["ok"], false);
     assert_eq!(DESIGN_REFUSALS, 2);
+    assert_eq!(MOST_REFUSALS, 4);
     assert_eq!(unit.service.refused_design(&asked.key()), None);
     // Its last refusal is kept whole for the fix stage: the design as it
     // was submitted, and every problem, a line each.
@@ -248,33 +256,37 @@ fn each_check_on_the_desk_is_answered_and_the_fix_stage_s_refusals_stop_the_run(
     // The fix stage gets its own refusals; its last stops the run.
     ask("3", FIX_STAGE, "still not json");
     let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
-    assert_eq!(refusals, 1);
+    assert_eq!(refusals, counted(3, 1, false));
     assert_eq!(region(design), "still not json");
     assert_eq!(unit.service.refused_design(&asked.key()), None);
     ask("4", FIX_STAGE, "never json");
     let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
-    assert_eq!(refusals, FIX_REFUSALS);
+    assert_eq!(refusals, counted(4, FIX_REFUSALS, true));
     // The most refusals are kept for the task's end, which fails with
     // them, saying the fix stage ran; no design passes unchecked.
     let said = unit.service.refused_design(&asked.key()).unwrap();
     assert!(
         said.starts_with(&format!(
-            "{GAVE_UP} {FIX_REFUSALS} times after its fix stage, so PolyWright stopped it. \
-             What was still wrong:\n- The answer is not a specialist definition"
+            "{GAVE_UP} 4 times, the last {FIX_REFUSALS} after its fix stage, so PolyWright \
+             stopped it. What was still wrong:\n- The answer is not a specialist definition"
         )),
         "{said}"
     );
     assert_eq!(unit.service.refused_design(&asked.key()), None, "said once");
     // Answered checks are not asked again; past the most refusals, a
-    // submission is still refused.
+    // submission is still refused, and the run is not stopped again.
     ask("5", FIX_STAGE, "still not json");
     let refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
-    assert_eq!(refusals, FIX_REFUSALS + 1);
+    assert_eq!(refusals, counted(5, FIX_REFUSALS + 1, true));
     assert_eq!(answer("5")["ok"], false);
+    assert_eq!(unit.service.refused_design(&asked.key()), None);
     // A run that wasn't asked for a design has each submission pass, and
     // keeps nothing.
     ask("6", FIX_STAGE, "not json");
-    assert_eq!(unit.service.answer_designs(&desk, None, 0), 0);
+    let none = unit
+        .service
+        .answer_designs(&desk, None, Refusals::default());
+    assert_eq!(none, Refusals::default());
     assert_eq!(answer("6"), json!({"ok": true}));
     assert_eq!(region(design), "still not json");
 }
@@ -293,7 +305,10 @@ fn a_refusal_the_desk_cannot_keep_is_still_answered() {
     let request = json!({"submission": "nope"}).to_string();
     std::fs::write(folder.join("1.request.json"), request).unwrap();
     let _trace = polywright_testkit::tracing_guard();
-    assert_eq!(unit.service.answer_designs(&desk, Some(&asked()), 0), 0);
+    let refusals = unit
+        .service
+        .answer_designs(&desk, Some(&asked()), Refusals::default());
+    assert_eq!(refusals.all, 1);
     let text = std::fs::read_to_string(folder.join("1.answer.json")).unwrap();
     let verdict: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(verdict["ok"], false);
@@ -366,4 +381,35 @@ fn a_design_making_two_kinds_one_after_another_branches_by_the_task() {
     assert!(!leads("make_character_sheets", "make_tiles"));
     assert!(leads("brief_and_style", "make_tiles"));
     assert!(leads("make_character_sheets", "deliver"));
+}
+
+#[test]
+fn a_run_whose_submissions_name_no_stage_is_still_stopped_at_the_most_refusals() {
+    // A run launched without the validator's arguments: every request
+    // reads as the design stage's, and the fix stage's count never moves.
+    let unit = Rig::new(Vec::new()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let folder = desk.dir.join(model_tools::DESIGNS_DIR);
+    std::fs::create_dir_all(&folder).unwrap();
+    let asked = asked();
+    let mut refusals = Refusals::default();
+    for at in 1..=MOST_REFUSALS {
+        assert_eq!(unit.service.refused_design(&asked.key()), None, "{at}");
+        let request = json!({"submission": "not json"}).to_string();
+        std::fs::write(folder.join(format!("{at}.request.json")), request).unwrap();
+        refusals = unit.service.answer_designs(&desk, Some(&asked), refusals);
+    }
+    assert_eq!(refusals.fixes, 0);
+    assert!(refusals.stopped);
+    // No fix stage ran, so the notice doesn't say one did.
+    let said = unit.service.refused_design(&asked.key()).unwrap();
+    assert!(
+        said.starts_with(&format!(
+            "{GAVE_UP} {MOST_REFUSALS} times, so PolyWright stopped it. What was still wrong:"
+        )),
+        "{said}"
+    );
 }

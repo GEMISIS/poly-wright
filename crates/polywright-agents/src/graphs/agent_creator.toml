@@ -160,13 +160,20 @@ regions = [
     # a region marked stable that moves breaks the cached prefix behind it.
     { name = "workflow_plan", kind = "pinned", budget = "6%", volatility = "rewritten" },
     { name = "error_report", kind = "pinned", budget = "1%", volatility = "rewritten" },
-    # The design PolyWright refused last, as submitted, and every problem it
-    # listed: what `fix_design` repairs. PolyWright fills them when it
-    # launches this graph, from the run's desk: a tool seed it adds that runs
-    # again as each stage starts, empty until a submission is refused.
-    { name = "refused_design", kind = "pinned", budget = { percent = "7%", max = 24000 }, volatility = "rewritten" },
-    { name = "design_problems", kind = "pinned", budget = "1%", volatility = "rewritten" },
-    { name = "files", kind = "compacting", budget = { percent = "22%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    # The design stage's last refused submission, as submitted, and every
+    # problem PolyWright listed for it: what `fix_design` starts from.
+    # PolyWright fills them when it launches this graph, from the run's desk:
+    # a tool seed it adds that runs again as each stage starts, so they hold
+    # what was refused before the stage began (never the fix stage's own
+    # refusals, which are in its conversation), empty until one is refused.
+    # A whole definition must fit, or Leviath drops it: the largest shipped
+    # graph as JSON, the coder's, is 55,978 bytes, about 14,000 tokens as
+    # Leviath counts them (bytes / 4), and a design adds its definition's
+    # fields around its graph. So at least what `examples` gets, and a cap
+    # well above that.
+    { name = "refused_design", kind = "pinned", budget = { percent = "12%", max = 32000 }, volatility = "rewritten" },
+    { name = "design_problems", kind = "pinned", budget = "3%", volatility = "rewritten" },
+    { name = "files", kind = "compacting", budget = { percent = "15%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
     { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
     { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
 ]
@@ -803,8 +810,9 @@ tools.
 PolyWright checks each submission before it is accepted, as it will check
 the saved agent: its repairs, the models and kinds, and Leviath's own
 validation of the graph. A refused submission comes back with every
-problem: fix them all and submit the whole corrected definition again.
-When it is accepted, you are done: end your turn with a short reply and no
+problem, and you get exactly one more reply: it must be the whole
+corrected definition, every problem fixed, submitted with submit_output,
+and nothing else. When it is accepted, you are done: end your turn with a short reply and no
 tool call. Never submit an accepted answer again."""
 
 # ─── Fixing a refused design ─────────────────────────────────────────────────
@@ -816,8 +824,8 @@ tool call. Never submit an accepted answer again."""
 #
 # Leviath ends an output stage that ran out of replies as `max_iterations`,
 # which follows only a `max_iterations` edge, and one whose inference failed
-# as `error` (then `dead_end`). The design stage has no edge it takes on a
-# normal ending, so an accepted design still ends the run there.
+# as `error`. The design stage has no edge it takes on a normal ending, so an
+# accepted design still ends the run there, and it never dead-ends.
 [[graph.edges]]
 name = "fix_design"
 from = "design"
@@ -830,21 +838,18 @@ from = "design"
 to = "fix_design"
 when = "error"
 
-[[graph.edges]]
-name = "fix_design_dead_end"
-from = "design"
-to = "fix_design"
-when = "dead_end"
-
 # Repairs exactly what PolyWright listed, on the strongest text model (the
 # `open` role) at high effort: the design is one large JSON object whose every
 # other field must come back unchanged, and what it was refused for is what
 # the design stage could not fix in two tries. Its conversation is the design
-# stage's (no reset), so the refusals are in it; `refused_design` and
-# `design_problems` carry the last one whole. It has no edge of its own: a
+# stage's (no reset), so the design stage's submissions and refusals are in
+# it, and its own follow. `refused_design` and `design_problems` hold the
+# design stage's last refusal, read as this stage starts: they are empty when
+# the design stage failed or Leviath's own schema check refused it, and they
+# never change for this stage's own refusals. It has no edge of its own: a
 # design refused twice here has PolyWright stop the run, and PolyWright's
-# redesign round, a whole new run, is the last resort. PolyWright gives it
-# the design stage's schema and check.
+# redesign round, a whole new run, is the last resort. PolyWright gives it the
+# design stage's schema and check.
 [[graph.stages]]
 name = "fix_design"
 description = "Repair exactly the problems PolyWright listed and resubmit the design"
@@ -855,18 +860,30 @@ tools = ["submit_output"]
 max_iterations = 4
 allow_complete = true
 require_output = true
-output = { format = "json", instructions = "One JSON object, and nothing else: the whole definition from `refused_design`, with only what `design_problems` names changed." }
+output = { format = "json", instructions = "One JSON object, and nothing else: the whole definition you start from, with only what its refusal names changed." }
 system_prompt = """
-PolyWright refused the specialist definition the design stage submitted.
-`refused_design` holds that definition as it was submitted, and
-`design_problems` every problem PolyWright found in it; the conversation
-holds the submissions and refusals before it. `task`, `workflow_plan`,
-`roles`, `models`, `kinds` and `examples` are what it was designed from.
+PolyWright refused a specialist definition the design stage submitted, or
+the design stage failed. `task`, `workflow_plan`, `roles`, `models`, `kinds`
+and `examples` are what it was designed from.
+
+What to start from:
+- `refused_design` holds the design stage's last refused submission and
+  `design_problems` every problem PolyWright found in it. Each begins with a
+  heading line (`--- polywright__design_refusal ---`) that is not part of
+  it: the submission is the JSON object below that line.
+- When this conversation already holds a later submission of yours and its
+  refusal, start from your latest submission instead, and fix the problems
+  its refusal lists while keeping every fix you made before.
+- When `refused_design` is empty, start from the latest submission in this
+  conversation and the problems its refusal lists (the schema check's or
+  PolyWright's).
+- When nothing was submitted at all, design the definition from
+  `workflow_plan` as the design stage would, and submit it.
 
 Fix exactly the problems listed, and nothing else:
 - Change only the fields and stages a problem names, and only as far as the
   problem asks. Keep every other field, stage, edge, region, prompt, model
-  and word identical to `refused_design`.
+  and word identical to the submission you start from.
 - Do not redesign: no new stages, no renamed ids, no rewritten prompts,
   unless a problem asks for exactly that.
 - Where a problem says what to use instead (a role in place of models, a
@@ -874,6 +891,6 @@ Fix exactly the problems listed, and nothing else:
 
 Then submit the whole corrected definition, every field of it, as one JSON
 object (submit_output). PolyWright checks it again, and a refusal lists what
-is still wrong: fix those the same way and submit again. When it is
-accepted, you are done: end your turn with a short reply and no tool call.
-Never submit an accepted answer again."""
+is still wrong: fix those in your latest submission the same way and submit
+again. When it is accepted, you are done: end your turn with a short reply
+and no tool call. Never submit an accepted answer again."""

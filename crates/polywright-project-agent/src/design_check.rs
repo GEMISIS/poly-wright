@@ -26,13 +26,13 @@
 //! [`DESIGN_REFUSALS`](polywright_agents::model_tools::DESIGN_REFUSALS)
 //! submissions, which its replies bound, and the run goes on to its fix
 //! stage ([`FIX_STAGE`]), which repairs exactly what the last refusal
-//! listed. After [`FIX_REFUSALS`] refusals there the run is stopped, and
-//! the task fails with the problems the last refusal listed
-//! ([`Service::refused_design`]).
+//! listed. After [`FIX_REFUSALS`] refusals there, or [`MOST_REFUSALS`] in
+//! all whatever stage each names, the run is stopped, and the task fails
+//! with the problems the last refusal listed ([`Service::refused_design`]).
 
 use std::sync::Arc;
 
-use polywright_agents::model_tools::FIX_STAGE;
+use polywright_agents::model_tools::{DESIGN_REFUSALS, FIX_STAGE};
 use polywright_backend::tools::{CreateSpecialistArgs, SpecialistDraft};
 use polywright_core::worker::Subject;
 use serde_json::{Value, json};
@@ -44,8 +44,33 @@ use crate::specialists::RETRY;
 
 /// How many submissions of the fix stage ([`FIX_STAGE`]) the check
 /// refuses before it stops the run and fails the task. The design stage's
-/// refusals never stop it: Leviath moves the run on to the fix stage.
+/// refusals don't count here: Leviath moves the run on to the fix stage.
 pub(crate) const FIX_REFUSALS: u32 = 2;
+
+/// How many submissions of one run the check refuses, whatever stage each
+/// says it came from, before it stops the run: the design stage's and the
+/// fix stage's. A run whose submissions name no stage (launched without
+/// the validator's arguments) is still bounded.
+pub(crate) const MOST_REFUSALS: u32 = DESIGN_REFUSALS + FIX_REFUSALS;
+
+/// The refusals one run's submissions have had so far.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Refusals {
+    /// Every refusal, whatever stage submitted.
+    pub(crate) all: u32,
+    /// The fix stage's.
+    pub(crate) fixes: u32,
+    /// Whether the run was stopped for them.
+    pub(crate) stopped: bool,
+}
+
+impl Refusals {
+    /// Whether the run has had as many refusals as it gets: [`FIX_REFUSALS`]
+    /// at its fix stage, or [`MOST_REFUSALS`] in all.
+    fn spent(&self) -> bool {
+        self.fixes >= FIX_REFUSALS || self.all >= MOST_REFUSALS
+    }
+}
 
 /// What an agent creator run was asked to design.
 #[derive(Debug, Clone)]
@@ -80,8 +105,8 @@ pub(crate) fn design_key(call: &str, id: Option<&str>) -> String {
 pub(crate) const REFUSED: &str = "PolyWright can't use this design yet. Fix every problem \
     below, then submit the whole corrected definition again:";
 
-/// What a task whose design was refused [`FIX_REFUSALS`] times after its
-/// fix stage says, before the problems.
+/// What a task whose design was refused too often says, before how often
+/// and the problems.
 pub(crate) const GAVE_UP: &str = "its design was refused";
 
 /// The problems `problems`, a line each.
@@ -105,18 +130,18 @@ fn refused(problems: &[String]) -> Value {
 
 impl Service {
     /// Answer each design check asked in `desk`, for the run asked to
-    /// design `asked`, whose fix stage's submissions were refused
-    /// `refusals` times so far; how many times they have been now. Each
-    /// refusal is kept on the desk for the fix stage to read, and the fix
-    /// stage's refusal that makes [`FIX_REFUSALS`] stops the run
-    /// ([`Service::give_up_design`]). A run with nothing asked (it wasn't
-    /// started for a design) has each submission pass.
+    /// design `asked`, whose submissions had `refusals` so far; the ones
+    /// they have had now. Each refusal is kept on the desk for the fix
+    /// stage to read, and the refusal that spends the run's (see
+    /// [`Refusals`]) stops it, once ([`Service::give_up_design`]). A run
+    /// with nothing asked (it wasn't started for a design) has each
+    /// submission pass.
     pub(crate) fn answer_designs(
         self: &Arc<Self>,
         desk: &ModelDesk,
         asked: Option<&DesignAsk>,
-        refusals: u32,
-    ) -> u32 {
+        refusals: Refusals,
+    ) -> Refusals {
         let mut refusals = refusals;
         for request in model_tools::design_requests(desk) {
             let checked = match asked {
@@ -131,24 +156,37 @@ impl Service {
             // the answer, and reads it.
             model_tools::write_refusal(desk, &request.submission, &listed(&problems));
             model_tools::write_design_answer(desk, &request.id, &refused(&problems));
-            if request.stage != FIX_STAGE {
-                continue;
-            }
-            refusals += 1;
-            if refusals == FIX_REFUSALS {
-                self.give_up_design(asked, problems);
+            refusals.all += 1;
+            refusals.fixes += u32::from(request.stage == FIX_STAGE);
+            if refusals.spent() && !refusals.stopped {
+                refusals.stopped = true;
+                self.give_up_design(asked, &refusals, &problems);
             }
         }
         refusals
     }
 
-    /// Stop the run designing `asked`, its fix stage's submissions refused
-    /// [`FIX_REFUSALS`] times, the last for `problems`: keep them for its
-    /// task's end ([`Service::refused_design`]) and stop its task.
-    fn give_up_design(self: &Arc<Self>, asked: &DesignAsk, problems: Vec<String>) {
+    /// Stop the run designing `asked`, its submissions refused as
+    /// `refusals` count, the last for `problems`: keep why for its task's
+    /// end ([`Service::refused_design`]) and stop its task.
+    fn give_up_design(
+        self: &Arc<Self>,
+        asked: &DesignAsk,
+        refusals: &Refusals,
+        problems: &[String],
+    ) {
+        let after_fix = match refusals.fixes {
+            0 => String::new(),
+            fixes => format!(", the last {fixes} after its fix stage"),
+        };
+        let why = format!(
+            "{GAVE_UP} {} times{after_fix}, so PolyWright stopped it. What was still wrong:\n{}",
+            refusals.all,
+            listed(problems)
+        );
         let task = {
             let mut state = self.state();
-            state.refused_designs.insert(asked.key(), problems);
+            state.refused_designs.insert(asked.key(), why);
             let creator = &self.catalog.agent_creator.id;
             state
                 .tasks
@@ -169,15 +207,11 @@ impl Service {
     }
 
     /// Why the design keyed `key` failed, when its run was stopped for its
-    /// refusals ([`Service::give_up_design`]): the problems its last
-    /// refusal listed. Taken, so it is said once.
+    /// refusals ([`Service::give_up_design`]): how often it was refused,
+    /// how often after its fix stage, and the problems its last refusal
+    /// listed. Taken, so it is said once.
     pub(crate) fn refused_design(&self, key: &str) -> Option<String> {
-        let problems = self.state().refused_designs.remove(key)?;
-        Some(format!(
-            "{GAVE_UP} {FIX_REFUSALS} times after its fix stage, so PolyWright stopped it. What \
-             was still wrong:\n{}",
-            listed(&problems)
-        ))
+        self.state().refused_designs.remove(key)
     }
 
     /// Whether PolyWright can use `submission`, a design of what `asked`
