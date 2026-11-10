@@ -94,7 +94,6 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
             Command::SignIn(provider.to_string()),
             Command::SignOut(provider.to_string()),
             Command::SetDefaultProvider(provider.to_string()),
-            Command::LetSpecialistsUse(provider.to_string()),
         ];
         for command in commands {
             h.send(command);
@@ -103,6 +102,11 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
             assert!(!refused.contains("Meta"));
         }
     }
+    // Letting specialists use one is refused only for a hidden provider:
+    // one the user connected in Leviath themselves is theirs to add
+    // (letting_specialists_use_a_provider_connected_only_in_leviath_appends_it).
+    h.send(Command::LetSpecialistsUse("meta".to_string()));
+    assert_eq!(h.refused(&about("meta")), UNKNOWN_PROVIDER);
     h.sync();
     assert_eq!(h.count(&|e| matches!(e, Event::Setup(_))), 0);
     assert_eq!(
@@ -606,6 +610,31 @@ fn letting_specialists_use_a_provider_appends_it_and_records_it() {
         h.count(&|e| matches!(e, Event::Notice { .. })),
         0,
         "the user asked for it: nothing more to say"
+    );
+    h.stop();
+}
+
+#[test]
+fn letting_specialists_use_a_provider_connected_only_in_leviath_appends_it() {
+    // The owner's xAI key, in Leviath but left out of its order: not one of
+    // PolyWright's providers, appended all the same in one click.
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig.backend.inner.on_append_provider(Ok(PreferenceChange {
+        standing: ProviderPreference::Preferred,
+        added: vec!["xai".to_string()],
+    }));
+    h.send(Command::LetSpecialistsUse("xai".to_string()));
+    h.setup();
+    assert_eq!(done(&mut h, "xai"), None);
+    assert!(
+        h.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::AppendProvider("xai".to_string()))
+    );
+    assert_eq!(
+        h.rig.settings.inner.load().unwrap().preferred_by_polywright,
+        ["xai"]
     );
     h.stop();
 }
