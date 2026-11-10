@@ -304,7 +304,7 @@ async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
     assert_eq!(
         backend.share_key("openrouter".into(), key()).await,
         Ok(PreferenceChange {
-            standing: polywright_core::setup::ProviderPreference::Preferred { made_default: true },
+            standing: polywright_core::setup::ProviderPreference::Preferred,
             added: names(&["openrouter"]),
         })
     );
@@ -382,9 +382,7 @@ async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server
             .prefer_provider("openrouter".into(), Vec::new())
             .await,
         Ok(PreferenceChange {
-            standing: polywright_core::setup::ProviderPreference::Preferred {
-                made_default: false
-            },
+            standing: polywright_core::setup::ProviderPreference::Preferred,
             added: names(&["openrouter"]),
         })
     );

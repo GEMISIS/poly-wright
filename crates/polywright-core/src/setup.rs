@@ -142,14 +142,9 @@ pub enum ProviderPreference {
     /// Leviath has no key for the provider, or has it turned off: there is
     /// nothing for specialists to use yet.
     NotSetUp,
-    /// It is in the preference, so specialists can run on it.
-    Preferred {
-        /// Whether PolyWright just made it Leviath's default provider,
-        /// because it was the only provider set up and nothing else was
-        /// preferred.
-        #[serde(default)]
-        made_default: bool,
-    },
+    /// It is in the preference, whatever its place, so specialists can
+    /// run on it. Older reports' `made_default` is ignored.
+    Preferred,
     /// It is set up, but the preference leaves it out, so a bare model name
     /// never lands on it.
     LeftOut {
@@ -169,9 +164,7 @@ impl ProviderPreference {
         if !set_up {
             Self::NotSetUp
         } else if preference.iter().any(|name| name == provider) {
-            Self::Preferred {
-                made_default: false,
-            }
+            Self::Preferred
         } else {
             Self::LeftOut {
                 preference: preference.to_vec(),
@@ -184,7 +177,7 @@ impl ProviderPreference {
     pub fn left_out(&self) -> Option<&[String]> {
         match self {
             Self::LeftOut { preference } => Some(preference),
-            Self::Unknown | Self::NotSetUp | Self::Preferred { .. } => None,
+            Self::Unknown | Self::NotSetUp | Self::Preferred => None,
         }
     }
 }
@@ -197,7 +190,7 @@ pub struct PreferenceChange {
     /// The providers PolyWright put into the preference in this change,
     /// which the caller records in
     /// [`UserSettings::preferred_by_polywright`](crate::settings::UserSettings::preferred_by_polywright)
-    /// so a later change may reorder them, and only them.
+    /// so a later forget takes out only what PolyWright added.
     pub added: Vec<String>,
 }
 
@@ -209,26 +202,6 @@ impl PreferenceChange {
             added: Vec::new(),
         }
     }
-
-    /// Whether PolyWright filled the default provider in this change: the
-    /// first fill of an empty preference.
-    pub fn filled_default(&self) -> bool {
-        self.standing == ProviderPreference::Preferred { made_default: true }
-    }
-}
-
-/// What taking a provider out of Leviath's provider preference came to,
-/// decided from Leviath's state after its key or sign-in was taken away.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct Withdrawal {
-    /// The provider is gone from Leviath (no key from any source, not
-    /// signed in), so it left the preference. `false` when Leviath can
-    /// still use it, such as a key an environment variable gives, and
-    /// nothing changed.
-    pub removed: bool,
-    /// The provider PolyWright made the default in its place, which the
-    /// caller records as PolyWright's.
-    pub promoted: Option<String>,
 }
 
 /// Everything the Setup panel shows.
@@ -365,9 +338,7 @@ mod tests {
             specialists: vec![SpecialistStanding {
                 provider: "codex".to_string(),
                 name: "ChatGPT (OpenAI)".to_string(),
-                standing: ProviderPreference::Preferred {
-                    made_default: false,
-                },
+                standing: ProviderPreference::Preferred,
             }],
         }
     }
@@ -438,12 +409,6 @@ mod tests {
         let change = PreferenceChange::unchanged(ProviderPreference::NotSetUp);
         assert_eq!(change.standing, ProviderPreference::NotSetUp);
         assert!(change.added.is_empty());
-        assert!(!change.filled_default());
-        let filled = PreferenceChange {
-            standing: ProviderPreference::Preferred { made_default: true },
-            ..change
-        };
-        assert!(filled.filled_default());
     }
 
     #[test]
@@ -495,9 +460,7 @@ mod tests {
         let providers = [provider("anthropic", true), provider("meta", true)];
         assert_eq!(
             ProviderPreference::of("meta", &providers, &names(&["anthropic", "meta"])),
-            ProviderPreference::Preferred {
-                made_default: false
-            }
+            ProviderPreference::Preferred
         );
     }
 
@@ -528,7 +491,7 @@ mod tests {
         for nothing in [
             ProviderPreference::NotSetUp,
             ProviderPreference::Unknown,
-            ProviderPreference::Preferred { made_default: true },
+            ProviderPreference::Preferred,
         ] {
             assert_eq!(nothing.left_out(), None);
         }
@@ -536,18 +499,17 @@ mod tests {
 
     #[test]
     fn a_preference_reads_as_its_state() {
-        let made = ProviderPreference::Preferred { made_default: true };
-        let json = serde_json::to_value(&made).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({ "state": "preferred", "made_default": true })
-        );
-        let old = serde_json::json!({ "state": "preferred" });
-        assert_eq!(
-            serde_json::from_value::<ProviderPreference>(old).unwrap(),
-            ProviderPreference::Preferred {
-                made_default: false
-            }
-        );
+        let json = serde_json::to_value(ProviderPreference::Preferred).unwrap();
+        assert_eq!(json, serde_json::json!({ "state": "preferred" }));
+        for old in [
+            serde_json::json!({ "state": "preferred" }),
+            serde_json::json!({ "state": "preferred", "made_default": true }),
+        ] {
+            assert_eq!(
+                serde_json::from_value::<ProviderPreference>(old).unwrap(),
+                ProviderPreference::Preferred,
+                "an older report's made_default is ignored"
+            );
+        }
     }
 }

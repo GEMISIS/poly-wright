@@ -15,7 +15,7 @@ use leviath_core::mime::registry::MimeRow;
 use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ProviderState};
-use polywright_core::setup::{PreferenceChange, Withdrawal};
+use polywright_core::setup::PreferenceChange;
 
 use crate::admin::{AdminSession, Need};
 use crate::catalog::{self, Written};
@@ -58,8 +58,8 @@ impl LeviathBackend {
     }
 
     /// [`polywright_backend::Backend::share_key`], before its key is masked
-    /// out of any error: the key is written and an empty preference filled
-    /// in one settings session, then the catalog is refreshed.
+    /// out of any error: the key is written and the provider added to the
+    /// end of the provider order in one settings session, then the catalog is refreshed.
     pub(crate) async fn share_provider_key(
         &self,
         provider: &str,
@@ -98,39 +98,20 @@ impl LeviathBackend {
         }
     }
 
-    /// [`polywright_backend::Backend::prefer_provider`].
-    pub(crate) async fn prefer(
-        &self,
-        provider: &str,
-        by_polywright: &[String],
-    ) -> Result<PreferenceChange, BackendError> {
+    /// [`polywright_backend::Backend::append_provider`].
+    pub(crate) async fn append(&self, provider: &str) -> Result<PreferenceChange, BackendError> {
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
-        let preferred =
-            preference::prefer(session.client(), provider, by_polywright, timeout).await;
+        let appended = preference::append(session.client(), provider, timeout).await;
         session.close().await;
-        preferred
-    }
-
-    /// [`polywright_backend::Backend::fill_default`].
-    pub(crate) async fn fill(&self, provider: &str) -> Result<PreferenceChange, BackendError> {
-        let session = self.admin().await?;
-        let timeout = self.parts.timings.request;
-        let filled = preference::fill_default(session.client(), provider, timeout).await;
-        session.close().await;
-        filled
+        appended
     }
 
     /// [`polywright_backend::Backend::withdraw_provider`].
-    pub(crate) async fn unprefer(
-        &self,
-        provider: &str,
-        own_default: Option<&[String]>,
-    ) -> Result<Withdrawal, BackendError> {
+    pub(crate) async fn unprefer(&self, provider: &str) -> Result<bool, BackendError> {
         let session = self.admin().await?;
         let timeout = self.parts.timings.request;
-        let withdrawn =
-            preference::withdraw(session.client(), provider, own_default, timeout).await;
+        let withdrawn = preference::withdraw(session.client(), provider, timeout).await;
         session.close().await;
         withdrawn
     }

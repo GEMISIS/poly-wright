@@ -9,9 +9,7 @@ use crate::capability::ProviderAuth;
 use crate::provider_view;
 use crate::providers::{self, ProviderEntry};
 use crate::secret::Secret;
-use crate::setup::{
-    BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange, Withdrawal,
-};
+use crate::setup::{BackendStatus, LEVIATH_OUTDATED, LEVIATH_UPDATE_REMEDY, PreferenceChange};
 
 /// Why a provider command names a provider PolyWright does not offer.
 pub const UNKNOWN_PROVIDER: &str =
@@ -115,38 +113,12 @@ pub fn let_specialists_use(name: &str) -> String {
     format!("Let specialists use {name}")
 }
 
-/// What letting specialists use the provider called `name` asks first: it
-/// changes the user's Leviath setup, a one-way door.
-pub fn let_specialists_use_confirm(name: &str) -> String {
-    format!(
-        "This adds {name} to the end of your Leviath provider preference, so the providers you \
-         already put first still come first wherever they serve a model. It changes your \
-         Leviath setup, which PolyWright can’t undo for you."
-    )
-}
-
 /// Why specialists cannot use the connected provider called `name` yet.
 pub fn specialists_left_out(name: &str) -> String {
     format!(
-        "Specialists can’t use {name} yet: Leviath only runs them on the providers it prefers, \
-         and {name} isn’t one of them."
+        "Specialists can’t use {name} yet: it isn’t in your Leviath provider list. Adding it \
+         puts it last, so your other providers still come first."
     )
-}
-
-/// What is said when PolyWright filled Leviath's empty provider preference
-/// with `added`, or `None` when it added nothing shown or did not fill one
-/// (it added to a preference that was already there). True whenever a fill
-/// happened: Leviath had no preference before.
-pub fn filled_notice(change: &PreferenceChange) -> Option<String> {
-    let name = change
-        .filled_default()
-        .then_some(change)?
-        .added
-        .iter()
-        .find_map(|id| providers::display_name(id))?;
-    Some(format!(
-        "Specialists will use {name}, since Leviath had no provider preference yet."
-    ))
 }
 
 /// Why Leviath did not take a provider change.
@@ -207,35 +179,24 @@ pub trait ProviderOps {
     /// installed, new enough and its daemon this `lev`'s build. It need not
     /// be ready: a Leviath with no provider gets its first one this way.
     fn leviath_can_serve(&self) -> bool;
-    /// Give Leviath `key` for `provider`, filling an empty preference.
+    /// Give Leviath `key` for `provider`, adding it to the end of the
+    /// provider order unless it is already there.
     fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, LeviathError>;
     /// Keep `key` for `provider` in PolyWright's own item.
     fn store_own(&self, provider: &str, key: &Secret) -> Result<(), String>;
     /// The key PolyWright's own item keeps for `provider` when Leviath holds
     /// none for it, or `None`.
     fn own_only_key(&self, provider: &str) -> Option<Secret>;
-    /// Record what giving Leviath a key added to its preference.
+    /// Record what giving Leviath a key added to its provider order.
     fn took(&self, change: &PreferenceChange);
-    /// What PolyWright has put into Leviath's preference so far, as
+    /// What PolyWright has added to Leviath's provider order so far, as
     /// recorded.
     fn by_polywright(&self) -> Vec<String>;
-    /// Add `provider` to Leviath's preference after every entry PolyWright
-    /// did not add; `by_polywright` is what it added before.
-    fn prefer(
-        &self,
-        provider: &str,
-        by_polywright: &[String],
-    ) -> Result<PreferenceChange, LeviathError>;
-    /// Take `provider` out of Leviath's preference when Leviath can no
-    /// longer use it; when it was the default and PolyWright filled it (as
-    /// recorded, see [`UserSettings::own_default_for`](crate::settings::UserSettings::own_default_for)), the default moves
-    /// to the best provider PolyWright added that is left, and stays when
-    /// there is none. What it came to.
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError>;
-    /// Record what `withdrawal` of `provider` came to: it left the
-    /// preference, and the default moved to a provider PolyWright added,
-    /// in one save.
-    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal);
+    /// Take `provider` out of Leviath's provider order when Leviath can no
+    /// longer use it. Whether it is gone from Leviath.
+    fn withdraw(&self, provider: &str) -> Result<bool, LeviathError>;
+    /// Record that `provider`, gone from Leviath, left the provider order.
+    fn withdrawn(&self, provider: &str);
     /// Remember `status` as Leviath's until it is checked again.
     fn remember(&self, status: BackendStatus);
     /// Check Leviath again, and remember what it says.
@@ -263,61 +224,21 @@ pub fn refusal_text(ops: &dyn ProviderOps, error: &LeviathError, otherwise: Stri
     }
 }
 
-/// Whether `change` left its provider out of a preference that holds only
-/// providers PolyWright put there (`by_polywright`). Then there is no
-/// preference of the user's to keep, so PolyWright adds the provider
-/// itself, by tier, without asking: OpenRouter's key and then a ChatGPT
-/// sign-in end as `["openrouter", "codex"]` either way round. A preference
-/// with any entry the user put there is theirs, and is only added to once
-/// they confirm.
-pub fn only_ours(change: &PreferenceChange, by_polywright: &[String]) -> bool {
-    change.standing.left_out().is_some_and(|preference| {
-        !preference.is_empty() && preference.iter().all(|name| by_polywright.contains(name))
-    })
-}
-
-/// Record what a change to Leviath's preference about `provider` added,
-/// and, when it left `provider` out of a preference that is PolyWright's
-/// alone ([`only_ours`]), add it there too, best first by tier, and record
-/// that. What the preference came to for `provider`; a refusal of the
-/// addition is only logged (and remembered, when Leviath is too old).
-pub fn settle(ops: &dyn ProviderOps, provider: &str, change: PreferenceChange) -> PreferenceChange {
-    ops.took(&change);
-    let ours = ops.by_polywright();
-    if !only_ours(&change, &ours) {
-        return change;
-    }
-    match ops.prefer(provider, &ours) {
-        Ok(added) => {
-            ops.took(&added);
-            added
-        }
-        Err(error) => {
-            tracing::warn!(provider, %error, "Leviath did not add a provider to PolyWright's own preference");
-            note_refusal(ops, &error);
-            change
-        }
-    }
-}
-
 /// After an attempt to take `provider`'s key or sign-in away from
-/// Leviath, whether or not it reported success: when PolyWright put it in
-/// the preference and Leviath, read now, can no longer use it, take it
-/// back out (the default moving to the best provider left) and record
-/// that, the provider promoted to default as the one PolyWright filled it
-/// with, among those it added (with none, the default stays: Leviath cannot
-/// leave it unset); a default the user or Leviath set stays; so bare
-/// model names never wait on a provider that is gone, and a later change
-/// may move what PolyWright wrote. One Leviath can still use (a key an
-/// environment variable gives, a copy Leviath kept) stays where it is, and
-/// one the user put there is left alone. A refusal is only logged (and
-/// remembered, when Leviath is too old).
+/// Leviath, whether or not it reported success: when PolyWright added it to
+/// the provider order and Leviath, read now, can no longer use it, take it
+/// back out and drop it from the record, so bare model names never wait on
+/// a provider that is gone. One Leviath can still use (a key an environment
+/// variable gives, a copy Leviath kept) stays where it is, and one the user
+/// put there is left alone. The default provider is never touched. A
+/// refusal is only logged (and remembered, when Leviath is too old).
 pub fn withdraw(ops: &dyn ProviderOps, provider: &str) {
     if !ops.by_polywright().iter().any(|name| name == provider) {
         return;
     }
     match ops.withdraw(provider) {
-        Ok(withdrawal) => ops.withdrawn(provider, &withdrawal),
+        Ok(true) => ops.withdrawn(provider),
+        Ok(false) => {}
         Err(error) => {
             tracing::warn!(provider, %error, "Leviath kept a provider in its preference");
             note_refusal(ops, &error);
@@ -345,7 +266,7 @@ pub fn offer_own_keys(ops: &dyn ProviderOps, except: Option<&str>) -> bool {
         };
         match ops.share_key(entry.id, &key) {
             Ok(change) => {
-                settle(ops, entry.id, change);
+                ops.took(&change);
                 took = true;
             }
             Err(error) => {
@@ -368,7 +289,7 @@ pub fn offer_and_recheck(ops: &dyn ProviderOps, except: Option<&str>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyStored {
     /// Leviath keeps it, in its own store, with what it added to the
-    /// preference.
+    /// provider order.
     InLeviath(PreferenceChange),
     /// PolyWright keeps it, in its own item: Leviath could not serve, or it
     /// refused the key (why, then).
@@ -453,14 +374,17 @@ pub fn store_key(ops: &dyn ProviderOps, provider: &str, key: &Secret) -> KeyStor
 /// The StoreProviderKey command after its key was checked: first give
 /// Leviath every other provider's key only PolyWright keeps (never
 /// `provider`'s old one, which the new key replaces), then store the new
-/// key ([`store_key`]), recording what Leviath added (and adding it to a
-/// preference that is PolyWright's alone, [`settle`]) and remembering a
+/// key ([`store_key`]), recording what Leviath added to the provider order
+/// and remembering a
 /// Leviath too old for it; Leviath is checked again once at the end, when
 /// it took anything.
 pub fn store_new_key(ops: &dyn ProviderOps, provider: &str, key: &Secret) -> KeyStored {
     let others = offer_own_keys(ops, Some(provider));
     let stored = match store_key(ops, provider, key) {
-        KeyStored::InLeviath(change) => KeyStored::InLeviath(settle(ops, provider, change)),
+        KeyStored::InLeviath(change) => {
+            ops.took(&change);
+            KeyStored::InLeviath(change)
+        }
         other => other,
     };
     for error in stored.errors() {

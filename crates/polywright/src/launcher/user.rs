@@ -19,7 +19,7 @@ use polywright_core::decision::AutonomyLevel;
 use polywright_core::provider_commands::{self as commands, KeyStored, LeviathError, ProviderOps};
 use polywright_core::provider_view::{self, LeviathView};
 use polywright_core::settings::UserSettings;
-use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
+use polywright_core::setup::{BackendStatus, PreferenceChange, ProviderPreference};
 use polywright_core::{LauncherEvent, LauncherSubject, Secret, UserSetup};
 
 use super::{Launcher, refused};
@@ -40,35 +40,23 @@ pub trait ProviderSettings: Send + Sync {
     /// Every provider Leviath knows, its preference, and each sign-in's
     /// state, without changing anything.
     fn read(&self) -> Result<LeviathView, String>;
-    /// Give Leviath `key` for `provider`, filling an empty preference.
+    /// Give Leviath `key` for `provider`, adding it to the end of the
+    /// provider order unless it is already there.
     fn share_key(&self, provider: &str, key: &Secret) -> Result<PreferenceChange, LeviathError>;
-    /// Fill an empty preference with `provider`, when it is the only kind
-    /// of provider set up.
-    fn fill_default(&self, provider: &str) -> Result<PreferenceChange, LeviathError>;
-    /// Add `provider` to the preference after every entry PolyWright did
-    /// not add; `by_polywright` is what it added before.
-    fn prefer(
-        &self,
-        provider: &str,
-        by_polywright: &[String],
-    ) -> Result<PreferenceChange, LeviathError>;
+    /// Add `provider` to the end of the provider order, unless it is
+    /// already anywhere in it or is not set up.
+    fn append(&self, provider: &str) -> Result<PreferenceChange, LeviathError>;
     /// Sign in to `provider` in the browser: hand its page to `open` as
-    /// soon as there is one, and, once the grant is in, fill an empty
-    /// preference with it in the same settings session.
+    /// soon as there is one, and, once the grant is in, add it to the end
+    /// of the provider order in the same settings session.
     fn sign_in(
         &self,
         provider: &str,
         open: &dyn Fn(String),
     ) -> Result<PreferenceChange, LeviathError>;
-    /// Take `provider` out of the preference when Leviath can no longer
-    /// use it; when it was the default and PolyWright filled it
-    /// (`own_default` holds what it added), the default moves to the best
-    /// of those left, and stays when there is none. What it came to.
-    fn withdraw(
-        &self,
-        provider: &str,
-        own_default: Option<&[String]>,
-    ) -> Result<Withdrawal, LeviathError>;
+    /// Take `provider` out of the provider order when Leviath can no
+    /// longer use it. Whether it is gone from Leviath.
+    fn withdraw(&self, provider: &str) -> Result<bool, LeviathError>;
     /// Forget `provider`'s sign-in.
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError>;
     /// Take `provider`'s key out of Leviath's settings.
@@ -122,23 +110,13 @@ impl ProviderOps for LauncherOps<'_> {
         self.0.settings_or_default().preferred_by_polywright
     }
 
-    fn prefer(
-        &self,
-        provider: &str,
-        by_polywright: &[String],
-    ) -> Result<PreferenceChange, LeviathError> {
-        self.0.parts.providers.prefer(provider, by_polywright)
+    fn withdraw(&self, provider: &str) -> Result<bool, LeviathError> {
+        self.0.parts.providers.withdraw(provider)
     }
 
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
-        let own_default = self.0.settings_or_default().own_default_for(provider);
-        let providers = &self.0.parts.providers;
-        providers.withdraw(provider, own_default.as_deref())
-    }
-
-    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal) {
+    fn withdrawn(&self, provider: &str) {
         self.0
-            .record(&mut |settings| settings.record_withdrawal(provider, withdrawal));
+            .record(&mut |settings| settings.drop_preferred(provider));
     }
 
     fn remember(&self, status: BackendStatus) {
@@ -250,7 +228,7 @@ impl Launcher {
 
     /// Record what PolyWright put into Leviath's provider preference.
     fn took(&self, change: &PreferenceChange) {
-        self.record(&mut |settings| settings.record_change(change));
+        self.record(&mut |settings| settings.record_preferred(&change.added));
     }
 
     /// Save the settings as `change` leaves them, when it says they
@@ -284,27 +262,24 @@ impl Launcher {
         }])
     }
 
-    /// The user confirmed letting specialists use `provider`: add it to
-    /// Leviath's provider preference after every entry PolyWright did not
-    /// add, and report, with a refusal about the provider when Leviath did
-    /// not take it.
+    /// The user asked to let specialists use `provider`, connected but not
+    /// in Leviath's provider order: add it to the end, and report, with a
+    /// refusal about the provider when Leviath did not take it.
     pub(super) fn let_specialists_use(&self, provider: &str) -> Vec<LauncherEvent> {
         if let Err(refusal) = or_refuse(commands::offered(provider), provider) {
             return refusal;
         }
         commands::offer_and_recheck(&LauncherOps(self), None);
-        self.prefer(provider)
-    }
-
-    /// Add `provider` to Leviath's provider preference, and report, with a
-    /// refusal about it when Leviath did not take it.
-    fn prefer(&self, provider: &str) -> Vec<LauncherEvent> {
-        let ours = self.settings_or_default().preferred_by_polywright;
-        match self.parts.providers.prefer(provider, &ours) {
-            Ok(change) => {
+        match self.parts.providers.append(provider) {
+            Ok(change) if change.standing == ProviderPreference::Preferred => {
                 self.took(&change);
                 self.recheck();
                 self.done(provider, None)
+            }
+            Ok(change) => {
+                tracing::warn!(standing = ?change.standing, "Leviath had nothing to add");
+                let message = commands::not_preferred(provider);
+                self.report_after(vec![refused(about(provider), message)])
             }
             Err(error) => {
                 tracing::warn!(%error, "Leviath did not let specialists use a provider");
@@ -370,8 +345,8 @@ impl Launcher {
     }
 
     /// Sign in to `provider` in the browser: its page goes to `early` at
-    /// once, and the report follows once the grant is in and an empty
-    /// preference was filled, in one settings session.
+    /// once, and the report follows once the grant is in and the provider
+    /// was added to the end of the provider order, in one settings session.
     pub(super) fn sign_in(
         &self,
         provider: &str,
@@ -385,7 +360,7 @@ impl Launcher {
         let open = |url: String| early(LauncherEvent::OpenInBrowser { url });
         match self.parts.providers.sign_in(provider, &open) {
             Ok(change) => {
-                commands::settle(&LauncherOps(self), provider, change);
+                self.took(&change);
                 self.recheck();
                 self.done(provider, None)
             }
@@ -420,8 +395,9 @@ impl Launcher {
     }
 
     /// Run the Project Agent on `provider` from now on, and, when the task
-    /// runner can serve, give it the keys only PolyWright keeps and fill an
-    /// empty preference with `provider`, checking it again when either took.
+    /// runner can serve, give it the keys only PolyWright keeps and add
+    /// `provider` to the end of the provider order unless it is already
+    /// there, checking it again when either took.
     pub(super) fn set_default_provider(&self, provider: &str) -> Vec<LauncherEvent> {
         if let Err(refusal) = or_refuse(commands::offered(provider), provider) {
             return refusal;
@@ -433,13 +409,13 @@ impl Launcher {
         }
         if self.runner_serves() {
             let offered = commands::offer_own_keys(&LauncherOps(self), None);
-            let filled = match self.parts.providers.fill_default(provider) {
+            let filled = match self.parts.providers.append(provider) {
                 Ok(change) => {
-                    commands::settle(&LauncherOps(self), provider, change);
+                    self.took(&change);
                     true
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "the preference was not filled");
+                    tracing::warn!(%error, "the provider was not added to the order");
                     commands::note_refusal(&LauncherOps(self), &error);
                     false
                 }

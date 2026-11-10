@@ -26,7 +26,7 @@ use polywright_backend::{
 };
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
-use polywright_core::setup::{PreferenceChange, Withdrawal};
+use polywright_core::setup::PreferenceChange;
 use polywright_core::task::TaskStatus;
 use polywright_core::{MessageDelivery, Secret, TaskId};
 use serde_json::json;
@@ -78,10 +78,10 @@ pub use inputs::spawn_inputs;
 pub use isolate::Isolation;
 pub use rage::{Rage, rage, rage_now};
 pub use user::{
-    connect, connect_now, fill_default, fill_default_now, forget_key, forget_key_now, prefer_now,
-    prefer_provider, provider_states, provider_states_now, read_preference, read_preference_now,
-    read_providers, read_providers_now, share_key, share_key_now, sign_out, sign_out_now,
-    stop_daemon, stop_daemon_now, withdraw_now, withdraw_provider,
+    append_now, append_provider, connect, connect_now, forget_key, forget_key_now, provider_states,
+    provider_states_now, read_preference, read_preference_now, read_providers, read_providers_now,
+    share_key, share_key_now, sign_out, sign_out_now, stop_daemon, stop_daemon_now, withdraw_now,
+    withdraw_provider,
 };
 
 /// How to reach Leviath for one project window.
@@ -737,27 +737,15 @@ impl Backend for LeviathBackend {
         })
     }
 
-    fn fill_default(
+    fn append_provider(
         &self,
         provider: String,
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
-        Box::pin(async move { self.fill(&provider).await })
+        Box::pin(async move { self.append(&provider).await })
     }
 
-    fn prefer_provider(
-        &self,
-        provider: String,
-        by_polywright: Vec<String>,
-    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
-        Box::pin(async move { self.prefer(&provider, &by_polywright).await })
-    }
-
-    fn withdraw_provider(
-        &self,
-        provider: String,
-        own_default: Option<Vec<String>>,
-    ) -> BoxFuture<'_, Result<Withdrawal, BackendError>> {
-        Box::pin(async move { self.unprefer(&provider, own_default.as_deref()).await })
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<bool, BackendError>> {
+        Box::pin(async move { self.unprefer(&provider).await })
     }
 
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {

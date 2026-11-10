@@ -36,9 +36,7 @@
 
 use eframe::egui::{self, Align, Layout, Margin, OpenUrl, Rect, Response, Ui, Vec2, vec2};
 use polywright_core::Command;
-use polywright_core::provider_commands::{
-    let_specialists_use, let_specialists_use_confirm, specialists_left_out,
-};
+use polywright_core::provider_commands::specialists_left_out;
 use polywright_core::providers;
 use polywright_core::setup::{BackendStatus, SetupReport};
 
@@ -218,15 +216,11 @@ impl Item {
                     confirm: "Make it a repository".to_string(),
                 },
             )),
-            Self::Specialists(id) => Some((
-                Confirm::Prefer(id.to_string()),
-                Ask {
-                    title: format!("Let specialists use {}?", name_of(id)),
-                    body: let_specialists_use_confirm(name_of(id)),
-                    confirm: let_specialists_use(name_of(id)),
-                },
-            )),
-            Self::Model | Self::TaskRunner | Self::ProjectConfig | Self::Agents => None,
+            Self::Model
+            | Self::TaskRunner
+            | Self::ProjectConfig
+            | Self::Specialists(_)
+            | Self::Agents => None,
         }
     }
 }
@@ -649,8 +643,8 @@ fn row_action(
 }
 
 /// Take `item`'s action when `response` was clicked: a one-way door
-/// (making the folder a repository, letting specialists use a provider) asks
-/// first, in a popover under the control.
+/// (making the folder a repository) asks first, in a popover under the
+/// control.
 fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Option<Item>) {
     let Some((step, words)) = item.confirmation() else {
         if response.clicked() {

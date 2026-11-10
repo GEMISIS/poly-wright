@@ -448,9 +448,7 @@ async fn capability_methods_find_nothing_and_succeed_until_scripted() {
         backend.connect(how.clone(), key.clone()).await,
         Ok(ConnectOutcome::Done)
     );
-    let preferred = Ok(PreferenceChange::unchanged(ProviderPreference::Preferred {
-        made_default: false,
-    }));
+    let preferred = Ok(PreferenceChange::unchanged(ProviderPreference::Preferred));
     let or_key = Secret::new("sk-or".to_string());
     assert_eq!(
         backend
@@ -702,7 +700,7 @@ async fn capability_answers_play_in_order_and_the_last_repeats() {
 
 fn made_default() -> PreferenceChange {
     PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec!["openrouter".to_string()],
     }
 }

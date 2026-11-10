@@ -59,7 +59,7 @@ fn shares(h: &Harness) -> usize {
 
 fn made_default(provider: &str) -> PreferenceChange {
     PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec![provider.to_string()],
     }
 }
@@ -427,7 +427,7 @@ fn a_browser_sign_in_opens_its_page_and_reports_once_the_grant_lands() {
         .on_provider_states(Ok(vec![codex(false)]))
         .on_provider_states(Ok(vec![codex(true)]));
     unit.rig.backend.inner.on_fill_default(Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec!["codex".to_string()],
     }));
     unit.service.handle(Command::SignIn("codex".to_string()));
@@ -582,9 +582,7 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
     });
     let mut h = rig.start();
     h.rig.backend.inner.on_prefer_provider(Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred {
-            made_default: false,
-        },
+        standing: ProviderPreference::Preferred,
         added: vec!["codex".to_string()],
     }));
     h.send(Command::LetSpecialistsUse("codex".to_string()));
@@ -651,9 +649,7 @@ fn left_out_of(preference: &[&str]) -> Result<PreferenceChange, BackendError> {
 
 fn joined(provider: &str) -> Result<PreferenceChange, BackendError> {
     Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred {
-            made_default: false,
-        },
+        standing: ProviderPreference::Preferred,
         added: vec![provider.to_string()],
     })
 }

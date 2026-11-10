@@ -100,7 +100,7 @@ async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed()
     assert_eq!(
         share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await,
         Ok(PreferenceChange {
-            standing: ProviderPreference::Preferred { made_default: true },
+            standing: ProviderPreference::Preferred,
             added: names(&["openrouter"]),
         }),
         "a fresh home gets the provider as its default"
@@ -154,9 +154,7 @@ async fn letting_specialists_use_a_provider_puts_it_after_the_user_s_own() {
     assert_eq!(
         prefer_provider(lev(), &rig.parts(fast()), "openrouter", &names(&["codex"])).await,
         Ok(PreferenceChange {
-            standing: ProviderPreference::Preferred {
-                made_default: false
-            },
+            standing: ProviderPreference::Preferred,
             added: names(&["openrouter"]),
         })
     );

@@ -252,17 +252,8 @@ impl launcher::ProviderSettings for LeviathSettings {
         polywright_leviath::share_key_now(&self.parts(), provider, key).map_err(LeviathError::from)
     }
 
-    fn fill_default(&self, provider: &str) -> Result<PreferenceChange, LeviathError> {
-        polywright_leviath::fill_default_now(&self.parts(), provider).map_err(LeviathError::from)
-    }
-
-    fn prefer(
-        &self,
-        provider: &str,
-        by_polywright: &[String],
-    ) -> Result<PreferenceChange, LeviathError> {
-        polywright_leviath::prefer_now(&self.parts(), provider, by_polywright)
-            .map_err(LeviathError::from)
+    fn append(&self, provider: &str) -> Result<PreferenceChange, LeviathError> {
+        polywright_leviath::append_now(&self.parts(), provider).map_err(LeviathError::from)
     }
 
     fn sign_in(
@@ -276,13 +267,8 @@ impl launcher::ProviderSettings for LeviathSettings {
         polywright_leviath::connect_now(&self.parts(), &how, None, open).map_err(LeviathError::from)
     }
 
-    fn withdraw(
-        &self,
-        provider: &str,
-        own_default: Option<&[String]>,
-    ) -> Result<polywright_core::setup::Withdrawal, LeviathError> {
-        polywright_leviath::withdraw_now(&self.parts(), provider, own_default)
-            .map_err(LeviathError::from)
+    fn withdraw(&self, provider: &str) -> Result<bool, LeviathError> {
+        polywright_leviath::withdraw_now(&self.parts(), provider).map_err(LeviathError::from)
     }
 
     fn sign_out(&self, provider: &str) -> Result<(), LeviathError> {

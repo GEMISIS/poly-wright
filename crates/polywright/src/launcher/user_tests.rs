@@ -248,9 +248,7 @@ impl ProviderSettings for FakeLeviath {
 }
 
 fn preferred() -> ProviderPreference {
-    ProviderPreference::Preferred {
-        made_default: false,
-    }
+    ProviderPreference::Preferred
 }
 
 fn left_out() -> ProviderPreference {
@@ -261,7 +259,7 @@ fn left_out() -> ProviderPreference {
 
 fn added(provider: &str) -> Result<PreferenceChange, LeviathError> {
     Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec![provider.to_string()],
     })
 }
@@ -1318,7 +1316,7 @@ fn a_default_set_after_polywright_filled_one_is_not_polywright_s_to_move() {
 fn filling_the_default_is_recorded_when_a_key_is_stored() {
     let leviath = Arc::new(FakeLeviath {
         share: Ok(PreferenceChange {
-            standing: ProviderPreference::Preferred { made_default: true },
+            standing: ProviderPreference::Preferred,
             added: vec!["openrouter".to_string()],
         }),
         ..FakeLeviath::default()

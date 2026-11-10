@@ -419,7 +419,7 @@ fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
     for preference in [
         ProviderPreference::Unknown,
         ProviderPreference::NotSetUp,
-        ProviderPreference::Preferred { made_default: true },
+        ProviderPreference::Preferred,
     ] {
         let mut standing = openrouter_left_out();
         standing.standing = preference;

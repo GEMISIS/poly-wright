@@ -57,9 +57,7 @@ fn writes(mock: &Mock) -> Vec<Value> {
 }
 
 fn preferred() -> ProviderPreference {
-    ProviderPreference::Preferred {
-        made_default: false,
-    }
+    ProviderPreference::Preferred
 }
 
 fn names(names: &[&str]) -> Vec<String> {
@@ -243,10 +241,7 @@ async fn a_fresh_home_gets_the_shared_provider_as_its_default() {
     let key = Secret::new("sk-secret-123".into());
     assert_eq!(
         share(&client, "openrouter", &key, T).await,
-        Ok(added(
-            ProviderPreference::Preferred { made_default: true },
-            &["openrouter"]
-        ))
+        Ok(added(ProviderPreference::Preferred, &["openrouter"]))
     );
     assert_eq!(
         writes(&mock),
@@ -267,10 +262,7 @@ async fn filling_makes_the_provider_asked_about_the_default() {
     .on("PolywrightUpdateConfig", updated());
     assert_eq!(
         fill_default(&client, "codex", T).await,
-        Ok(added(
-            ProviderPreference::Preferred { made_default: true },
-            &["codex"]
-        ))
+        Ok(added(ProviderPreference::Preferred, &["codex"]))
     );
     assert_eq!(
         writes(&mock),

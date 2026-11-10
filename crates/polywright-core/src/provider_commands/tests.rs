@@ -52,7 +52,7 @@ fn the_texts_name_only_shown_providers() {
     assert!(not_preferred("openrouter").contains("use OpenRouter."));
     assert!(not_preferred("meta").contains("use your key."));
     let added = |ids: &[&str]| PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: ids.iter().map(ToString::to_string).collect(),
     };
     assert_eq!(
@@ -62,9 +62,7 @@ fn the_texts_name_only_shown_providers() {
     assert_eq!(filled_notice(&added(&["meta"])), None, "never named");
     assert_eq!(filled_notice(&added(&[])), None);
     let joined = PreferenceChange {
-        standing: ProviderPreference::Preferred {
-            made_default: false,
-        },
+        standing: ProviderPreference::Preferred,
         added: vec!["codex".to_string()],
     };
     assert_eq!(filled_notice(&joined), None, "no fill, no notice");
@@ -168,9 +166,7 @@ fn ops(ready: bool, share: Result<(), LeviathError>, store: Result<(), &str>) ->
         remembered: RefCell::new(Vec::new()),
         ours: RefCell::new(Vec::new()),
         prefer: Ok(PreferenceChange {
-            standing: ProviderPreference::Preferred {
-                made_default: false,
-            },
+            standing: ProviderPreference::Preferred,
             added: vec!["codex".to_string()],
         }),
         withdraw: Ok(Withdrawal {
@@ -207,9 +203,7 @@ fn only_a_preference_polywright_filled_alone_is_added_to_without_asking() {
     // An empty preference left the provider out because something foreign
     // is set up; never added to without asking.
     assert!(!only_ours(&change(left_out(&[]), &[]), &ours));
-    let preferred = ProviderPreference::Preferred {
-        made_default: false,
-    };
+    let preferred = ProviderPreference::Preferred;
     assert!(!only_ours(&change(preferred, &[]), &ours));
 }
 
@@ -218,10 +212,7 @@ fn a_key_then_a_sign_in_ends_with_both_preferred_best_first() {
     // OpenRouter's key filled the empty preference; the ChatGPT sign-in
     // that follows was left out of it, and is added without asking.
     let ops = ops(true, Ok(()), Ok(()));
-    let filled = change(
-        ProviderPreference::Preferred { made_default: true },
-        &["openrouter"],
-    );
+    let filled = change(ProviderPreference::Preferred, &["openrouter"]);
     assert_eq!(settle(&ops, "openrouter", filled.clone()), filled);
     let codex = change(left_out(&["openrouter"]), &[]);
     let settled = settle(&ops, "codex", codex);

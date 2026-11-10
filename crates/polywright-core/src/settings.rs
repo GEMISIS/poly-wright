@@ -15,7 +15,6 @@ use crate::files;
 use crate::panel::PanelStorage;
 use crate::providers;
 use crate::saved_agents::SavedAgent;
-use crate::setup::{PreferenceChange, Withdrawal};
 
 /// The model PolyWright's own agents use by default.
 pub const DEFAULT_MODEL: &str = "muse-spark-1.3";
@@ -91,18 +90,12 @@ pub struct UserSettings {
         skip_serializing_if = "is_default_provider"
     )]
     pub default_provider: String,
-    /// The providers PolyWright itself put in Leviath's provider preference,
-    /// so it can take back only what it added.
+    /// The providers PolyWright itself added to the end of Leviath's
+    /// `provider_order`, so a forget or sign-out takes back only what it
+    /// added. (PolyWright never writes Leviath's `default_provider`; an
+    /// older file's `default_filled_by_polywright` is read and dropped.)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferred_by_polywright: Vec<String>,
-    /// The provider PolyWright filled Leviath's `default_provider` with (on
-    /// a first fill of an empty preference, see
-    /// [`crate::setup::PreferenceChange`]), as opposed to the user or
-    /// Leviath naming it. Only while the default still names it may
-    /// PolyWright move that default when the provider's key is forgotten.
-    /// Missing means none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_filled_by_polywright: Option<String>,
     /// The built-in agents PolyWright installed into Leviath as
     /// blueprints, by blueprint name: what it installed, so it can tell
     /// its own copy from one changed since ([`crate::blueprints`]).
@@ -153,7 +146,6 @@ impl Default for UserSettings {
             limits: Limits::new(),
             default_provider: default_provider(),
             preferred_by_polywright: Vec::new(),
-            default_filled_by_polywright: None,
             installed_agents: BTreeMap::new(),
             kept_agents: BTreeMap::new(),
             saved_agents: BTreeMap::new(),
@@ -175,8 +167,8 @@ impl UserSettings {
         override_of(&self.model)
     }
 
-    /// Note that PolyWright put `added` into Leviath's provider preference,
-    /// each once, so a later change may move them and nothing else.
+    /// Note that PolyWright put `added` into Leviath's provider order, each
+    /// once, so a later forget may take them out and nothing else.
     /// Returns whether the settings changed and need saving.
     pub fn record_preferred(&mut self, added: &[String]) -> bool {
         let before = self.preferred_by_polywright.len();
@@ -186,60 +178,6 @@ impl UserSettings {
             }
         }
         self.preferred_by_polywright.len() != before
-    }
-
-    /// Record `change` to Leviath's provider preference: what PolyWright
-    /// added ([`UserSettings::record_preferred`]), and whether it filled
-    /// the default provider ([`PreferenceChange::filled_default`]).
-    /// Returns whether the settings changed and need saving.
-    pub fn record_change(&mut self, change: &PreferenceChange) -> bool {
-        let added = self.record_preferred(&change.added);
-        let filled = change
-            .filled_default()
-            .then(|| change.added.first().cloned())
-            .flatten();
-        self.record_default(filled) || added
-    }
-
-    /// Note that PolyWright filled the default provider with `provider`
-    /// (`None`: it did not fill it). Returns whether the settings changed
-    /// and need saving.
-    fn record_default(&mut self, provider: Option<String>) -> bool {
-        let moved = provider.is_some() && self.default_filled_by_polywright != provider;
-        if moved {
-            self.default_filled_by_polywright = provider;
-        }
-        moved
-    }
-
-    /// What PolyWright added to Leviath's preference, when it filled the
-    /// default and the default is `provider`'s: the only providers it may
-    /// promote to default if `provider` goes. `None` when it did not.
-    /// Without a record (a default filled before it was kept), a provider
-    /// PolyWright added is taken as the one it filled the default with.
-    pub fn own_default_for(&self, provider: &str) -> Option<Vec<String>> {
-        let ours = &self.preferred_by_polywright;
-        let filled = match &self.default_filled_by_polywright {
-            Some(named) => named == provider,
-            None => ours.iter().any(|name| name == provider),
-        };
-        filled.then(|| ours.clone())
-    }
-
-    /// Note what `withdrawal` of `provider` from Leviath's preference came
-    /// to: `provider` left it, and the default moved to a provider
-    /// PolyWright added. Returns whether the settings changed and need
-    /// saving.
-    pub fn record_withdrawal(&mut self, provider: &str, withdrawal: &Withdrawal) -> bool {
-        let dropped = withdrawal.removed && self.drop_preferred(provider);
-        let moved = match &withdrawal.promoted {
-            Some(promoted) => {
-                let added = self.record_preferred(std::slice::from_ref(promoted));
-                self.record_default(Some(promoted.clone())) || added
-            }
-            None => false,
-        };
-        dropped || moved
     }
 
     /// Whether the user chose to keep the blueprint `name` while Leviath

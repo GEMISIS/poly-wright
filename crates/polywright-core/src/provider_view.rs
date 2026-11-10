@@ -139,7 +139,7 @@ pub fn reports(
             auth: entry.auth,
             state: credential,
             is_default: entry.id == default_provider,
-            is_ready_for_specialists: matches!(standing, ProviderPreference::Preferred { .. }),
+            is_ready_for_specialists: matches!(standing, ProviderPreference::Preferred),
         });
     }
     ProviderReports {

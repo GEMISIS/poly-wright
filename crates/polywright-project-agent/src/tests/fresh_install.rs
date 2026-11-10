@@ -66,7 +66,7 @@ fn probes(h: &Harness) -> usize {
 
 fn made_default() -> PreferenceChange {
     PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec!["openrouter".to_string()],
     }
 }

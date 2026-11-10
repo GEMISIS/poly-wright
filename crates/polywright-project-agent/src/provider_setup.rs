@@ -19,10 +19,10 @@
 //! is checked again too, so one left without a provider reads so. A Leviath
 //! too old for a change ([`BackendError::Outdated`]) is a setup item until
 //! it is checked again, and the command says how to update it. Whatever
-//! PolyWright adds
-//! to Leviath's provider preference is recorded in
+//! PolyWright adds to the end of Leviath's provider order is recorded in
 //! [`UserSettings::preferred_by_polywright`](polywright_core::settings::UserSettings::preferred_by_polywright),
-//! so a later change moves only those entries.
+//! so a later forget or sign-out takes out only those entries. PolyWright
+//! never moves an entry, and never writes Leviath's default provider.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -35,7 +35,7 @@ use polywright_core::provider_commands::{
     SIGN_IN_NEEDS_LEVIATH, SIGN_IN_UNFINISHED,
 };
 use polywright_core::provider_view;
-use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
+use polywright_core::setup::{BackendStatus, PreferenceChange, ProviderPreference};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{Secret, contain};
 
@@ -67,40 +67,25 @@ impl ProviderOps for WorkerOps<'_> {
     }
 
     fn took(&self, change: &PreferenceChange) {
-        self.0.took(change, true);
+        self.0.took(change);
     }
 
     fn by_polywright(&self) -> Vec<String> {
         self.0.user_settings().preferred_by_polywright
     }
 
-    fn prefer(
-        &self,
-        provider: &str,
-        by_polywright: &[String],
-    ) -> Result<PreferenceChange, LeviathError> {
-        let (provider, ours) = (provider.to_string(), by_polywright.to_vec());
-        let preferred = self
+    fn withdraw(&self, provider: &str) -> Result<bool, LeviathError> {
+        let withdrawn = self
             .0
             .runtime
-            .block_on(self.0.backend.prefer_provider(provider, ours));
-        preferred.map_err(LeviathError::from)
-    }
-
-    fn withdraw(&self, provider: &str) -> Result<Withdrawal, LeviathError> {
-        let own_default = self.0.user_settings().own_default_for(provider);
-        let withdrawn = self.0.runtime.block_on(
-            self.0
-                .backend
-                .withdraw_provider(provider.to_string(), own_default),
-        );
+            .block_on(self.0.backend.withdraw_provider(provider.to_string()));
         withdrawn.map_err(LeviathError::from)
     }
 
-    fn withdrawn(&self, provider: &str, withdrawal: &Withdrawal) {
-        let what = "a provider it took out of Leviath's preference";
+    fn withdrawn(&self, provider: &str) {
+        let what = "a provider it took out of Leviath's provider order";
         self.0.record_in_settings(what, &mut |settings| {
-            settings.record_withdrawal(provider, withdrawal);
+            settings.drop_preferred(provider);
         });
     }
 
@@ -211,20 +196,12 @@ impl Service {
         self.report_setup();
     }
 
-    /// Record what PolyWright put into Leviath's provider preference, and,
-    /// when it `filled` an empty preference, tell the user which provider
-    /// specialists will use.
-    fn took(&self, change: &PreferenceChange, filled: bool) {
-        let what = "a provider it put into Leviath's preference";
+    /// Record what PolyWright added to Leviath's provider order.
+    fn took(&self, change: &PreferenceChange) {
+        let what = "a provider it added to Leviath's provider order";
         self.record_in_settings(what, &mut |settings| {
-            settings.record_change(change);
+            settings.record_preferred(&change.added);
         });
-        if let (true, Some(text)) = (filled, commands::filled_notice(change)) {
-            self.emit(Event::Notice {
-                level: NoticeLevel::Info,
-                text,
-            });
-        }
     }
 
     /// StoreProviderKey: check the key, check Leviath when it was never
@@ -387,28 +364,30 @@ impl Service {
         landed
     }
 
-    /// `provider`'s grant is in: fill an empty preference with it, check
-    /// Leviath again, have the next turn read it, and report.
+    /// `provider`'s grant is in: add it to the end of Leviath's provider
+    /// order unless it is already there, check Leviath again, have the next
+    /// turn read it, and report.
     fn signed_in(&self, provider: &str) {
-        self.fill(provider);
+        self.append(provider);
         self.probe_backend();
         self.reasoner.forget_credentials();
         self.reread_and_report();
     }
 
-    /// Fill an empty preference with `provider`; a preference Leviath will
-    /// not fill is only logged. Whether it was filled.
-    fn fill(&self, provider: &str) -> bool {
+    /// Add `provider` to the end of Leviath's provider order unless it is
+    /// already there; a change Leviath refuses is only logged. Whether
+    /// Leviath answered.
+    fn append(&self, provider: &str) -> bool {
         match self
             .runtime
-            .block_on(self.backend.fill_default(provider.to_string()))
+            .block_on(self.backend.append_provider(provider.to_string()))
         {
             Ok(change) => {
-                commands::settle(&WorkerOps(self), provider, change);
+                self.took(&change);
                 true
             }
             Err(error) => {
-                tracing::warn!(%error, "the preference was not filled");
+                tracing::warn!(%error, "the provider was not added to the order");
                 commands::note_refusal(&WorkerOps(self), &LeviathError::from(error));
                 false
             }
@@ -450,8 +429,8 @@ impl Service {
 
     /// SetDefaultProvider: run the Project Agent on `provider` from now on,
     /// and, when Leviath can serve, give it the keys only PolyWright keeps
-    /// and fill an empty preference with `provider`, checking it again when
-    /// either took.
+    /// and add `provider` to the end of the provider order unless it is
+    /// already there, checking it again when either took.
     pub(crate) fn set_default_provider(self: &Arc<Self>, provider: String) {
         self.spawn_provider(
             provider,
@@ -469,7 +448,7 @@ impl Service {
                 service.reasoner.forget_credentials();
                 if service.leviath_can_serve() {
                     let offered = service.offer_own_keys();
-                    if service.fill(provider) || offered {
+                    if service.append(provider) || offered {
                         service.probe_backend();
                     }
                 }
@@ -479,10 +458,8 @@ impl Service {
         );
     }
 
-    /// LetSpecialistsUse: the user confirmed adding `provider` to Leviath's
-    /// provider preference (a one-way door that changes their Leviath
-    /// setup): after every entry PolyWright did not add, with PolyWright's
-    /// own best first.
+    /// LetSpecialistsUse: the user asked to let specialists use `provider`,
+    /// connected but not in Leviath's provider order: add it to the end.
     pub(crate) fn let_specialists_use(self: &Arc<Self>, provider: String) {
         self.spawn_provider(
             provider,
@@ -491,23 +468,28 @@ impl Service {
                     return Ended::Refused(None, message);
                 }
                 commands::offer_and_recheck(&WorkerOps(service), None);
-                service.prefer(provider)
+                service.let_use(provider)
             }),
         );
     }
 
-    /// Add `provider` to Leviath's provider preference, report either way,
-    /// and say how it ended.
-    fn prefer(&self, provider: &str) -> Ended {
-        let ours = self.user_settings().preferred_by_polywright;
-        let preferred = self
+    /// Add `provider` to the end of Leviath's provider order, report either
+    /// way, and say how it ended: refused when Leviath has nothing set up
+    /// for it, so specialists still could not use it.
+    fn let_use(&self, provider: &str) -> Ended {
+        let appended = self
             .runtime
-            .block_on(self.backend.prefer_provider(provider.to_string(), ours));
-        let ended = match preferred {
-            Ok(change) => {
-                self.took(&change, false);
+            .block_on(self.backend.append_provider(provider.to_string()));
+        let ended = match appended {
+            Ok(change) if change.standing == ProviderPreference::Preferred => {
+                self.took(&change);
                 self.probe_backend();
                 Ended::Done(None)
+            }
+            Ok(change) => {
+                tracing::warn!(standing = ?change.standing, "Leviath had nothing to add");
+                let message = commands::not_preferred(provider);
+                Ended::Refused(Some(NoticeLevel::Warning), message)
             }
             Err(error) => {
                 tracing::warn!(%error, "Leviath did not take the change");
