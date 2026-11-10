@@ -1218,7 +1218,15 @@ fn a_press_stays_claimed_while_its_plan_hands_off() {
     let press = draw_press();
     let plan = TaskId("p1".to_owned());
     // The plan has ended (it is no live task) and its end is being
-    // handled: a second press starts nothing.
+    // handled: a second press starts nothing. Its record is saved first:
+    // the host's opening sweep ([`Service::sweep_plans`]) runs on a
+    // background job and lets go of a plan with no record, which under a
+    // slow (coverage) run came after the plan was put.
+    unit.rig
+        .store
+        .inner
+        .save_task(&plan_record(TaskStatus::Succeeded))
+        .unwrap();
     service
         .spec_plans()
         .put(&plan, pending_of(vec!["tiles".to_owned()]));
