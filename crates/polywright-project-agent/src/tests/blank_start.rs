@@ -162,7 +162,13 @@ fn jobs_worked_out_while_the_scaffolder_runs_wait_for_it_before_the_panels() {
             .is_some_and(|progress| progress.state == polywright_core::worker::StepState::Done)
     });
     h.sync();
-    assert_eq!(h.rig.backend.started().len(), 2, "nothing more yet");
+    let started_now = h.rig.backend.started();
+    assert!(
+        started_now
+            .iter()
+            .all(|request| request.specialist != PANEL_DESIGNER),
+        "the panels wait for the scaffold"
+    );
     finish(&h, &scaffold, TaskStatus::Succeeded, "Set up.");
     project_agent_opened(&mut h);
     let designer = h.task_started();

@@ -288,6 +288,8 @@ fn a_measuring_sample_an_older_polywright_kept_is_dropped_when_read() {
     assert_eq!(kept.limits.len(), 1, "{:?}", kept.limits);
     assert_eq!(kept.limits["lyria-3-clip-preview"].made(), Some(30.8));
     assert_eq!(Observed::default().made(), None);
+    // Limits that are no table at all are still refused.
+    assert!(toml::from_str::<Kept>("limits = 3").is_err());
 }
 
 #[test]
