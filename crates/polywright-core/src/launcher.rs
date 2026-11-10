@@ -99,7 +99,8 @@ pub enum LauncherCommand {
     /// Make the provider the one the Project Agent runs on; answers with
     /// [`LauncherEvent::UserSetup`].
     SetDefaultProvider(String),
-    /// The user confirmed letting specialists use the provider; answers with
+    /// The user asked to let specialists use the provider: it goes at the
+    /// end of Leviath's provider order; answers with
     /// [`LauncherEvent::UserSetup`].
     LetSpecialistsUse(String),
     /// List what a bug report can hold, with sizes: the system info, the

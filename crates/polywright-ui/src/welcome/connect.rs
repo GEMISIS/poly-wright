@@ -27,7 +27,7 @@ mod state;
 use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, vec2};
 use polywright_core::capability::ProviderAuth;
 use polywright_core::launcher::{LauncherCommand, UserSetup};
-use polywright_core::provider_commands::{let_specialists_use, specialists_left_out};
+use polywright_core::provider_commands::let_specialists_use;
 use polywright_core::providers::{self, ProviderEntry};
 use polywright_core::setup::{BackendStatus, SpecialistStanding};
 
@@ -403,7 +403,10 @@ fn specialist(
     };
     let id = standing.provider.as_str();
     let title = format!("Specialists can’t use {name} yet");
-    let body = specialists_left_out(name);
+    let body = format!(
+        "{name} isn’t in your Leviath provider list yet. Adding it puts it last, so your \
+         other providers still come first."
+    );
     let details = preference_details(preference, name);
     let action = let_specialists_use(name);
     let mut send = false;

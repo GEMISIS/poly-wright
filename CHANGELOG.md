@@ -143,6 +143,7 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Changed
 
+- **Your providers come first.** PolyWright only ever adds to Leviath's `provider_order`, and never writes `default_provider` or moves an entry. A provider you connect from PolyWright (a key stored, a sign-in finished) that is already anywhere in the order counts as set up; otherwise it goes at the end. With an empty order and a default provider that is set up, the order becomes that default, then the new provider, so your routing is kept. Forgetting a key or signing out takes a provider out of the order only when PolyWright added it. "Let specialists use …" now adds the provider at the end in one click, without a confirmation. Settings that still name `default_filled_by_polywright` load as before, and the key is dropped.
 - **Credentials follow Leviath.** PolyWright reads your Leviath credentials (its config file, the environment or the OS credential store, as Leviath is configured) and keeps its own keychain item only as a fallback. A key stored from PolyWright goes to Leviath when it is installed.
 - **The Project Agent runs on Leviath's provider implementations in-process** rather than calling Meta's API directly.
 - **Leviath pin moved**, bringing Leviath's library credential loader, provider directory, reasoning-summary deltas and the codex gpt-6 catalog.
@@ -156,5 +157,6 @@ Release binaries ship through the alpha, beta and stable channels described in [
 
 ### Removed
 
+- **Filling and promoting Leviath's default provider**, and sorting the providers PolyWright added by tier. The notice "Specialists will use …, since Leviath had no provider preference yet" is gone with it.
 - **`polywright key --share`** and the "Also share with Leviath" choice: keys go to Leviath on their own when it is installed.
 - **The Meta-only setup flow**, including the Meta key checklist step and `META_AI_API_KEY` setup. Meta is no longer offered as a setup option.

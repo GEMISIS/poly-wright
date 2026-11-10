@@ -228,7 +228,7 @@ fn a_change_leviath_refuses_is_said_and_the_setup_reported() {
     h.rig
         .backend
         .inner
-        .on_prefer_provider(Err(BackendError::Rejected("no key".to_string())));
+        .on_append_provider(Err(BackendError::Rejected("no key".to_string())));
     h.send(Command::LetSpecialistsUse("openrouter".to_string()));
     assert!(h.setup().specialists.is_empty());
     assert_eq!(

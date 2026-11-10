@@ -169,7 +169,8 @@ pub fn provider_states_now(parts: &LeviathParts) -> Result<Vec<ProviderState>, B
 }
 
 /// Connect a provider as `how` says, with `key` when it takes one, then
-/// fill an empty preference with it, all in one settings server. A browser
+/// add it to the end of the provider order unless it is already there, all
+/// in one settings server. A browser
 /// sign-in hands its address to `open` as soon as there is one, then keeps
 /// the server up (the sign-in listens inside it) until the grant lands, or
 /// refuses with [`SIGN_IN_UNFINISHED`] when it never does. Answers where
