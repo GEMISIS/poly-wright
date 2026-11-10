@@ -531,6 +531,10 @@ fn refused_with(keys: &[&str]) -> String {
         .unwrap();
     coder.graph = real.graph;
     let (mut h, task) = started(rig);
+    // What its output stage declares is kept on its record from the start.
+    let saved = h.rig.store.inner.load_tasks().unwrap();
+    let saved = saved.into_iter().find(|r| r.id == task).unwrap();
+    assert!(saved.refused.fields.contains("files"), "{saved:?}");
     for _ in 0..2 {
         h.rig.backend.emit(
             &task,

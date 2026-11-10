@@ -440,6 +440,32 @@ pub struct TaskRecord {
     /// which a follow-up carries on.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub inputs: std::collections::BTreeMap<String, String>,
+    /// What its refused `submit_output` calls showed, kept so a task
+    /// picked up after a restart still names the fix when every
+    /// submission was refused. Empty for a record from before it was kept.
+    #[serde(default, skip_serializing_if = "RefusedOutput::is_empty")]
+    pub refused: RefusedOutput,
+}
+
+/// The argument names a task's refused `submit_output` calls sent, and the
+/// property names its output stage's schema declares: the evidence that
+/// the answer's fields were passed as the tool's arguments. Names only;
+/// an argument's value can be large.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedOutput {
+    /// The property names of the schema its output stage declares.
+    #[serde(default)]
+    pub fields: std::collections::BTreeSet<String>,
+    /// The argument names every refused call sent, together.
+    #[serde(default)]
+    pub keys: std::collections::BTreeSet<String>,
+}
+
+impl RefusedOutput {
+    /// Whether nothing is known: no fields declared and no call refused.
+    pub fn is_empty(&self) -> bool {
+        self.fields.is_empty() && self.keys.is_empty()
+    }
 }
 
 impl TaskRecord {
@@ -773,7 +799,28 @@ mod tests {
             ambiguous: true,
             runs_as: None,
             inputs: Default::default(),
+            refused: RefusedOutput::default(),
         }
+    }
+
+    #[test]
+    fn refused_submissions_are_kept_and_a_record_from_before_them_loads() {
+        // Left out while nothing is known, and an older record loads empty.
+        let mut saved = serde_json::to_value(record()).unwrap();
+        assert!(saved.get("refused").is_none());
+        let loaded: TaskRecord = serde_json::from_value(saved.clone()).unwrap();
+        assert!(loaded.refused.is_empty());
+        // Either half alone is kept.
+        for (fields, keys) in [(vec!["files"], vec![]), (vec![], vec!["content"])] {
+            saved["refused"] = serde_json::json!({"fields": fields, "keys": keys});
+            let loaded: TaskRecord = serde_json::from_value(saved.clone()).unwrap();
+            assert!(!loaded.refused.is_empty());
+            let written = serde_json::to_value(&loaded).unwrap();
+            assert_eq!(written["refused"], saved["refused"]);
+        }
+        saved["refused"] = serde_json::json!({});
+        let loaded: TaskRecord = serde_json::from_value(saved).unwrap();
+        assert!(loaded.refused.is_empty());
     }
 
     #[test]

@@ -46,6 +46,7 @@ pub(crate) fn task(n: usize, status: TaskStatus, files: &[&str]) -> TaskRecord {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 

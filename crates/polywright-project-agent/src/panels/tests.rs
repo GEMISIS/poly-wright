@@ -50,6 +50,7 @@ fn designer_task(workdir: &Path, new: &str) -> TaskRecord {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 

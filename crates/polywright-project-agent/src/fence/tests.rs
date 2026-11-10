@@ -133,6 +133,7 @@ fn designer_task(conversation: Option<&str>, title: &str) -> TaskRecord {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 

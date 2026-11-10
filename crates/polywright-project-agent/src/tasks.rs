@@ -96,7 +96,6 @@ pub(crate) struct LiveTask {
     pub(crate) accepts: Option<bool>,
     /// Whether it starts again when its models are gone ([`crate::retired`]).
     pub(crate) retry: Retry,
-    pub(crate) refused: crate::refusals::Refused,
     /// For a built-in, what its run starts from, until its watcher resolves
     /// it ([`crate::agent_blueprints`]).
     pub(crate) blueprint: Option<crate::agent_blueprints::Planned>,
@@ -412,6 +411,7 @@ impl Service {
             ambiguous: args.ambiguous,
             runs_as: None,
             inputs: args.inputs.clone(),
+            refused: Default::default(),
         };
         if let Err(error) = self.keep_task(&record, scout.is_some()) {
             return Err(self.abandon(&workspace, &error));
@@ -462,7 +462,6 @@ impl Service {
                 stopping: false,
                 doing: Doing::default(),
                 accepts: None,
-                refused: crate::refusals::Refused::default(),
                 blueprint: None,
                 waiting: None,
                 resolving: false,
@@ -788,7 +787,7 @@ impl Service {
             true => TaskStatus::Cancelled,
             false => {
                 // A task whose models are gone starts again, or says why not.
-                let plain = crate::refusals::plain(status, &live.refused);
+                let plain = crate::refusals::plain(status, &live.record.refused);
                 match self.gone_models(&mut live, plain.clone()) {
                     same if same == plain => self.media_refusal(
                         (&live.record, live.doing.stage.as_deref()),

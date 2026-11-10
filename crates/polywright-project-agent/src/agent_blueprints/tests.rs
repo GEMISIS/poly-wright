@@ -227,6 +227,7 @@ fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     };
     unit.service.state().tasks.insert(
         task.clone(),
@@ -240,7 +241,6 @@ fn a_task_stopped_before_it_could_wait_behind_another_never_waits() {
             doing: Default::default(),
             stopping: true,
             accepts: None,
-            refused: crate::refusals::Refused::default(),
             blueprint: Some(Planned {
                 shipped: Arc::clone(&shipped),
                 inline: None,

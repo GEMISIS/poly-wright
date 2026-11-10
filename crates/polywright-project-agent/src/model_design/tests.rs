@@ -331,6 +331,7 @@ fn a_run_that_ends_with_no_setup_waiting_is_passed_over_and_a_desk_that_fails_is
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     };
     unit.service.model_designed(&task);
     assert!(unit.service.state().pending_model.is_none());
