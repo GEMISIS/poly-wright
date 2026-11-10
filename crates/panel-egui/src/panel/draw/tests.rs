@@ -640,7 +640,7 @@ components:
 fn a_component_s_kind_is_what_its_binding_says_never_its_rows() {
     let yaml = "panel_id: p
 title: P
-layout: { grid: { rows: 2, cols: 7, cells: [a, b, c, d, e, f, g, h, i, j, k, l, m, n] } }
+layout: { grid: { rows: 2, cols: 8, cells: [a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p] } }
 selections:
   asset: { kind: brand_asset, cardinality: one, default: first }
   any: { cardinality: one, default: first }
@@ -659,6 +659,8 @@ components:
   - { slot: l, component: view.table, bind: { linked: [level/one, notes] } }
   - { slot: m, component: view.table, bind: { linked: [level/one, blank] } }
   - { slot: n, component: view.table, bind: { linked: [ghost/x, tiles] } }
+  - { slot: o, component: view.table, bind: { linked: [$any, tiles] } }
+  - { slot: p, component: view.table, bind: { linked: [level/one, when] } }
 ";
     let mut host = FakeHost::default();
     host.schemas.insert(
@@ -667,7 +669,8 @@ components:
             "scripts": {"type": "array", "items": {"type": "string", "format": "ref:script"}},
             "tiles": {"type": "string", "format": "ref:tileset"},
             "notes": {"type": "string"},
-            "blank": {"type": "string", "format": "ref:"}
+            "blank": {"type": "string", "format": "ref:"},
+            "when": {"type": "string", "format": "date"}
         }}),
     );
     let view = view_of(yaml, None);
@@ -692,6 +695,8 @@ components:
             said("script"),
             said("tileset"),
             said("tileset"),
+            None,
+            None,
             None,
             None,
             None
