@@ -399,10 +399,10 @@ fn specialist(
     let Some(preference) = standing.standing.left_out() else {
         return;
     };
-    // A hidden provider is never named; one outside the catalog is the
-    // user's own, connected in Leviath themselves, by Leviath's name.
+    // The report holds no hidden provider (a guard all the same); one
+    // outside the catalog is the user's own, by Leviath's name.
     let id = standing.provider.as_str();
-    if providers::entry(id).is_some() && providers::display_name(id).is_none() {
+    if providers::is_hidden(id) {
         return;
     }
     let name = standing.name.as_str();

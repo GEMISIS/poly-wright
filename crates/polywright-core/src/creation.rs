@@ -101,41 +101,42 @@ pub struct CreationProgress {
     pub detail: Option<String>,
 }
 
-/// A step a record written before 2026-11-10 may hold that no longer
-/// runs: measuring the media models with a sample each. It was over before
-/// anything after it ran, so it is read as done, and left out.
+/// The steps a record written before 2026-11-10 may hold that no longer
+/// run: measuring the media models with a sample each. Each was over
+/// before anything after it ran, so it is read as done, and left out.
+const RETIRED_STEPS: [&str; 1] = ["measure_media"];
+
+/// One step's news as a record holds it, its step not read yet.
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Retired {
-    /// Measuring the media models.
-    MeasureMedia,
+struct KeptProgress {
+    /// The step's name.
+    step: String,
+    /// Where it stood.
+    state: StepState,
+    /// More about it.
+    detail: Option<String>,
 }
 
-/// One step's news as a record holds it: a step that runs, or one that
-/// no longer does.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ReadStep {
-    /// A step that runs.
-    Known(CreationProgress),
-    /// A step that no longer runs.
-    Retired {
-        /// Which.
-        #[serde(rename = "step")]
-        _step: Retired,
-    },
-}
-
-/// Read a record's steps, leaving out the ones that no longer run.
+/// Read a record's steps, leaving out the ones that no longer run
+/// ([`RETIRED_STEPS`]); any other name a step does not have is refused,
+/// naming it.
 fn read_steps<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<CreationProgress>, D::Error> {
-    let read = Vec::<ReadStep>::deserialize(deserializer)?;
-    let known = read.into_iter().filter_map(|step| match step {
-        ReadStep::Known(progress) => Some(progress),
-        ReadStep::Retired { .. } => None,
-    });
-    Ok(known.collect())
+    let kept = Vec::<KeptProgress>::deserialize(deserializer)?;
+    let running = kept
+        .into_iter()
+        .filter(|one| !RETIRED_STEPS.contains(&one.step.as_str()));
+    running
+        .map(|one| {
+            let name = serde::de::value::StrDeserializer::<D::Error>::new(&one.step);
+            Ok(CreationProgress {
+                step: CreationStep::deserialize(name)?,
+                state: one.state,
+                detail: one.detail,
+            })
+        })
+        .collect()
 }
 
 /// The record's file, relative to `.polywright/`.
@@ -353,7 +354,15 @@ mod tests {
         let steps: Vec<CreationStep> = measured.steps.iter().map(|known| known.step).collect();
         assert_eq!(steps, [CreationStep::SaveConfig, CreationStep::DesignModel]);
         let unknown = r#"{"steps": [{"step": "nothing_like_it", "state": "done"}]}"#;
-        assert!(serde_json::from_str::<CreationRecord>(unknown).is_err());
+        let error = serde_json::from_str::<CreationRecord>(unknown).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown variant `nothing_like_it`, expected one of"),
+            "{error}"
+        );
+        // A step that is no step at all is refused too.
+        assert!(serde_json::from_str::<CreationRecord>(r#"{"steps": [1]}"#).is_err());
         let offered = CreationRecord {
             first_step: Some(FirstStep::Offered {
                 question: QuestionId("q_2".to_string()),

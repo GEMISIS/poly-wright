@@ -176,6 +176,90 @@ fn jobs_worked_out_while_the_scaffolder_runs_wait_for_it_before_the_panels() {
     h.stop();
 }
 
+/// The game with one agent the proposal names, accepted: the harness, the
+/// interview, the scaffolder's task and the job deriver's.
+fn with_an_agent() -> (
+    Harness,
+    ConversationId,
+    polywright_core::TaskId,
+    polywright_core::TaskId,
+) {
+    let mut proposal = game();
+    proposal["agents"] = json!([{"id": "tuner", "name": "Tuner",
+        "purpose": "Tunes each enemy's hp.", "consumes": [{"kind": "enemy"}],
+        "produces": [{"kind": "enemy"}], "why": "It balances the game."}]);
+    let mut rig =
+        creator_rig(vec![calls(vec![call("p", PROPOSE_PROJECT, proposal)])]).with_lander();
+    rig.catalog = jobs_catalog();
+    let mut h = with_designer(rig).start();
+    let creator = start_creator(&mut h, CreatorMode::NewProject);
+    h.say(&creator, "A platformer");
+    accept_proposal(&mut h, &creator);
+    let tasks = [h.task_started(), h.task_started(), h.task_started()];
+    let of = |specialist: &str| {
+        let found = tasks
+            .iter()
+            .find(|task| started(&h, task).specialist == specialist);
+        found.cloned().expect(specialist)
+    };
+    let (scaffold, deriver) = (of("scaffolder"), of("job-deriver"));
+    assert!(
+        tasks.contains(&of("agent-creator")),
+        "the agent is designed beside them"
+    );
+    (h, creator, scaffold, deriver)
+}
+
+/// Wait for the job deriver's card, `task`'s, and say where it went.
+fn card_of(h: &mut Harness, task: &polywright_core::TaskId) -> ConversationId {
+    let event = h.next("the job deriver's card", &|e| {
+        matches!(e, Event::MessageAdded { message, .. }
+            if matches!(&message.content, MessageContent::TaskFinished { task: done, .. } if done == task))
+    });
+    match event {
+        Event::MessageAdded { conversation, .. } => conversation,
+        other => unreachable!("{other:?}"),
+    }
+}
+
+#[test]
+fn jobs_in_after_the_scaffold_are_told_in_the_project_agent_s_conversation() {
+    // The interview is over by the time the jobs are in: their card goes to
+    // the Project Agent's conversation, not the closed interview. The agent
+    // the proposal named, still being designed, counts as seen, so it is
+    // never "added" later.
+    let (mut h, creator, scaffold, deriver) = with_an_agent();
+    finish(&h, &scaffold, TaskStatus::Succeeded, "Set up.");
+    let (home, _) = project_agent_opened(&mut h);
+    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
+    let told = card_of(&mut h, &deriver);
+    assert_eq!(told, home);
+    assert_ne!(told, creator);
+    let saved = h.rig.store.inner.load_jobs().unwrap().unwrap();
+    assert!(
+        saved.seen.agents.contains(&"tuner".to_string()),
+        "{saved:?}"
+    );
+    assert!(
+        saved.offered.agents.contains(&"tuner".to_string()),
+        "{saved:?}"
+    );
+    h.stop();
+}
+
+#[test]
+fn jobs_in_before_the_scaffold_are_told_in_the_interview_still_under_way() {
+    let (mut h, creator, _scaffold, deriver) = with_an_agent();
+    finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
+    assert_eq!(card_of(&mut h, &deriver), creator);
+    let saved = h.rig.store.inner.load_jobs().unwrap().unwrap();
+    assert!(
+        saved.offered.agents.contains(&"tuner".to_string()),
+        "{saved:?}"
+    );
+    h.stop();
+}
+
 /// Wait for setting up to finish, finishing any gap round with no new
 /// panel.
 fn settle(h: &mut Harness) {

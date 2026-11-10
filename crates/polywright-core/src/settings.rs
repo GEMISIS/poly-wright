@@ -10,6 +10,7 @@ use crate::blueprints::{InstalledAgent, KeptAgent};
 use crate::capability::limits::Limits;
 use crate::capability::purposes::Learned;
 use crate::capability::routing::Retired;
+use crate::capability::tools_refused::ToolsRefused;
 use crate::decision::AutonomyLevel;
 use crate::files;
 use crate::panel::PanelStorage;
@@ -87,6 +88,12 @@ pub struct UserSettings {
         deserialize_with = "crate::capability::limits::read_kept"
     )]
     pub limits: Limits,
+    /// The media models whose provider refused the tools PolyWright's
+    /// media stage sends, by the bare model name, each until it is tried
+    /// again ([`crate::capability::tools_refused`]), for every project on
+    /// this machine.
+    #[serde(default, skip_serializing_if = "ToolsRefused::is_empty")]
+    pub tools_refused: ToolsRefused,
     /// The provider the Project Agent runs on when more than one is
     /// connected (see [`crate::providers`]).
     #[serde(
@@ -148,6 +155,7 @@ impl Default for UserSettings {
             routing: Retired::default(),
             purposes: Vec::new(),
             limits: Limits::new(),
+            tools_refused: ToolsRefused::new(),
             default_provider: default_provider(),
             preferred_by_polywright: Vec::new(),
             installed_agents: BTreeMap::new(),

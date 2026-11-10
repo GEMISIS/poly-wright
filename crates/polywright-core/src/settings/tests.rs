@@ -42,6 +42,16 @@ fn custom() -> UserSettings {
             },
         )]
         .into(),
+        tools_refused: [(
+            "gemini-omni-1.2-flash".to_string(),
+            crate::capability::tools_refused::Refused {
+                reason: "Function calling is not enabled for this model".to_string(),
+                until: chrono::DateTime::parse_from_rfc3339("2026-11-17T05:08:30Z")
+                    .unwrap()
+                    .to_utc(),
+            },
+        )]
+        .into(),
         default_provider: "codex".to_string(),
         preferred_by_polywright: vec!["codex".to_string()],
         installed_agents: [(
@@ -91,6 +101,7 @@ fn the_defaults_are_balanced_leviath_and_the_default_model() {
             routing: Retired::default(),
             purposes: Vec::new(),
             limits: Limits::new(),
+            tools_refused: crate::capability::tools_refused::ToolsRefused::new(),
             default_provider: "openrouter".to_string(),
             preferred_by_polywright: Vec::new(),
             installed_agents: BTreeMap::new(),

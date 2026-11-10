@@ -247,7 +247,10 @@ impl Service {
             let detail = crate::context::status_label(&task.status);
             return self.progress(CreationStep::Jobs, failed, Some(detail));
         };
-        let jobs = Jobs::derived(derived, self.seen());
+        // The jobs are worked out while the agents the proposal named are
+        // still being designed: those count as seen, so none of them is
+        // "added" once it lands, and no panel update is offered for it.
+        let jobs = Jobs::derived(derived, self.seen_with_planned());
         let problems = jobs.problems();
         if let Err(error) = self.store.save_jobs(&jobs) {
             self.store_failed(&error);
@@ -258,6 +261,16 @@ impl Service {
             detail.push_str(&format!(" ({})", problems.join(" ")));
         }
         self.progress(CreationStep::Jobs, StepState::Done, Some(detail));
+    }
+
+    /// The project's kinds and agents now, with the agents the accepted
+    /// proposal is still having designed ([`Service::start_agents`]), by id.
+    pub(crate) fn seen_with_planned(&self) -> Seen {
+        let planned = self.state().starting_agents.keys().cloned().collect();
+        self.seen().with(&Seen {
+            kinds: Vec::new(),
+            agents: planned,
+        })
     }
 
     /// The project's kinds and agents now, by id.

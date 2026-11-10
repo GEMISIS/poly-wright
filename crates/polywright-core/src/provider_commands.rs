@@ -38,20 +38,9 @@ pub fn offered(provider: &str) -> Result<&'static ProviderEntry, String> {
 /// all). One outside the catalog is the user's own, connected in Leviath
 /// themselves; Leviath answers whether it has anything set up for it.
 pub fn let_use_target(provider: &str) -> Result<(), String> {
-    let hidden = providers::entry(provider).is_some() && offered(provider).is_err();
-    match hidden || provider.trim().is_empty() {
+    match providers::is_hidden(provider) || provider.trim().is_empty() {
         true => Err(UNKNOWN_PROVIDER.to_string()),
         false => Ok(()),
-    }
-}
-
-/// What a text may call `provider`: a shown provider's name, a provider
-/// outside the catalog by its id (the user's own), and `fallback` for a
-/// hidden one.
-fn named<'a>(provider: &'a str, fallback: &'a str) -> &'a str {
-    match providers::entry(provider) {
-        Some(_) => providers::display_name(provider).unwrap_or(fallback),
-        None => provider,
     }
 }
 
@@ -125,7 +114,7 @@ pub fn leviath_keeps_key(entry: &ProviderEntry) -> String {
 /// Why specialists still cannot use `provider` after the user asked; a
 /// hidden provider is "your key".
 pub fn not_preferred(provider: &str) -> String {
-    let what = named(provider, "your key");
+    let what = providers::named(provider, "your key");
     format!(
         "Leviath didn’t take the change, so specialists still can’t use {what}. Check Leviath, then try again."
     )
@@ -135,7 +124,7 @@ pub fn not_preferred(provider: &str) -> String {
 /// for it: the fix is connecting it, not checking Leviath. A hidden
 /// provider is "that provider".
 pub fn nothing_set_up(provider: &str) -> String {
-    let what = named(provider, "that provider");
+    let what = providers::named(provider, "that provider");
     format!(
         "Leviath has nothing set up for {what} yet, so specialists can’t use it. Connect it first."
     )

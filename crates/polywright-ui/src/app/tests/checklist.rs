@@ -414,15 +414,8 @@ fn details_never_list_shown_providers_as_missing_under_a_hidden_connection() {
 }
 
 #[test]
-fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
+fn the_specialists_row_shows_only_while_a_provider_is_left_out() {
     let _trace = tracing_guard();
-    let hidden = SetupReport {
-        specialists: vec![polywright_core::setup::SpecialistStanding {
-            provider: "meta".to_string(),
-            ..openrouter_left_out()
-        }],
-        ..ready_report()
-    };
     for preference in [
         ProviderPreference::Unknown,
         ProviderPreference::NotSetUp,
@@ -437,6 +430,13 @@ fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
         assert_eq!(rows(&setup).len(), 4);
         assert_eq!(summary(&rows(&setup)), ALL_SET);
     }
+    let hidden = SetupReport {
+        specialists: vec![polywright_core::setup::SpecialistStanding {
+            provider: "meta".to_string(),
+            ..openrouter_left_out()
+        }],
+        ..ready_report()
+    };
     assert_eq!(
         rows(&loaded(hidden)).len(),
         4,

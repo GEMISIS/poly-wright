@@ -308,14 +308,12 @@ fn specialists_rows(report: &SetupReport, setup: &SetupState) -> Vec<Row> {
         .specialists
         .iter()
         .filter_map(|standing| {
-            let preference = standing.standing.left_out()?;
-            // A hidden provider is never named; one outside the catalog is
-            // the user's own, connected in Leviath themselves.
-            let hidden = providers::entry(&standing.provider).is_some()
-                && providers::display_name(&standing.provider).is_none();
-            if hidden {
+            // The report holds no hidden provider; a guard all the same, as
+            // the hidden-provider test asks of every screen.
+            if providers::is_hidden(&standing.provider) {
                 return None;
             }
+            let preference = standing.standing.left_out()?;
             let preferring = setup.pending(&standing.provider) == Some(ProviderPending::Preferring);
             let (state, value) = match preferring {
                 true => (RowState::Working, "Adding…"),
@@ -464,7 +462,7 @@ pub(crate) fn show(
     let primary = rows
         .iter()
         .find(|row| row.state == RowState::NotReady)
-        .map(|row| row.item.clone());
+        .map(|row| &row.item);
     let mut chosen = None;
     let check = match variant {
         Variant::Compact => {
@@ -500,7 +498,7 @@ fn compact(ui: &mut Ui, rows: &[Row], ui_state: &mut UiState, chosen: &mut Optio
         compact_row(ui, row);
         if offers(row.state) {
             let action = link(ui, &row.item.action());
-            act(&action, row.item.clone(), ui_state, chosen);
+            act(&action, &row.item, ui_state, chosen);
             ui.add_space(space::S4);
         }
     }
@@ -535,7 +533,7 @@ fn full(
     ui: &mut Ui,
     setup: &SetupState,
     rows: &[Row],
-    primary: Option<Item>,
+    primary: Option<&Item>,
     ui_state: &mut UiState,
     chosen: &mut Option<Item>,
 ) -> bool {
@@ -564,13 +562,7 @@ fn full(
             if index > 0 {
                 hairline(ui, space::S16 + 28.0 + space::S12);
             }
-            full_row(
-                ui,
-                row,
-                primary.as_ref() == Some(&row.item),
-                ui_state,
-                chosen,
-            );
+            full_row(ui, row, primary == Some(&row.item), ui_state, chosen);
         }
     });
     ui.add_space(space::S8);
@@ -655,16 +647,16 @@ fn row_action(
         button
     };
     let response = button.size(Size::Small).show(ui);
-    act(&response, row.item.clone(), ui_state, chosen);
+    act(&response, &row.item, ui_state, chosen);
 }
 
 /// Take `item`'s action when `response` was clicked: a one-way door
 /// (making the folder a repository) asks first, in a popover under the
 /// control.
-fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Option<Item>) {
+fn act(response: &Response, item: &Item, ui_state: &mut UiState, chosen: &mut Option<Item>) {
     let Some((step, words)) = item.confirmation() else {
         if response.clicked() {
-            *chosen = Some(item);
+            *chosen = Some(item.clone());
         }
         return;
     };
@@ -687,7 +679,7 @@ fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Opt
     let mut open = ui_state.confirm == Some(step) && asker == Some(response.id);
     let was_open = open;
     if widgets::confirm_popover(response, &mut open, ask) == Some(true) {
-        *chosen = Some(item);
+        *chosen = Some(item.clone());
     }
     if was_open && !open {
         ui_state.confirm = None;

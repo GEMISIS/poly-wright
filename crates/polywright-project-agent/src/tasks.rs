@@ -857,11 +857,11 @@ impl Service {
             self.offer_panel_update();
             return;
         };
-        let id = &caller.conversation;
+        let home = self.design_home(&self.state(), &caller);
+        let id = &home;
         if let Some((args, asked)) = caller.after.design_request() {
             {
                 let mut state = self.state();
-                let id = &self.design_home(&state, &caller);
                 self.post(id, conversation(&mut state, id), Role::System, finished);
             }
             self.emit(Event::ActivityFinished {

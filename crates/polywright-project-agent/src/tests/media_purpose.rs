@@ -9,7 +9,7 @@ use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ModelInfo, ProviderAuth, ProviderInfo,
 };
 use polywright_core::decision::AutonomyLevel;
-use polywright_core::settings::UserSettings;
+use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::store::StateStore;
 use polywright_core::task::TaskStatus;
@@ -342,50 +342,63 @@ fn a_refused_request_marks_the_model_unfit_and_offers_the_provider_that_can() {
 }
 
 #[test]
-fn a_model_whose_provider_refuses_function_calling_is_marked_unfit_and_said_so() {
-    // Live setup 2026-11-10: Google answered a media stage with this.
+fn a_model_whose_provider_refuses_the_tools_is_kept_aside_on_this_machine_for_a_week() {
+    // Live setup 2026-11-10: Google answered a media stage with this. It
+    // refuses the stage's shape (it names submit_output), not music: the
+    // project's unfit table is left alone, the model is kept aside in the
+    // user's settings for a week, and a dispatch tries the stage's other
+    // models first meanwhile.
     let refusal = "the provider rejected the request: HTTP 400 \
                    Function calling is not enabled for this model";
     let (unit, record) = refusing();
+    let before = chrono::Utc::now();
     let said = unit
         .service
         .media_refusal((&record, Some("render")), failed(refusal.to_string()));
     let TaskStatus::Failed { message } = said else {
         unreachable!("{said:?}")
     };
+    let kept = unit.rig.settings.inner.load().unwrap().tools_refused;
+    let refused = &kept["tunesmith-1"];
     assert!(
-        message.starts_with(
-            "tunesmith-1 can't make music: its provider doesn't enable function calling for it"
-        ),
-        "{message}"
+        refused
+            .reason
+            .contains("Function calling is not enabled for this model")
     );
-    assert!(
-        message.contains("won't use it for music again"),
-        "{message}"
+    let week = chrono::Duration::days(polywright_core::capability::tools_refused::HOLDS_DAYS);
+    assert!(refused.until >= before + week && refused.until <= chrono::Utc::now() + week);
+    assert_eq!(
+        message,
+        format!(
+            "tunesmith-1 refused the tools PolyWright's media stage sends; retried after {}. \
+             Until then PolyWright tries the stage's other models first. Run the task again.",
+            refused.until.format("%Y-%m-%d")
+        )
     );
     let table = routing::load(&unit.rig.project.root.join(MARKER_DIR)).unwrap();
-    assert!(table.is_unfit("tunesmith-1", "music"));
-    assert!(
-        table.unfit[0]
-            .reason
-            .contains("Function calling is not enabled for this model"),
-        "{:?}",
-        table.unfit[0]
-    );
-    // And a dispatch's graph no longer tries it first.
-    let mut graph = json!({"stages": [{"name": "render",
-        "model": {"models": [{"model": "tunesmith-1"}, {"model": "lyria-3-pro-preview"}]}}]});
+    assert!(table.unfit.is_empty(), "{table:?}");
+    // A dispatch's graph tries the other model first.
     let need = polywright_core::capability::resolve::StageNeed {
         stage: "render".to_string(),
         writes: vec!["audio/*".to_string()],
         purpose: Some("music".to_string()),
         ..polywright_core::capability::resolve::StageNeed::default()
     };
-    let dropped = crate::fallbacks::dropped_unfit(&mut graph, &[need], &table);
+    let unfit = unit.service.dispatch_unfit(std::slice::from_ref(&need));
+    let mut graph = json!({"stages": [{"name": "render",
+        "model": {"models": [{"model": "tunesmith-1"}, {"model": "lyria-3-pro-preview"}]}}]});
+    let needs = std::slice::from_ref(&need);
+    let dropped = crate::fallbacks::dropped_unfit(&mut graph, needs, &unfit);
     assert_eq!(
         dropped,
         [("render".to_string(), vec!["tunesmith-1".to_string()])]
     );
+    // Once it lapses, the model is tried again.
+    let mut settings = unit.rig.settings.inner.load().unwrap();
+    let lapsed = chrono::Utc::now() - chrono::Duration::seconds(1);
+    settings.tools_refused.get_mut("tunesmith-1").unwrap().until = lapsed;
+    unit.rig.settings.inner.save(&settings).unwrap();
+    assert!(unit.service.dispatch_unfit(needs).unfit.is_empty());
 }
 
 #[test]
@@ -502,14 +515,21 @@ fn a_music_design_is_saved_with_its_purpose_a_brief_only_stage_and_no_edge_aroun
 
 #[test]
 fn only_wording_about_what_a_model_supports_counts_as_a_refusal() {
-    use crate::media_refusal::unsupported;
+    use crate::media_refusal::{Refusal, refusal};
     for yes in [
         "[bad-request] this model does not support the requested modalities",
         "HTTP 400: audio output is not supported for this model",
         "400 Unsupported parameter: 'audio'",
         "the model doesn't support that",
     ] {
-        assert!(unsupported(yes), "{yes}");
+        assert_eq!(refusal(yes), Some(Refusal::Unsupported), "{yes}");
+    }
+    // A refusal of the tools is that, whatever else it says.
+    for tools in [
+        "HTTP 400 Function calling is not enabled for this model",
+        "this model does not support tools: tools are not supported",
+    ] {
+        assert_eq!(refusal(tools), Some(Refusal::Tools), "{tools}");
     }
     for no in [
         "[bad-request] HTTP 413: request entity too large",
@@ -521,7 +541,7 @@ fn only_wording_about_what_a_model_supports_counts_as_a_refusal() {
         "[bad-request] invalid request",
         "the API key was rejected: 401",
     ] {
-        assert!(!unsupported(no), "{no}");
+        assert_eq!(refusal(no), None, "{no}");
     }
 }
 

@@ -106,6 +106,22 @@ pub fn is_shown(id: &str) -> bool {
     shown().any(|entry| entry.id == id)
 }
 
+/// Whether `id` is in the catalog and hidden: never named, never offered.
+/// One outside the catalog is the user's own and may be named.
+pub fn is_hidden(id: &str) -> bool {
+    entry(id).is_some_and(|entry| entry.visibility == Visibility::Hidden)
+}
+
+/// What to call `id` in a sentence: its shown name, `hidden` for a hidden
+/// one, and its id for one outside the catalog (the user's own).
+pub fn named<'a>(id: &'a str, hidden: &'a str) -> &'a str {
+    match entry(id) {
+        Some(entry) if entry.visibility == Visibility::Hidden => hidden,
+        Some(entry) => entry.name,
+        None => id,
+    }
+}
+
 /// Where `id` ranks, lower first; [`usize::MAX`] for one not in the catalog.
 pub fn tier(id: &str) -> usize {
     entry(id).map_or(usize::MAX, |entry| usize::from(entry.tier))

@@ -8,7 +8,7 @@
 
 use crate::capability::{ProviderAuth, ProviderInfo, ProviderState};
 use crate::provider_commands;
-use crate::providers::{self, Visibility};
+use crate::providers;
 use crate::setup::{
     BackendStatus, KeyOrigin, ProviderCredential, ProviderPreference, ProviderReport,
     SpecialistStanding,
@@ -48,7 +48,7 @@ impl LeviathView {
         }
         match ProviderPreference::of(provider, &self.known, &self.order) {
             ProviderPreference::LeftOut { mut preference } => {
-                preference.retain(|name| !is_hidden(name));
+                preference.retain(|name| !providers::is_hidden(name));
                 ProviderPreference::LeftOut { preference }
             }
             standing => standing,
@@ -77,12 +77,6 @@ impl LeviathView {
                 plan: state.plan.clone(),
             })
     }
-}
-
-/// Whether `provider` is in the catalog and hidden. One outside the catalog
-/// is the user's own and may be named.
-fn is_hidden(provider: &str) -> bool {
-    providers::entry(provider).is_some_and(|entry| entry.visibility == Visibility::Hidden)
 }
 
 /// Everything a report says about providers.
