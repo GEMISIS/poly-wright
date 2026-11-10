@@ -29,25 +29,7 @@ pub fn facts(bytes: &[u8], mime: &str) -> Result<FileFacts, String> {
     match family(mime) {
         "image" => picture(bytes),
         "audio" => sound(Box::new(Cursor::new(bytes.to_vec())), mime),
-        "video" => {
-            // The system's decoders read a file, and know its container by
-            // its extension, so the bytes are spilled to one named for the
-            // type for as long as the probe takes.
-            let extension = match mime.split_once('/') {
-                Some((_, "quicktime")) => "mov",
-                Some((_, sub)) => sub.strip_prefix("x-").unwrap_or(sub),
-                None => mime,
-            };
-            let spill = || {
-                let mut spilled = tempfile::Builder::new()
-                    .suffix(&format!(".{extension}"))
-                    .tempfile()?;
-                std::io::Write::write_all(&mut spilled, bytes).map(|()| spilled)
-            };
-            let spilled = spill()
-                .map_err(|error| format!("couldn't keep the video to measure it: {error}"))?;
-            clip(spilled.path())
-        }
+        "video" => video(bytes, mime, &std::env::temp_dir()),
         "application" if mime == "application/json" => serde_json::from_slice(bytes)
             .map(FileFacts::Json)
             .map_err(|error| format!("it isn't JSON ({error})")),
@@ -55,6 +37,27 @@ pub fn facts(bytes: &[u8], mime: &str) -> Result<FileFacts, String> {
             mime: mime.to_owned(),
         }),
     }
+}
+
+/// What the video `bytes`, of the type `mime`, is. The system's decoders
+/// read a file, and know its container by its extension, so the bytes are
+/// spilled to one in `dir` named for the type for as long as the probe
+/// takes.
+fn video(bytes: &[u8], mime: &str, dir: &Path) -> Result<FileFacts, String> {
+    let extension = match mime.split_once('/') {
+        Some((_, "quicktime")) => "mov",
+        Some((_, sub)) => sub.strip_prefix("x-").unwrap_or(sub),
+        None => mime,
+    };
+    let spill = || {
+        let mut spilled = tempfile::Builder::new()
+            .suffix(&format!(".{extension}"))
+            .tempfile_in(dir)?;
+        std::io::Write::write_all(&mut spilled, bytes).map(|()| spilled)
+    };
+    let spilled =
+        spill().map_err(|error| format!("couldn't keep the video to measure it: {error}"))?;
+    clip(spilled.path())
 }
 
 /// What the file at `path`, of the type `mime`, is ([`facts`]); a sound

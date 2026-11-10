@@ -301,10 +301,10 @@ fn a_video_is_its_size_and_length_where_the_system_decodes_it() {
     }
     let error = facts_of(Path::new("not-there.mp4"), "video/mp4").unwrap_err();
     assert!(error.contains("not-there.mp4"), "{error}");
-    // Nowhere to spill the bytes to: said, not panicked.
-    let error = temp_env::with_var("TMPDIR", Some("/no/such/folder"), || {
-        facts(&bytes, "video/mp4").unwrap_err()
-    });
+    // Nowhere to spill the bytes to: said, not panicked. The folder is
+    // handed in, not set as TMPDIR: the process's environment is shared
+    // with every test running beside this one.
+    let error = video(&bytes, "video/mp4", Path::new("/no/such/folder")).unwrap_err();
     assert!(error.starts_with("couldn't keep the video"), "{error}");
 }
 

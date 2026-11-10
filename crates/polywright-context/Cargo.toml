@@ -40,7 +40,6 @@ tempfile = { workspace = true }
 
 [dev-dependencies]
 polywright-testkit = { workspace = true }
-temp-env = { workspace = true }
 
 [lints]
 workspace = true
