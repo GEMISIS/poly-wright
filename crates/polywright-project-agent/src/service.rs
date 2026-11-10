@@ -106,12 +106,6 @@ pub(crate) struct State {
     pub(crate) starting_panels: Option<String>,
     /// The setup waiting on the model designer ([`crate::model_design`]).
     pub(crate) pending_model: Option<crate::model_design::PendingModel>,
-    /// The setup waiting on the samples that measure its media models,
-    /// before the model designer runs ([`crate::probe`]).
-    pub(crate) measuring: Option<crate::probe::Measuring>,
-    /// The models sampled this session, by bare name, whatever came of
-    /// it: a model is measured at most once in a session.
-    pub(crate) probed: BTreeSet<String>,
     /// A new project's panel designer task, while it makes the starting
     /// panels.
     pub(crate) starting_task: Option<TaskId>,

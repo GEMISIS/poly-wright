@@ -201,6 +201,37 @@ fn a_stage_whose_model_makes_the_media_names_no_tool_but_submit_output() {
 }
 
 #[test]
+fn a_stage_routed_to_the_made_region_runs_at_most_two_paid_generations() {
+    // Live setup 2026-11-10: a media stage Leviath didn't recognise the
+    // answer of ran ten iterations of about 17,500 tokens each.
+    let lyria = json!({"models": [{"model": "lyria-3-clip-preview"}]});
+    let veo = json!({"models": [{"model": "veo-3"}]});
+    let mut graph = json!({"stages": [
+        // Routed now, with no cap and with a larger one.
+        {"name": "music", "model": lyria},
+        {"name": "sting", "model": lyria, "max_iterations": 10},
+        // A smaller cap is kept.
+        {"name": "film", "model": veo, "max_iterations": 1},
+        // Already routed to the made region by its design: capped too.
+        {"name": "trailer", "model": veo, "output_routing": {"video/*": MADE_REGION}},
+        // Routed elsewhere, or a text stage: left as they are.
+        {"name": "clips", "model": veo, "output_routing": {"video/*": "clips"},
+         "max_iterations": 9},
+        {"name": "brief", "model": {"models": [{"model": "muse-spark-1.3"}]},
+         "max_iterations": 12},
+    ]});
+    let wanted = ["audio/*", "video/*"].map(String::from);
+    route(&mut graph, &models(), &wanted);
+    let cap = |at: usize| graph["stages"][at].get("max_iterations").cloned();
+    assert_eq!(cap(0), Some(json!(MEDIA_ITERATIONS)));
+    assert_eq!(cap(1), Some(json!(2)));
+    assert_eq!(cap(2), Some(json!(1)));
+    assert_eq!(cap(3), Some(json!(2)));
+    assert_eq!(cap(4), Some(json!(9)));
+    assert_eq!(cap(5), Some(json!(12)));
+}
+
+#[test]
 fn a_sound_s_or_clip_s_length_is_sent_to_the_stage_that_makes_it_in_whole_seconds() {
     let mut graph = json!({"stages": [
         // Its own settings stay; a baked-in length gives way to the spec's.

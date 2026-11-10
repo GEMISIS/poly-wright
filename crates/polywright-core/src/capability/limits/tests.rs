@@ -257,113 +257,37 @@ fn every_purpose_the_table_names_is_known() {
     assert_eq!(known, sorted);
 }
 
-/// `limits` with `model` measured: asked a 2 s sample, it made `made`.
-fn measured(limits: &mut Limits, model: &str, made: f64) -> bool {
-    note_probe(limits, model, (2.0, made), at())
+/// Limits read the way the settings read them.
+#[derive(Deserialize)]
+struct Kept {
+    #[serde(deserialize_with = "read_kept")]
+    limits: Limits,
 }
 
 #[test]
-fn a_measurement_is_kept_once_for_a_model_with_no_record() {
-    let mut limits = Limits::new();
-    // A sample of no length says nothing.
-    assert!(!measured(&mut limits, "lyria-3-clip-preview", 0.0));
-    assert!(limits.is_empty());
-    // A first record, by the bare name, as a probe and not a shortfall.
-    assert!(measured(&mut limits, "google/lyria-3-clip-preview", 30.8));
-    let kept = &limits["lyria-3-clip-preview"];
-    assert_eq!(kept.seconds, None);
-    assert_eq!(
-        kept.probe,
-        Some(Probe {
-            asked: 2.0,
-            made: 30.8,
-            at: at(),
-        })
-    );
-    // Any record is left as it is: not measured again, not overwritten.
-    assert!(!measured(&mut limits, "lyria-3-clip-preview", 12.0));
-    assert_eq!(
-        limits["lyria-3-clip-preview"].probe.as_ref().unwrap().made,
-        30.8
-    );
-    seen(&mut limits, "lyria-002", 32.5);
-    assert!(!measured(&mut limits, "lyria-002", 12.0));
-    assert_eq!(limits["lyria-002"].probe, None);
-}
+fn a_measuring_sample_an_older_polywright_kept_is_dropped_when_read() {
+    // A model with only a probe has no record; one with a shortfall beside
+    // its probe keeps the shortfall alone.
+    let text = r#"
+        [limits.lyria-002.probe]
+        asked = 2.0
+        made = 32.5
+        at = "2026-10-30T10:00:00Z"
 
-#[test]
-fn what_a_model_made_counts_only_when_it_shows_a_limit() {
-    let mut limits = Limits::new();
-    // It made 30.8 s of a 2 s sample: it makes that whatever it is asked.
-    measured(&mut limits, "lyria-3-clip-preview", 30.8);
-    assert_eq!(limits["lyria-3-clip-preview"].made(), Some(30.8));
-    // It made what it was asked (within the tolerance): no limit is shown,
-    // yet the record keeps it from being measured again.
-    measured(&mut limits, "lyria-002", 2.05);
-    assert!(limits.contains_key("lyria-002"));
-    assert_eq!(limits["lyria-002"].made(), None);
-    // A shortfall and a measurement: the longer counts.
-    let mut both = Observed {
-        seconds: Some(Shortfall {
-            asked: 60.0,
-            made: 45.0,
-            at: at(),
-        }),
-        probe: limits["lyria-3-clip-preview"].probe.clone(),
-    };
-    assert_eq!(both.made(), Some(45.0));
-    both.seconds.as_mut().unwrap().made = 20.0;
-    assert_eq!(both.made(), Some(30.8));
+        [limits.lyria-3-clip-preview.seconds]
+        asked = 60.0
+        made = 30.8
+        at = "2026-10-29T10:00:00Z"
+
+        [limits.lyria-3-clip-preview.probe]
+        asked = 2.0
+        made = 40.0
+        at = "2026-10-30T10:00:00Z"
+    "#;
+    let kept: Kept = toml::from_str(text).unwrap();
+    assert_eq!(kept.limits.len(), 1, "{:?}", kept.limits);
+    assert_eq!(kept.limits["lyria-3-clip-preview"].made(), Some(30.8));
     assert_eq!(Observed::default().made(), None);
-    // The ceiling uses a measurement as it does a shortfall, and a model
-    // that showed no limit leaves its family with none.
-    let makers = &models()[..2];
-    assert_eq!(ceiling(makers, &limits), None);
-    seen(&mut limits, "lyria-002", 32.5);
-    assert_eq!(ceiling(makers, &limits), Some(32.5));
-}
-
-#[test]
-fn the_models_to_measure_are_each_maker_of_sound_or_clip_with_no_record() {
-    let mut all = models();
-    // A model set up that makes both is measured once, as a sound.
-    all.push(model("google", "omni-1", &["audio/*", "video/*"], true));
-    all.push(model("google", "veo-3.1-lite", &["video/*"], true));
-    let (providers, order) = (providers(), Vec::<String>::new());
-    let catalog = Catalog {
-        models: &all,
-        providers: &providers,
-        order: &order,
-    };
-    let unfit = UnfitMarks::default();
-    let names = |found: Vec<Unmeasured>| -> Vec<(String, String)> {
-        found
-            .into_iter()
-            .map(|one| (one.model.model, one.mime))
-            .collect()
-    };
-    // The speech model is left out: it runs as long as its text. The one
-    // nobody connected is too.
-    let mut limits = Limits::new();
-    assert_eq!(
-        names(unmeasured(&catalog, &unfit, &limits)),
-        [
-            ("lyria-3-clip-preview", "audio/*"),
-            ("lyria-002", "audio/*"),
-            ("omni-1", "audio/*"),
-            ("veo-3.1-lite", "video/*"),
-        ]
-        .map(|(model, mime)| (model.to_string(), mime.to_string()))
-    );
-    // A model with any record, a shortfall or a measurement, is not
-    // measured.
-    seen(&mut limits, "lyria-3-clip-preview", 30.8);
-    measured(&mut limits, "omni-1", 2.0);
-    let left: Vec<String> = unmeasured(&catalog, &unfit, &limits)
-        .into_iter()
-        .map(|one| one.model.model)
-        .collect();
-    assert_eq!(left, ["lyria-002", "veo-3.1-lite"]);
 }
 
 #[test]

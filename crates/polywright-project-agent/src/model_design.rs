@@ -104,18 +104,12 @@ impl Service {
         }
     }
 
-    /// Design the model for `pending`'s proposal, once the media models it
-    /// would be held to are measured ([`Service::measure_media`]), which
-    /// the designer starts after.
+    /// Design the model for `pending`'s proposal, which waits for it
+    /// ([`Service::model_designed`]). It starts as soon as the
+    /// configuration is saved: nothing is measured first, so a media model
+    /// with no limit record gives the design check no ceiling, and a
+    /// shortfall teaches it later ([`crate::limits`]).
     pub(crate) fn design_model(self: &Arc<Self>, pending: PendingModel) {
-        if let Some(pending) = self.measure_media(pending) {
-            self.start_design(pending);
-        }
-    }
-
-    /// Start designing the model for `pending`'s proposal, which waits for
-    /// it ([`Service::model_designed`]).
-    pub(crate) fn start_design(self: &Arc<Self>, pending: PendingModel) {
         let args = setup_args(
             &self.catalog.model_designer.id,
             "Design the project's model",

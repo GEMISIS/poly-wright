@@ -81,7 +81,11 @@ pub struct UserSettings {
     /// ([`crate::capability::limits`]): a sound or clip that landed shorter
     /// than its spec asked, by the bare model name, for every project on
     /// this machine. Only landing writes it, only on such a shortfall.
-    #[serde(default, skip_serializing_if = "Limits::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Limits::is_empty",
+        deserialize_with = "crate::capability::limits::read_kept"
+    )]
     pub limits: Limits,
     /// The provider the Project Agent runs on when more than one is
     /// connected (see [`crate::providers`]).

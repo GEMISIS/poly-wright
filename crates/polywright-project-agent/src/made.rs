@@ -17,7 +17,9 @@
 //! names any with the text `<instrumental>` and no audio, since a stage
 //! that routes nothing asks for no audio), so every other tool it names is
 //! dropped, with its routing. A stage that already routes what it makes
-//! has its tools dropped the same way.
+//! has its tools dropped the same way. Every stage routed to
+//! [`MADE_REGION`] runs at most [`MEDIA_ITERATIONS`] times: each one is a
+//! paid generation.
 //!
 //! It runs on the creator's design and again on each dispatch, so an agent
 //! saved before the rule makes its files the same way. Routing also makes
@@ -181,6 +183,7 @@ pub(crate) fn route(graph: &mut Value, models: &[ModelInfo], wanted: &[String]) 
         drop_tools(stage);
         let routes = stage.get("output_routing").and_then(Value::as_object);
         if routes.is_some_and(|routes| !routes.is_empty()) {
+            cap_iterations(stage);
             continue;
         }
         let table: Map<String, Value> = families
@@ -195,6 +198,7 @@ pub(crate) fn route(graph: &mut Value, models: &[ModelInfo], wanted: &[String]) 
         if let Some(layout) = stage.get_mut("layout") {
             made_region(layout, &families);
         }
+        cap_iterations(stage);
         families
             .iter()
             .for_each(|family| push_new(&mut made, family.clone()));
@@ -204,6 +208,24 @@ pub(crate) fn route(graph: &mut Value, models: &[ModelInfo], wanted: &[String]) 
         made_region(layout, &made);
     }
     routed
+}
+
+/// The most paid generations a stage routed to [`MADE_REGION`] runs.
+pub(crate) const MEDIA_ITERATIONS: u64 = 2;
+
+/// Hold `stage`, when it routes anything to [`MADE_REGION`], to
+/// [`MEDIA_ITERATIONS`], unless it sets fewer: each iteration of a media
+/// stage is a paid generation, and a model whose answer Leviath does not
+/// recognise as its output would otherwise be asked again and again (live
+/// setup 2026-11-10: ten iterations of about 17,500 tokens, then "never
+/// called submit_output"; GEMISIS/leviath#1100 is Leviath's side).
+fn cap_iterations(stage: &mut Value) {
+    let routes = stage.get("output_routing").and_then(Value::as_object);
+    let made = routes.is_some_and(|routes| routes.values().any(|to| to == MADE_REGION));
+    let set = stage.get("max_iterations").and_then(Value::as_u64);
+    if made && set.is_none_or(|set| set > MEDIA_ITERATIONS) {
+        stage["max_iterations"] = json!(MEDIA_ITERATIONS);
+    }
 }
 
 /// Drop every tool `stage` names but `submit_output`, with the routing of
