@@ -295,6 +295,7 @@ fn creating(unit: &Unit) -> polywright_core::TaskId {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     };
     unit.service.state().tasks.insert(
         task.clone(),
@@ -308,7 +309,6 @@ fn creating(unit: &Unit) -> polywright_core::TaskId {
             doing: Default::default(),
             stopping: false,
             accepts: None,
-            refused: crate::refusals::Refused::default(),
             blueprint: None,
             waiting: None,
             resolving: false,

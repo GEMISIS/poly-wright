@@ -25,13 +25,16 @@ fn leviaths_words_for_an_ending_without_output_are_replaced() {
 fn a_run_that_ended_without_its_output_says_so_plainly() {
     let leviath = format!("{RUN_WITHOUT_OUTPUT}; {STAGE_NEVER_SUBMITTED}");
     assert_eq!(
-        plain(TaskStatus::Failed { message: leviath }, &Refused::default()),
+        plain(
+            TaskStatus::Failed { message: leviath },
+            &RefusedOutput::default()
+        ),
         TaskStatus::Failed {
             message: RUN_ENDED.to_string()
         }
     );
     assert_eq!(
-        plain(TaskStatus::Succeeded, &Refused::default()),
+        plain(TaskStatus::Succeeded, &RefusedOutput::default()),
         TaskStatus::Succeeded
     );
 }
@@ -45,14 +48,14 @@ const RUN15: &str = "the run finished without the final output it requires; stag
 
 /// A refusal record for a graph whose output stage declares the coder's
 /// report, after calls that sent `keys`.
-fn refused(keys: &[&str]) -> Refused {
+fn refused(keys: &[&str]) -> RefusedOutput {
     let graph = json!({"stages": [
         {"name": "work", "mode": "agent"},
         {"name": "summary", "mode": "output", "output": {"schema": CodeReport::schema()}},
     ]});
-    let mut refused = Refused::default();
-    refused.declare(&graph);
-    refused.refuse(keys.iter().map(|key| key.to_string()).collect());
+    let mut refused = RefusedOutput::default();
+    declare(&mut refused, &graph);
+    refused.keys.extend(keys.iter().map(|key| key.to_string()));
     refused
 }
 
@@ -76,7 +79,10 @@ fn arguments_showing_nothing_of_the_schema_leave_the_failure_as_it_is() {
     // Only `content`, which every call has: Leviath's own words already
     // say every submission was refused, and show the last refusal.
     assert_eq!(plain(failed(RUN15), &refused(&["content"])), failed(RUN15));
-    assert_eq!(plain(failed(RUN15), &Refused::default()), failed(RUN15));
+    assert_eq!(
+        plain(failed(RUN15), &RefusedOutput::default()),
+        failed(RUN15)
+    );
 }
 
 #[test]
@@ -90,11 +96,14 @@ fn the_fix_needs_every_submission_refused_as_not_json() {
 
 #[test]
 fn only_an_output_stage_declares_fields() {
-    let mut refused = Refused::default();
-    refused.declare(&json!({"stages": [
-        {"mode": "agent", "output": {"schema": {"properties": {"files": {}}}}},
-        {"mode": "output", "output": {"format": "markdown"}},
-    ]}));
-    refused.refuse(vec!["files".to_string()]);
-    assert!(!refused.sent_fields());
+    let mut refused = RefusedOutput::default();
+    declare(
+        &mut refused,
+        &json!({"stages": [
+            {"mode": "agent", "output": {"schema": {"properties": {"files": {}}}}},
+            {"mode": "output", "output": {"format": "markdown"}},
+        ]}),
+    );
+    refused.keys.insert("files".to_string());
+    assert!(!sent_fields(&refused));
 }

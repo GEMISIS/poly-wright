@@ -63,6 +63,7 @@ fn record(name: &str, status: TaskStatus) -> TaskRecord {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 
@@ -1007,7 +1008,6 @@ fn a_running_task_that_is_stopped_ends_stopped_whatever_it_says() {
             doing: Default::default(),
             stopping: false,
             accepts: None,
-            refused: crate::refusals::Refused::default(),
             blueprint: None,
             waiting: None,
             resolving: false,

@@ -540,6 +540,14 @@ fn refused_with(keys: &[&str]) -> String {
             },
         );
     }
+    // The refusal is kept on its record, with what its output stage
+    // declares; the second, naming nothing new, writes nothing more.
+    let saved = |h: &Harness| {
+        let records = h.rig.store.inner.load_tasks().unwrap();
+        records.into_iter().find(|r| r.id == task).unwrap().refused
+    };
+    wait_until("the refusal to be kept", &mut || !saved(&h).keys.is_empty());
+    assert!(saved(&h).fields.contains("files"), "{:?}", saved(&h));
     finish(
         &h,
         &task,

@@ -74,17 +74,19 @@ impl Service {
         self.show(task, interaction, door, &workdir);
     }
 
-    /// Show the request to the user behind `door`, and wait on it.
+    /// Show the request to the user behind `door`, and wait on it. The
+    /// request is shown once it is kept on its task, so an answer to it
+    /// finds it there.
     fn show(&self, task: &TaskId, interaction: &Interaction, door: Door, workdir: &Path) {
         let asked = asked_text(interaction, workdir);
-        self.emit(Event::TaskNeedsInput {
+        let shown = Event::TaskNeedsInput {
             task: task.clone(),
             interaction: interaction.id.clone(),
             prompt: format!("{asked}{}", answer_help(interaction)),
             door,
             options: interaction.answer_options.clone(),
-        });
-        self.update_task(task, &mut |live| {
+        };
+        self.update_task_saying(task, Some(shown), &mut |live| {
             live.interactions
                 .insert(interaction.id.clone(), interaction.clone());
             live.record.status = TaskStatus::NeedsAttention {

@@ -50,6 +50,7 @@ fn record(
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 
@@ -104,10 +105,13 @@ fn activity(h: &mut Harness, label: &str) -> ActivityId {
 
 /// Open the conversation: the tasks left running are picked up first, so
 /// task `a`'s activity starts before the conversation opens. Returns both.
+/// What picking them up leads to comes from their watchers, which may get
+/// there before the conversation opens: the next event waited for is
+/// looked for from task `a`'s activity on, not from the conversation's.
 fn open(h: &mut Harness) -> (ActivityId, ConversationId) {
     h.send(Command::OpenConversation);
     let a = activity(h, "coder: Task a");
-    match h.next("the conversation", &|e| {
+    match h.peek("the conversation", &|e| {
         matches!(e, Event::ConversationOpened { .. })
     }) {
         Event::ConversationOpened { conversation, .. } => (a, conversation),
@@ -337,7 +341,6 @@ fn a_task_already_followed_is_not_picked_up_again() {
             stopping: false,
             doing: Default::default(),
             accepts: None,
-            refused: crate::refusals::Refused::default(),
             blueprint: None,
             waiting: None,
             resolving: false,
@@ -367,7 +370,6 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
             stopping: false,
             doing: Default::default(),
             accepts: None,
-            refused: crate::refusals::Refused::default(),
             blueprint: None,
             waiting: None,
             resolving: false,
@@ -383,4 +385,81 @@ fn closing_leaves_a_task_whose_backend_lets_go_as_it_is() {
     assert_eq!(unit.events(), Vec::new());
     assert_eq!(unit.rig.store.inner.load_tasks().unwrap(), vec![live]);
     assert!(unit.service.state().tasks.contains_key(&id("a")));
+}
+
+/// The failure Leviath gives a run whose every submission was refused as
+/// not JSON.
+const EVERY_REFUSED_AS_NOT_JSON: &str = "the run finished without the final output it requires; \
+    stage 'summary' submitted 9 times, every submission was refused; last refusal: [error] the \
+    final output is not valid json: expected value at line 1 column 1";
+
+/// Open the project again and pick up task `a`, left running, then end it
+/// as failed with [`EVERY_REFUSED_AS_NOT_JSON`]: what its record then
+/// says, and the rig after closing.
+fn ended_refused(rig: Rig) -> (String, Rig) {
+    let before = rig.backend.followed().len();
+    let mut h = rig.start();
+    h.send(Command::LoadTasks);
+    let backend = h.rig.backend.clone();
+    wait_until("the run to be followed", &mut || {
+        backend.followed().len() > before
+    });
+    h.rig.backend.emit(
+        &id("a"),
+        TaskEvent::Finished {
+            task: id("a"),
+            status: TaskStatus::Failed {
+                message: EVERY_REFUSED_AS_NOT_JSON.to_string(),
+            },
+            result: None,
+        },
+    );
+    let failed = updated(&mut h, "the failed task", &|r| r.status.is_terminal());
+    let TaskStatus::Failed { message } = failed.status else {
+        unreachable!("{:?}", failed.status)
+    };
+    (message, h.stop())
+}
+
+#[test]
+fn refused_submissions_are_kept_across_a_restart_and_name_the_fix() {
+    let mut left = record("a", running(), Some("run-1"), None);
+    // What its output stage declares, kept when it was dispatched.
+    left.refused.fields = ["files".to_string()].into();
+    let (rig, _) = rig(&[left]);
+    let h = rig.start();
+    h.send(Command::LoadTasks);
+    let backend = h.rig.backend.clone();
+    wait_until("the run to be followed", &mut || {
+        backend.followed().len() == 1
+    });
+    // Its refused calls sent the schema's fields as arguments: kept on its
+    // record as they come.
+    h.rig.backend.emit(
+        &id("a"),
+        TaskEvent::SubmissionRefused {
+            task: id("a"),
+            keys: vec!["content".to_string(), "files".to_string()],
+        },
+    );
+    wait_until("the refusal to be kept", &mut || {
+        let saved = h.rig.store.inner.load_tasks().unwrap();
+        saved[0].refused.keys.contains("files")
+    });
+    // PolyWright closes with the run going on in Leviath, and opens again:
+    // the failure still names the fix.
+    let (said, rig) = ended_refused(h.stop());
+    assert!(
+        said.contains(crate::refusals::FIELDS_AS_ARGUMENTS),
+        "{said}"
+    );
+    // A record from before refusals were kept says only Leviath's words.
+    let old = record("a", running(), Some("run-1"), None);
+    rig.store.inner.save_task(&old).unwrap();
+    let (said, _) = ended_refused(rig);
+    assert!(
+        !said.contains(crate::refusals::FIELDS_AS_ARGUMENTS),
+        "{said}"
+    );
+    assert!(said.contains("every submission was refused"), "{said}");
 }

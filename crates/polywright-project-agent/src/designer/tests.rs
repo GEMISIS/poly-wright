@@ -12,6 +12,7 @@ use serde_json::json;
 use super::*;
 use crate::fence::NEW_PANELS_LINE;
 use crate::look_desk::{LOOK_DIR, LookRequest, LookVerdict, read_verdict};
+use crate::readers::Desk;
 use crate::tasks::Launch;
 use crate::tests::support::{Rig, Unit};
 
@@ -40,6 +41,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 
@@ -118,6 +120,29 @@ fn unit() -> Unit {
     unit
 }
 
+/// Whether panel designer task `task` is running.
+fn designing(unit: &Unit, task: &TaskId) -> bool {
+    let state = unit.service.state();
+    state.panel_tasks.contains_key(task) && state.tasks.contains_key(task)
+}
+
+/// Whether `task`'s looks are being read.
+fn reading_looks(unit: &Unit, task: &TaskId) -> bool {
+    let state = unit.service.state();
+    let readers = state.readers.get(task);
+    readers.is_some_and(|readers| readers.contains_key(&Desk::Looks))
+}
+
+/// Wait until the look at panel `id` in the copy at `work` is answered,
+/// as its writer sees it: its verdict is there. Its request is taken away
+/// before the verdict is written, so a look asked again from here on is
+/// never the one taken away.
+fn answered(work: &Path, id: &str) {
+    wait_until("the look to be answered", &mut || {
+        read_verdict(work, id).is_some()
+    });
+}
+
 /// Ask for a look at the panel `id` in the copy at `work`, as `hash`.
 fn ask(work: &Path, id: &str, hash: &str) {
     let request = LookRequest {
@@ -157,19 +182,27 @@ fn a_designer_s_desk_names_its_panels_and_its_looks_are_answered_while_it_runs()
     assert_eq!(request.graph["mcp_servers"][0]["name"], "items");
     // A look its writer asks for is answered, once: with no camera, at
     // once.
-    assert!(unit.service.designing(&task));
+    assert!(designing(&unit, &task));
+    assert!(reading_looks(&unit, &task));
     ask(&request.workdir, "board", "h1");
-    wait_until("the look to be answered", &mut || {
-        read_verdict(&request.workdir, "board").is_some()
-    });
+    answered(&request.workdir, "board");
     assert_eq!(
         read_verdict(&request.workdir, "board"),
         Some(LookVerdict::unjudged("h1", crate::panel_look::NO_CAMERA))
     );
+    // Asked again for the same file as soon as the verdict is seen, it is
+    // not looked at again: the request stays, unanswered.
     std::fs::remove_file(request.workdir.join(LOOK_DIR).join("board.verdict.json")).unwrap();
     ask(&request.workdir, "board", "h1");
     unit.service.answer_looks(&task);
     assert_eq!(read_verdict(&request.workdir, "board"), None);
+    assert!(
+        request
+            .workdir
+            .join(LOOK_DIR)
+            .join("board.request.json")
+            .exists()
+    );
     // Once it ends, its looks are no longer read.
     unit.rig.backend.emit(
         &task,
@@ -179,9 +212,10 @@ fn a_designer_s_desk_names_its_panels_and_its_looks_are_answered_while_it_runs()
             result: None,
         },
     );
-    wait_until("the designer to end", &mut || {
-        !unit.service.designing(&task)
+    wait_until("the looks to stop being read", &mut || {
+        !reading_looks(&unit, &task)
     });
+    assert!(!designing(&unit, &task));
     unit.service.answer_looks(&task);
     unit.events();
 }
@@ -192,10 +226,15 @@ fn another_task_has_no_desk_and_no_looks() {
     let task = unit.service.launch_task(launch("coder")).unwrap();
     let request = unit.rig.backend.started_task(&task);
     assert!(request.graph.get("mcp_servers").is_none());
-    assert!(!unit.service.designing(&task));
+    assert!(!designing(&unit, &task));
     unit.service.resume_designer(&task);
-    assert!(!unit.service.designing(&task));
-    unit.service.answer_looks(&TaskId("gone".to_string()));
+    assert!(!designing(&unit, &task));
+    assert!(!reading_looks(&unit, &task));
+    // A task that is not live gets no reader.
+    let gone = TaskId("gone".to_string());
+    unit.service.poll_looks(&gone);
+    assert!(!reading_looks(&unit, &gone));
+    unit.service.answer_looks(&gone);
     let mut graph = json!({});
     unit.service
         .designer_desk(&TaskId("gone".to_string()), &request.workdir, &mut graph);
@@ -218,14 +257,18 @@ fn a_designer_picked_up_after_a_restart_goes_on_answering_looks() {
         (desk.panels.clone(), desk.new_panels),
         (vec!["roadmap".to_string()], 1)
     );
+    // Forgotten, as after a restart, and picked up again, twice: still
+    // live, it keeps its one reader.
+    let reader = |unit: &Unit| unit.service.state().readers[&task][&Desk::Looks].id();
+    let first = reader(&unit);
     unit.service.state().panel_tasks.clear();
-    assert!(!unit.service.designing(&task));
+    assert!(!designing(&unit, &task));
     unit.service.resume_designer(&task);
-    assert!(unit.service.designing(&task));
+    unit.service.resume_designer(&task);
+    assert!(designing(&unit, &task));
+    assert_eq!(reader(&unit), first);
     ask(&request.workdir, "notes", "h2");
-    wait_until("the look to be answered", &mut || {
-        read_verdict(&request.workdir, "notes").is_some()
-    });
+    answered(&request.workdir, "notes");
     // A desk that can't be written leaves the run without the tools.
     let blocked = unit.rig.project.root.join(".polywright/local/staged");
     std::fs::remove_dir_all(&blocked).unwrap();

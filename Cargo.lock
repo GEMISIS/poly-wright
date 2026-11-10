@@ -5250,7 +5250,6 @@ dependencies = [
  "serde_json",
  "serde_norway",
  "symphonia",
- "temp-env",
  "tempfile",
  "thiserror 2.0.21",
  "toml",

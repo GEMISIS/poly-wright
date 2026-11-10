@@ -8,6 +8,7 @@ use polywright_backend::BackendError;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
 
 use super::*;
+use crate::readers::Desk;
 use crate::tests::support::*;
 use crate::tests::wrong_files::wav;
 use polywright_testkit::wait_until;
@@ -133,6 +134,7 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     };
     unit.service.state().tasks.insert(
         task.clone(),
@@ -146,7 +148,6 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
             doing: Default::default(),
             stopping: false,
             accepts: None,
-            refused: crate::refusals::Refused::default(),
             blueprint: None,
             waiting: None,
             resolving: false,
@@ -239,11 +240,28 @@ fn the_desk_is_read_while_the_task_runs_and_let_go_after() {
     let dir = asked(&root, &task, "one.wav");
     unit.rig.backend.inner.on_run_file(Ok(wav(1.0)));
     unit.service.poll_made(&task);
+    // Asked twice, it still has the one reader; a task that is not live
+    // gets none.
+    let reader = |unit: &Unit| unit.service.state().readers[&task][&Desk::Made].id();
+    let first = reader(&unit);
+    unit.service.poll_made(&task);
+    assert_eq!(reader(&unit), first);
+    let gone = TaskId("gone".to_owned());
+    unit.service.poll_made(&gone);
+    assert!(!unit.service.state().readers.contains_key(&gone));
     wait_until("the made file's answer", &mut || {
         read_answer(&dir, &request_id("one.wav")).is_some()
     });
-    unit.service.state().tasks.remove(&task);
+    // Taken out of the live tasks, as when it ends, its reader stops at
+    // once; once the read under way, if any, is done, nothing reads the
+    // desk.
+    {
+        let mut state = unit.service.state();
+        state.tasks.remove(&task);
+        crate::readers::stop_readers(&mut state, &task);
+        assert!(!state.readers.contains_key(&task));
+    }
+    unit.events();
     asked(&root, &task, "two.wav");
-    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(requests(&dir).len(), 1, "a task that ended is read no more");
 }

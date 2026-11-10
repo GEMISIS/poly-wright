@@ -322,5 +322,6 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }

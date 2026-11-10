@@ -96,7 +96,6 @@ pub(crate) struct LiveTask {
     pub(crate) accepts: Option<bool>,
     /// Whether it starts again when its models are gone ([`crate::retired`]).
     pub(crate) retry: Retry,
-    pub(crate) refused: crate::refusals::Refused,
     /// For a built-in, what its run starts from, until its watcher resolves
     /// it ([`crate::agent_blueprints`]).
     pub(crate) blueprint: Option<crate::agent_blueprints::Planned>,
@@ -412,6 +411,7 @@ impl Service {
             ambiguous: args.ambiguous,
             runs_as: None,
             inputs: args.inputs.clone(),
+            refused: Default::default(),
         };
         if let Err(error) = self.keep_task(&record, scout.is_some()) {
             return Err(self.abandon(&workspace, &error));
@@ -462,7 +462,6 @@ impl Service {
                 stopping: false,
                 doing: Doing::default(),
                 accepts: None,
-                refused: crate::refusals::Refused::default(),
                 blueprint: None,
                 waiting: None,
                 resolving: false,
@@ -668,6 +667,17 @@ impl Service {
         task: &TaskId,
         change: &mut dyn FnMut(&mut LiveTask) -> Option<String>,
     ) {
+        self.update_task_saying(task, None, change);
+    }
+
+    /// [`Service::update_task`], emitting `first`, when the task is live,
+    /// once the change is made and saved and before the updated record.
+    pub(crate) fn update_task_saying(
+        &self,
+        task: &TaskId,
+        first: Option<Event>,
+        change: &mut dyn FnMut(&mut LiveTask) -> Option<String>,
+    ) {
         // Saved under the lock that ends a task: a task finishing meanwhile is
         // either still live here, and saves its final record after this one,
         // or already gone, and this change is dropped. Saving after letting go
@@ -685,6 +695,9 @@ impl Service {
         let Some((record, activity, scaffolding, detail)) = updated else {
             return;
         };
+        if let Some(first) = first {
+            self.emit(first);
+        }
         self.emit(Event::TaskUpdated(Box::new(record)));
         if let Some(detail) = detail {
             self.report_detail(activity, scaffolding, detail);
@@ -737,6 +750,7 @@ impl Service {
             .remove(task)
             .expect("a watched task stays live until it finishes");
         state.targets.remove(&live.activity);
+        crate::readers::stop_readers(&mut state, task);
         live
     }
 
@@ -774,7 +788,7 @@ impl Service {
             true => TaskStatus::Cancelled,
             false => {
                 // A task whose models are gone starts again, or says why not.
-                let plain = crate::refusals::plain(status, &live.refused);
+                let plain = crate::refusals::plain(status, &live.record.refused);
                 match self.gone_models(&mut live, plain.clone()) {
                     same if same == plain => self.media_refusal(
                         (&live.record, live.doing.stage.as_deref()),

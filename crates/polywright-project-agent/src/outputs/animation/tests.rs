@@ -78,6 +78,7 @@ fn record(job: AnimationJob, target: Option<&str>) -> TaskRecord {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 

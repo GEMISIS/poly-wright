@@ -377,12 +377,19 @@ fn files_seen_on_disk_reach_the_store_and_the_workspace() {
     changed.views[0].title = "Brands".to_owned();
     unit.rig.store.inner.save_workspace(&changed).unwrap();
     service.panel_files_seen(seen);
-    wait_for(&unit, "the workspace", |event| match event {
-        Event::Workspace(workspace) if workspace.views[0].title == "Brands" => Some(()),
-        _ => None,
+    // The panels are listed again on a job of their own, which may get
+    // there before the workspace is sent: both are gathered together.
+    let (mut sent, mut renamed) = (false, false);
+    wait_until("the workspace and the panels renamed", &mut || {
+        for event in unit.link.drain() {
+            let brands = |title: &str| title == "Brands";
+            sent |= matches!(&event, Event::Workspace(w)
+                if w.views.first().is_some_and(|view| brands(&view.title)));
+            renamed |= listed(&event)
+                .is_some_and(|panels| panels.first().is_some_and(|panel| brands(&panel.title)));
+        }
+        sent && renamed
     });
-    let renamed = wait_for(&unit, "the panels renamed", listed);
-    assert_eq!(renamed[0].title, "Brands");
     // A workspace that can't be read is passed over.
     unit.rig.store.fail.set("load_workspace");
     service.panel_files_seen(Seen {
@@ -1013,12 +1020,18 @@ fn files_changed_outside_are_checked_badged_and_settled_from_the_card() {
     let record = ".polywright/items/sprite/hero.yaml";
     let good = std::fs::read_to_string(unit.rig.project.root.join(record)).unwrap();
     std::fs::write(unit.rig.project.root.join(record), "id: [broken").unwrap();
-    unit.link.drain();
     service.panel_files_seen(Seen {
         records: vec![record.into()],
         ..Seen::default()
     });
-    let model = last_model(&unit).expect("the badge is sent");
+    // The settle above may still send a snapshot made before the record
+    // broke: the one waited for is the one with the badge.
+    let model = wait_for(&unit, "the badge", |event| match event {
+        Event::Panel(PanelEvent::Model(model)) if !model.problems.is_empty() => {
+            Some(Arc::clone(model))
+        }
+        _ => None,
+    });
     assert_eq!(model.problems[0].item.as_deref(), Some("sprite/hero"));
     std::fs::write(unit.rig.project.root.join(record), good).unwrap();
     service.panel_files_seen(Seen {
@@ -1189,6 +1202,7 @@ fn a_panel_lists_tasks_as_items_and_hears_when_one_changes() {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     };
     unit.rig.store.inner.save_task(&task).unwrap();
     let tasks = Binding::new(Source::Items {

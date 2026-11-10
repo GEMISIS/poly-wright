@@ -86,6 +86,7 @@ fn task(title: &str, paths: &[&str], disposition: TaskDisposition) -> TaskRecord
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     }
 }
 

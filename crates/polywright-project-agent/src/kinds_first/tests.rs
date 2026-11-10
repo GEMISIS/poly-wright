@@ -222,6 +222,7 @@ fn a_question_for_a_conversation_not_open_waits_in_its_transcript() {
         ambiguous: false,
         runs_as: None,
         inputs: Default::default(),
+        refused: Default::default(),
     };
     service.route_ended(&record, None);
     let asked = kept_messages(&unit)
