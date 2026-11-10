@@ -69,9 +69,9 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("onboarding-done", Launch::FirstRun, done),
         Scene::app("onboarding-left-out", Launch::FirstRun, left_out),
         Scene::app(
-            "onboarding-left-out-confirm",
+            "onboarding-left-out-adding",
             Launch::FirstRun,
-            left_out_confirm,
+            left_out_adding,
         ),
         Scene::app("gate-key", Launch::Returning, gate_key),
         Scene::app("gate-runner", Launch::Returning, gate_runner),
@@ -326,8 +326,9 @@ fn left_out(stage: &mut Stage) {
     walk(stage, &["Use it", "Details"]);
 }
 
-/// The same, asking to confirm "Let specialists use OpenRouter".
-fn left_out_confirm(stage: &mut Stage) {
+/// The same, once "Let specialists use OpenRouter" was clicked: it goes
+/// straight to the end of the order, with nothing to confirm.
+fn left_out_adding(stage: &mut Stage) {
     left_out(stage);
     stage.click("Let specialists use OpenRouter");
 }

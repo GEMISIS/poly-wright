@@ -64,9 +64,9 @@ fn probes(h: &Harness) -> usize {
     count(h, &|call| *call == FakeBackendCall::Probe)
 }
 
-fn made_default() -> PreferenceChange {
+fn appended() -> PreferenceChange {
     PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec!["openrouter".to_string()],
     }
 }
@@ -113,7 +113,7 @@ fn a_fresh_leviath_is_said_in_polywright_s_words() {
 #[test]
 fn a_fresh_leviath_gets_the_key_and_reads_ready_without_a_restart() {
     let mut h = loaded();
-    h.rig.backend.inner.on_share_key(Ok(made_default()));
+    h.rig.backend.inner.on_share_key(Ok(appended()));
     h.rig.backend.inner.set_status(ready());
     let before = probes(&h);
     h.send(Command::StoreProviderKey {
@@ -147,7 +147,7 @@ fn a_key_only_polywright_keeps_is_offered_on_check_again_never_on_load() {
     };
     assert_eq!(remedy, GIVE_KEY_REMEDY);
 
-    h.rig.backend.inner.on_share_key(Ok(made_default()));
+    h.rig.backend.inner.on_share_key(Ok(appended()));
     h.rig.backend.inner.set_status(ready());
     h.send(Command::CheckSetup);
     h.setup();
@@ -245,7 +245,7 @@ fn other_provider_commands_offer_the_keys_only_polywright_keeps() {
 #[test]
 fn a_default_leviath_will_not_fill_is_only_logged_and_may_say_to_update() {
     let mut h = loaded();
-    h.rig.backend.inner.on_fill_default(Err(outdated()));
+    h.rig.backend.inner.on_append_provider(Err(outdated()));
     let before = probes(&h);
     h.send(Command::SetDefaultProvider("openrouter".to_string()));
     let report = h.setup();
@@ -346,7 +346,7 @@ fn every_change_a_lev_is_too_old_for_says_how_to_update_it() {
     h.stop();
 
     let mut h = ready_loaded();
-    h.rig.backend.inner.on_prefer_provider(Err(outdated()));
+    h.rig.backend.inner.on_append_provider(Err(outdated()));
     h.send(Command::LetSpecialistsUse("openrouter".to_string()));
     let report = h.setup();
     assert!(outdated_report(&report), "{:?}", report.backend);
@@ -415,7 +415,7 @@ fn a_key_stored_before_leviath_was_checked_checks_it_first() {
             &Secret::new("sk-or-v1-old0123456789".to_string()),
         )
         .unwrap();
-    h.rig.backend.inner.on_share_key(Ok(made_default()));
+    h.rig.backend.inner.on_share_key(Ok(appended()));
     h.send(Command::StoreProviderKey {
         provider: "openrouter".to_string(),
         key: key(),

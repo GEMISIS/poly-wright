@@ -9,7 +9,7 @@ use polywright_core::agents::{AgentDetail, AgentTree};
 use polywright_core::capability::{
     ConnectHow, ConnectOutcome, ModelInfo, ProviderInfo, ProviderState,
 };
-use polywright_core::setup::{BackendStatus, PreferenceChange, Withdrawal};
+use polywright_core::setup::{BackendStatus, PreferenceChange};
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::{AnswerChoice, MessageDelivery, Secret, TaskId};
 
@@ -505,49 +505,31 @@ pub trait Backend: Send + Sync {
     ) -> BoxFuture<'_, Result<ConnectOutcome, BackendError>>;
     /// Give the backend PolyWright's own key for `provider`, so specialists
     /// can use it, the way [`Backend::connect`] passes a key through. In the
-    /// same settings session it then fills an empty preference, as
-    /// [`Backend::fill_default`] does. A preference the user has is never
-    /// changed. Answers where `provider` stands afterwards, and what was
-    /// added to the preference.
+    /// same settings session it then adds the provider to the end of the
+    /// provider order, as [`Backend::append_provider`] does. Answers where
+    /// `provider` stands afterwards, and what was added to the preference.
     fn share_key(
         &self,
         provider: String,
         key: Secret,
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
-    /// Fill an empty preference: when nothing but PolyWright's own
-    /// providers is set up, the provider order is empty and the default
-    /// provider is not set up, the best connected one becomes the default
-    /// and the whole order.
-    /// A preference the user has is never changed. Answers where `provider`
+    /// Add `provider` to the end of the user's provider order, so
+    /// specialists can use it after every provider the user already has. A
+    /// provider already anywhere in the order, or not set up, is left as it
+    /// is. When the order is empty and the default provider is another one
+    /// that is set up, the order becomes that default, then `provider`. The
+    /// default provider itself is never written. Answers where `provider`
     /// stands afterwards, and what was added.
-    fn fill_default(
+    fn append_provider(
         &self,
         provider: String,
-    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
-    /// Add `provider` to the user's provider preference (a one-way door the
-    /// user confirmed). Entries PolyWright did not add (those not in
-    /// `by_polywright`) keep their place, first; PolyWright's own follow,
-    /// best first. A provider already preferred is left where it is.
-    /// Answers where it stands afterwards, and what was added.
-    fn prefer_provider(
-        &self,
-        provider: String,
-        by_polywright: Vec<String>,
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>>;
     /// Take `provider`, whose key or sign-in was just taken away, out of
-    /// the user's provider preference when the backend can no longer use
-    /// it: out of the order, and, when it was the default, the default
-    /// moved to the best provider PolyWright added that is left (none: it
-    /// stays); but only when `own_default` is `Some`, meaning PolyWright
-    /// filled that default, and holding the providers it added, the only
-    /// ones it may promote (a default the user or the backend named
-    /// stays). Only for a provider PolyWright added to the preference,
-    /// which the caller checks; nothing else moves. Answers what it came to.
-    fn withdraw_provider(
-        &self,
-        provider: String,
-        own_default: Option<Vec<String>>,
-    ) -> BoxFuture<'_, Result<Withdrawal, BackendError>>;
+    /// the user's provider order when the backend can no longer use it.
+    /// Only for a provider PolyWright added to the order, which the caller
+    /// checks; nothing else moves, and the default provider is never
+    /// touched. Answers whether it is gone from the backend.
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<bool, BackendError>>;
     /// Take the key the backend holds for `provider` out of its settings.
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;
     /// Forget the sign-in the backend holds for `provider`, leaving its

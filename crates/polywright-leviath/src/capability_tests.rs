@@ -243,17 +243,11 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
             .await
             .map(drop),
     );
-    unavailable(
-        backend
-            .prefer_provider("openrouter".into(), Vec::new())
-            .await
-            .map(drop),
-    );
-    unavailable(backend.fill_default("openrouter".into()).await.map(drop));
+    unavailable(backend.append_provider("openrouter".into()).await.map(drop));
     unavailable(backend.forget_key("openrouter".into()).await);
     unavailable(
         backend
-            .withdraw_provider("openrouter".into(), None)
+            .withdraw_provider("openrouter".into())
             .await
             .map(drop),
     );
@@ -304,7 +298,7 @@ async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
     assert_eq!(
         backend.share_key("openrouter".into(), key()).await,
         Ok(PreferenceChange {
-            standing: polywright_core::setup::ProviderPreference::Preferred { made_default: true },
+            standing: polywright_core::setup::ProviderPreference::Preferred,
             added: names(&["openrouter"]),
         })
     );
@@ -312,7 +306,7 @@ async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
         update_writes(&rig),
         vec![
             json!({ "providers": [{ "provider": "openrouter", "key": "sk-secret-123" }] }),
-            json!({ "set": { "defaultProvider": "openrouter" } }),
+            json!({ "set": { "providerOrder": ["openrouter"] } }),
         ]
     );
     assert_eq!(serve_args(&rig).len(), 2, "one settings server for both");
@@ -378,13 +372,9 @@ async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server
         .on("PolywrightUpdateConfig", updated());
     let backend = backend(&rig, fast());
     assert_eq!(
-        backend
-            .prefer_provider("openrouter".into(), Vec::new())
-            .await,
+        backend.append_provider("openrouter".into()).await,
         Ok(PreferenceChange {
-            standing: polywright_core::setup::ProviderPreference::Preferred {
-                made_default: false
-            },
+            standing: polywright_core::setup::ProviderPreference::Preferred,
             added: names(&["openrouter"]),
         })
     );
@@ -399,7 +389,7 @@ async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server
 }
 
 #[tokio::test]
-async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
+async fn adding_after_a_sign_in_and_signing_out_each_use_a_settings_server() {
     let rig = Rig::new(false).await;
     let filling = rig.serve();
     rig.mock
@@ -410,7 +400,10 @@ async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
             data(json!({ "signOutProvider": { "provider": { "name": "codex", "signedIn": false } } })),
         );
     let backend = backend(&rig, fast());
-    let filled = backend.fill_default("codex".into()).await.expect("filled");
+    let filled = backend
+        .append_provider("codex".into())
+        .await
+        .expect("added");
     assert_eq!(filled.added, names(&["codex"]));
     assert!(filling.child.killed());
     let signing_out = rig.serve();
@@ -419,14 +412,12 @@ async fn filling_the_default_and_signing_out_each_use_a_settings_server() {
     // Taking codex out finds nothing to change in this config, so writes
     // nothing.
     let withdrawing = rig.serve();
-    let kept = backend
-        .withdraw_provider("codex".into(), Some(vec!["codex".into()]))
-        .await;
-    assert_eq!(kept, Ok(Withdrawal::default()), "codex is still turned on");
+    let kept = backend.withdraw_provider("codex".into()).await;
+    assert_eq!(kept, Ok(false), "codex is still turned on");
     assert!(withdrawing.child.killed());
     assert_eq!(
         update_writes(&rig),
-        vec![json!({ "set": { "defaultProvider": "codex" } })]
+        vec![json!({ "set": { "providerOrder": ["codex"] } })]
     );
     assert_eq!(
         rig.mock.requests("PolywrightSignOut")[0].variables,

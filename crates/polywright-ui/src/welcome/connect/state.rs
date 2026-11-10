@@ -47,9 +47,7 @@ pub(crate) struct ConnectUi {
     /// Whether the task runner's card showed while it was not ready, so
     /// it stays to say when it is.
     pub(crate) show_runner: bool,
-    /// The provider whose "Let specialists use" is asking to be confirmed.
-    pub(crate) confirming: Option<String>,
-    /// The provider being added to Leviath's provider preference.
+    /// The provider being added to the end of Leviath's provider order.
     pub(crate) preferring: Option<String>,
     /// Why Leviath did not take that change, and for which provider.
     pub(crate) prefer_refusal: Option<(String, String)>,

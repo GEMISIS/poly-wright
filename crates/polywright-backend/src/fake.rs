@@ -8,9 +8,7 @@ use leviath_core::mime::registry::MimeRow;
 use polywright_core::Secret;
 use polywright_core::agents::AgentDetail;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo, ProviderState};
-use polywright_core::setup::{
-    BackendStatus, KeyOrigin, PreferenceChange, ProviderPreference, Withdrawal,
-};
+use polywright_core::setup::{BackendStatus, KeyOrigin, PreferenceChange, ProviderPreference};
 use polywright_core::{MessageDelivery, TaskId};
 
 use crate::{
@@ -86,24 +84,10 @@ pub enum FakeBackendCall {
         /// The key.
         key: Secret,
     },
-    /// `fill_default`, with the provider.
-    FillDefault(String),
-    /// `prefer_provider`, with the provider and what PolyWright added
-    /// before.
-    PreferProvider {
-        /// The provider.
-        provider: String,
-        /// What PolyWright had added to the preference.
-        by_polywright: Vec<String>,
-    },
-    /// `withdraw_provider`, with the provider and, when PolyWright had
-    /// filled the default, what it added.
-    WithdrawProvider {
-        /// The provider.
-        provider: String,
-        /// What PolyWright had added, when it filled the default provider.
-        own_default: Option<Vec<String>>,
-    },
+    /// `append_provider`, with the provider.
+    AppendProvider(String),
+    /// `withdraw_provider`, with the provider.
+    WithdrawProvider(String),
     /// `forget_key`, with the provider.
     ForgetKey(String),
     /// `sign_out`, with the provider.
@@ -186,7 +170,7 @@ pub type ModelsReply = Result<Vec<ModelInfo>, BackendError>;
 pub type ProvidersReply = Result<Providers, BackendError>;
 /// What `connect` answers.
 pub type ConnectReply = Result<ConnectOutcome, BackendError>;
-/// What `share_key`, `fill_default` and `prefer_provider` answer.
+/// What `share_key` and `append_provider` answer.
 pub type PreferenceReply = Result<PreferenceChange, BackendError>;
 /// What `provider_states` answers.
 pub type StatesReply = Result<Vec<ProviderState>, BackendError>;
@@ -212,8 +196,8 @@ pub type AgentDetailReply = Result<AgentDetail, BackendError>;
 pub type MessageReply = Result<MessageDelivery, BackendError>;
 /// What `progress` answers.
 pub type ProgressReply = Result<String, BackendError>;
-/// What `withdraw_provider` answers.
-pub type WithdrawalReply = Result<Withdrawal, BackendError>;
+/// What `withdraw_provider` answers: whether the provider is gone.
+pub type WithdrawalReply = Result<bool, BackendError>;
 /// What `run_file` answers.
 pub type RunFileReply = Result<Vec<u8>, BackendError>;
 /// What `blueprints` answers.
@@ -221,12 +205,10 @@ pub type BlueprintsReply = Result<Vec<InstalledBlueprint>, BackendError>;
 /// What `installed_agents` answers.
 pub type AgentsReply = Result<Vec<BlueprintAgent>, BackendError>;
 
-/// What `share_key`, `fill_default` and `prefer_provider` answer when
+/// What `share_key` and `append_provider` answer when
 /// nothing was queued: the provider is preferred, and nothing was added.
 fn preferred() -> PreferenceChange {
-    PreferenceChange::unchanged(ProviderPreference::Preferred {
-        made_default: false,
-    })
+    PreferenceChange::unchanged(ProviderPreference::Preferred)
 }
 
 /// The scripted answers to the capability methods, each in order with the
@@ -237,8 +219,7 @@ struct Replies {
     providers: VecDeque<ProvidersReply>,
     connect: VecDeque<ConnectReply>,
     share: VecDeque<PreferenceReply>,
-    prefer: VecDeque<PreferenceReply>,
-    fill: VecDeque<PreferenceReply>,
+    append: VecDeque<PreferenceReply>,
     forget: VecDeque<DoneReply>,
     withdraw: VecDeque<WithdrawalReply>,
     sign_out: VecDeque<DoneReply>,
@@ -295,9 +276,9 @@ impl FakeBackend {
     /// was given, `cancel_run` succeeds,
     /// `send_message` delivers, `progress` has nothing to say, `connect`
     /// answers
-    /// [`ConnectOutcome::Done`], `share_key`, `fill_default` and
-    /// `prefer_provider` answer that the provider is preferred with nothing
-    /// added, `forget_key` and `sign_out` succeed, `provider_states` finds
+    /// [`ConnectOutcome::Done`], `share_key` and `append_provider` answer
+    /// that the provider is preferred with nothing added,
+    /// `withdraw_provider` that it is not gone, `forget_key` and `sign_out` succeed, `provider_states` finds
     /// none, and `install_web_tools` succeeds.
     pub fn new(status: BackendStatus, scripts: Vec<FakeTaskScript>) -> Self {
         Self {
@@ -345,15 +326,9 @@ impl FakeBackend {
         self
     }
 
-    /// Queue an answer to `prefer_provider`.
-    pub fn on_prefer_provider(&self, reply: PreferenceReply) -> &Self {
-        self.replies().prefer.push_back(reply);
-        self
-    }
-
-    /// Queue an answer to `fill_default`.
-    pub fn on_fill_default(&self, reply: PreferenceReply) -> &Self {
-        self.replies().fill.push_back(reply);
+    /// Queue an answer to `append_provider`.
+    pub fn on_append_provider(&self, reply: PreferenceReply) -> &Self {
+        self.replies().append.push_back(reply);
         self
     }
 
@@ -677,35 +652,15 @@ impl Backend for FakeBackend {
         Box::pin(async move { reply })
     }
 
-    fn fill_default(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
-        self.record(FakeBackendCall::FillDefault(provider));
-        let reply = next(&mut self.replies().fill, Ok(preferred()));
+    fn append_provider(&self, provider: String) -> BoxFuture<'_, PreferenceReply> {
+        self.record(FakeBackendCall::AppendProvider(provider));
+        let reply = next(&mut self.replies().append, Ok(preferred()));
         Box::pin(async move { reply })
     }
 
-    fn prefer_provider(
-        &self,
-        provider: String,
-        by_polywright: Vec<String>,
-    ) -> BoxFuture<'_, PreferenceReply> {
-        self.record(FakeBackendCall::PreferProvider {
-            provider,
-            by_polywright,
-        });
-        let reply = next(&mut self.replies().prefer, Ok(preferred()));
-        Box::pin(async move { reply })
-    }
-
-    fn withdraw_provider(
-        &self,
-        provider: String,
-        own_default: Option<Vec<String>>,
-    ) -> BoxFuture<'_, WithdrawalReply> {
-        self.record(FakeBackendCall::WithdrawProvider {
-            provider,
-            own_default,
-        });
-        let reply = next(&mut self.replies().withdraw, Ok(Withdrawal::default()));
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, WithdrawalReply> {
+        self.record(FakeBackendCall::WithdrawProvider(provider));
+        let reply = next(&mut self.replies().withdraw, Ok(false));
         Box::pin(async move { reply })
     }
 

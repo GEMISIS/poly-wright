@@ -13,7 +13,6 @@ use polywright_core::settings::{SettingsStore, UserSettings};
 use polywright_core::setup::{
     BackendStatus, PreferenceChange, ProviderCredential, ProviderPreference,
 };
-use polywright_core::worker::NoticeLevel;
 use polywright_core::{Command, Event, Secret, Subject};
 use polywright_testkit::wait_until;
 
@@ -57,9 +56,9 @@ fn shares(h: &Harness) -> usize {
     calls(h, &|call| matches!(call, FakeBackendCall::ShareKey { .. }))
 }
 
-fn made_default(provider: &str) -> PreferenceChange {
+fn appended(provider: &str) -> PreferenceChange {
     PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec![provider.to_string()],
     }
 }
@@ -116,10 +115,7 @@ fn a_provider_polywright_does_not_offer_is_refused_by_every_command() {
 #[test]
 fn a_key_goes_to_leviath_when_it_is_ready() {
     let mut h = ready(Rig::new(Vec::new()));
-    h.rig
-        .backend
-        .inner
-        .on_share_key(Ok(made_default("openrouter")));
+    h.rig.backend.inner.on_share_key(Ok(appended("openrouter")));
     h.send(Command::StoreProviderKey {
         provider: "openrouter".to_string(),
         key: Secret::new("  sk-or-v1-0123456789\n".to_string()),
@@ -137,19 +133,11 @@ fn a_key_goes_to_leviath_when_it_is_ready() {
         },
         "Leviath keeps it, in its own store"
     );
-    assert_eq!(
-        notices(
-            &mut h,
-            "Specialists will use OpenRouter, since Leviath had no provider preference yet."
-        ),
-        1
-    );
     let settings = h.rig.settings.inner.load().unwrap();
-    assert_eq!(settings.preferred_by_polywright, ["openrouter"]);
     assert_eq!(
-        settings.default_filled_by_polywright.as_deref(),
-        Some("openrouter"),
-        "the fill is recorded"
+        settings.preferred_by_polywright,
+        ["openrouter"],
+        "what was appended is recorded"
     );
     assert_eq!(h.rig.reasoner.forgotten(), 1);
     assert_eq!(
@@ -370,7 +358,7 @@ fn a_provider_already_signed_in_fills_the_preference_at_once() {
     h.rig
         .backend
         .inner
-        .on_fill_default(Err(BackendError::Unavailable("lev is gone".to_string())));
+        .on_append_provider(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(Command::SignIn("codex".to_string()));
     h.setup();
     assert_eq!(done(&mut h, "codex"), None);
@@ -378,7 +366,7 @@ fn a_provider_already_signed_in_fills_the_preference_at_once() {
         h.rig
             .backend
             .calls()
-            .contains(&FakeBackendCall::FillDefault("codex".to_string()))
+            .contains(&FakeBackendCall::AppendProvider("codex".to_string()))
     );
     assert_eq!(h.rig.reasoner.forgotten(), 1);
     h.stop();
@@ -426,10 +414,13 @@ fn a_browser_sign_in_opens_its_page_and_reports_once_the_grant_lands() {
         .inner
         .on_provider_states(Ok(vec![codex(false)]))
         .on_provider_states(Ok(vec![codex(true)]));
-    unit.rig.backend.inner.on_fill_default(Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
-        added: vec!["codex".to_string()],
-    }));
+    unit.rig
+        .backend
+        .inner
+        .on_append_provider(Ok(PreferenceChange {
+            standing: ProviderPreference::Preferred,
+            added: vec!["codex".to_string()],
+        }));
     unit.service.handle(Command::SignIn("codex".to_string()));
     watcher_stopped(&unit);
     let events = unit.events();
@@ -451,12 +442,22 @@ fn a_browser_sign_in_opens_its_page_and_reports_once_the_grant_lands() {
         "done after its report"
     );
     assert!(
-        events.contains(&Event::Notice {
-            level: NoticeLevel::Info,
-            text: "Specialists will use ChatGPT (OpenAI), since Leviath had no provider preference yet."
-                .to_string(),
-        })
+        unit.rig
+            .backend
+            .calls()
+            .contains(&FakeBackendCall::AppendProvider("codex".to_string())),
+        "the grant is in: it goes to the end of the order"
     );
+    assert_eq!(
+        unit.rig
+            .settings
+            .inner
+            .load()
+            .unwrap()
+            .preferred_by_polywright,
+        ["codex"]
+    );
+    assert!(!events.iter().any(|e| matches!(e, Event::Notice { .. })));
     assert_eq!(unit.rig.reasoner.forgotten(), 1);
 }
 
@@ -525,7 +526,10 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference() {
     assert_eq!(h.setup().default_provider, "codex");
     assert_eq!(done(&mut h, "codex"), None);
     assert_eq!(
-        calls(&h, &|call| matches!(call, FakeBackendCall::FillDefault(_))),
+        calls(&h, &|call| matches!(
+            call,
+            FakeBackendCall::AppendProvider(_)
+        )),
         0
     );
     h.stop();
@@ -534,7 +538,7 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference() {
     h.rig
         .backend
         .inner
-        .on_fill_default(Ok(made_default("openrouter")));
+        .on_append_provider(Ok(appended("openrouter")));
     h.send(Command::SetDefaultProvider("codex".to_string()));
     let report = h.setup();
     assert_eq!(report.default_provider, "codex");
@@ -543,7 +547,7 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference() {
         h.rig
             .backend
             .calls()
-            .contains(&FakeBackendCall::FillDefault("codex".to_string()))
+            .contains(&FakeBackendCall::AppendProvider("codex".to_string()))
     );
     let settings = h.rig.settings.inner.load().unwrap();
     assert_eq!(settings.default_provider, "codex");
@@ -553,7 +557,7 @@ fn the_default_provider_is_saved_and_fills_an_empty_preference() {
     h.rig
         .backend
         .inner
-        .on_fill_default(Err(BackendError::Unavailable("lev is gone".to_string())));
+        .on_append_provider(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(Command::SetDefaultProvider("openrouter".to_string()));
     assert_eq!(h.setup().default_provider, "openrouter");
     h.stop();
@@ -575,16 +579,14 @@ fn a_default_provider_that_cannot_be_saved_is_refused() {
 }
 
 #[test]
-fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
+fn letting_specialists_use_a_provider_appends_it_and_records_it() {
     let rig = Rig::new(Vec::new()).settings(UserSettings {
         preferred_by_polywright: vec!["openrouter".to_string()],
         ..UserSettings::default()
     });
     let mut h = rig.start();
-    h.rig.backend.inner.on_prefer_provider(Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred {
-            made_default: false,
-        },
+    h.rig.backend.inner.on_append_provider(Ok(PreferenceChange {
+        standing: ProviderPreference::Preferred,
         added: vec!["codex".to_string()],
     }));
     h.send(Command::LetSpecialistsUse("codex".to_string()));
@@ -594,10 +596,7 @@ fn letting_specialists_use_a_provider_passes_what_polywright_added_before() {
         h.rig
             .backend
             .calls()
-            .contains(&FakeBackendCall::PreferProvider {
-                provider: "codex".to_string(),
-                by_polywright: vec!["openrouter".to_string()],
-            })
+            .contains(&FakeBackendCall::AppendProvider("codex".to_string()))
     );
     assert_eq!(
         h.rig.settings.inner.load().unwrap().preferred_by_polywright,
@@ -617,11 +616,38 @@ fn letting_specialists_use_a_provider_leviath_refuses_is_refused_about_it() {
     h.rig
         .backend
         .inner
-        .on_prefer_provider(Err(BackendError::Unavailable("lev is gone".to_string())));
+        .on_append_provider(Err(BackendError::Unavailable("lev is gone".to_string())));
     h.send(Command::LetSpecialistsUse("codex".to_string()));
     h.setup();
     assert_eq!(h.refused(&about("codex")), commands::not_preferred("codex"));
     assert_eq!(h.count(&|e| matches!(e, Event::ProviderDone { .. })), 0);
+    h.stop();
+}
+
+#[test]
+fn letting_specialists_use_a_provider_leviath_has_nothing_for_is_refused() {
+    let mut h = Rig::new(Vec::new()).start();
+    h.rig
+        .backend
+        .inner
+        .on_append_provider(Ok(PreferenceChange::unchanged(
+            ProviderPreference::NotSetUp,
+        )));
+    h.send(Command::LetSpecialistsUse("codex".to_string()));
+    h.setup();
+    assert_eq!(
+        h.refused(&about("codex")),
+        commands::nothing_set_up("codex")
+    );
+    assert!(
+        h.rig
+            .settings
+            .inner
+            .load()
+            .unwrap()
+            .preferred_by_polywright
+            .is_empty()
+    );
     h.stop();
 }
 
@@ -643,17 +669,9 @@ fn a_bug_in_a_provider_command_is_refused_about_its_provider() {
     h.stop();
 }
 
-fn left_out_of(preference: &[&str]) -> Result<PreferenceChange, BackendError> {
-    Ok(PreferenceChange::unchanged(ProviderPreference::LeftOut {
-        preference: preference.iter().map(ToString::to_string).collect(),
-    }))
-}
-
 fn joined(provider: &str) -> Result<PreferenceChange, BackendError> {
     Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred {
-            made_default: false,
-        },
+        standing: ProviderPreference::Preferred,
         added: vec![provider.to_string()],
     })
 }
@@ -666,37 +684,26 @@ fn ours(names: &[&str]) -> UserSettings {
 }
 
 #[test]
-fn a_key_or_sign_in_joins_polywright_s_own_preference_by_tier_without_asking() {
-    // ChatGPT came first; OpenRouter's key joins it, and Leviath puts it
-    // first by tier.
+fn a_key_or_sign_in_is_appended_in_the_order_it_was_connected() {
+    // ChatGPT came first; OpenRouter's key goes after it, never reordered.
     let mut h = ready(Rig::new(Vec::new()).settings(ours(&["codex"])));
-    h.rig.backend.inner.on_share_key(left_out_of(&["codex"]));
-    h.rig.backend.inner.on_prefer_provider(joined("openrouter"));
+    h.rig.backend.inner.on_share_key(joined("openrouter"));
     h.send(store("openrouter"));
     h.setup();
     assert_eq!(done(&mut h, "openrouter"), None);
-    assert!(
-        h.rig
-            .backend
-            .calls()
-            .contains(&FakeBackendCall::PreferProvider {
-                provider: "openrouter".to_string(),
-                by_polywright: vec!["codex".to_string()],
-            })
-    );
+    let appends = calls(&h, &|call| {
+        matches!(call, FakeBackendCall::AppendProvider(_))
+    });
+    assert_eq!(appends, 0, "the key's own session appended it");
     assert_eq!(
         h.rig.settings.inner.load().unwrap().preferred_by_polywright,
         ["codex", "openrouter"]
     );
     h.stop();
 
-    // OpenRouter's key came first; the ChatGPT sign-in joins it.
+    // OpenRouter's key came first; the ChatGPT sign-in goes after it.
     let mut h = ready(Rig::new(Vec::new()).settings(ours(&["openrouter"])));
-    h.rig
-        .backend
-        .inner
-        .on_fill_default(left_out_of(&["openrouter"]));
-    h.rig.backend.inner.on_prefer_provider(joined("codex"));
+    h.rig.backend.inner.on_append_provider(joined("codex"));
     h.send(Command::SignIn("codex".to_string()));
     h.setup();
     assert_eq!(done(&mut h, "codex"), None);
@@ -707,19 +714,15 @@ fn a_key_or_sign_in_joins_polywright_s_own_preference_by_tier_without_asking() {
     assert_eq!(
         h.count(&|e| matches!(e, Event::Notice { .. })),
         0,
-        "joining is not a fill: no notice"
+        "nothing to say"
     );
     h.stop();
 }
 
 #[test]
-fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() {
+fn taking_away_a_provider_polywright_added_takes_it_out_of_the_order() {
     let mut h = ready(Rig::new(Vec::new()).settings(ours(&["openrouter", "codex"])));
-    let gone = polywright_core::setup::Withdrawal {
-        removed: true,
-        promoted: None,
-    };
-    h.rig.backend.inner.on_withdraw_provider(Ok(gone));
+    h.rig.backend.inner.on_withdraw_provider(Ok(true));
     // Leviath removed the key, then could not list the models again: it
     // answers an error, and the provider is gone all the same.
     h.rig
@@ -733,16 +736,8 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
     h.setup();
     assert_eq!(done(&mut h, "codex"), None);
     let calls = h.rig.backend.calls();
-    // No record of a fill: a provider PolyWright added is taken as the one
-    // it filled the default with, and may move among what it added.
-    for (provider, ours) in [
-        ("openrouter", vec!["openrouter", "codex"]),
-        ("codex", vec!["codex"]),
-    ] {
-        let withdrawn = FakeBackendCall::WithdrawProvider {
-            provider: provider.to_string(),
-            own_default: Some(ours.iter().map(ToString::to_string).collect()),
-        };
+    for provider in ["openrouter", "codex"] {
+        let withdrawn = FakeBackendCall::WithdrawProvider(provider.to_string());
         assert!(calls.contains(&withdrawn), "{calls:?}");
     }
     let settings = h.rig.settings.inner.load().unwrap();
@@ -751,44 +746,24 @@ fn taking_away_a_provider_polywright_preferred_takes_it_out_of_the_preference() 
 }
 
 #[test]
-fn a_promoted_default_is_recorded_and_a_default_of_the_users_is_not_moved() {
-    // PolyWright filled the default with OpenRouter; forgetting it promotes
-    // ChatGPT, which is then the provider PolyWright filled it with.
-    let filled = UserSettings {
-        default_filled_by_polywright: Some("openrouter".to_string()),
-        ..ours(&["openrouter", "codex"])
-    };
-    let mut h = ready(Rig::new(Vec::new()).settings(filled));
-    let promoted = polywright_core::setup::Withdrawal {
-        removed: true,
-        promoted: Some("codex".to_string()),
-    };
-    h.rig.backend.inner.on_withdraw_provider(Ok(promoted));
+fn a_provider_the_user_put_in_the_order_or_still_usable_stays() {
+    // Not PolyWright's: never withdrawn.
+    let mut h = ready(Rig::new(Vec::new()).settings(ours(&["codex"])));
     h.send(Command::ForgetKey("openrouter".to_string()));
     h.setup();
     assert_eq!(done(&mut h, "openrouter"), None);
-    let settings = h.rig.settings.inner.load().unwrap();
-    assert_eq!(settings.preferred_by_polywright, ["codex"]);
-    assert_eq!(
-        settings.default_filled_by_polywright.as_deref(),
-        Some("codex")
-    );
+    let withdrawn = FakeBackendCall::WithdrawProvider("openrouter".to_string());
+    assert!(!h.rig.backend.calls().contains(&withdrawn));
     h.stop();
 
-    // The record names ChatGPT, so OpenRouter's removal is told PolyWright
-    // has no default of its own to move.
-    let filled = UserSettings {
-        default_filled_by_polywright: Some("codex".to_string()),
-        ..ours(&["codex", "openrouter"])
-    };
-    let mut h = ready(Rig::new(Vec::new()).settings(filled));
+    // PolyWright's, but Leviath can still use it: the record stays.
+    let mut h = ready(Rig::new(Vec::new()).settings(ours(&["openrouter"])));
+    h.rig.backend.inner.on_withdraw_provider(Ok(false));
     h.send(Command::ForgetKey("openrouter".to_string()));
     h.setup();
     assert_eq!(done(&mut h, "openrouter"), None);
-    let withdrawn = FakeBackendCall::WithdrawProvider {
-        provider: "openrouter".to_string(),
-        own_default: None,
-    };
     assert!(h.rig.backend.calls().contains(&withdrawn));
+    let settings = h.rig.settings.inner.load().unwrap();
+    assert_eq!(settings.preferred_by_polywright, ["openrouter"]);
     h.stop();
 }

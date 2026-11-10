@@ -93,9 +93,9 @@ pub enum Command {
     /// Make the provider the one the Project Agent runs on, then answer
     /// with [`Event::Setup`].
     SetDefaultProvider(String),
-    /// The user confirmed letting specialists use the provider: add it to
-    /// the end of Leviath's provider preference (a one-way door that changes
-    /// their Leviath setup), then answer with [`Event::Setup`].
+    /// The user asked to let specialists use the provider: add it to the
+    /// end of Leviath's provider order, after every provider they already
+    /// have, then answer with [`Event::Setup`].
     LetSpecialistsUse(String),
     /// Read where each of PolyWright's built-in agents stands in Leviath,
     /// where it is installed as a blueprint, and answer with

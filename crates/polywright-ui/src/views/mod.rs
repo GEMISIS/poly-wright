@@ -158,9 +158,6 @@ pub(crate) enum Confirm {
     LandAnyway(TaskId, Asked),
     /// Make the project a git repository.
     InitGit,
-    /// Add this provider, by its id, to the end of Leviath's provider
-    /// preference.
-    Prefer(String),
     /// Forget this provider's stored key, by its id.
     Forget(String),
     /// Use this model, which trains on what the user sends it.

@@ -14,8 +14,9 @@
 //!   quiet way to carry on without specialists.
 //! - **Specialists.** One card for each connected provider Leviath's
 //!   provider preference leaves out: "Specialists can't use OpenRouter
-//!   yet", and "Let specialists use OpenRouter", confirmed first, which adds
-//!   it at the end of that preference.
+//!   yet", and "Let specialists use OpenRouter", which adds it at the end
+//!   of Leviath's provider order in one click, so nothing the user put
+//!   there moves.
 //!
 //! A provider PolyWright does not show is never named: when it is the only
 //! connection, the card just says "You're connected". Technical details
@@ -27,7 +28,7 @@ mod state;
 use eframe::egui::{self, Align, Layout, Margin, Rect, Ui, vec2};
 use polywright_core::capability::ProviderAuth;
 use polywright_core::launcher::{LauncherCommand, UserSetup};
-use polywright_core::provider_commands::{let_specialists_use, let_specialists_use_confirm};
+use polywright_core::provider_commands::let_specialists_use;
 use polywright_core::providers::{self, ProviderEntry};
 use polywright_core::setup::{BackendStatus, SpecialistStanding};
 
@@ -37,7 +38,7 @@ use crate::screens::creator::frame::problem;
 use crate::theme::{Text, Tone, colors, radius, space};
 use crate::views::key_form::{KeyFormAction, KeyFormOpts, key_form};
 use crate::views::provider_words::{connection_lines, found_title, preference_details};
-use crate::widgets::{self, Button, CardOpts, Size, card, disclosure, spinner};
+use crate::widgets::{Button, CardOpts, Size, card, disclosure, spinner};
 
 pub(crate) use state::ConnectUi;
 
@@ -377,8 +378,8 @@ fn sign_in_choice(
 
 /// The specialists' cards: one for each connected provider Leviath's
 /// provider preference leaves out, saying what that means, with "Let
-/// specialists use …", confirmed first, since it changes the user's Leviath
-/// setup. Nothing otherwise.
+/// specialists use …", which adds it to the end of the provider order, so
+/// the user's other providers still come first. Nothing otherwise.
 pub(crate) fn specialists_card(ui: &mut Ui, ctx: &mut ConnectCtx<'_>) {
     let Some(setup) = ctx.setup else {
         return;
@@ -404,8 +405,8 @@ fn specialist(
     let id = standing.provider.as_str();
     let title = format!("Specialists can’t use {name} yet");
     let body = format!(
-        "Leviath only runs specialists on the providers it prefers, and {name} isn’t one of \
-         them. Adding {name} at the end keeps your own order first."
+        "{name} isn’t in your Leviath provider list yet. Adding it puts it last, so your \
+         other providers still come first."
     );
     let details = preference_details(preference, name);
     let action = let_specialists_use(name);
@@ -422,22 +423,7 @@ fn specialist(
         }
         let preferring = state.preferring.as_deref() == Some(id);
         let button = Button::primary(&action).loading(preferring).show(ui);
-        if button.clicked() && !preferring {
-            state.confirming = Some(id.to_string());
-        }
-        let mut open = state.confirming.as_deref() == Some(id);
-        let question = format!("Let specialists use {name}?");
-        let body = let_specialists_use_confirm(name);
-        let ask = widgets::Confirm {
-            title: &question,
-            body: &body,
-            confirm: &action,
-            destructive: false,
-        };
-        send = widgets::confirm_popover(&button, &mut open, ask) == Some(true);
-        if !open && state.confirming.as_deref() == Some(id) {
-            state.confirming = None;
-        }
+        send = button.clicked() && !preferring;
         disclosure(ui, "Details", |ui| {
             let p = colors(ui);
             ui.add(egui::Label::new(Text::Caption.color(&details, p.text_tertiary)).wrap());

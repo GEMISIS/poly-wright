@@ -8,7 +8,7 @@
 //! | Task runner | Ready | Specialists need the task runner… | Learn how (leviath.dev) |
 //! | Version control (optional) | Ready | Not used: optional, not needed… | Make it a repository (confirmed) |
 //! | Project configuration | Saved with the project | PolyWright keeps panels and preferences… | Set up project |
-//! | Specialists on a provider (one per connected provider Leviath's preference leaves out) | Not allowed yet | Specialists can't use it yet… | Let specialists use it (confirmed) |
+//! | Specialists on a provider (one per connected provider Leviath's preference leaves out) | Not allowed yet | Specialists can't use it yet… | Let specialists use it (adds it last, in one click) |
 //!
 //! A one-line summary leads ("2 of 3 ready — connect a model to start
 //! talking with the Project Agent."). Only the first row that is not ready
@@ -36,9 +36,7 @@
 
 use eframe::egui::{self, Align, Layout, Margin, OpenUrl, Rect, Response, Ui, Vec2, vec2};
 use polywright_core::Command;
-use polywright_core::provider_commands::{
-    let_specialists_use, let_specialists_use_confirm, specialists_left_out,
-};
+use polywright_core::provider_commands::specialists_left_out;
 use polywright_core::providers;
 use polywright_core::setup::{BackendStatus, SetupReport};
 
@@ -66,7 +64,8 @@ pub(crate) const ALL_SET: &str = "All set — everything this project needs is r
 pub(crate) const GIT_CONFIRM: &str = "This turns the folder into a git repository and records \
     everything in it as the first commit. It can’t be undone from PolyWright.";
 
-/// The action of a specialists' row; its confirmation names the provider.
+/// The action of a specialists' row, which adds the provider to the end of
+/// Leviath's provider order in one click.
 pub(crate) const SPECIALISTS_ACTION: &str = "Let specialists use it";
 
 /// Why the agents' row is listed.
@@ -218,15 +217,11 @@ impl Item {
                     confirm: "Make it a repository".to_string(),
                 },
             )),
-            Self::Specialists(id) => Some((
-                Confirm::Prefer(id.to_string()),
-                Ask {
-                    title: format!("Let specialists use {}?", name_of(id)),
-                    body: let_specialists_use_confirm(name_of(id)),
-                    confirm: let_specialists_use(name_of(id)),
-                },
-            )),
-            Self::Model | Self::TaskRunner | Self::ProjectConfig | Self::Agents => None,
+            Self::Model
+            | Self::TaskRunner
+            | Self::ProjectConfig
+            | Self::Specialists(_)
+            | Self::Agents => None,
         }
     }
 }
@@ -649,8 +644,8 @@ fn row_action(
 }
 
 /// Take `item`'s action when `response` was clicked: a one-way door
-/// (making the folder a repository, letting specialists use a provider) asks
-/// first, in a popover under the control.
+/// (making the folder a repository) asks first, in a popover under the
+/// control.
 fn act(response: &Response, item: Item, ui_state: &mut UiState, chosen: &mut Option<Item>) {
     let Some((step, words)) = item.confirmation() else {
         if response.clicked() {

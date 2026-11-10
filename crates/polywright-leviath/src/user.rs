@@ -7,10 +7,10 @@
 //! [`AdminSession`] writes `updateConfig.providers[{provider, key}]`, so it
 //! works whichever credential store Leviath keeps its keys in. The key only
 //! travels as a [`Secret`], and is masked out of any error. In the same
-//! session an empty provider preference is filled (see
-//! [`crate::preference`]). Every change answers a [`PreferenceChange`] whose
-//! `added` the caller records, so a later change moves only what PolyWright
-//! added.
+//! session the provider is added to the end of the provider order (see
+//! [`crate::preference`]). Every addition answers a [`PreferenceChange`]
+//! whose `added` the caller records, so a later forget takes out only what
+//! PolyWright added.
 //!
 //! Each `*_now` function runs its async twin on a runtime of its own, for a
 //! caller that is not async. They wait for `lev`, so call them off the UI
@@ -22,7 +22,7 @@ use polywright_backend::{BackendError, Providers};
 use polywright_core::Secret;
 use polywright_core::capability::{ConnectHow, ProviderState};
 use polywright_core::provider_commands::SIGN_IN_UNFINISHED;
-use polywright_core::setup::{PreferenceChange, ProviderPreference, Withdrawal};
+use polywright_core::setup::{PreferenceChange, ProviderPreference};
 
 use crate::admin::{AdminSession, Need};
 use crate::catalog::Written;
@@ -30,8 +30,8 @@ use crate::preflight::{lev_command, tail};
 use crate::{LeviathParts, catalog, preference, resolve, sign_ins};
 
 /// Give Leviath `key` for `provider` through a settings server, with `lev`
-/// (or the one found the way a window finds it) on `parts`, then fill an
-/// empty preference in the same session.
+/// (or the one found the way a window finds it) on `parts`, then add it to
+/// the end of the provider order in the same session.
 pub async fn share_key(
     lev: Option<&Path>,
     parts: &LeviathParts,
@@ -59,80 +59,46 @@ pub fn share_key_now(
     runtime().block_on(share_key(None, parts, provider, key))
 }
 
-/// Add `provider` to Leviath's provider preference through a settings
-/// server (a one-way door the user confirmed), after every entry
-/// PolyWright did not add; `by_polywright` is what it added before.
-pub async fn prefer_provider(
+/// Add `provider` to the end of Leviath's provider order through a
+/// settings server, unless it is already anywhere in it or is not set up
+/// (an empty order with another default that is set up becomes that
+/// default, then this provider). Says where it stands, and what was added.
+pub async fn append_provider(
     lev: Option<&Path>,
     parts: &LeviathParts,
     provider: &str,
-    by_polywright: &[String],
 ) -> Result<PreferenceChange, BackendError> {
     let session = AdminSession::open(lev, parts, "prefer").await?;
-    let timeout = parts.timings.request;
-    let preferred = preference::prefer(session.client(), provider, by_polywright, timeout).await;
+    let appended = preference::append(session.client(), provider, parts.timings.request).await;
     session.close().await;
-    preferred
+    appended
 }
 
-/// [`prefer_provider`], blocking.
-pub fn prefer_now(
-    parts: &LeviathParts,
-    provider: &str,
-    by_polywright: &[String],
-) -> Result<PreferenceChange, BackendError> {
-    runtime().block_on(prefer_provider(None, parts, provider, by_polywright))
+/// [`append_provider`], blocking.
+pub fn append_now(parts: &LeviathParts, provider: &str) -> Result<PreferenceChange, BackendError> {
+    runtime().block_on(append_provider(None, parts, provider))
 }
 
-/// Take `provider` out of Leviath's provider preference through a settings
-/// server, after its key or sign-in was taken away: out of the order, the
-/// default moving to the best of the providers PolyWright added that are
-/// left when it was the default and PolyWright filled it (`own_default`
-/// holds what it added); with none it stays. Only for a provider PolyWright
-/// added, which the caller checks.
+/// Take `provider` out of Leviath's provider order through a settings
+/// server, after its key or sign-in was taken away, when Leviath can no
+/// longer use it. Only for a provider PolyWright added, which the caller
+/// checks; the default provider and every other entry stay. Whether it is
+/// gone from Leviath.
 pub async fn withdraw_provider(
     lev: Option<&Path>,
     parts: &LeviathParts,
     provider: &str,
-    own_default: Option<&[String]>,
-) -> Result<Withdrawal, BackendError> {
+) -> Result<bool, BackendError> {
     let session = AdminSession::open(lev, parts, "withdraw").await?;
     let timeout = parts.timings.request;
-    let withdrawn = preference::withdraw(session.client(), provider, own_default, timeout).await;
+    let withdrawn = preference::withdraw(session.client(), provider, timeout).await;
     session.close().await;
     withdrawn
 }
 
 /// [`withdraw_provider`], blocking.
-pub fn withdraw_now(
-    parts: &LeviathParts,
-    provider: &str,
-    own_default: Option<&[String]>,
-) -> Result<Withdrawal, BackendError> {
-    runtime().block_on(withdraw_provider(None, parts, provider, own_default))
-}
-
-/// Fill an empty provider preference through a settings server: when
-/// nothing but PolyWright's own providers is set up, the order is empty and
-/// the default provider is not set up, the best connected shown provider
-/// becomes the default. Says where `provider` stands, and what was added.
-pub async fn fill_default(
-    lev: Option<&Path>,
-    parts: &LeviathParts,
-    provider: &str,
-) -> Result<PreferenceChange, BackendError> {
-    let session = AdminSession::open(lev, parts, "default").await?;
-    let filled = preference::fill_default(session.client(), provider, parts.timings.request).await;
-    session.close().await;
-    filled
-}
-
-/// [`fill_default`], blocking.
-pub fn fill_default_now(
-    parts: &LeviathParts,
-    provider: &str,
-) -> Result<PreferenceChange, BackendError> {
-    runtime().block_on(fill_default(None, parts, provider))
+pub fn withdraw_now(parts: &LeviathParts, provider: &str) -> Result<bool, BackendError> {
+    runtime().block_on(withdraw_provider(None, parts, provider))
 }
 
 /// Where `provider` stands in Leviath's provider preference, read with the
@@ -203,7 +169,8 @@ pub fn provider_states_now(parts: &LeviathParts) -> Result<Vec<ProviderState>, B
 }
 
 /// Connect a provider as `how` says, with `key` when it takes one, then
-/// fill an empty preference with it, all in one settings server. A browser
+/// add it to the end of the provider order unless it is already there, all
+/// in one settings server. A browser
 /// sign-in hands its address to `open` as soon as there is one, then keeps
 /// the server up (the sign-in listens inside it) until the grant lands, or
 /// refuses with [`SIGN_IN_UNFINISHED`] when it never does. Answers where
@@ -245,7 +212,7 @@ async fn connect_in(
         }
         Written::Connected { provider } => provider,
     };
-    preference::fill_default(admin, &provider, timings.request).await
+    preference::append(admin, &provider, timings.request).await
 }
 
 /// [`connect`], blocking.

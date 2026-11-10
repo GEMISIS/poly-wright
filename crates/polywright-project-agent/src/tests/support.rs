@@ -813,25 +813,14 @@ impl Backend for TestBackend {
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
         self.inner.share_key(provider, key)
     }
-    fn fill_default(
+    fn append_provider(
         &self,
         provider: String,
     ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
-        self.inner.fill_default(provider)
+        self.inner.append_provider(provider)
     }
-    fn prefer_provider(
-        &self,
-        provider: String,
-        by_polywright: Vec<String>,
-    ) -> BoxFuture<'_, Result<PreferenceChange, BackendError>> {
-        self.inner.prefer_provider(provider, by_polywright)
-    }
-    fn withdraw_provider(
-        &self,
-        provider: String,
-        own_default: Option<Vec<String>>,
-    ) -> BoxFuture<'_, Result<polywright_core::setup::Withdrawal, BackendError>> {
-        self.inner.withdraw_provider(provider, own_default)
+    fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<bool, BackendError>> {
+        self.inner.withdraw_provider(provider)
     }
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>> {
         self.inner.forget_key(provider)

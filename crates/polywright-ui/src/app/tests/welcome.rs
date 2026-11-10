@@ -547,33 +547,16 @@ fn left_out_user() -> UserSetup {
     }
 }
 
-/// The lowest "Let specialists use OpenRouter" on screen: the popover's,
-/// once it is open.
-fn confirm_letting_specialists_use(rig: &mut Rig) {
-    let mut buttons: Vec<_> = rig
-        .harness
-        .query_all_by_label("Let specialists use OpenRouter")
-        .filter(|node| node.accesskit_node().role() == Role::Button)
-        .collect();
-    assert_eq!(buttons.len(), 2, "the card's and the popover's");
-    buttons.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
-    buttons.pop().expect("the popover's button").click();
-    rig.harness.step();
-    rig.harness.step();
-}
-
 #[test]
-fn get_connected_lets_specialists_use_a_provider_once_the_user_confirms() {
+fn get_connected_lets_specialists_use_a_provider_in_one_click() {
     let mut rig = connect_step(left_out_user());
     rig.click("Use it");
     assert!(rig.has_label("Specialists can’t use OpenRouter yet"));
     rig.click("Details");
     assert!(rig.has_label_containing("serves it: Anthropic."));
     rig.launched_all();
+    assert!(rig.has_label_containing("Adding it puts it last"));
     rig.click("Let specialists use OpenRouter");
-    assert!(rig.has_label_containing("This adds OpenRouter to the end"));
-    assert!(rig.launched_all().is_empty(), "not before the confirmation");
-    confirm_letting_specialists_use(&mut rig);
     assert_eq!(
         rig.launched_all(),
         [LauncherCommand::LetSpecialistsUse("openrouter".to_string())]
@@ -591,7 +574,6 @@ fn get_connected_lets_specialists_use_a_provider_once_the_user_confirms() {
     assert_eq!(rig.app().welcome.connect.preferring, None);
 
     rig.click("Let specialists use OpenRouter");
-    confirm_letting_specialists_use(&mut rig);
     assert_eq!(rig.app().welcome.connect.prefer_refusal, None);
     rig.launcher_says(LauncherEvent::UserSetup(with_key(ready_user().task_runner)));
     assert!(!rig.has_label("Specialists can’t use OpenRouter yet"));

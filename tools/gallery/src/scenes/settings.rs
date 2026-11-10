@@ -103,11 +103,6 @@ pub fn scenes() -> Vec<Scene> {
             settings_setup_left_out,
         ),
         Scene::app(
-            "settings-setup-left-out-confirm",
-            Launch::Project,
-            settings_setup_left_out_confirm,
-        ),
-        Scene::app(
             "settings-setup-left-out-adding",
             Launch::Project,
             settings_setup_left_out_adding,
@@ -359,7 +354,7 @@ fn settings_setup_left_out(stage: &mut Stage) {
 
 /// Click the button named `label` that is highest on screen, or with
 /// `lowest` the lowest: Settings' own rather than the compact checklist's
-/// link behind it, then the confirming popover's under it.
+/// link behind it.
 fn press(stage: &mut Stage, label: &str, lowest: bool) {
     let mut buttons: Vec<_> = stage
         .harness
@@ -378,17 +373,12 @@ fn press(stage: &mut Stage, label: &str, lowest: bool) {
     stage.settle();
 }
 
-/// The same, asking to confirm "Let specialists use OpenRouter".
-fn settings_setup_left_out_confirm(stage: &mut Stage) {
+/// The same, once "Let specialists use it" was clicked: OpenRouter is
+/// being added to the end of the order, with nothing to confirm.
+fn settings_setup_left_out_adding(stage: &mut Stage) {
     project(stage, fixtures::left_out_report());
     open(stage, SettingsSection::Setup);
     press(stage, "Let specialists use it", false);
-}
-
-/// The same, confirmed: OpenRouter is being added.
-fn settings_setup_left_out_adding(stage: &mut Stage) {
-    settings_setup_left_out_confirm(stage);
-    press(stage, "Let specialists use OpenRouter", true);
 }
 
 fn compact_left_out(stage: &mut Stage) {

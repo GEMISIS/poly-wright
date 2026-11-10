@@ -314,24 +314,8 @@ fn left_out_report() -> SetupReport {
     }
 }
 
-/// What letting specialists use OpenRouter asks first.
-const CONFIRM_WORDS: &str = "This adds OpenRouter to the end";
-
-/// The action that lets specialists use OpenRouter.
-const LET_USE: &str = "Let specialists use OpenRouter";
-
-/// Settings' "Let specialists use OpenRouter" button, or with `popover`
-/// the one that confirms it.
-fn let_specialists_use(rig: &Rig, popover: bool) -> egui_kittest::Node<'_> {
-    let label = match popover {
-        true => LET_USE,
-        false => SPECIALISTS_ACTION,
-    };
-    beside_words(rig, label, CONFIRM_WORDS, popover)
-}
-
 #[test]
-fn specialists_are_let_use_a_provider_only_once_the_user_confirms() {
+fn specialists_are_let_use_a_provider_at_once_since_it_only_goes_last() {
     let _trace = tracing_guard();
     let mut rig = settings_with(left_out_report(), SettingsSection::Setup);
     assert!(rig.has_label("4 of 5 ready — let specialists use OpenRouter."));
@@ -341,24 +325,15 @@ fn specialists_are_let_use_a_provider_only_once_the_user_confirms() {
     rig.harness.run();
     assert!(rig.has_label_containing("that serves it: Anthropic. OpenRouter goes at the end"));
 
-    let_specialists_use(&rig, false).click_accesskit();
-    rig.harness.run();
-    assert!(rig.has_label_containing(CONFIRM_WORDS));
-    assert!(rig.commands().is_empty(), "not before the confirmation");
-    rig.reveal_and_click("Cancel");
-    rig.harness.run();
-    assert!(!rig.has_label_containing(CONFIRM_WORDS));
-    assert_eq!(rig.project_screen().ui_state.confirm, None);
-
-    let_specialists_use(&rig, false).click_accesskit();
-    rig.harness.run();
-    let_specialists_use(&rig, true).click();
+    beside_words(&rig, SPECIALISTS_ACTION, "no such words", false).click_accesskit();
     rig.harness.step();
     rig.harness.step();
     assert_eq!(
         rig.commands(),
-        [Command::LetSpecialistsUse("openrouter".to_string())]
+        [Command::LetSpecialistsUse("openrouter".to_string())],
+        "no confirmation: nothing the user has moves"
     );
+    assert_eq!(rig.project_screen().ui_state.confirm, None);
     rig.harness.run();
     assert!(rig.has_label("Adding…"));
     rig.emit(Event::Refused {
@@ -419,7 +394,7 @@ fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
     for preference in [
         ProviderPreference::Unknown,
         ProviderPreference::NotSetUp,
-        ProviderPreference::Preferred { made_default: true },
+        ProviderPreference::Preferred,
     ] {
         let mut standing = openrouter_left_out();
         standing.standing = preference;
@@ -443,7 +418,7 @@ fn the_specialists_row_shows_only_while_a_shown_provider_is_left_out() {
 }
 
 #[test]
-fn the_compact_checklist_asks_before_letting_specialists_use_a_provider() {
+fn the_compact_checklist_lets_specialists_use_a_provider_in_one_click() {
     let _trace = tracing_guard();
     let mut harness = compact(loaded(left_out_report()));
     harness.run();
@@ -454,10 +429,9 @@ fn the_compact_checklist_asks_before_letting_specialists_use_a_provider() {
     );
     harness.get_by_label(SPECIALISTS_ACTION).click();
     harness.run();
+    assert_eq!(harness.state().1.confirm, None);
     assert_eq!(
-        harness.state().1.confirm,
-        Some(Confirm::Prefer("openrouter".to_string()))
+        harness.state().2,
+        [Command::LetSpecialistsUse("openrouter".to_string())]
     );
-    assert!(harness.query_by_label_contains(CONFIRM_WORDS).is_some());
-    assert!(harness.state().2.is_empty());
 }

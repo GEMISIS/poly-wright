@@ -58,12 +58,7 @@ fn a_left_out_standing_names_no_hidden_provider() {
             preference: names(&["anthropic"])
         }
     );
-    assert_eq!(
-        view.standing("meta"),
-        ProviderPreference::Preferred {
-            made_default: false
-        }
-    );
+    assert_eq!(view.standing("meta"), ProviderPreference::Preferred);
 }
 
 #[test]

@@ -3,40 +3,29 @@
 //!
 //! A specialist's graph names bare models, and Leviath sends a bare model
 //! name only to a provider in the preference: `provider_order`, or
-//! `default_provider` alone when that order is empty. A fresh Leviath home
-//! names `anthropic` as its default, so a user whose only provider is one
-//! PolyWright connected has specialists that find no usable provider.
+//! `default_provider` alone when that order is empty. PolyWright only ever
+//! writes `provider_order`, and never moves an entry in it.
 //!
-//! - **Filling an empty preference** ([`fill_default`]), right after a
-//!   provider is connected or chosen, in the same settings session: only
-//!   when nothing but PolyWright's own providers is set up, the order is
-//!   empty, and the default provider is not set up, does that provider
-//!   become the default; the order stays empty, so Leviath follows the
-//!   default alone and a default the user later changes in Leviath still
-//!   leads. There is no preference to override then.
-//! - **Adding to a preference the user has** ([`prefer`]), only once the
-//!   user confirmed it. PolyWright never moves an entry it did not add: the
-//!   new order is every entry not in `preferred_by_polywright`, in its
-//!   existing order, then PolyWright's own entries that are set up, best
-//!   first ([`ordered`]).
-//!
+//! - **Adding a provider** ([`append`]), right after it was connected
+//!   (a key stored, a sign-in finished) or the user asked: one already
+//!   anywhere in the order counts as set up, and nothing changes. Otherwise
+//!   it goes at the end, so the providers the user already has come first.
+//!   When the order is empty and the default provider is another one that
+//!   is set up, the new order is that default, then this provider, so the
+//!   user's routing is kept ([`appended`]).
 //! - **Taking a provider back out** ([`withdraw`]), after its key or
 //!   sign-in was taken away, and only for one PolyWright added (the caller
 //!   checks), and only when Leviath can no longer use it: it leaves the
-//!   order. When it was the default and PolyWright filled that default
-//!   (the caller records it, see [`fill_default`]), the default moves to
-//!   the best of the providers PolyWright added that are left, which the
-//!   caller records; with none, it stays, since Leviath cannot leave it
-//!   unset ([`withdrawn`]). A default the user or Leviath set is never
-//!   touched.
+//!   order. Nothing else moves, and the default provider is never touched
+//!   ([`withdrawn`]).
 //!
 //! A browser sign-in provider that is signed out counts as not set up
 //! throughout, though Leviath keeps its config.
 //!
-//! The first two answer a [`PreferenceChange`] whose `added` the caller
-//! records in `preferred_by_polywright`, so the next change knows which
-//! entries are PolyWright's to move. Reading where a provider stands ([`read`]) is the
-//! `config` query, which needs no admin rights.
+//! An addition answers a [`PreferenceChange`] whose `added` the caller
+//! records in `preferred_by_polywright`, so a later forget knows which
+//! entries are PolyWright's to take out. Reading where a provider stands
+//! ([`read`]) is the `config` query, which needs no admin rights.
 
 use std::time::Duration;
 
@@ -44,7 +33,7 @@ use polywright_backend::BackendError;
 use polywright_core::Secret;
 use polywright_core::capability::ConnectHow;
 use polywright_core::providers::{self, Visibility};
-use polywright_core::setup::{PreferenceChange, ProviderPreference, Withdrawal};
+use polywright_core::setup::{PreferenceChange, ProviderPreference};
 use serde_json::json;
 
 use crate::catalog::{self, split};
@@ -93,63 +82,41 @@ fn standing(config: ConfigShape, provider: &str) -> ProviderPreference {
     ProviderPreference::of(provider, &providers, &order)
 }
 
-/// The provider to make the default when the preference is empty: nothing
-/// but providers from PolyWright's catalog is turned on, there is no
-/// gateway, the provider order is empty, and the default provider is not
-/// one that is set up. Then filling it overrides nothing. The provider
-/// `named` (just connected, or chosen by the user) is chosen when it is
-/// turned on; with none named, the best (lowest tier) shown provider that
-/// is turned on is, and a hidden one never is. `None` when the preference
-/// is not empty, or nothing fits.
-pub fn fills_default(config: &ConfigShape, named: Option<&str>) -> Option<String> {
-    let enabled: Vec<&str> = config
-        .providers
-        .iter()
-        .filter(|row| row.is_enabled)
-        .map(|row| row.id.as_str())
-        .collect();
-    let foreign = enabled.iter().any(|id| providers::entry(id).is_none());
-    let default = config.routing.default_provider.as_str();
-    let empty = config.gateways.is_empty()
-        && config.routing.provider_order.is_empty()
-        && !enabled.contains(&default);
-    if foreign || !empty {
+/// The provider order once `provider` is added, or `None` when nothing
+/// changes: it is not set up (nothing for specialists to use), or it is
+/// already in the preference Leviath follows: anywhere in the order,
+/// whatever its place, or, with the order empty, the default provider.
+/// Otherwise it goes at the end. When the order is empty and the default
+/// provider is another one that is set up, that default comes first: the
+/// order is the only way to say "the user's default, then this one", and
+/// only this provider is PolyWright's.
+pub fn appended(config: &ConfigShape, provider: &str) -> Option<Vec<String>> {
+    let set_up = |id: &str| {
+        let enabled = config
+            .providers
+            .iter()
+            .any(|row| row.is_enabled && row.id == id);
+        enabled || config.gateways.iter().any(|gateway| gateway.name == id)
+    };
+    let routing = &config.routing;
+    let mut order = routing.provider_order.clone();
+    let default = routing.default_provider.as_str();
+    let preferred = match order.is_empty() {
+        true => default == provider,
+        false => order.iter().any(|name| name == provider),
+    };
+    if !set_up(provider) || preferred {
         return None;
     }
-    let chosen = match named {
-        Some(named) => enabled.into_iter().find(|id| *id == named),
-        None => enabled
-            .into_iter()
-            .filter(|id| providers::is_shown(id))
-            .min_by_key(|id| providers::tier(id)),
-    };
-    chosen.map(str::to_string)
-}
-
-/// The provider order once PolyWright has added to it: every entry of
-/// `current` not in `by_polywright`, in its existing order, then every
-/// entry of `by_polywright` that is `configured`, best first by
-/// [`providers::tier`] (ties keep `by_polywright`'s order). PolyWright
-/// never moves an entry it did not add.
-pub fn ordered(current: &[String], by_polywright: &[String], configured: &[String]) -> Vec<String> {
-    let mut order: Vec<String> = current
-        .iter()
-        .filter(|name| !by_polywright.contains(name))
-        .cloned()
-        .collect();
-    let mut ours: Vec<&String> = Vec::new();
-    for name in by_polywright {
-        if configured.contains(name) && !ours.contains(&name) {
-            ours.push(name);
-        }
+    if order.is_empty() && set_up(default) {
+        order.push(default.to_string());
     }
-    ours.sort_by_key(|name| providers::tier(name));
-    order.extend(ours.into_iter().cloned());
-    order
+    order.push(provider.to_string());
+    Some(order)
 }
 
 /// Write `key` for `provider` through `admin`, a `--allow-admin` server,
-/// then [`fill_default`] in the same session.
+/// then [`append`] it in the same session.
 pub async fn share(
     admin: &Client,
     provider: &str,
@@ -162,142 +129,66 @@ pub async fn share(
         steps: Vec::new(),
     };
     catalog::write_provider(admin, &how, Some(key), timeout).await?;
-    fill_default(admin, provider, timeout).await
+    append(admin, provider, timeout).await
 }
 
-/// After `provider` was connected or chosen through `admin`: make it the
-/// default when [`fills_default`] says the preference is empty and it is
-/// turned on, leaving the order empty, and say where it stands and what
-/// was added.
-pub async fn fill_default(
+/// Add `provider` to the end of the provider order through `admin`, as
+/// [`appended`] says, and say where it stands and what was added: only
+/// `provider` itself, never a default the user had. One already in the
+/// order, or not set up, is left as it is.
+pub async fn append(
     admin: &Client,
     provider: &str,
     timeout: Duration,
 ) -> Result<PreferenceChange, BackendError> {
     let config = usable(admin, timeout).await?;
-    if fills_default(&config, Some(provider)).is_none() {
+    let Some(order) = appended(&config, provider) else {
         return Ok(PreferenceChange::unchanged(standing(config, provider)));
-    }
-    let set = json!({ "set": { "defaultProvider": provider } });
+    };
+    let set = json!({ "set": { "providerOrder": order } });
     catalog::update_config(admin, set, timeout).await?;
     Ok(PreferenceChange {
-        standing: ProviderPreference::Preferred { made_default: true },
+        standing: ProviderPreference::Preferred,
         added: vec![provider.to_string()],
     })
 }
 
-/// Add `provider` to the preference through `admin`, as [`ordered`] places
-/// it with what PolyWright added before (`by_polywright`). One that is
-/// already preferred is left where it is, and one that is not set up is
-/// refused, since a preference naming it would serve nothing.
-pub async fn prefer(
-    admin: &Client,
-    provider: &str,
-    by_polywright: &[String],
-    timeout: Duration,
-) -> Result<PreferenceChange, BackendError> {
-    let config = usable(admin, timeout).await?;
-    let (known, current) = split(config);
-    match ProviderPreference::of(provider, &known, &current) {
-        ProviderPreference::NotSetUp => Err(BackendError::Rejected(format!(
-            "Leviath has nothing set up for {} yet, so specialists can't use it. Connect it \
-             first.",
-            named(provider)
-        ))),
-        ProviderPreference::LeftOut { .. } => {
-            let mut ours = by_polywright.to_vec();
-            ours.push(provider.to_string());
-            let configured: Vec<String> = known
-                .iter()
-                .filter(|info| info.configured)
-                .map(|info| info.id.clone())
-                .collect();
-            let order = ordered(&current, &ours, &configured);
-            let set = json!({ "set": { "providerOrder": order } });
-            catalog::update_config(admin, set, timeout).await?;
-            Ok(PreferenceChange {
-                standing: ProviderPreference::Preferred {
-                    made_default: false,
-                },
-                added: vec![provider.to_string()],
-            })
-        }
-        preferred => Ok(PreferenceChange::unchanged(preferred)),
-    }
-}
-
-/// What taking `provider` out of `config`'s preference comes to, decided
-/// from Leviath's state after its key or sign-in was taken away: when it
-/// is still turned on (a key an environment variable gives, a copy Leviath
-/// kept), nothing changes. When it is gone, it leaves the order. When it
-/// was also the default and PolyWright filled it (`own_default` is `Some`,
-/// holding the providers PolyWright added, the only ones it may promote),
-/// the default moves to the best (lowest tier) of those still turned on,
-/// which is the one promoted; with none, the default stays as it is, since
-/// Leviath cannot leave it unset. A default PolyWright did not fill stays.
-/// The write, `None` when nothing would change. Nothing else moves.
-pub fn withdrawn(
-    config: &ConfigShape,
-    provider: &str,
-    own_default: Option<&[String]>,
-) -> (Option<serde_json::Value>, Withdrawal) {
-    let enabled = |id: &str| {
-        config
-            .providers
-            .iter()
-            .any(|row| row.is_enabled && row.id == id)
-    };
-    if enabled(provider) {
-        return (None, Withdrawal::default());
-    }
-    let routing = &config.routing;
-    let order: Vec<&String> = routing
-        .provider_order
+/// What taking `provider` out of `config`'s provider order comes to,
+/// decided from Leviath's state after its key or sign-in was taken away:
+/// the write, `None` when nothing would change, and whether it is gone.
+/// When it is still turned on (a key an environment variable gives, a copy
+/// Leviath kept), nothing changes and it is not gone. When it is gone, it
+/// leaves the order, which may then be empty. The default provider and
+/// every other entry stay as they are.
+pub fn withdrawn(config: &ConfigShape, provider: &str) -> (Option<serde_json::Value>, bool) {
+    let enabled = config
+        .providers
         .iter()
-        .filter(|name| *name != provider)
-        .collect();
-    let mut set = serde_json::Map::new();
-    if order.len() != routing.provider_order.len() {
-        set.insert("providerOrder".into(), json!(order));
+        .any(|row| row.is_enabled && row.id == provider);
+    if enabled {
+        return (None, false);
     }
-    let mut promoted = None;
-    if routing.default_provider == provider
-        && let Some(ours) = own_default
-    {
-        promoted = ours
-            .iter()
-            .map(String::as_str)
-            .filter(|id| *id != provider && enabled(id))
-            .min_by_key(|id| providers::tier(id))
-            .map(str::to_string);
-        if let Some(next) = &promoted {
-            set.insert("defaultProvider".into(), json!(next));
-        }
-    }
-    let write = (!set.is_empty()).then(|| json!({ "set": set }));
-    let withdrawal = Withdrawal {
-        removed: true,
-        promoted,
-    };
-    (write, withdrawal)
+    let current = &config.routing.provider_order;
+    let order: Vec<&String> = current.iter().filter(|name| *name != provider).collect();
+    let write =
+        (order.len() != current.len()).then(|| json!({ "set": { "providerOrder": order } }));
+    (write, true)
 }
 
-/// Take `provider` out of the preference through `admin`, as [`withdrawn`]
-/// says from Leviath's state now (`own_default`: the providers PolyWright
-/// added, when it filled the default); nothing is written when nothing
-/// would change.
+/// Take `provider` out of the provider order through `admin`, as
+/// [`withdrawn`] says from Leviath's state now; nothing is written when
+/// nothing would change. Whether it is gone from Leviath.
 pub async fn withdraw(
     admin: &Client,
     provider: &str,
-    own_default: Option<&[String]>,
     timeout: Duration,
-) -> Result<Withdrawal, BackendError> {
+) -> Result<bool, BackendError> {
     let config = usable(admin, timeout).await?;
-    let (write, withdrawal) = withdrawn(&config, provider, own_default);
+    let (write, gone) = withdrawn(&config, provider);
     if let Some(set) = write {
         catalog::update_config(admin, set, timeout).await?;
     }
-    Ok(withdrawal)
+    Ok(gone)
 }
 
 /// What to call `provider` in a sentence: its shown name, or "that
