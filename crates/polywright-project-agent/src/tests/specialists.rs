@@ -331,7 +331,7 @@ fn a_design_with_problems_goes_back_twice_then_fails_plainly() {
 }
 
 #[test]
-fn a_run_whose_designs_are_refused_the_most_times_is_stopped_and_fails_with_the_problems() {
+fn a_run_whose_fix_stage_is_refused_the_most_times_is_stopped_and_fails_with_the_problems() {
     let rig = create(creating(true, vec![]));
     rig.backend
         .inner
@@ -346,10 +346,24 @@ fn a_run_whose_designs_are_refused_the_most_times_is_stopped_and_fails_with_the_
     let desk = std::path::PathBuf::from(args[2].as_str().unwrap());
     let folder = desk.join(crate::model_tools::DESIGNS_DIR);
     std::fs::create_dir_all(&folder).unwrap();
-    // Each submission is checked whole and refused for the same problem.
+    // Each submission is checked whole and refused for the same problem:
+    // the design stage's two, which leave the run going, then the fix
+    // stage's.
     let design = draft("mesh-checker", true, &["read_file"]);
-    for at in 1..=crate::design_check::MOST_REFUSALS {
-        let submission = json!({"submission": design}).to_string();
+    let fixes = crate::design_check::FIX_REFUSALS;
+    let stages = ["design", "design"].into_iter().chain(std::iter::repeat_n(
+        polywright_agents::model_tools::FIX_STAGE,
+        fixes as usize,
+    ));
+    for (at, stage) in (1..).zip(stages) {
+        assert!(
+            !h.rig
+                .backend
+                .calls()
+                .contains(&FakeBackendCall::Cancel(task.clone())),
+            "{at}: still running"
+        );
+        let submission = json!({"submission": design, "stage": stage}).to_string();
         std::fs::write(folder.join(format!("{at}.request.json")), submission).unwrap();
         wait_until("the check's answer", &mut || {
             folder.join(format!("{at}.answer.json")).exists()
@@ -371,10 +385,9 @@ fn a_run_whose_designs_are_refused_the_most_times_is_stopped_and_fails_with_the_
     assert!(is_error);
     assert!(
         text.starts_with(&format!(
-            "The new agent couldn't be set up: {} {} times, so PolyWright stopped it. What was \
-             still wrong:\n- stages.0: no usable provider",
+            "The new agent couldn't be set up: {} {fixes} times after its fix stage, so \
+             PolyWright stopped it. What was still wrong:\n- stages.0: no usable provider",
             crate::design_check::GAVE_UP,
-            crate::design_check::MOST_REFUSALS
         )),
         "{text}"
     );

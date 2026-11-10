@@ -1,7 +1,7 @@
 # PolyWright's agent creator: designs a specialist for one project, sent to
 # Leviath as an inline run graph, and hands the design back as JSON.
 #
-# study -> plan -> review -> design
+# study -> plan -> review -> design (-> fix_design, when PolyWright refused it)
 #
 # The Project Agent asks for one when no built-in specialist fits the work, or
 # the work needs content a built-in one cannot handle. `task` holds the
@@ -160,7 +160,13 @@ regions = [
     # a region marked stable that moves breaks the cached prefix behind it.
     { name = "workflow_plan", kind = "pinned", budget = "6%", volatility = "rewritten" },
     { name = "error_report", kind = "pinned", budget = "1%", volatility = "rewritten" },
-    { name = "files", kind = "compacting", budget = { percent = "30%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
+    # The design PolyWright refused last, as submitted, and every problem it
+    # listed: what `fix_design` repairs. PolyWright fills them when it
+    # launches this graph, from the run's desk: a tool seed it adds that runs
+    # again as each stage starts, empty until a submission is refused.
+    { name = "refused_design", kind = "pinned", budget = { percent = "7%", max = 24000 }, volatility = "rewritten" },
+    { name = "design_problems", kind = "pinned", budget = "1%", volatility = "rewritten" },
+    { name = "files", kind = "compacting", budget = { percent = "22%", max = 24000 }, compact_at = 0.8, volatility = "grows" },
     { name = "files_history", kind = { kind = "compact_history", source = "files" }, budget = { percent = "2%", max = 24000 }, volatility = "grows" },
     { name = "conversation", kind = { kind = "sliding_window", max_items = 40, eviction = { bulk = 20 } }, budget = { percent = "19%", max = 24000 } },
 ]
@@ -385,7 +391,11 @@ tools = ["submit_output"]
 # per run, and the design shared no cache with any other run), and the
 # earlier stages' turns are not sent again.
 reset = ["conversation"]
-max_iterations = 8
+# Two submissions at most: one reply, and the one more Leviath gives an
+# output stage that still owes its answer at its cap, which can only submit.
+# A design PolyWright refuses twice goes to `fix_design` (the
+# `max_iterations` edge below) instead of being submitted again unchanged.
+max_iterations = 1
 allow_complete = true
 require_output = true
 # PolyWright sets the SpecialistDraft schema here, which Leviath checks on
@@ -796,3 +806,73 @@ validation of the graph. A refused submission comes back with every
 problem: fix them all and submit the whole corrected definition again.
 When it is accepted, you are done: end your turn with a short reply and no
 tool call. Never submit an accepted answer again."""
+
+# ─── Fixing a refused design ─────────────────────────────────────────────────
+# A live setup run (magic-demo, 2026-11-10): three agent creator runs
+# submitted the same refused design again and again, until PolyWright stopped
+# the run or the design stage ran out of replies and the run ended cancelled.
+# The design stage now gets two submissions; when PolyWright refuses both, or
+# the stage fails, the run goes on here instead of ending.
+#
+# Leviath ends an output stage that ran out of replies as `max_iterations`,
+# which follows only a `max_iterations` edge, and one whose inference failed
+# as `error` (then `dead_end`). The design stage has no edge it takes on a
+# normal ending, so an accepted design still ends the run there.
+[[graph.edges]]
+name = "fix_design"
+from = "design"
+to = "fix_design"
+when = "max_iterations"
+
+[[graph.edges]]
+name = "fix_design_error"
+from = "design"
+to = "fix_design"
+when = "error"
+
+[[graph.edges]]
+name = "fix_design_dead_end"
+from = "design"
+to = "fix_design"
+when = "dead_end"
+
+# Repairs exactly what PolyWright listed, on the strongest text model (the
+# `open` role) at high effort: the design is one large JSON object whose every
+# other field must come back unchanged, and what it was refused for is what
+# the design stage could not fix in two tries. Its conversation is the design
+# stage's (no reset), so the refusals are in it; `refused_design` and
+# `design_problems` carry the last one whole. It has no edge of its own: a
+# design refused twice here has PolyWright stop the run, and PolyWright's
+# redesign round, a whole new run, is the last resort. PolyWright gives it
+# the design stage's schema and check.
+[[graph.stages]]
+name = "fix_design"
+description = "Repair exactly the problems PolyWright listed and resubmit the design"
+model_role = "open"
+model = { allow_user_default = false, effort = "high" }
+mode = "output"
+tools = ["submit_output"]
+max_iterations = 4
+allow_complete = true
+require_output = true
+output = { format = "json", instructions = "One JSON object, and nothing else: the whole definition from `refused_design`, with only what `design_problems` names changed." }
+system_prompt = """
+PolyWright refused the specialist definition the design stage submitted.
+`refused_design` holds that definition as it was submitted, and
+`design_problems` every problem PolyWright found in it; the conversation
+holds the submissions and refusals before it. `task`, `workflow_plan`,
+`roles`, `models`, `kinds` and `examples` are what it was designed from.
+
+Fix exactly the problems listed, and nothing else:
+- Change only the fields and stages a problem names, and only as far as the
+  problem asks. Keep every other field, stage, edge, region, prompt, model
+  and word identical to `refused_design`.
+- Do not redesign: no new stages, no renamed ids, no rewritten prompts,
+  unless a problem asks for exactly that.
+- Where a problem says what to use instead (a role in place of models, a
+  `reviews` on a review stage, a region a gate names), use that.
+
+Then submit the whole corrected definition, every field of it, as one JSON
+object (submit_output). PolyWright checks it again, and a refusal lists what
+is still wrong: fix those the same way and submit again. When it is
+accepted, you are done: end your turn with a short reply and no tool call."""

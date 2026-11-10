@@ -22,6 +22,14 @@
 //!   hands the submission over the same way, in [`DESIGNS_DIR`], and
 //!   answers with the app's verdict. When the app doesn't answer in time
 //!   the design passes: PolyWright checks it again when the run ends.
+//! - `design_refusal` reads the last design the app refused, and its
+//!   problems, from [`REFUSAL_FILE`], which the app writes as it refuses
+//!   one (`write_refusal`). Leviath calls it as each stage starts, to
+//!   fill the regions the creator's fix stage reads: a live setup run
+//!   (magic-demo, 2026-11-10) resubmitted one refused design until its run
+//!   ended, and the fix stage repairs exactly what the refusal listed.
+//!   Leviath has no way for the app to write a run's region itself, so
+//!   the desk serves it to Leviath's own seed call.
 //!
 //! Every file on the desk is written whole ([`write_atomic`]): the other
 //! side polls for it, and must never read half of one.
@@ -31,7 +39,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use polywright_agents::model_tools::{
-    CHECK_DESIGN, FIND_MODELS, MODEL_SERVER, REGISTER_MIME_TYPE, SUBMISSION, tool_specs,
+    CHECK_DESIGN, DESIGN_REFUSAL, DESIGN_STAGE, FIND_MODELS, MODEL_SERVER, PART_ARG,
+    REFUSAL_REGIONS, REGISTER_MIME_TYPE, STAGE_ARG, SUBMISSION, tool_specs,
 };
 use polywright_core::capability::lookup::{ModelSnapshot, Query};
 use polywright_core::files::write_atomic;
@@ -54,6 +63,10 @@ pub const REQUESTS_DIR: &str = "register";
 
 /// Where, in the desk, designs are sent to be checked and answered.
 pub const DESIGNS_DIR: &str = "design";
+
+/// The desk's last refused design and its problems, by the region each
+/// fills ([`REFUSAL_REGIONS`]).
+pub const REFUSAL_FILE: &str = "refusal.json";
 
 /// How long a registration waits for the app's answer: within the two
 /// minutes Leviath gives an MCP call.
@@ -129,13 +142,25 @@ fn passed() -> Value {
     json!({"ok": true})
 }
 
-/// The design checks asked for in `desk` that no answer answers yet: each
-/// one's id and the submission, as text.
-pub(crate) fn design_requests(desk: &ModelDesk) -> Vec<(String, String)> {
+/// A design check asked for on a desk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DesignRequest {
+    /// Its id, which its answer is left under.
+    pub(crate) id: String,
+    /// The submission, as text.
+    pub(crate) submission: String,
+    /// The stage that submitted it: [`DESIGN_STAGE`] when the request
+    /// doesn't say.
+    pub(crate) stage: String,
+}
+
+/// The design checks asked for in `desk` that no answer answers yet, in
+/// the order they were asked.
+pub(crate) fn design_requests(desk: &ModelDesk) -> Vec<DesignRequest> {
     let entries = std::fs::read_dir(desk.dir.join(DESIGNS_DIR))
         .into_iter()
         .flatten();
-    let mut asked: Vec<(String, String)> = entries
+    let mut asked: Vec<DesignRequest> = entries
         .flatten()
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -143,12 +168,51 @@ pub(crate) fn design_requests(desk: &ModelDesk) -> Vec<(String, String)> {
             let text = std::fs::read_to_string(entry.path()).ok()?;
             let request: Value = serde_json::from_str(&text).ok()?;
             let submission = request[SUBMISSION].as_str()?.to_string();
+            let stage = request[STAGE_ARG].as_str().unwrap_or(DESIGN_STAGE);
             let answered = desk.design_file(&id, "answer").exists();
-            (!answered).then_some((id, submission))
+            (!answered).then(|| DesignRequest {
+                id,
+                submission,
+                stage: stage.to_string(),
+            })
         })
         .collect();
-    asked.sort_by(|a, b| a.0.cmp(&b.0));
+    asked.sort_by(|a, b| a.id.cmp(&b.id));
     asked
+}
+
+/// Keep `submission`, refused for `problems` (a line each), in `desk` as
+/// its last refusal, for [`design_refusal`]. One that can't be written is
+/// only logged: the fix stage then reads the refusal in its conversation
+/// alone.
+pub(crate) fn write_refusal(desk: &ModelDesk, submission: &str, problems: &str) {
+    let [design, listed] = REFUSAL_REGIONS;
+    let text = json!({ design: submission, listed: problems }).to_string();
+    if let Err(error) = write_atomic(&desk.dir.join(REFUSAL_FILE), text.as_bytes()) {
+        tracing::warn!(%error, "a refused design could not be kept for the fix stage");
+    }
+}
+
+/// The answer to `design_refusal` with `args`: the part of `desk`'s last
+/// refusal its [`PART_ARG`] names, empty while nothing was refused (which
+/// leaves Leviath's region as it was), and whether it is an error.
+pub fn design_refusal(desk: &ModelDesk, args: &Value) -> (String, bool) {
+    let part = args[PART_ARG].as_str().unwrap_or_default();
+    if !REFUSAL_REGIONS.contains(&part) {
+        return (
+            format!(
+                "Pass {{\"{PART_ARG}\"}}: one of {}.",
+                REFUSAL_REGIONS.join(", ")
+            ),
+            true,
+        );
+    }
+    let kept = std::fs::read_to_string(desk.dir.join(REFUSAL_FILE)).unwrap_or_default();
+    let refusal: Value = serde_json::from_str(&kept).unwrap_or_default();
+    (
+        refusal[part].as_str().unwrap_or_default().to_string(),
+        false,
+    )
 }
 
 /// Leave `verdict` on design check `id` in `desk`. One that can't be
@@ -167,8 +231,9 @@ pub(crate) fn write_design_answer(desk: &ModelDesk, id: &str, verdict: &Value) {
 /// answer, since PolyWright checks the design again when the run ends.
 pub fn check_design(desk: &ModelDesk, args: &Value, wait: Duration, poll: Duration) -> Value {
     let submission = args[SUBMISSION].as_str().unwrap_or_default();
+    let stage = args[STAGE_ARG].as_str().unwrap_or(DESIGN_STAGE);
     let id = request_id();
-    let request = json!({ SUBMISSION: submission }).to_string();
+    let request = json!({ SUBMISSION: submission, STAGE_ARG: stage }).to_string();
     if write_atomic(&desk.design_file(&id, "request"), request.as_bytes()).is_err() {
         return passed();
     }
@@ -371,6 +436,9 @@ fn answer(desk: &ModelDesk, wait: Duration, line: &str) -> Option<Value> {
         "tools/call" if params["name"] == CHECK_DESIGN => {
             let verdict = check_design(desk, &params["arguments"], wait, REGISTER_POLL);
             called((verdict.to_string(), false))
+        }
+        "tools/call" if params["name"] == DESIGN_REFUSAL => {
+            called(design_refusal(desk, &params["arguments"]))
         }
         "tools/call" => Err((-32602, format!("there is no tool {}", params["name"]))),
         method => Err((-32601, format!("there is no method {method:?}"))),

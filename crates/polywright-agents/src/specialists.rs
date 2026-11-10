@@ -78,7 +78,8 @@ const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
 /// `SpecialistDraft` schema PolyWright parses its answer into: Leviath
 /// refuses a submission that is not one whole JSON object of that shape
 /// (a stray `}`, a closing fence, a missing field) back to the creator,
-/// before PolyWright's own check (`check_design`) sees it.
+/// before PolyWright's own check (`check_design`) sees it. Its fix stage
+/// ([`crate::model_tools::FIX_STAGE`]) answers in the same shape.
 pub(crate) fn agent_creator() -> SpecialistDefinition {
     let mut definition = specialist(
         AGENT_CREATOR_ID,
@@ -93,6 +94,8 @@ pub(crate) fn agent_creator() -> SpecialistDefinition {
     seed(&mut definition.graph, "examples", example);
     seed(&mut definition.graph, "roles", roles::table().words());
     set_schema(&mut definition.graph, crate::tools::specialist_draft());
+    stage(&mut definition.graph, crate::model_tools::FIX_STAGE)["output"]["schema"] =
+        crate::tools::specialist_draft();
     definition
 }
 
