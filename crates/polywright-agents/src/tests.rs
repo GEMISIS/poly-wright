@@ -3955,6 +3955,53 @@ fn the_panel_guides_buttons_pass_the_check() {
 }
 
 #[test]
+fn the_panel_guide_shows_a_joined_part_as_its_one_file_and_says_its_segments_are_not_shown() {
+    let guide = guide::panel_guide();
+    let line = guide
+        .lines()
+        .find(|line| line.contains("items__media_join"))
+        .expect("the guide says how a joined part is shown");
+    for said in [
+        "is one file, the part",
+        "view.audio or view.video with `asset: <slot>`",
+        "`part_status:<slot>`",
+        "No component shows its segments",
+        "`caption`",
+    ] {
+        assert!(line.contains(said), "{said}: {line}");
+    }
+    // The components it names are the catalog's own: it adds none.
+    let catalog = panel_spec::catalog::Catalog::builtin();
+    for named in ["view.audio", "view.video", "ctl.invoke"] {
+        assert!(
+            catalog.components.contains_key(named) || catalog.packs.contains_key(named),
+            "{named}"
+        );
+    }
+}
+
+#[test]
+fn the_agent_creator_designs_a_long_part_as_segments_and_a_join() {
+    let graph = crate::catalog().agent_creator.graph;
+    let prompt = |stage: &str| {
+        let stages = graph["stages"].as_array().unwrap();
+        let found = stages.iter().find(|s| s["name"] == stage).unwrap();
+        found["system_prompt"].as_str().unwrap().to_owned()
+    };
+    let design = prompt("design");
+    for said in [
+        "longer than one request of its model makes",
+        "\"output_routing\" sending what it makes to a region named \"segments\"",
+        "\"tools\": [\"items__media_join\"]",
+        "with no join stage naming it is refused",
+    ] {
+        assert!(design.contains(said), "{said}");
+    }
+    let review = prompt("review");
+    assert!(review.contains("joins them in a join stage that calls items__media_join"));
+}
+
+#[test]
 fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     let guide = guide::panel_guide();
     let catalog = panel_spec::catalog::Catalog::builtin();
@@ -3999,7 +4046,8 @@ fn the_panel_guide_is_made_from_the_catalog_and_its_presets() {
     // of several items gets (live run 12). A paragraph more for the agent
     // button's required prompt template: its tags, roots and fallback idiom.
     // A line for how a table sizes its columns and its caption.
-    assert!(guide.len() < 19_800, "{} bytes", guide.len());
+    // A line for a part made in segments and joined: shown as its one file.
+    assert!(guide.len() < 20_000, "{} bytes", guide.len());
     // Live run 12 asked for three levels and its level editor had no New.
     assert!(guide.contains("gets a New button (ctl.create) where its items are listed"));
     let designer = specialist(&super::catalog(), PANEL_DESIGNER_ID)

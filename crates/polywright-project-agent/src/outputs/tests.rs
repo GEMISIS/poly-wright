@@ -1274,3 +1274,50 @@ fn the_same_wrong_file_is_refused_by_landing_with_the_one_check_s_error() {
         assert!(kept.is_none(), "{} was kept: {:?}", wrong.name, item.parts);
     }
 }
+
+#[test]
+fn a_part_its_run_joined_from_segments_lands_from_the_copy_and_its_folder_goes() {
+    let (unit, dir) = hop_rig();
+    let joined = crate::context_mcp::JOINED;
+    let bytes = crate::tests::wrong_files::wav(60.0);
+    std::fs::create_dir_all(dir.join(joined)).unwrap();
+    std::fs::write(dir.join(joined).join("music.wav"), &bytes).unwrap();
+    let staged = format!("{joined}/music.wav");
+    unit.rig
+        .lander
+        .set_changes(&task(), vec![FileChange::Added(staged.clone())]);
+    let mut plan = plan(&[("level", Some("music"))], Some("level/one"));
+    plan.slot = Some("music".to_owned());
+    plan.makes = vec!["audio/*".to_owned()];
+    let mut result = result(Vec::new());
+    let kept =
+        unit.service
+            .keep_outputs(&record(plan.clone()), &TaskStatus::Succeeded, &mut result);
+    assert_eq!(kept.missing, None, "{:?}", result.notes);
+    assert!(
+        !result.notes.iter().any(|note| note.contains("wasn't kept")),
+        "{:?}",
+        result.notes
+    );
+    let item = saved(&dir, "level/one").unwrap();
+    let music = item.parts.iter().find(|part| part.slot == "music").unwrap();
+    assert!(!music.path.as_str().starts_with(joined), "{}", music.path);
+    assert_eq!(std::fs::read(dir.join(music.path.as_str())).unwrap(), bytes);
+    assert!(!dir.join(joined).exists(), "the joined folder never lands");
+    // Read from the copy, never fetched from the run.
+    let fetched = unit.rig.backend.calls().into_iter().any(|call| {
+        matches!(
+            call,
+            polywright_backend::fake::FakeBackendCall::RunFile { .. }
+        )
+    });
+    assert!(!fetched);
+    // A task that failed leaves no joined folder either.
+    std::fs::create_dir_all(dir.join(joined)).unwrap();
+    let failed = TaskStatus::Failed {
+        message: "no".to_string(),
+    };
+    let mut said = TaskResult::default();
+    unit.service.keep_outputs(&record(plan), &failed, &mut said);
+    assert!(!dir.join(joined).exists());
+}
