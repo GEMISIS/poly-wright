@@ -11,7 +11,7 @@ use std::sync::Arc;
 use egui::{Id, Ui, vec2};
 use panel_spec::slice::ModelSlice;
 use panel_spec::spec::{Direction, Grid, Layout, Split, Tab};
-use panel_spec::{ItemRef, Source, Where};
+use panel_spec::{Source, Where};
 use serde_json::{Map, Value, json};
 
 use super::need::{CARD_CHROME, LEAST_VIEW, pane_least, pinned_room};
@@ -796,7 +796,7 @@ impl PanelView {
                 .flat_map(|name| self.state.selected(name).to_vec())
                 .collect();
             let hint = self.empty_hint(instance);
-            let kind = self.bound_kind(instance);
+            let kind = self.bound_kind(instance, host);
             let id = Id::unique((&self.spec.panel_id, &instance.id));
             let region = instance
                 .packs
@@ -1044,18 +1044,6 @@ impl PanelView {
                 ui.ctx().request_repaint();
             }
         });
-    }
-
-    /// The kind `instance`'s binding lists or holds, as the binding says it:
-    /// a kind query's kind, a selection's declared kind, a key's kind.
-    fn bound_kind(&self, instance: &Instance) -> Option<String> {
-        let selection = |name: &str| self.spec.selections.get(name)?.kind.clone();
-        match &instance.binding.as_ref()?.source {
-            Source::Items { kind, .. } => Some(kind.clone()),
-            Source::Selection(name) | Source::Item(ItemRef::Selection(name)) => selection(name),
-            Source::Item(ItemRef::Key(key)) => key.split_once('/').map(|(kind, _)| kind.to_owned()),
-            _ => None,
-        }
     }
 
     /// What to say when a component has nothing to show.

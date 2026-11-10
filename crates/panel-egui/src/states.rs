@@ -32,15 +32,45 @@ pub fn select_hint(name: &str, kind: Option<&str>) -> String {
     format!("Select {}", with_article(&what.trim().to_lowercase()))
 }
 
-/// `noun` after its indefinite article, by its first letter's sound, simply:
-/// "an enemy", "a sprite", "a unit", "an upgrade".
+/// Initialisms said letter by letter, whatever their vowels.
+const INITIALISMS: [&str; 12] = [
+    "ui", "url", "uri", "api", "id", "html", "sql", "sdk", "svg", "xml", "rpg", "npc",
+];
+
+/// The letters whose names start with a vowel sound ("an F", "an S").
+const VOWEL_LETTERS: &str = "aefhilmnorsx";
+
+/// Words that start with a silent h ("an hour").
+const SILENT_H: [&str; 5] = ["hour", "honest", "honor", "honour", "heir"];
+
+/// Words that start with a vowel said as a consonant ("a unit", "a user",
+/// "a one-shot"), as whole words or their stems.
+const SAID_AS_CONSONANT: [&str; 18] = [
+    "unit", "union", "unique", "univers", "uniform", "unicorn", "unicode", "unity", "use", "usual",
+    "usage", "utility", "utensil", "uranium", "eu", "ewe", "one", "once",
+];
+
+/// `noun` after its indefinite article, by its first sound, simply: "an
+/// enemy", "a sprite", "a unit", "an uninstalled app", "an hour", "a UI
+/// element", "an SVG".
 pub fn with_article(noun: &str) -> String {
     let lower = noun.to_lowercase();
-    let sounds_like_a_consonant = ["uni", "use", "usu", "uti", "eu", "one"];
-    let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u'])
-        && !sounds_like_a_consonant
-            .iter()
-            .any(|start| lower.starts_with(start));
+    let word = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .next()
+        .unwrap_or_default();
+    let spelled = INITIALISMS.contains(&word)
+        || (!word.is_empty() && word.len() <= 4 && !word.contains(['a', 'e', 'i', 'o', 'u', 'y']));
+    let vowel = match spelled {
+        true => word.starts_with(|c| VOWEL_LETTERS.contains(c)),
+        false => {
+            SILENT_H.iter().any(|start| word.starts_with(start))
+                || (word.starts_with(['a', 'e', 'i', 'o', 'u'])
+                    && !SAID_AS_CONSONANT
+                        .iter()
+                        .any(|start| word.starts_with(start)))
+        }
+    };
     let article = if vowel { "an" } else { "a" };
     format!("{article} {noun}")
 }

@@ -640,7 +640,7 @@ components:
 fn a_component_s_kind_is_what_its_binding_says_never_its_rows() {
     let yaml = "panel_id: p
 title: P
-layout: { grid: { rows: 2, cols: 4, cells: [a, b, c, d, e, f, g, h] } }
+layout: { grid: { rows: 2, cols: 7, cells: [a, b, c, d, e, f, g, h, i, j, k, l, m, n] } }
 selections:
   asset: { kind: brand_asset, cardinality: one, default: first }
   any: { cardinality: one, default: first }
@@ -653,12 +653,28 @@ components:
   - { slot: f, component: view.item_card, bind: { item: $nowhere } }
   - { slot: g, component: view.item_card, bind: { item: loose } }
   - { slot: h, component: view.log, bind: { log: {} } }
+  - { slot: i, component: view.table, bind: { linked: [level/one, scripts] } }
+  - { slot: j, component: view.table, bind: { linked: [level/one, tiles] } }
+  - { slot: k, component: view.item_card, bind: { field: [level/one, /tiles] } }
+  - { slot: l, component: view.table, bind: { linked: [level/one, notes] } }
+  - { slot: m, component: view.table, bind: { linked: [level/one, blank] } }
+  - { slot: n, component: view.table, bind: { linked: [ghost/x, tiles] } }
 ";
+    let mut host = FakeHost::default();
+    host.schemas.insert(
+        "level".into(),
+        json!({"type": "object", "properties": {
+            "scripts": {"type": "array", "items": {"type": "string", "format": "ref:script"}},
+            "tiles": {"type": "string", "format": "ref:tileset"},
+            "notes": {"type": "string"},
+            "blank": {"type": "string", "format": "ref:"}
+        }}),
+    );
     let view = view_of(yaml, None);
     let kinds: Vec<Option<String>> = view
         .instances
         .iter()
-        .map(|instance| view.bound_kind(instance))
+        .map(|instance| view.bound_kind(instance, &host))
         .collect();
     let said = |kind: &str| Some(kind.to_owned());
     assert_eq!(
@@ -669,6 +685,13 @@ components:
             said("brand_asset"),
             said("brand_asset"),
             None,
+            None,
+            None,
+            None,
+            // Through a link, the kind its schema declares; else unknown.
+            said("script"),
+            said("tileset"),
+            said("tileset"),
             None,
             None,
             None

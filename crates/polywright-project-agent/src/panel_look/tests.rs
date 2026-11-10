@@ -689,7 +689,7 @@ fn the_judge_is_told_each_caption_the_panel_sets_and_where_it_sits() {
     let (unit, _) = story(Ok(b"png".to_vec()), steps);
     let (work, request) = asked(true);
     judged(&unit, work.path(), &request);
-    assert!(!told(&unit, 0).contains("Captions,"), "{}", told(&unit, 0));
+    assert!(!told(&unit, 0).contains("Captions"), "{}", told(&unit, 0));
     let captioned = BOARD.replace(
         "bind: { items: [shot] }",
         "bind: { items: [shot] }\n    props: { caption: \"Boards are kept as files.\" }",
@@ -698,7 +698,7 @@ fn the_judge_is_told_each_caption_the_panel_sets_and_where_it_sits() {
     judged(&unit, work.path(), &request);
     let text = told(&unit, 1);
     assert!(
-        text.contains("Captions, each drawn as a small line of secondary text directly under"),
+        text.contains("Captions the panel sets, each expected as a small line of secondary text"),
         "{text}"
     );
     assert!(
@@ -706,7 +706,10 @@ fn the_judge_is_told_each_caption_the_panel_sets_and_where_it_sits() {
         "{text}"
     );
     assert!(RUBRIC.contains("under its empty-state line when it has none"));
-    assert!(RUBRIC.contains("one listed is drawn, so never report it as missing"));
+    assert!(RUBRIC.contains("look for it there before calling it missing"));
+    // Expected, never excused: a caption really clipped is still reported.
+    assert!(RUBRIC.contains("report one that is not drawn whole"));
+    assert!(!text.contains("never report one as missing"), "{text}");
     // A blank caption, or one that is no text, is none.
     let blank = BOARD.replace(
         "bind: { items: [shot] }",

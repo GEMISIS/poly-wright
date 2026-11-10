@@ -69,6 +69,14 @@ fn every_mutation_reads_in_words() {
             "created an enemy",
         ),
         (
+            Mutation::CreateItem {
+                kind: "brand_asset".into(),
+                id: None,
+                fields: Map::new(),
+            },
+            "created a brand asset",
+        ),
+        (
             Mutation::SetField {
                 item: "k/a".into(),
                 path: "/t".into(),

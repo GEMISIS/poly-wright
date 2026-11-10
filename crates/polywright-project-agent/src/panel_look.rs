@@ -253,8 +253,8 @@ A size column reads in one unit for all its rows (bytes, KB, MB or GB), chosen f
 value: that is intended, so never report the unit, or that it isn't the one the brief names \
 (bytes), as a finding. A component's caption is a small line of secondary text directly under \
 it: under a table's rows, or under its empty-state line when it has none. Each caption the panel \
-sets is listed with its words; one listed is drawn, so never report it as missing. The tool \
-buttons a pack draws are the renderer's. Ask only for what the \
+sets is listed with its words: look for it there before calling it missing, and report one that \
+is not drawn whole (clipped, cut off or out of the window). The tool buttons a pack draws are the renderer's. Ask only for what the \
 catalog allows: each component takes only the shapes listed for it, with the packs listed; never \
 ask to bind one to anything else (a file, when it takes no file), and never to add a pack it \
 carries already.";
@@ -364,10 +364,11 @@ pub(crate) fn unmade_words(unmade: &[String]) -> Option<String> {
 }
 
 /// What the judge is told of the captions `spec` sets, by slot, in
-/// order: each is drawn under its component, under its empty state when
-/// it has no rows, so is never missing. In the live recheck of #184, the Enemies panel's
+/// order: the words to expect under each component, under its empty state
+/// when it has no rows. In the live recheck of #184, the Enemies panel's
 /// look took the caption under "No enemies yet" for part of the empty
-/// state and reported the table as having none. `None` when it sets none.
+/// state and reported the table as having none. Expected, never excused:
+/// one really clipped is still reported. `None` when it sets none.
 pub(crate) fn caption_words(spec: &PanelSpec) -> Option<String> {
     let captions: Vec<String> = spec
         .header
@@ -381,9 +382,9 @@ pub(crate) fn caption_words(spec: &PanelSpec) -> Option<String> {
         .collect();
     (!captions.is_empty()).then(|| {
         format!(
-            "\n\nCaptions, each drawn as a small line of secondary text directly under its \
-             component (under its rows, or under its empty-state line when it has none), on both \
-             screenshots; they are there, so never report one as missing:\n{}",
+            "\n\nCaptions the panel sets, each expected as a small line of secondary text \
+             directly under its component (under its rows, or under its empty-state line when it \
+             has none), on both screenshots:\n{}",
             captions.join("\n")
         )
     })
