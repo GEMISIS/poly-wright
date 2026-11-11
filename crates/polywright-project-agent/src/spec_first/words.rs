@@ -10,9 +10,9 @@
 //! ([`Service::press_refusal`]), with the contract's detail as what was
 //! expected and found.
 
-use panel_spec::contract::ContractError;
+use panel_spec::contract::{self, ContractError};
 use panel_spec::{ErrorCode, PanelError, PanelSpec, Where};
-use polywright_core::item::ItemRecord;
+use polywright_core::item::{ItemKey, ItemRecord};
 use polywright_core::kind::{KindCatalog, KindDef, PartSlot, spec_field};
 use polywright_core::worker::{InvokeAsk, split_details, with_details};
 use serde_json::{Map, Value};
@@ -62,12 +62,91 @@ pub(crate) fn unfilled(
     })
 }
 
+/// What the Project Agent's dispatch adds to [`unsaved`]: the tool that
+/// saves an item, and the call to make again. Only its tool result says it
+/// ([`Refused::into_agent`]); the task's activity and a report say the plain
+/// sentence, which is true for anyone.
+pub(crate) const SAVE_FIRST: &str = "Use save_item for it, with the fields the user's words \
+    give, then dispatch_specialist again with the same target.";
+
+/// That `item` has no record, so its `slot` can't be made, and what to do:
+/// true for anyone who reads it.
+pub(crate) fn unsaved(item: &ItemKey, slot: &str) -> String {
+    format!(
+        "{item} isn't saved yet, so its {slot} can't be made. Save the item first, then ask for \
+         its {slot} again."
+    )
+}
+
+/// That the project's kinds have no `kind` any more, so `what` can't be
+/// made, and what brings a kind back: an undo in History of the change
+/// that removed it, or a panel for its items, which has the model designer
+/// design it again for the user to add ([`crate::kinds_first`]).
+fn kind_gone(kind: &str, what: &str) -> String {
+    format!(
+        "The project's kinds have no {kind} kind any more, so {what} can't be made. Undo the \
+         change that removed it in History, or ask for a panel for {kind} items, which has the \
+         kind designed again for you to add."
+    )
+}
+
+/// That the kind `def`'s own `slot` spec is at fault, where the kind is
+/// kept, and who can correct it. Live run 7 (2026-11-11) was told to "ask
+/// the Project Agent to fix the kind": nothing in PolyWright changes an
+/// existing kind, so the Project Agent sent a coder, which could do
+/// nothing.
+fn kind_fault(def: &KindDef, slot: &str) -> String {
+    let named = def.name.to_lowercase();
+    format!(
+        "The {named} kind's own {slot} spec has a problem, so no {named}'s {slot} can be made. \
+         The kind is kept in .polywright/kinds/{}.yaml, and nothing in PolyWright changes an \
+         existing kind yet: correct it there, or undo the change to it in History.",
+        def.id
+    )
+}
+
+/// Whether every one of `errors` in `slot`'s spec is a value an item of
+/// the kind `def` would give ([`item_level`] against an item with no
+/// fields): `false` when any is the kind's own.
+fn items_to_give(def: &KindDef, slot: &PartSlot, errors: &[ContractError]) -> bool {
+    item_level(def, slot, &Map::new(), errors).is_some()
+}
+
+/// What a dispatch aimed at no item of `kind` is told when the spec of its
+/// `slot` meets `errors` on `catalog`'s kinds: the kind's own fault, with
+/// the contract's lines; else that the spec needs an item's values and the
+/// task fills none, so a saved item is named as its target. Never "fill
+/// the item's spec fields": there is no item.
+pub(crate) fn unaimed(
+    catalog: &KindCatalog,
+    kind: &str,
+    slot: &str,
+    errors: &[ContractError],
+) -> String {
+    match catalog.get(kind).zip(catalog.slot(kind, slot)) {
+        Some((def, part)) if !items_to_give(def, part, errors) => {
+            with_details(&kind_fault(def, slot), &contract::lines(errors))
+        }
+        _ => format!(
+            "This task fills no {kind} item, so no {slot} can be made: its spec needs values a \
+             {kind} item gives. Give a saved {kind} item as its target."
+        ),
+    }
+}
+
 /// The refusal of a dispatch whose part `gap` names can't be planned, on
 /// `catalog`'s kinds, `target` its item's record: what to do in a
-/// sentence, with the agent's detail behind Details; and the fields to
-/// fill or fix, when that is what it asks. An item with no record, and a
-/// kind or part the project's kinds no longer have, are each said as
-/// what they are.
+/// sentence; and the fields to fill or fix, when that is what it asks,
+/// with the contract's detail behind Details. A problem in the kind's own
+/// spec keeps the contract's lines as its detail. A kind or part the
+/// project's kinds no longer have is said first, whether or not the item is
+/// saved, and so is a fault in the kind's own spec.
+///
+/// An item with no record whose spec lacks only values an item gives is
+/// said as only that, with no detail: live run 7 (2026-11-11) was told the
+/// sheet's spec lacked its tiles, found against an item with no fields at
+/// all, and the Project Agent read it as a fault in the kind. Once the
+/// item is saved, its plan supplies them ([`super::suppliable`]).
 pub(crate) fn refusal(
     catalog: &KindCatalog,
     gap: &SpecGap,
@@ -75,31 +154,32 @@ pub(crate) fn refusal(
 ) -> Refused {
     let kind = gap.item.kind.as_str();
     let (item, slot) = (&gap.item, &gap.slot);
-    let found = (target, catalog.get(kind), catalog.slot(kind, slot));
-    let (plain, fill) = match found {
+    let found = (catalog.get(kind), catalog.slot(kind, slot), target);
+    let fault = |def| (kind_fault(def, slot), contract::lines(&gap.errors), None);
+    let (plain, details, fill) = match found {
         (None, _, _) => (
-            format!(
-                "{item} has no record yet, so its {slot} can't be made: save the item first, \
-                 then ask again."
-            ),
+            kind_gone(kind, &format!("{item}'s {slot}")),
+            String::new(),
             None,
         ),
-        (Some(_), None, _) => (
-            format!(
-                "The project's kinds have no {kind} kind any more, so {item}'s {slot} can't be \
-                 made: ask the Project Agent to bring the kind back."
-            ),
-            None,
-        ),
-        (Some(_), Some(def), None) => (
+        (Some(def), None, _) => (
             format!(
                 "The {} kind has no {slot} part any more, so {item}'s {slot} can't be made: \
                  ask for one of its parts.",
                 def.name.to_lowercase()
             ),
+            String::new(),
             None,
         ),
-        (Some(record), Some(def), Some(part)) => {
+        (Some(def), Some(part), None) if items_to_give(def, part, &gap.errors) => {
+            return Refused {
+                said: unsaved(item, slot),
+                unfilled: None,
+                unsaved: true,
+            };
+        }
+        (Some(def), Some(_), None) => fault(def),
+        (Some(def), Some(part), Some(record)) => {
             match unfilled(def, part, &record.fields, &gap.errors) {
                 Some(fill) => {
                     let plain = format!(
@@ -109,22 +189,16 @@ pub(crate) fn refusal(
                         fill.kind,
                         words(&fill.fields)
                     );
-                    (plain, Some(fill))
+                    (plain, spec_problem(slot, &gap.errors), Some(fill))
                 }
-                None => {
-                    let named = def.name.to_lowercase();
-                    let plain = format!(
-                        "The {named} kind's own {slot} spec has a problem, so no {named}'s {slot} \
-                     can be made until the kind is fixed: ask the Project Agent to fix the kind."
-                    );
-                    (plain, None)
-                }
+                None => fault(def),
             }
         }
     };
     Refused {
-        said: with_details(&plain, &spec_problem(slot, &gap.errors)),
+        said: with_details(&plain, &details),
         unfilled: fill,
+        unsaved: false,
     }
 }
 

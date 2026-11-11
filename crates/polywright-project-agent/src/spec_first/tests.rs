@@ -669,6 +669,7 @@ fn a_press_on_tiles_the_item_gives_wrong_says_which_field_to_fix_and_where() {
             fields: vec!["tiles".to_owned()],
             errors: Vec::new(),
         }),
+        unsaved: false,
     };
     let error = unit.service.press_refusal("gone", &draw_press(), &why);
     assert_eq!(
@@ -691,6 +692,31 @@ fn a_press_on_tiles_the_item_gives_wrong_says_which_field_to_fix_and_where() {
         &Refused::from("No.".to_owned()),
     );
     assert_eq!((plain.message.as_str(), plain.actual), ("No.", None));
+}
+
+#[test]
+fn a_press_on_an_item_with_no_record_is_refused_before_any_plan() {
+    // A press's target is the item it shows, which is checked to exist
+    // before anything is planned: it never reaches the dispatch's unsaved
+    // refusal, and starts nothing.
+    let unit = panel_unit(&temple());
+    let press = InvokeAsk {
+        items: vec!["tileset/stone-keep".to_owned()],
+        ..draw_press()
+    };
+    unit.service.panel(PanelCommand::Invoke {
+        panel: "tile-sets".to_owned(),
+        ask: press,
+    });
+    let error = wait_for(&unit, "the refusal", |event| match event {
+        Event::Panel(PanelEvent::Refused { errors, .. }) => errors.first().cloned(),
+        _ => None,
+    });
+    assert_eq!(
+        error.message,
+        "There is no item tileset/stone-keep in this project."
+    );
+    assert!(unit.rig.backend.started().is_empty(), "nothing started");
 }
 
 // ── What can't be planned ───────────────────────────────────────────────
@@ -743,24 +769,58 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
     else {
         panic!("refused");
     };
-    assert!(
-        refused.starts_with(
-            "The tile set kind's own sheet spec has a problem, so no tile set's sheet can be \
-             made until the kind is fixed"
-        ),
-        "{refused}"
-    );
-    assert!(
-        refused.contains("Details:\nthe sheet part's spec isn't complete"),
-        "{refused}"
-    );
-    assert!(refused.contains("/tile_size"), "{refused}");
-    // An item with no record has nothing to save values on.
+    // Live run 7 (2026-11-11) was told to ask the Project Agent to fix the
+    // kind, which nothing in PolyWright does: it says where the kind is kept
+    // and the two ways it changes, and its detail is the contract's lines
+    // alone, never "fill the item's spec fields".
+    let kind_fault = "The tile set kind's own sheet spec has a problem, so no tile set's sheet \
+                      can be made. The kind is kept in .polywright/kinds/tileset.yaml, and \
+                      nothing in PolyWright changes an existing kind yet: correct it there, or \
+                      undo the change to it in History.\n\nDetails:\nat /tile_size: expected \
+                      something, found nothing";
+    assert_eq!(refused, kind_fault);
+    // An item with no record has nothing to save values on: live run 7's
+    // dispatch on an unsaved tile set is told one thing, to save it and
+    // ask again, and nothing about its spec, which was found against an
+    // item with no fields at all.
     let unit = sheet_unit(&tileset(), None);
-    let refused = handed(&unit, &sheet_args()).unwrap_err();
+    let unsaved = "tileset/forest-temple isn't saved yet, so its sheet can't be made. Save the \
+                   item first, then ask for its sheet again.";
+    assert_eq!(handed(&unit, &sheet_args()).unwrap_err(), unsaved);
+    let gap = SpecGap {
+        item: key("tileset/forest-temple"),
+        slot: "sheet".to_owned(),
+        errors: vec![at("/tiles")],
+    };
+    let refused = words::refusal(&catalog, &gap, None);
+    assert_eq!((refused.unfilled.clone(), refused.unsaved), (None, true));
+    // Only the Project Agent's call hears which of its tools saves it.
+    assert_eq!(
+        refused.into_agent(),
+        format!(
+            "{unsaved} Use save_item for it, with the fields the user's words give, then \
+             dispatch_specialist again with the same target."
+        )
+    );
+    // Unsaved, a fault in the kind's own spec is said first: saving the
+    // item would not help.
+    let fault = SpecGap {
+        errors: vec![at("/tiles"), at("/tile_size")],
+        ..gap.clone()
+    };
+    let refused = words::refusal(&catalog, &fault, None);
+    assert!(!refused.unsaved);
     assert!(
-        refused.starts_with("tileset/forest-temple has no record yet, so its sheet can't be made"),
-        "{refused}"
+        refused
+            .said
+            .starts_with("The tile set kind's own sheet spec has a problem"),
+        "{}",
+        refused.said
+    );
+    assert_eq!(
+        Refused::from("No.".to_owned()).into_agent(),
+        "No.",
+        "any other refusal as it is"
     );
     // A part starting after its plan is never planned again: the
     // refusal carries the fields to fill with it.
@@ -782,21 +842,27 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
     let fill = refused.unfilled.unwrap();
     assert_eq!((fill.verb, fill.fields), ("Fill", vec!["tiles".to_owned()]));
     unit.service.spec_plans().following(part, false);
-    // Unfollowed, it is planned.
+    // Unfollowed, it is planned: the same item, once saved, has its tiles
+    // supplied.
     let ask = handed(&unit, &sheet_args()).unwrap().unwrap();
     assert_eq!(ask.params, ["tiles"]);
     // A kind, or a part, the project's kinds no longer have is said as
-    // that, never as an item with no record.
+    // that first, whether or not the item is saved, never as an item to
+    // save.
     let gone_kind = SpecGap {
         item: key("mosaic/forest-temple"),
         slot: "sheet".to_owned(),
         errors: vec![at("/tiles")],
     };
-    let said = words::refusal(&catalog, &gone_kind, Some(&temple())).said;
-    assert!(
-        said.starts_with("The project's kinds have no mosaic kind any more"),
-        "{said}"
-    );
+    for target in [Some(&temple()), None] {
+        let said = words::refusal(&catalog, &gone_kind, target).said;
+        assert_eq!(
+            said,
+            "The project's kinds have no mosaic kind any more, so mosaic/forest-temple's sheet \
+             can't be made. Undo the change that removed it in History, or ask for a panel for \
+             mosaic items, which has the kind designed again for you to add."
+        );
+    }
     let gone_part = SpecGap {
         slot: "mural".to_owned(),
         ..gone_kind.clone()
@@ -805,11 +871,59 @@ fn what_the_kind_must_fix_or_an_item_with_no_record_is_refused_in_words() {
         item: key("tileset/forest-temple"),
         ..gone_part
     };
-    let said = words::refusal(&catalog, &gone_part, Some(&temple())).said;
+    for target in [Some(&temple()), None] {
+        let said = words::refusal(&catalog, &gone_part, target).said;
+        assert_eq!(
+            said,
+            "The tile set kind has no mural part any more, so tileset/forest-temple's mural \
+             can't be made: ask for one of its parts."
+        );
+    }
+}
+
+#[test]
+fn an_unsaved_target_whose_part_needs_nothing_from_it_is_handed_on_to_be_made() {
+    // The service still makes an unsaved target's item when its kind gives
+    // every value the part's spec needs: the dispatch is neither refused
+    // nor planned, and the item is made with that id when the run lands
+    // (`outputs::tests::a_slot_that_keeps_one_file_keeps_the_first_the_run_made_and_its_item_is_recorded`).
+    let mut kind = tileset();
+    kind.parts[0].spec.insert("tiles".to_owned(), three_tiles());
+    let unit = sheet_unit(&kind, None);
+    let args = DispatchArgs {
+        target: Some("tileset/stone-keep".to_owned()),
+        ..sheet_args()
+    };
+    assert_eq!(handed(&unit, &args), Ok(None));
+}
+
+#[test]
+fn a_dispatch_aimed_at_no_item_says_there_is_none_and_never_to_fill_its_fields() {
+    // With no item to fill (target left out, or of another kind), "fill
+    // the item's spec fields first" is the same misdirection live run 7
+    // followed: it says a saved item is to be named, or the kind's fault.
+    let catalog = KindCatalog::with_project(vec![tileset()]).0;
+    let errors = vec![at("/tiles")];
+    let Unplanned::Said(said) =
+        Unplanned::gap_of(&catalog, ("tileset", None), "sheet", errors.clone())
+    else {
+        panic!("said");
+    };
+    assert_eq!(
+        said,
+        "This task fills no tileset item, so no sheet can be made: its spec needs values a \
+         tileset item gives. Give a saved tileset item as its target."
+    );
+    assert!(!said.contains(INCOMPLETE), "{said}");
+    let said = words::unaimed(&catalog, "tileset", "sheet", &[at("/tile_size")]);
     assert!(
-        said.starts_with("The tile set kind has no mural part any more"),
+        said.starts_with("The tile set kind's own sheet spec has a problem"),
         "{said}"
     );
+    assert!(said.ends_with("at /tile_size: expected something, found nothing"));
+    // A kind or part the catalog lacks has no spec of its own to blame.
+    let said = words::unaimed(&catalog, "mosaic", "sheet", &errors);
+    assert!(said.starts_with("This task fills no mosaic item"), "{said}");
 }
 
 #[test]
@@ -898,12 +1012,10 @@ fn a_gap_says_its_problems_and_one_aimed_at_no_item_is_said() {
         gap.to_string()
             .starts_with("the sheet part's spec isn't complete")
     );
-    let Unplanned::Said(said) = Unplanned::gap_of(None, "sheet", vec![at("/tiles")]) else {
-        panic!("said");
-    };
-    assert!(said.contains("at /tiles"), "{said}");
+    let catalog = KindCatalog::with_project(vec![tileset()]).0;
+    let aimed = ("tileset", Some(&key("tileset/a")));
     assert!(matches!(
-        Unplanned::gap_of(Some(&key("tileset/a")), "sheet", Vec::new()),
+        Unplanned::gap_of(&catalog, aimed, "sheet", Vec::new()),
         Unplanned::Gap(_)
     ));
     assert_eq!(Unplanned::from("no".to_owned()).to_string(), "no");

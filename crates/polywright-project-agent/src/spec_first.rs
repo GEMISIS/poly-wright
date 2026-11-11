@@ -24,7 +24,8 @@
 //! ([`answer`]). Then the dispatch it stood in for starts as it was asked
 //! ([`ended`]): the same gesture, now with the item's values. A problem in
 //! the kind's own spec, or an item with no record, stays a refusal, in
-//! words that say which field to fill and where ([`words`]).
+//! words that say what to do: which field to fill and where, or to save the
+//! item first ([`words`]).
 //!
 //! ```mermaid
 //! flowchart LR
@@ -131,11 +132,17 @@ impl Unplanned {
     }
 
     /// [`Unplanned::gap`] when the dispatch aims at an item; aimed at
-    /// none, there is no item to plan for, and it is said.
-    pub(crate) fn gap_of(item: Option<&ItemKey>, slot: &str, errors: Vec<ContractError>) -> Self {
+    /// none of `kind`, there is no item to plan for or fill, and it is said
+    /// as that on `catalog`'s kinds ([`words::unaimed`]).
+    pub(crate) fn gap_of(
+        catalog: &KindCatalog,
+        (kind, item): (&str, Option<&ItemKey>),
+        slot: &str,
+        errors: Vec<ContractError>,
+    ) -> Self {
         match item {
             Some(item) => Self::gap(item, slot, errors),
-            None => Self::Said(spec_problem(slot, &errors)),
+            None => Self::Said(words::unaimed(catalog, kind, slot, &errors)),
         }
     }
 }
@@ -171,6 +178,21 @@ pub(crate) struct Refused {
     pub(crate) said: String,
     /// The item's fields to fill or fix, when that is what it asks.
     pub(crate) unfilled: Option<Unfilled>,
+    /// Whether it is refused because its item isn't saved yet
+    /// ([`words::unsaved`]): the Project Agent's dispatch is then told
+    /// which of its tools saves it ([`Refused::into_agent`]).
+    pub(crate) unsaved: bool,
+}
+
+impl Refused {
+    /// What the Project Agent's dispatch is told: the refusal, and for an
+    /// item not saved yet, its own next step ([`words::SAVE_FIRST`]).
+    pub(crate) fn into_agent(self) -> String {
+        match self.unsaved {
+            true => format!("{} {}", self.said, words::SAVE_FIRST),
+            false => self.said,
+        }
+    }
 }
 
 impl From<String> for Refused {
@@ -178,6 +200,7 @@ impl From<String> for Refused {
         Self {
             said,
             unfilled: None,
+            unsaved: false,
         }
     }
 }

@@ -13,6 +13,7 @@ use super::{After, Caller, Launch};
 use crate::kinds_first::Dispatched;
 use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
+use crate::spec_first::Refused;
 use crate::turn::conversation;
 use crate::{context, live_view};
 
@@ -21,7 +22,8 @@ impl Service {
     /// with the project manifest and the user's latest messages as context.
     /// The call waits for the result unless `after` is a report: the
     /// Project Agent's own dispatches run on their own ([`Caller::waits`]).
-    /// Returns the task. A panel request the Project Agent dispatched is
+    /// Returns the task, or why it can't start, in the words the Project
+    /// Agent acts on. A panel request the Project Agent dispatched is
     /// noted as it was made, with the user's words then.
     pub(crate) fn begin_call(
         self: &Arc<Self>,
@@ -39,7 +41,10 @@ impl Service {
             args: args.clone(),
             request: requests,
         });
-        let task = self.launch_task(Launch {
+        // A refusal comes back as this call's result, so the Project Agent
+        // hears its own next step ([`crate::spec_first::Refused::into_agent`]);
+        // the task's activity says the plain sentence.
+        let launched = self.launch_refusing(Launch {
             args,
             definition,
             conversation: id.clone(),
@@ -53,7 +58,8 @@ impl Service {
             allow: Vec::new(),
             filing: false,
             resolving: None,
-        })?;
+        });
+        let task = launched.map_err(Refused::into_agent)?;
         if let Some(noted) = noted {
             self.kind_routes().dispatched(&task, noted);
         }

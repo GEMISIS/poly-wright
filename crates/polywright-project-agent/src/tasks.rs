@@ -317,7 +317,9 @@ impl Service {
     }
 
     /// [`Service::launch_task`], refused with the item's fields to fill
-    /// when that is why ([`Refused`]), for a panel to say where.
+    /// when that is why ([`Refused`]), for a panel to say where, or with
+    /// an item not saved yet, for the Project Agent's call to say which tool
+    /// saves it.
     pub(crate) fn launch_refusing(self: &Arc<Self>, launch: Launch) -> Result<TaskId, Refused> {
         self.launch_with(launch, None)
     }
