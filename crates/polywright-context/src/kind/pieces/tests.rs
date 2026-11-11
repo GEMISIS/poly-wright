@@ -256,3 +256,30 @@ fn a_piece_is_told_how_a_fill_and_a_subject_are_drawn() {
             .contains("Neither has a frame or border drawn around it")
     );
 }
+
+#[test]
+fn a_piece_its_spec_gives_a_look_is_described_and_a_blank_look_is_none() {
+    // The live run of 2026-11-10: a draw's plan wrote again the 24 tiles
+    // a spec-first plan had just described.
+    let (layout, kind) = (layout(), tiles());
+    let part = (&kind, "tiles");
+    let job = PiecesJob::named(part, ("pond", &layout, "png"), &deck_pieces(), None).unwrap();
+    let mut piece = job.pieces[0].clone();
+    piece.look = "  a red cover  ".to_owned();
+    assert_eq!(piece.given_look(), Some("a red cover"));
+    assert!(piece.described());
+    // A look of spaces is no look, in the brief too.
+    piece.look = "   ".to_owned();
+    assert_eq!(piece.given_look(), None);
+    assert!(!piece.described());
+    let mut blank = job.clone();
+    blank.pieces = vec![piece.clone()];
+    let brief = blank.brief();
+    assert!(brief.contains("- piece 1 (cover): save it as"), "{brief}");
+    // A piece with no shape is told to draw what its words describe.
+    let alone = job.alone(&piece);
+    assert!(
+        alone.contains("Draw it as a fill or a subject, whichever its words below describe."),
+        "{alone}"
+    );
+}
