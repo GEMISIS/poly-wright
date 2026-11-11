@@ -14,8 +14,8 @@ use polywright_core::{MessageDelivery, TaskId};
 use crate::{
     Backend, BackendError, BlueprintAgent, BoxFuture, CredentialError, CredentialProvider,
     InstalledBlueprint, InteractionAnswer, McpServer, MimeRows, Providers, Reasoner, ReasonerError,
-    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnOutcome,
-    TurnRequest, TurnSink, WorkerOutput,
+    RunFile, StageTime, TaskAttachment, TaskEvent, TaskRequest, TaskSink, TurnEvent, TurnFailure,
+    TurnOutcome, TurnRequest, TurnSink, WorkerOutput,
 };
 
 /// What a [`FakeBackend`] does when a task starts.
@@ -885,7 +885,7 @@ impl Reasoner for ScriptedReasoner {
         &self,
         request: TurnRequest,
         sink: TurnSink,
-    ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>> {
+    ) -> BoxFuture<'_, Result<TurnOutcome, TurnFailure>> {
         self.requests
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -897,12 +897,12 @@ impl Reasoner for ScriptedReasoner {
             .pop_front();
         Box::pin(async move {
             let Some(turn) = turn else {
-                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()));
+                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()).into());
             };
             for event in turn.events {
                 sink(event);
             }
-            turn.outcome
+            turn.outcome.map_err(TurnFailure::from)
         })
     }
 

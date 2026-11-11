@@ -40,6 +40,33 @@ fn the_drawer_opens_by_default_and_the_toolbar_toggles_it() {
 }
 
 #[test]
+fn the_drawer_says_what_the_open_conversation_s_turns_cost() {
+    let _trace = tracing_guard();
+    let mut rig = rig_at(1280.0);
+    assert!(rig.has_label("todo-web"), "nothing spent yet");
+    let mut calls = polywright_core::spend::CallLedger::default();
+    calls.add(
+        &crate::tests::fixtures::in_conv(),
+        crate::tests::fixtures::call(Some(420_000)),
+    );
+    calls.add(
+        &polywright_core::spend::CallFor::Task(polywright_core::TaskId("t1".to_string())),
+        crate::tests::fixtures::call(Some(9)),
+    );
+    rig.emit(Event::CallsSpent(calls.clone()));
+    rig.harness.run();
+    assert!(rig.has_label("todo-web · $0.42"));
+    // Calls nothing priced say so, never "$0.00".
+    calls.set(
+        &crate::tests::fixtures::in_conv(),
+        crate::tests::fixtures::call(None),
+    );
+    rig.emit(Event::CallsSpent(calls));
+    rig.harness.run();
+    assert!(rig.has_label("todo-web · cost unknown"));
+}
+
+#[test]
 fn the_drawer_slides_closed_and_open() {
     let _trace = tracing_guard();
     let mut rig = Setup {

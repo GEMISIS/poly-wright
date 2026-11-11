@@ -190,6 +190,7 @@ pub fn task_result(result: &RunResult) -> TaskResult {
             .chain(made(result))
             .collect(),
         cost_micros: spent(result),
+        priced_micros: priced(result),
         areas: Vec::new(),
         report: None,
     }
@@ -200,8 +201,20 @@ pub fn task_result(result: &RunResult) -> TaskResult {
 /// cost, or its own when the answer has no tree; `None` when some call
 /// went unpriced.
 fn spent(result: &RunResult) -> Option<u64> {
-    let cost = result.tree.as_ref().map_or(&result.cost, |tree| &tree.cost);
-    cost.cost_usd.as_deref().and_then(cost_micros)
+    tree_cost(result).cost_usd.as_deref().and_then(cost_micros)
+}
+
+/// What `result`'s priced calls cost, with every run below it, in
+/// millionths of a dollar: kept so a run some of whose calls went unpriced
+/// still says what the rest cost.
+fn priced(result: &RunResult) -> u64 {
+    let priced = tree_cost(result).cost_priced_usd.as_deref();
+    priced.and_then(cost_micros).unwrap_or(0)
+}
+
+/// The cost of `result`'s tree, or its own when the answer has no tree.
+fn tree_cost(result: &RunResult) -> &crate::ops::Cost {
+    result.tree.as_ref().map_or(&result.cost, |tree| &tree.cost)
 }
 
 /// The parts `result`'s media stages made that its answer did not hand

@@ -31,6 +31,20 @@ pub(crate) fn conv() -> ConversationId {
     ConversationId("conv_1".to_string())
 }
 
+/// One call of PolyWright's own that cost `micros`, or that nothing priced.
+pub(crate) fn call(micros: Option<u64>) -> polywright_core::spend::CallSpend {
+    polywright_core::spend::CallSpend {
+        priced_micros: micros.unwrap_or(0),
+        calls: 1,
+        unpriced: micros.is_none(),
+    }
+}
+
+/// The calls of PolyWright's own made in [`conv`].
+pub(crate) fn in_conv() -> polywright_core::spend::CallFor {
+    polywright_core::spend::CallFor::Conversation(conv())
+}
+
 /// A message from `role` at `secs`.
 pub(crate) fn message_at(role: Role, content: MessageContent, secs: u64) -> Message {
     Message {
@@ -191,6 +205,7 @@ pub(crate) fn finished_task(id: &str, title: &str) -> TaskRecord {
             changed_files: Vec::new(),
             artifacts: Vec::new(),
             cost_micros: None,
+            priced_micros: 0,
             notes: Vec::new(),
             outputs: Vec::new(),
             areas: Vec::new(),

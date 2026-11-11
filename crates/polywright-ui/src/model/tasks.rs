@@ -5,9 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use polywright_audio::Cue;
 use polywright_core::TaskId;
+use polywright_core::agents::Spend;
 use polywright_core::decision::Door;
 use polywright_core::landing::LandRecord;
 use polywright_core::progress::Doing;
+use polywright_core::spend::CallLedger;
 use polywright_core::task::TaskRecord;
 use polywright_core::{AnswerChoice, MessageDelivery, TaskStatus};
 
@@ -115,18 +117,28 @@ pub(crate) struct Tasks {
     pub(crate) closed: BTreeSet<TaskId>,
     /// Each task's agents, and what their opened rows read.
     pub(crate) agents: TaskAgents,
+    /// What PolyWright's own model calls have cost: each conversation's
+    /// turns and each task's looks, as the worker last said.
+    pub(crate) calls: CallLedger,
 }
 
 impl Tasks {
-    /// What the tasks the shell knows cost altogether, in millionths of a
-    /// dollar; `None` until one has said.
-    pub(crate) fn spent(&self) -> Option<u64> {
-        let costs: Vec<u64> = self
+    /// What `record`'s task cost: its run, and the calls PolyWright made
+    /// for it itself.
+    pub(crate) fn spend_of(&self, record: &TaskRecord) -> Spend {
+        let calls = self.calls.task(&record.id).spend();
+        record.run_spend().and(calls)
+    }
+
+    /// What the project has spent: its tasks, each with the calls made for
+    /// it, and PolyWright's other calls, its conversations' turns.
+    pub(crate) fn spent(&self) -> (Spend, Spend) {
+        let runs = self
             .records
             .iter()
-            .filter_map(|record| record.result.as_ref()?.cost_micros)
-            .collect();
-        (!costs.is_empty()).then(|| costs.iter().sum())
+            .fold(Spend::default(), |sum, record| sum.and(record.run_spend()));
+        let tasks = runs.and(self.calls.tasks_total().spend());
+        (tasks, self.calls.chat().spend())
     }
 
     /// The record of `task`, if the shell has it.

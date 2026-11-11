@@ -45,6 +45,7 @@ use std::time::SystemTime;
 use eframe::egui::{self, Align, Id, Layout, Margin, Ui, vec2};
 use polywright_core::Command;
 use polywright_core::agent_page::{AgentPage, AgentPageCommand};
+use polywright_core::agents::Spend;
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::TaskRecord;
 
@@ -52,6 +53,7 @@ use super::{fact, flow, quiet_fact, status_fact, words};
 use crate::icons::Icon;
 use crate::model::Model;
 use crate::model::agent_pages::{PageState, edit, raw};
+use crate::model::tasks::Tasks;
 use crate::theme::{Text, Tone, colors, space};
 use crate::views::history::when;
 use crate::views::messages::{icon_tile, refusal};
@@ -195,7 +197,7 @@ pub(crate) fn show(
                 asked.leviath = leviath::show(ui, id, page, &state, names);
             }
             ui.add_space(space::S32);
-            runs(ui, &model.tasks.records, id, wall);
+            runs(ui, &model.tasks, id, wall);
             if !page.built_in && page.installed.is_none() {
                 ui.add_space(space::S32);
                 let enabled = !state.saving && draft.is_none();
@@ -448,22 +450,21 @@ fn how_it_works(
 
 /// The agent's last runs, newest first: what each was, how it ended, what
 /// it cost and when.
-fn runs(ui: &mut Ui, records: &[TaskRecord], id: &str, wall: SystemTime) {
+fn runs(ui: &mut Ui, tasks: &Tasks, id: &str, wall: SystemTime) {
     let p = colors(ui);
-    let mut mine: Vec<&TaskRecord> = records
+    let mut mine: Vec<&TaskRecord> = tasks
+        .records
         .iter()
         .filter(|record| record.specialist == id)
         .collect();
     mine.sort_by_key(|record| std::cmp::Reverse(record.created_at));
-    let spent: u64 = mine
-        .iter()
-        .filter_map(|record| record.result.as_ref()?.cost_micros)
-        .sum();
+    let spent = mine.iter().fold(Spend::default(), |sum, record| {
+        sum.and(tasks.spend_of(record))
+    });
     ui.horizontal(|ui| {
         section_label(ui, "Recent runs");
-        if spent > 0 {
+        if let Some(total) = crate::views::history::spent_line(&spent) {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let total = crate::views::history::spent_line(spent);
                 ui.label(Text::Caption.color(total, p.text_tertiary));
             });
         }
@@ -478,18 +479,18 @@ fn runs(ui: &mut Ui, records: &[TaskRecord], id: &str, wall: SystemTime) {
             if at > 0 {
                 ui.add_space(space::S8);
             }
-            run_row(ui, record, wall);
+            run_row(ui, record, &tasks.spend_of(record), wall);
         }
     });
 }
 
 /// One run: its title, then how it ended, what it cost and when.
-fn run_row(ui: &mut Ui, record: &TaskRecord, wall: SystemTime) {
+fn run_row(ui: &mut Ui, record: &TaskRecord, spend: &Spend, wall: SystemTime) {
     let p = colors(ui);
     let (word, tone) = status_word(&record.status);
     let mut said = vec![word.to_string()];
-    if let Some(micros) = record.result.as_ref().and_then(|result| result.cost_micros) {
-        said.push(crate::format::dollars(micros));
+    if let Some(words) = polywright_core::spend::spend_words(spend) {
+        said.push(words);
     }
     said.push(when(record.created_at, wall));
     ui.horizontal(|ui| {

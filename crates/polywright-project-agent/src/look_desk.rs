@@ -52,6 +52,13 @@ pub const LOOK_POLL: Duration = Duration::from_millis(500);
 /// interval.
 pub(crate) const LOOK_BUDGET_MS: u64 = 80_000;
 
+/// How long a look past its budget waits for the vision model's call it
+/// stopped to end, in milliseconds, so what the call cost is counted; past
+/// it the look gives up on the call, counted as made at an unknown cost.
+/// The budget and this, and the service's polling, stay within
+/// [`LOOK_WAIT`].
+pub(crate) const LOOK_GRACE_MS: u64 = 5_000;
+
 /// The most looks one panel gets in a run: its look, and up to two more,
 /// each after its writer repaired what the look before found blocking.
 pub(crate) const MOST_LOOKS: u32 = 3;

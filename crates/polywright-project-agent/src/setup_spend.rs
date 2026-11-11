@@ -12,10 +12,20 @@
 //!
 //! The tasks counted: the model designer, each agent creator (tries again
 //! included), the scaffolder, the job deriver, the panel designer and its
-//! gap round, and the live view client's coder. Not counted: the Project
-//! Creator's and the Project Agent's own turns, which are no tasks, a
-//! limit scout looking up a media model's clip length, and a panel
-//! designer or job deriver started once setting up is over.
+//! gap round, and the live view client's coder, each with the calls
+//! PolyWright made for it itself (a panel designer's looks:
+//! [`Service::task_costs`]), kept apart from the run's on the step, so a
+//! look that ends after its task did replaces the calls' part and never
+//! what the run cost. What was priced and whether some part was not are
+//! kept apart too, so one unpriced look makes the step a floor and never
+//! erases the run's known cost. A task whose run was launched and said
+//! nothing of its cost is unknown; one that never launched a run cost
+//! nothing. The setup conversation's model calls count too, as a line
+//! of their own ([`polywright_core::creation::SetupSpend::turns`],
+//! [`crate::own_calls`]): the Project Creator's interview, and the Project
+//! Agent's calls while setting up runs. Not counted: a limit scout looking
+//! up a media model's clip length, a panel designer or job deriver started
+//! once setting up is over, and the Project Agent's calls after it.
 //!
 //! The live view client's coder is also a step of its own
 //! ([`CreationStep::LiveView`]): running while it runs, done or failed
@@ -27,9 +37,11 @@
 use std::collections::BTreeMap;
 
 use polywright_core::TaskId;
+use polywright_core::agents::Spend;
 use polywright_core::creation::{
     CreationRecord, JOBS_TASK, LIVE_VIEW_TASK, MODEL_TASK, PANELS_TASK, SCAFFOLD_TASK,
 };
+use polywright_core::spend::CallFor;
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{CreationProgress, CreationStep, Event, StepState};
 
@@ -90,10 +102,12 @@ pub(crate) fn live_view_state(task: &TaskRecord) -> (StepState, Option<String>) 
     }
 }
 
-/// What `task` cost, as its result says.
-fn cost(task: &TaskRecord) -> Option<u64> {
-    task.result.as_ref().and_then(|result| result.cost_micros)
-}
+/// What the run of a task the store no longer has cost: not known.
+const LOST_RUN: Spend = Spend {
+    priced_micros: 0,
+    unpriced: true,
+    read: true,
+};
 
 impl Service {
     /// Note that `task`, of `specialist`, started for `caller`: the part
@@ -131,8 +145,11 @@ impl Service {
         if open != Some(true) {
             return;
         }
+        // Taken under the record's lock: a look of the task's counted on
+        // the ledger meanwhile is in this cost, or recosts it after.
         self.change_record(&mut |record| {
-            record.task_ended(&task.id, cost(task));
+            let (run, calls) = self.task_costs(task);
+            record.task_ended(&task.id, &run, calls);
         });
         let live_view = self.with_record(|record| record.task(LIVE_VIEW_TASK) == Some(&task.id));
         if live_view == Some(true) {
@@ -178,7 +195,16 @@ impl Service {
         for id in open {
             match tasks.get(&id) {
                 Some(task) if !task.status.is_terminal() => {}
-                found => changed |= record.task_ended(&TaskId(id), found.and_then(cost)),
+                Some(task) => {
+                    let (run, calls) = self.task_costs(task);
+                    changed |= record.task_ended(&task.id, &run, calls);
+                }
+                // Gone from the store: what its run cost is not known.
+                None => {
+                    let task = TaskId(id);
+                    let calls = self.calls_of(&CallFor::Task(task.clone()));
+                    changed |= record.task_ended(&task, &LOST_RUN, calls);
+                }
             }
         }
         if !live_view {

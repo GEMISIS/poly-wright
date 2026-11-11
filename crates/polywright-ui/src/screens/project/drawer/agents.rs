@@ -70,7 +70,7 @@ pub(crate) const SHOW_LESS: &str = "Show less";
 pub(crate) const STOPPING_AGENT: &str = "Stopping...";
 
 /// What a cost says when some call went unpriced and none was priced.
-pub(crate) const COST_UNKNOWN: &str = "cost unknown";
+pub(crate) const COST_UNKNOWN: &str = polywright_core::spend::UNKNOWN_COST;
 
 /// What an answer the backend cut short adds.
 pub(crate) const CUT: &str = "The backend kept only the start of it.";

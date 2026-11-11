@@ -50,6 +50,12 @@ impl<T: Serialize + DeserializeOwned + Default> Ledger<T> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether its file was there but could not be read, so what it held
+    /// is not known: it starts empty all the same.
+    pub(crate) fn unread(&self) -> bool {
+        self.file.unread
+    }
+
     /// Keep `held` in the file. One that can't be written is said in the
     /// log: what it holds still holds in memory until the app closes.
     pub(crate) fn save(&self, held: &T) {
@@ -67,6 +73,8 @@ struct LedgerFile {
     /// Whether it may be written: not when an unreadable one couldn't be
     /// set aside.
     writes: bool,
+    /// Whether it was there but could not be read, so it starts empty.
+    unread: bool,
 }
 
 impl LedgerFile {
@@ -77,12 +85,17 @@ impl LedgerFile {
         what: &'static str,
         fits: &dyn Fn(&[u8]) -> bool,
     ) -> (Self, Option<Vec<u8>>) {
-        let (bytes, writes) = match std::fs::read(&path) {
-            Ok(bytes) if fits(&bytes) => (Some(bytes), true),
-            Ok(_) => (None, set_aside(&path, what)),
-            Err(_) => (None, true),
+        let (bytes, writes, unread) = match std::fs::read(&path) {
+            Ok(bytes) if fits(&bytes) => (Some(bytes), true, false),
+            Ok(_) => (None, set_aside(&path, what), true),
+            Err(_) => (None, true, false),
         };
-        let file = Self { path, what, writes };
+        let file = Self {
+            path,
+            what,
+            writes,
+            unread,
+        };
         (file, bytes)
     }
 

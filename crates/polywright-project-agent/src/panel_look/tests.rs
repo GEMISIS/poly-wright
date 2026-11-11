@@ -13,7 +13,9 @@ use tempfile::TempDir;
 use super::*;
 use crate::look_desk::{Judged, LOOK_DIR, read_verdict};
 use crate::tests::kinds::{key, part, with_story};
-use crate::tests::support::{Gate, Rig, Step, Unit, call, calls, fails, panics, reply};
+use crate::tests::support::{
+    Gate, Rig, Step, Unit, billed, call, calls, fails, one_call, panics, reply,
+};
 
 /// What one shot saw: how many of its components' bindings resolved to
 /// items, and whether the shot's picture was there.
@@ -145,8 +147,9 @@ fn asked_of(yaml: Option<&str>) -> (TempDir, LookRequest) {
 
 /// Judge the board in `work`, as `request` asks, and the verdict left.
 fn judged(unit: &Unit, work: &Path, request: &LookRequest) -> LookVerdict {
+    let task = polywright_core::TaskId("task_look".to_string());
     unit.service
-        .judge_panel(work, PanelStorage::Committed, "board", request);
+        .judge_panel((&task, work), PanelStorage::Committed, "board", request);
     unit.events();
     read_verdict(work, "board").unwrap()
 }
@@ -321,16 +324,58 @@ fn a_look_that_can_t_be_had_is_still_answered_so_no_writer_waits_on_it() {
     );
     assert!(down.summary.contains("down"), "{}", down.summary);
     assert_eq!(unit.rig.reasoner.request_count(), 1 + CRITIQUE_TRIES + 1);
-    // A vision model that doesn't answer within the budget is given up on.
-    unit.rig.reasoner.push(Step {
-        gate: Gate::Cancel,
-        ..repair()
-    });
+    // Calls that never reached a provider cost nothing and aren't counted.
+    let look =
+        polywright_core::spend::CallFor::Task(polywright_core::TaskId("task_look".to_string()));
+    assert!(unit.service.calls_of(&look).is_empty());
+    // A vision model that doesn't answer within the budget is stopped
+    // through its cancel token and waited for, so what the provider billed
+    // for the call is counted on the look's task. A critique that came
+    // back as the budget ran out is used.
     unit.service.look_budget_ms.store(20, Ordering::SeqCst);
+    let stopped = |step: Step| Step {
+        gate: Gate::Cancel,
+        ..step
+    };
+    unit.rig
+        .reasoner
+        .push(billed(stopped(repair()), one_call(Some(5))));
     assert_eq!(
-        judged(&unit, work.path(), &again("d")),
-        LookVerdict::unjudged("d", TOO_SLOW).answering(&again("d"))
+        judged(&unit, work.path(), &again("d")).judged,
+        Judged::Repair
     );
+    assert!(
+        unit.rig.reasoner.requests()[CRITIQUE_TRIES + 2]
+            .cancel
+            .is_cancelled()
+    );
+    let counted = unit.service.calls_of(&look);
+    assert_eq!((counted.calls, counted.priced_micros), (1, 5));
+    // A call the stop ended in a failure is the budget's: too slow.
+    let failed = fails(ReasonerError::Transport("stopped".to_owned()));
+    unit.rig
+        .reasoner
+        .push(billed(stopped(failed), one_call(None)));
+    let too_slow = LookVerdict::unjudged("e", TOO_SLOW).answering(&again("e"));
+    assert_eq!(judged(&unit, work.path(), &again("e")), too_slow);
+    // An answer that was no critique is not asked again once stopped.
+    unit.rig.reasoner.push(stopped(reply("I can't tell.")));
+    let sent = unit.rig.reasoner.request_count();
+    let too_slow = LookVerdict::unjudged("f", TOO_SLOW).answering(&again("f"));
+    assert_eq!(judged(&unit, work.path(), &again("f")), too_slow);
+    assert_eq!(unit.rig.reasoner.request_count(), sent + 1);
+    let counted = unit.service.calls_of(&look);
+    assert_eq!((counted.calls, counted.unpriced), (2, true));
+    // A reasoner that ignores the stop is given up on after a short grace:
+    // the look ends, and the call it sent counts as made, its cost unknown.
+    unit.service.look_grace_ms.store(20, Ordering::SeqCst);
+    unit.rig
+        .reasoner
+        .push(crate::tests::support::gated(repair()));
+    let too_slow = LookVerdict::unjudged("g", TOO_SLOW).answering(&again("g"));
+    assert_eq!(judged(&unit, work.path(), &again("g")), too_slow);
+    let counted = unit.service.calls_of(&look);
+    assert_eq!((counted.calls, counted.priced_micros), (3, 5));
     assert_eq!(
         LookVerdict::unjudged("d", TOO_SLOW).summary,
         "couldn't judge: The vision model didn't answer in time"

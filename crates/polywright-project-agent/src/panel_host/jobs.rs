@@ -187,10 +187,17 @@ mod tests {
         };
         assert_eq!(seen, [notice]);
         assert!(format!("{jobs:?}").starts_with("Jobs { runtime: "));
-        // Parts tested alone tell their bugs to no one; the runtime's end
-        // waits for the job.
+        // Parts tested alone tell their bugs to no one. Dropping the
+        // runtime waits for a blocking job that has started, but discards
+        // one still queued for a thread: so the test waits until this one
+        // has started before it drops the runtime, and the job always runs.
         let untold = Jobs::untold(runtime.handle().clone());
-        untold.run("reading the items", || panic!("told to no one"));
+        let (started, start) = std::sync::mpsc::channel();
+        untold.run("reading the items", move || {
+            started.send(()).unwrap();
+            panic!("told to no one")
+        });
+        start.recv().unwrap();
         drop(runtime);
     }
 

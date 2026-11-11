@@ -187,6 +187,9 @@ impl Service {
     ) -> Result<(), String> {
         let scaffolds = proposal.scaffolds();
         let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
+        // The interview's turns so far count toward setting up.
+        let interview = polywright_core::spend::CallFor::Conversation(id.clone());
+        record.turns = self.calls_of(&interview);
         record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args);
         record.accepted = Some(accepted_work(&proposal.args));

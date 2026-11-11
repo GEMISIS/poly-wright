@@ -11,7 +11,8 @@ use polywright_testkit::tracing_guard;
 
 use super::Rig;
 use crate::tests::fixtures::{
-    conflicted_task, finished_task, land_record, landed_task, open_conflict, task, task_at, time,
+    call, conflicted_task, finished_task, in_conv, land_record, landed_task, open_conflict, task,
+    task_at, time,
 };
 use crate::views::diff_view::{DIFF_FAILED, NO_FILES, hunk_starts, line_colors, rows};
 use crate::views::history::{NO_HISTORY, PICK_TASK, UNKNOWN_TASK, entries, landed_line, when};
@@ -19,6 +20,7 @@ use crate::views::landing::{
     LAND_ANYWAY, LAND_ANYWAY_BUTTON, LAND_NOTE, TRY_AGAIN, UNDO, UNDO_BUTTON, UNDO_NOTE,
     land_title, undo_title,
 };
+use polywright_core::spend::CallLedger;
 
 fn id(name: &str) -> TaskId {
     TaskId(name.to_string())
@@ -300,12 +302,86 @@ fn a_json_summary_reads_as_a_line_and_the_tasks_cost_adds_up() {
     assert!(!rig.has_label_containing("{\"name\""));
     rig.reveal_and_click("Details");
     assert!(rig.has_label_containing("\"name\": \"Sprite artist\""));
-    // Nothing priced, nothing said.
+    // A run that said nothing of its cost, and nothing priced: the cost is
+    // unknown, never "$0.00" or "at least $0.00".
     let rig = history_with(
-        vec![landed_task("t3", "Free", &["c.toml"])],
+        vec![landed_task("t3", "Unsaid", &["c.toml"])],
         vec![land_record("t3", 30, &["c.toml"])],
     );
+    assert!(rig.has_label("Spent so far: cost unknown"));
+    // Nothing spent and nothing unknown: not said.
+    let mut free = landed_task("t4", "Free", &["d.toml"]);
+    if let Some(result) = free.result.as_mut() {
+        result.cost_micros = Some(0);
+    }
+    let rig = history_with(vec![free], vec![land_record("t4", 30, &["d.toml"])]);
     assert!(!rig.has_label_containing("Spent so far"));
+}
+
+#[test]
+fn spent_so_far_is_the_whole_project_s_and_says_its_split_quietly() {
+    let _trace = tracing_guard();
+    let mut priced = landed_task("t1", "Draw a slime", &["slime.png"]);
+    if let Some(result) = priced.result.as_mut() {
+        result.cost_micros = Some(1_000_000);
+    }
+    // Tasks only: the total, and no split.
+    let mut rig = history_with(vec![priced], vec![land_record("t1", 30, &["slime.png"])]);
+    assert!(rig.has_label("Spent so far: $1.00"));
+    assert!(!rig.has_label_containing("Chat"));
+    // PolyWright's own turns are in the total, the split under it.
+    let mut calls = CallLedger::default();
+    calls.add(&in_conv(), call(Some(250_000)));
+    rig.emit(Event::CallsSpent(calls.clone()));
+    rig.harness.run();
+    assert!(rig.has_label("Spent so far: $1.25"));
+    assert!(rig.has_label("Tasks $1.00 · Chat $0.25"));
+    // A turn nothing priced makes the whole a floor.
+    let spent = calls.add(&in_conv(), call(None));
+    rig.emit(Event::CallSpent {
+        what: in_conv(),
+        spent,
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Spent so far: at least $1.25"));
+    assert!(rig.has_label("Tasks $1.00 · Chat at least $0.25"));
+}
+
+#[test]
+fn a_total_is_hidden_at_nothing_and_never_a_floor_of_nothing() {
+    use crate::views::history::{spent_line, spent_lines};
+    use polywright_core::agents::Spend;
+    let spend = |priced_micros, unpriced| Spend {
+        priced_micros,
+        unpriced,
+        read: true,
+    };
+    assert_eq!(spent_line(&spend(0, false)), None, "nothing spent");
+    assert_eq!(
+        spent_line(&spend(0, true)).as_deref(),
+        Some("Spent so far: cost unknown")
+    );
+    assert_eq!(
+        spent_line(&spend(20_000, true)).as_deref(),
+        Some("Spent so far: at least $0.02")
+    );
+    // The split names only parts that say something.
+    let (total, split) = spent_lines(&spend(0, false), &spend(250_000, false)).unwrap();
+    assert_eq!((total.as_str(), split), ("Spent so far: $0.25", None));
+}
+
+#[test]
+fn with_nothing_landed_history_still_says_what_the_turns_cost() {
+    let _trace = tracing_guard();
+    let mut rig = history_with(Vec::new(), Vec::new());
+    assert!(!rig.has_label_containing("Spent so far"));
+    let mut calls = CallLedger::default();
+    calls.add(&in_conv(), call(Some(420_000)));
+    rig.emit(Event::CallsSpent(calls));
+    rig.harness.run();
+    assert!(rig.has_label(NO_HISTORY));
+    assert!(rig.has_label("Spent so far: $0.42"));
+    assert!(!rig.has_label_containing("Tasks $"));
 }
 
 #[test]

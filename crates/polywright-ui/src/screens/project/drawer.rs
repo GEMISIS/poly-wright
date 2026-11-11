@@ -232,7 +232,16 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             ui.spacing_mut().item_spacing.y = 0.0;
             let title = agent_name(ctx.model.conversation.kind);
             ui.label(Text::Headline.color(title, p.text));
-            ui.label(Text::Caption.color(&ctx.project.name, p.text_tertiary));
+            let spent = ctx
+                .model
+                .conversation
+                .id
+                .as_ref()
+                .map_or_else(polywright_core::spend::CallSpend::default, |id| {
+                    ctx.model.tasks.calls.conversation(id)
+                });
+            let caption = header_caption(&ctx.project.name, &spent);
+            ui.label(Text::Caption.color(caption, p.text_tertiary));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if IconButton::new(Icon::Close, CLOSE).show(ui).clicked() {
@@ -253,6 +262,16 @@ fn header(ui: &mut Ui, ctx: &mut Ctx<'_>) {
             });
         });
     });
+}
+
+/// What the header says under the agent's name: the project, then what
+/// the open conversation's turns have cost once any of it was priced, such
+/// as `Todo · $0.42`.
+pub(crate) fn header_caption(project: &str, spent: &polywright_core::spend::CallSpend) -> String {
+    match polywright_core::spend::spend_words(&spent.spend()) {
+        Some(cost) => format!("{project} · {cost}"),
+        None => project.to_string(),
+    }
 }
 
 /// The menu item that keeps a turn's reasoning open.

@@ -426,8 +426,36 @@ fn a_finished_task_says_what_it_cost() {
     if let Some(result) = record.result.as_mut() {
         result.cost_micros = Some(3);
     }
-    update(&mut rig, record);
+    update(&mut rig, record.clone());
     assert!(rig.has_label("Cost: <$0.01"));
+    // The looks it asked for count too, from the ledger of calls; a run
+    // that said nothing of its whole cost keeps what its priced calls
+    // cost, and the card says it is a floor.
+    if let Some(result) = record.result.as_mut() {
+        result.cost_micros = None;
+        result.priced_micros = 3_000_000;
+    }
+    update(&mut rig, record.clone());
+    assert!(rig.has_label("Cost: at least $3.00"));
+    let looks = polywright_core::spend::CallFor::Task(record.id.clone());
+    let spent = crate::tests::fixtures::call(Some(20_000));
+    rig.emit(Event::CallSpent {
+        what: looks.clone(),
+        spent,
+    });
+    rig.harness.run();
+    assert!(rig.has_label("Cost: at least $3.02"));
+    // A run that said nothing of its cost, and nothing priced: unknown,
+    // never "$0.00".
+    if let Some(result) = record.result.as_mut() {
+        result.priced_micros = 0;
+    }
+    rig.emit(Event::CallSpent {
+        what: looks,
+        spent: Default::default(),
+    });
+    update(&mut rig, record);
+    assert!(rig.has_label("Cost unknown"));
 }
 
 #[test]

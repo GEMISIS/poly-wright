@@ -51,6 +51,7 @@ pub mod secret;
 pub mod settings;
 pub mod setup;
 pub mod specialist;
+pub mod spend;
 pub mod store;
 pub mod task;
 pub mod timeline;

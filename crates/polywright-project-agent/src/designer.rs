@@ -170,7 +170,7 @@ impl Service {
                 known.is_some_and(|known| known.looking.insert(asked))
             };
             if fresh {
-                self.judge_panel(&work, known.storage, &id, &request);
+                self.judge_panel((task, &work), known.storage, &id, &request);
             }
         }
     }

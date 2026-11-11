@@ -15,8 +15,10 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use eframe::egui::{self, Align, Align2, Layout, Margin, Rect, Stroke, Ui, pos2, vec2};
+use polywright_core::agents::Spend;
 use polywright_core::conversation::shown_summary;
 use polywright_core::landing::{self, LandRecord};
+use polywright_core::spend::spend_words;
 use polywright_core::task::{self as task_types, ChangedFile, TaskRecord};
 use polywright_core::timeline::{TimelineEntry, TimelineKind};
 use polywright_core::worker::split_details;
@@ -190,9 +192,36 @@ pub(crate) fn landed_line(entry: &Entry<'_>, wall: SystemTime) -> String {
     }
 }
 
-/// What the project's tasks have cost so far: `Spent so far: $1.24`.
-pub(crate) fn spent_line(micros: u64) -> String {
-    format!("Spent so far: {}", crate::format::dollars(micros))
+/// What `spend` came to so far, as every cost reads ([`spend_words`]):
+/// `Spent so far: $1.24`, a floor when some of it was not priced, or
+/// that the cost is unknown; `None` while nothing was spent.
+pub(crate) fn spent_line(spend: &Spend) -> Option<String> {
+    spend_words(spend).map(|words| format!("Spent so far: {words}"))
+}
+
+/// What the project has spent, its tasks' `tasks` and PolyWright's own
+/// calls' `calls`: the whole, then how it splits when both say something,
+/// such as `Tasks $8.81 · Chat $2.10`.
+pub(crate) fn spent_lines(tasks: &Spend, calls: &Spend) -> Option<(String, Option<String>)> {
+    let total = spent_line(&tasks.and(*calls))?;
+    let split = match (spend_words(tasks), spend_words(calls)) {
+        (Some(tasks), Some(calls)) => Some(format!("Tasks {tasks} · Chat {calls}")),
+        _ => None,
+    };
+    Some((total, split))
+}
+
+/// What the project has spent, as [`spent_lines`] says it, quietly.
+fn spent(ui: &mut Ui, (tasks, calls): (Spend, Spend)) {
+    let Some((total, split)) = spent_lines(&tasks, &calls) else {
+        return;
+    };
+    let p = colors(ui);
+    ui.label(Text::Caption.color(total, p.text_tertiary));
+    if let Some(split) = split {
+        ui.label(Text::Caption.color(split, p.text_tertiary));
+    }
+    ui.add_space(space::S8);
 }
 
 /// Draw the History page: `tasks` and the model's `timeline`.
@@ -213,6 +242,7 @@ pub(crate) fn show(
                 ui.add_space(space::S8);
             }
         } else {
+            spent(ui, tasks.spent());
             ui.add_space(space::S32);
             empty_state(ui, Icon::Diff, "Nothing has landed yet", NO_HISTORY, None);
         }
@@ -245,18 +275,14 @@ pub(crate) fn show(
     }
 }
 
-/// The list of rows, under what tasks cost altogether when any said.
+/// The list of rows, under what the project has spent.
 fn list(
     ui: &mut Ui,
-    (entries, spent): (&[Row<'_>], Option<u64>),
+    (entries, spend): (&[Row<'_>], (Spend, Spend)),
     ui_state: &mut UiState,
     out: &mut Out<'_>,
 ) {
-    if let Some(micros) = spent {
-        let total = spent_line(micros);
-        ui.label(Text::Caption.color(total, colors(ui).text_tertiary));
-        ui.add_space(space::S8);
-    }
+    spent(ui, spend);
     egui::ScrollArea::vertical()
         .id_salt("polywright-history-tasks")
         .auto_shrink([false, false])

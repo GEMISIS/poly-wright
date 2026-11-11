@@ -13,6 +13,7 @@ fn a_ledger_keeps_what_it_holds_across_a_reopen() {
     let project = polywright_testkit::TempProject::new();
     let ledger: Ledger<Counts> = Ledger::new(project.path(), "local/counts.json", "counts");
     assert!(ledger.lock().is_empty(), "no file yet");
+    assert!(!ledger.unread(), "a missing file is an empty ledger");
     let mut held = ledger.lock();
     held.insert("a".to_owned(), 1);
     ledger.save(&held);
@@ -30,6 +31,7 @@ fn an_unreadable_ledger_is_set_aside_and_never_written_over() {
     std::fs::write(&file, "{ not a ledger").unwrap();
     let ledger: Ledger<Counts> = Ledger::new(project.path(), "local/counts.json", "counts");
     assert!(ledger.lock().is_empty());
+    assert!(ledger.unread(), "what it held is not known");
     let aside = local.join(format!("counts.json.{UNREADABLE}"));
     assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{ not a ledger");
     // It writes its own once the unreadable one is aside.

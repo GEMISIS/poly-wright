@@ -19,7 +19,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agents::Spend;
 use crate::conversation::CreatorMode;
+use crate::spend::{CallSpend, cost_words};
 use crate::{ConversationId, TaskId};
 
 /// One step of setting a project up after the user accepts the Project
@@ -178,13 +180,35 @@ pub struct AcceptedWork {
 pub struct TaskSpend {
     /// The step its cost counts toward.
     pub step: CreationStep,
-    /// What it cost, in millionths of a US dollar; `None` while it runs,
-    /// or once it ended with no cost reported.
+    /// What its run cost, in millionths of a US dollar, as far as it was
+    /// priced; `None` while it runs, or, in a record written before
+    /// 2026-11-11, once it ended with no cost said at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub micros: Option<u64>,
+    /// Whether part of what its run cost was not priced, so `micros` is a
+    /// floor. None in a record written before 2026-11-11.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unpriced: bool,
+    /// What the calls PolyWright made for it itself cost (its looks),
+    /// kept apart from its run's cost: a look that ends after the task
+    /// replaces this, and never what the run cost.
+    #[serde(default, skip_serializing_if = "CallSpend::is_empty")]
+    pub calls: CallSpend,
     /// Whether it has ended.
     #[serde(default)]
     pub ended: bool,
+}
+
+impl TaskSpend {
+    /// What it cost: its run, and its calls.
+    fn spend(&self) -> Spend {
+        let run = Spend {
+            priced_micros: self.micros.unwrap_or(0),
+            unpriced: self.ended && (self.micros.is_none() || self.unpriced),
+            read: self.ended,
+        };
+        run.and(self.calls.spend())
+    }
 }
 
 /// What one step's tasks have cost between them.
@@ -205,11 +229,14 @@ pub struct StepSpend {
 }
 
 /// What setting up has cost so far, step by step, from its tasks' own
-/// costs ([`CreationRecord::spend`]).
+/// costs, and the setup conversation's turns ([`CreationRecord::spend`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SetupSpend {
     /// Each step that started a task, in the order the steps run.
     pub steps: Vec<StepSpend>,
+    /// The turns of the setup conversation: the Project Creator's
+    /// interview, and the Project Agent's turns while setting up runs.
+    pub turns: CallSpend,
 }
 
 impl SetupSpend {
@@ -218,9 +245,11 @@ impl SetupSpend {
         self.steps.iter().find(|known| known.step == step)
     }
 
-    /// What every ended task cost, in millionths of a US dollar.
+    /// What every ended task and every turn cost, in millionths of a US
+    /// dollar.
     pub fn total(&self) -> u64 {
-        self.steps.iter().map(|step| step.micros).sum()
+        let tasks: u64 = self.steps.iter().map(|step| step.micros).sum();
+        tasks.saturating_add(self.turns.priced_micros)
     }
 
     /// Whether a task of setting up still runs, so the total is so far.
@@ -228,9 +257,28 @@ impl SetupSpend {
         self.steps.iter().any(|step| step.running)
     }
 
-    /// Whether a task ended with no cost reported, so the total is a floor.
+    /// Whether a task ended with no cost reported, or a turn could not be
+    /// priced, so the total is a floor.
     pub fn unknown(&self) -> bool {
-        self.steps.iter().any(|step| step.unknown)
+        self.turns.unpriced || self.steps.iter().any(|step| step.unknown)
+    }
+
+    /// Whether nothing has cost anything yet: no task started and no turn
+    /// was taken.
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty() && self.turns.is_empty()
+    }
+
+    /// What setting up has cost, as the setup card's foot and `polywright
+    /// chat` both say it: "so far" while it is not `finished` or a task of
+    /// it still runs, the cost as [`crate::spend::spend_words`] says one;
+    /// none while nothing was spent and nothing is unknown.
+    pub fn said(&self, finished: bool) -> Option<String> {
+        let cost = cost_words(self.total(), self.unknown())?;
+        Some(match !finished || self.running() {
+            true => format!("Setup so far: {cost}"),
+            false => format!("Setup: {cost}"),
+        })
     }
 }
 
@@ -360,6 +408,9 @@ pub struct CreationRecord {
     /// counts toward and what it cost once it ended. None in a record
     /// written before 2026-11-10.
     pub spent: BTreeMap<String, TaskSpend>,
+    /// What the setup conversation's turns cost ([`SetupSpend::turns`]).
+    /// None in a record written before 2026-11-11.
+    pub turns: CallSpend,
 }
 
 impl CreationRecord {
@@ -439,20 +490,56 @@ impl CreationRecord {
         let spend = TaskSpend {
             step,
             micros: None,
+            unpriced: false,
+            calls: CallSpend::default(),
             ended: false,
         };
         self.spent.insert(task.0.clone(), spend);
     }
 
-    /// Note that `task` ended having cost `micros`. Whether it is one of
-    /// setting up's that had not ended yet.
-    pub fn task_ended(&mut self, task: &TaskId, micros: Option<u64>) -> bool {
+    /// Note that `task` ended, its run having cost `run` and the calls
+    /// made for it `calls`, kept apart. Whether it is one of setting up's
+    /// that had not ended yet.
+    pub fn task_ended(&mut self, task: &TaskId, run: &Spend, calls: CallSpend) -> bool {
         let Some(spend) = self.spent.get_mut(&task.0).filter(|spend| !spend.ended) else {
             return false;
         };
         spend.ended = true;
-        spend.micros = micros;
+        spend.micros = Some(run.priced_micros);
+        spend.unpriced = run.unpriced;
+        spend.calls = calls;
         true
+    }
+
+    /// Whether `task` is one of setting up's, and has ended.
+    pub fn task_over(&self, task: &TaskId) -> bool {
+        self.spent.get(&task.0).is_some_and(|spend| spend.ended)
+    }
+
+    /// `task`, ended, has calls that cost `calls` in all after all: one
+    /// made for it ended after it did. Only the calls' part changes: what
+    /// its run cost, as its end took it, is never lost. Nothing for a task
+    /// not setting up's or still running.
+    pub fn task_recosted(&mut self, task: &TaskId, calls: CallSpend) {
+        if let Some(spend) = self.spent.get_mut(&task.0).filter(|spend| spend.ended) {
+            spend.calls = calls;
+        }
+    }
+
+    /// Whether a turn of `conversation` counts toward setting up: it is the
+    /// setup conversation's, the interview or the Project Agent's, and
+    /// setting up is not over.
+    pub fn counts_turns_of(&self, conversation: &ConversationId) -> bool {
+        let setup = self.interview == *conversation || self.agent.as_ref() == Some(conversation);
+        setup && !self.finished
+    }
+
+    /// A turn of `conversation` made calls that cost `spent`: counted when
+    /// it counts toward setting up ([`Self::counts_turns_of`]).
+    pub fn turn_spent(&mut self, conversation: &ConversationId, spent: CallSpend) {
+        if self.counts_turns_of(conversation) {
+            self.turns = self.turns.and(spent);
+        }
     }
 
     /// What setting up has cost so far, step by step.
@@ -467,12 +554,14 @@ impl CreationRecord {
                 tasks: Vec::new(),
             });
             step.tasks.push(TaskId(id.clone()));
-            step.micros += task.micros.unwrap_or(0);
-            step.unknown |= task.ended && task.micros.is_none();
+            let cost = task.spend();
+            step.micros += cost.priced_micros;
+            step.unknown |= cost.unpriced;
             step.running |= !task.ended;
         }
         SetupSpend {
             steps: steps.into_values().collect(),
+            turns: self.turns,
         }
     }
 
@@ -613,6 +702,37 @@ mod tests {
         assert!(json.contains(r#""step":"live_view""#), "{json}");
     }
 
+    /// A cost of `micros`, all of it priced.
+    fn known(micros: u64) -> Spend {
+        Spend {
+            priced_micros: micros,
+            unpriced: false,
+            read: true,
+        }
+    }
+
+    /// A cost of at least `micros`: some part of it was not priced.
+    fn floor(micros: u64) -> Spend {
+        Spend {
+            unpriced: true,
+            ..known(micros)
+        }
+    }
+
+    /// One call that cost `micros`, or that nothing priced.
+    fn call(micros: Option<u64>) -> CallSpend {
+        CallSpend {
+            priced_micros: micros.unwrap_or(0),
+            unpriced: micros.is_none(),
+            calls: 1,
+        }
+    }
+
+    /// No calls.
+    fn none() -> CallSpend {
+        CallSpend::default()
+    }
+
     #[test]
     fn what_setting_up_cost_sums_each_step_s_tasks() {
         let mut record = CreationRecord::default();
@@ -622,10 +742,13 @@ mod tests {
         record.task_started(&task("a1"), CreationStep::Agents);
         record.task_started(&task("a2"), CreationStep::Agents);
         record.task_started(&task("view"), CreationStep::LiveView);
-        assert!(record.task_ended(&task("a1"), Some(1_200_000)));
-        assert!(!record.task_ended(&task("a1"), Some(9)), "taken once");
+        assert!(record.task_ended(&task("a1"), &known(1_200_000), none()));
         assert!(
-            !record.task_ended(&task("other"), Some(9)),
+            !record.task_ended(&task("a1"), &known(9), none()),
+            "taken once"
+        );
+        assert!(
+            !record.task_ended(&task("other"), &known(9), none()),
             "not setting up's"
         );
         let spend = record.spend();
@@ -635,18 +758,95 @@ mod tests {
         assert!(spend.running());
         assert!(!spend.unknown());
         assert_eq!(spend.step(CreationStep::Scaffold), None);
-        record.task_ended(&task("a2"), None);
-        record.task_ended(&task("view"), Some(4_900_000));
+        record.task_ended(&task("a2"), &floor(0), none());
+        record.task_ended(&task("view"), &known(4_900_000), none());
         let spend = record.spend();
         assert!(!spend.running());
         assert!(spend.unknown(), "a2 said nothing of its cost");
         assert_eq!(spend.total(), 6_100_000);
+        // A task whose cost was partly priced keeps the priced part: the
+        // step is a floor, never zero; its calls add apart.
+        record.task_started(&task("s"), CreationStep::Scaffold);
+        record.task_ended(&task("s"), &floor(3_000_000), call(Some(20_000)));
+        let scaffold = record.spend();
+        let scaffold = scaffold.step(CreationStep::Scaffold).unwrap();
+        assert_eq!((scaffold.micros, scaffold.unknown), (3_020_000, true));
+        assert_eq!(record.spend().total(), 9_120_000);
+        // A task that never ran adds nothing, and nothing unknown.
+        record.task_started(&task("j"), CreationStep::Jobs);
+        record.task_ended(&task("j"), &Spend::default(), none());
+        let jobs = record.spend();
+        let jobs = jobs.step(CreationStep::Jobs).unwrap();
+        assert_eq!((jobs.micros, jobs.unknown), (0, false));
+        // A record written before the unpriced part was kept reads as it
+        // did: a cost said whole, or none said at all, unknown.
+        let old: TaskSpend =
+            serde_json::from_str(r#"{"step":"agents","micros":5,"ended":true}"#).unwrap();
+        assert!(!old.unpriced && old.calls.is_empty());
+        assert_eq!(old.spend().micros(), Some(5));
+        let unsaid: TaskSpend = serde_json::from_str(r#"{"step":"agents","ended":true}"#).unwrap();
+        assert_eq!(unsaid.spend().micros(), None);
         let order: Vec<CreationStep> = spend.steps.iter().map(|step| step.step).collect();
         assert_eq!(order, [CreationStep::Agents, CreationStep::LiveView]);
+        assert!(serde_json::to_string(&record).unwrap().contains("calls"));
         // The record keeps them, so a restart reads the same sums back.
         let json = serde_json::to_string(&record).unwrap();
         let back: CreationRecord = serde_json::from_str(&json).unwrap();
         assert_eq!(back.spend(), record.spend());
+    }
+
+    #[test]
+    fn the_setup_conversation_s_turns_count_until_setting_up_is_over() {
+        let interview = ConversationId("conv_1".to_string());
+        let agent = ConversationId("conv_2".to_string());
+        let mut record =
+            CreationRecord::started(CreatorMode::NewProject, "web demo", &interview, "call_1");
+        assert!(record.spend().is_empty());
+        record.turn_spent(&interview, call(Some(300_000)));
+        assert!(!record.counts_turns_of(&agent), "not the setup's yet");
+        record.turn_spent(&agent, call(Some(9)));
+        record.agent = Some(agent.clone());
+        record.turn_spent(&agent, call(Some(200_000)));
+        let spend = record.spend();
+        assert!(!spend.is_empty());
+        assert!(spend.steps.is_empty());
+        assert_eq!((spend.turns.calls, spend.total()), (2, 500_000));
+        assert!(!spend.unknown());
+        assert!(!spend.running(), "a turn is no task");
+        let a1 = TaskId("a1".to_string());
+        record.task_started(&a1, CreationStep::Agents);
+        record.task_recosted(&a1, call(Some(5)));
+        assert!(!record.task_over(&a1), "still running: nothing to recost");
+        record.task_ended(&a1, &known(1_000_000), none());
+        assert!(record.task_over(&a1));
+        assert_eq!(record.spend().total(), 1_500_000);
+        // A call made for it that ended after it did adds to the run's
+        // cost, which a recost never loses.
+        record.task_recosted(&a1, call(Some(100_000)));
+        assert_eq!(record.spend().total(), 1_600_000);
+        record.task_recosted(&TaskId("other".to_string()), call(Some(9)));
+        record.turn_spent(&agent, call(None));
+        assert!(record.spend().unknown(), "a turn nothing priced");
+        assert_eq!(record.spend().total(), 1_600_000, "and nothing lost");
+        record.finished = true;
+        assert!(!record.counts_turns_of(&agent), "setting up is over");
+        record.turn_spent(&agent, call(Some(9)));
+        assert_eq!(record.spend().turns.calls, 3);
+        // Kept with the record, and a record from before reads none.
+        let json = serde_json::to_string(&record).unwrap();
+        let back: CreationRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.spend(), record.spend());
+        let old: CreationRecord = serde_json::from_str("{}").unwrap();
+        assert!(old.spend().turns.is_empty());
+        assert_eq!(old.spend().said(false), None, "nothing spent yet");
+        assert_eq!(
+            record.spend().said(true).as_deref(),
+            Some("Setup: at least $1.60")
+        );
+        assert_eq!(
+            record.spend().said(false).as_deref(),
+            Some("Setup so far: at least $1.60")
+        );
     }
 
     #[test]

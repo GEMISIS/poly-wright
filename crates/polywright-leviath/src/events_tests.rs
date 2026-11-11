@@ -233,6 +233,8 @@ fn a_fan_outs_cost_is_its_whole_trees() {
         },
     });
     assert_eq!(task_result(&run).cost_micros, None);
+    // What its priced calls cost is kept beside it, never lost.
+    assert_eq!(task_result(&run).priced_micros, 500_000);
     // As Leviath answers it.
     let data: ResultData = serde_json::from_str(&COMPOSED.replace(
         r#""cost": { "costUsd": "0.189083" }"#,
@@ -255,6 +257,7 @@ fn results_carry_summary_artifacts_and_cost() {
             notes: Vec::new(),
             artifacts: vec!["out/notes.md".into()],
             cost_micros: Some(250_000),
+            priced_micros: 0,
             outputs: vec![RunOutput {
                 name: "notes".into(),
                 path: "out/notes.md".into(),
