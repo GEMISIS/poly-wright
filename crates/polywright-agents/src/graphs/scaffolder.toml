@@ -17,7 +17,11 @@
 # follow the plan and the `rules` region and never ask: a disagreement
 # between their instructions they settle by the order `rules` gives, and
 # the report says what was done and why rather than leaving the user a
-# choice nobody asked. Shell commands still ask the
+# choice nobody asked. A one-way door the build meets (a global install,
+# deleting work, sending anything off the machine: its shell can do any of
+# them) it never takes: it writes the decision to `blockers` and takes the
+# gated `blocked` edge, as the coder's implement stage does, and the
+# summary leads with it. Shell commands still ask the
 # user, through PolyWright, so the stages batch the few they must run and
 # never work around a denial.
 #
@@ -128,8 +132,12 @@ regions = [
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
     # The rules every stage follows and holds the others to, so the check
     # and the report know each rule the build follows. PolyWright fills the
-    # literal when it embeds this graph.
-    { name = "rules", kind = "pinned", budget = "1%", volatility = "stable", seed = { literal = "" }, description = "The rules every stage of this run follows and holds the others to.", describe_in_prompt = true },
+    # literal when it embeds this graph. Leviath trims a seed to its
+    # region's budget, so `min` holds the whole text on any window: about
+    # 2,500 characters with its description, 4 to a token by Leviath's
+    # estimate, is some 625 tokens, and 1% alone is under that below a 63k
+    # window. A test holds the text at least 50 tokens under the floor.
+    { name = "rules", kind = "pinned", budget = { percent = "1%", min = 1200 }, volatility = "stable", seed = { literal = "" }, description = "The rules every stage of this run follows and holds the others to.", describe_in_prompt = true },
     { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
     { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
     { name = "selection", kind = "pinned", budget = "1%", volatility = "stable", description = "The region of the item a panel's button was pressed on, when one was.", describe_in_prompt = true },
@@ -142,6 +150,9 @@ regions = [
     # The machine's tools, so the plan builds on what is installed.
     { name = "machine", kind = "pinned", budget = "1%", volatility = "stable", seed = { tools = { calls = [{ tool = "system_info", args = {} }] } } },
     { name = "plan", kind = "pinned", budget = "4%" },
+    # A one-way door the build stopped before, written before it takes the
+    # `blocked` edge. The summary leads with it.
+    { name = "blockers", kind = "pinned", budget = "1%" },
     { name = "error_report", kind = "pinned", budget = "1%" },
     { name = "stuck_report", kind = "pinned", budget = "1%" },
     { name = "decisions", kind = { kind = "sliding_window", max_items = 10 }, budget = { percent = "2%", max = 24000 } },
@@ -192,11 +203,15 @@ answer. If no answer comes, or you have no ask tool, decide as above; on a
 one-way door, take the choice that changes nothing outside this task, and
 say so.
 
-This is the only stage that can ask. Settle here every choice the setup
-needs from the user, including any place `task` disagrees with `rules`
-(an ignore file `task` rules out that a tool the setup runs needs): ask, or
-decide by `rules` and write the assumption into the plan. The later stages
-follow `plan` and `rules` and cannot ask.
+This is the only stage that can ask: settle here every choice the setup
+needs from the user. Record each answer the user gives on a line of its own
+in the plan starting `User's word:`, with the question; `rules` ranks it
+first. `task` is the Project Agent's wording of what was agreed, not the
+user's own word, unless a line in it starts `User's word:`. So a line of
+`task` that goes against `rules` is decided by `rules` and recorded in the
+plan, with no question; only the user's own word against a rule is the case
+`rules` says to tell them about. The later stages follow `plan` and `rules`
+and cannot ask.
 
 This stage only plans. You can read files and look up installed tools;
 nothing here writes a file or runs a command. The build stage creates every
@@ -228,10 +243,10 @@ Plan before you create anything:
      itself (a window, a game or a server opens on the user's screen and
      never ends on its own), and never a test command for a project
      without tests
-   - the ignore file, whenever `rules` calls for one: this folder is a git
-     repository (`repo_files` lists its files), the instructions ask for
-     one, or a tool the setup runs leaves its cache or output in the
-     project; each entry, and the rule or tool it is for
+   - the ignore file, whenever `rules` calls for one (`repo_files` lists
+     a git repository's files): each entry, and the tool it is for; or,
+     when the user's own word rules it out, that it is left out and what
+     will land without it
    - any dependency to install, with why: only what the instructions name or
      the project cannot do without. A library the code builds against that
      `machine` and which_command don't show installed is one: the project
@@ -243,7 +258,7 @@ Plan before you create anything:
      picked only because it is popular
 
 Keep it to the toolchain and hello world: nothing beyond what the
-instructions name. If a tool the setup needs is missing, plan
+instructions name and `rules` calls for. If a tool the setup needs is missing, plan
 the files anyway, and record in `decisions` what could not be run here and
 why."""
 
@@ -272,12 +287,20 @@ name = "build"
 description = "Create the starting setup, with its README when it helps"
 model_role = "defined"
 model = { allow_user_default = false, effort = "low" }
-tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_append", "context_read"]
+tools = ["write_file", "edit_file", "read_file", "read_files", "list_dir", "shell", "context_write", "context_append", "context_read"]
 max_iterations = 50
 max_revisits = 4
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading", shell = "test_results", write_file = "implementation", edit_file = "implementation" }, keep_results = true }
 system_prompt = """
 Create the starting setup in `plan`.
+
+You cannot ask the user from this stage. The plan must settle any one-way
+door first. If the build reveals an unplanned one-way door (a global
+install, deleting or overwriting work, credentials or secrets, licensing,
+publishing, or sending anything off the machine), stop before taking that
+action. Write the decision, why it is needed, the options and your
+recommendation to `blockers` with context_write, then take the `blocked`
+edge so the summary asks the user.
 
 - Write every file with write_file and change files with edit_file, never
   through shell redirection: only those two are recorded.
@@ -285,14 +308,10 @@ Create the starting setup in `plan`.
   the install it names, and its check command when it has one. Install only
   the dependencies the plan names, pinned in the project's own manifest. No
   global installs.
-- Build in a scratch or out-of-tree folder when the tool allows it. A tool
-  you run that leaves its cache or output in the project (an engine's
-  import cache, a build folder) must have it listed in the project's
-  ignore file, whether or not the project uses git, as `rules` says:
-  PolyWright's landing leaves out what it lists, and lands everything else.
-  When `plan` has not listed them, add the tool's own standard entries to
-  `.gitignore`, creating it when there is none, and say in `decisions` that
-  `rules` calls for them and which tool needs them.
+- Build in a scratch or out-of-tree folder when the tool allows it. Make
+  the ignore file `rules` calls for, with the entries `plan` lists, adding
+  any a tool you ran turns out to need that `plan` left out, and say in
+  `decisions` which rule and which tool each is for.
 - Where `plan`, `task` and `rules` disagree, follow the order `rules` gives
   and record what you followed and why in `decisions`.
 - Stay inside this working copy. Never touch `.polywright/`: it is
@@ -343,6 +362,13 @@ to = "verify"
 hint = "The starting setup is created, and its check command was run if it has one"
 gate = { require_modifications = true, region = "implementation" }
 
+[[graph.edges]]
+name = "blocked"
+from = "build"
+to = "summary"
+hint = "The build uncovered an unplanned one-way-door decision; `blockers` records what the user must decide"
+gate = { require_regions = ["blockers"], message = "Stop before the one-way-door action and write the decision, why it is needed, and the options to `blockers`." }
+
 # A build that stops making progress goes to verify, which reports what is
 # there rather than letting the loop run on.
 [[graph.edges]]
@@ -372,18 +398,21 @@ tool_permissions = { shell = "ask" }
 tool_routing = { default_region = "conversation", tool_regions = { read_file = "reading", read_files = "reading", list_dir = "reading", shell = "test_results" }, keep_results = true }
 transition_prompt = """
 - If anything must be fixed, take 'build'.
-- If the setup matches the plan and its check command passes (or it has
+- If the setup matches the plan and what `rules` calls for, and its check
+  command passes (or it has
   none, or it cannot run here, as `decisions` records), take 'summary'."""
 system_prompt = """
 You check; you do not repair. There is no write or edit tool here.
 
 - Every folder and file in `plan` exists and holds what the plan says.
-- The build follows `rules` as well as `plan`: what a rule there calls for
-  (an ignore file listing a tool's cache) is right even where `plan` or
-  `task` left it out or said otherwise, and is never a conflict. Where they
-  disagree, hold the build to the order `rules` gives, and say in your
-  verdict which you held it to and why. You cannot ask the user: never
-  leave the choice open.
+- The build follows `rules` as well as `plan`, in the order `rules` gives:
+  what a rule there calls for (an ignore file listing a tool's cache) is
+  part of the setup even where `plan` or `task` left it out or said
+  otherwise, and only the user's own word against it, as `rules` says,
+  leaves it out. Hold the build to exactly that, and say in your verdict
+  which you held it to and why. You cannot ask the user: never leave a
+  choice open. The one exception is a one-way door the build could not
+  settle, which it wrote to `blockers`; never take one yourself.
 - When the plan has a README, it says what the project is and how its
   workflow runs, and any command it gives is the one that works.
 - When the plan has a check command (for software, its test command), run it
@@ -402,7 +431,8 @@ You check; you do not repair. There is no write or edit tool here.
   no check command, run nothing.
 - Nothing under `.polywright/` changed but the files `maintained` names,
   nothing inside a folder `constraints` names, and nothing beyond the
-  instructions was added: the toolchain and hello world, never content.
+  instructions and what `rules` calls for was added: the toolchain and
+  hello world, never content.
 
 End with one of:
   VERIFIED - <what you checked, and the check command and its result if
@@ -475,6 +505,10 @@ output = { format = "markdown", instructions = "At most about 250 words. Section
 system_prompt = """
 Report what you set up, for the Project Agent and the user.
 
+When `blockers` holds anything, lead with it: each decision the user must
+make, with the options and your recommendation, and say what you set up
+before stopping, or that you changed nothing.
+
 1. One sentence: the starting setup is ready, or what is missing and why.
 2. Files: the layout, one line per file or folder on what it holds.
    `changelog` and `implementation` are the record.
@@ -486,9 +520,11 @@ Report what you set up, for the Project Agent and the user.
    verified.
 
 `rules` holds the rules every stage followed, and `decisions` what each
-stage chose and why: report from them. Say what was done and why; never
-leave the user a choice the run settled or could settle by `rules`, and
-never call a rule written in `rules` a mistake. Never claim a check passed
+stage chose and why: report from them. Say what was done and why. Leave the
+user only a one-way door the run could not settle (`blockers`), said first;
+never a choice the run settled or could settle by `rules`, and never call a
+rule written in `rules` a mistake. A file left out on the user's own word
+is reported as that, with what lands because of it. Never claim a check passed
 that you did not see pass. Do not paste the files.
 
 Call submit_output once. When it is accepted, you are done: end your turn
