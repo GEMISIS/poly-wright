@@ -90,6 +90,8 @@ impl Service {
         }
         // A panel request cut short between its steps says so, once.
         self.routes_interrupted();
+        // Before setting up: its agents whose design waits stay waiting.
+        self.restore_proposals();
         let creation = self.resume_creation();
         for record in self.store.load_tasks().unwrap_or_default() {
             if record.status.is_terminal() || self.state().tasks.contains_key(&record.id) {

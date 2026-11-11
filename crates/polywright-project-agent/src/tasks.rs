@@ -239,7 +239,11 @@ impl Service {
         }
         let title = args.title.clone();
         let task = self.begin_task(id, call, args, None)?;
-        Ok(task.map(|task| started(&title, &task)))
+        // Held for a model, it says so: the call never waits on the user.
+        Ok(Some(task.map_or_else(
+            || crate::capabilities::held(&title),
+            |task| started(&title, &task),
+        )))
     }
 
     /// Whether the turn running in `id` was asked to stop.

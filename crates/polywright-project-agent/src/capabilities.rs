@@ -49,13 +49,11 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{CapabilityRequestId, ConversationId, Secret};
 use serde_json::Value;
 
-use crate::conversation::Outstanding;
 use crate::designing::Ready;
 use crate::service::Service;
 use crate::specialists::{describe_needs, user_decision};
 use crate::task_tools::started as started_words;
 use crate::tasks::{After, Launch, backend_problem};
-use crate::turn::conversation;
 
 /// An open capability request.
 #[derive(Debug, Clone)]
@@ -239,7 +237,9 @@ impl Service {
     }
 
     /// Hold the dispatch of `specialist` for `call` until a model handles
-    /// `needs`, a stage's, and ask the user for one.
+    /// `needs`, a stage's, and ask the user for one. The call does not wait
+    /// for it ([`held`]): how it goes is told later
+    /// ([`Service::tell_later`]).
     pub(crate) fn hold(
         &self,
         (id, call): (&ConversationId, &str),
@@ -248,15 +248,6 @@ impl Service {
         specialist: ProjectSpecialist,
         (needs, status): (Vec<ContentNeed>, CapabilityStatus),
     ) {
-        {
-            let mut state = self.state();
-            let waiting = conversation(&mut state, id);
-            waiting.outstanding.retain(|known| known.call != call);
-            waiting.outstanding.push(Outstanding {
-                call: call.to_string(),
-                asked: None,
-            });
-        }
         let for_what = specialist.name.clone();
         let held = Held {
             conversation: id.clone(),
@@ -497,11 +488,11 @@ impl Service {
                     }
                     Err(problem) => Err(problem),
                 };
-                let (output, failed) = match started {
-                    Ok(task) => (started_words(&title, &task), false),
-                    Err(problem) => (problem, true),
+                let output = match started {
+                    Ok(task) => started_words(&title, &task),
+                    Err(problem) => problem,
                 };
-                service.complete(&id, &call, output, failed);
+                service.tell_later(&id, held_news(&title, &output));
             }));
         }
     }
@@ -852,9 +843,28 @@ impl Service {
                 "Not run: {why} Tell the user plainly, and dispatch it again once they connect \
                  a model that can."
             );
-            self.complete(&held.conversation, &held.call, output, true);
+            let news = held_news(&held.args.title, &output);
+            self.tell_later(&held.conversation, news);
         }
     }
+}
+
+/// What a dispatch held for a model is told at once: it waits for the
+/// user, and its call does not. In live run 8 (2026-11-11) a call waiting
+/// on the user held its conversation, so a message sent meanwhile got no
+/// turn; a held dispatch's call waited the same way.
+pub(crate) fn held(title: &str) -> String {
+    format!(
+        "Held: “{title}” waits for a model that can handle its content, which the user is asked \
+         to connect. It starts by itself once they do, and you'll hear how it went as a message; \
+         don't dispatch it again."
+    )
+}
+
+/// How the dispatch `title`, held for a model, went (`output`), as the
+/// Project Agent is told it later.
+fn held_news(title: &str, output: &str) -> String {
+    format!("About “{title}”, which waited for a model: {output}")
 }
 
 /// Where `needs`, one agent stage's, stand as the resolver picks them,

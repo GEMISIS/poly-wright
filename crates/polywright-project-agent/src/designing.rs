@@ -303,12 +303,16 @@ impl Service {
         started
     }
 
-    /// Post `text` where the design's news goes.
+    /// Post `text` where the design's news goes; nowhere when no
+    /// conversation is open yet, as for a proposal kept from before a
+    /// close answered before one opens.
     pub(crate) fn design_notice(&self, caller: &Caller, text: String, tone: NoticeTone) {
         let mut state = self.state();
         let id = self.design_home(&state, caller);
         let notice = MessageContent::Notice { text, tone };
-        let conversation = crate::turn::conversation(&mut state, &id);
+        let Some(conversation) = state.conversations.get_mut(&id) else {
+            return;
+        };
         self.post(&id, conversation, Role::System, notice);
     }
 

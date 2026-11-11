@@ -3,7 +3,10 @@
 //!
 //! A conversation is in one of four places: idle; running a turn; paused on
 //! questions for the user; or waiting on work a call needs before it can go
-//! on (the agent creator's design, or a dispatch held for a model). Every
+//! on (the agent creator's design). A call never waits on the user outside
+//! a question: a proposed agent and a dispatch held for a model answer
+//! their call at once, and what the user does about them later comes as a
+//! message ([`Service::tell_later`]). Every
 //! change of place is decided by [`Service::decide`] under the state lock,
 //! so work that finishes while its turn is still running, or a message that
 //! arrives mid-turn, is picked up exactly once. Turns are one at a time: what
@@ -157,7 +160,11 @@ impl Service {
                 ..new_message(Role::User, MessageContent::Text { text })
             };
             self.post_message(id, conversation, message);
-            conversation.queue.push_back(Queued { text: asked, parts });
+            conversation.queue.push_back(Queued {
+                text: asked,
+                parts,
+                aside: false,
+            });
             self.decide(&mut state, id)
         };
         self.resume(id, next);
@@ -389,6 +396,27 @@ impl Service {
         );
     }
 
+    /// Tell the Project Agent `text` in `id`, news that comes while nothing
+    /// waits for it (the user's answer to a proposed agent, a held dispatch
+    /// that started), as a message of its own once it is free. It starts a
+    /// turn when none runs, and never answers a question that waits. Not
+    /// told when `id` is not open.
+    pub(crate) fn tell_later(self: &Arc<Self>, id: &ConversationId, text: String) {
+        let next = {
+            let mut state = self.state();
+            let Some(conversation) = state.conversations.get_mut(id) else {
+                return;
+            };
+            conversation.queue.push_back(Queued {
+                text,
+                parts: Vec::new(),
+                aside: true,
+            });
+            self.decide(&mut state, id)
+        };
+        self.resume(id, next);
+    }
+
     /// StopTurn (or Cancel of a turn's activity, which `subject` names): ask
     /// the running turn to stop. Refused when no turn runs there.
     pub(crate) fn stop_turn(&self, id: &ConversationId, subject: Subject) {
@@ -418,7 +446,10 @@ impl Service {
             return None;
         }
         if !conversation.outstanding.is_empty() {
-            let queued = conversation.queue.pop_front()?;
+            // News for the Project Agent is not the user's answer: it waits
+            // until the questions are answered.
+            let at = conversation.queue.iter().position(|queued| !queued.aside)?;
+            let queued = conversation.queue.remove(at).expect("found above");
             // Written from another panel, it is a message of its own: the
             // questions stay open, and their answers come later as messages.
             let elsewhere = conversation.written_elsewhere(&queued.text);

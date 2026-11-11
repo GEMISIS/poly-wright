@@ -31,8 +31,7 @@ pub(crate) fn started(title: &str, task: &TaskId) -> String {
 
 impl Service {
     /// Guide me's dispatch, once the user said to run it: start it, and tell
-    /// its call it started. A dispatch held for a model keeps its call
-    /// waiting until one is connected.
+    /// its call it started, or that it is held for a model.
     pub(crate) fn dispatch_confirmed(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -40,14 +39,12 @@ impl Service {
         args: DispatchArgs,
     ) {
         let title = args.title.clone();
-        let outcome = self.begin_task(id, call, args, None).transpose();
-        if let Some(outcome) = outcome {
-            let (output, failed) = match outcome {
-                Ok(task) => (started(&title, &task), false),
-                Err(problem) => (problem, true),
-            };
-            self.complete(id, call, output, failed);
-        }
+        let (output, failed) = match self.begin_task(id, call, args, None) {
+            Ok(Some(task)) => (started(&title, &task), false),
+            Ok(None) => (crate::capabilities::held(&title), false),
+            Err(problem) => (problem, true),
+        };
+        self.complete(id, call, output, failed);
     }
 
     /// task_status: one task in full, with what a running one wrote lately

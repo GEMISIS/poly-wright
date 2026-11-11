@@ -1645,20 +1645,32 @@ impl Unit {
         });
         self.link.drain()
     }
-}
 
-impl Drop for Unit {
+    /// Close this service, as PolyWright closes, and open the same project
+    /// again in a new one: what it kept on disk and in the store is read
+    /// back.
+    pub(crate) fn reopened(mut self) -> Unit {
+        self.close_down();
+        std::mem::replace(&mut self.rig, Rig::new(Vec::new())).unit()
+    }
+
     /// Let go of every task the test left running, as PolyWright does when
     /// it closes, so their watchers end and the runtime can shut down. A
     /// watcher may still be starting its task, so this lets go until they
     /// have all ended.
-    fn drop(&mut self) {
+    fn close_down(&mut self) {
         self.service.closing.store(true, Ordering::SeqCst);
         let busy = Arc::clone(&self.service.busy);
         wait_until("the task watchers to end", &mut || {
             self.rig.backend.held.lock().unwrap().clear();
             busy.load(Ordering::SeqCst) == 0
         });
+    }
+}
+
+impl Drop for Unit {
+    fn drop(&mut self) {
+        self.close_down();
     }
 }
 

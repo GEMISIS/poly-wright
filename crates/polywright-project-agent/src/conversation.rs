@@ -77,13 +77,17 @@ pub(crate) struct Queued {
     pub(crate) text: String,
     /// What was attached, by reference.
     pub(crate) parts: Vec<Part>,
+    /// Whether it is news for the Project Agent rather than the user's own
+    /// words, such as their answer to a proposed agent
+    /// ([`Service::tell_later`]): it never answers a question that waits.
+    pub(crate) aside: bool,
 }
 
 impl From<String> for Queued {
     fn from(text: String) -> Self {
         Self {
             text,
-            parts: Vec::new(),
+            ..Self::default()
         }
     }
 }
@@ -302,8 +306,8 @@ impl Service {
     /// OpenConversation: the open conversation, else the latest saved one,
     /// else a new one, and what the project's own calls have cost, whole,
     /// told once the state's lock is let go. The first time, it also picks
-    /// up the tasks left running when PolyWright last closed. Returns its
-    /// id.
+    /// up the tasks left running when PolyWright last closed, and the
+    /// proposals waiting for the user. Returns its id.
     pub(crate) fn open_conversation(self: &Arc<Self>) -> ConversationId {
         self.resume_tasks();
         let mut state = self.state();
@@ -318,6 +322,9 @@ impl Service {
         };
         self.opened(&state, &id);
         drop(state);
+        // The proposals kept from last time show once the conversation is
+        // there to anchor them ([`crate::kept_proposals`]).
+        self.show_proposals();
         self.say_ledger();
         id
     }

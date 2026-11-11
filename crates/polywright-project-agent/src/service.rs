@@ -153,6 +153,9 @@ pub(crate) struct State {
     /// How many answers to yes-or-no questions were kept this session: the
     /// number of the latest ([`crate::model_registry::Confirmed`]).
     pub(crate) answers_kept: u64,
+    /// The proposals taken back on reopening and not shown yet
+    /// ([`crate::kept_proposals`]).
+    pub(crate) unshown: Vec<SpecialistProposalId>,
 }
 
 /// Counts work in flight; dropping it marks the work done.
@@ -214,6 +217,9 @@ pub(crate) struct Service {
     /// kept apart from [`State`] for the same reason, and read as the
     /// service starts, never under the state's lock.
     pub(crate) calls: crate::own_calls::Calls,
+    /// The proposed agents waiting for the user, kept until they are
+    /// answered ([`crate::kept_proposals`]).
+    pub(crate) kept: crate::kept_proposals::Proposals,
     /// The files open in the editor.
     pub(crate) editor: Editor,
     /// The file browser's open folders.
@@ -288,6 +294,7 @@ impl Service {
         *crate::panel_host::lock(&panels.poll) = parts.watch_poll;
         let browser = Browser::new(&parts.project.root, events.clone());
         let calls = crate::own_calls::Calls::new(&parts.project.root);
+        let kept = crate::kept_proposals::Proposals::new(&parts.project.root);
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),
@@ -331,6 +338,7 @@ impl Service {
             record: Mutex::new(None),
             unsaved_tasks: Mutex::new(BTreeMap::new()),
             calls,
+            kept,
             editor: Editor::default(),
             browser,
             looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),

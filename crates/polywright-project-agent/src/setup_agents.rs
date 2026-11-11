@@ -55,7 +55,8 @@ pub(crate) const NOT_OPEN: &str = "Open the project's conversation with the Proj
     first, then try again.";
 
 /// Why an agent whose design waited for the user's OK when PolyWright
-/// closed was not made: its proposal is gone with the session.
+/// closed was not made: its proposal was not kept, or could not be read
+/// back ([`crate::kept_proposals`]).
 pub(crate) const UNANSWERED: &str = "PolyWright closed before you answered its proposal";
 
 /// What the opening notice says while the agents and panels are still on
@@ -449,14 +450,19 @@ impl Service {
     }
 
     /// After a restart: the agents still being designed when PolyWright
-    /// closed have nobody to take their creator's end, and the proposals
-    /// waiting for the user's OK are gone, so each is kept as not made
-    /// ([`CLOSED`], [`UNANSWERED`]), to be tried again.
+    /// closed have nobody to take their creator's end, so each is kept as
+    /// not made ([`CLOSED`]), to be tried again. One whose design waits for
+    /// the user's OK keeps waiting when its proposal was kept and taken
+    /// back ([`crate::kept_proposals`]); one whose proposal is gone (closed
+    /// before proposals were kept, or its file unreadable) is not made
+    /// either ([`UNANSWERED`]).
     pub(crate) fn agents_left_designing(&self) {
+        let waiting: Vec<String> = self.state().starting_agents.keys().cloned().collect();
         self.change_record(&mut |record| {
-            for agent in record.agents.values_mut() {
+            for (id, agent) in &mut record.agents {
                 let why = match agent.outcome {
                     AgentOutcome::Designing => CLOSED,
+                    AgentOutcome::AwaitingApproval if waiting.contains(id) => continue,
                     AgentOutcome::AwaitingApproval => UNANSWERED,
                     _ => continue,
                 };
