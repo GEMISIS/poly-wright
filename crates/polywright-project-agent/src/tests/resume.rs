@@ -345,10 +345,13 @@ fn panels_that_had_not_started_start_now() {
         let mut h = resumable(&record, &[], Vec::new()).start();
         reopen(&mut h);
         assert_eq!(finished(&mut h), agent());
+        // Reopening finishes setting up first, then opens the conversation
+        // (both on the one command), so the conversation is waited for: it
+        // can come after the end was seen.
+        h.next("the Project Agent's conversation to open", &|e| {
+            matches!(e, Event::ConversationOpened { conversation, .. } if *conversation == agent())
+        });
         let all = h.all();
-        assert!(all.iter().any(
-            |e| matches!(e, Event::ConversationOpened { conversation, .. } if *conversation == agent())
-        ));
         assert_eq!(
             progress(&all).last(),
             Some(&step(
