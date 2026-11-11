@@ -141,7 +141,23 @@ fn frames_are_read_from_next_payloads() {
         ),
         Ok(Frame::EventsDroppedEvent { count: 2 })
     );
-    assert!(frame(&json!({ "errors": [{ "message": "m" }] })).is_err());
+    // An event Leviath answered with an error is told apart from a payload
+    // that is not a frame, so the watcher's warning can say which.
+    assert_eq!(
+        frame(&json!({ "errors": [{
+            "message": "request took longer than 30 s",
+            "extensions": { "code": "REQUEST_TIMEOUT" }
+        }] })),
+        Err(GqlError::Graphql {
+            code: "REQUEST_TIMEOUT".into(),
+            message: "request took longer than 30 s".into()
+        })
+    );
+    assert!(matches!(
+        frame(&json!({ "data": { "runEvents": 5 } })),
+        Err(GqlError::Decode(_))
+    ));
+    assert!(matches!(frame(&json!({})), Err(GqlError::Decode(_))));
 }
 
 #[tokio::test]
@@ -291,6 +307,8 @@ async fn lost_frames_and_bad_frames_mean_reading_the_run() {
             json!({ "type": "next", "id": "1", "payload": { "errors": [{ "message": "m" }] } }),
         )
         .await;
+        conn.send(json!({ "type": "next", "id": "1", "payload": { "data": { "runEvents": 5 } } }))
+            .await;
         conn.hold().await;
     });
     let (sink, events) = recorder();

@@ -139,12 +139,20 @@ impl Service {
     }
 
     /// Tell the UI what the project's own calls have cost, whole.
+    ///
+    /// The ledger is read and its news queued under one hold of its lock,
+    /// as [`Calls::change`] queues a change's: read in one hold and queued
+    /// in another, a call counted between them would be followed in the
+    /// queue by the older whole ledger, and the UI would show that line
+    /// stale until the next call. No save is owed, since nothing changed.
     pub(crate) fn say_ledger(&self) {
-        let whole = self.calls.ledger.lock().clone();
-        self.calls
-            .pending()
-            .news
-            .push_back(Event::CallsSpent(whole));
+        {
+            let held = self.calls.ledger.lock();
+            self.calls
+                .pending()
+                .news
+                .push_back(Event::CallsSpent(held.clone()));
+        }
         self.drain_calls();
     }
 

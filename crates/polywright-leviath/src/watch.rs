@@ -110,7 +110,9 @@ async fn opened(socket: &mut Socket) -> Result<Resume, String> {
     }
 }
 
-/// The frame in a `next` payload.
+/// The frame in a `next` payload: [`GqlError::Graphql`] when Leviath
+/// answered the event with an error, any other error when the payload is
+/// not a frame PolyWright can read.
 pub fn frame(payload: &Value) -> Result<Frame, GqlError> {
     let data = read_response(payload.to_string().as_bytes())?;
     decode::<EventData>(data).map(|data| data.run_events)
@@ -394,6 +396,17 @@ impl Watcher {
                 let next = self.tracker.frame(&frame, &mut out);
                 self.emit(out);
                 next
+            }
+            // Leviath answered this event with an error, which is not a
+            // frame that could not be read, so the two say what they are;
+            // reading the run makes either good. Since Leviath #1106 each
+            // event of a subscription has its own deadline, so a
+            // REQUEST_TIMEOUT here means that one event took longer than
+            // the limit to resolve (before it, six watchers logged one at
+            // once in the live run of 2026-11-11, misnamed as unreadable).
+            Err(error @ GqlError::Graphql { .. }) => {
+                tracing::warn!(%error, "Leviath answered an event with an error; reading the run");
+                Next::Reread
             }
             Err(error) => {
                 tracing::warn!(%error, "an unreadable frame from Leviath; reading the run");
