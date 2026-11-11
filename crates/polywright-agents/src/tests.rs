@@ -2924,24 +2924,25 @@ fn the_coder_tells_a_line_baseline_printed_from_one_the_change_made() {
         (
             "discover",
             &[
-                "no error line, whatever its exit status, but one BASELINE already printed before the change",
+                "no error line, whatever its exit status, but what BASELINE already showed before the change",
             ][..],
         ),
         (
             "implement",
             &[
-                "which tests pass and which already fail, then, under the heading `pre-existing lines:`, every error and warning line BASELINE printed, verbatim, one per line",
-                "A line `baseline` lists under `pre-existing lines:` is not a failure of this change, unless the change touched its cause or the task is to fix it: leave it, and do not run steps again to chase it.",
+                "which tests pass and which already fail, each step's exit status as BASELINE ran it, then, under the heading `pre-existing lines:`, every error and warning line BASELINE printed, verbatim, one per line, a line printed more than once listed once with how many times",
+                "Anything `baseline` already showed (a line under `pre-existing lines:`, or a step's non-zero exit) that the change did not touch is not a failure of this change, unless the task is to fix it: leave it, and do not run steps again to chase it.",
                 "For each other failure you see, todo_add it to `failures`",
                 "each one `baseline` lists marked \"(pre-existing)\"",
+                "A step whose only lines, and non-zero exit, are ones `baseline` already showed is `passed`.",
             ][..],
         ),
         (
             "review",
             &[
-                "A line `baseline` lists under `pre-existing lines:`, printed before the change, is not NEEDS CHANGES when the change did not touch its cause: name it in your verdict as pre-existing and move on.",
-                "A line `baseline` does not list, or one whose cause the change touched (a file it edited, a call it added), keeps the rule above.",
-                "Never run a step again, or another command, to chase a line `baseline` lists as pre-existing",
+                "Anything `baseline` already showed (a line under `pre-existing lines:`, or a step's non-zero exit) that the change did not touch is not NEEDS CHANGES: name it in your verdict as pre-existing and move on.",
+                "A line or exit `baseline` does not show, or one whose cause the change touched (a file it edited, a call it added), keeps the rule above.",
+                "Never run a step again, or another command, to chase anything `baseline` already showed",
                 // Every safeguard stays.
                 "is NEEDS CHANGES: name the line",
                 "todo_add each one to `failures`",
@@ -2952,7 +2953,7 @@ fn the_coder_tells_a_line_baseline_printed_from_one_the_change_made() {
         (
             "summary",
             &[
-                "the change's own error and warning lines come first; the lines `baseline` lists under `pre-existing lines:` follow, each marked \"(pre-existing)\"",
+                "the change's own error and warning lines come first; the lines `baseline` lists under `pre-existing lines:` follow, each marked \"(pre-existing)\", and so does a non-zero exit `baseline` already had",
             ][..],
         ),
     ] {
@@ -2980,6 +2981,15 @@ fn the_coder_tells_a_line_baseline_printed_from_one_the_change_made() {
     );
     assert_eq!(review["max_iterations"], 20);
     assert_eq!(review["hide"], json!(["scratch"]));
+    // `baseline` holds what all four steps printed: it is sized like the
+    // four `verify_*` regions together.
+    let baseline = coder["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|region| region["name"] == "baseline")
+        .unwrap();
+    assert_eq!(baseline["budget"], json!({"percent": "4%", "max": 24000}));
     // `baseline` reaches the review on the way back from it, too.
     let back = &coder_edge(coder, "review", "implement")["carry"]["custom"]["carry"];
     assert!(back.as_array().unwrap().contains(&json!("baseline")));

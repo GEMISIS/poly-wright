@@ -19,14 +19,19 @@
 //!
 //! The live view client's coder is also a step of its own
 //! ([`CreationStep::LiveView`]): running while it runs, done or failed
-//! when it ends. "Is set up" does not wait for it.
+//! when it ends. Done means its files are in the project, as the
+//! scaffold's step says it: a coder that succeeded but whose files did not
+//! land, or went to the conflict resolver, has not added the client. "Is
+//! set up" does not wait for it.
+
+use std::collections::BTreeMap;
 
 use polywright_core::TaskId;
 use polywright_core::creation::{
     CreationRecord, JOBS_TASK, LIVE_VIEW_TASK, MODEL_TASK, PANELS_TASK, SCAFFOLD_TASK,
 };
 use polywright_core::task::{TaskRecord, TaskStatus};
-use polywright_core::worker::{CreationStep, Event, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, Event, StepState};
 
 use crate::record::part_of;
 use crate::service::Service;
@@ -35,6 +40,11 @@ use crate::tasks::{After, Caller};
 /// The LiveView step's failure, before what ended it.
 pub(crate) const LIVE_VIEW_FAILED: &str = "The live view's client wasn't added. Ask the Project \
     Agent to add it when you're ready.";
+
+/// The LiveView step's failure when reopening the project finds no
+/// record of its coder.
+pub(crate) const LIVE_VIEW_LOST: &str = "PolyWright lost track of the live view's client while \
+    it was closed. Ask the Project Agent to add it when you're ready.";
 
 /// The step a task of setting up playing `part` counts toward, as
 /// `record` stands when it starts: the panel designer's run after the gap
@@ -67,15 +77,22 @@ fn counted(
     (!record.finished || own).then_some(step)
 }
 
-/// How the live view client's coder ended, as its step says it.
+/// How the live view client's coder ended, as its step says it: done
+/// only once it succeeded and its files landed.
 pub(crate) fn live_view_state(task: &TaskRecord) -> (StepState, Option<String>) {
+    let failed = StepState::Failed(LIVE_VIEW_FAILED.to_string());
     match &task.status {
-        TaskStatus::Succeeded => (StepState::Done, None),
-        status => (
-            StepState::Failed(LIVE_VIEW_FAILED.to_string()),
-            Some(crate::context::status_label(status)),
-        ),
+        TaskStatus::Succeeded => match crate::land::landing_outcome(task) {
+            Ok(()) => (StepState::Done, None),
+            Err(why) => (failed, Some(why)),
+        },
+        status => (failed, Some(crate::context::status_label(status))),
     }
+}
+
+/// What `task` cost, as its result says.
+fn cost(task: &TaskRecord) -> Option<u64> {
+    task.result.as_ref().and_then(|result| result.cost_micros)
 }
 
 impl Service {
@@ -105,13 +122,18 @@ impl Service {
 
     /// `task` ended: when it is one of setting up's, take what it cost,
     /// and end the live view's step when it is the live view client's.
+    /// Any other task's end leaves the record, and its file, alone.
     pub(crate) fn setup_task_spent(&self, task: &TaskRecord) {
-        let micros = task.result.as_ref().and_then(|result| result.cost_micros);
-        let mut ended = false;
-        self.change_record(&mut |record| ended = record.task_ended(&task.id, micros));
-        if !ended {
+        let open = self.with_record(|record| {
+            let spend = record.spent.get(&task.id.0);
+            spend.is_some_and(|spend| !spend.ended)
+        });
+        if open != Some(true) {
             return;
         }
+        self.change_record(&mut |record| {
+            record.task_ended(&task.id, cost(task));
+        });
         let live_view = self.with_record(|record| record.task(LIVE_VIEW_TASK) == Some(&task.id));
         if live_view == Some(true) {
             let (state, detail) = live_view_state(task);
@@ -127,9 +149,13 @@ impl Service {
         }
     }
 
-    /// Take what each task of setting up that ended while PolyWright was
-    /// away cost into `record`, and end the live view's step when its
-    /// coder was one of them. Whether anything changed.
+    /// Take into `record` what each task of setting up that ended while
+    /// PolyWright was away cost, and end the live view's step when its
+    /// coder ended or is lost. A task the store no longer has is ended with
+    /// its cost unknown, and a live view whose coder has no record fails,
+    /// so a reopen never walks the tasks for them again, and never keeps a
+    /// set-up project's record open for good. Whether anything changed; a
+    /// store that can't be read changes nothing.
     pub(crate) fn spent_while_away(&self, record: &mut CreationRecord) -> bool {
         let open: Vec<String> = record
             .spent
@@ -137,30 +163,35 @@ impl Service {
             .filter(|(_, spend)| !spend.ended)
             .map(|(id, _)| id.clone())
             .collect();
-        if open.is_empty() {
+        let live_view = record.live_view_open();
+        if open.is_empty() && !live_view {
             return false;
         }
-        let ended = self
-            .store
-            .load_tasks()
-            .unwrap_or_default()
+        let Ok(tasks) = self.store.load_tasks() else {
+            return false;
+        };
+        let tasks: BTreeMap<String, TaskRecord> = tasks
             .into_iter()
-            .filter(|task| task.status.is_terminal() && open.contains(&task.id.0));
+            .map(|task| (task.id.0.clone(), task))
+            .collect();
         let mut changed = false;
-        for task in ended {
-            let micros = task.result.as_ref().and_then(|result| result.cost_micros);
-            changed |= record.task_ended(&task.id, micros);
-            if record.task(LIVE_VIEW_TASK) == Some(&task.id) {
-                let (state, detail) = live_view_state(&task);
-                let news = polywright_core::worker::CreationProgress::new(
-                    CreationStep::LiveView,
-                    state,
-                    detail,
-                );
-                record.progressed(news);
+        for id in open {
+            match tasks.get(&id) {
+                Some(task) if !task.status.is_terminal() => {}
+                found => changed |= record.task_ended(&TaskId(id), found.and_then(cost)),
             }
         }
-        changed
+        if !live_view {
+            return changed;
+        }
+        let coder = record.task(LIVE_VIEW_TASK).and_then(|id| tasks.get(&id.0));
+        let (state, detail) = match coder {
+            Some(task) if !task.status.is_terminal() => return changed,
+            Some(task) => live_view_state(task),
+            None => (StepState::Failed(LIVE_VIEW_LOST.to_string()), None),
+        };
+        record.progressed(CreationProgress::new(CreationStep::LiveView, state, detail));
+        true
     }
 }
 

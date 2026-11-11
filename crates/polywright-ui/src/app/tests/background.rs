@@ -315,6 +315,7 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
             micros,
             unknown: false,
             running,
+            tasks: Vec::new(),
         };
         // The scaffolder cost $1.41 and the live view's coder still runs:
         // the card reads back what setting up has cost so far.
@@ -367,6 +368,29 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
             assert_eq!(row.value().as_deref(), Some("done · $4.90"));
         }
     }
+}
+
+#[test]
+fn a_set_up_project_whose_live_view_coder_still_runs_reopens_on_its_workspace() {
+    let _trace = tracing_guard();
+    let mut rig = Rig::new();
+    rig.answer_startup(ready_report(), Vec::new());
+    rig.harness.run();
+    rig.emit(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: vec![CreationProgress::new(
+            CreationStep::LiveView,
+            StepState::Running,
+            None,
+        )],
+        finished: true,
+        spend: SetupSpend::default(),
+    });
+    rig.harness.run();
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    let creation = &rig.project_screen().model.creation;
+    assert!(creation.finished);
+    assert_eq!(creation.steps.len(), 1, "the row is kept for the card");
 }
 
 #[test]

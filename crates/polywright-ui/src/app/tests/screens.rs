@@ -378,6 +378,7 @@ fn a_step_says_what_its_tasks_cost_once_they_have_ended() {
         micros,
         unknown,
         running,
+        tasks: Vec::new(),
     };
     assert_eq!(
         step_cost(&spent(4_900_000, false, true)),
@@ -484,6 +485,36 @@ fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
             "{expected}"
         );
     }
+}
+
+#[test]
+fn a_failed_live_view_is_asked_of_the_project_agent_again() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(progress(
+        CreationStep::LiveView,
+        StepState::Failed("The live view's client wasn't added.".to_string()),
+        None,
+    ));
+    rig.harness.run();
+    // Its coder runs past "is set up", so it can be asked for at once.
+    let name = "Retry add the live view client";
+    assert!(rig.has_label(name));
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+        made: Vec::new(),
+    });
+    rig.harness.run();
+    rig.commands();
+    rig.click(name);
+    rig.harness.run();
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(rig.commands().contains(&Command::SendMessage {
+        conversation: conv(),
+        text: crate::screens::creator::generation::RETRY_LIVE_VIEW.to_string(),
+        panel: None,
+        attachments: Vec::new(),
+    }));
 }
 
 #[test]

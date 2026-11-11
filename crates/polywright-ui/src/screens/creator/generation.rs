@@ -24,7 +24,7 @@ use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSp
 
 use super::frame::{self, Heading};
 use super::{FlowKind, FlowOutcome, row_state};
-use polywright_core::task::TaskRecord;
+use polywright_core::TaskId;
 
 use crate::doing::step_words;
 use crate::model::creation::{Creation, PhaseState, phase_label, step_label};
@@ -95,6 +95,10 @@ pub(crate) fn open_early(creation: &Creation) -> bool {
         .any(|known| known.step != CreationStep::Scaffold && known.state == StepState::Running);
     !creation.finished && scaffolded && later
 }
+
+/// What the Project Agent is asked when the user retries the live view's
+/// client.
+pub(crate) const RETRY_LIVE_VIEW: &str = "Add the live view client as we planned.";
 
 /// What the Project Agent is asked when the user retries the panels.
 pub(crate) const RETRY_PANELS: &str = "Suggest 2–4 starting panels for this project.";
@@ -200,6 +204,9 @@ fn retry(step: CreationStep, finished: bool) -> Option<Retry> {
     match step {
         CreationStep::SaveConfig => Some(Retry::Interview),
         CreationStep::Scaffold | CreationStep::Panels if finished => Some(Retry::Ask(step)),
+        // The live view's client runs past "is set up": asking for it again
+        // never waits for setting up to end.
+        CreationStep::LiveView => Some(Retry::Ask(step)),
         _ => None,
     }
 }
@@ -300,7 +307,7 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         let (inline, rest): (Vec<_>, Vec<_>) = rows.iter().partition(|progress| {
             matches!(progress.state, StepState::Failed(_))
                 || !progress.retries.is_empty()
-                || waiting_on(progress, tasks).is_some()
+                || waiting_on(progress, tasks, &creation.spend).is_some()
         });
         let running = |progress: &CreationProgress| {
             if says_waiting(progress) {
@@ -329,7 +336,7 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         };
         for progress in inline {
             divider(ui);
-            let waiting = waiting_on(progress, tasks);
+            let waiting = waiting_on(progress, tasks, &creation.spend);
             if let Some(again) = row(
                 ui,
                 progress,
@@ -375,10 +382,14 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
 }
 
 /// The request a running step waits on the user for, by interaction id:
-/// one from the step's own task (the scaffolder's, for the scaffold), or
-/// any while the step says it waits for the user. None once the user has
-/// answered.
-pub(crate) fn waiting_on<'a>(progress: &CreationProgress, tasks: &'a Tasks) -> Option<&'a str> {
+/// one from the step's own task (the scaffolder's, for the scaffold; the
+/// coder `spend` lists, for the live view), or any while the step says it
+/// waits for the user. None once the user has answered.
+pub(crate) fn waiting_on<'a>(
+    progress: &CreationProgress,
+    tasks: &'a Tasks,
+    spend: &SetupSpend,
+) -> Option<&'a str> {
     if progress.state != StepState::Running {
         return None;
     }
@@ -387,7 +398,7 @@ pub(crate) fn waiting_on<'a>(progress: &CreationProgress, tasks: &'a Tasks) -> O
         .needs_input
         .iter()
         .filter(|(task, _)| !tasks.answering.contains(*task))
-        .find(|(task, _)| says || owns(progress.step, tasks.get(task)))
+        .find(|(task, _)| says || owns(progress.step, task, tasks, spend))
         .map(|(_, request)| request.interaction.as_str())
 }
 
@@ -414,10 +425,19 @@ pub(crate) const ANSWERED: &str = "Carrying on with your answer";
 /// The link that opens the request a step waits on.
 pub(crate) const REVIEW: &str = "Review";
 
-/// Whether `record`'s task is the one `step` runs: the Project Creator's
-/// scaffolder runs the scaffold.
-fn owns(step: CreationStep, record: Option<&TaskRecord>) -> bool {
-    step == CreationStep::Scaffold && record.is_some_and(|record| record.specialist == SCAFFOLDER)
+/// Whether `task` is one `step` runs: the Project Creator's scaffolder
+/// runs the scaffold, and the live view's coder is the task setting up
+/// recorded for it (`spend`), so its row waits on its command requests.
+fn owns(step: CreationStep, task: &TaskId, tasks: &Tasks, spend: &SetupSpend) -> bool {
+    match step {
+        CreationStep::Scaffold => tasks
+            .get(task)
+            .is_some_and(|record| record.specialist == SCAFFOLDER),
+        CreationStep::LiveView => spend
+            .step(step)
+            .is_some_and(|spent| spent.tasks.contains(task)),
+        _ => false,
+    }
 }
 
 /// The specialist the Project Creator scaffolds a new project with.
@@ -521,6 +541,7 @@ fn row(
 fn ask(ctx: &mut Ctx<'_>, step: CreationStep, name: &str) {
     let text = match step {
         CreationStep::Scaffold => format!("Set {name} up as we planned."),
+        CreationStep::LiveView => RETRY_LIVE_VIEW.to_string(),
         _ => RETRY_PANELS.to_string(),
     };
     ctx.ui_state.ask_agent(None);

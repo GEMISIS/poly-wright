@@ -2,7 +2,7 @@ use polywright_backend::TaskEvent;
 use polywright_core::conversation::CreatorMode;
 use polywright_core::creation::{GAP_PANELS_TASK, SetupSpend, StepSpend};
 use polywright_core::store::StateStore;
-use polywright_core::task::TaskResult;
+use polywright_core::task::{TaskDisposition, TaskResult};
 use polywright_core::worker::CreationProgress;
 use polywright_core::{Command, ConversationId};
 
@@ -18,7 +18,7 @@ fn caller(call: &str, after: After) -> Caller {
     }
 }
 
-/// `task`, ended as `status`, having cost `micros`.
+/// `task`, ended as `status`, having cost `micros`, its files not landed.
 fn ended(id: &str, status: TaskStatus, micros: Option<u64>) -> TaskRecord {
     let mut task = task(id, "coder", status, Some("run"));
     task.result = Some(TaskResult {
@@ -26,6 +26,14 @@ fn ended(id: &str, status: TaskStatus, micros: Option<u64>) -> TaskRecord {
         ..TaskResult::default()
     });
     task
+}
+
+/// `task`, succeeded having cost `micros`, its files in the project.
+fn landed(id: &str, micros: Option<u64>) -> TaskRecord {
+    TaskRecord {
+        disposition: TaskDisposition::Landed,
+        ..ended(id, TaskStatus::Succeeded, micros)
+    }
 }
 
 /// Each step's cost among `events`' last spend.
@@ -111,8 +119,22 @@ fn once_set_up_only_an_agent_tried_again_and_the_live_view_still_count() {
 
 #[test]
 fn the_live_view_s_step_says_how_its_coder_ended() {
-    let done = ended("v", TaskStatus::Succeeded, Some(1));
+    let done = landed("v", Some(1));
     assert_eq!(live_view_state(&done), (StepState::Done, None));
+    // Succeeded is not done while its files are not in the project: not
+    // landed, or held for the conflict resolver.
+    let failed = StepState::Failed(LIVE_VIEW_FAILED.to_string());
+    let held = ended("v", TaskStatus::Succeeded, Some(1));
+    let (state, why) = live_view_state(&held);
+    assert_eq!(state, failed);
+    assert_eq!(why.as_deref(), Some(crate::land::COULD_NOT_LAND));
+    let settling = TaskRecord {
+        disposition: TaskDisposition::Resolving,
+        ..held
+    };
+    let (state, why) = live_view_state(&settling);
+    assert_eq!(state, failed);
+    assert!(why.unwrap().contains("being settled"));
     let failed = ended(
         "v",
         TaskStatus::Failed {
@@ -149,7 +171,7 @@ fn a_setup_task_s_cost_is_taken_once_when_it_ends() {
             .with_record(|record| record.task(LIVE_VIEW_TASK).cloned()),
         Some(Some(id.clone()))
     );
-    let coder = ended("v", TaskStatus::Succeeded, Some(4_900_000));
+    let coder = landed("v", Some(4_900_000));
     unit.service.setup_task_spent(&coder);
     let events = unit.events();
     let news = live_view_news(&events);
@@ -162,10 +184,14 @@ fn a_setup_task_s_cost_is_taken_once_when_it_ends() {
             micros: 4_900_000,
             unknown: false,
             running: false,
+            tasks: vec![id.clone()],
         })
     );
-    // Its end is taken once.
+    // Its end is taken once, and neither it nor a task that plays no part
+    // writes the record again (a save that fails would say so).
+    unit.rig.store.fail.set("save_creation");
     unit.service.setup_task_spent(&coder);
+    unit.service.setup_task_spent(&landed("other", Some(1)));
     assert!(unit.events().is_empty());
 }
 
@@ -304,14 +330,64 @@ fn a_record_whose_tasks_all_ended_is_not_swept_again() {
     assert!(!unit.service.spent_while_away(&mut record));
     let done = ended("j", TaskStatus::Succeeded, Some(5));
     unit.rig.store.inner.save_task(&done).unwrap();
+    // A task the store no longer has is ended once, its cost unknown, so
+    // no later reopen walks the tasks for it.
+    record.task_started(&TaskId("gone".to_string()), CreationStep::Panels);
     assert!(unit.service.spent_while_away(&mut record));
     assert_eq!(record.spend().total(), 5);
+    assert!(record.spend().unknown());
+    assert!(!record.spend().running());
+    assert!(!unit.service.spent_while_away(&mut record), "nothing open");
     assert!(record.step(CreationStep::LiveView).is_none());
+    // A store that can't be read settles nothing.
+    record.task_started(&TaskId("later".to_string()), CreationStep::Panels);
+    unit.rig.store.fail.set("load_tasks");
+    assert!(!unit.service.spent_while_away(&mut record));
+    assert!(record.spend().running());
+}
+
+#[test]
+fn a_live_view_whose_coder_is_lost_fails_so_the_project_opens() {
+    // Running with no coder recorded, and with one the store no longer
+    // has: either way its step fails on reopen, and the set-up project is
+    // not held on its card for good.
+    let unrecorded = CreationRecord {
+        tasks: Default::default(),
+        spent: Default::default(),
+        ..set_up_with_live_view()
+    };
+    for record in [unrecorded, set_up_with_live_view()] {
+        let mut h = resumable(&record, &[], Vec::new()).start();
+        h.send(Command::OpenConversation);
+        h.next("the conversation", &|e| {
+            matches!(e, Event::ConversationOpened { .. })
+        });
+        h.sync();
+        assert_eq!(h.count(&|e| matches!(e, Event::CreationResumed { .. })), 0);
+        let saved = h.rig.store.inner.load_creation().unwrap().unwrap();
+        assert_eq!(
+            saved.step(CreationStep::LiveView).map(|news| &news.state),
+            Some(&StepState::Failed(LIVE_VIEW_LOST.to_string()))
+        );
+        assert!(!saved.live_view_open());
+        h.stop();
+    }
+}
+
+#[test]
+fn a_live_view_coder_still_running_is_left_to_its_end() {
+    let unit = Rig::new(Vec::new()).unit();
+    let mut record = set_up_with_live_view();
+    record.task_ended(&TaskId("v".to_string()), None);
+    let running = task("v", "coder", TaskStatus::Running { stage: None }, None);
+    unit.rig.store.inner.save_task(&running).unwrap();
+    assert!(!unit.service.spent_while_away(&mut record));
+    assert!(record.live_view_open());
 }
 
 #[test]
 fn a_sweep_that_cannot_be_saved_says_so() {
-    let coder = ended("v", TaskStatus::Succeeded, Some(1));
+    let coder = landed("v", Some(1));
     let rig = resumable(&set_up_with_live_view(), &[coder], Vec::new());
     rig.store.fail.set("save_creation");
     let unit = rig.unit();

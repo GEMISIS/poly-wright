@@ -203,6 +203,9 @@ pub struct StepSpend {
     pub unknown: bool,
     /// Whether one of its tasks still runs.
     pub running: bool,
+    /// Its tasks, so the card can tell a request one of them waits on
+    /// (the live view client's coder asking to run a command).
+    pub tasks: Vec<TaskId>,
 }
 
 /// What setting up has cost so far, step by step, from its tasks' own
@@ -411,7 +414,9 @@ impl CreationRecord {
     }
 
     /// Whether the live view client's coder is still to end: setting up
-    /// shows it until it does, even once the project is set up.
+    /// shows it until it does, even once the project is set up. Reopening
+    /// the project settles one whose coder ended or was lost meanwhile, so
+    /// a record is never kept open by it for good.
     pub fn live_view_open(&self) -> bool {
         self.step(CreationStep::LiveView).is_some() && !self.settled(CreationStep::LiveView)
     }
@@ -440,13 +445,15 @@ impl CreationRecord {
     /// What setting up has cost so far, step by step.
     pub fn spend(&self) -> SetupSpend {
         let mut steps: BTreeMap<CreationStep, StepSpend> = BTreeMap::new();
-        for task in self.spent.values() {
+        for (id, task) in &self.spent {
             let step = steps.entry(task.step).or_insert(StepSpend {
                 step: task.step,
                 micros: 0,
                 unknown: false,
                 running: false,
+                tasks: Vec::new(),
             });
+            step.tasks.push(TaskId(id.clone()));
             step.micros += task.micros.unwrap_or(0);
             step.unknown |= task.ended && task.micros.is_none();
             step.running |= !task.ended;
@@ -600,6 +607,7 @@ mod tests {
         let spend = record.spend();
         let agents = spend.step(CreationStep::Agents).unwrap();
         assert_eq!((agents.micros, agents.running), (1_200_000, true));
+        assert_eq!(agents.tasks, [task("a1"), task("a2")]);
         assert!(spend.running());
         assert!(!spend.unknown());
         assert_eq!(spend.step(CreationStep::Scaffold), None);
