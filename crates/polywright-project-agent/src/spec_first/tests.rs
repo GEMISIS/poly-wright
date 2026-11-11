@@ -278,9 +278,13 @@ fn live_run_2026_11_10_a_tile_set_with_no_tiles_plans_them_then_draws_its_sheet(
             .iter()
             .any(|t| t.id == drawn)
     );
+    // The plan is let go only once what follows has started, on the plan's
+    // own thread, so it is waited for rather than read at once (it raced
+    // under a loaded coverage run).
     let file = h.rig.project.root.join(".polywright").join(PLANS_FILE);
-    let left: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(left, json!({}));
+    let left =
+        || -> serde_json::Value { serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap() };
+    wait_until("the plan to be let go", &mut || left() == json!({}));
     h.stop();
 }
 

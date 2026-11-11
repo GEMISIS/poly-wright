@@ -347,7 +347,7 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
         assert!(rig.has_label("Save project configuration: done"));
         if mode == CreatorMode::NewProject {
             let row = rig.harness.get_by_label("Set up the project: done");
-            assert_eq!(row.value().as_deref(), Some("$1.41"));
+            assert_eq!(row.value().as_deref(), Some("done · $1.41"));
             // The coder lands: its step says what it cost, and the total
             // takes it in, no longer "so far" once setting up is over.
             rig.emit(Event::CreationProgress(done(CreationStep::LiveView)));
@@ -364,7 +364,7 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
             rig.harness.run();
             assert!(rig.has_label("Setup: $6.31"), "the whole of it");
             let row = rig.harness.get_by_label("Add the live view client: done");
-            assert_eq!(row.value().as_deref(), Some("$4.90"));
+            assert_eq!(row.value().as_deref(), Some("done · $4.90"));
         }
     }
 }

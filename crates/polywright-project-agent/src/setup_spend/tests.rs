@@ -308,3 +308,18 @@ fn a_record_whose_tasks_all_ended_is_not_swept_again() {
     assert_eq!(record.spend().total(), 5);
     assert!(record.step(CreationStep::LiveView).is_none());
 }
+
+#[test]
+fn a_sweep_that_cannot_be_saved_says_so() {
+    let coder = ended("v", TaskStatus::Succeeded, Some(1));
+    let rig = resumable(&set_up_with_live_view(), &[coder], Vec::new());
+    rig.store.fail.set("save_creation");
+    let unit = rig.unit();
+    assert!(unit.service.resume_creation().is_none());
+    let events = unit.events();
+    assert!(
+        events.iter().any(|e| matches!(e, Event::Notice { text, .. }
+            if text.starts_with("Could not save to .polywright/: "))),
+        "{events:?}"
+    );
+}
