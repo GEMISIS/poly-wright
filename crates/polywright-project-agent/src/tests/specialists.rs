@@ -95,14 +95,14 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
     let request = &h.rig.backend.started()[0];
     assert_eq!(request.specialist, "agent-creator");
     assert!(!request.unattended);
-    // Its graph as the catalog has it, with the model tools' server added.
-    let mut graph = request.graph.clone();
-    let args: Vec<String> =
-        serde_json::from_value(graph["mcp_servers"][0]["args"].clone()).unwrap();
+    // Its graph as the catalog has it, with the model tools added.
+    let server = &request.graph["mcp_servers"][0];
+    let args: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
     assert_eq!(args[0], crate::model_tools::COMMAND);
-    graph.as_object_mut().unwrap().remove("mcp_servers");
-    graph.as_object_mut().unwrap().remove("tool_permissions");
-    assert_eq!(graph, catalog().agent_creator.graph);
+    let mut graph = catalog().agent_creator.graph;
+    let program = std::path::Path::new(server["command"].as_str().unwrap());
+    polywright_agents::model_tools::with_model_tools(&mut graph, program, &args);
+    assert_eq!(request.graph, graph);
     assert!(
         request
             .instructions
@@ -176,6 +176,46 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
     // stage-selection metadata.
     assert_eq!(checked, Some(saved[0].graph.clone()));
     h.stop();
+}
+
+/// Live run 7, the first at the default settings, had Leviath refuse every
+/// agent creator: its model tools were left at ask, its validator among
+/// them. The creator's launch names all four in its allow, and the spawn's
+/// launch sends them.
+#[test]
+fn the_agent_creator_launched_at_the_default_settings_allows_its_model_tools() {
+    use polywright_agents::model_tools::{
+        CHECK_DESIGN, DESIGN_REFUSAL, FIND_MODELS, REGISTER_MIME_TYPE, model_tool_name,
+    };
+    let h = designed(
+        create(creating(true, vec![])),
+        &draft("mesh-checker", true, &["read_file"]),
+    );
+    let request = &h.rig.backend.started()[0];
+    assert_eq!(request.specialist, "agent-creator");
+    assert!(!request.run_without_asking);
+    let launch = polywright_leviath::spawn_launch(request).expect("a launch that allows");
+    assert_eq!(launch.get("unattended"), None, "{launch}");
+    let sent: Vec<&str> = launch["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    for tool in [
+        FIND_MODELS,
+        REGISTER_MIME_TYPE,
+        CHECK_DESIGN,
+        DESIGN_REFUSAL,
+    ] {
+        let name = model_tool_name(tool);
+        assert!(
+            request.allow.contains(&name),
+            "{name} in {:?}",
+            request.allow
+        );
+        assert!(sent.contains(&name.as_str()), "{name} in {launch}");
+    }
 }
 
 #[test]

@@ -12,7 +12,7 @@ use polywright_core::store::StateStore;
 use polywright_core::task::{TaskDisposition, TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
 use polywright_core::{ConversationId, Event, TaskId};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::creator::{
     accept_proposal, creator_rig, finished, progress, project_agent_opened, proposal,
@@ -34,8 +34,23 @@ pub(crate) fn designer() -> SpecialistDefinition {
         name: "Panel designer".to_string(),
         description: "designs panels".to_string(),
         read_only: false,
-        graph: json!({"stages": [{"name": "plan", "tools": ["context_read"]}]}),
+        // The shipped designer's marks, which say which of the store's
+        // writes go without asking.
+        graph: json!({
+            "stages": [{"name": "plan", "tools": ["context_read"]}],
+            "tool_permissions": shipped_designer()["tool_permissions"],
+        }),
     }
+}
+
+/// The shipped panel designer's graph.
+fn shipped_designer() -> Value {
+    let catalog = polywright_agents::catalog();
+    let shipped = catalog
+        .specialists
+        .into_iter()
+        .find(|s| s.id == PANEL_DESIGNER);
+    shipped.expect("the panel designer ships").graph
 }
 
 /// `rig`, with the panel designer in its catalog.
@@ -190,13 +205,17 @@ fn a_new_project_s_designer_writes_its_starting_panels_which_land_with_its_task(
     );
     // Its graph serves it the context tools.
     assert_eq!(request.graph["mcp_servers"][0]["name"], "items");
-    // The store's reads go unasked. This rig's stub graph allows no write
-    // and no look, so neither is in its launch's allow; the shipped graph
-    // allows the look, which never asks (held to it in context_mcp's
-    // tests).
+    // The store's reads go unasked, and the writes and the look its graph
+    // allows, as the shipped graph does; never a write it does not.
     let allows = |tool: &str| request.allow.iter().any(|allowed| allowed == tool);
-    assert!(allows("items__find_items"), "{:?}", request.allow);
-    assert!(!allows("items__look_panel"), "{:?}", request.allow);
+    for tool in [
+        "items__find_items",
+        "items__look_panel",
+        "items__write_panel_spec",
+    ] {
+        assert!(allows(tool), "{tool} in {:?}", request.allow);
+    }
+    assert!(!allows("items__propose_create"), "{:?}", request.allow);
     // The Panels step follows its stages.
     for stage in ["write", "summary"] {
         h.rig.backend.emit(

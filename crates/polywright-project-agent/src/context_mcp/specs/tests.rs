@@ -4,7 +4,7 @@
 use panel_spec::schema;
 use serde_json::{Value, json};
 
-use super::{all_specs, definition, input_schema, is_read_tool, is_two_way_tool, launch_allows};
+use super::{all_specs, definition, input_schema, is_read_tool, is_two_way_tool};
 
 /// Every object schema inside `schema`, at its pointer.
 fn objects<'a>(schema: &'a Value, at: &str, out: &mut Vec<(String, &'a Value)>) {
@@ -76,7 +76,7 @@ fn a_definition_takes_every_key_a_kinds_file_does() {
 }
 
 #[test]
-fn the_tools_that_only_read_are_marked_so_and_a_launch_allows_just_those_a_stage_is_given() {
+fn the_tools_that_only_read_are_marked_so() {
     let marked = |name: &str| {
         let spec = all_specs().into_iter().find(|spec| spec["name"] == name);
         spec.expect(name)["annotations"]["readOnlyHint"].clone()
@@ -97,44 +97,4 @@ fn the_tools_that_only_read_are_marked_so_and_a_launch_allows_just_those_a_stage
     assert!(is_two_way_tool("items__find_items"));
     assert!(!is_two_way_tool("items__write_panel_spec"));
     assert!(!is_two_way_tool("look_panel"));
-    let graph = json!({"stages": [
-        {"tools": ["read_file", "items__find_items", "items__propose_create"]},
-        {"tools": ["items__find_items", "items__read_item", 7]},
-        {"mode": "output"},
-    ]});
-    let allow = launch_allows(&graph, vec!["write_file".into(), "items__read_item".into()]);
-    assert_eq!(
-        allow,
-        ["write_file", "items__read_item", "items__find_items"]
-    );
-    assert_eq!(launch_allows(&json!({}), Vec::new()), Vec::<String>::new());
-}
-
-#[test]
-fn a_store_write_or_the_look_goes_unasked_only_where_the_graph_allows_it() {
-    let graph = json!({
-        "tool_permissions": {
-            "items__write_panel_spec": "allow",
-            "items__look_panel": "allow",
-            "items__propose_create": "ask",
-            "read_file": "allow",
-        },
-        "stages": [
-            // A fan-out worker that writes panels.
-            {"tools": ["items__write_panel_spec", "items__look_panel", "items__propose_create", "read_file"]},
-            // A stage's own word wins over the graph's.
-            {"tools": ["items__propose_link", "items__write_panel_spec"],
-             "tool_permissions": {"items__propose_link": "allow"}},
-            {"tools": ["items__propose_set_field"], "tool_permissions": {"items__propose_set_field": "ask"}},
-        ],
-    });
-    let allow = launch_allows(&graph, Vec::new());
-    assert_eq!(
-        allow,
-        [
-            "items__write_panel_spec",
-            "items__look_panel",
-            "items__propose_link"
-        ]
-    );
 }

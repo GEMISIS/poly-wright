@@ -270,9 +270,9 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
         json!(["read_file", "items__find_items"])
     );
     assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 9);
-    // A second server goes beside the first.
+    // Attached again, the server takes the place of the one before.
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
-    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
+    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 1);
     assert_eq!(tool_specs(Access::Slice).len(), 10);
 }
 
@@ -1391,7 +1391,7 @@ fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_
         run: "r".to_owned(),
     };
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Design);
-    let allow = launch_allows(&graph, Vec::new());
+    let allow = crate::launch_allow::launch_allows(&graph, Vec::new(), Path::new("/bin/pw"));
     let allows = |tool: &str| allow.iter().any(|allowed| allowed == tool);
     // The fan-out worker's write, and the plan's way to plan nothing, which
     // the graph allows; the reads, the validator among them.

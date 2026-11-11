@@ -183,8 +183,11 @@ pub fn message_attachments(attachments: &[TaskAttachment]) -> Result<Vec<Value>,
 /// Only a user who chose to let agents run commands without asking gets
 /// `unattended: { all: true }`, which waives every prompt, the shell's
 /// included. Otherwise an unattended task allows just the file writers
-/// ([`UNATTENDED_TOOLS`]), and any task the tools its request names in
-/// `allow`, which the user already confirmed.
+/// (`write_file` and `edit_file`), and any task the tools its request
+/// names in `allow`: ones the user already confirmed, and PolyWright's own
+/// MCP tools its graph lets go without asking, which only the launch can
+/// let through (Leviath lets a graph's `tool_permissions` only tighten an
+/// MCP tool's ask).
 pub fn launch(request: &TaskRequest) -> Option<Value> {
     if request.run_without_asking {
         return Some(json!({ "unattended": { "all": true } }));

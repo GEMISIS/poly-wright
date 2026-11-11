@@ -554,7 +554,8 @@ impl Service {
             live.blueprint = Some(planned);
         }
         self.note_output(&task, &graph);
-        let allow = crate::context_mcp::launch_allows(&graph, allow);
+        let program = crate::context_mcp::own_program();
+        let allow = crate::launch_allow::launch_allows(&graph, allow, &program);
         let request = TaskRequest {
             task: task.clone(),
             specialist: args.specialist,
