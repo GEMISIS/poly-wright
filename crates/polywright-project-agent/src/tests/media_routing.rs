@@ -1003,6 +1003,7 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
                 }),
             )]),
             reply("Waiting."),
+            reply("Told them."),
         ])
         .settings(at(AutonomyLevel::Autonomous));
         let mut narrator = agent("narrator", &[], &[], "muse-spark-1.3");
@@ -1062,10 +1063,23 @@ fn a_held_dispatch_waits_again_for_its_next_stage_or_says_why_it_cannot_run() {
                 assert_eq!(offer.provider.id, "voices");
             }
             true => {
+                // Its call heard it was held; why it cannot run comes later.
                 let (text, is_error) = call_result(&mut h, "Waiting.", "d");
-                assert!(is_error);
+                assert!(!is_error);
+                assert!(text.starts_with("Held: "), "{text}");
+                h.message(
+                    "the reply",
+                    &|c| matches!(c, MessageContent::Text { text: t } if t == "Told them."),
+                );
+                let request = h.rig.reasoner.requests().last().unwrap().clone();
+                let polywright_backend::TurnItem::User { text, .. } = last_item(&request) else {
+                    unreachable!("{request:?}")
+                };
                 assert!(
-                    text.starts_with("PolyWright couldn't read this project's kinds"),
+                    text.starts_with(
+                        "About “Narrate the mesh report”, which waited for a model: PolyWright \
+                         couldn't read this project's kinds"
+                    ),
                     "{text}"
                 );
             }
