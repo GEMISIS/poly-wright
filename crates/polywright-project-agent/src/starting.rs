@@ -64,6 +64,11 @@ use crate::service::{Service, State};
 use crate::specialists::{creator_task, describe_kinds, describe_needs};
 use crate::tasks::{After, Caller};
 
+mod standing;
+
+pub(crate) use standing::accepted_work;
+use standing::{NOT_AVAILABLE, Standing, workflow_now};
+
 /// What the creator is told when its proposal can't be set up as it is.
 pub(crate) const FIX_PROPOSAL: &str =
     "PolyWright can't set this proposal up as it is. Fix these, then call propose_project again:";
@@ -485,13 +490,19 @@ impl Service {
                 .unwrap_or_default();
             let _ = write!(text, "\n- {} fields: {fields}", kind.id);
         }
-        let mut agents: Vec<String> = self
-            .project_specialists()
+        let saved = self.project_specialists();
+        let mut agents: Vec<String> = saved
             .iter()
             .filter(|known| !known.consumes.is_empty() || !known.produces.is_empty())
             .map(|known| agent_line(&known.id, &known.name, &known.consumes, &known.produces, ""))
             .collect();
-        agents.extend(starting.values().map(|agent| {
+        // An agent is saved before it leaves `starting`
+        // ([`Service::answer_design`]): in between, it is listed once, as
+        // saved.
+        let unsaved = starting
+            .values()
+            .filter(|agent| !saved.iter().any(|known| known.id == agent.id));
+        agents.extend(unsaved.map(|agent| {
             let note = format!(" ({BEING_SET_UP})");
             agent_line(
                 &agent.id,
@@ -508,11 +519,13 @@ impl Service {
     }
 
     /// The panel designer's `workflow` input: the workflow the user
-    /// accepted while the project is being set up, otherwise what its
-    /// agents make from what.
+    /// accepted while the project is being set up, each agent as it stands
+    /// now ([`standing::workflow_now`]), otherwise what its agents make
+    /// from what.
     pub(crate) fn workflow_input(&self) -> String {
         let record = self.creation_record().filter(|record| !record.finished);
-        if let Some(workflow) = record.and_then(|record| record.workflow) {
+        let accepted = record.and_then(|record| workflow_now(&record).or(record.workflow));
+        if let Some(workflow) = accepted {
             return workflow;
         }
         let steps: Vec<String> = self
@@ -1014,11 +1027,20 @@ fn kind_words(kind: &ProposedKind) -> String {
 /// `steps` in words, one a line: "- draw each frame: character -> shot, by
 /// the agent frame-artist".
 pub(crate) fn steps_words(steps: &[WorkflowStep]) -> String {
+    steps_standing(steps, &|_| Standing::SettingUp)
+}
+
+/// [`steps_words`], a step by an agent whose setup failed (as `standing`
+/// says) marked as not available, so no panel offers it.
+fn steps_standing(steps: &[WorkflowStep], standing: &dyn Fn(&str) -> Standing) -> String {
     let lines: Vec<String> = steps
         .iter()
         .map(|step| {
             let who = step.who.trim();
             let by = match step.by {
+                StepBy::Agent if standing(who) == Standing::Failed => {
+                    format!("by the agent {who} ({NOT_AVAILABLE})")
+                }
                 StepBy::Agent => format!("by the agent {who}"),
                 StepBy::ProjectAgent => "by the Project Agent".to_string(),
                 StepBy::Command => format!("by a command: {who}"),
@@ -1032,18 +1054,36 @@ pub(crate) fn steps_words(steps: &[WorkflowStep]) -> String {
     lines.join("\n")
 }
 
-/// The workflow the user accepted, with the agents it sets up, as the
-/// panel designer's `workflow` input; `None` when it has neither.
+/// The workflow the user accepted, with the agents it sets up, each still
+/// being set up, as the record keeps it in words; `None` when it has
+/// neither. The panel designer's `workflow` input says how each stands when
+/// it is read ([`standing::workflow_now`]).
 pub(crate) fn workflow_words(args: &ProposeProjectArgs) -> Option<String> {
-    if args.workflow.is_empty() && args.agents.is_empty() {
+    work_words(&args.workflow, &args.agents, &|_| Standing::SettingUp)
+}
+
+/// `steps` and `agents` in words, each agent as `standing` says, by its id:
+/// a made one plainly, one whose setup failed as not available, and one
+/// still being set up as such; `None` when there is neither.
+fn work_words(
+    steps: &[WorkflowStep],
+    agents: &[ProposedAgent],
+    standing: &dyn Fn(&str) -> Standing,
+) -> Option<String> {
+    if steps.is_empty() && agents.is_empty() {
         return None;
     }
     let mut text = String::new();
-    if !args.workflow.is_empty() {
-        text.push_str(&steps_words(&args.workflow));
+    if !steps.is_empty() {
+        text.push_str(&steps_standing(steps, standing));
     }
-    for agent in &args.agents {
-        let note = format!(" ({BEING_SET_UP}): {}", agent.purpose.trim());
+    for agent in agents {
+        let purpose = agent.purpose.trim();
+        let note = match standing(&agent.id) {
+            Standing::Made => format!(": {purpose}"),
+            Standing::Failed => format!(" ({NOT_AVAILABLE}): {purpose}"),
+            Standing::SettingUp => format!(" ({BEING_SET_UP}): {purpose}"),
+        };
         let line = agent_line(
             &agent.id,
             &agent.name,

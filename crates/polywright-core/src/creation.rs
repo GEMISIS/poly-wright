@@ -313,6 +313,16 @@ pub struct CreationRecord {
     /// agents it sets up, in words: the panel designer plans from it while
     /// setting up runs.
     pub workflow: Option<String>,
+    /// The work the accepted proposal set out, as the Project Creator wrote
+    /// it: its workflow steps and the agents it sets up. The panel
+    /// designer's `workflow` input is built from it when it is read, with
+    /// each agent as [`Self::agents`] has it then: the designer starts only
+    /// once the agents are made or failed, and [`Self::workflow`] says each
+    /// is still being set up, so a designer reading them planned buttons
+    /// for an agent that had failed (issue #215). None in a record written
+    /// before 2026-11-11, which has only those words.
+    #[serde(default)]
+    pub accepted: Option<serde_json::Value>,
     /// The live view the accepted proposal asked for, until the coder that
     /// adds the app's client has started.
     pub live_view: Option<String>,

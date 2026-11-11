@@ -327,10 +327,34 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
     assert!(!kinds.contains("(being set up)"), "{kinds}");
     let workflow = input(designer, "workflow");
     assert!(workflow.contains("- export the cut: timeline -> timeline, by a command: ffmpeg"));
-    assert!(workflow.contains(
-        "- drafter (Drafter): consumes shot; produces clip (its video) (being set up): Drafts \
-         each clip."
-    ));
+    // The agents in the workflow stand as they do now: the one made plainly,
+    // the ones that failed as not available, with the steps they were to do.
+    assert!(
+        workflow.contains(
+            "- storyboard-artist (Storyboard artist): consumes character; produces shot (its \
+             frame): Draws each shot's frame."
+        ),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains(
+            "- drafter (Drafter): consumes shot; produces clip (its video) (not available: its \
+             setup failed): Drafts each clip."
+        ),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains(
+            "- draft each clip: shot -> clip, by the agent drafter (not available: its setup \
+             failed)"
+        ),
+        "{workflow}"
+    );
+    assert!(
+        workflow.contains("- draw each shot: character -> shot, by the agent storyboard-artist\n"),
+        "{workflow}"
+    );
+    assert!(!workflow.contains("being set up"), "{workflow}");
     assert!(input(designer, "scope").contains("at most 6"));
     h.stop();
 }

@@ -145,6 +145,36 @@ fn the_panel_designer_plans_from_the_jobs_and_says_which_each_panel_covers() {
 }
 
 #[test]
+fn the_panel_designer_starts_no_agent_whose_setup_failed() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    // The project agent's `workflow` and `kinds` inputs mark such an agent
+    // "(not available: its setup failed)": the plan gives it no button and
+    // no status view, and its brief says why.
+    let plan = prompt_words(designer_stage(graph, "plan"));
+    for phrase in [
+        "An agent `kinds` or `workflow` marks \"(being set up)\" is still being designed: \
+         plan its buttons as for any agent.",
+        "One marked \"(not available: its setup failed)\" does not exist",
+        "plan no button and no status view for it, nor for a step it was to do.",
+        "its brief names the agent as not available, with why",
+    ] {
+        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
+    }
+    // The writer leaves its button out where the panel shows it, and
+    // reports it as left out.
+    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
+    for phrase in [
+        "When the brief names an agent as not available, its setup having failed, the panel \
+         gets no button (ctl.invoke) and no view.agent_status for it",
+        "say so in the caption of the table that lists its items",
+        "add it to left_out, what being the agent's id.",
+    ] {
+        assert!(writer.contains(phrase), "{phrase:?} in {writer}");
+    }
+}
+
+#[test]
 fn the_model_s_schema_matches_its_type_and_its_stages_are_held_to_the_check() {
     use polywright_backend::tools::ModelDesigned;
     let designer = &catalog().model_designer;

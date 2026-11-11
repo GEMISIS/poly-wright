@@ -48,7 +48,7 @@ use crate::conversation::{Purpose, new_message};
 use crate::generate::{Designer, Generation, NO_PANELS_MADE, starting_request};
 use crate::service::{Service, State};
 use crate::setup_agents::STILL_SETTING_UP;
-use crate::starting::{FIX_PROPOSAL, workflow_words};
+use crate::starting::{FIX_PROPOSAL, accepted_work, workflow_words};
 use crate::turn::conversation;
 
 /// The specialist that sets a new project up.
@@ -189,6 +189,7 @@ impl Service {
         let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
         record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args);
+        record.accepted = accepted_work(&proposal.args);
         record.jobs_first = self.jobs_first();
         record.live_view = Some(proposal.args.live_view.trim().to_string())
             .filter(|view| scaffolds && !view.is_empty());

@@ -254,6 +254,47 @@ fn a_designer_is_given_its_scope_and_its_storage() {
 }
 
 #[test]
+fn a_designer_while_setting_up_hears_how_each_agent_stands_now() {
+    use polywright_core::creation::{AgentOutcome, CreationRecord, SetupAgent};
+    let unit = Rig::new(Vec::new()).unit();
+    let args = serde_json::from_value(json!({
+        "name": "n", "description": "d", "kind": "k", "rationale": "r",
+        "workflow": [{"step": "score", "by": "agent", "who": "composer"}],
+        "agents": [{"id": "composer", "name": "Composer", "purpose": "Scores.", "why": "w"}]
+    }))
+    .unwrap();
+    let mut record = CreationRecord::started(
+        polywright_core::conversation::CreatorMode::NewProject,
+        "n",
+        &ConversationId("c".to_string()),
+        "p",
+    );
+    record.workflow = crate::starting::workflow_words(&args);
+    record.accepted = crate::starting::accepted_work(&args);
+    let failed = SetupAgent {
+        name: "Composer".to_string(),
+        proposal: json!(null),
+        outcome: AgentOutcome::Failed("no model".to_string()),
+    };
+    record.agents.insert("composer".to_string(), failed);
+    unit.service.begin_record(record);
+    // The designer the gap review sends back is launched the same way:
+    // its `workflow` is the one the project's other readers get.
+    let mut designer = launch(PANEL_DESIGNER);
+    unit.service.designer_inputs(&mut designer);
+    let workflow = &designer.context[4].1;
+    assert_eq!(workflow, &unit.service.workflow_input());
+    assert!(
+        workflow.starts_with(
+            "- score:  -> , by the agent composer (not available: its setup failed)\n- \
+             composer (Composer)"
+        ),
+        "{workflow}"
+    );
+    assert!(!workflow.contains("being set up"), "{workflow}");
+}
+
+#[test]
 fn setting_up_a_designer_is_told_the_commands_made_items_first() {
     let unit = Rig::new(Vec::new()).unit();
     unit.service
