@@ -386,7 +386,7 @@ fn live_run_6_s_tile_task_draws_each_tile_and_no_character_sheet() {
     let plan = stage(&graph, "plan")["system_prompt"].as_str().unwrap();
     for rule in [
         "never name, list or count the pieces",
-        "Begin each piece's region with its name, a colon and `fill.` or `subject.`",
+        "beginning it as given here: piece_1: `grass`, a colon and `fill.` or `subject.`;",
         "Never put a frame, border, margin or outline around a whole picture",
         "Never write to the alone_ regions",
     ] {
@@ -601,4 +601,152 @@ fn a_still_picture_part_has_no_pieces_and_a_part_with_no_contract_none_either() 
     let at = (&hop_catalog(), Some(&aim), Some(&odd));
     let refused = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert!(refused.unwrap_err().to_string().contains("/width"));
+}
+
+/// The pond set's sheet of `tiles`, each a name, a shape and a look.
+fn described_set(tiles: &[(&str, &str, &str)]) -> PiecesJob {
+    let mut set = item("tileset/pond-tiles");
+    let tiles: Vec<Value> = tiles
+        .iter()
+        .map(|(name, shape, look)| json!({"name": name, "shape": shape, "look": look}))
+        .collect();
+    set.fields.insert("tiles".to_owned(), json!(tiles));
+    sheet_job(&sheet_catalog(SHEET), &set).unwrap().unwrap()
+}
+
+/// The `draw` edge out of the plan.
+fn draw_edge(graph: &Value) -> &Value {
+    let mut edges = graph["edges"].as_array().unwrap().iter();
+    edges.find(|edge| edge["name"] == "draw").unwrap()
+}
+
+/// The plan stage of `job`'s graph, and its prompt.
+fn plan_of(job: &PiecesJob) -> (Value, String) {
+    let graph = graph(&sprite_artist_graph(), job).unwrap();
+    let plan = stage(&graph, "plan").clone();
+    let prompt = plan["system_prompt"].as_str().unwrap().to_owned();
+    (plan, prompt)
+}
+
+#[test]
+fn a_plan_whose_pieces_the_spec_describes_writes_the_brief_alone() {
+    // The live run of 2026-11-10: a spec-first plan named, shaped and
+    // described the set's 24 tiles for $0.02, then the draw's plan wrote
+    // all 24 regions again for 321 s and $0.58.
+    let job = described_set(&[
+        ("grass-top", "fill", "bright green grass"),
+        ("dirt", "fill", "packed brown earth"),
+        ("leaf", "subject", "a small green leaf"),
+    ]);
+    let graph = graph(&sprite_artist_graph(), &job).unwrap();
+    let plan = stage(&graph, "plan");
+    let prompt = plan["system_prompt"].as_str().unwrap();
+    for said in [
+        "Write to `brief` with context_write the look every piece shares",
+        "The item's spec already describes every piece (piece_1, piece_2, piece_3), each \
+         in its own region: never write to or rewrite those regions.",
+        "You are done when `brief` is written.",
+    ] {
+        assert!(prompt.contains(said), "{said}: {prompt}");
+    }
+    assert!(!prompt.contains("Then write to"), "{prompt}");
+    // It still reads the project for its style, with turns for a couple
+    // of reads, the write and the gate's retries.
+    assert_eq!(plan["max_iterations"], BRIEF_ONLY_TURNS);
+    assert_eq!(BRIEF_ONLY_TURNS, 6);
+    assert_eq!(
+        plan["tools"],
+        json!(["read_file", "read_files", "list_dir", "context_write"])
+    );
+    let draw = draw_edge(&graph);
+    assert_eq!(draw["hint"], "The brief is written");
+    assert_eq!(
+        draw["gate"],
+        json!({"require_region_updated": "brief",
+               "message": "Write the brief (context_write to brief) first.",
+               "max_attempts": 2})
+    );
+    // The seeded regions carry each piece's look for its picture model.
+    let sent = inputs(&job);
+    let dirt = sent.iter().find(|(name, _)| name == "piece_2").unwrap();
+    assert!(dirt.1.ends_with("it looks like this: packed brown earth"));
+    // And Leviath takes the plan as it is sent.
+    let mut sent = graph.clone();
+    sent["layout"]["total_budget_tokens"] = json!(100_000);
+    crate::context_mcp::unmark(&mut sent);
+    let parsed: leviath_runtime::spec::graph::RunGraph =
+        serde_json::from_value(sent).expect("Leviath reads the graph");
+    let root = leviath_runtime::spec::issues::SpecPath::root();
+    assert!(parsed.validate(&root.field("graph")).is_ok());
+}
+
+#[test]
+fn a_plan_writes_only_the_undescribed_pieces_and_keeps_their_spec_shapes() {
+    // A look of spaces is no look; a shape the spec gives is stated, so
+    // the region never contradicts `alone_n`'s "It is a fill".
+    let job = described_set(&[
+        ("grass-top", "fill", "bright green grass"),
+        ("dirt", "fill", "   "),
+        ("leaf", "subject", ""),
+    ]);
+    let graph = graph(&sprite_artist_graph(), &job).unwrap();
+    let plan = stage(&graph, "plan");
+    let prompt = plan["system_prompt"].as_str().unwrap();
+    let open = "Then write to the region of each piece the item's spec leaves undescribed \
+                what that piece alone shows, in a sentence or two, beginning it as given \
+                here: piece_2: `dirt`, a colon and `fill.`; piece_3: `leaf`, a colon and \
+                `subject.`.";
+    let kept = "The item's spec already describes the other pieces (piece_1), each in its \
+                own region: never write to or rewrite those regions.";
+    for said in [
+        open,
+        kept,
+        "A shape given here is the spec's: keep it.",
+        "You are done when `brief` and each undescribed piece's region are written.",
+    ] {
+        assert!(prompt.contains(said), "{said}: {prompt}");
+    }
+    // The open pieces come first, so "the other pieces" reads.
+    assert!(prompt.find(open) < prompt.find(kept));
+    assert_eq!(plan["max_iterations"], 10);
+    let draw = draw_edge(&graph);
+    assert_eq!(
+        draw["hint"],
+        "The brief and the open pieces' regions are written"
+    );
+    assert_eq!(draw["gate"]["require_region_updated"], "brief");
+    let sent = inputs(&job);
+    let dirt = sent.iter().find(|(name, _)| name == "piece_2").unwrap();
+    assert!(
+        dirt.1.ends_with("draw it as the task describes it."),
+        "{}",
+        dirt.1
+    );
+}
+
+#[test]
+fn a_set_of_named_pictures_its_spec_describes_writes_the_brief_alone_too() {
+    // An `image@1` piece has no shape in its contract: a look is all a
+    // spec can give it, and is enough.
+    let mut job = planned_n(2);
+    for piece in &mut job.pieces {
+        piece.look = format!("a {} card", piece.name.as_deref().unwrap());
+    }
+    let (plan, prompt) = plan_of(&job);
+    assert_eq!(plan["max_iterations"], BRIEF_ONLY_TURNS);
+    assert!(!prompt.contains("Then write to"), "{prompt}");
+    // Without looks, each is the plan's to describe and to shape, and a
+    // piece the item doesn't name is begun with the name the plan gives.
+    let mut bare = planned_n(2);
+    bare.pieces[1].name = None;
+    let (plan, prompt) = plan_of(&bare);
+    assert!(!prompt.contains("already describes"), "{prompt}");
+    assert!(
+        prompt.contains(
+            "piece_1: `grass`, a colon and `fill.` or `subject.`; piece_2: its name, a colon \
+             and `fill.` or `subject.`."
+        ),
+        "{prompt}"
+    );
+    assert_eq!(plan["max_iterations"], 10);
 }

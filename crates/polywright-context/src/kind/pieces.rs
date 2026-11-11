@@ -100,6 +100,27 @@ pub struct Piece {
     pub look: String,
 }
 
+impl Piece {
+    /// The look its spec gives it, when it gives one: a look of nothing
+    /// but spaces is none.
+    #[must_use]
+    pub fn given_look(&self) -> Option<&str> {
+        Some(self.look.trim()).filter(|look| !look.is_empty())
+    }
+
+    /// Whether its spec describes it fully, so a plan has nothing to say
+    /// of it: it gives a look. A shape the spec gives is told to the
+    /// picture model by [`PiecesJob::alone`]; an `image@1` piece's
+    /// contract has no shape, and the picture is cut as what it shows.
+    /// The live run of 2026-11-10 planned a tile set's 24 tiles, looks
+    /// and shapes, for $0.02, and its draw's plan then wrote all 24 again
+    /// for $0.58.
+    #[must_use]
+    pub fn described(&self) -> bool {
+        self.given_look().is_some()
+    }
+}
+
 /// Making some of a part's pieces.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PiecesJob {
@@ -252,7 +273,7 @@ impl PiecesJob {
         let told = match piece.shape {
             Some(shape) => format!("It is a {}. ", shape.word()),
             None => format!(
-                "Its words below say whether it is a {} or a {}. ",
+                "Draw it as a {} or a {}, whichever its words below describe. ",
                 PieceShape::Fill.word(),
                 PieceShape::Subject.word()
             ),
@@ -292,11 +313,11 @@ impl PiecesJob {
             );
         }
         for piece in &self.pieces {
-            let what = match (piece.shape, piece.look.is_empty()) {
-                (Some(shape), true) => format!(", a {}", shape.word()),
-                (Some(shape), false) => format!(", a {}: {}", shape.word(), piece.look),
-                (None, true) => String::new(),
-                (None, false) => format!(": {}", piece.look),
+            let what = match (piece.shape, piece.given_look()) {
+                (Some(shape), None) => format!(", a {}", shape.word()),
+                (Some(shape), Some(look)) => format!(", a {}: {look}", shape.word()),
+                (None, None) => String::new(),
+                (None, Some(look)) => format!(": {look}"),
             };
             let _ = writeln!(
                 text,
