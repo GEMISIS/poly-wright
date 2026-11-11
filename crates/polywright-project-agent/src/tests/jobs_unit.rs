@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use chrono::Utc;
+use polywright_backend::AgentCatalog;
 use polywright_context::testing::Seed;
 use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::creation::{CreationRecord, JOBS_TASK};
@@ -73,8 +74,13 @@ fn record(mode: CreatorMode, done: &[CreationStep]) -> CreationRecord {
 
 /// `rig`'s service, setting up as `record` says, with its conversation
 /// open.
-fn unit(mut rig: Rig, record: Option<CreationRecord>) -> Unit {
-    rig.catalog = jobs_catalog();
+fn unit(rig: Rig, record: Option<CreationRecord>) -> Unit {
+    unit_with(rig, record, jobs_catalog())
+}
+
+/// [`unit`], with `catalog`.
+fn unit_with(mut rig: Rig, record: Option<CreationRecord>, catalog: AgentCatalog) -> Unit {
+    rig.catalog = catalog;
     let unit = rig.unit();
     if let Some(record) = record {
         unit.service.begin_record(record);
@@ -86,13 +92,9 @@ fn unit(mut rig: Rig, record: Option<CreationRecord>) -> Unit {
 
 /// [`unit`], with the panel designer in its catalog.
 fn with_panel_designer(record: CreationRecord) -> Unit {
-    let mut rig = Rig::new(Vec::new());
-    rig.catalog = jobs_catalog();
-    let unit = super::designer::with_designer(rig).unit();
-    unit.service.begin_record(record);
-    let fresh = unit.service.fresh(&home(), ConversationKind::ProjectAgent);
-    unit.service.state().conversations.insert(home(), fresh);
-    unit
+    let mut catalog = jobs_catalog();
+    catalog.specialists.push(super::designer::designer());
+    unit_with(Rig::new(Vec::new()), Some(record), catalog)
 }
 
 /// The news of each step among `events`, in order.
@@ -196,7 +198,7 @@ fn every_step_that_cannot_start_says_so_and_setting_up_still_ends() {
 #[test]
 fn the_panels_wait_for_the_agents_and_the_last_one_s_end_starts_them() {
     use crate::setup_flow::AWAITING_AGENTS;
-    use polywright_core::creation::{AgentOutcome, SetupAgent};
+    use polywright_core::creation::AgentOutcome;
     // In the live run of 2026-11-11 the panel designer started before any
     // agent was saved, and every agent button it wrote was rejected.
     let done = [
@@ -204,27 +206,14 @@ fn the_panels_wait_for_the_agents_and_the_last_one_s_end_starts_them() {
         CreationStep::Scaffold,
         CreationStep::Jobs,
     ];
-    let panels = |events: &[Event]| -> Vec<StepState> {
-        steps(events)
-            .into_iter()
-            .filter(|(step, _)| *step == CreationStep::Panels)
-            .map(|(_, state)| state)
-            .collect()
-    };
     let ends = [
         AgentOutcome::Made,
         AgentOutcome::Failed("its design failed".to_string()),
     ];
     for end in ends {
         let mut designing = record(CreatorMode::NewProject, &done);
-        designing.agents.insert(
-            "composer".to_string(),
-            SetupAgent {
-                name: "Composer".to_string(),
-                proposal: serde_json::Value::Null,
-                outcome: AgentOutcome::Designing,
-            },
-        );
+        let kept = setup_agent("Composer", AgentOutcome::Designing);
+        designing.agents.insert("composer".to_string(), kept);
         let unit = with_panel_designer(designing);
         unit.service.advance_setup();
         // Carrying on again while it waits says nothing more.
@@ -242,6 +231,105 @@ fn the_panels_wait_for_the_agents_and_the_last_one_s_end_starts_them() {
     let unit = with_panel_designer(record(CreatorMode::NewProject, &done));
     unit.service.advance_setup();
     assert_eq!(panels(&unit.events()), [StepState::Running]);
+}
+
+/// The Panels step's news among `events`, in order.
+fn panels(events: &[Event]) -> Vec<StepState> {
+    steps(events)
+        .into_iter()
+        .filter(|(step, _)| *step == CreationStep::Panels)
+        .map(|(_, state)| state)
+        .collect()
+}
+
+/// An agent setting up keeps, by name and outcome.
+fn setup_agent(
+    name: &str,
+    outcome: polywright_core::creation::AgentOutcome,
+) -> polywright_core::creation::SetupAgent {
+    polywright_core::creation::SetupAgent {
+        name: name.to_string(),
+        proposal: serde_json::Value::Null,
+        outcome,
+    }
+}
+
+#[test]
+fn the_panels_wait_for_every_design_the_user_is_to_ok_and_the_last_ok_starts_them() {
+    use polywright_core::creation::AgentOutcome;
+    // A design waiting for the user's OK is no saved agent either: a
+    // button naming it would be rejected.
+    let done = [
+        CreationStep::SaveConfig,
+        CreationStep::Scaffold,
+        CreationStep::Jobs,
+    ];
+    let mut awaiting = record(CreatorMode::NewProject, &done);
+    let artist_id = artist().id;
+    for (id, name) in [
+        (artist_id.as_str(), "Storyboard artist"),
+        ("coder", "Coder"),
+    ] {
+        let kept = setup_agent(name, AgentOutcome::AwaitingApproval);
+        awaiting.agents.insert(id.to_string(), kept);
+    }
+    let unit = with_panel_designer(awaiting);
+    unit.service.advance_setup();
+    assert_eq!(panels(&unit.events()), [StepState::Pending], "no designer");
+    // The first OK leaves one design waiting.
+    unit.service.agent_came_out("coder", AgentOutcome::Made);
+    assert!(panels(&unit.events()).is_empty(), "still waiting");
+    // Accepting the last design saves it, and its creator's end starts the
+    // panel designer.
+    unit.rig.store.inner.save_specialist(&artist()).unwrap();
+    let brief: polywright_backend::tools::ProposedAgent = serde_json::from_value(
+        json!({"id": artist_id, "name": "Storyboard artist", "purpose": "p", "why": "w"}),
+    )
+    .unwrap();
+    unit.service
+        .starting_agent_ended(&brief, "Saved it.", false);
+    assert_eq!(panels(&unit.events()), [StepState::Running]);
+}
+
+#[test]
+fn panels_planned_straight_from_the_design_wait_for_the_agents_too() {
+    use crate::generate::{Designer, Generation};
+    use polywright_core::creation::AgentOutcome;
+    let mut designing = record(CreatorMode::NewProject, &[CreationStep::Scaffold]);
+    designing.jobs_first = false;
+    let kept = setup_agent("Composer", AgentOutcome::Designing);
+    designing.agents.insert("composer".to_string(), kept);
+    let mut catalog = catalog();
+    catalog.specialists.push(super::designer::designer());
+    let unit = unit_with(Rig::new(Vec::new()), Some(designing), catalog);
+    let waiting = Generation {
+        designer: Designer::Waiting("panels".to_string()),
+    };
+    let generation = |unit: &Unit| {
+        let mut state = unit.service.state();
+        let known = state.conversations.get_mut(&home()).unwrap();
+        known.generation.clone()
+    };
+    unit.service
+        .state()
+        .conversations
+        .get_mut(&home())
+        .unwrap()
+        .generation = Some(waiting.clone());
+    unit.service.start_designer(&home());
+    assert_eq!(panels(&unit.events()), [StepState::Pending]);
+    assert_eq!(generation(&unit), Some(waiting), "it keeps waiting");
+    // The last agent's end starts it.
+    unit.service.agent_came_out("composer", AgentOutcome::Made);
+    assert_eq!(panels(&unit.events()), [StepState::Running]);
+    // Held back, a designer that doesn't wait says nothing.
+    let mut held = record(CreatorMode::NewProject, &[CreationStep::Scaffold]);
+    held.jobs_first = false;
+    let kept = setup_agent("Composer", AgentOutcome::Designing);
+    held.agents.insert("composer".to_string(), kept);
+    unit.service.begin_record(held);
+    unit.service.start_designer(&home());
+    assert!(panels(&unit.events()).is_empty());
 }
 
 #[test]

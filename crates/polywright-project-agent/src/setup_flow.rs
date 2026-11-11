@@ -13,19 +13,29 @@
 //!    so a project with a scaffold has them worked out beside the
 //!    scaffolder, as soon as its model is approved.
 //! 2. **Panels** ([`CreationStep::Panels`]): the panel designer, planning
-//!    from the jobs and the real items (its `jobs` input). It waits for
-//!    the agents the proposal names, made or not ([`AWAITING_AGENTS`]):
-//!    the last one's end starts it ([`crate::setup_agents`]).
+//!    from the jobs and the real items (its `jobs` input). It waits until
+//!    every agent the proposal names is made or could not be, a design
+//!    waiting for the user's OK included ([`panels_wait`], said on the
+//!    step as [`AWAITING_AGENTS`]): the last agent's end, or the user's OK
+//!    on the last design, starts it ([`crate::setup_agents`]).
 //! 3. **Gap review** ([`CreationStep::GapReview`], [`crate::gaps`]).
 //!
 //! A catalog with no job deriver sets projects up as before, panels
-//! straight from the design.
+//! straight from the design, and its panels wait for the agents the same
+//! way ([`Service::start_designer`]).
+//!
+//! The panels wait because a button or a status view naming an agent not
+//! saved yet is rejected. In the live setup run of 2026-11-11 (a Godot
+//! scaffold on OpenRouter) the panel designer started a minute and a half
+//! before the first agent was saved, every agent button it wrote was
+//! rejected ("No agent named composer exists in the project"), and the gap
+//! review then reported a missing button for each of the six agents.
 
 use std::sync::{Arc, PoisonError};
 
 use polywright_backend::SpecialistDefinition;
 use polywright_backend::tools::DispatchArgs;
-use polywright_core::creation::{CreationRecord, JOBS_TASK};
+use polywright_core::creation::{CreationRecord, JOBS_TASK, PANELS_TASK};
 use polywright_core::jobs::{Jobs, JobsDerived, Seen};
 use polywright_core::task::{TaskRecord, TaskStatus};
 use polywright_core::worker::{CreationStep, Event, StepState};
@@ -67,21 +77,14 @@ pub(crate) fn next(record: &CreationRecord) -> Next {
             false => Next::DeriveJobs,
         };
     }
-    // The panels wait for the agents: a button or a status view naming
-    // one still being designed is rejected, since no agent of that name
-    // exists yet. In the live setup run of 2026-11-11 (a Godot scaffold on
-    // OpenRouter) the panel designer started a minute and a half before
-    // the first agent was saved, every agent button it wrote was rejected
-    // ("No agent named composer exists in the project"), and the gap
-    // review then reported a missing button for each of the six agents.
     if pending(CreationStep::Panels) {
-        return match record.agents_over() {
-            true => Next::Panels,
-            false => Next::AwaitAgents,
+        return match panels_wait(record) {
+            true => Next::AwaitAgents,
+            false => Next::Panels,
         };
     }
-    // The gap review waits for the agents too: one still being designed
-    // (tried again after the panels) would have no panel planned for it.
+    // The gap review waits for an agent still being designed (one tried
+    // again after the panels): it would have no panel planned for it.
     if pending(CreationStep::GapReview) {
         return match record.agents_over() {
             true => Next::Review,
@@ -89,6 +92,23 @@ pub(crate) fn next(record: &CreationRecord) -> Next {
         };
     }
     Next::Finish
+}
+
+/// Whether the panels of `record`'s setup wait for its agents: not yet
+/// planned, nor started (no panel designer task recorded, the step not
+/// running), while an agent the proposal names is still being designed
+/// or its design waits for the user's OK. A step already started is never
+/// held back, so a failed agent tried again, or a restart, can't turn a
+/// running Panels row back into waiting.
+pub(crate) fn panels_wait(record: &CreationRecord) -> bool {
+    let started = record.task(PANELS_TASK).is_some()
+        || record
+            .step(CreationStep::Panels)
+            .is_some_and(|known| known.state == StepState::Running);
+    !record.finished
+        && !record.settled(CreationStep::Panels)
+        && !started
+        && !record.agents_settled()
 }
 
 /// What the job deriver is asked.
@@ -147,7 +167,7 @@ impl Service {
     }
 
     /// Say on the Panels step that it waits for the agents, once.
-    fn await_agents(&self, record: &CreationRecord) {
+    pub(crate) fn await_agents(&self, record: &CreationRecord) {
         let said = record.step(CreationStep::Panels).is_some_and(|known| {
             known.state == StepState::Pending && known.detail.as_deref() == Some(AWAITING_AGENTS)
         });

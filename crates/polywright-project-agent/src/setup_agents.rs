@@ -14,12 +14,14 @@
 //! it has the agent creator design that agent again from the proposal's
 //! same brief.
 //!
-//! The panels are planned only once the agents are over, so each agent
-//! they start exists ([`crate::setup_flow`]): the last agent's end starts
-//! the panel designer. Setting up is over only once its agents are
-//! ([`Service::finish_creation`] waits for them), and only then does the Project Agent's conversation say
-//! the project is set up ([`set_up_notice`]), naming each agent that could
-//! not be made. In the live setup run of 2026-11-10 (magic-demo) the
+//! The panels are planned only once every agent is made or could not be,
+//! so each agent they start exists ([`crate::setup_flow::panels_wait`]): a
+//! design waiting for the user's OK holds them too, and the last agent's
+//! end, or the user's OK on the last design, starts the panel designer.
+//! Setting up is over only once no agent is still being designed
+//! ([`Service::finish_creation`] waits for them), and only then does the
+//! Project Agent's conversation say the project is set up
+//! ([`set_up_notice`]), naming each agent that could not be made. In the live setup run of 2026-11-10 (magic-demo) the
 //! scaffolder's "magic-demo is set up" came while three of six agent
 //! creators were still running, the card showed every step done, and the
 //! three failures arrived afterwards as chat notices alone.
@@ -339,10 +341,12 @@ impl Service {
         }
     }
 
-    /// Every agent setting up designs is over, made or not: set up through
-    /// its jobs, carry on, which starts the panel designer when the panels
-    /// waited for the agents ([`crate::setup_flow::next`]); otherwise
-    /// finish setting up when the rest is.
+    /// Every agent setting up designs is over (made, could not be, or its
+    /// design waits for the user's OK): set up through its jobs, carry on,
+    /// which starts the panel designer once every agent is made or could
+    /// not be ([`crate::setup_flow::panels_wait`]); otherwise start the
+    /// panel designer the same way, or finish setting up once the panels
+    /// are over.
     fn agents_over(self: &Arc<Self>) {
         let Some(record) = self.creation_record() else {
             return;
@@ -350,9 +354,12 @@ impl Service {
         if record.jobs_first {
             return self.advance_setup();
         }
-        let panels = record.settled(CreationStep::Panels);
-        if let Some(home) = record.agent.filter(|_| panels) {
-            self.finish_creation(home);
+        let Some(home) = record.agent.clone() else {
+            return;
+        };
+        match record.settled(CreationStep::Panels) {
+            true => self.finish_creation(home),
+            false => self.start_designer(&home),
         }
     }
 
