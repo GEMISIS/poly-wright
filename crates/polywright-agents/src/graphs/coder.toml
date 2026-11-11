@@ -166,6 +166,10 @@ regions = [
     { name = "live_view_protocol", kind = "pinned", budget = "4%", volatility = "stable" },
     { name = "media", kind = "pinned", budget = "1%", volatility = "stable" },
     { name = "autonomy", kind = "pinned", budget = "1%", volatility = "stable" },
+    # The rules every stage follows and holds the others to, so review and
+    # the summary know each rule implement follows. PolyWright fills the
+    # literal when it embeds this graph.
+    { name = "rules", kind = "pinned", budget = "1%", volatility = "stable", seed = { literal = "" }, description = "The rules every stage of this run follows and holds the others to.", describe_in_prompt = true },
     { name = "items", kind = "pinned", budget = "3%", volatility = "stable", description = "The items this task works on. Their files are in `attachments`.", describe_in_prompt = true },
     { name = "panel", kind = "pinned", budget = "1%", volatility = "stable", description = "The panel the user started this task from, when they did.", describe_in_prompt = true },
     { name = "selection", kind = "pinned", budget = "1%", volatility = "stable", description = "The region of the item a panel's button was pressed on, when one was.", describe_in_prompt = true },
@@ -437,7 +441,9 @@ The task was agreed with the user. Do not renegotiate it or widen it: do the
 smallest change that meets `task` and every line of `acceptance`, within
 `constraints`. Where the task leaves a detail open, choose the reading that
 fits the existing code and conventions, and record the choice and why in the
-plan.
+plan. Plan what `rules` calls for too, and where `task` disagrees with
+`rules`, settle it here: ask, or decide by `rules` and record it under
+Decisions. The later stages cannot ask.
 
 Some choices are not yours to make. If doing the task would mean any of
 these one-way doors, do not plan around it:
@@ -555,10 +561,14 @@ then take the `blocked` edge so the summary asks the user.
 - Build in a scratch or out-of-tree folder when the tool allows it. A tool
   you run that leaves its cache or output in the project (an engine's
   import cache, a build folder) must have it listed in the project's
-  ignore file, whether or not the project uses git:
+  ignore file, whether or not the project uses git, as `rules` says:
   PolyWright's landing leaves out what it lists, and lands everything else. Add the tool's own
   standard entries (the ones its new-project command or its docs give) to
-  `.gitignore`, creating it when there is none, and say so in `changelog`.
+  `.gitignore`, creating it when there is none, and say so in `changelog`
+  and why in `decisions`.
+- Where `plan`, `task` and `rules` disagree on a choice that is easy to
+  undo, follow the order `rules` gives and record what you followed and
+  why in `decisions`.
 - A file you write only to check this change (a throwaway check script, a
   scratch build) goes in `.pw-scratch/`: PolyWright removes that folder
   before your change lands. A test the project keeps goes where its tests
@@ -887,7 +897,10 @@ check:
   exported: the engine's resource loader is the check), and input that
   overwrites motion an event just set (a hit's knockback).
 - A tool's cache or output that the change's runs left in the project is
-  listed in the project's ignore file.
+  listed in the project's ignore file. The change follows `rules` as well
+  as `plan`: what a rule there calls for is right even where `plan` or
+  `task` left it out, and is never a conflict; where they disagree, hold
+  it to the order `rules` gives and say in your verdict which and why.
 - Each tuned value is used for what its name says and nothing else: a
   field that describes the item's own media (a track's tempo or duration,
   a sound's length) used as a control (a playback speed or pitch, a loop
@@ -1130,7 +1143,8 @@ what you ran and decided.
   make, with the options and your recommendation, and say in outcome that
   you changed nothing, or what you did change; empty otherwise.
 - caveats: only what the user must act on or know about THIS change: a
-  detail you decided that they may want otherwise (`decisions`), behaviour
+  detail you decided that they may want otherwise (`decisions`, with the
+  rule in `rules`, the answer or the evidence behind it), behaviour
   you could not verify, tests that were skipped,
   what was not run (`workflow`'s RUNS HERE: the app, its engine), each
   call nothing here confirmed, and follow-ups it leaves. Never restate the request, the
@@ -1144,7 +1158,10 @@ what you ran and decided.
   read for another item, is not read. A value no code reads is in no
   binding: say why in caveats.
 
-Never claim a test passed that you did not see pass. Never say the change
+`rules` holds the rules every stage followed: never leave the user a choice
+the run settled or could settle by them (only `blockers` holds decisions
+for the user), and never call a rule written there a mistake. Never claim
+a test passed that you did not see pass. Never say the change
 is verified, working or playable in a tool that did not run it (an engine,
 a browser, a device): name the checks that ran and what they cover; a
 script that reads the files proves how they are wired. Do not paste the

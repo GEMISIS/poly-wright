@@ -1196,7 +1196,8 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "Treat every other tool the same way",
         "for software the stack, the package manager and the test runner",
         "Never pick one because it is popular or usual",
-        "A .gitignore only if the project uses git",
+        "Never rule out an ignore file (`.gitignore`)",
+        "or when a tool the setup runs leaves its cache or output in the project",
         "it never sets up version control",
     ] {
         assert!(text.contains(phrase), "says {phrase:?}");
@@ -1207,6 +1208,9 @@ fn the_project_creator_covers_the_interview_and_names_its_tools() {
         "scaffold",
         "stack:",
         "new product",
+        // Live run 8: the Project Agent read this as "no .gitignore", and
+        // the setup's build needed one for Godot's cache.
+        "A .gitignore only if the project uses git",
     ] {
         assert!(!text.contains(habit), "no longer says {habit:?}");
     }
@@ -1267,7 +1271,7 @@ fn no_agent_recommends_out_of_habit() {
             .contains("default")
     );
     let scaffolder = serde_json::to_string(&specialist(&catalog, SCAFFOLDER_ID).graph).unwrap();
-    assert!(scaffolder.contains("only when the instructions ask for one"));
+    assert!(scaffolder.contains("when the instructions ask for one, or when a tool the work runs"));
     assert!(scaffolder.contains("never a"));
     assert!(!scaffolder.contains("prefer the standard library"));
 }
@@ -3112,6 +3116,88 @@ fn the_coder_and_scaffolder_list_a_tools_cache_in_the_ignore_file_landing_reads(
             "{id} no longer ties it to git"
         );
     }
+}
+
+#[test]
+fn the_ignore_file_rule_is_one_rule_every_stage_of_the_coder_and_setup_reads() {
+    // Live run 8: the setup's plan allowed a `.gitignore` only in a git
+    // repository or when asked, its build made one for Godot's cache by a
+    // rule only its own prompt held, its check called that a conflict, and
+    // the report said the build's rule was a mistake and left the user a
+    // choice nobody asked them.
+    for condition in [
+        "is made when this folder is a git repository",
+        "when the instructions ask for one",
+        "or when a tool the work runs leaves its cache or output in the project",
+        "PolyWright's landing leaves out what that file lists, git or not",
+        "it lists only that tool's own standard entries",
+        "is never a conflict with the instructions or the plan",
+    ] {
+        assert!(
+            crate::specialists::RUN_RULES.contains(condition),
+            "{condition:?}"
+        );
+    }
+    let catalog = catalog();
+    for id in [CODER_ID, SCAFFOLDER_ID] {
+        let graph = &specialist(&catalog, id).graph;
+        let rules = graph["layout"]["regions"]
+            .as_array()
+            .expect("regions")
+            .iter()
+            .find(|region| region["name"] == "rules")
+            .expect("a rules region");
+        assert_eq!(
+            rules["seed"]["literal"],
+            crate::specialists::RUN_RULES,
+            "{id}"
+        );
+        assert_eq!(rules["kind"], "pinned", "{id}");
+        for stage in stages(graph) {
+            let hidden = stage["hide"].as_array().cloned().unwrap_or_default();
+            assert!(!hidden.contains(&json!("rules")), "{id} {}", stage["name"]);
+        }
+        let prompt = |name: &str| {
+            stages(graph)
+                .iter()
+                .find(|stage| stage["name"] == name)
+                .and_then(|stage| stage["system_prompt"].as_str())
+                .unwrap_or_else(|| panic!("{id} has {name}"))
+        };
+        let planner = "plan";
+        let checker = match id {
+            SCAFFOLDER_ID => "verify",
+            _ => "review",
+        };
+        // Only the stage that can ask settles a disagreement with `rules`.
+        assert!(
+            tools_of(
+                stages(graph)
+                    .iter()
+                    .find(|stage| stage["name"] == planner)
+                    .unwrap()
+            )
+            .contains(&"ask_user_choice")
+        );
+        assert!(prompt(planner).contains("`task` disagrees with"), "{id}");
+        assert!(prompt(planner).contains("The later stages"), "{id}");
+        // The check holds the build to `rules` too, never calls it a conflict.
+        assert!(prompt(checker).contains("follows `rules` as well"), "{id}");
+        assert!(prompt(checker).contains("never a conflict"), "{id}");
+        // The report reads the rules and never doubts one or leaves a choice.
+        let report = terminal(graph)["system_prompt"].as_str().expect("a prompt");
+        assert!(report.contains("never call a rule written"), "{id}");
+        assert!(report.contains("could settle by"), "{id}");
+    }
+    let setup = &specialist(&catalog, SCAFFOLDER_ID).graph;
+    let plan = stages(setup)
+        .iter()
+        .find(|stage| stage["name"] == "plan")
+        .and_then(|stage| stage["system_prompt"].as_str())
+        .expect("a plan");
+    assert!(!plan.contains("a .gitignore, only when the instructions ask for one"));
+    assert!(plan.contains("the ignore file, whenever `rules` calls for one"));
+    assert!(plan.contains("This is the only stage that can ask."));
 }
 
 #[test]

@@ -29,6 +29,15 @@
 //! autonomy says to ask about. Fan-out workers and the stages that build,
 //! implement or report never ask.
 //!
+//! The coder and project setup also carry [`RUN_RULES`] in a `rules` region
+//! every stage reads: the rules more than one stage holds the work to, so a
+//! check is never told less than the build it checks, and how a stage that
+//! cannot ask settles a disagreement between its instructions. In live run
+//! 8 the setup's build made a `.gitignore` by a rule only its own prompt
+//! held, its check held it to the plan's narrower rule, and the report
+//! called the build's rule a mistake and left the user a choice nobody
+//! asked them.
+//!
 //! The panel designer plans which panels serve the project's jobs, then
 //! fans out to one writer per panel, each a stage of its own graph, so
 //! nothing has to be installed for it either. Its writers' answers and its
@@ -72,6 +81,35 @@ const LIMIT_SCOUT: &str = include_str!("graphs/limit_scout.toml");
 const BUG_FILER: &str = include_str!("graphs/bug_filer.toml");
 const CONFLICT_RESOLVER: &str = include_str!("graphs/conflict_resolver.toml");
 const PANEL_DESIGNER: &str = include_str!("graphs/panel_designer.toml");
+
+/// What the coder's and project setup's `rules` region holds, said once for
+/// every stage of both: the rules each stage follows and holds the others
+/// to, how a stage that cannot ask settles a disagreement between its
+/// instructions, and what the report owes the user.
+///
+/// The ignore file is made outside git too because PolyWright's landing
+/// leaves out what it lists and lands everything else: live run 12's coder
+/// landed 17 files of Godot's `.godot/` cache when the rule asked for the
+/// file only in a git repository.
+pub(crate) const RUN_RULES: &str = "Rules every stage of this run follows, and holds the \
+     others to:\n\n\
+     - The project's ignore file (`.gitignore`) is made when this folder is a git repository, \
+     when the instructions ask for one, or when a tool the work runs leaves its cache or output \
+     in the project (an engine's import cache, a build folder): PolyWright's landing leaves out \
+     what that file lists, git or not, and lands everything else. In the last case it lists \
+     only that tool's own standard entries (the ones its new-project command or its docs give). \
+     An ignore file this rule calls for is never a conflict with the instructions or the \
+     plan.\n\
+     - Only the stages that have the ask tools ask the user, and they settle every choice the \
+     work needs from the user before anything is built, while the run can still act on the \
+     answer. A stage without them that finds two of its instructions disagree settles it itself \
+     when it is easy to undo, in this order: the user's own answers and words \
+     (`request`), these rules, `plan`, then `task`. It records what it followed and why, in \
+     `decisions`, or in its verdict when it cannot write there. A one-way door it never takes: \
+     it stops as its own instructions say.\n\
+     - The report says what was done and the rule, answer or decision behind it. It never \
+     leaves the user a choice the run settled or could settle by these rules, and never doubts \
+     a rule written here.";
 
 /// The agent creator. Its `examples` region is seeded with the
 /// investigator's graph as JSON, and its output stage is held to the
@@ -277,7 +315,7 @@ pub(crate) fn set_schema(graph: &mut Value, schema: Value) {
 /// Every specialist, in the order the Project Agent sees them.
 pub(crate) fn all() -> Vec<SpecialistDefinition> {
     vec![
-        coder(specialist(
+        coder(with_rules(specialist(
             CODER_ID,
             "Coder",
             "Makes one bounded code change in its own copy of the project, adds or updates the tests that \
@@ -288,7 +326,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
              command, waits for the user to approve it.",
             false,
             CODER,
-        )),
+        ))),
         specialist(
             INVESTIGATOR_ID,
             "Investigator",
@@ -298,7 +336,7 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
             true,
             INVESTIGATOR,
         ),
-        specialist(
+        with_rules(specialist(
             SCAFFOLDER_ID,
             "Project setup",
             "Creates a new project's starting setup from accepted starting-setup instructions, \
@@ -309,9 +347,15 @@ pub(crate) fn all() -> Vec<SpecialistDefinition> {
              install or a check command, waits for the user to approve it.",
             false,
             SCAFFOLDER,
-        ),
+        )),
         panel_designer(),
     ]
+}
+
+/// `definition` with its `rules` region seeded with [`RUN_RULES`].
+fn with_rules(mut definition: SpecialistDefinition) -> SpecialistDefinition {
+    seed(&mut definition.graph, "rules", RUN_RULES.to_string());
+    definition
 }
 
 pub(crate) fn specialist(
