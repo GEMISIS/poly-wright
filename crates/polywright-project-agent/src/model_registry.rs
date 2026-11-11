@@ -8,6 +8,15 @@
 //! and show the assumption; Guide me (or a rule that always asks) has the
 //! agent ask the user first, and adds it once the user said yes.
 //!
+//! That yes is one PolyWright saw, never the agent's word for it: the
+//! registry is the whole machine's, and the decision log says the user
+//! decided. So PolyWright words the question itself, from the row
+//! ([`asked::question_for`]); the agent passes it on with
+//! `ask_user_confirm`, and the registration goes through only on the
+//! user's latest answer to that exact question being yes ([`asked`]). A
+//! row Leviath already has is answered as registered under every setting,
+//! without asking, writing or recording it again.
+//!
 //! Each agent creator run gets a desk of its own ([`ModelDesk`]) when it
 //! launches ([`Service::model_tools_for`]): the snapshot `find_models`
 //! answers from, written then, and the folder registrations are asked in.
@@ -37,6 +46,10 @@ use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tasks::Launch;
 
+pub(crate) mod asked;
+
+pub(crate) use asked::Confirmed;
+
 /// How often a model desk is read for registrations, in milliseconds.
 pub(crate) const DESK_EVERY_MS: u64 = 500;
 
@@ -46,6 +59,17 @@ pub(crate) const DESK_GRACE: Duration = Duration::from_secs(120);
 
 /// How a registration is undone.
 pub(crate) const REMOVE_ROW: &str = "Take its row out of Leviath's mime_types.toml.";
+
+/// Whether `existing` already says what `row` would: the same family, text
+/// flag and extensions (in any order), so writing `row` would change nothing.
+fn same_row(existing: &MimeRow, row: &MimeRow) -> bool {
+    let sorted = |row: &MimeRow| {
+        let mut extensions = row.extensions.clone().unwrap_or_default();
+        extensions.sort();
+        extensions
+    };
+    existing.family == row.family && existing.text == row.text && sorted(existing) == sorted(row)
+}
 
 /// Why `registration` can't be added as it is, if it can't.
 fn problem(registration: &Registration) -> Option<String> {
@@ -148,6 +172,16 @@ impl Service {
         self.watch_model_desk(desk, launch.conversation.clone(), asked);
     }
 
+    /// Keep `desk`'s snapshot knowing `row` for `mime`, when it has one.
+    fn keep_in_snapshot(&self, desk: &ModelDesk, mime: &str, row: MimeRow) {
+        if let Ok(mut snapshot) = desk.snapshot() {
+            snapshot.mime_rows.insert(mime.to_string(), row);
+            if let Err(error) = desk.write_snapshot(&snapshot) {
+                tracing::warn!(%error, "the model snapshot could not be updated");
+            }
+        }
+    }
+
     /// Whether an agent creator task is running.
     fn creator_running(&self) -> bool {
         let creator = &self.catalog.agent_creator.id;
@@ -206,9 +240,10 @@ impl Service {
     }
 
     /// Add `registration`'s type to Leviath's mime registry when the user's
-    /// autonomy setting allows it (or the user said yes), record the
-    /// decision in the conversation `id`, and keep `desk`'s snapshot
-    /// knowing it; say what came of it.
+    /// autonomy setting allows it (or the user said yes to PolyWright's
+    /// question for the row), record the decision in the conversation `id`,
+    /// and keep `desk`'s snapshot knowing it; say what came of it. A row
+    /// Leviath already has is only said to be there.
     pub(crate) fn register_mime_type(
         &self,
         desk: &ModelDesk,
@@ -223,28 +258,57 @@ impl Service {
         }
         let row = row_of(registration);
         let what = described(registration, &row);
+        let mime = registration.mime.trim().to_ascii_lowercase();
+        // Another agent creator may have added this very row a moment ago:
+        // writing it again would change nothing, and asking or recording it
+        // twice would only repeat the first.
+        let rows = self.runtime.block_on(self.backend.mime_rows());
+        if let Some(existing) = rows.ok().and_then(|rows| rows.get(&mime).cloned())
+            && same_row(&existing, &row)
+        {
+            self.keep_in_snapshot(desk, &mime, existing);
+            return Registered {
+                text: format!(
+                    "{what} is already in Leviath's mime registry, as you described it. \
+                     find_models knows it now: ask it again."
+                ),
+                error: false,
+            };
+        }
         let verdict = policy::assumption(
             &self.preferences(),
             DecisionCategory::Other,
             Door::TwoWay,
             Impact::Low,
         );
+        let question = asked::question_for(&mime, &row);
         let asked_user = match verdict {
             Verdict::Proceed => false,
-            Verdict::Ask(_) if registration.user_confirmed => true,
-            Verdict::Ask(reason) => {
-                return Registered {
-                    text: format!(
-                        "Not registered yet: {}. Ask the user (ask_user_confirm) whether to \
-                         register {what}, then call again with \"user_confirmed\": true. If \
-                         you can't ask, say in the design that it needs registering.",
-                        reason.explain()
-                    ),
-                    error: true,
-                };
-            }
+            Verdict::Ask(reason) => match self.seen_answer(id, &question) {
+                Some(true) => true,
+                Some(false) => {
+                    return Registered {
+                        text: format!(
+                            "Not registered: the user said no to registering {what}. Leave it \
+                             unregistered and say so in the design."
+                        ),
+                        error: true,
+                    };
+                }
+                None => {
+                    return Registered {
+                        text: format!(
+                            "Not registered yet: {}. Ask the user this with ask_user_confirm, \
+                             word for word: \"{question}\" Once they have answered, call \
+                             register_mime_type again with the same values. If you can't ask, \
+                             say in the design that it needs registering.",
+                            reason.explain()
+                        ),
+                        error: true,
+                    };
+                }
+            },
         };
-        let mime = registration.mime.trim().to_ascii_lowercase();
         let written = self
             .runtime
             .block_on(self.backend.upsert_mime_row(mime.clone(), row));
@@ -258,11 +322,9 @@ impl Service {
             }
         };
         self.refresh_mime_rows();
-        if let Ok(mut snapshot) = desk.snapshot() {
-            snapshot.mime_rows.insert(mime.clone(), row);
-            if let Err(error) = desk.write_snapshot(&snapshot) {
-                tracing::warn!(%error, "the model snapshot could not be updated");
-            }
+        self.keep_in_snapshot(desk, &mime, row);
+        if asked_user {
+            self.forget_answers(&question);
         }
         let summary = format!("Registered the type {mime}");
         let choice = format!("Add {what} to Leviath's mime registry");
@@ -286,7 +348,9 @@ impl Service {
                 task: None,
                 summary,
                 choice,
-                rationale: format!("The user said yes when the agent creator asked ({why})."),
+                rationale: format!(
+                    "The user said yes to \"{question}\" when the agent creator asked ({why})."
+                ),
                 door: Door::TwoWay,
                 category: DecisionCategory::Other,
                 impact: Impact::Low,

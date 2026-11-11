@@ -22,7 +22,7 @@ use polywright_core::{TaskAnswer, TaskId, TaskStatus};
 use crate::context;
 use crate::policy::{self, Verdict};
 use crate::service::Service;
-use crate::tasks::{LiveTask, NOT_RUNNING, answer_help};
+use crate::tasks::{LiveTask, NOT_RUNNING};
 
 /// What a task's activity says about a call allowed without asking.
 pub(crate) const ALLOWED: &str = "Allowed without asking";
@@ -167,6 +167,10 @@ impl Service {
     /// running again. The request is settled at once, so nothing answers it
     /// twice; if the answer is refused, or the backend does not take it, it
     /// waits again.
+    ///
+    /// The answer to a yes-or-no question is kept on the task as it is
+    /// sent ([`Service::keep_answer`]): what the user really answered, even
+    /// when the backend's reply to it is lost.
     pub(crate) fn answer_task(
         self: &Arc<Self>,
         task: TaskId,
@@ -192,6 +196,7 @@ impl Service {
                 return self.refuse_with(NoticeLevel::Warning, Subject::Task(task), message);
             }
         };
+        self.keep_answer(&task, asked.as_ref(), &answer);
         self.spawn(Box::new(move |service| {
             let answered =
                 service
@@ -391,6 +396,37 @@ fn allow(interaction: Option<&Interaction>, note: Option<String>) -> Interaction
             feedback: None,
         },
         _ => InteractionAnswer::Approve,
+    }
+}
+
+/// What Approve means for a specialist's question, as lines added to its
+/// prompt: the options, if any, one `- option` line each under `Options:`
+/// (so an option may hold a comma), then a line starting `Approve` that
+/// quotes what it picks, sends or runs. The UI reads these lines to offer
+/// each option and to label its Approve button.
+pub(crate) fn answer_help(interaction: &Interaction) -> String {
+    match (
+        interaction.kind,
+        interaction.options.first(),
+        &interaction.tool,
+    ) {
+        (InteractionKind::Choice, Some(first), _) => {
+            let options: Vec<String> = interaction
+                .options
+                .iter()
+                .map(|option| format!("- {option}"))
+                .collect();
+            format!(
+                "\nOptions:\n{}\nApprove chooses \"{first}\"",
+                options.join("\n")
+            )
+        }
+        (InteractionKind::FreeText, _, _) => {
+            "\nApprove sends your note as the answer, or \"Yes\" without one".to_string()
+        }
+        (InteractionKind::Confirm, _, _) => "\nApprove answers \"yes\"".to_string(),
+        (InteractionKind::ToolApproval, _, Some(tool)) => format!("\nApprove runs \"{tool}\" once"),
+        _ => String::new(),
     }
 }
 

@@ -18,9 +18,7 @@ use std::sync::{Arc, mpsc::Receiver};
 
 use chrono::Utc;
 use polywright_backend::tools::{CreateSpecialistArgs, DispatchArgs, ProposedAgent};
-use polywright_backend::{
-    Interaction, InteractionKind, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink,
-};
+use polywright_backend::{Interaction, SpecialistDefinition, TaskEvent, TaskRequest, TaskSink};
 use polywright_core::contain;
 use polywright_core::conversation::{
     MessageContent, Question, QuestionOption, Role, shown_summary,
@@ -39,6 +37,7 @@ use polywright_core::{
 };
 
 use crate::agent_blueprints::why;
+pub(crate) use crate::approvals::answer_help;
 pub(crate) use crate::backend_problem::backend_problem;
 use crate::calls::NO_STATE;
 use crate::conversation::{Outstanding, Purpose};
@@ -104,6 +103,8 @@ pub(crate) struct LiveTask {
     pub(crate) waiting: Option<Box<TaskRequest>>,
     /// Whether its watcher is working its agent's installed copy out.
     pub(crate) resolving: bool,
+    /// The user's answers to its yes-or-no questions, as PolyWright passed them on.
+    pub(crate) confirmed: Vec<crate::model_registry::Confirmed>,
 }
 
 impl LiveTask {
@@ -492,6 +493,7 @@ impl Service {
                 blueprint: None,
                 waiting: None,
                 resolving: false,
+                confirmed: Vec::new(),
                 retry,
             },
         );
@@ -1149,37 +1151,6 @@ pub(crate) fn dispatch_question(args: &DispatchArgs) -> Question {
         door: Door::TwoWay,
         category: DecisionCategory::Code,
         impact: Impact::High,
-    }
-}
-
-/// What Approve means for a specialist's question, as lines added to its
-/// prompt: the options, if any, one `- option` line each under `Options:`
-/// (so an option may hold a comma), then a line starting `Approve` that
-/// quotes what it picks, sends or runs. The UI reads these lines to offer
-/// each option and to label its Approve button.
-pub(crate) fn answer_help(interaction: &Interaction) -> String {
-    match (
-        interaction.kind,
-        interaction.options.first(),
-        &interaction.tool,
-    ) {
-        (InteractionKind::Choice, Some(first), _) => {
-            let options: Vec<String> = interaction
-                .options
-                .iter()
-                .map(|option| format!("- {option}"))
-                .collect();
-            format!(
-                "\nOptions:\n{}\nApprove chooses \"{first}\"",
-                options.join("\n")
-            )
-        }
-        (InteractionKind::FreeText, _, _) => {
-            "\nApprove sends your note as the answer, or \"Yes\" without one".to_string()
-        }
-        (InteractionKind::Confirm, _, _) => "\nApprove answers \"yes\"".to_string(),
-        (InteractionKind::ToolApproval, _, Some(tool)) => format!("\nApprove runs \"{tool}\" once"),
-        _ => String::new(),
     }
 }
 

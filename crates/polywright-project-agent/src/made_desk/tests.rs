@@ -158,6 +158,7 @@ fn live(unit: &Unit, id: &str, run: Option<&str>) -> TaskId {
             blueprint: None,
             waiting: None,
             resolving: false,
+            confirmed: Vec::new(),
             retry: crate::retired::Retry::Never,
         },
     );

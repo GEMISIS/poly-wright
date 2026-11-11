@@ -161,7 +161,6 @@ fn register_mime_type_hands_the_request_to_the_app_and_answers_with_its_answer()
             let (id, registration) = asked.remove(0);
             assert_eq!(registration.mime, "chemical/x-pdb");
             assert_eq!(registration.extensions, vec!["pdb".to_string()]);
-            assert!(!registration.user_confirmed);
             let answer = Registered {
                 text: "Registered chemical/x-pdb.".to_string(),
                 error: false,

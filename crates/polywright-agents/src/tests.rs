@@ -3857,7 +3857,9 @@ fn the_creator_s_prompts_pick_models_with_find_models_and_keep_one_purpose_a_sta
     let study = prompt("study");
     assert!(study.contains("Text formats (toml, yaml, json, xml, csv, source code"));
     assert!(study.contains("register it with polywright__register_mime_type"));
-    assert!(study.contains("\"user_confirmed\": true"));
+    assert!(study.contains(
+        "ask it with ask_user_confirm word for word, then call again with the same values"
+    ));
     let plan = prompt("plan");
     assert!(plan.contains("never plan a model it marks unfit"));
     assert!(plan.contains("sound effects and music are separate stages"));

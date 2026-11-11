@@ -118,7 +118,9 @@ pub fn tool_specs() -> Vec<Value> {
             "description": "Add a type find_models called unknown to Leviath's mime registry, \
                 once you have worked out what it is. PolyWright records it as a project \
                 decision under the user's autonomy setting, and answers with what it \
-                registered, or why it did not.",
+                registered, or why it did not. When the setting asks first, the answer \
+                gives a question to put to the user with ask_user_confirm word for word; \
+                call again with the same values once they have answered.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -126,8 +128,7 @@ pub fn tool_specs() -> Vec<Value> {
                     "family": {"type": "string", "description": "What providers key their encoders on: text, image, audio, video, model, document or binary."},
                     "is_text": {"type": "boolean", "description": "Whether its files are UTF-8 text a text model reads directly."},
                     "extensions": {"type": "array", "items": {"type": "string"}, "description": "Its file extensions, lowercase, without the dot."},
-                    "why": {"type": "string", "description": "What the type is and how you know, in a sentence."},
-                    "user_confirmed": {"type": "boolean", "description": "Only when the user's autonomy setting asks first and the user said yes."}
+                    "why": {"type": "string", "description": "What the type is and how you know, in a sentence."}
                 },
                 "required": ["mime", "family", "is_text", "extensions", "why"]
             }
@@ -181,9 +182,9 @@ pub fn tool_specs() -> Vec<Value> {
 /// that row is PolyWright's own decision, not Leviath's ask: under an
 /// autonomy setting that lets a low-impact two-way decision go ahead
 /// ("Balanced", "Autonomous") it is written and recorded as an assumption;
-/// under one that asks ("Guide me") it is written only when the call says
-/// the user confirmed it (`user_confirmed`), and is refused otherwise with
-/// what to ask.
+/// under one that asks ("Guide me") the answer gives a question PolyWright
+/// words from the row, for the agent to put to the user, and the row is
+/// written only once PolyWright saw the user answer yes to that question.
 pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
     attach_server(
         graph,

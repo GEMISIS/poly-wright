@@ -266,9 +266,6 @@ pub struct Registration {
     /// What it is and how the agent knows.
     #[serde(default)]
     pub why: String,
-    /// Whether the user said yes, when their autonomy setting asks first.
-    #[serde(default)]
-    pub user_confirmed: bool,
 }
 
 /// What the app answered a registration.
