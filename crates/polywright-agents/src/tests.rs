@@ -4137,6 +4137,54 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     ] {
         assert!(summary.contains(phrase), "{phrase:?} in {summary}");
     }
+    // Nor anything of a panel whose writer listed what it leaves out:
+    // PolyWright prints that list, and the summary's reworded copy said
+    // every thing twice (issue #212). One rule, in the prompt, the
+    // instructions and the schema.
+    for phrase in [
+        "For a panel whose report carries a `left_out`, say nothing in left_out",
+        "PolyWright prints that writer's list itself",
+        "something `task` asked for that no planned panel covers, with no panel",
+        "including a job the plan left out of a panel that was written",
+        "a planned panel whose writer reported nothing left out for it, with that panel's id",
+    ] {
+        assert!(summary.contains(phrase), "{phrase:?} in {summary}");
+    }
+    assert!(
+        !summary.contains("goes in left_out, as it said"),
+        "{summary}"
+    );
+    let summary = designer_stage(graph, "summary");
+    let instructions = summary["output"]["instructions"].as_str().unwrap();
+    for phrase in [
+        "nothing of a panel whose report carries a left_out",
+        "a job the plan left out of a written panel included",
+        "a planned panel whose writer reported nothing left out, with that panel's id",
+    ] {
+        assert!(
+            instructions.contains(phrase),
+            "{phrase:?} in {instructions}"
+        );
+    }
+    let entries = &summary["output"]["schema"]["properties"]["left_out"];
+    let said = entries["description"].as_str().unwrap();
+    assert!(
+        said.contains("Nothing of a panel whose report carries a left_out"),
+        "{said}"
+    );
+    let panel = entries["items"]["properties"]["panel"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        panel.contains("whose writer reported nothing left out")
+            && panel.contains("none when no planned panel covers the thing"),
+        "{panel}"
+    );
+    let entries = &writer["output"]["schema"]["properties"]["left_out"]["description"];
+    assert_eq!(
+        entries,
+        "Each thing the request asked for that is not included, once."
+    );
 }
 
 #[test]

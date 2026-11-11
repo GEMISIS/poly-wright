@@ -369,20 +369,32 @@ impl Gathered {
             parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
         }
         // What the writers kept on the desk, then whatever else the summary
-        // adds, each once.
-        let summary_said: Vec<LeftOut> = designed
-            .iter()
-            .flat_map(|designed| designed.left_out.iter().cloned())
-            .collect();
-        let said = left_out::merge(&self.left_out, &summary_said);
-        // A request handed on for kinds (the model designer designs them,
-        // then it runs again) leaves nothing out: what the summary adds would
-        // be about the hand-off itself (live run B2's "the model-designer
-        // approval flow was not started"). What writers kept is said.
-        let said = match self.handed_on {
-            true => left_out::merge(&self.left_out, &[]),
-            false => said,
+        // adds, each once. A request handed on for kinds (the model designer
+        // designs them, then it runs again) leaves nothing out: what the
+        // summary adds would be about the hand-off itself (live run B2's
+        // "the model-designer approval flow was not started"). What writers
+        // kept is said.
+        let summary_said: Vec<LeftOut> = match self.handed_on {
+            true => Vec::new(),
+            false => designed
+                .iter()
+                .flat_map(|designed| designed.left_out.iter().cloned())
+                .collect(),
         };
+        // A panel's title, as added or as the summary named it, finds its
+        // id when an entry names the panel by its title.
+        let titles: Vec<(&str, &str)> = self
+            .added
+            .iter()
+            .map(|(id, title)| (id.as_str(), title.as_str()))
+            .chain(designed.iter().flat_map(|designed| {
+                designed
+                    .panels
+                    .iter()
+                    .map(|panel| (panel.id.as_str(), panel.title.as_str()))
+            }))
+            .collect();
+        let said = left_out::merge(&self.left_out, &summary_said, &titles);
         if !said.is_empty() {
             let lines: Vec<String> = said.iter().map(|line| format!("- {line}")).collect();
             parts.push(format!("{LEFT_OUT}\n{}", lines.join("\n")));
