@@ -1,13 +1,14 @@
 //! A new project starts blank, end to end with the fake backend: its
 //! proposal is accepted, the scaffolder sets up hello world (and what it
 //! wrote inside a kind's folder is put back), its jobs and panels are
-//! planned, and it opens with no item made. Then the one guided first
-//! step: the user describes what they are making, the Project Agent's
-//! fenced turn proposes a structure, and nothing exists until they approve.
+//! planned, and it opens with no item made. Then one invitation, a notice
+//! that waits for nothing: a plain request is handled as any request, and
+//! a description of the project gets a structure proposal, with nothing
+//! made until the user approves it.
 
 use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_PROJECT, PROPOSE_STRUCTURE};
 use polywright_core::conversation::{Answer, CreatorMode, MessageContent};
-use polywright_core::creation::{FirstStep, SCAFFOLD_TASK};
+use polywright_core::creation::SCAFFOLD_TASK;
 use polywright_core::item::ItemKey;
 use polywright_core::kind::COMMAND;
 use polywright_core::store::{ItemStore, StateStore};
@@ -23,7 +24,7 @@ use super::jobs_first::{design, designed, jobs, latest, started};
 use super::support::*;
 use crate::creator::KIND_FOLDERS;
 use crate::first_step::{
-    FIRST_STEP_FENCE, FIRST_STEP_MARK, FIRST_TASKS, NOT_PROPOSED, OFFER, PANELS_TITLE, START_ONE,
+    AWAITS_ANSWER, FIRST_TASKS, INVITE, PANEL_BUTTONS, PANELS_TITLE, START_ONE,
 };
 use crate::focus::SCAFFOLD_KIND_NOTE;
 use crate::generate::NO_DESIGNER;
@@ -56,7 +57,7 @@ fn structure() -> Value {
         "summary": "A platformer with one slime to start.",
         "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}},
                   {"kind": "enemy", "item": "ghost", "fields": {"title": "Ghost", "hp": "lots"}}],
-        "panels": [{"id": "enemies", "title": "Enemies", "what": "edit each enemy's hp and sprite"}],
+        "panels": [{"id": "bestiary", "title": "Bestiary", "what": "browse every enemy with its sprite"}],
         "tasks": [
             {"title": "Draw the slime", "what": "its 64x64 sprite", "specialist": "coder"},
             {"title": "Lay out level one", "what": "a short level with the slime"}
@@ -64,7 +65,7 @@ fn structure() -> Value {
     })
 }
 
-/// Set the game up through to its first-step offer, with `then` the
+/// Set the game up through to its invitation, with `then` the
 /// Project Agent's scripted turns after it, and the panel designer in the
 /// catalog or not: the harness and its conversation.
 fn set_up(then: Vec<Step>, designer: bool) -> (Harness, ConversationId) {
@@ -256,6 +257,10 @@ fn jobs_in_before_the_scaffold_are_told_in_the_interview_still_under_way() {
     let (mut h, creator, _scaffold, deriver) = with_an_agent();
     finish(&h, &deriver, TaskStatus::Succeeded, &jobs());
     assert_eq!(card_of(&mut h, &deriver), creator);
+    // The card is posted before the jobs are taken in and saved.
+    wait_until("the jobs saved", &mut || {
+        h.rig.store.inner.load_jobs().unwrap().is_some()
+    });
     let saved = h.rig.store.inner.load_jobs().unwrap().unwrap();
     assert!(
         saved.offered.agents.contains(&"tuner".to_string()),
@@ -315,15 +320,14 @@ fn own_items(h: &Harness) -> Vec<String> {
 }
 
 #[test]
-fn a_new_project_opens_blank_with_its_panels_and_one_first_step_that_makes_nothing_unasked() {
+fn a_new_project_opens_with_one_invitation_and_a_plain_request_is_a_request() {
+    // The live run of 2026-11-10: setup ended with a free-text question,
+    // "Describe what you are making", and in the CLI the user's next
+    // request, to make a tile set, was taken as its answer.
     let (mut h, home) = set_up(
         vec![
-            // The first step's turn: a dispatch is refused, then the structure
-            // is proposed; changed once, proposed again, then accepted.
             calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
-            calls(vec![call("s1", PROPOSE_STRUCTURE, structure())]),
-            calls(vec![call("s2", PROPOSE_STRUCTURE, structure())]),
-            reply("Here is the plan."),
+            reply("Started."),
         ],
         true,
     );
@@ -337,66 +341,88 @@ fn a_new_project_opens_blank_with_its_panels_and_one_first_step_that_makes_nothi
     ] {
         assert_eq!(latest(&all, step), None, "{step:?} is never shown");
     }
-    let kinds: Vec<String> = h
-        .rig
-        .store
-        .inner
-        .load_kinds()
-        .unwrap()
-        .iter()
-        .map(|kind| kind.id.to_string())
-        .collect();
-    assert!(kinds.contains(&"enemy".to_string()), "{kinds:?}");
-    // The one offer, kept in the record.
-    let offer = h.question();
-    assert_eq!(offer.prompt, OFFER);
-    assert!(offer.options.is_empty() && offer.allow_free_text && offer.long_answer);
-    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
+    // One invitation, a notice after the set-up one, kept in the record;
+    // no question waits. It is posted once setting up is said to be over.
+    let invitation = format!("{PANEL_BUTTONS} {INVITE}");
+    h.message(
+        "the invitation",
+        &|c| matches!(c, MessageContent::Notice { text, .. } if *text == invitation),
+    );
+    let said = notices(&h.all());
     assert_eq!(
-        record.first_step,
-        Some(FirstStep::Offered {
-            question: offer.id.clone()
-        })
+        said.iter().filter(|text| **text == invitation).count(),
+        1,
+        "{said:?}"
     );
-    h.send(Command::AnswerQuestion {
-        conversation: home.clone(),
-        question: offer.id,
-        answer: Answer::Text("A frog platformer; start with one slime enemy.".to_string()),
-    });
-    // The turn is fenced: the dispatch is refused, and the model hears the
-    // description under its mark.
-    let proposal = h.question();
-    assert_eq!(result_for(&h, "d"), FIRST_STEP_FENCE);
-    let requests = h.rig.reasoner.requests();
-    assert!(requests.iter().any(|request| {
-        request
-            .history
-            .contains(&polywright_backend::TurnItem::user(format!(
-                "{FIRST_STEP_MARK} A frog platformer; start with one slime enemy."
-            )))
-    }));
     assert!(
-        h.rig
-            .backend
-            .started()
-            .iter()
-            .all(|r| r.specialist != "coder")
+        said.iter()
+            .position(|text| text.starts_with("Slimes is set up."))
+            < said.iter().position(|text| *text == invitation),
+        "{said:?}"
     );
+    // A plain request dispatches as any request.
+    h.say(&home, "Create a tile set named Forest Temple");
+    let task = h.task_started();
+    assert_eq!(started(&h, &task).specialist, "coder");
+    let asked_here = h.all().into_iter().any(|event| {
+        matches!(event, Event::MessageAdded { conversation, message }
+            if conversation == home && matches!(message.content, MessageContent::Question(_)))
+    });
+    assert!(
+        !asked_here,
+        "no question waits in the Project Agent's conversation"
+    );
+    h.stop();
+}
+
+#[test]
+fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
+    let (mut h, home) = set_up(
+        vec![
+            // The description's turn proposes the structure, with a
+            // dispatch before it in the same round, which is refused;
+            // changed once, proposed again, then accepted.
+            calls(vec![
+                call("d", DISPATCH_SPECIALIST, dispatch_args("coder")),
+                call("s1", PROPOSE_STRUCTURE, structure()),
+            ]),
+            calls(vec![call("s2", PROPOSE_STRUCTURE, structure())]),
+            reply("Here is the plan."),
+        ],
+        true,
+    );
+    h.say(&home, "A frog platformer; start with one slime enemy.");
+    let proposal = h.question();
     let labels: Vec<&str> = proposal.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(labels, ["Create it", "Change something"]);
     assert!(
-        proposal.prompt.contains("- enemy/slime: Slime"),
+        proposal.prompt.contains("- enemy/slime: Slime")
+            && proposal.prompt.ends_with(
+                "Accepting saves the items (empty, for you and the agents to fill), has the \
+                 panel designer build the panels and lists the tasks for you to start one by \
+                 one. Nothing runs until you ask."
+            ),
         "{}",
         proposal.prompt
     );
     assert!(own_items(&h).is_empty(), "nothing yet");
-    // Changed once: proposed again, still fenced, still nothing made.
+    // Changed once: proposed again, still nothing made.
     h.send(Command::AnswerQuestion {
         conversation: home.clone(),
         question: proposal.id,
         answer: Answer::Text("add hit points of 5".to_string()),
     });
     let again = h.question();
+    // The dispatch in the proposing round was refused: the model hears why
+    // once its next turn runs.
+    assert_eq!(result_for(&h, "d"), AWAITS_ANSWER);
+    assert!(
+        h.rig
+            .backend
+            .started()
+            .iter()
+            .all(|request| request.specialist != "coder")
+    );
     assert!(
         again
             .prompt
@@ -415,7 +441,7 @@ fn a_new_project_opens_blank_with_its_panels_and_one_first_step_that_makes_nothi
     assert_eq!(request.specialist, PANEL_DESIGNER);
     assert_eq!(request.title, PANELS_TITLE);
     assert!(
-        request.instructions.contains("- Enemies (enemies):"),
+        request.instructions.contains("- Bestiary (bestiary):"),
         "{}",
         request.instructions
     );
@@ -468,7 +494,7 @@ fn a_new_project_opens_blank_with_its_panels_and_one_first_step_that_makes_nothi
         "{told}"
     );
     assert!(
-        told.contains("The panel designer is building the panels enemies (task "),
+        told.contains("The panel designer is building the panels bestiary (task "),
         "{told}"
     );
     assert!(
@@ -491,38 +517,6 @@ fn a_new_project_opens_blank_with_its_panels_and_one_first_step_that_makes_nothi
         2,
         "the starting panels, then the first step's: {started_now:?}"
     );
-    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
-    assert_eq!(record.first_step, Some(FirstStep::Done));
-    h.stop();
-}
-
-#[test]
-fn a_first_step_turn_that_proposes_nothing_says_so_and_the_agent_works_as_usual_after() {
-    let (mut h, home) = set_up(
-        vec![
-            reply("I'd start with a slime."),
-            calls(vec![call("d", DISPATCH_SPECIALIST, dispatch_args("coder"))]),
-            reply("Started it."),
-        ],
-        true,
-    );
-    let offer = h.question();
-    h.send(Command::AnswerQuestion {
-        conversation: home.clone(),
-        question: offer.id,
-        answer: Answer::Text("A frog platformer.".to_string()),
-    });
-    let said = h.message(
-        "the notice",
-        &|c| matches!(c, MessageContent::Notice { text, .. } if text == NOT_PROPOSED),
-    );
-    assert!(matches!(said.content, MessageContent::Notice { .. }));
-    // The fence is gone: an ordinary request dispatches.
-    h.say(&home, "Fix the jump");
-    let task = h.task_started();
-    assert_eq!(started(&h, &task).specialist, "coder");
-    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
-    assert_eq!(record.first_step, Some(FirstStep::Described));
     h.stop();
 }
 
@@ -537,12 +531,11 @@ fn a_structure_whose_panels_have_no_designer_says_so_and_still_saves_its_items()
         ],
         false,
     );
-    let offer = h.question();
-    h.send(Command::AnswerQuestion {
-        conversation: home.clone(),
-        question: offer.id,
-        answer: Answer::Text("A frog platformer.".to_string()),
-    });
+    h.message(
+        "the invitation, with no panel",
+        &|c| matches!(c, MessageContent::Notice { text, .. } if text == INVITE),
+    );
+    h.say(&home, "A frog platformer.");
     let proposal = h.question();
     h.send(Command::AnswerQuestion {
         conversation: home.clone(),

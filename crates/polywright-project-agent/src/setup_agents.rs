@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use polywright_backend::tools::ProposedAgent;
 use polywright_core::ConversationId;
-use polywright_core::conversation::{MessageContent, NoticeTone, Role};
+use polywright_core::conversation::{CreatorMode, MessageContent, NoticeTone, Role};
 use polywright_core::creation::{AgentOutcome, CreationRecord, SetupAgent, StepRetry};
 use polywright_core::worker::{CreationProgress, CreationStep, NoticeLevel, StepState, Subject};
 
@@ -246,6 +246,11 @@ pub(crate) fn set_up_notice(record: &CreationRecord) -> (String, NoticeTone) {
             ),
             NoticeTone::Warning,
         ),
+        // A new project's invitation follows, in the Project Agent's own
+        // voice ([`crate::first_step`]): this one doesn't say it too.
+        _ if record.mode == CreatorMode::NewProject => {
+            (format!("{name} is set up."), NoticeTone::Success)
+        }
         _ => (
             format!("{name} is set up. Tell the Project Agent what to work on next."),
             NoticeTone::Success,

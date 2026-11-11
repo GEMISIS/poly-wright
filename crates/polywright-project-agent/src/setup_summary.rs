@@ -3,8 +3,8 @@
 //! its agents (and those that couldn't be set up), its panels, and the
 //! model requests still open. `polywright chat` prints it under how each
 //! step ended, so the end of setting up says what there is, not only that
-//! it is over. A new project starts blank, so no items are listed: its
-//! guided first step makes the first ones, with the user's approval.
+//! it is over. A new project starts with no items, so none are listed:
+//! its agents make them, from what the user asks for.
 
 use polywright_core::panel;
 

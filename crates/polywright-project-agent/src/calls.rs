@@ -100,10 +100,6 @@ impl Service {
         let args = &call.arguments;
         let schema = &spec.parameters;
         let root = &self.project.root;
-        // The first step's turn proposes before anything is made.
-        if self.first_step_fenced(id) && crate::first_step::FENCED.contains(&name) {
-            return Err(crate::first_step::FIRST_STEP_FENCE.to_string());
-        }
         match name {
             READ_FILE => tools::parse(name, args, schema)
                 .and_then(|args| tools::read_file(root, &args, &LIMITS))

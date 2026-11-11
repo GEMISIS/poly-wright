@@ -850,9 +850,10 @@ fn a_new_project_with_nothing_to_scaffold_skips_the_scaffolder() {
             tone: NoticeTone::Success,
         }
     );
-    // That it is set up is said once the rest is over.
+    // That it is set up is said once the rest is over; the invitation
+    // that follows says what to do next.
     let set_up = MessageContent::Notice {
-        text: "Todo is set up. Tell the Project Agent what to work on next.".to_string(),
+        text: "Todo is set up.".to_string(),
         tone: NoticeTone::Success,
     };
     assert!(shown.iter().any(|message| message.content == set_up));

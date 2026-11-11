@@ -58,8 +58,8 @@ pub struct ProposeVersionControlArgs {
     pub reason: String,
 }
 
-/// Project Agent, in a blank project's first step: propose the items,
-/// panels and first tasks for what the user described. The user approves
+/// Project Agent, when the user describes what they are making: propose
+/// the items, panels and first tasks for it. The user approves
 /// before anything is created.
 pub const PROPOSE_STRUCTURE: &str = "propose_structure";
 

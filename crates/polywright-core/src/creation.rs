@@ -20,25 +20,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::CreatorMode;
-use crate::{ConversationId, QuestionId, TaskId};
-
-/// The guided first step a blank project offers once it is set up: the
-/// user describes what they are making, the Project Agent proposes a
-/// structure, and nothing is created until they approve it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FirstStep {
-    /// The offer is posted, as this question, and waits for an answer.
-    Offered {
-        /// The question in the Project Agent's conversation.
-        question: QuestionId,
-    },
-    /// The user described what they are making; a proposal is on its way
-    /// or waits for their approval.
-    Described,
-    /// The user approved a structure, or the step is otherwise over.
-    Done,
-}
+use crate::{ConversationId, TaskId};
 
 /// One step of setting a project up after the user accepts the Project
 /// Creator's proposal, in the order they run (as the module says).
@@ -347,8 +329,6 @@ pub struct CreationRecord {
     /// How many times the panels went back to their planner with what the
     /// gap review found.
     pub gap_rounds: u32,
-    /// The guided first step a new project offers once it is set up.
-    pub first_step: Option<FirstStep>,
     /// The agents the accepted proposal names, by id, and how each came
     /// out. None in a record written before 2026-11-10: its agents were
     /// not followed as a step.
@@ -686,24 +666,10 @@ mod tests {
         );
         // A step that is no step at all is refused too.
         assert!(serde_json::from_str::<CreationRecord>(r#"{"steps": [1]}"#).is_err());
-        let offered = CreationRecord {
-            first_step: Some(FirstStep::Offered {
-                question: QuestionId("q_2".to_string()),
-            }),
-            ..CreationRecord::default()
-        };
-        let json = serde_json::to_string(&offered).unwrap();
-        assert_eq!(
-            serde_json::from_str::<CreationRecord>(&json).unwrap(),
-            offered
-        );
-        for (text, step) in [
-            ("\"described\"", FirstStep::Described),
-            ("\"done\"", FirstStep::Done),
-        ] {
-            let record: CreationRecord =
-                serde_json::from_str(&format!(r#"{{"first_step": {text}}}"#)).unwrap();
-            assert_eq!(record.first_step, Some(step));
-        }
+        // A first step written by versions before 2026-11-10 (the first
+        // step was a question then) is ignored.
+        let earlier = r#"{"first_step": {"offered": {"question": "q_2"}}, "name": "Slimes"}"#;
+        let record: CreationRecord = serde_json::from_str(earlier).unwrap();
+        assert_eq!(record.name, "Slimes");
     }
 }
