@@ -61,6 +61,26 @@ fn only_the_scopes_a_request_offers_are_listed_in_order() {
 }
 
 #[test]
+fn a_scope_that_keeps_nothing_is_not_listed() {
+    // Live run 8: "for the rest of this task" on a command Leviath keeps
+    // nothing of allowed it once, and the same programs asked again.
+    let nothing = NeedsInput {
+        options: vec![
+            AnswerChoice::new(
+                "allow-stage",
+                "Allow for this stage (nothing reusable - it will ask again)",
+            ),
+            AnswerChoice::new(
+                "allow-run",
+                "Allow for this run (nothing reusable - it will ask again)",
+            ),
+        ],
+        ..request(&[])
+    };
+    assert!(scopes(&nothing).is_empty());
+}
+
+#[test]
 fn each_pick_sends_its_answer() {
     let asked = request(&["allow", "allow-run"]);
     let note = || Some("why".to_string());

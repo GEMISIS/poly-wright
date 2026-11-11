@@ -293,6 +293,11 @@ plan needs none:
 - Batch: write every file first, then run the commands: one line for the
   install the plan names, if any, and the check command, as the README writes
   it. Re-run that same check command after a fix, not a new variant of it.
+- Write each program and path out in full, never through a shell variable
+  (`T=/path/to/tool; $T`), a loop variable or `$(...)`: Leviath lets a
+  command the user allowed for the task run again only when it can read
+  every program in it and every path it names stays in the project, so any
+  other command asks the user each time.
 - Just before each shell call, say in one sentence what it runs and why.
 - If the user denies a command, do not run it again or get its effect another
   way (another spelling, a script, a redirect, a file the build runs for you).
@@ -360,7 +365,10 @@ You check; you do not repair. There is no write or edit tool here.
   Don't trust an earlier claim that it passed. A shell command outside
   Leviath's read-only list waits for the user to approve it, so say in one
   sentence what it runs and why just before the call, and run nothing else
-  you do not need. If the user denies it, do not run it again or get its
+  you do not need. Write each program and path out in full, never through a
+  shell variable, a loop variable or `$(...)`: Leviath lets a command the
+  user allowed for the task run again only when it can read every program in
+  it and every path it names stays in the project. If the user denies it, do not run it again or get its
   effect another way: say in your verdict that it was not run. When there is
   no check command, run nothing.
 - Nothing under `.polywright/` changed but the files `maintained` names,

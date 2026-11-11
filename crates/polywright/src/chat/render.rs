@@ -3,7 +3,8 @@
 
 use polywright_core::conversation::Question;
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
-use polywright_core::task::{ALLOW_ONCE, DENY};
+use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK, DENY};
+use polywright_core::task::{COVERS_ONLY, ONLY_ONCE, keeps_nothing, offers_scope, scope_covers};
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord};
 use polywright_core::{AnswerChoice, TaskStatus};
 
@@ -86,6 +87,54 @@ pub fn answer_words(options: &[AnswerChoice]) -> String {
         first.id,
         lines.join("\n    ")
     )
+}
+
+/// How a tool approval can be allowed for longer, as lines under how to
+/// answer it: each wider scope it offers with what the backend says it
+/// covers, which for a compound command may be only part of the line, and
+/// `/approve all`. A scope whose approval keeps nothing is not offered, and
+/// the request says why it can only be allowed once instead: live run 8
+/// offered "/approve task" on such commands and asked again for the same
+/// programs seconds later. Empty for a request that is not a tool approval.
+pub fn longer(options: &[AnswerChoice]) -> String {
+    let mut covers = false;
+    let mut wider: Vec<String> = [(ALLOW_STEP, "/approve step"), (ALLOW_TASK, "/approve task")]
+        .into_iter()
+        .filter(|(id, _)| offers_scope(options, id))
+        .map(|(id, command)| {
+            let option = options.iter().find(|option| option.id == id);
+            match option.and_then(|option| scope_covers(&option.label)) {
+                Some(reach) => {
+                    covers = true;
+                    format!("{command} (covers: {reach})")
+                }
+                None => command.to_string(),
+            }
+        })
+        .collect();
+    if options.iter().any(|option| option.id == ALLOW_ONCE) {
+        wider.push("/approve all".to_string());
+    }
+    let mut text = String::new();
+    if keeps_nothing(options) {
+        text.push_str(&format!("\n  {ONLY_ONCE}"));
+    }
+    if !wider.is_empty() {
+        text.push_str(&format!("\n  For longer: {}.", wider.join(", ")));
+    }
+    if covers {
+        text.push_str(&format!("\n  {COVERS_ONLY}"));
+    }
+    text
+}
+
+/// What `/approve step` or `/approve task` says for a request that does not
+/// offer `reach` with anything to keep, and why when the backend says so.
+pub fn not_longer(options: &[AnswerChoice], reach: &str) -> String {
+    match keeps_nothing(options) {
+        true => format!("{ONLY_ONCE} /approve allows it once.\n"),
+        false => format!("This request can't be allowed for {reach}; /approve allows it once.\n"),
+    }
 }
 
 /// The line saying which agent a task runs as, once it is known.

@@ -563,6 +563,47 @@ pub fn scope_covers(label: &str) -> Option<&str> {
     let what = what.trim();
     (!what.is_empty()).then_some(what)
 }
+
+/// Whether `options` offers the wider scope `id` ([`ALLOW_STEP`] or
+/// [`ALLOW_TASK`]) with something to keep. The backend still lists a scope
+/// whose approval keeps nothing, labelled "Allow for this run (nothing
+/// reusable - it will ask again)", and that approval is only an approval
+/// once: live run 8 offered "/approve task" on such commands and asked again
+/// for the same programs seconds after the user chose it. So a scope that
+/// keeps nothing is not offered as one.
+pub fn offers_scope(options: &[AnswerChoice], id: &str) -> bool {
+    options
+        .iter()
+        .any(|option| option.id == id && !option.label.contains(KEEPS_NOTHING))
+}
+
+/// Whether `options` lists wider scopes ([`ALLOW_STEP`], [`ALLOW_TASK`])
+/// and the approval of each keeps nothing: the command can only be allowed
+/// once ([`ONLY_ONCE`] says why).
+pub fn keeps_nothing(options: &[AnswerChoice]) -> bool {
+    let mut scopes = options
+        .iter()
+        .filter(|option| [ALLOW_STEP, ALLOW_TASK].contains(&option.id.as_str()))
+        .peekable();
+    scopes.peek().is_some() && scopes.all(|option| option.label.contains(KEEPS_NOTHING))
+}
+
+/// What the backend's label for a wider scope says when its approval would
+/// keep nothing.
+const KEEPS_NOTHING: &str = "nothing reusable";
+
+/// Why a command whose wider scopes keep nothing ([`keeps_nothing`]) can only
+/// be allowed once. The backend lets a later command through only when it
+/// can read every program the command runs and every path it names, and
+/// those paths stay in the project; it does not say which of these failed.
+pub const ONLY_ONCE: &str = "This command can only be allowed once: a program or path in it is held \
+     in a variable, names somewhere outside the project, or can't be read as plain commands, so \
+     Leviath can't tell a later command is the same and asks each time.";
+
+/// What a wider scope's "covers" leaves out: a later command made of the
+/// programs it names still asks when it reaches past what was approved.
+pub const COVERS_ONLY: &str = "A later command still asks if it holds a program or path in a \
+     variable or names somewhere outside the project.";
 /// The word of the answer that refuses a tool call and tells the agent why.
 pub const DENY_WITH_NOTE: &str = "deny-feedback";
 
@@ -686,6 +727,47 @@ mod tests {
         ] {
             assert_eq!(scope_covers(generic), None, "{generic}");
         }
+    }
+
+    #[test]
+    fn a_scope_that_keeps_nothing_is_not_offered_as_one() {
+        // Live run 8: both scopes of `G=...; $G --version` kept nothing.
+        let nothing = vec![
+            AnswerChoice::new(ALLOW_ONCE, "Allow once"),
+            AnswerChoice::new(
+                ALLOW_STEP,
+                "Allow for this stage (nothing reusable - it will ask again)",
+            ),
+            AnswerChoice::new(
+                ALLOW_TASK,
+                "Allow for this run (nothing reusable - it will ask again)",
+            ),
+            AnswerChoice::new(DENY, "Deny"),
+        ];
+        assert!(!offers_scope(&nothing, ALLOW_STEP));
+        assert!(!offers_scope(&nothing, ALLOW_TASK));
+        assert!(offers_scope(&nothing, ALLOW_ONCE));
+        assert!(keeps_nothing(&nothing));
+        let kept = vec![
+            AnswerChoice::new(ALLOW_ONCE, "Allow once"),
+            AnswerChoice::new(ALLOW_TASK, "Allow npm test for this run"),
+            AnswerChoice::new(DENY, "Deny: nothing reusable here"),
+        ];
+        assert!(offers_scope(&kept, ALLOW_TASK));
+        assert!(!offers_scope(&kept, ALLOW_STEP));
+        assert!(!keeps_nothing(&kept));
+        assert!(!keeps_nothing(&[]));
+        // The run keeps what a stage grant already covers for now.
+        let run_only = vec![
+            AnswerChoice::new(
+                ALLOW_STEP,
+                "Allow for this stage (nothing reusable - it will ask again)",
+            ),
+            AnswerChoice::new(ALLOW_TASK, "Allow npm test for this run"),
+        ];
+        assert!(!keeps_nothing(&run_only));
+        assert!(offers_scope(&run_only, ALLOW_TASK));
+        assert!(!offers_scope(&run_only, ALLOW_STEP));
     }
 
     #[test]

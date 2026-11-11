@@ -1829,6 +1829,12 @@ fn every_shell_stage_keeps_approvals_few_and_respects_a_denial() {
             assert!(says("denie"), "{id} {name}: covers a denial");
             assert!(says("another way"), "{id} {name}: no workaround");
             assert!(!says("Nobody is watching"), "{id} {name}: someone approves");
+            // Live run 8: `G=/path/godot; $G ...` asked again after every
+            // "/approve task", since Leviath cannot read a variable's program.
+            assert!(
+                says("Write each program and path out in full, never through a shell variable"),
+                "{id} {name}: spells its commands out"
+            );
         }
         assert!(
             prompts.iter().any(|(_, p)| p.contains("Batch")),

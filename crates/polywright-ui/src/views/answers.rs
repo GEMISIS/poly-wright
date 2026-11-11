@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{Response, Ui};
-use polywright_core::task::{ALLOW_STEP, ALLOW_TASK, scope_covers};
+use polywright_core::task::{ALLOW_STEP, ALLOW_TASK, offers_scope, scope_covers};
 use polywright_core::{Command, TaskAnswer, TaskId};
 
 use crate::model::tasks::NeedsInput;
@@ -75,11 +75,13 @@ pub(crate) struct AnswersUi {
 /// The wider scopes `request` offers, as menu labels with their words:
 /// PolyWright's own wording, with what the scope covers when the backend
 /// says it is narrower ("Allow for the rest of this task · covers npm
-/// test", [`scope_covers`]).
+/// test", [`scope_covers`]). A scope whose approval keeps nothing is left
+/// out ([`offers_scope`]): it would allow the call only once.
 pub(crate) fn scopes(request: &NeedsInput) -> Vec<(&'static str, String)> {
     let options = &request.options;
     SCOPES
         .iter()
+        .filter(|(id, _)| offers_scope(options, id))
         .filter_map(|(id, ours)| {
             let option = options.iter().find(|option| option.id == *id);
             option.map(|option| match scope_covers(&option.label) {

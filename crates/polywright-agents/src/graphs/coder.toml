@@ -273,6 +273,11 @@ approve it, every time. So keep the prompts few:
 - Learn from files (read_file, list_dir), not from commands.
 - Batch: put what you must run into one command line (`a && b`), and settle
   on one test command that later stages reuse as written.
+- Write each program and path out in full, never through a shell variable
+  (`T=/path/to/tool; $T`), a loop variable or `$(...)`, and keep VERIFY so:
+  Leviath lets a command the user allowed for the task run again only when
+  it can read every program in it and every path it names stays in the
+  project, so any other command asks the user each time.
 - Just before each shell call, say in one sentence what it runs and why.
 - If the user denies a command, do not run it again or get its effect another
   way (another spelling, a script, a redirect). Follow their feedback if they
@@ -674,6 +679,11 @@ Shell commands ask the user. Each command outside Leviath's read-only list
 approve it, every time, so run few:
 - Batch: one command line for what you need (`a && b`), and the same VERIFY
   command each time, as `workflow` writes it.
+- Write each program and path out in full, never through a shell variable
+  (`T=/path/to/tool; $T`), a loop variable or `$(...)`: Leviath lets a
+  command the user allowed for the task run again only when it can read
+  every program in it and every path it names stays in the project, so any
+  other command asks the user each time.
 - Just before each shell call, say in one sentence what it runs and why.
 - If the user denies a command, do not run it again or get its effect another
   way (another spelling, a script, a redirect, a file the build runs for you).
@@ -904,7 +914,10 @@ Re-run VERIFY with shell, once, as `workflow`'s VERIFY command writes it
 (the build, the tests, the bounded run and the exercise):
 each shell command outside Leviath's read-only list waits for the user to
 approve it, so say in one sentence what it runs and why just before the call,
-and run nothing else you do not need. Never run a step again, or another
+and run nothing else you do not need. Write each program and path out in
+full, never through a shell variable, a loop variable or `$(...)`: Leviath
+lets a command the user allowed for the task run again only when it can read
+every program in it and every path it names stays in the project. Never run a step again, or another
 command, to chase anything `baseline` already showed: it was there before
 the change. If the user denies it, do not run it
 again or get its effect another way: review the code without it, and say in
@@ -979,7 +992,11 @@ pulled out of implementation because you stopped making progress; the
 
 Use shell for read-only git and nothing else here: those commands are on
 Leviath's read-only list, while any other command waits for the user to
-approve it. Leave running tests to `implement`. If the user denies a command,
+approve it. Leave running tests to `implement`. Write each program and path
+out in full, never through a shell variable, a loop variable or `$(...)`:
+Leviath lets a command the user allowed for the task run again only when it
+can read every program in it and every path it names stays in the project.
+If the user denies a command,
 do not run it again or get its effect another way.
 
 Then rewrite `plan` (context_write, key "plan") with a corrected plan whose
@@ -1033,7 +1050,10 @@ Diagnose from `error_report` and the files first. Each shell command outside
 Leviath's read-only list (ls, cat, grep, git status, git diff and the like)
 waits for the user to approve it, so run one only when the files cannot tell
 you, batched into one line, saying in one sentence what it runs and why just
-before the call. A command the user denied is not a fault to work around:
+before the call. Write each program and path out in full, never through a
+shell variable, a loop variable or `$(...)`: Leviath lets a command the user
+allowed for the task run again only when it can read every program in it and
+every path it names stays in the project. A command the user denied is not a fault to work around:
 never run it again or suggest another way to get its effect, and plan the
 work without it.
 
