@@ -8,14 +8,14 @@
 //! and show the assumption; Guide me (or a rule that always asks) has the
 //! agent ask the user first, and adds it once the user said yes.
 //!
-//! That yes is one PolyWright saw ([`Confirmed`]), never the agent's word
-//! for it: a review found the registry took a type on the model's own
-//! `user_confirmed` flag, so a model that never asked, or was told no, could
-//! still add it and the decision log said the user had decided. The user's
-//! answer to an agent creator's yes-or-no question passes through
-//! PolyWright ([`Service::answer_task`]), which keeps it on the task while
-//! the task runs; a registration under a setting that asks goes through
-//! only on a yes to a question naming the type.
+//! That yes is one PolyWright saw, never the agent's word for it: the
+//! registry is the whole machine's, and the decision log says the user
+//! decided. So PolyWright words the question itself, from the row
+//! ([`asked::question_for`]); the agent passes it on with
+//! `ask_user_confirm`, and the registration goes through only on the
+//! user's latest answer to that exact question being yes ([`asked`]). A
+//! row Leviath already has is answered as registered under every setting,
+//! without asking, writing or recording it again.
 //!
 //! Each agent creator run gets a desk of its own ([`ModelDesk`]) when it
 //! launches ([`Service::model_tools_for`]): the snapshot `find_models`
@@ -29,7 +29,6 @@ use std::time::{Duration, Instant};
 
 use leviath_core::mime::MimeType;
 use leviath_core::mime::registry::MimeRow;
-use polywright_backend::{Interaction, InteractionAnswer, InteractionKind};
 use polywright_core::ConversationId;
 use polywright_core::DecisionId;
 use polywright_core::decision::{
@@ -37,7 +36,6 @@ use polywright_core::decision::{
 };
 
 use polywright_core::capability::lookup::ModelSnapshot;
-use polywright_core::task::DENY;
 
 use crate::calls::agent_decision;
 use crate::capabilities::Snapshot;
@@ -47,6 +45,10 @@ use crate::model_tools::{self, ModelDesk, Registered, Registration};
 use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tasks::Launch;
+
+pub(crate) mod asked;
+
+pub(crate) use asked::Confirmed;
 
 /// How often a model desk is read for registrations, in milliseconds.
 pub(crate) const DESK_EVERY_MS: u64 = 500;
@@ -58,52 +60,15 @@ pub(crate) const DESK_GRACE: Duration = Duration::from_secs(120);
 /// How a registration is undone.
 pub(crate) const REMOVE_ROW: &str = "Take its row out of Leviath's mime_types.toml.";
 
-/// A yes-or-no question a task asked the user, and the answer the user gave
-/// it through PolyWright.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Confirmed {
-    /// The question, in the agent's words.
-    pub(crate) question: String,
-    /// Whether the user said yes.
-    pub(crate) yes: bool,
-    /// When the answer was passed on, so the latest one counts.
-    pub(crate) at: chrono::DateTime<chrono::Utc>,
-}
-
-/// `answer`, kept as seen when `asked` is a yes-or-no question: yes is
-/// Approve, or an offered answer other than a refusal.
-pub(crate) fn confirmed(
-    asked: Option<&Interaction>,
-    answer: &InteractionAnswer,
-) -> Option<Confirmed> {
-    let asked = asked.filter(|asked| asked.kind == InteractionKind::Confirm)?;
-    let yes = match answer {
-        InteractionAnswer::Approve => true,
-        InteractionAnswer::Option { id, .. } => !id.starts_with(DENY),
-        _ => false,
+/// Whether `existing` already says what `row` would: the same family, text
+/// flag and extensions (in any order), so writing `row` would change nothing.
+fn same_row(existing: &MimeRow, row: &MimeRow) -> bool {
+    let sorted = |row: &MimeRow| {
+        let mut extensions = row.extensions.clone().unwrap_or_default();
+        extensions.sort();
+        extensions
     };
-    Some(Confirmed {
-        question: asked.prompt.clone(),
-        yes,
-        at: chrono::Utc::now(),
-    })
-}
-
-/// Whether `question` names `mime` (lowercase) whole: not as the start or
-/// the end of a longer type, such as `text/x-pdb` inside `text/x-pdb2`.
-fn names(question: &str, mime: &str) -> bool {
-    let question = question.to_ascii_lowercase();
-    let inside = |c: char| c.is_ascii_alphanumeric() || "-+_/.".contains(c);
-    let around: Vec<&str> = question.split(mime).collect();
-    around.windows(2).any(|pair| {
-        let before = pair[0].chars().next_back();
-        let rest = pair[1];
-        let longer = match rest.strip_prefix('.') {
-            Some(after) => after.starts_with(|c: char| c.is_ascii_alphanumeric()),
-            None => rest.starts_with(inside),
-        };
-        !before.is_some_and(inside) && !longer
-    })
+    existing.family == row.family && existing.text == row.text && sorted(existing) == sorted(row)
 }
 
 /// Why `registration` can't be added as it is, if it can't.
@@ -207,22 +172,14 @@ impl Service {
         self.watch_model_desk(desk, launch.conversation.clone(), asked);
     }
 
-    /// The user's latest answer, as PolyWright passed it on, to a
-    /// yes-or-no question naming `mime` that an agent creator task working
-    /// for the conversation `id` asked; `None` when none was seen. Answers
-    /// go with their task, so a finished run's are forgotten.
-    fn seen_answer(&self, id: &ConversationId, mime: &str) -> Option<bool> {
-        let creator = &self.catalog.agent_creator.id;
-        let state = self.state();
-        state
-            .tasks
-            .values()
-            .filter(|live| live.record.specialist == *creator)
-            .filter(|live| live.record.conversation.as_ref() == Some(id))
-            .flat_map(|live| &live.confirmed)
-            .filter(|seen| names(&seen.question, mime))
-            .max_by_key(|seen| seen.at)
-            .map(|seen| seen.yes)
+    /// Keep `desk`'s snapshot knowing `row` for `mime`, when it has one.
+    fn keep_in_snapshot(&self, desk: &ModelDesk, mime: &str, row: MimeRow) {
+        if let Ok(mut snapshot) = desk.snapshot() {
+            snapshot.mime_rows.insert(mime.to_string(), row);
+            if let Err(error) = desk.write_snapshot(&snapshot) {
+                tracing::warn!(%error, "the model snapshot could not be updated");
+            }
+        }
     }
 
     /// Whether an agent creator task is running.
@@ -283,9 +240,10 @@ impl Service {
     }
 
     /// Add `registration`'s type to Leviath's mime registry when the user's
-    /// autonomy setting allows it (or the user said yes), record the
-    /// decision in the conversation `id`, and keep `desk`'s snapshot
-    /// knowing it; say what came of it.
+    /// autonomy setting allows it (or the user said yes to PolyWright's
+    /// question for the row), record the decision in the conversation `id`,
+    /// and keep `desk`'s snapshot knowing it; say what came of it. A row
+    /// Leviath already has is only said to be there.
     pub(crate) fn register_mime_type(
         &self,
         desk: &ModelDesk,
@@ -300,42 +258,54 @@ impl Service {
         }
         let row = row_of(registration);
         let what = described(registration, &row);
+        let mime = registration.mime.trim().to_ascii_lowercase();
+        // Another agent creator may have added this very row a moment ago:
+        // writing it again would change nothing, and asking or recording it
+        // twice would only repeat the first.
+        let rows = self.runtime.block_on(self.backend.mime_rows());
+        if let Some(existing) = rows.ok().and_then(|rows| rows.get(&mime).cloned())
+            && same_row(&existing, &row)
+        {
+            self.keep_in_snapshot(desk, &mime, existing);
+            return Registered {
+                text: format!(
+                    "{what} is already in Leviath's mime registry, as you described it. \
+                     find_models knows it now: ask it again."
+                ),
+                error: false,
+            };
+        }
         let verdict = policy::assumption(
             &self.preferences(),
             DecisionCategory::Other,
             Door::TwoWay,
             Impact::Low,
         );
-        let mime = registration.mime.trim().to_ascii_lowercase();
-        let unregistered = |text: String| Registered { text, error: true };
+        let question = asked::question_for(&mime, &row);
         let asked_user = match verdict {
             Verdict::Proceed => false,
-            Verdict::Ask(reason) => match self.seen_answer(id, &mime) {
+            Verdict::Ask(reason) => match self.seen_answer(id, &question) {
                 Some(true) => true,
                 Some(false) => {
-                    return unregistered(format!(
-                        "Not registered: the user said no when asked whether to register \
-                         {mime}. Leave it unregistered, say so in the design, and don't ask \
-                         again."
-                    ));
-                }
-                // The agent says it asked, but no yes came through here: a
-                // second go would only be refused the same way.
-                None if registration.user_confirmed => {
-                    return unregistered(format!(
-                        "Not registered: PolyWright saw no yes from the user to a question \
-                         naming {mime}, and under this setting it registers a type only on a \
-                         yes it saw. Leave it unregistered and say in the design that it \
-                         needs registering."
-                    ));
+                    return Registered {
+                        text: format!(
+                            "Not registered: the user said no to registering {what}. Leave it \
+                             unregistered and say so in the design."
+                        ),
+                        error: true,
+                    };
                 }
                 None => {
-                    return unregistered(format!(
-                        "Not registered yet: {}. Ask the user with ask_user_confirm whether \
-                         to register {what}, naming {mime} in the question, then call again. \
-                         If you can't ask, say in the design that it needs registering.",
-                        reason.explain()
-                    ));
+                    return Registered {
+                        text: format!(
+                            "Not registered yet: {}. Ask the user this with ask_user_confirm, \
+                             word for word: \"{question}\" Once they have answered, call \
+                             register_mime_type again with the same values. If you can't ask, \
+                             say in the design that it needs registering.",
+                            reason.explain()
+                        ),
+                        error: true,
+                    };
                 }
             },
         };
@@ -352,11 +322,9 @@ impl Service {
             }
         };
         self.refresh_mime_rows();
-        if let Ok(mut snapshot) = desk.snapshot() {
-            snapshot.mime_rows.insert(mime.clone(), row);
-            if let Err(error) = desk.write_snapshot(&snapshot) {
-                tracing::warn!(%error, "the model snapshot could not be updated");
-            }
+        self.keep_in_snapshot(desk, &mime, row);
+        if asked_user {
+            self.forget_answers(&question);
         }
         let summary = format!("Registered the type {mime}");
         let choice = format!("Add {what} to Leviath's mime registry");
@@ -381,7 +349,7 @@ impl Service {
                 summary,
                 choice,
                 rationale: format!(
-                    "The user said yes, through PolyWright, when the agent creator asked ({why})."
+                    "The user said yes to \"{question}\" when the agent creator asked ({why})."
                 ),
                 door: Door::TwoWay,
                 category: DecisionCategory::Other,

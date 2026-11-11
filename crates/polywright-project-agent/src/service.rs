@@ -150,6 +150,9 @@ pub(crate) struct State {
     /// The models each setup interview runs on, best first, chosen at its
     /// first turn ([`crate::deeper`]).
     pub(crate) interview_models: BTreeMap<ConversationId, Vec<String>>,
+    /// How many answers to yes-or-no questions were kept this session: the
+    /// number of the latest ([`crate::model_registry::Confirmed`]).
+    pub(crate) answers_kept: u64,
 }
 
 /// Counts work in flight; dropping it marks the work done.
