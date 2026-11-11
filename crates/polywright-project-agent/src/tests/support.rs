@@ -554,8 +554,15 @@ fn with_dispatch_additions(mut shipped: Value, sent: &Value) -> Value {
         };
         with_context_tools(&mut shipped, program, &site, access);
     }
+    // The model tools, wherever the dispatch declared their server: on a
+    // stub whose stages are names, it gives them to no stage.
     let model_tools = polywright_agents::model_tools::model_tool_name("");
-    if granted.iter().any(|name| name.starts_with(&model_tools)) {
+    let model_server = sent["mcp_servers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|server| server["name"] == polywright_agents::model_tools::MODEL_SERVER);
+    if model_server || granted.iter().any(|name| name.starts_with(&model_tools)) {
         polywright_agents::model_tools::with_model_tools(&mut shipped, program, &[]);
     }
     crate::context_mcp::unmark(&mut shipped);
@@ -577,6 +584,10 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
         None => return Ok(()),
     };
     let mut request = request.clone();
+    // What the launch allows of PolyWright's own tools, read as the
+    // service reads it, from the graph checked in place of the stub.
+    let program = Path::new("polywright");
+    request.allow = crate::launch_allow::launch_allows(&graph, request.allow, program);
     for attachment in &mut request.attachments {
         if let polywright_backend::AttachmentContent::Path(path) = &attachment.content
             && !request.workdir.join(path).is_file()
@@ -600,7 +611,17 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
             )
         })
         .expect("PolyWright's own servers and the web tools have names Leviath takes");
-    check_launch(&request, &graph, &env).await
+    check_launch(&request, &graph, &env).await?;
+    // The resolver linked here leaves out Leviath's permission rule, which
+    // refuses a validator at ask and fails a seed at ask.
+    let launch = polywright_leviath::spawn_launch(&request);
+    let left = super::launch_allows::unasked(&graph, launch.as_ref());
+    match left.is_empty() {
+        true => Ok(()),
+        false => Err(format!(
+            "Leviath would ask about {left:?}, with nobody to answer"
+        )),
+    }
 }
 
 impl TestBackend {

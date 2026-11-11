@@ -178,6 +178,46 @@ fn a_read_only_design_is_saved_as_an_assumption_under_balanced() {
     h.stop();
 }
 
+/// Live run 7, the first at the default settings, had Leviath refuse every
+/// agent creator: its model tools were left at ask, its validator among
+/// them. The creator's launch names all four in its allow, and the spawn's
+/// launch sends them.
+#[test]
+fn the_agent_creator_launched_at_the_default_settings_allows_its_model_tools() {
+    use polywright_agents::model_tools::{
+        CHECK_DESIGN, DESIGN_REFUSAL, FIND_MODELS, REGISTER_MIME_TYPE, model_tool_name,
+    };
+    let h = designed(
+        create(creating(true, vec![])),
+        &draft("mesh-checker", true, &["read_file"]),
+    );
+    let request = &h.rig.backend.started()[0];
+    assert_eq!(request.specialist, "agent-creator");
+    assert!(!request.run_without_asking);
+    let launch = polywright_leviath::spawn_launch(request).expect("a launch that allows");
+    assert_eq!(launch.get("unattended"), None, "{launch}");
+    let sent: Vec<&str> = launch["allow"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    for tool in [
+        FIND_MODELS,
+        REGISTER_MIME_TYPE,
+        CHECK_DESIGN,
+        DESIGN_REFUSAL,
+    ] {
+        let name = model_tool_name(tool);
+        assert!(
+            request.allow.contains(&name),
+            "{name} in {:?}",
+            request.allow
+        );
+        assert!(sent.contains(&name.as_str()), "{name} in {launch}");
+    }
+}
+
 #[test]
 fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     let rig = create(creating(false, vec![obj_json()])).settings(guide_me());

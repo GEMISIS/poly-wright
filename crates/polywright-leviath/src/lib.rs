@@ -74,7 +74,7 @@ use crate::watch::{Stream, Watcher, open, read_run};
 
 pub use catalog::WEB_TOOL_NAMES;
 pub use check::{check, check_now};
-pub use inputs::spawn_inputs;
+pub use inputs::{launch as spawn_launch, spawn_inputs};
 pub use isolate::Isolation;
 pub use rage::{Rage, rage, rage_now};
 pub use user::{

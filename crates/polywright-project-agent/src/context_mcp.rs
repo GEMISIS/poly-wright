@@ -199,7 +199,7 @@ pub fn unmark(graph: &mut Value) {
 /// `graph` with the store's tools for a run with `access`: the server,
 /// started as `program` for `site`, beside any it declares; each tool
 /// given to every stage that already calls tools (which may go without
-/// asking is the launch's to say: [`launch_allows`]), but an output stage and one marked to
+/// asking is the launch's to say: `launch_allow`), but an output stage and one marked to
 /// keep its own ([`OWN_TOOLS`], a mark taken off here). A stage given no
 /// tools (a media model's, which takes none) stays as it is. A stage that
 /// names some of the store's tools gets only those of them.
@@ -1184,7 +1184,7 @@ mod parts;
 mod specs;
 mod written;
 pub(crate) use join::{JOIN_TOOL, JOINED};
-pub use specs::{is_read_tool, is_two_way_tool, launch_allows};
+pub use specs::{is_read_tool, is_two_way_tool};
 pub use written::{NoPlan, left_out_of, no_plan_of, was_written};
 
 #[cfg(test)]

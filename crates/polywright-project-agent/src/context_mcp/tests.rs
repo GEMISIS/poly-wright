@@ -1391,7 +1391,7 @@ fn the_shipped_panel_designer_s_workers_write_panels_unasked_and_its_look_still_
         run: "r".to_owned(),
     };
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Design);
-    let allow = launch_allows(&graph, Vec::new());
+    let allow = crate::launch_allow::launch_allows(&graph, Vec::new(), Path::new("/bin/pw"));
     let allows = |tool: &str| allow.iter().any(|allowed| allowed == tool);
     // The fan-out worker's write, and the plan's way to plan nothing, which
     // the graph allows; the reads, the validator among them.

@@ -36,6 +36,7 @@ mod kinds_first;
 mod landed_project;
 pub(crate) mod lander;
 mod landing;
+pub(crate) mod launch_allows;
 mod leviath_agents;
 mod leviath_review;
 mod media_fallback;

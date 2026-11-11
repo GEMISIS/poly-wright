@@ -89,6 +89,7 @@ mod kinds_first;
 mod known_agents;
 mod laid_out;
 mod land;
+mod launch_allow;
 mod ledger;
 mod leviath_agents;
 mod limit_scout;

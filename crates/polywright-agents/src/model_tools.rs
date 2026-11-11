@@ -74,6 +74,16 @@ pub const REFUSAL_REGIONS: [&str; 2] = ["refused_design", "design_problems"];
 /// The argument [`CHECK_DESIGN`] takes the submission in.
 pub const SUBMISSION: &str = "submission";
 
+/// Every tool the server serves, the one list of them: what
+/// [`with_model_tools`] marks `"allow"`, and what a launch may let through
+/// of the server.
+pub const MODEL_TOOLS: [&str; 4] = [
+    FIND_MODELS,
+    REGISTER_MIME_TYPE,
+    CHECK_DESIGN,
+    DESIGN_REFUSAL,
+];
+
 /// `tool` as a stage lists it: `<server>__<tool>`.
 pub fn model_tool_name(tool: &str) -> String {
     format!("{MODEL_SERVER}__{tool}")
@@ -150,13 +160,21 @@ pub fn tool_specs() -> Vec<Value> {
 }
 
 /// `graph`, the agent creator's, with the model tools: their server,
-/// started as `program` with `args`, beside any it declares, every tool
-/// allowed without asking (PolyWright decides a registration under the
-/// user's autonomy setting itself), the model tools given to each of
-/// [`MODEL_STAGES`], [`CHECK_DESIGN`] the validator of each of
-/// [`DESIGN_STAGES`]' output, told which stage submitted (its refusal
-/// reaches the creator as the submission's), and each of
-/// [`REFUSAL_REGIONS`] seeded by [`DESIGN_REFUSAL`] as each stage starts.
+/// started as `program` with `args`, beside any it declares, each of
+/// [`MODEL_TOOLS`] marked `"allow"` in the graph's `tool_permissions`, the
+/// model tools given to each of [`MODEL_STAGES`], [`CHECK_DESIGN`] the
+/// validator of each of [`DESIGN_STAGES`]' output, told which stage
+/// submitted (its refusal reaches the creator as the submission's), and
+/// each of [`REFUSAL_REGIONS`] seeded by [`DESIGN_REFUSAL`] as each stage
+/// starts.
+///
+/// The marks alone let nothing through: Leviath asks before any MCP tool
+/// and lets a graph only tighten that, so a validator at ask refuses the
+/// spawn (live run 7, the first at the default settings, had every agent
+/// creator refused so). PolyWright's launch reads the marks into the
+/// spawn's `allow`, which is what lets them go without asking. That is
+/// meant for all four: none changes the project, and PolyWright decides a
+/// registration under the user's autonomy setting itself.
 pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
     let server = json!({
         "name": MODEL_SERVER,
@@ -173,8 +191,8 @@ pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
     ];
     let validator = model_tool_name(CHECK_DESIGN);
     let refusal = model_tool_name(DESIGN_REFUSAL);
-    for name in names.iter().chain([&validator, &refusal]) {
-        graph["tool_permissions"][name] = json!("allow");
+    for tool in MODEL_TOOLS {
+        graph["tool_permissions"][model_tool_name(tool)] = json!("allow");
     }
     seed_refusal_regions(graph, &refusal);
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
