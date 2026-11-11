@@ -602,3 +602,117 @@ fn a_still_picture_part_has_no_pieces_and_a_part_with_no_contract_none_either() 
     let refused = prepare((&agent, &agent.graph), &tiles_task(), at, root.path());
     assert!(refused.unwrap_err().to_string().contains("/width"));
 }
+
+/// The pond set's sheet of `tiles`, each a name, a shape and a look,
+/// the look left out where it is empty.
+fn described_set(tiles: &[(&str, &str, &str)]) -> PiecesJob {
+    let mut set = item("tileset/pond-tiles");
+    let tiles: Vec<Value> = tiles
+        .iter()
+        .map(|(name, shape, look)| match look.is_empty() {
+            true => json!({"name": name, "shape": shape}),
+            false => json!({"name": name, "shape": shape, "look": look}),
+        })
+        .collect();
+    set.fields.insert("tiles".to_owned(), json!(tiles));
+    sheet_job(&sheet_catalog(SHEET), &set).unwrap().unwrap()
+}
+
+/// The `draw` edge out of the plan: still gated on the brief.
+fn draw_edge(graph: &Value) -> &Value {
+    let edges = graph["edges"].as_array().unwrap().iter();
+    edges
+        .into_iter()
+        .find(|edge| edge["name"] == "draw")
+        .unwrap()
+}
+
+#[test]
+fn a_plan_whose_pieces_the_spec_describes_writes_the_brief_alone() {
+    // The live run of 2026-11-10: a spec-first plan named, shaped and
+    // described the set's 24 tiles for $0.02, then the draw's plan wrote
+    // all 24 regions again for 321 s and $0.58.
+    let job = described_set(&[
+        ("grass-top", "fill", "bright green grass"),
+        ("dirt", "fill", "packed brown earth"),
+        ("leaf", "subject", "a small green leaf"),
+    ]);
+    let graph = graph(&sprite_artist_graph(), &job).unwrap();
+    let plan = stage(&graph, "plan");
+    let prompt = plan["system_prompt"].as_str().unwrap();
+    for said in [
+        "Write to `brief` with context_write the look every piece shares",
+        "The item's spec already describes every piece in its own region \
+         (piece_1, piece_2, piece_3): never write to or rewrite those regions.",
+        "You are done when `brief` is written.",
+    ] {
+        assert!(prompt.contains(said), "{said}: {prompt}");
+    }
+    assert!(!prompt.contains("Then write to"), "{prompt}");
+    assert_eq!(plan["max_iterations"], BRIEF_ONLY_TURNS);
+    assert_eq!(plan["tools"], json!(["context_write"]));
+    let draw = draw_edge(&graph);
+    assert_eq!(draw["hint"], "The brief is written");
+    assert_eq!(
+        draw["gate"],
+        json!({"require_region_updated": "brief",
+               "message": "Write the brief (context_write to brief) first.",
+               "max_attempts": 2})
+    );
+    // The seeded regions carry each piece's look for its picture model.
+    let sent = inputs(&job);
+    let dirt = sent.iter().find(|(name, _)| name == "piece_2").unwrap();
+    assert!(dirt.1.ends_with("it looks like this: packed brown earth"));
+    // And Leviath takes the smaller plan as it is sent.
+    let mut sent = graph.clone();
+    sent["layout"]["total_budget_tokens"] = json!(100_000);
+    crate::context_mcp::unmark(&mut sent);
+    let parsed: leviath_runtime::spec::graph::RunGraph =
+        serde_json::from_value(sent).expect("Leviath reads the graph");
+    let root = leviath_runtime::spec::issues::SpecPath::root();
+    assert!(parsed.validate(&root.field("graph")).is_ok());
+}
+
+#[test]
+fn a_plan_writes_only_the_regions_of_pieces_the_spec_leaves_undescribed() {
+    let job = described_set(&[
+        ("grass-top", "fill", "bright green grass"),
+        ("dirt", "fill", ""),
+        ("leaf", "subject", "a small green leaf"),
+    ]);
+    let graph = graph(&sprite_artist_graph(), &job).unwrap();
+    let plan = stage(&graph, "plan");
+    let prompt = plan["system_prompt"].as_str().unwrap();
+    for said in [
+        "The item's spec already describes the other pieces in their own region \
+         (piece_1, piece_3): never write to or rewrite those regions.",
+        "Then write to each of these pieces' own regions (piece_2) what that piece alone",
+        "Begin each piece's region with its name, a colon and `fill.` or `subject.`",
+        "You are done when `brief` and each of those pieces' regions are written.",
+    ] {
+        assert!(prompt.contains(said), "{said}: {prompt}");
+    }
+    assert_eq!(plan["max_iterations"], 9);
+    assert_eq!(
+        plan["tools"],
+        json!(["read_file", "read_files", "list_dir", "context_write"])
+    );
+    let draw = draw_edge(&graph);
+    assert_eq!(draw["hint"], "The brief and each piece are written");
+    assert_eq!(draw["gate"]["require_region_updated"], "brief");
+    // A set of pictures names no shapes, so every piece is the plan's,
+    // and none is said to be described already.
+    let named = planned_n(2);
+    let graph = graph_of(&named);
+    let prompt = stage(&graph, "plan")["system_prompt"].as_str().unwrap();
+    assert!(!prompt.contains("already describes"), "{prompt}");
+    assert!(
+        prompt.contains("own regions (piece_1, piece_2)"),
+        "{prompt}"
+    );
+    assert_eq!(stage(&graph, "plan")["max_iterations"], 10);
+}
+
+fn graph_of(job: &PiecesJob) -> Value {
+    graph(&sprite_artist_graph(), job).unwrap()
+}

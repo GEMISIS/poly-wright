@@ -32,7 +32,11 @@
 //! its six tiles came back as sheets of all six) and what each piece
 //! alone shows to its own region (`piece_3`), which PolyWright seeds with
 //! the piece's name ([`inputs`]), beginning with that name, or one the
-//! plan gives it, which the set keeps once it lands. A piece's image step
+//! plan gives it, which the set keeps once it lands. A piece whose spec
+//! already gives its look and its shape (a tile set's tiles, planned
+//! first by [`crate::spec_first`]) is left as PolyWright seeded it, and a
+//! plan with no other piece writes the brief alone ([`plan_stage`]).
+//! A piece's image step
 //! is prompted with PolyWright's word that it draws that one piece alone
 //! (`alone_3`, [`PiecesJob::alone`]), the brief and its own region, and
 //! nothing else, shown the design's references (the
@@ -50,7 +54,7 @@ use leviath_core::mime::MimeType;
 use panel_spec::contract::image;
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::item::{ItemKey, ItemRecord};
-use polywright_core::kind::pieces::{PieceShape, PiecesJob, STAGING};
+use polywright_core::kind::pieces::{Piece, PieceShape, PiecesJob, STAGING};
 use polywright_core::kind::{
     Contract, DEFAULT_LAYOUT_FILE, KindCatalog, Layout, PartSlot, PartSpec,
 };
@@ -241,6 +245,99 @@ pub(crate) fn inputs(job: &PiecesJob) -> Vec<(String, String)> {
     sent
 }
 
+/// Whether `piece`'s spec already says how it looks and what shape it is,
+/// which [`inputs`] and [`PiecesJob::alone`] hand its picture model, so
+/// the plan has nothing to add to its region.
+fn described(piece: &Piece) -> bool {
+    !piece.look.is_empty() && piece.shape.is_some()
+}
+
+/// The most turns a plan that writes only the brief takes: one
+/// context_write, and room for a retry.
+const BRIEF_ONLY_TURNS: usize = 3;
+
+/// The `plan` stage of `job`'s graph, on the design's text stage `text`,
+/// and the hint of its edge on to the first piece. The plan writes the
+/// brief, and the region of each piece that is not [`described`]: the
+/// live run of 2026-11-10 named, shaped and described a tile set's 24
+/// tiles in a spec-first plan for $0.02, then its draw's plan wrote all 24
+/// regions again, for 321 s and $0.58. With every piece described, the
+/// plan writes the brief alone, with nothing but context_write and a few
+/// turns.
+fn plan_stage(text: Value, job: &PiecesJob) -> (Value, &'static str) {
+    let (done, open): (Vec<&Piece>, Vec<&Piece>) =
+        job.pieces.iter().partition(|piece| described(piece));
+    let names = |pieces: &[&Piece]| {
+        let names: Vec<String> = pieces.iter().map(|piece| region(piece.n)).collect();
+        names.join(", ")
+    };
+    let shared = format!(
+        "You work for PolyWright, planning a part made of separate pictures, one a piece. \
+         `{PIECES}` says the pieces to draw, what each is called and the file it is saved \
+         as; `task` and `items` say what they are for, and the regions of pictures show \
+         how they must look. Write to `brief` with context_write the look every piece \
+         shares: the style, lighting, scale and a few shared colours, in the project's \
+         style. Every piece is drawn from the brief, so never name, list or count the \
+         pieces in it, nor give any one piece's colours or materials: what each piece is \
+         goes in its own region. Never put a frame, border, margin or outline around a \
+         whole picture in the brief, nor a background colour behind the pieces."
+    );
+    let (which, whose) = match open.is_empty() {
+        true => ("every piece", "its"),
+        false => ("the other pieces", "their"),
+    };
+    let kept = match done.is_empty() {
+        true => String::new(),
+        false => format!(
+            " The item's spec already describes {which} in {whose} own region ({}): never \
+             write to or rewrite those regions.",
+            names(&done)
+        ),
+    };
+    let (rest, tools, turns, hint) = match open.is_empty() {
+        true => (
+            "Never write to the alone_ regions. Never ask the user. You are done when \
+             `brief` is written."
+                .to_owned(),
+            json!(["context_write"]),
+            BRIEF_ONLY_TURNS,
+            "The brief is written",
+        ),
+        false => (
+            format!(
+                "Then write to each of these pieces' own regions ({}) what that piece alone \
+                 shows, in a sentence or two. Begin each piece's region with its name, a colon \
+                 and `{FILL}.` or `{SUBJECT}.`: `{FILL}` for a surface the set repeats side by \
+                 side (ground, dirt, stone, water, sky), drawn edge to edge so it tiles \
+                 seamlessly; `{SUBJECT}` for a thing placed on a surface (a leaf, a flower, a \
+                 sign, a platform), drawn alone on a plain flat background PolyWright removes \
+                 (`dirt: {FILL}. Packed brown earth ...`, `exit-sign: {SUBJECT}. A wooden post \
+                 ...`). The name is the one it has, else a short one of your own in lowercase \
+                 words joined by dashes; the set keeps these names. Never write to the alone_ \
+                 regions. Never ask the user. You are done when `brief` and each of those \
+                 pieces' regions are written.",
+                names(&open),
+                FILL = PieceShape::Fill.word(),
+                SUBJECT = PieceShape::Subject.word(),
+            ),
+            json!(["read_file", "read_files", "list_dir", "context_write"]),
+            8 + open.len(),
+            "The brief and each piece are written",
+        ),
+    };
+    let stage = json!({
+        "name": "plan",
+        "description": "Plan the look the pieces share and what each one shows",
+        "model": plan_model(text),
+        "tools": tools,
+        "max_iterations": turns,
+        "max_revisits": 2,
+        "tool_routing": routing(),
+        "system_prompt": format!("{shared}{kept} {rest}"),
+    });
+    (stage, hint)
+}
+
 /// The graph `job`'s run follows, from the agent's `design`, in the shape
 /// the module docs draw. `None` when the design has no text stage or no
 /// stage that draws pictures.
@@ -287,42 +384,11 @@ pub(crate) fn graph(design: &Value, job: &PiecesJob) -> Option<Value> {
                "budget": "6%"}),
     ]);
     let first = format!("draw_{}", job.pieces.first()?.n);
-    let mut stages = vec![json!({
-        "name": "plan",
-        "description": "Plan the look the pieces share and what each one shows",
-        "model": plan_model(text),
-        "tools": ["read_file", "read_files", "list_dir", "context_write"],
-        "max_iterations": 8 + job.pieces.len(),
-        "max_revisits": 2,
-        "tool_routing": routing(),
-        "system_prompt": format!(
-            "You work for PolyWright, planning a part made of separate pictures, one a piece. \
-             `{PIECES}` says the pieces to draw, what each is called and the file it is saved \
-             as; `task` and `items` say what they are for, and the regions of pictures show \
-             how they must look. Write to `brief` with context_write the look every piece \
-             shares: the style, lighting, scale and a few shared colours, in the project's \
-             style. Every piece is drawn from the brief, so never name, list or count the \
-             pieces in it, nor give any one piece's colours or materials: what each piece is \
-             goes in its own region. Never put a frame, border, margin or outline around a \
-             whole picture in the brief, nor a background colour behind the pieces. Then write \
-             to each piece's own region ({}) what that piece alone shows, in a sentence or \
-             two. Begin each piece's region with its name, a colon and `{FILL}.` or \
-             `{SUBJECT}.`: `{FILL}` for a surface the set repeats side by side (ground, dirt, \
-             stone, water, sky), drawn edge to edge so it tiles seamlessly; `{SUBJECT}` for a \
-             thing placed on a surface (a leaf, a flower, a sign, a platform), drawn alone on a \
-             plain flat background PolyWright removes (`dirt: {FILL}. Packed brown earth ...`, \
-             `exit-sign: {SUBJECT}. A wooden post ...`). The name is the one it has, else a \
-             short one of your own in lowercase words joined by dashes; the set keeps these \
-             names. Never write to the alone_ regions. Never ask the user. You are done when \
-             `brief` and each piece's region are written.",
-            own.join(", "),
-            FILL = PieceShape::Fill.word(),
-            SUBJECT = PieceShape::Subject.word(),
-        ),
-    })];
+    let (plan, hint) = plan_stage(text, job);
+    let mut stages = vec![plan];
     let mut edges = vec![
         json!({"name": "draw", "from": "plan", "to": first,
-               "hint": "The brief and each piece are written",
+               "hint": hint,
                "gate": {"require_region_updated": "brief",
                         "message": "Write the brief (context_write to brief) first.",
                         "max_attempts": 2}}),
