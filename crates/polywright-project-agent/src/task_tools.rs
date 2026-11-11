@@ -29,6 +29,36 @@ pub(crate) fn started(title: &str, task: &TaskId) -> String {
     format!("Started “{title}” (task {})", task.0)
 }
 
+/// How a dispatch began: its task started, or it is held until the user
+/// connects a model that handles its content
+/// ([`Service::hold`](crate::service::Service::hold)). The call is told
+/// which either way ([`Began::words`]): it never waits on the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Began {
+    /// Its task started.
+    Started(TaskId),
+    /// It is held for a model.
+    Held,
+}
+
+impl Began {
+    /// What the call that dispatched `title` is told.
+    pub(crate) fn words(&self, title: &str) -> String {
+        match self {
+            Self::Started(task) => started(title, task),
+            Self::Held => crate::capabilities::held(title),
+        }
+    }
+
+    /// The task that started, if one did.
+    pub(crate) fn task(self) -> Option<TaskId> {
+        match self {
+            Self::Started(task) => Some(task),
+            Self::Held => None,
+        }
+    }
+}
+
 impl Service {
     /// Guide me's dispatch, once the user said to run it: start it, and tell
     /// its call it started, or that it is held for a model.
@@ -40,8 +70,7 @@ impl Service {
     ) {
         let title = args.title.clone();
         let (output, failed) = match self.begin_task(id, call, args, None) {
-            Ok(Some(task)) => (started(&title, &task), false),
-            Ok(None) => (crate::capabilities::held(&title), false),
+            Ok(began) => (began.words(&title), false),
             Err(problem) => (problem, true),
         };
         self.complete(id, call, output, failed);

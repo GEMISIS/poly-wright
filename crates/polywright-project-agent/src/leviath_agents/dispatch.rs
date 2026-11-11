@@ -171,7 +171,7 @@ impl Service {
         call: &str,
         args: DispatchArgs,
         after: After,
-    ) -> Result<Option<TaskId>, String> {
+    ) -> Result<TaskId, String> {
         let Some(agent) = self.installed_agent(&args.specialist) else {
             return Err(format!(
                 "There is no specialist called \"{}\" any more.",
@@ -184,7 +184,7 @@ impl Service {
             "digest": agent.digest,
             "inputs": args.inputs,
         });
-        self.begin_call(id, call, args, after, definition).map(Some)
+        self.begin_call(id, call, args, after, definition)
     }
 
     /// Name the installed agent `request` starts, when it starts one: by

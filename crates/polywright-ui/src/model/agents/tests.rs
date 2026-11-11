@@ -220,22 +220,22 @@ fn a_proposal_is_accepted_once_its_specialist_is_listed() {
     agents.proposed(proposal("p2"));
     agents.proposed(proposal("p1"));
     let ids: Vec<&str> = agents.proposals.iter().map(|p| p.id.0.as_str()).collect();
-    assert_eq!(ids, ["p2", "p1"], "a repeat replaces the first");
+    assert_eq!(ids, ["p1", "p2"], "a repeat keeps its card where it was");
 
     agents.pending(&Command::AcceptSpecialist(prop("p1")));
     agents.pending(&Command::DeclineSpecialist(prop("p2")));
-    assert_eq!(agents.proposals[1].state, ProposalState::Accepting);
-    assert!(agents.proposals[0].settled(), "declining needs no answer");
-    assert!(!agents.proposals[1].settled());
+    assert_eq!(agents.proposals[0].state, ProposalState::Accepting);
+    assert!(agents.proposals[1].settled(), "declining needs no answer");
+    assert!(!agents.proposals[0].settled());
 
     // A built-in agent of the same id does not count.
     let mut builtin = agent("mesh-checker", "Mesh checker");
     builtin.built_in = true;
     agents.listed(vec![builtin]);
-    assert_eq!(agents.proposals[1].state, ProposalState::Accepting);
+    assert_eq!(agents.proposals[0].state, ProposalState::Accepting);
     agents.listed(vec![agent("mesh-checker", "Mesh checker")]);
-    assert_eq!(agents.proposals[1].state, ProposalState::Accepted);
-    assert!(agents.proposals[1].settled());
+    assert_eq!(agents.proposals[0].state, ProposalState::Accepted);
+    assert!(agents.proposals[0].settled());
 }
 
 #[test]

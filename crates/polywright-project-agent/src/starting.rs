@@ -407,8 +407,8 @@ impl Service {
     /// started in the interview (the job deriver, beside the scaffolder),
     /// the Project Agent's conversation once the interview has handed over
     /// to it. A proposal kept from before a close may come from a
-    /// conversation that is not open now: its news goes to the open one
-    /// ([`crate::kept_proposals`]).
+    /// conversation that is not open now: its notices are not posted, and
+    /// its news goes where [`Service::tell_later`] says.
     pub(crate) fn design_home(&self, state: &State, caller: &Caller) -> ConversationId {
         let record = self.creation_record();
         let agent = match caller.after {
@@ -418,11 +418,8 @@ impl Service {
                 .and_then(|record| record.agent),
             _ => None,
         };
-        let open = |id: &ConversationId| state.conversations.contains_key(id);
         agent
-            .filter(open)
-            .or_else(|| Some(caller.conversation.clone()).filter(open))
-            .or_else(|| state.current.clone())
+            .filter(|agent| state.conversations.contains_key(agent))
             .unwrap_or_else(|| caller.conversation.clone())
     }
 

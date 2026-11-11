@@ -1,4 +1,4 @@
-//! Proposals kept across a close: setting up's agents keep waiting, an
+//! What waits on the user kept across a close: setting up's agents keep waiting, an
 //! answer before the conversation opens or from another one, a file that
 //! can't be read, and an agent saved meanwhile.
 
@@ -117,13 +117,16 @@ fn a_setup_agents_design_still_waits_after_a_close_and_accepting_it_makes_the_ag
         "on brush-1".to_string(),
     );
     let proposal = only_proposal(&unit);
+    // One the Project Agent asked for waits beside it.
+    asked_for(&unit, &home, "spell-author");
     unit.events();
     // Reopened: the design still waits for the user's OK, and it is shown
     // again, under its own id.
     let unit = unit.reopened();
     assert_eq!(unit.service.open_conversation(), home);
     let events = unit.events();
-    assert_eq!(shown(&events), std::slice::from_ref(&proposal));
+    assert!(shown(&events).contains(&proposal), "{events:?}");
+    assert_eq!(shown(&events).len(), 2);
     let outcome = |unit: &Unit| {
         unit.service.creation_record().unwrap().agents["composer"]
             .outcome
@@ -134,27 +137,25 @@ fn a_setup_agents_design_still_waits_after_a_close_and_accepting_it_makes_the_ag
         unit.service.not_ready("composer").is_some(),
         "still being set up"
     );
-    // A second open shows nothing again.
+    // A second open shows what still waits again.
     unit.service.open_conversation();
-    assert!(shown(&unit.events()).is_empty());
+    assert_eq!(shown(&unit.events()).len(), 2);
     // Accepting it saves the agent and marks it made.
     unit.service.accept_specialist(&proposal);
     unit.events();
     assert_eq!(outcome(&unit), AgentOutcome::Made);
-    assert_eq!(
-        unit.rig.store.inner.load_specialists().unwrap()[0].id,
-        "composer"
-    );
+    let saved = unit.rig.store.inner.load_specialists().unwrap();
+    assert!(saved.iter().any(|agent| agent.id == "composer"));
     assert!(unit.service.not_ready("composer").is_none());
     // Answered, it is kept no more.
     let unit = unit.reopened();
     unit.service.open_conversation();
-    assert!(shown(&unit.events()).is_empty());
-    assert!(unit.service.state().proposals.is_empty());
+    assert_eq!(shown(&unit.events()).len(), 1);
+    assert_eq!(unit.service.state().proposals.len(), 1);
 }
 
 #[test]
-fn a_kept_proposal_answered_before_any_conversation_opens_is_recorded_and_never_shown() {
+fn answers_given_before_any_conversation_opens_are_recorded_and_told_once_one_does() {
     let unit = Rig::new(Vec::new()).unit();
     let home = unit.service.open_conversation();
     asked_for(&unit, &home, "spell-author");
@@ -164,7 +165,7 @@ fn a_kept_proposal_answered_before_any_conversation_opens_is_recorded_and_never_
     unit.service.resume_tasks();
     let ids: Vec<_> = unit.service.state().proposals.keys().cloned().collect();
     assert_eq!(ids.len(), 2);
-    // Nothing is open to tell: each answer is still recorded.
+    // Nothing is open to tell: each answer is recorded, and its news kept.
     unit.service.accept_specialist(&ids[0]);
     unit.service.decline_specialist(&ids[1]);
     let events = unit.events();
@@ -174,8 +175,49 @@ fn a_kept_proposal_answered_before_any_conversation_opens_is_recorded_and_never_
         .count();
     assert_eq!(decisions, 2);
     assert_eq!(unit.rig.store.inner.load_specialists().unwrap().len(), 1);
-    unit.service.open_conversation();
+    // Kept across a close too, and told once the conversation opens.
+    let unit = unit.reopened();
+    assert_eq!(unit.service.open_conversation(), home);
     assert!(shown(&unit.events()).is_empty());
+    assert!(told(&unit, &home, "The user accepted it"));
+    assert!(told(&unit, &home, "The user declined the specialist"));
+}
+
+#[test]
+fn news_goes_only_to_a_project_agent_conversation_the_user_has_open() {
+    let unit = Rig::new(Vec::new()).unit();
+    let interview = unit
+        .service
+        .new_conversation(ConversationKind::Creator(CreatorMode::NewProject));
+    unit.service.tell_later("News of the proposal.".to_string());
+    unit.events();
+    assert!(!told(&unit, &interview, "News of the proposal."));
+    assert_eq!(unit.rig.reasoner.request_count(), 0, "no turn unseen");
+    let open = unit
+        .service
+        .new_conversation(ConversationKind::ProjectAgent);
+    unit.service.deliver_news();
+    unit.events();
+    assert!(told(&unit, &open, "News of the proposal."));
+}
+
+#[test]
+fn an_accept_saved_before_the_close_was_recorded_is_told_not_proposed_again() {
+    let unit = Rig::new(Vec::new()).unit();
+    let home = unit.service.open_conversation();
+    asked_for(&unit, &home, "spell-author");
+    unit.events();
+    let saved = ProjectSpecialist {
+        stages: Vec::new(),
+        ..design("spell-author", "Spell author")
+    };
+    unit.rig.store.inner.save_specialist(&saved).unwrap();
+    let unit = unit.reopened();
+    unit.service.open_conversation();
+    let events = unit.events();
+    assert!(shown(&events).is_empty());
+    assert!(warned(&events).is_empty(), "{events:?}");
+    assert!(told(&unit, &home, "The user accepted it"));
 }
 
 #[test]
@@ -197,12 +239,15 @@ fn a_kept_proposal_from_another_conversation_is_answered_in_the_open_one() {
 }
 
 #[test]
-fn a_kept_proposal_whose_agent_was_saved_meanwhile_is_let_go_saying_so() {
+fn a_kept_proposal_whose_agent_changed_meanwhile_is_let_go_saying_so() {
     let unit = Rig::new(Vec::new()).unit();
     let home = unit.service.open_conversation();
     asked_for(&unit, &home, "spell-author");
     unit.events();
-    let saved = design("spell-author", "Spell author");
+    let saved = ProjectSpecialist {
+        description: "Someone else's".to_string(),
+        ..design("spell-author", "Spell author")
+    };
     unit.rig.store.inner.save_specialist(&saved).unwrap();
     let unit = unit.reopened();
     unit.service.open_conversation();
@@ -211,7 +256,7 @@ fn a_kept_proposal_whose_agent_was_saved_meanwhile_is_let_go_saying_so() {
     assert!(
         warned(&events).contains(
             &"The design of the Spell author agent that waited for your answer isn't proposed \
-              again: the project has saved an agent with its id since."
+              again: the project's agent with its id changed since it was proposed."
                 .to_string()
         ),
         "{events:?}"
@@ -222,13 +267,13 @@ fn a_kept_proposal_whose_agent_was_saved_meanwhile_is_let_go_saying_so() {
 }
 
 #[test]
-fn kept_proposals_that_cannot_be_read_are_said_and_set_aside() {
+fn what_was_kept_that_cannot_be_read_are_said_and_set_aside() {
     let rig = Rig::new(Vec::new());
     let file = rig
         .project
         .root
         .join(polywright_core::MARKER_DIR)
-        .join(PROPOSALS_FILE);
+        .join(WAITING_FILE);
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, "{not json").unwrap();
     let unit = rig.unit();
@@ -263,8 +308,7 @@ fn news_for_the_project_agent_never_answers_a_question_that_waits() {
                 from: None,
             })),
         });
-    unit.service
-        .tell_later(&id, "News of the proposal.".to_string());
+    unit.service.tell_later("News of the proposal.".to_string());
     unit.events();
     assert_eq!(
         unit.rig.reasoner.request_count(),

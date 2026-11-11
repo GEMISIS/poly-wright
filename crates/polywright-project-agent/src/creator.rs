@@ -423,7 +423,9 @@ impl Service {
                 message: new_message(Role::System, MessageContent::Notice { text: notice, tone }),
             },
         );
-        for text in &carried {
+        // Only the user's own words show as theirs: what PolyWright wrote
+        // for the model (the explorer's map) is carried, never shown.
+        for text in carried.iter().filter(|queued| queued.user) {
             let content = MessageContent::Text {
                 text: text.text.clone(),
             };

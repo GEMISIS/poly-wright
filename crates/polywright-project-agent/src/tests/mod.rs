@@ -30,6 +30,7 @@ mod fresh_install;
 pub(crate) mod jobs_first;
 mod jobs_resume;
 mod jobs_unit;
+mod kept_waiting;
 mod kind_agents;
 pub(crate) mod kinds;
 mod kinds_first;

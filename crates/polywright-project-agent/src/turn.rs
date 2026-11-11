@@ -39,6 +39,7 @@ use crate::calls::Call;
 use crate::context;
 use crate::conversation::{Asked, Purpose, Queued, Turn, new_message, tool_result};
 use crate::service::{Service, State, Target};
+use crate::waiting::news_home;
 
 /// The most tool rounds the Project Agent may take for one message from the
 /// user before it has to stop and check in.
@@ -160,11 +161,7 @@ impl Service {
                 ..new_message(Role::User, MessageContent::Text { text })
             };
             self.post_message(id, conversation, message);
-            conversation.queue.push_back(Queued {
-                text: asked,
-                parts,
-                aside: false,
-            });
+            conversation.queue.push_back(Queued::user(asked, parts));
             self.decide(&mut state, id)
         };
         self.resume(id, next);
@@ -227,9 +224,9 @@ impl Service {
             }
             None => {
                 let prompt = asked.prompt;
-                conversation.queue.push_back(
-                    format!("About your earlier question \"{prompt}\": {choice}").into(),
-                );
+                // The user's own answer, given late.
+                let text = format!("About your earlier question \"{prompt}\": {choice}");
+                conversation.queue.push_back(Queued::user(text, Vec::new()));
                 let next = self.decide(&mut state, id);
                 drop(state);
                 self.resume(id, next);
@@ -396,25 +393,26 @@ impl Service {
         );
     }
 
-    /// Tell the Project Agent `text` in `id`, news that comes while nothing
-    /// waits for it (the user's answer to a proposed agent, a held dispatch
-    /// that started), as a message of its own once it is free. It starts a
-    /// turn when none runs, and never answers a question that waits. Not
-    /// told when `id` is not open.
-    pub(crate) fn tell_later(self: &Arc<Self>, id: &ConversationId, text: String) {
+    /// Tell the Project Agent `text`, news that comes while nothing waits
+    /// for it (the user's answer to a proposed agent, how a held dispatch
+    /// went), as a message of its own once it is free, in the Project
+    /// Agent's conversation the user has open: never in the setup interview
+    /// or a conversation they left, where a turn would run unseen. It starts
+    /// a turn when none runs, and never answers a question that waits. With
+    /// no such conversation open, it is kept with the project until one
+    /// opens ([`Service::deliver_news`]).
+    pub(crate) fn tell_later(self: &Arc<Self>, text: String) {
         let next = {
             let mut state = self.state();
-            let Some(conversation) = state.conversations.get_mut(id) else {
-                return;
+            let Some(id) = news_home(&state) else {
+                drop(state);
+                return self.hold_news(text);
             };
-            conversation.queue.push_back(Queued {
-                text,
-                parts: Vec::new(),
-                aside: true,
-            });
-            self.decide(&mut state, id)
+            let conversation = conversation(&mut state, &id);
+            conversation.queue.push_back(Queued::from(text));
+            (id.clone(), self.decide(&mut state, &id))
         };
-        self.resume(id, next);
+        self.resume(&next.0, next.1);
     }
 
     /// StopTurn (or Cancel of a turn's activity, which `subject` names): ask
@@ -446,9 +444,9 @@ impl Service {
             return None;
         }
         if !conversation.outstanding.is_empty() {
-            // News for the Project Agent is not the user's answer: it waits
-            // until the questions are answered.
-            let at = conversation.queue.iter().position(|queued| !queued.aside)?;
+            // Only the user's own words answer a question: what PolyWright
+            // wrote waits until the questions are answered.
+            let at = conversation.queue.iter().position(|queued| queued.user)?;
             let queued = conversation.queue.remove(at).expect("found above");
             // Written from another panel, it is a message of its own: the
             // questions stay open, and their answers come later as messages.

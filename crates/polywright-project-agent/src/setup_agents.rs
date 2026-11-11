@@ -56,7 +56,7 @@ pub(crate) const NOT_OPEN: &str = "Open the project's conversation with the Proj
 
 /// Why an agent whose design waited for the user's OK when PolyWright
 /// closed was not made: its proposal was not kept, or could not be read
-/// back ([`crate::kept_proposals`]).
+/// back ([`crate::waiting`]).
 pub(crate) const UNANSWERED: &str = "PolyWright closed before you answered its proposal";
 
 /// What the opening notice says while the agents and panels are still on
@@ -451,17 +451,28 @@ impl Service {
 
     /// After a restart: the agents still being designed when PolyWright
     /// closed have nobody to take their creator's end, so each is kept as
-    /// not made ([`CLOSED`]), to be tried again. One whose design waits for
-    /// the user's OK keeps waiting when its proposal was kept and taken
-    /// back ([`crate::kept_proposals`]); one whose proposal is gone (closed
-    /// before proposals were kept, or its file unreadable) is not made
-    /// either ([`UNANSWERED`]).
+    /// not made ([`CLOSED`]), to be tried again. One whose design waited
+    /// for the user's OK is made when the project has it (accepted and
+    /// saved before the close was recorded: designing it again would pay
+    /// twice), keeps waiting when its proposal was kept and taken back
+    /// ([`crate::waiting`]), and otherwise is not made either
+    /// ([`UNANSWERED`]): closed before proposals were kept, or their file
+    /// unreadable.
     pub(crate) fn agents_left_designing(&self) {
-        let waiting: Vec<String> = self.state().starting_agents.keys().cloned().collect();
+        let waiting = self.kept_setup_agents();
+        let saved: Vec<String> = self
+            .project_specialists()
+            .into_iter()
+            .map(|specialist| specialist.id)
+            .collect();
         self.change_record(&mut |record| {
             for (id, agent) in &mut record.agents {
                 let why = match agent.outcome {
                     AgentOutcome::Designing => CLOSED,
+                    AgentOutcome::AwaitingApproval if saved.contains(id) => {
+                        agent.outcome = AgentOutcome::Made;
+                        continue;
+                    }
                     AgentOutcome::AwaitingApproval if waiting.contains(id) => continue,
                     AgentOutcome::AwaitingApproval => UNANSWERED,
                     _ => continue,

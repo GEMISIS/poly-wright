@@ -8,6 +8,16 @@ use polywright_core::task::{TaskDisposition, TaskResult, TaskStatus};
 
 use super::*;
 
+#[test]
+fn a_dispatch_that_began_says_whether_it_started_or_is_held() {
+    let task = TaskId("task_7".to_string());
+    let started = Began::Started(task.clone());
+    assert_eq!(started.words("Fix"), "Started “Fix” (task task_7)");
+    assert_eq!(started.task(), Some(task));
+    assert_eq!(Began::Held.words("Fix"), crate::capabilities::held("Fix"));
+    assert_eq!(Began::Held.task(), None);
+}
+
 fn record(status: TaskStatus, result: Option<TaskResult>) -> TaskRecord {
     TaskRecord {
         id: TaskId("task_7".to_string()),

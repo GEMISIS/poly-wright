@@ -85,7 +85,6 @@ mod item_tools;
 mod items;
 mod job_graph;
 mod json_error;
-mod kept_proposals;
 mod kinds_first;
 mod known_agents;
 mod laid_out;
@@ -164,6 +163,7 @@ mod tuning;
 mod turn;
 mod version_tools;
 mod versions;
+mod waiting;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use live_gpu::{LiveGpu, Textures};

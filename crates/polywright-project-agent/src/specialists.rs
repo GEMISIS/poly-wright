@@ -14,7 +14,7 @@
 //! proposed, and the user's answer reaches the Project Agent later, as a
 //! message: nothing holds the conversation while they decide. The proposal
 //! is kept with the project until it is answered
-//! ([`crate::kept_proposals`]).
+//! ([`crate::waiting`]).
 
 use std::sync::Arc;
 
@@ -247,7 +247,7 @@ impl Service {
             routing,
         };
         // Kept until it is answered, so a close never throws the design
-        // away ([`crate::kept_proposals`]).
+        // away ([`crate::waiting`]).
         self.keep_proposal(&proposal, &proposed);
         self.state().proposals.insert(proposal.clone(), proposed);
         // An agent the project starts with now waits for the user, not for
@@ -275,14 +275,13 @@ impl Service {
 
     /// Give the user's answer to a proposal, `output`, to what asked for
     /// it: setting up, for an agent the project starts with; otherwise the
-    /// Project Agent, as a message in the conversation the design's news
-    /// goes to, since its call was answered when the design was proposed.
+    /// Project Agent, as a message of its own ([`Service::tell_later`]),
+    /// since its call was answered when the design was proposed.
     fn answer_proposal(self: &Arc<Self>, caller: &Caller, output: String) {
         if let After::Starting(_) = caller.after {
             return self.answer_design(caller, output, false);
         }
-        let id = self.design_home(&self.state(), caller);
-        self.tell_later(&id, format!("{ANSWERED} {output}"));
+        self.tell_later(format!("{ANSWERED} {output}"));
     }
 
     /// AcceptSpecialist: save the proposed specialist, list it, and tell the
@@ -564,7 +563,7 @@ pub(crate) fn user_decision(
 }
 
 /// The create_specialist result once a specialist is saved.
-fn saved(specialist: &ProjectSpecialist, routing: &str, how: &str) -> String {
+pub(crate) fn saved(specialist: &ProjectSpecialist, routing: &str, how: &str) -> String {
     format!(
         "{how}: the specialist \"{}\" is saved for this project. Dispatch it with \
          dispatch_specialist and the id \"{}\". {routing}",
