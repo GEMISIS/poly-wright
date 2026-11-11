@@ -8,11 +8,12 @@
 //! the end), the sealed reasoning blob, the finish reason and the usage.
 //!
 //! The usage is what was billed, priced as Leviath prices a run's calls. A
-//! call's usage chunks merge as Leviath merges a stream's (the counts add,
-//! a reported cost replaces, since it is the whole call's), and the merged
-//! call is priced once ([`TokenUsage::priced_cost`]): the provider's own
-//! figure when it reported one, else its published rates for the model
-//! that served, else unknown. A turn that moved on from a candidate
+//! call's usage chunks merge by Leviath's own rule for a stream's
+//! ([`TokenUsage::merged`]: the counts add, a reported cost replaces, since
+//! it is the whole call's), and the merged call is priced once
+//! ([`TokenUsage::priced_cost`]): the provider's own figure when it
+//! reported one, else its published rates for the model that served, else
+//! unknown. A turn that moved on from a candidate
 //! carries what that candidate was billed ([`Turn::next`]), so a route
 //! that spent tokens before it failed is counted too, and so is a turn
 //! that failed or was stopped.
@@ -153,7 +154,15 @@ impl Turn {
             self.reasoning = chunk.reasoning;
         }
         if let Some(tokens) = chunk.tokens {
-            self.call = Some(merged(self.call.take(), tokens));
+            // Every chunk, the first included, folds onto an empty usage
+            // as Leviath's `collect_stream` folds a stream's: a chunk whose
+            // total disagrees with its parts is reconciled the same way.
+            self.call = Some(
+                self.call
+                    .take()
+                    .unwrap_or_else(|| TokenUsage::new(0, 0, 0, 0))
+                    .merged(tokens),
+            );
         }
         if chunk.finish_reason.is_some() {
             self.finish = chunk.finish_reason;
@@ -324,29 +333,6 @@ fn may_have_billed(error: &ProviderError) -> bool {
             )
         ),
     }
-}
-
-/// `chunk` merged into the call's usage so far, as Leviath merges a
-/// stream's: every count adds, and a reported cost replaces, since it is
-/// the whole call's price and comes once.
-///
-/// A copy of Leviath's private `merge_usage` in
-/// `leviath-providers/src/provider/stream.rs` at the pinned revision: the
-/// pin bump that makes Leviath export it replaces this copy with a call.
-fn merged(into: Option<TokenUsage>, chunk: TokenUsage) -> TokenUsage {
-    let Some(into) = into else {
-        return chunk;
-    };
-    TokenUsage::new(
-        into.prompt_tokens.saturating_add(chunk.prompt_tokens),
-        into.cached_tokens.saturating_add(chunk.cached_tokens),
-        into.cache_write_tokens
-            .saturating_add(chunk.cache_write_tokens),
-        into.completion_tokens
-            .saturating_add(chunk.completion_tokens),
-    )
-    .with_reported_total(into.total_tokens.saturating_add(chunk.total_tokens))
-    .with_reported_cost(chunk.reported_cost_usd.or(into.reported_cost_usd))
 }
 
 /// `usd` in millionths of a dollar; `None` for a figure that is no cost

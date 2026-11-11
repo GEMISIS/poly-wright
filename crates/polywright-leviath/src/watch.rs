@@ -110,7 +110,9 @@ async fn opened(socket: &mut Socket) -> Result<Resume, String> {
     }
 }
 
-/// The frame in a `next` payload.
+/// The frame in a `next` payload: [`GqlError::Graphql`] when Leviath
+/// answered the event with an error, any other error when the payload is
+/// not a frame PolyWright can read.
 pub fn frame(payload: &Value) -> Result<Frame, GqlError> {
     let data = read_response(payload.to_string().as_bytes())?;
     decode::<EventData>(data).map(|data| data.run_events)
@@ -151,6 +153,22 @@ enum Step {
     Lost,
     /// The subscription would not open, or ended; the sidecar may be up.
     Stream,
+}
+
+/// What the watcher's warning says of a `next` payload that gave no frame.
+///
+/// An event Leviath answered with an error is not a frame that could not
+/// be read, so the two say what they are: in the live run of 2026-11-11 six
+/// watchers logged a `REQUEST_TIMEOUT` as an unreadable frame at once. With
+/// a `lev` at or after Leviath #1106 that code means one event took longer
+/// than the limit to resolve; with an older one it is the subscription's
+/// age (any event that had to wait once the subscription was 30 s old).
+/// PolyWright does not check today which of the two it runs.
+fn lost_frame_words(error: &GqlError) -> &'static str {
+    match error {
+        GqlError::Graphql { .. } => "Leviath answered an event with an error; reading the run",
+        _ => "an unreadable frame from Leviath; reading the run",
+    }
 }
 
 /// Follows one task's run and reports it on the task's sink.
@@ -395,8 +413,17 @@ impl Watcher {
                 self.emit(out);
                 next
             }
+            // Either way the frame is lost for good: the payload has no
+            // usable `data`, so how far the stream got does not move and no
+            // replay brings it back. Reading the run makes good the run's
+            // own state, and only it; resyncing reads the tree and the tool
+            // each live run is in at once, which a lost tool frame leaves
+            // stale. The two read different things, so neither repeats the
+            // other.
             Err(error) => {
-                tracing::warn!(%error, "an unreadable frame from Leviath; reading the run");
+                let words = lost_frame_words(&error);
+                tracing::warn!(%error, "{words}");
+                self.resynced();
                 Next::Reread
             }
         }

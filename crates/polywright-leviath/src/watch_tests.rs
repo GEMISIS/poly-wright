@@ -141,7 +141,23 @@ fn frames_are_read_from_next_payloads() {
         ),
         Ok(Frame::EventsDroppedEvent { count: 2 })
     );
-    assert!(frame(&json!({ "errors": [{ "message": "m" }] })).is_err());
+    // An event Leviath answered with an error is told apart from a payload
+    // that is not a frame, so the watcher's warning can say which.
+    assert_eq!(
+        frame(&json!({ "errors": [{
+            "message": "request took longer than 30 s",
+            "extensions": { "code": "REQUEST_TIMEOUT" }
+        }] })),
+        Err(GqlError::Graphql {
+            code: "REQUEST_TIMEOUT".into(),
+            message: "request took longer than 30 s".into()
+        })
+    );
+    assert!(matches!(
+        frame(&json!({ "data": { "runEvents": 5 } })),
+        Err(GqlError::Decode(_))
+    ));
+    assert!(matches!(frame(&json!({})), Err(GqlError::Decode(_))));
 }
 
 #[tokio::test]
@@ -268,6 +284,54 @@ async fn a_quiet_run_is_read_again_on_a_timer() {
         .await;
     assert_eq!(recorded(&events), vec![running("implement"), finished_ok()]);
     sidecar.stop();
+}
+
+#[test]
+fn a_lost_frame_is_warned_about_in_words_that_say_what_happened() {
+    let timed_out = GqlError::Graphql {
+        code: "REQUEST_TIMEOUT".into(),
+        message: "request took longer than 30 s".into(),
+    };
+    assert_eq!(
+        lost_frame_words(&timed_out),
+        "Leviath answered an event with an error; reading the run"
+    );
+    let garbled = GqlError::Decode("invalid type".into());
+    assert_eq!(
+        lost_frame_words(&garbled),
+        "an unreadable frame from Leviath; reading the run"
+    );
+}
+
+#[tokio::test]
+async fn an_event_answered_with_an_error_or_an_unreadable_frame_resyncs() {
+    // Neither payload advances the stream, so no replay brings its frame
+    // back: the tree and each live run's tool are read at once, as after
+    // dropped frames. Nothing is started; the watcher is only handed
+    // payloads.
+    let _t = polywright_testkit::tracing_guard();
+    let sidecar = crate::sidecar::Sidecar::new(crate::sidecar::Ctx {
+        workdir_root: "/p".into(),
+        lev: None,
+        window: "w 1".into(),
+        host: Arc::new(crate::mock_tests::FakeHost::plain()),
+        spawner: Arc::new(crate::mock_tests::FakeSpawner::default()),
+        timings: fast(),
+    });
+    let (sink, _events) = recorder();
+    let mut watcher = Watcher::new(sidecar, sink, task(), "r1".into());
+    let timed_out = json!({ "errors": [{
+        "message": "request took longer than 30 s",
+        "extensions": { "code": "REQUEST_TIMEOUT" }
+    }] });
+    let garbled = json!({ "data": { "runEvents": 5 } });
+    for payload in [timed_out, garbled] {
+        watcher.resync = false;
+        watcher.next_tree = Instant::now() + Duration::from_secs(3600);
+        assert_eq!(watcher.on_payload(&payload), Next::Reread);
+        assert!(watcher.resync);
+        assert!(watcher.next_tree <= Instant::now());
+    }
 }
 
 #[tokio::test]

@@ -397,6 +397,44 @@ fn billed(pricing: Option<ModelPricing>, chunks: Vec<StreamChunk>) -> Usage {
     turn.finished().unwrap().usage
 }
 
+/// What the turn holds of its call's usage after `tokens` alone.
+fn folded(tokens: TokenUsage) -> TokenUsage {
+    let (sink, _) = recording();
+    let mut turn = Turn::default();
+    turn.apply(
+        StreamChunk {
+            tokens: Some(tokens),
+            ..chunk()
+        },
+        &sink,
+    );
+    turn.call.expect("a usage")
+}
+
+#[test]
+fn a_first_usage_chunk_folds_as_leviath_folds_a_stream_s() {
+    // A total-only report keeps its total, as Leviath's
+    // `collect_stream_keeps_a_total_only_usage_report` has it.
+    let total_only = TokenUsage {
+        total_tokens: 9,
+        ..TokenUsage::new(0, 0, 0, 0)
+    };
+    assert_eq!(folded(total_only).total_tokens, 9);
+    // A total below its parts is raised to them, as Leviath's fold from an
+    // empty usage does; kept as it came, it would stay 1.
+    let short_total = TokenUsage {
+        total_tokens: 1,
+        ..TokenUsage::new(5, 1, 0, 3)
+    };
+    let leviath = TokenUsage::new(0, 0, 0, 0).merged(short_total.clone());
+    let ours = folded(short_total);
+    assert_eq!(leviath.total_tokens, 9);
+    assert_eq!(ours.total_tokens, leviath.total_tokens);
+    assert_eq!(ours.prompt_tokens, leviath.prompt_tokens);
+    assert_eq!(ours.cached_tokens, leviath.cached_tokens);
+    assert_eq!(ours.completion_tokens, leviath.completion_tokens);
+}
+
 #[test]
 fn the_provider_s_reported_cost_is_the_cost_and_a_later_report_replaces_it() {
     // OpenRouter reports the whole call's cost; rates never recompute it.
