@@ -101,14 +101,19 @@ pub(crate) fn next(record: &CreationRecord) -> Next {
 /// held back, so a failed agent tried again, or a restart, can't turn a
 /// running Panels row back into waiting.
 pub(crate) fn panels_wait(record: &CreationRecord) -> bool {
-    let started = record.task(PANELS_TASK).is_some()
+    !panels_begun(record) && !record.agents_settled()
+}
+
+/// Whether the panels of `record`'s setup were planned, or have started
+/// to be (a panel designer task recorded, or the step running), or setting
+/// up is over: an agent made from now on is not in their plan.
+pub(crate) fn panels_begun(record: &CreationRecord) -> bool {
+    record.finished
+        || record.settled(CreationStep::Panels)
+        || record.task(PANELS_TASK).is_some()
         || record
             .step(CreationStep::Panels)
-            .is_some_and(|known| known.state == StepState::Running);
-    !record.finished
-        && !record.settled(CreationStep::Panels)
-        && !started
-        && !record.agents_settled()
+            .is_some_and(|known| known.state == StepState::Running)
 }
 
 /// What the job deriver is asked.

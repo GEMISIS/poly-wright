@@ -241,7 +241,9 @@ project:
    `tree`, `architecture` and `project`. Read files only for what these
    don't say, and never re-read what they say. A new project's map counts
    few or no files: there is little to read, so don't list folders that
-   aren't there; record what the inputs say and move on.
+   aren't there; record what the inputs say and move on. An agent `setup`
+   marks "(not available: ...)" or "(not wanted: ...)" is not in the
+   project: plan no hand-off to or from it.
 2. Find the files of the kind the task is about (for a mesh checker: where
    the .obj files live, how big they are, what makes them) and read a few.
    When it consumes or produces the project's kinds, read a few of their

@@ -215,6 +215,13 @@ Then decide:
   started where its items are edited (ctl.invoke, view.agent_status): a
   button with that item fixed, such as Regenerate on a sprite's sheet, with
   its prompt template (required).
+- An agent `kinds` or `workflow` marks "(being set up)" is still being
+  designed: plan its buttons as for any agent. One `workflow` marks "(not
+  available: ...)" or "(not wanted: ...)" is not in the project, and not
+  in `kinds`: plan no button and no status view for it, nor for a step it
+  was to do. When the panel that edits its items would have started it,
+  its brief names the agent as not available, with the reason `workflow`
+  gives, so the writer reports it.
 - A kind of the project's own with several items, or one `request` asks for
   several of (three levels, five songs), gets a New button (ctl.create)
   where its items are listed, so the user makes the rest: say so in the
@@ -371,7 +378,10 @@ is the format, the catalog in brief and the presets.
    set the table's `caption` prop (constant text shown under it, such as
    "Owner unavailable: the file kind has no owner field") so the note is
    visible on the panel, not only in `description`; the same line also goes
-   in left_out.
+   in left_out. When the brief names an agent as not available, the panel
+   gets no button (ctl.invoke), no view.agent_status and no caption about
+   it, since it may be made later: add it to left_out only, what being the
+   agent's id and why the reason the brief gives.
 3. Once it is written, call items__look_panel {"panel": "<id>"}: PolyWright
    draws it and judges the screenshot. When the verdict has problems, its
    `required` findings come before submitting: each names the `component`

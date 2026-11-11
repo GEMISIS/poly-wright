@@ -158,6 +158,19 @@ pub struct SetupAgent {
     pub outcome: AgentOutcome,
 }
 
+/// The work an accepted proposal set out, as setting up keeps it
+/// ([`CreationRecord::accepted`]). Each agent's brief is kept once, in
+/// [`CreationRecord::agents`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AcceptedWork {
+    /// Its workflow steps, as the Project Creator wrote them: their type is
+    /// the backend's, which this crate does not see.
+    pub steps: Vec<serde_json::Value>,
+    /// The ids of the agents it sets up, in the proposal's order.
+    pub agents: Vec<String>,
+}
+
 /// What one task of setting up cost, as the record keeps it, so the setup
 /// card's sums read back the same after a restart without walking every
 /// task the project has.
@@ -313,6 +326,15 @@ pub struct CreationRecord {
     /// agents it sets up, in words: the panel designer plans from it while
     /// setting up runs.
     pub workflow: Option<String>,
+    /// The work the accepted proposal set out: its workflow steps and the
+    /// order of the agents it sets up. The panel designer's `workflow`
+    /// input is built from it when it is read, with each agent as
+    /// [`Self::agents`] has it then: the designer starts only once the
+    /// agents are made or failed, and [`Self::workflow`] says each is still
+    /// being set up, so a designer reading them planned buttons for an
+    /// agent that had failed (issue #215). None in a record written before
+    /// 2026-11-11, which has only those words.
+    pub accepted: Option<AcceptedWork>,
     /// The live view the accepted proposal asked for, until the coder that
     /// adds the app's client has started.
     pub live_view: Option<String>,
@@ -653,6 +675,24 @@ mod tests {
         assert_eq!(later.name, "x");
         assert!(later.steps.is_empty());
         assert!(!later.jobs_first, "a record from before jobs");
+        assert_eq!(
+            later.accepted, None,
+            "a record from before its work was kept"
+        );
+        // The work an accepted proposal set out reads back, and a part it
+        // leaves out is empty.
+        record.accepted = Some(AcceptedWork {
+            steps: vec![serde_json::json!({"step": "draw", "by": "user"})],
+            agents: vec!["artist".to_string()],
+        });
+        let json = serde_json::to_string(&record).unwrap();
+        let back: CreationRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.accepted, record.accepted);
+        let partial: CreationRecord =
+            serde_json::from_str(r#"{"accepted": {"agents": ["artist"]}}"#).unwrap();
+        let work = partial.accepted.unwrap();
+        assert!(work.steps.is_empty());
+        assert_eq!(work.agents, ["artist"]);
         // A record a version before 2026-11 wrote, mid-slice: its slice
         // fields are ignored, its slice steps still read, and `slice_first`
         // still says the jobs flow.

@@ -145,6 +145,46 @@ fn the_panel_designer_plans_from_the_jobs_and_says_which_each_panel_covers() {
 }
 
 #[test]
+fn no_agent_the_project_does_not_have_is_started_given_a_job_or_handed_work() {
+    let catalog = catalog();
+    let graph = &specialist(&catalog, PANEL_DESIGNER_ID).graph;
+    // The Project Agent's `workflow` input marks an agent not in the
+    // project "(not available: ...)" or "(not wanted: ...)", and `kinds`
+    // leaves it out: the plan gives it no button and no status view, and
+    // its brief says why.
+    let plan = prompt_words(designer_stage(graph, "plan"));
+    for phrase in [
+        "An agent `kinds` or `workflow` marks \"(being set up)\" is still being designed: \
+         plan its buttons as for any agent.",
+        "One `workflow` marks \"(not available: ...)\" or \"(not wanted: ...)\" is not in the \
+         project, and not in `kinds`",
+        "plan no button and no status view for it, nor for a step it was to do.",
+        "its brief names the agent as not available, with the reason `workflow` gives",
+    ] {
+        assert!(plan.contains(phrase), "{phrase:?} in {plan}");
+    }
+    // The writer puts nothing on the panel that would go stale once the
+    // agent is made: it reports it as left out only.
+    let writer = prompt_words(designer_stage(graph, PANEL_WRITER_STAGE));
+    let rule = "When the brief names an agent as not available, the panel gets no button \
+                (ctl.invoke), no view.agent_status and no caption about it, since it may be \
+                made later: add it to left_out only, what being the agent's id and why the \
+                reason the brief gives.";
+    assert!(writer.contains(rule), "{writer}");
+    assert!(!writer.contains("its setup failed"), "{writer}");
+    // The job deriver gives it no job, and the agent creator hands it no
+    // work.
+    let deriver = prompt_words(designer_stage(&catalog.job_deriver.graph, "study"));
+    let rule = "An agent `workflow` marks \"(not available: ...)\" or \"(not wanted: ...)\" is \
+                not one the project has: give it no job, and no job only it was to do.";
+    assert!(deriver.contains(rule), "{deriver}");
+    let creator = prompt_words(designer_stage(&catalog.agent_creator.graph, "study"));
+    let rule = "An agent `setup` marks \"(not available: ...)\" or \"(not wanted: ...)\" is not \
+                in the project: plan no hand-off to or from it.";
+    assert!(creator.contains(rule), "{creator}");
+}
+
+#[test]
 fn the_model_s_schema_matches_its_type_and_its_stages_are_held_to_the_check() {
     use polywright_backend::tools::ModelDesigned;
     let designer = &catalog().model_designer;
