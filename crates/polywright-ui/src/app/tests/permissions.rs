@@ -21,6 +21,7 @@ use crate::screens::project::permission::{
     ANSWER, CANCEL, CHOOSE, CLOSE, DENY, NEXT, NOTE, ONE_WAY, PREVIOUS, SENT, TITLE,
 };
 use crate::tests::fixtures::{conv, ready_report, task};
+use crate::theme::shell;
 use crate::views::answers::{
     ALLOW_ALL, ALLOW_ONCE, DENY_WHY, FOR_STEP, FOR_TASK, MORE_ALLOW, MORE_DENY,
 };
@@ -594,6 +595,83 @@ fn what_the_agent_says_about_a_tool_comes_with_it() {
     assert!(rig.has_label("Use the read_file tool"));
     assert!(rig.has_label("I need to read the old config first."));
     assert!(!rig.has_label("DETAILS"), "no arguments to show");
+}
+
+/// The workspace in a window `size` big, the coder's task `t1` asking to
+/// run [`COMMAND`], which can only be allowed once, so the dialog says why
+/// under it.
+fn asking_once_in(size: egui::Vec2) -> Rig {
+    let setup = Setup {
+        size,
+        ..Setup::default()
+    };
+    let mut rig = workspace_in(setup, vec![waiting_task("t1", "One", "coder")]);
+    let nothing =
+        |scope: &str| format!("Allow for this {scope} (nothing reusable - it will ask again)");
+    let choice = polywright_core::AnswerChoice::new;
+    rig.emit(Event::TaskNeedsInput {
+        task: TaskId("t1".to_string()),
+        interaction: "it1".to_string(),
+        prompt: approval("shell", COMMAND),
+        door: Door::OneWay,
+        options: vec![
+            choice("allow", "Allow once"),
+            choice("allow-stage", &nothing("stage")),
+            choice("allow-run", &nothing("run")),
+            choice("deny", "Deny"),
+        ],
+    });
+    rig.harness.run();
+    rig.commands();
+    assert!(rig.has_label(ONLY_ONCE));
+    rig
+}
+
+/// The smallest window PolyWright allows.
+fn smallest() -> egui::Vec2 {
+    vec2(shell::WINDOW_MIN[0], shell::WINDOW_MIN[1])
+}
+
+/// Whether "Details" shows between the dialog's title and its buttons.
+fn details_show(rig: &Rig) -> bool {
+    let details = rig.harness.get_by_label("Details").rect();
+    let title = rig.harness.get_by_label(TITLE).rect();
+    let deny = rig.control(DENY).rect();
+    details.top() >= title.bottom() && details.bottom() <= deny.top()
+}
+
+#[test]
+fn the_whole_ask_fits_a_960x620_window() {
+    // Issue #239: at 960x620 the note on how long an approval lasts pushed
+    // "Details" out of the dialog's body, with nothing to say it was there,
+    // while the command's block kept its full height.
+    let _trace = tracing_guard();
+    let rig = asking_once_in(vec2(960.0, 620.0));
+    assert!(details_show(&rig), "Details is hidden");
+}
+
+#[test]
+fn at_the_smallest_window_the_body_scrolls_to_every_row() {
+    let _trace = tracing_guard();
+    let mut rig = asking_once_in(smallest());
+    rig.harness.get_by_label("Details").scroll_to_me();
+    rig.harness.run();
+    assert!(details_show(&rig), "Details is out of reach");
+    let all = rig.control(ALLOW_ALL).rect();
+    assert!(all.bottom() <= smallest().y, "{all:?} is off the window");
+}
+
+#[test]
+fn the_note_for_deny_keeps_the_dialog_in_the_smallest_window() {
+    let _trace = tracing_guard();
+    let mut rig = asking_once_in(smallest());
+    rig.click(MORE_DENY);
+    rig.click(DENY_WHY);
+    assert!(rig.has_label(NOTE));
+    let deny = rig.control(DENY).rect();
+    assert!(deny.bottom() <= smallest().y, "{deny:?} is off the window");
+    let note = rig.control(NOTE).rect();
+    assert!(note.bottom() <= deny.top(), "the note field shows");
 }
 
 #[test]

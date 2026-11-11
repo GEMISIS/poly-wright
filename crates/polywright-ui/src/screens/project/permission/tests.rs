@@ -97,3 +97,37 @@ fn who_asks_names_the_task_when_it_is_known() {
         "An agent is working in Northstar."
     );
 }
+
+#[test]
+fn a_short_window_takes_from_the_command_before_the_body_scrolls() {
+    let fit = Fit {
+        chrome: 250.0,
+        rest: 200.0,
+    };
+    // A tall window: the body may be as tall as it likes, the command too.
+    assert_eq!(fit.room(800.0), 800.0 - 250.0 - 2.0 * EDGE);
+    assert_eq!(fit.code(fit.room(800.0)), CODE_HEIGHT);
+    // A shorter one: the command gives up what the rest needs.
+    assert_eq!(fit.code(300.0), 100.0);
+    // Shorter still: the command keeps a few lines, and the body scrolls.
+    assert_eq!(fit.code(220.0), CODE_MIN);
+    // However short the window, the body keeps some room.
+    assert_eq!(fit.room(200.0), MIN_BODY);
+}
+
+#[test]
+fn a_measure_within_half_a_point_is_settled() {
+    let fit = Fit {
+        chrome: 250.0,
+        rest: 200.0,
+    };
+    assert!(fit.settled(Fit {
+        chrome: 250.3,
+        rest: 199.8,
+    }));
+    assert!(!fit.settled(Fit { rest: 210.0, ..fit }));
+    assert!(!fit.settled(Fit {
+        chrome: 240.0,
+        ..fit
+    }));
+}
