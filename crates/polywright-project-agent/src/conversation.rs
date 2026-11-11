@@ -52,7 +52,8 @@ pub(crate) enum Purpose {
     /// The Project Creator's question whether to make the folder a git
     /// repository.
     VersionControl,
-    /// The Project Agent's structure for a blank project's first step.
+    /// The structure the Project Agent proposed for what the user is
+    /// making ([`crate::first_step`]).
     Structure(StructureProposal),
 }
 
@@ -129,10 +130,6 @@ pub(crate) struct Conversation {
     pub(crate) rounds: u32,
     /// What the running turn has spent of its inline budget.
     pub(crate) budget: Budget,
-    /// Whether the turn running, or next to run, is a blank project's
-    /// first step ([`crate::first_step`]): it refuses every tool that
-    /// creates, changes or starts something until a structure is proposed.
-    pub(crate) first_step_turn: bool,
 }
 
 /// Why StartCreator is refused once the project has state.

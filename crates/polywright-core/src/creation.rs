@@ -20,24 +20,38 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::conversation::CreatorMode;
-use crate::{ConversationId, QuestionId, TaskId};
+use crate::{ConversationId, TaskId};
 
-/// The guided first step a blank project offers once it is set up: the
-/// user describes what they are making, the Project Agent proposes a
-/// structure, and nothing is created until they approve it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// The first step a new project is invited to once it is set up: one
+/// notice in the Project Agent's conversation saying what to do next, kept
+/// so a restart never posts it twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FirstStep {
-    /// The offer is posted, as this question, and waits for an answer.
-    Offered {
-        /// The question in the Project Agent's conversation.
-        question: QuestionId,
-    },
-    /// The user described what they are making; a proposal is on its way
-    /// or waits for their approval.
-    Described,
-    /// The user approved a structure, or the step is otherwise over.
-    Done,
+    /// The invitation is posted.
+    Invited,
+}
+
+/// The record's first step, as it was written. Versions before 2026-11-10
+/// asked a question instead (`offered`, `described`, `done`); the project
+/// was set up and invited all the same, so each of those reads as
+/// [`FirstStep::Invited`] and no invitation follows a restart.
+fn kept_first_step<'de, D>(deserializer: D) -> Result<Option<FirstStep>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        Now(FirstStep),
+        Earlier(serde::de::IgnoredAny),
+    }
+    Ok(
+        Option::<Kept>::deserialize(deserializer)?.map(|kept| match kept {
+            Kept::Now(step) => step,
+            Kept::Earlier(_) => FirstStep::Invited,
+        }),
+    )
 }
 
 /// One step of setting a project up after the user accepts the Project
@@ -347,7 +361,8 @@ pub struct CreationRecord {
     /// How many times the panels went back to their planner with what the
     /// gap review found.
     pub gap_rounds: u32,
-    /// The guided first step a new project offers once it is set up.
+    /// The first step a new project is invited to once it is set up.
+    #[serde(deserialize_with = "kept_first_step")]
     pub first_step: Option<FirstStep>,
     /// The agents the accepted proposal names, by id, and how each came
     /// out. None in a record written before 2026-11-10: its agents were
@@ -686,24 +701,32 @@ mod tests {
         );
         // A step that is no step at all is refused too.
         assert!(serde_json::from_str::<CreationRecord>(r#"{"steps": [1]}"#).is_err());
-        let offered = CreationRecord {
-            first_step: Some(FirstStep::Offered {
-                question: QuestionId("q_2".to_string()),
-            }),
+        let invited = CreationRecord {
+            first_step: Some(FirstStep::Invited),
             ..CreationRecord::default()
         };
-        let json = serde_json::to_string(&offered).unwrap();
+        let json = serde_json::to_string(&invited).unwrap();
         assert_eq!(
             serde_json::from_str::<CreationRecord>(&json).unwrap(),
-            offered
+            invited
         );
-        for (text, step) in [
-            ("\"described\"", FirstStep::Described),
-            ("\"done\"", FirstStep::Done),
+        // A first step written before 2026-11-10 (a question) reads as
+        // invited, and none, or null, as none.
+        for text in [
+            r#"{"offered": {"question": "q_2"}}"#,
+            "\"described\"",
+            "\"done\"",
+            "\"invited\"",
         ] {
             let record: CreationRecord =
                 serde_json::from_str(&format!(r#"{{"first_step": {text}}}"#)).unwrap();
-            assert_eq!(record.first_step, Some(step));
+            assert_eq!(record.first_step, Some(FirstStep::Invited), "{text}");
         }
+        for text in ["{}", r#"{"first_step": null}"#] {
+            let record: CreationRecord = serde_json::from_str(text).unwrap();
+            assert_eq!(record.first_step, None, "{text}");
+        }
+        // A first step cut off inside its value is refused.
+        assert!(serde_json::from_str::<CreationRecord>(r#"{"first_step": [1, "#).is_err());
     }
 }

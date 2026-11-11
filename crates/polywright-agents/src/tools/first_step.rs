@@ -1,4 +1,4 @@
-//! The Project Agent's tool for a blank project's first step: proposing
+//! The Project Agent's tool for a project the user describes: proposing
 //! the structure the user approves before anything is created.
 
 use polywright_backend::ToolSpec;
@@ -12,11 +12,11 @@ use super::spec;
 pub(super) fn propose_structure() -> ToolSpec {
     spec(
         PROPOSE_STRUCTURE,
-        "For a blank project's first step: propose its structure from the user's description \
-         of what they are making, as the items to make first, the panels to build and the first \
-         tasks. The user approves first: accepting saves the items empty, has the panel_designer \
-         build the panels, and lists the tasks for the user to start one by one; nothing else is \
-         created or run. Call it once per proposal, as the last call of your turn; if the user \
+        "When the user describes what they are making rather than asking for one thing: propose \
+         its structure from their description, as the items to make first, the panels to build \
+         and the first tasks. The user approves first: accepting saves the items empty, has the \
+         panel_designer build any panels proposed, and lists the tasks for the user to start one \
+         by one; nothing else is created or run. Call it once per proposal, as the last call of your turn; if the user \
          wants changes, call it again with them.",
         json!({
             "type": "object",

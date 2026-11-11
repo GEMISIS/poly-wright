@@ -1,25 +1,36 @@
-//! The guided first step of a blank project.
+//! The first step of a new project: an invitation, and a structure the
+//! user approves.
 //!
 //! A new project is set up with its agents, its panels, its toolchain and
 //! at most a hello-world skeleton, and no items: nothing is made for the
 //! user that they did not ask for. An empty canvas can freeze, so once
-//! setting up is over the Project Agent offers one action
-//! ([`Service::offer_first_step`]): a question, "Describe what you are
-//! making", with no options and room for prose. The offer is kept in the
-//! creation record ([`FirstStep`]), so a restart never posts it twice.
+//! setting up is over the Project Agent posts one invitation
+//! ([`Service::offer_first_step`]), a notice and not a question: each
+//! panel's buttons start its agents, and the user can tell it what to make
+//! first, or describe the whole project for a proposal of its first items
+//! and tasks. The invitation is kept in the creation record
+//! ([`FirstStep::Invited`]), so a restart never posts it twice.
 //!
-//! The answer starts a fenced turn: the Project Agent reads the kinds and
-//! the specialists, then calls `propose_structure` with the items to make
-//! first, the panels to build and the first tasks. Until the user approves
-//! that proposal, every tool that creates, changes or starts something is
-//! refused ([`FIRST_STEP_FENCE`]), so nothing exists before they say so. A
-//! turn that ends without a proposal says so, and the fence lifts.
+//! It was a question once, "Describe what you are making", waiting for a
+//! free-text answer. In a live run (2026-11-10) a setup that made the
+//! project's kinds, six agents and six panels still asked it, of a user who
+//! had just described the project to the Project Creator, and in the CLI
+//! (where a plain message answers the latest free-text question) the
+//! user's next request, to make a tile set, was taken as the answer and
+//! became a structure proposal. A notice waits for nothing, so the next
+//! message is whatever the user meant by it.
 //!
-//! Accepting saves the items (empty, through the store, so they can be
-//! undone), has the panel designer build the panels in one task, and lists
-//! the first tasks for the user to start one by one: no paid run starts
-//! from the one click. "Change something" sends the user's words back to
-//! the agent, which proposes again, fenced again.
+//! When the user describes what they are making rather than asking for
+//! one thing, the Project Agent's ordinary turn calls `propose_structure`
+//! with the items to make first, the panels to build and the first tasks.
+//! Its own question is the gate: nothing exists until the user says
+//! "Create it". Accepting saves the items (empty, through the store, so
+//! they can be undone), has the panel designer build the panels in one
+//! task, and lists the first tasks for the user to start one by one: no
+//! paid run starts from the one click. The question says only what this
+//! proposal does ([`accept_effect`]): one that proposes no panel never
+//! mentions the panel designer. "Change something" sends the user's words
+//! back to the agent, which proposes again.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -32,9 +43,10 @@ use polywright_core::creation::FirstStep;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::item::ItemKey;
 use polywright_core::kind::KindCatalog;
+use polywright_core::panel;
 use polywright_core::{ConversationId, QuestionId};
 
-use crate::conversation::{Purpose, Queued};
+use crate::conversation::Purpose;
 use crate::fence::MAX_NEW_PANELS;
 use crate::generate::NO_DESIGNER;
 use crate::panels::PANEL_DESIGNER;
@@ -44,22 +56,13 @@ use crate::starting::FIX_PROPOSAL;
 use crate::tasks::After;
 use crate::turn::conversation;
 
-/// The one action a blank project offers once it is set up.
-pub(crate) const OFFER: &str = "Describe what you are making. I'll propose the items, panels and \
-    first tasks for it; nothing is created until you approve.";
+/// How the invitation starts when the project has panels.
+pub(crate) const PANEL_BUTTONS: &str = "Each panel's buttons start its agents.";
 
-/// How the user's description reaches the Project Agent: the model sees the
-/// mark, and knows the turn is the first step.
-pub(crate) const FIRST_STEP_MARK: &str = "[first step]";
-
-/// Why a tool that creates, changes or starts something is refused during
-/// the first step's turn.
-pub(crate) const FIRST_STEP_FENCE: &str = "This is the first step: propose the structure with \
-    propose_structure first. Nothing is created or started until the user approves it.";
-
-/// What the user is told when the first step's turn ended with no proposal.
-pub(crate) const NOT_PROPOSED: &str = "The Project Agent didn't propose a structure. Answer the \
-    question again, or just tell it what to make.";
+/// The invitation a new project gets once it is set up, after
+/// [`PANEL_BUTTONS`] when it has panels.
+pub(crate) const INVITE: &str = "Tell me what to make first, or describe the whole project and \
+    I'll propose its first items and tasks for your approval; nothing is created until you say so.";
 
 /// How the card listing the first tasks starts.
 pub(crate) const FIRST_TASKS: &str = "First tasks, when you're ready:";
@@ -73,20 +76,6 @@ pub(crate) const PANELS_TITLE: &str = "Build the first panels";
 /// Why a structure with nothing in it is refused.
 pub(crate) const EMPTY_STRUCTURE: &str = "propose at least one item, panel or task";
 
-/// The tools the first step's turn refuses: each creates, changes or starts
-/// something.
-pub(crate) const FENCED: [&str; 9] = [
-    polywright_backend::tools::DISPATCH_SPECIALIST,
-    polywright_backend::tools::FOLLOW_UP_TASK,
-    polywright_backend::tools::CREATE_SPECIALIST,
-    polywright_backend::tools::SAVE_ITEM,
-    polywright_backend::tools::MERGE_ITEMS,
-    polywright_backend::tools::PLACE_OUTPUT,
-    polywright_backend::tools::KEEP_ATTACHMENT,
-    polywright_backend::tools::EDIT_PANEL,
-    polywright_backend::tools::RESTORE_PANEL,
-];
-
 /// The structure the Project Agent proposed, as the user was asked to
 /// confirm it.
 #[derive(Debug, Clone)]
@@ -96,9 +85,9 @@ pub(crate) struct StructureProposal {
 }
 
 impl Service {
-    /// Offer a new project its first step in `home`, the Project Agent's
-    /// conversation, once: a project that already existed, or one that was
-    /// offered before, gets nothing.
+    /// Invite a new project to its first step in `home`, the Project
+    /// Agent's conversation, once: a project that already existed, or one
+    /// that was invited before, gets nothing.
     pub(crate) fn offer_first_step(&self, home: &ConversationId) {
         let Some(record) = self.creation_record() else {
             return;
@@ -106,8 +95,7 @@ impl Service {
         if record.mode != CreatorMode::NewProject || record.first_step.is_some() {
             return;
         }
-        let question = offer_question();
-        let id = question.id.clone();
+        let text = invitation(!panel::read_panels(&self.project.root).is_empty());
         {
             let mut state = self.state();
             let Some(conversation) = state.conversations.get_mut(home) else {
@@ -116,80 +104,16 @@ impl Service {
             if conversation.kind != ConversationKind::ProjectAgent {
                 return;
             }
-            self.post(
-                home,
-                conversation,
-                Role::Agent,
-                MessageContent::Question(question),
-            );
+            let notice = MessageContent::Notice {
+                text,
+                tone: NoticeTone::Success,
+            };
+            self.post(home, conversation, Role::System, notice);
         }
-        self.change_record(&mut |record| {
-            record.first_step = Some(FirstStep::Offered {
-                question: id.clone(),
-            });
-        });
+        self.change_record(&mut |record| record.first_step = Some(FirstStep::Invited));
     }
 
-    /// Whether `question` is the first step's offer, which waits with no
-    /// tool call behind it.
-    pub(crate) fn asks_first_step(&self, question: &QuestionId) -> bool {
-        matches!(
-            self.creation_record().and_then(|record| record.first_step),
-            Some(FirstStep::Offered { question: asked }) if asked == *question
-        )
-    }
-
-    /// The user answered the offer in `id` with `description`: the Project
-    /// Agent's next turn is the first step's, fenced, and hears the
-    /// description under its mark.
-    pub(crate) fn first_step_answered(self: &Arc<Self>, id: &ConversationId, description: &str) {
-        let description = description.trim();
-        self.change_record(&mut |record| record.first_step = Some(FirstStep::Described));
-        let next = {
-            let mut state = self.state();
-            let conversation = conversation(&mut state, id);
-            conversation.first_step_turn = true;
-            conversation
-                .queue
-                .push_back(Queued::from(format!("{FIRST_STEP_MARK} {description}")));
-            self.decide(&mut state, id)
-        };
-        self.resume(id, next);
-    }
-
-    /// Whether the turn running in `id` is the first step's, which refuses
-    /// every tool that creates, changes or starts something.
-    pub(crate) fn first_step_fenced(&self, id: &ConversationId) -> bool {
-        self.state()
-            .conversations
-            .get(id)
-            .is_some_and(|conversation| conversation.first_step_turn)
-    }
-
-    /// The first step's turn in `id` (`conversation`, with the state's
-    /// lock held) ended without a proposal: say so, and lift the fence.
-    pub(crate) fn first_step_unproposed_locked(
-        &self,
-        id: &ConversationId,
-        conversation: &mut crate::conversation::Conversation,
-    ) {
-        if !conversation.first_step_turn {
-            return;
-        }
-        conversation.first_step_turn = false;
-        self.post(
-            id,
-            conversation,
-            Role::System,
-            MessageContent::Notice {
-                text: NOT_PROPOSED.to_string(),
-                tone: NoticeTone::Warning,
-            },
-        );
-    }
-
-    /// propose_structure: ask the user to confirm the proposal. The fence
-    /// lifts: the turn did what the first step asks.
+    /// propose_structure: ask the user to confirm the proposal.
     pub(crate) fn propose_structure(
         &self,
         id: &ConversationId,
@@ -200,7 +124,6 @@ impl Service {
         if !problems.is_empty() {
             return Err(format!("{FIX_PROPOSAL}\n- {}", problems.join("\n- ")));
         }
-        conversation(&mut self.state(), id).first_step_turn = false;
         let proposal = StructureProposal { args };
         let name = match self.manifest() {
             Some(manifest) => manifest.name,
@@ -342,7 +265,6 @@ impl Service {
                 Err(why) => failed.push(format!("{key}: {why}")),
             }
         }
-        self.change_record(&mut |record| record.first_step = Some(FirstStep::Done));
         let mut lines = Vec::new();
         if !made.is_empty() {
             lines.push(format!("Items saved: {}.", made.join(", ")));
@@ -418,8 +340,8 @@ impl Service {
         self.complete(id, call, lines.join("\n"), false);
     }
 
-    /// The user wants the structure changed (`choice`): the next turn is
-    /// fenced again, and hears what they said.
+    /// The user wants the structure changed (`choice`): the agent hears
+    /// what they said, and proposes again.
     pub(crate) fn structure_declined(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -428,7 +350,6 @@ impl Service {
         choice: &str,
     ) {
         self.decided(id, question, choice, DecisionStatus::Rejected);
-        conversation(&mut self.state(), id).first_step_turn = true;
         self.complete(
             id,
             call,
@@ -455,18 +376,12 @@ impl Service {
     }
 }
 
-/// The offer: one action, in the user's own words.
-pub(crate) fn offer_question() -> Question {
-    Question {
-        id: QuestionId::generate(),
-        prompt: OFFER.to_string(),
-        options: Vec::new(),
-        recommended: None,
-        allow_free_text: true,
-        long_answer: true,
-        door: Door::TwoWay,
-        category: DecisionCategory::Product,
-        impact: Impact::High,
+/// The invitation, starting with [`PANEL_BUTTONS`] when the project has
+/// `panels`.
+pub(crate) fn invitation(panels: bool) -> String {
+    match panels {
+        true => format!("{PANEL_BUTTONS} {INVITE}"),
+        false => INVITE.to_string(),
     }
 }
 
@@ -527,14 +442,14 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
             .collect();
         text.push_str(&format!("\n\nFirst tasks:\n{}", tasks.join("\n")));
     }
-    text.push_str(&format!("\n\n{ACCEPT_EFFECT}"));
+    text.push_str(&format!("\n\n{}", accept_effect(args)));
     Question {
         id: QuestionId::generate(),
         prompt: text,
         options: vec![
             QuestionOption {
                 label: "Create it".to_string(),
-                description: "Save the items, build the panels and list the tasks.".to_string(),
+                description: create_it(args),
             },
             QuestionOption {
                 label: "Change something".to_string(),
@@ -550,10 +465,68 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
     }
 }
 
-/// What accepting a structure does.
-pub(crate) const ACCEPT_EFFECT: &str = "Accepting saves the items (empty, for you and the \
-    agents to fill), has the panel designer build the panels, and lists the tasks for you to \
-    start one by one. Nothing runs until you ask.";
+/// How what accepting a structure does ends.
+pub(crate) const NOTHING_RUNS: &str = "Nothing runs until you ask.";
+
+/// What accepting the structure `args` does, from what it proposes: a
+/// structure with no panel never mentions the panel designer.
+pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
+    let does = proposed(
+        args,
+        [
+            "saves the items (empty, for you and the agents to fill)",
+            "has the panel designer build the panels",
+            "lists the tasks for you to start one by one",
+        ],
+    );
+    match joined(&does) {
+        None => NOTHING_RUNS.to_string(),
+        Some(said) => format!("Accepting {said}. {NOTHING_RUNS}"),
+    }
+}
+
+/// What the "Create it" option of the structure `args` says it does.
+pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
+    let does = proposed(
+        args,
+        ["save the items", "build the panels", "list the tasks"],
+    );
+    match joined(&does) {
+        None => "Accept it as proposed.".to_string(),
+        Some(said) => {
+            let mut chars = said.chars();
+            let first: String = chars
+                .next()
+                .into_iter()
+                .flat_map(char::to_uppercase)
+                .collect();
+            format!("{first}{}.", chars.as_str())
+        }
+    }
+}
+
+/// Of `[items, panels, tasks]`, what `args` proposes.
+fn proposed(args: &ProposeStructureArgs, said: [&'static str; 3]) -> Vec<&'static str> {
+    let has = [
+        !args.items.is_empty(),
+        !args.panels.is_empty(),
+        !args.tasks.is_empty(),
+    ];
+    said.into_iter()
+        .zip(has)
+        .filter_map(|(said, has)| has.then_some(said))
+        .collect()
+}
+
+/// `parts` as a list in a sentence: "a", "a and b", "a, b and c"; `None`
+/// for no part.
+fn joined(parts: &[&str]) -> Option<String> {
+    match parts {
+        [] => None,
+        [one] => Some((*one).to_string()),
+        [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
+    }
+}
 
 /// The panel designer's task for the structure's panels: each with what it
 /// shows and edits, bound to the items just made.
