@@ -387,7 +387,8 @@ impl<'a> ProgressRow<'a> {
     }
 
     /// Draw it: an indicator, the step, and on the right the detail (or
-    /// "done" or "skipped") in mono, then the link. Everything stays on one
+    /// "done", for a done row given none, or "skipped") in mono, then the
+    /// link. Everything stays on one
     /// line, whatever the text: the step and the detail are cut with "…"
     /// to the room there is, and the row's tooltip says them in full.
     pub fn show(self, ui: &mut Ui) -> ProgressOutput {
@@ -397,7 +398,7 @@ impl<'a> ProgressRow<'a> {
         let state = self.state;
         let name = format!("{}: {}", self.label, state.words());
         let (right_text, right_color) = match (state, self.detail) {
-            (ProgressState::Done, _) => (Some("done"), p.text_tertiary),
+            (ProgressState::Done, detail) => (detail.or(Some("done")), p.text_tertiary),
             (ProgressState::Skipped, _) => (Some("skipped"), p.text_tertiary),
             (ProgressState::Failed, detail) => (detail, p.danger),
             (ProgressState::Waiting, detail) => (detail, p.tone(Tone::Warning)),

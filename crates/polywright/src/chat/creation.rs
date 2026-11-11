@@ -113,6 +113,7 @@ pub fn step_name(step: CreationStep) -> &'static str {
         CreationStep::Jobs => "Jobs",
         CreationStep::Panels => "Panels",
         CreationStep::GapReview => "Gap review",
+        CreationStep::LiveView => "Live view client",
     }
 }
 

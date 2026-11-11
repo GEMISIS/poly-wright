@@ -2902,6 +2902,103 @@ fn the_coder_verifies_like_a_developer_and_approves_only_with_no_failure_open() 
     }
 }
 
+#[test]
+fn the_coder_tells_a_line_baseline_printed_from_one_the_change_made() {
+    // In the live run of 2026-11-10 the live view coder's implement stage
+    // defended a warning the project's vendored test addon printed before
+    // any edit, and the task took a second implement and review round on
+    // Opus: the review's rule made any error line NEEDS CHANGES, and
+    // `baseline` held only which tests passed. So `baseline` records the
+    // lines BASELINE already printed, and the review names those as
+    // pre-existing instead of sending the change back.
+    let catalog = catalog();
+    let coder = &specialist(&catalog, CODER_ID).graph;
+    let words = |name: &str| {
+        let stage = stages(coder)
+            .iter()
+            .find(|stage| stage["name"] == name)
+            .unwrap_or_else(|| panic!("a {name} stage"));
+        prompt_words(stage)
+    };
+    for (stage, phrases) in [
+        (
+            "discover",
+            &[
+                "no error line, whatever its exit status, but what BASELINE already showed before the change",
+            ][..],
+        ),
+        (
+            "implement",
+            &[
+                "which tests pass and which already fail, each step's exit status as BASELINE ran it, then, under the heading `pre-existing lines:`, every error and warning line BASELINE printed, verbatim, one per line, a line printed more than once listed once with how many times",
+                "Anything `baseline` already showed (a line under `pre-existing lines:`, or a step's non-zero exit) that the change did not touch is not a failure of this change, unless the task is to fix it: leave it, and do not run steps again to chase it.",
+                "For each other failure you see, todo_add it to `failures`",
+                "each one `baseline` lists marked \"(pre-existing)\"",
+                "A step whose only lines, and non-zero exit, are ones `baseline` already showed is `passed`.",
+            ][..],
+        ),
+        (
+            "review",
+            &[
+                "Anything `baseline` already showed (a line under `pre-existing lines:`, or a step's non-zero exit) that the change did not touch is not NEEDS CHANGES: name it in your verdict as pre-existing and move on.",
+                "A line or exit `baseline` does not show, or one whose cause the change touched (a file it edited, a call it added), keeps the rule above.",
+                "Never run a step again, or another command, to chase anything `baseline` already showed",
+                // Every safeguard stays.
+                "is NEEDS CHANGES: name the line",
+                "todo_add each one to `failures`",
+                "Anything that passed in `baseline` and fails now is a regression",
+                "If the user denies it, do not run it again",
+            ][..],
+        ),
+        (
+            "summary",
+            &[
+                "the change's own error and warning lines come first; the lines `baseline` lists under `pre-existing lines:` follow, each marked \"(pre-existing)\", and so does a non-zero exit `baseline` already had",
+            ][..],
+        ),
+    ] {
+        let prompt = words(stage);
+        for phrase in phrases {
+            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+        }
+    }
+    // The review keeps its reach: its tools, cap and hidden regions are
+    // what they were.
+    let review = stages(coder)
+        .iter()
+        .find(|stage| stage["name"] == "review")
+        .expect("a review stage");
+    assert_eq!(
+        review["tools"],
+        json!([
+            "read_file",
+            "read_files",
+            "list_dir",
+            "shell",
+            "context_read",
+            "todo_add"
+        ])
+    );
+    assert_eq!(review["max_iterations"], 20);
+    assert_eq!(review["hide"], json!(["scratch"]));
+    // `baseline` holds what all four steps printed: it is sized like the
+    // four `verify_*` regions together.
+    let baseline = coder["layout"]["regions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|region| region["name"] == "baseline")
+        .unwrap();
+    assert_eq!(baseline["budget"], json!({"percent": "4%", "max": 24000}));
+    // `baseline` reaches the review on the way back from it, too.
+    let back = &coder_edge(coder, "review", "implement")["carry"]["custom"]["carry"];
+    assert!(back.as_array().unwrap().contains(&json!("baseline")));
+    // The summary's schema says how a step's detail marks those lines.
+    let detail = &polywright_core::report::CodeReport::schema()["properties"]["verified"]["properties"]
+        ["build"]["properties"]["detail"]["description"];
+    assert!(detail.as_str().unwrap().contains("marked (pre-existing)"));
+}
+
 /// The coder's VERIFY regions: one per step, named after it.
 const VERIFY_REGIONS: [&str; 4] = [
     "verify_build",

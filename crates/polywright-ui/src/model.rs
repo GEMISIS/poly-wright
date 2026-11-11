@@ -199,7 +199,12 @@ impl Model {
                 mode,
                 steps,
                 finished,
-            } => self.creation.resumed(mode, steps, finished),
+                spend,
+            } => {
+                self.creation.resumed(mode, steps, finished);
+                self.creation.spend = spend;
+            }
+            Event::SetupSpent(spend) => self.creation.spend = spend,
             Event::CreationFinished { .. } => {
                 self.creation.finished = true;
                 self.alerts.push(alerts::setup_finished(&self.creation));

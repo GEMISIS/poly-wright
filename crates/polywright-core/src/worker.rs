@@ -474,7 +474,9 @@ pub enum Command {
     AgentPage(AgentPageCommand),
 }
 
-pub use crate::creation::{CreationProgress, CreationStep, StepRetry, StepState};
+pub use crate::creation::{
+    CreationProgress, CreationStep, SetupSpend, StepRetry, StepSpend, StepState,
+};
 
 /// How prominent a notice is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -622,7 +624,12 @@ pub enum Event {
         steps: Vec<CreationProgress>,
         /// Whether setting up is already over.
         finished: bool,
+        /// What its tasks have cost so far.
+        spend: SetupSpend,
     },
+    /// What setting the project up has cost so far changed: one of its
+    /// tasks started or ended.
+    SetupSpent(SetupSpend),
     /// Setting the project up is over: the Project Agent's conversation is
     /// open and the workspace is ready, even if a step failed.
     CreationFinished {
@@ -1529,7 +1536,9 @@ mod tests {
                 mode: CreatorMode::NewProject,
                 steps: progress.clone(),
                 finished: false,
+                spend: SetupSpend::default(),
             },
+            Event::SetupSpent(SetupSpend::default()),
         ];
         for event in &news {
             endpoint.emit(event.clone());

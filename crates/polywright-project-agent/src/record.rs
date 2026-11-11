@@ -9,18 +9,22 @@
 use std::sync::PoisonError;
 
 use polywright_core::TaskId;
-use polywright_core::creation::{CreationRecord, JOBS_TASK, PANELS_TASK, SCAFFOLD_TASK};
+use polywright_core::creation::{
+    CreationRecord, JOBS_TASK, LIVE_VIEW_TASK, PANELS_TASK, SCAFFOLD_TASK,
+};
 use polywright_core::worker::CreationStep;
 
+use crate::live_view::LIVE_VIEW_CALL;
 use crate::panels::PANEL_DESIGNER;
 use crate::service::Service;
 use crate::tasks::{After, Caller};
 
 /// The tasks' parts in setting up, with the step each one runs.
-pub(crate) const STEP_PARTS: [(&str, CreationStep); 3] = [
+pub(crate) const STEP_PARTS: [(&str, CreationStep); 4] = [
     (SCAFFOLD_TASK, CreationStep::Scaffold),
     (PANELS_TASK, CreationStep::Panels),
     (JOBS_TASK, CreationStep::Jobs),
+    (LIVE_VIEW_TASK, CreationStep::LiveView),
 ];
 
 /// The step a task playing `part` in setting up runs; none for a part no
@@ -102,25 +106,17 @@ impl Service {
             .find_map(|(part, _)| step_of(part))
             .filter(|step| !record.settled(*step))
     }
-
-    /// Note that `task` plays `part` in setting up, when it plays one.
-    pub(crate) fn record_task(&self, part: Option<&str>, task: &TaskId) {
-        if let Some(part) = part {
-            self.change_record(&mut |record| {
-                record.tasks.insert(part.to_string(), task.clone());
-            });
-        }
-    }
 }
 
 /// The part a task of `specialist`, whose result goes back to `caller`,
 /// plays in setting up: the scaffolder's, a piece of setting up slice first
-/// ([`After::Setup`]), or the panel designer's when setting up starts it
-/// (with no call waiting for it).
+/// ([`After::Setup`]), the live view client's coder (its own call), or the
+/// panel designer's when setting up starts it (with no call waiting for it).
 pub(crate) fn part_of<'a>(caller: Option<&'a Caller>, specialist: &str) -> Option<&'a str> {
-    match caller.map(|caller| &caller.after) {
-        Some(After::Scaffold(_)) => Some(SCAFFOLD_TASK),
-        Some(After::Setup(part)) => Some(part.as_str()),
+    match caller.map(|caller| (&caller.after, caller.call.as_str())) {
+        Some((After::Scaffold(_), _)) => Some(SCAFFOLD_TASK),
+        Some((After::Setup(part), _)) => Some(part.as_str()),
+        Some((After::Report, LIVE_VIEW_CALL)) => Some(LIVE_VIEW_TASK),
         None if specialist == PANEL_DESIGNER => Some(PANELS_TASK),
         _ => None,
     }

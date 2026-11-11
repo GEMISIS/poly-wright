@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use polywright_backend::tools::DispatchArgs;
 use polywright_core::ConversationId;
+use polywright_core::worker::{CreationStep, StepState};
 
 use crate::service::Service;
 
@@ -117,11 +118,16 @@ impl Service {
             missing: false,
             inputs: Default::default(),
         };
+        // A step of setting up the user approved, with its cost on the card
+        // ([`crate::setup_spend`]); "is set up" does not wait for it.
+        self.progress(CreationStep::LiveView, StepState::Running, None);
         let started = match self.dispatch_problem(CODER) {
             Some(problem) => Err(problem),
             None => self.begin_task(agent, LIVE_VIEW_CALL, args, None).map(drop),
         };
         if let Err(problem) = started {
+            let failed = StepState::Failed(crate::setup_spend::LIVE_VIEW_FAILED.to_string());
+            self.progress(CreationStep::LiveView, failed, Some(problem.clone()));
             self.warn(format!(
                 "The live view's client couldn't be started: {problem} Ask the Project Agent to \
                  add it when you're ready."

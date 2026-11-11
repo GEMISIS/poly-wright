@@ -189,9 +189,17 @@ regions = [
     # ── Discovery: written by discover, read by every later stage ──
     { name = "discovery", kind = "pinned", budget = "4%", required = true, required_message = "Populate `discovery` (context_write) with this project's build system, test runner, layout and conventions before leaving the discover stage.", volatility = "grows" },
     { name = "workflow", kind = "pinned", budget = "2%", required = true, required_message = "Populate `workflow` (context_write) with the tier and the literal BASELINE / VERIFY / DONE WHEN lines before leaving the discover stage.", volatility = "grows" },
-    # The test state before any change, so a regression can be told apart
-    # from a failure that was there already.
-    { name = "baseline", kind = "pinned", budget = "3%" },
+    # The test state before any change, each step's exit status, and every
+    # error and warning line it already printed (under `pre-existing
+    # lines:`, a repeated line once with its count), so a regression can
+    # be told apart from a failure that was there already. In the live run
+    # of 2026-11-10, the live view coder's review most likely sent the
+    # change back over a warning the project's vendored test addon printed
+    # before any edit: a second implement and review round, when `baseline`
+    # held only test results.
+    # Sized like the four `verify_*` regions together, since it holds what
+    # all four steps already printed.
+    { name = "baseline", kind = "pinned", budget = { percent = "4%", max = 24000 } },
     # implement's last VERIFY, a region per step, each leading with its
     # outcome (passed, failed or not_run), then the command, its exit status
     # and its error and warning lines, or why it could not run. The edge
@@ -367,7 +375,8 @@ listed there; never write a guessed call into it for later stages to copy.
   `verify_exercise`
   DONE WHEN: <the bar: the acceptance criteria met, the new or changed tests
   passing, every VERIFY step clean (no error line, whatever its exit
-  status), and no regressions against the baseline>
+  status, but what BASELINE already showed before the change), and no
+  regressions against the baseline>
 Each run of BASELINE or VERIFY is one prompt for the user, so make them one
 and the same command where you can: the tests for the area, or the whole
 suite when it is quick.
@@ -673,8 +682,14 @@ approve it, every time, so run few:
 
 Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
 1. Before your FIRST edit, run BASELINE and context_write the result to
-   `baseline`: which tests pass and which already fail. (No runnable suite yet:
-   write "no baseline - nothing to run yet" and build the verification first.)
+   `baseline`: which tests pass and which already fail, each step's exit
+   status as BASELINE ran it, then, under the heading `pre-existing
+   lines:`, every error and warning line BASELINE printed, verbatim, one
+   per line, a line printed more than once listed once with how many
+   times ("(x12)"), or "none" when it printed none. The review tells what
+   was there before the change (a line or a non-zero exit) from what the
+   change made by this record. (No runnable suite yet: write "no baseline -
+   nothing to run yet" and build the verification first.)
    When `workflow` names a DOC DUMP, run DOC DUMP with BASELINE, in the same
    command line, so the class reference is in `.pw-scratch/` before you
    write a call.
@@ -696,8 +711,11 @@ Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
    project made, in `_exit_tree` (or on `NOTIFICATION_PREDELETE`) in
    Godot, the engine's own teardown call elsewhere, then run the step
    again. A run that has no error line of its own still fails on one of
-   these. For each
-   failure you see, todo_add it to `failures` (region "failures"; the line
+   these. Anything `baseline` already showed (a line under `pre-existing
+   lines:`, or a step's non-zero exit) that the change did not touch is
+   not a failure of this change, unless the task is to fix it: leave it,
+   and do not run steps again to chase it. For each other failure you
+   see, todo_add it to `failures` (region "failures"; the line
    itself, or the step and its exit status), then fix it where it starts
    and run the step again. todo_done an item only once a later run of its
    step shows it gone. The run cannot leave this stage while `failures`
@@ -713,8 +731,10 @@ Follow `workflow`, which ends with BASELINE, VERIFY and DONE WHEN:
    `verify_build`, `verify_tests`, `verify_run`, `verify_exercise`. Each
    starts with its outcome, `passed`, `failed` or `not_run`, then the
    command as you ran it, its exit status, and every error and warning line
-   it printed ("none" when there were none), or why it can't run here
-   (`workflow` says which); none is left out. The run cannot leave this
+   it printed ("none" when there were none), each one `baseline` lists
+   marked "(pre-existing)", or why it can't run here
+   (`workflow` says which); none is left out. A step whose only lines, and
+   non-zero exit, are ones `baseline` already showed is `passed`. The run cannot leave this
    stage until `baseline` and `decisions` hold something and all four
    steps' regions do.
 
@@ -867,7 +887,12 @@ a panic, an uncaught exception or traceback, a failed assertion, a missing
 resource or "No loader found", a parse error,
 a deprecation or compatibility warning, or an exit notice such as "resources
 still in use at exit" or "Leaked instance"), is NEEDS CHANGES: name the line. An engine logs a
-runtime error and exits 0. When your run shows failures,
+runtime error and exits 0. Anything `baseline` already showed (a line
+under `pre-existing lines:`, or a step's non-zero exit) that the change did
+not touch is not NEEDS CHANGES: name it in your verdict as pre-existing and
+move on. A line or exit `baseline` does not show, or one whose cause the
+change touched (a file it edited, a call it added), keeps the rule above.
+When your run shows failures other than pre-existing ones,
 todo_add each one to `failures` (region "failures"; the line itself), then take 'implement':
 the run cannot reach the summary while `failures` holds an open item, nor
 until you have run VERIFY in this stage. Each step's region,
@@ -879,7 +904,9 @@ Re-run VERIFY with shell, once, as `workflow`'s VERIFY command writes it
 (the build, the tests, the bounded run and the exercise):
 each shell command outside Leviath's read-only list waits for the user to
 approve it, so say in one sentence what it runs and why just before the call,
-and run nothing else you do not need. If the user denies it, do not run it
+and run nothing else you do not need. Never run a step again, or another
+command, to chase anything `baseline` already showed: it was there before
+the change. If the user denies it, do not run it
 again or get its effect another way: review the code without it, and say in
 your verdict that the tests were not re-run. Don't approve on an unverified
 claim. When `workflow`'s RUNS HERE says the app can't run here, say what was
@@ -1055,7 +1082,12 @@ what you ran and decided.
   regions (`verify_build`, `verify_tests`, `verify_run`,
   `verify_exercise`): each step's outcome (passed, failed or not_run), its
   command, and in detail its result, the tests you added or changed,
-  whether anything regressed against `baseline`, each item still open in
+  whether anything regressed against `baseline`. In each step's detail,
+  the change's own error and warning lines come first; the lines
+  `baseline` lists under `pre-existing lines:` follow, each marked
+  "(pre-existing)", and so does a non-zero exit `baseline` already had,
+  so the user never reads one as the change's (a step whose only lines,
+  and non-zero exit, are pre-existing passed). Then each item still open in
   `failures`, any command the user denied, or why it could not run here.
 - beyond_focus: each file you changed outside `focus`, and why the task
   needed it; empty when you stayed within it.

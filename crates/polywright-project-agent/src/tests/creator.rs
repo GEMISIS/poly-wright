@@ -938,6 +938,41 @@ fn an_accepted_live_view_has_the_coder_add_its_client_once_the_scaffold_landed()
     finished(&mut h);
     let record = h.rig.store.inner.load_creation().unwrap().unwrap();
     assert_eq!(record.live_view, None);
+    // It is a step of setting up, running past "is set up", with its cost
+    // counted toward setting up's once it lands.
+    assert_eq!(
+        record
+            .step(CreationStep::LiveView)
+            .map(|known| &known.state),
+        Some(&StepState::Running)
+    );
+    assert_eq!(
+        record.task(polywright_core::creation::LIVE_VIEW_TASK),
+        Some(&coder.task)
+    );
+    h.rig.backend.emit(
+        &coder.task,
+        TaskEvent::Finished {
+            task: coder.task.clone(),
+            status: TaskStatus::Succeeded,
+            result: Some(TaskResult {
+                cost_micros: Some(4_900_000),
+                ..TaskResult::default()
+            }),
+        },
+    );
+    h.until("the live view's step to end", &|seen| {
+        progress(seen)
+            .iter()
+            .any(|known| known.step == CreationStep::LiveView && known.state == StepState::Done)
+    });
+    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
+    let spend = record.spend();
+    assert_eq!(
+        spend.step(CreationStep::LiveView).unwrap().micros,
+        4_900_000
+    );
+    assert!(!spend.running());
     h.stop();
 }
 

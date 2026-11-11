@@ -12,14 +12,19 @@
 //! with its own Try again, which has the agent creator design it again
 //! from the proposal's brief (the live setup run of 2026-11-10 lost three
 //! agents, and the card said nothing of them).
+//!
+//! Each step that ran tasks says what they cost once they have ended, and
+//! the card's foot sums them: "Setup so far" while one still runs, the
+//! live view client's coder included. The live setup run of 2026-11-10
+//! cost $13.50, $4.90 of it that coder, and the card said nothing of it.
 
 use eframe::egui::{self, Ui};
 use polywright_core::Command;
-use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSpend, StepState};
 
 use super::frame::{self, Heading};
 use super::{FlowKind, FlowOutcome, row_state};
-use polywright_core::task::TaskRecord;
+use polywright_core::TaskId;
 
 use crate::doing::step_words;
 use crate::model::creation::{Creation, PhaseState, phase_label, step_label};
@@ -91,6 +96,10 @@ pub(crate) fn open_early(creation: &Creation) -> bool {
     !creation.finished && scaffolded && later
 }
 
+/// What the Project Agent is asked when the user retries the live view's
+/// client.
+pub(crate) const RETRY_LIVE_VIEW: &str = "Add the live view client as we planned.";
+
 /// What the Project Agent is asked when the user retries the panels.
 pub(crate) const RETRY_PANELS: &str = "Suggest 2–4 starting panels for this project.";
 
@@ -133,7 +142,39 @@ pub(crate) fn doing(step: CreationStep) -> &'static str {
         CreationStep::Jobs => "Working out the jobs that recur",
         CreationStep::Panels => "Choosing the panels",
         CreationStep::GapReview => "Checking every kind, agent and job has a place",
+        CreationStep::LiveView => "Writing the app's live view client",
     }
+}
+
+/// What a step's tasks cost, once none of them runs: "$1.41", or a floor
+/// when one ended with no cost reported.
+pub(crate) fn step_cost(spend: &StepSpend) -> Option<String> {
+    if spend.running {
+        return None;
+    }
+    Some(cost_words(spend.micros, spend.unknown))
+}
+
+/// `micros` as a cost, a floor when some cost is `unknown`.
+fn cost_words(micros: u64, unknown: bool) -> String {
+    match (unknown, micros) {
+        (true, 0) => "cost unknown".to_string(),
+        (true, _) => format!("at least {}", crate::format::dollars(micros)),
+        (false, _) => crate::format::dollars(micros),
+    }
+}
+
+/// The card's foot: what setting up has cost, "so far" while it is not
+/// `finished` or one of its tasks still runs; none before a task started.
+pub(crate) fn spend_line(spend: &SetupSpend, finished: bool) -> Option<String> {
+    if spend.steps.is_empty() {
+        return None;
+    }
+    let cost = cost_words(spend.total(), spend.unknown());
+    Some(match !finished || spend.running() {
+        true => format!("Setup so far: {cost}"),
+        false => format!("Setup: {cost}"),
+    })
 }
 
 /// How the user can try a failed step again, if they can.
@@ -163,6 +204,9 @@ fn retry(step: CreationStep, finished: bool) -> Option<Retry> {
     match step {
         CreationStep::SaveConfig => Some(Retry::Interview),
         CreationStep::Scaffold | CreationStep::Panels if finished => Some(Retry::Ask(step)),
+        // The live view's client runs past "is set up": asking for it again
+        // never waits for setting up to end.
+        CreationStep::LiveView => Some(Retry::Ask(step)),
         _ => None,
     }
 }
@@ -263,7 +307,7 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         let (inline, rest): (Vec<_>, Vec<_>) = rows.iter().partition(|progress| {
             matches!(progress.state, StepState::Failed(_))
                 || !progress.retries.is_empty()
-                || waiting_on(progress, tasks).is_some()
+                || waiting_on(progress, tasks, &creation.spend).is_some()
         });
         let running = |progress: &CreationProgress| {
             if says_waiting(progress) {
@@ -284,13 +328,19 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
             ui.add_space(space::S8);
             ui.label(Text::Callout.color(running(progress), p.text_secondary));
         }
+        let cost = |progress: &CreationProgress| {
+            let spend = creation.spend.step(progress.step);
+            spend
+                .and_then(step_cost)
+                .filter(|_| progress.state != StepState::Running)
+        };
         for progress in inline {
             divider(ui);
-            let waiting = waiting_on(progress, tasks);
+            let waiting = waiting_on(progress, tasks, &creation.spend);
             if let Some(again) = row(
                 ui,
                 progress,
-                (finished, &running(progress)),
+                (finished, &running(progress), cost(progress)),
                 waiting,
                 permission,
             ) {
@@ -304,12 +354,16 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
                 row(
                     ui,
                     progress,
-                    (finished, &running(progress)),
+                    (finished, &running(progress), cost(progress)),
                     None,
                     permission,
                 );
             }
         });
+        if let Some(line) = spend_line(&creation.spend, finished) {
+            divider(ui);
+            ui.label(Text::Callout.color(line, p.text_secondary));
+        }
     });
     match chosen {
         Some(Retry::Interview) => ctx.model.creation = Creation::default(),
@@ -328,10 +382,14 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
 }
 
 /// The request a running step waits on the user for, by interaction id:
-/// one from the step's own task (the scaffolder's, for the scaffold), or
-/// any while the step says it waits for the user. None once the user has
-/// answered.
-pub(crate) fn waiting_on<'a>(progress: &CreationProgress, tasks: &'a Tasks) -> Option<&'a str> {
+/// one from the step's own task (the scaffolder's, for the scaffold; the
+/// coder `spend` lists, for the live view), or any while the step says it
+/// waits for the user. None once the user has answered.
+pub(crate) fn waiting_on<'a>(
+    progress: &CreationProgress,
+    tasks: &'a Tasks,
+    spend: &SetupSpend,
+) -> Option<&'a str> {
     if progress.state != StepState::Running {
         return None;
     }
@@ -340,7 +398,7 @@ pub(crate) fn waiting_on<'a>(progress: &CreationProgress, tasks: &'a Tasks) -> O
         .needs_input
         .iter()
         .filter(|(task, _)| !tasks.answering.contains(*task))
-        .find(|(task, _)| says || owns(progress.step, tasks.get(task)))
+        .find(|(task, _)| says || owns(progress.step, task, tasks, spend))
         .map(|(_, request)| request.interaction.as_str())
 }
 
@@ -367,10 +425,19 @@ pub(crate) const ANSWERED: &str = "Carrying on with your answer";
 /// The link that opens the request a step waits on.
 pub(crate) const REVIEW: &str = "Review";
 
-/// Whether `record`'s task is the one `step` runs: the Project Creator's
-/// scaffolder runs the scaffold.
-fn owns(step: CreationStep, record: Option<&TaskRecord>) -> bool {
-    step == CreationStep::Scaffold && record.is_some_and(|record| record.specialist == SCAFFOLDER)
+/// Whether `task` is one `step` runs: the Project Creator's scaffolder
+/// runs the scaffold, and the live view's coder is the task setting up
+/// recorded for it (`spend`), so its row waits on its command requests.
+fn owns(step: CreationStep, task: &TaskId, tasks: &Tasks, spend: &SetupSpend) -> bool {
+    match step {
+        CreationStep::Scaffold => tasks
+            .get(task)
+            .is_some_and(|record| record.specialist == SCAFFOLDER),
+        CreationStep::LiveView => spend
+            .step(step)
+            .is_some_and(|spent| spent.tasks.contains(task)),
+        _ => false,
+    }
 }
 
 /// The specialist the Project Creator scaffolds a new project with.
@@ -378,13 +445,14 @@ pub(crate) const SCAFFOLDER: &str = "scaffolder";
 
 /// One step's row: its progress, saying `running` while it runs (whether
 /// setting up is `finished` decides its retry), and when it failed, what
-/// happened, the details and Retry. While it waits on the user's OK for
+/// happened, the details and Retry. Once it is over, what its tasks
+/// `cost` follows what it came to. While it waits on the user's OK for
 /// `waiting`, it says so and offers Review, which opens the permission
 /// dialog on it. Returns the retry the user chose.
 fn row(
     ui: &mut Ui,
     progress: &CreationProgress,
-    (finished, running): (bool, &str),
+    (finished, running, cost): (bool, &str, Option<String>),
     waiting: Option<&str>,
     permission: &mut PermissionUi,
 ) -> Option<Retry> {
@@ -404,9 +472,15 @@ fn row(
     let detail = match (&progress.state, progress.detail.as_deref()) {
         (StepState::Failed(_), _) => Some("failed"),
         (StepState::Running, _) => Some(running),
+        // A done row says "done", then what its tasks cost once they have.
+        (StepState::Done, _) => cost.is_some().then_some("done"),
         (_, detail) => detail,
     };
-    progress_row(ui, label, state, detail);
+    let detail = match (detail, cost) {
+        (Some(detail), Some(cost)) => Some(format!("{detail} · {cost}")),
+        (detail, cost) => cost.or(detail.map(str::to_string)),
+    };
+    progress_row(ui, label, state, detail.as_deref());
     if failure.is_none() && progress.retries.is_empty() {
         return None;
     }
@@ -467,6 +541,7 @@ fn row(
 fn ask(ctx: &mut Ctx<'_>, step: CreationStep, name: &str) {
     let text = match step {
         CreationStep::Scaffold => format!("Set {name} up as we planned."),
+        CreationStep::LiveView => RETRY_LIVE_VIEW.to_string(),
         _ => RETRY_PANELS.to_string(),
     };
     ctx.ui_state.ask_agent(None);

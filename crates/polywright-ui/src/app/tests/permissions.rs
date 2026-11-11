@@ -675,6 +675,45 @@ fn the_scaffold_waits_for_your_ok_and_review_brings_the_request_back() {
 }
 
 #[test]
+fn the_live_view_s_coder_asking_to_run_a_command_holds_its_row() {
+    use polywright_core::worker::{SetupSpend, StepSpend};
+    let _trace = tracing_guard();
+    let mut rig = generating();
+    rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
+    rig.emit(progress(CreationStep::LiveView, StepState::Running, None));
+    rig.emit(progress(CreationStep::Panels, StepState::Running, None));
+    rig.emit(Event::TaskUpdated(Box::new(waiting_task(
+        "t_view",
+        "Add the live view client",
+        "coder",
+    ))));
+    // The task setting up recorded for the live view is its coder.
+    rig.emit(Event::SetupSpent(SetupSpend {
+        steps: vec![StepSpend {
+            step: CreationStep::LiveView,
+            micros: 0,
+            unknown: false,
+            running: true,
+            tasks: vec![polywright_core::TaskId("t_view".to_string())],
+        }],
+    }));
+    ask(
+        &mut rig,
+        "t_view",
+        &approval("shell", "godot --headless"),
+        Door::OneWay,
+    );
+    rig.click(CLOSE);
+    assert_eq!(
+        row_value(&rig, "Add the live view client: waiting for you"),
+        WAITING_OK
+    );
+    // The coder's request is not the panels'.
+    rig.click(crate::screens::creator::generation::DETAILS);
+    assert!(rig.has_label("Generate the workspace panels: running"));
+}
+
+#[test]
 fn the_scaffolder_s_own_request_holds_the_scaffold_whatever_it_says() {
     let _trace = tracing_guard();
     let mut rig = generating();

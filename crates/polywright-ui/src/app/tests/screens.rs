@@ -370,6 +370,50 @@ fn running_steps_say_what_they_are_doing() {
 }
 
 #[test]
+fn a_step_says_what_its_tasks_cost_once_they_have_ended() {
+    use crate::screens::creator::generation::{spend_line, step_cost};
+    use polywright_core::worker::{SetupSpend, StepSpend};
+    let spent = |micros, unknown, running| StepSpend {
+        step: CreationStep::LiveView,
+        micros,
+        unknown,
+        running,
+        tasks: Vec::new(),
+    };
+    assert_eq!(
+        step_cost(&spent(4_900_000, false, true)),
+        None,
+        "still running"
+    );
+    assert_eq!(
+        step_cost(&spent(4_900_000, false, false)).as_deref(),
+        Some("$4.90")
+    );
+    assert_eq!(
+        step_cost(&spent(1_000_000, true, false)).as_deref(),
+        Some("at least $1.00")
+    );
+    assert_eq!(
+        step_cost(&spent(0, true, false)).as_deref(),
+        Some("cost unknown")
+    );
+    assert_eq!(
+        spend_line(&SetupSpend::default(), false),
+        None,
+        "nothing ran yet"
+    );
+    let over = SetupSpend {
+        steps: vec![spent(4_900_000, false, false)],
+    };
+    assert_eq!(spend_line(&over, true).as_deref(), Some("Setup: $4.90"));
+    assert_eq!(
+        spend_line(&over, false).as_deref(),
+        Some("Setup so far: $4.90")
+    );
+    assert!(doing(CreationStep::LiveView).contains("live view"));
+}
+
+#[test]
 fn a_failed_save_goes_back_to_the_interview() {
     let _trace = tracing_guard();
     let mut rig = creating();
@@ -441,6 +485,36 @@ fn failed_steps_are_retried_by_the_project_agent_once_the_project_opens() {
             "{expected}"
         );
     }
+}
+
+#[test]
+fn a_failed_live_view_is_asked_of_the_project_agent_again() {
+    let _trace = tracing_guard();
+    let mut rig = creating();
+    rig.emit(progress(
+        CreationStep::LiveView,
+        StepState::Failed("The live view's client wasn't added.".to_string()),
+        None,
+    ));
+    rig.harness.run();
+    // Its coder runs past "is set up", so it can be asked for at once.
+    let name = "Retry add the live view client";
+    assert!(rig.has_label(name));
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+        made: Vec::new(),
+    });
+    rig.harness.run();
+    rig.commands();
+    rig.click(name);
+    rig.harness.run();
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(rig.commands().contains(&Command::SendMessage {
+        conversation: conv(),
+        text: crate::screens::creator::generation::RETRY_LIVE_VIEW.to_string(),
+        panel: None,
+        attachments: Vec::new(),
+    }));
 }
 
 #[test]

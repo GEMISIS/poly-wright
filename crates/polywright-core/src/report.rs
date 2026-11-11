@@ -61,7 +61,8 @@ pub struct Beyond {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
-    /// It ran, and it passed: no error line.
+    /// It ran, and it passed: no error line but those it printed before
+    /// the change.
     Passed,
     /// It ran, and it failed or printed an error.
     Failed,
@@ -182,7 +183,7 @@ fn check_schema(step: &str) -> Value {
         "properties": {
             "outcome": {"type": "string", "enum": Outcome::NAMES},
             "command": {"type": "string", "description": "The command it ran; empty when none."},
-            "detail": {"type": "string", "description": "Its error and warning lines, or why it could not run here."}
+            "detail": {"type": "string", "description": "Its error and warning lines, the change's own first, then each one `baseline` lists marked (pre-existing); or why it could not run here."}
         },
         "required": ["outcome", "command", "detail"],
         "additionalProperties": false
