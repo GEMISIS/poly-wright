@@ -399,8 +399,8 @@ tool_routing = { default_region = "conversation", tool_regions = { read_file = "
 transition_prompt = """
 - If anything must be fixed, take 'build'.
 - If the setup matches the plan and what `rules` calls for, and its check
-  command passes (or it has
-  none, or it cannot run here, as `decisions` records), take 'summary'."""
+  command passes (or it has none, or it cannot run here, as `decisions`
+  records), take 'summary'."""
 system_prompt = """
 You check; you do not repair. There is no write or edit tool here.
 
