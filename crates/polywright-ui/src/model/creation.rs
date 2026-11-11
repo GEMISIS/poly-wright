@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use polywright_core::conversation::CreatorMode;
 use polywright_core::progress::Doing;
-use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepState};
 
 /// The steps every setup shows, in the order they run. A project set up
 /// through its jobs reports its other steps as it starts, and they show
@@ -30,6 +30,8 @@ pub(crate) struct Creation {
     /// Setting up was picked back up after a restart, by the creator in
     /// this mode, until the window shows its progress.
     pub(crate) resumed: Option<CreatorMode>,
+    /// What its tasks have cost so far, step by step.
+    pub(crate) spend: SetupSpend,
 }
 
 /// What the creator flow calls `step`.
@@ -46,6 +48,7 @@ pub(crate) fn step_label(step: CreationStep) -> &'static str {
         CreationStep::Jobs => "Work out the recurring jobs",
         CreationStep::Panels => "Generate the workspace panels",
         CreationStep::GapReview => "Review what the panels cover",
+        CreationStep::LiveView => "Add the live view client",
     }
 }
 
@@ -64,6 +67,7 @@ pub(crate) fn step_now(step: CreationStep) -> &'static str {
         CreationStep::Jobs => "Working out jobs",
         CreationStep::Panels => "Building panels",
         CreationStep::GapReview => "Reviewing panels",
+        CreationStep::LiveView => "Adding the live view",
     }
 }
 
@@ -95,7 +99,8 @@ pub(crate) fn phase_of(step: CreationStep) -> Phase {
         | CreationStep::SliceBuild
         | CreationStep::Jobs
         | CreationStep::Panels
-        | CreationStep::GapReview => Phase::Workspace,
+        | CreationStep::GapReview
+        | CreationStep::LiveView => Phase::Workspace,
     }
 }
 
@@ -412,10 +417,13 @@ mod tests {
             Jobs,
             Panels,
             GapReview,
+            LiveView,
         ];
         let phases: Vec<Phase> = steps.into_iter().map(phase_of).collect();
         let (d, w) = (Phase::Design, Phase::Workspace);
-        assert_eq!(phases, [d, d, w, w, w, w, w, w]);
+        assert_eq!(phases, [d, d, w, w, w, w, w, w, w]);
+        assert_eq!(step_label(LiveView), "Add the live view client");
+        assert_eq!(step_now(LiveView), "Adding the live view");
         let labels: Vec<&str> = PHASES.into_iter().map(phase_label).collect();
         assert_eq!(labels, ["Design", "Workspace"]);
     }

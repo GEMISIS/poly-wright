@@ -117,6 +117,7 @@ fn every_step_has_a_name() {
         CreationStep::Jobs,
         CreationStep::Panels,
         CreationStep::GapReview,
+        CreationStep::LiveView,
     ]
     .into_iter()
     .map(step_name)
@@ -134,7 +135,8 @@ fn every_step_has_a_name() {
             "Build the slice",
             "Jobs",
             "Panels",
-            "Gap review"
+            "Gap review",
+            "Live view client"
         ]
     );
 }

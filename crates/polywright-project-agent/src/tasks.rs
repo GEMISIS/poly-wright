@@ -46,7 +46,6 @@ use crate::designing::Ready;
 use crate::land::landing_outcome;
 use crate::mend::Checked;
 use crate::model_hint::with_model_hint;
-use crate::record::part_of;
 use crate::resolve::Resolving;
 use crate::retired::{Again, Retry};
 use crate::service::{Service, Target};
@@ -442,7 +441,7 @@ impl Service {
         }
         // A plan's dispatch is kept once its task is, and holds the call.
         let caller = self.spec_plans().hold(&task, pending, caller);
-        self.record_task(part_of(caller.as_ref(), &args.specialist), &task);
+        self.record_task(caller.as_ref(), &args.specialist, &task);
         let metadata = BTreeMap::from([
             ("polywright.project".to_string(), self.project.name.clone()),
             ("polywright.task".to_string(), task.0.clone()),
@@ -841,6 +840,7 @@ impl Service {
         self.mend(&mut record, checked);
         // A plan of an item's values starts what it stood in for.
         self.plan_ended(&mut record);
+        self.setup_task_spent(&record);
         // Landing keeps only what reached the project among its changed
         // files.
         let result = record.result.clone().unwrap_or(result);

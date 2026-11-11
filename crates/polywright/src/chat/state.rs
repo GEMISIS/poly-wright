@@ -467,6 +467,7 @@ impl ChatState {
             }
             Event::ActivityUpdated { .. }
             | Event::ActivityDoing { .. }
+            | Event::SetupSpent(_)
             | Event::Actions(_)
             | Event::ThinkingDelta { .. }
             | Event::Diff { .. }

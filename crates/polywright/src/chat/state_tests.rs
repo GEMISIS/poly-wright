@@ -1486,6 +1486,7 @@ fn a_setup_that_resumes_or_finishes_outside_the_interview_offers_no_way_out() {
             retries: Vec::new(),
         }],
         finished: false,
+        spend: Default::default(),
     });
     assert_eq!(
         text,

@@ -142,6 +142,7 @@ mod service;
 mod setup;
 mod setup_agents;
 mod setup_flow;
+mod setup_spend;
 mod setup_summary;
 mod shell_command;
 mod slice_dispatch;

@@ -49,11 +49,15 @@ impl Service {
     /// again (the final notice told the user to press it), and nothing of
     /// it carries on: `None`.
     pub(crate) fn resume_creation(&self) -> Option<CreationRecord> {
+        // One over whose live view client's coder still runs is read back
+        // too, so its card shows it until it ends.
         let kept = |record: &CreationRecord| {
-            record.under_way() || (record.finished && !record.failed_agents().is_empty())
+            record.under_way()
+                || (record.finished && !record.failed_agents().is_empty())
+                || record.live_view_open()
         };
-        let record = match self.store.load_creation() {
-            Ok(record) => record.filter(kept)?,
+        let mut record = match self.store.load_creation() {
+            Ok(record) => record?,
             Err(error) => {
                 self.warn(format!(
                     "Couldn't read how setting this project up went ({error}), so it isn't \
@@ -62,6 +66,14 @@ impl Service {
                 return None;
             }
         };
+        if self.spent_while_away(&mut record)
+            && let Err(error) = self.store.save_creation(&record)
+        {
+            self.store_failed(&error);
+        }
+        if !kept(&record) {
+            return None;
+        }
         tracing::info!(project = %self.project.name, "picking setting up back up");
         self.begin_record(record);
         self.agents_left_designing();
@@ -90,6 +102,7 @@ impl Service {
             mode: record.mode,
             steps: record.steps.clone(),
             finished: record.finished,
+            spend: record.spend(),
         });
         (!record.finished).then_some(record)
     }

@@ -370,6 +370,49 @@ fn running_steps_say_what_they_are_doing() {
 }
 
 #[test]
+fn a_step_says_what_its_tasks_cost_once_they_have_ended() {
+    use crate::screens::creator::generation::{spend_line, step_cost};
+    use polywright_core::worker::{SetupSpend, StepSpend};
+    let spent = |micros, unknown, running| StepSpend {
+        step: CreationStep::LiveView,
+        micros,
+        unknown,
+        running,
+    };
+    assert_eq!(
+        step_cost(&spent(4_900_000, false, true)),
+        None,
+        "still running"
+    );
+    assert_eq!(
+        step_cost(&spent(4_900_000, false, false)).as_deref(),
+        Some("$4.90")
+    );
+    assert_eq!(
+        step_cost(&spent(1_000_000, true, false)).as_deref(),
+        Some("at least $1.00")
+    );
+    assert_eq!(
+        step_cost(&spent(0, true, false)).as_deref(),
+        Some("cost unknown")
+    );
+    assert_eq!(
+        spend_line(&SetupSpend::default(), false),
+        None,
+        "nothing ran yet"
+    );
+    let over = SetupSpend {
+        steps: vec![spent(4_900_000, false, false)],
+    };
+    assert_eq!(spend_line(&over, true).as_deref(), Some("Setup: $4.90"));
+    assert_eq!(
+        spend_line(&over, false).as_deref(),
+        Some("Setup so far: $4.90")
+    );
+    assert!(doing(CreationStep::LiveView).contains("live view"));
+}
+
+#[test]
 fn a_failed_save_goes_back_to_the_interview() {
     let _trace = tracing_guard();
     let mut rig = creating();

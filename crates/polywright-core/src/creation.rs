@@ -76,6 +76,15 @@ pub enum CreationStep {
     Panels,
     /// Checking every kind, file, agent and job has a place in the panels.
     GapReview,
+    /// The coder adding the app's live view client, which the accepted
+    /// proposal asked for, started once the starting setup has landed.
+    /// It is part of the setup the user approved, so the card shows it and
+    /// what it cost: in the live run of 2026-11-10 it was $4.90 of a
+    /// $13.50 setup, and the card said nothing of it. "Is set up" does not
+    /// wait for it (the live view is an addition the panel gets once it
+    /// lands); the card keeps showing it until it ends. Absent when no
+    /// live view was approved.
+    LiveView,
 }
 
 /// Where a [`CreationStep`] stands.
@@ -166,6 +175,66 @@ pub struct SetupAgent {
     pub outcome: AgentOutcome,
 }
 
+/// What one task of setting up cost, as the record keeps it, so the setup
+/// card's sums read back the same after a restart without walking every
+/// task the project has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskSpend {
+    /// The step its cost counts toward.
+    pub step: CreationStep,
+    /// What it cost, in millionths of a US dollar; `None` while it runs,
+    /// or once it ended with no cost reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub micros: Option<u64>,
+    /// Whether it has ended.
+    #[serde(default)]
+    pub ended: bool,
+}
+
+/// What one step's tasks have cost between them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepSpend {
+    /// The step.
+    pub step: CreationStep,
+    /// What its ended tasks cost, in millionths of a US dollar.
+    pub micros: u64,
+    /// Whether one of its tasks ended with no cost reported, so `micros`
+    /// is a floor.
+    pub unknown: bool,
+    /// Whether one of its tasks still runs.
+    pub running: bool,
+}
+
+/// What setting up has cost so far, step by step, from its tasks' own
+/// costs ([`CreationRecord::spend`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SetupSpend {
+    /// Each step that started a task, in the order the steps run.
+    pub steps: Vec<StepSpend>,
+}
+
+impl SetupSpend {
+    /// What `step`'s tasks cost, when it started any.
+    pub fn step(&self, step: CreationStep) -> Option<&StepSpend> {
+        self.steps.iter().find(|known| known.step == step)
+    }
+
+    /// What every ended task cost, in millionths of a US dollar.
+    pub fn total(&self) -> u64 {
+        self.steps.iter().map(|step| step.micros).sum()
+    }
+
+    /// Whether a task of setting up still runs, so the total is so far.
+    pub fn running(&self) -> bool {
+        self.steps.iter().any(|step| step.running)
+    }
+
+    /// Whether a task ended with no cost reported, so the total is a floor.
+    pub fn unknown(&self) -> bool {
+        self.steps.iter().any(|step| step.unknown)
+    }
+}
+
 /// The steps a record written before 2026-11-10 may hold that no longer
 /// run: measuring the media models with a sample each. Each was over
 /// before anything after it ran, so it is read as done, and left out.
@@ -224,6 +293,9 @@ pub const MODEL_TASK: &str = "model";
 /// The job deriver's part, in [`CreationRecord::tasks`].
 pub const JOBS_TASK: &str = "jobs";
 
+/// The live view client's coder's part ([`CreationStep::LiveView`]).
+pub const LIVE_VIEW_TASK: &str = "live_view";
+
 /// The second panel designer's part, which the gap review sends back with
 /// what the first left uncovered.
 pub const GAP_PANELS_TASK: &str = "gap_panels";
@@ -278,6 +350,10 @@ pub struct CreationRecord {
     /// out. None in a record written before 2026-11-10: its agents were
     /// not followed as a step.
     pub agents: BTreeMap<String, SetupAgent>,
+    /// Each task setting up started, by its id, with the step its cost
+    /// counts toward and what it cost once it ended. None in a record
+    /// written before 2026-11-10.
+    pub spent: BTreeMap<String, TaskSpend>,
 }
 
 impl CreationRecord {
@@ -332,6 +408,52 @@ impl CreationRecord {
         self.agents
             .values()
             .all(|agent| agent.outcome != AgentOutcome::Designing)
+    }
+
+    /// Whether the live view client's coder is still to end: setting up
+    /// shows it until it does, even once the project is set up.
+    pub fn live_view_open(&self) -> bool {
+        self.step(CreationStep::LiveView).is_some() && !self.settled(CreationStep::LiveView)
+    }
+
+    /// Note that `task` started, its cost counting toward `step`.
+    pub fn task_started(&mut self, task: &TaskId, step: CreationStep) {
+        let spend = TaskSpend {
+            step,
+            micros: None,
+            ended: false,
+        };
+        self.spent.insert(task.0.clone(), spend);
+    }
+
+    /// Note that `task` ended having cost `micros`. Whether it is one of
+    /// setting up's that had not ended yet.
+    pub fn task_ended(&mut self, task: &TaskId, micros: Option<u64>) -> bool {
+        let Some(spend) = self.spent.get_mut(&task.0).filter(|spend| !spend.ended) else {
+            return false;
+        };
+        spend.ended = true;
+        spend.micros = micros;
+        true
+    }
+
+    /// What setting up has cost so far, step by step.
+    pub fn spend(&self) -> SetupSpend {
+        let mut steps: BTreeMap<CreationStep, StepSpend> = BTreeMap::new();
+        for task in self.spent.values() {
+            let step = steps.entry(task.step).or_insert(StepSpend {
+                step: task.step,
+                micros: 0,
+                unknown: false,
+                running: false,
+            });
+            step.micros += task.micros.unwrap_or(0);
+            step.unknown |= task.ended && task.micros.is_none();
+            step.running |= !task.ended;
+        }
+        SetupSpend {
+            steps: steps.into_values().collect(),
+        }
     }
 
     /// The agents the proposal names that could not be made, by id.
@@ -443,6 +565,56 @@ mod tests {
         .unwrap();
         assert!(old.agents.is_empty());
         assert!(old.steps[0].retries.is_empty());
+    }
+
+    #[test]
+    fn the_live_view_is_open_from_its_start_until_it_ends() {
+        let mut record = CreationRecord::default();
+        assert!(!record.live_view_open(), "no live view was approved");
+        record.progressed(progress(CreationStep::LiveView, StepState::Running));
+        record.finished = true;
+        assert!(record.live_view_open(), "set up, with its coder running");
+        // It runs last, after every step that says the project is set up.
+        assert!(CreationStep::GapReview < CreationStep::LiveView);
+        record.progressed(progress(CreationStep::LiveView, StepState::Done));
+        assert!(!record.live_view_open());
+        let json = serde_json::to_string(&record).unwrap();
+        assert!(json.contains(r#""step":"live_view""#), "{json}");
+    }
+
+    #[test]
+    fn what_setting_up_cost_sums_each_step_s_tasks() {
+        let mut record = CreationRecord::default();
+        assert_eq!(record.spend(), SetupSpend::default());
+        assert_eq!(record.spend().total(), 0);
+        let task = |id: &str| TaskId(id.to_string());
+        record.task_started(&task("a1"), CreationStep::Agents);
+        record.task_started(&task("a2"), CreationStep::Agents);
+        record.task_started(&task("view"), CreationStep::LiveView);
+        assert!(record.task_ended(&task("a1"), Some(1_200_000)));
+        assert!(!record.task_ended(&task("a1"), Some(9)), "taken once");
+        assert!(
+            !record.task_ended(&task("other"), Some(9)),
+            "not setting up's"
+        );
+        let spend = record.spend();
+        let agents = spend.step(CreationStep::Agents).unwrap();
+        assert_eq!((agents.micros, agents.running), (1_200_000, true));
+        assert!(spend.running());
+        assert!(!spend.unknown());
+        assert_eq!(spend.step(CreationStep::Scaffold), None);
+        record.task_ended(&task("a2"), None);
+        record.task_ended(&task("view"), Some(4_900_000));
+        let spend = record.spend();
+        assert!(!spend.running());
+        assert!(spend.unknown(), "a2 said nothing of its cost");
+        assert_eq!(spend.total(), 6_100_000);
+        let order: Vec<CreationStep> = spend.steps.iter().map(|step| step.step).collect();
+        assert_eq!(order, [CreationStep::Agents, CreationStep::LiveView]);
+        // The record keeps them, so a restart reads the same sums back.
+        let json = serde_json::to_string(&record).unwrap();
+        let back: CreationRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.spend(), record.spend());
     }
 
     #[test]

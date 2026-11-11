@@ -9,7 +9,7 @@ use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
 use polywright_core::launcher::{CardStatus, LauncherCommand, LauncherEvent, ProjectCard};
 use polywright_core::progress::Doing;
-use polywright_core::worker::{CreationProgress, CreationStep, StepState};
+use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSpend, StepState};
 use polywright_core::{ActivityKind, Event, Project, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
@@ -309,17 +309,32 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
         rig.answer_startup(ready_report(), Vec::new());
         rig.harness.run();
         assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+        let done = |step| CreationProgress::new(step, StepState::Done, None);
+        let spent = |step, micros, running| StepSpend {
+            step,
+            micros,
+            unknown: false,
+            running,
+        };
+        // The scaffolder cost $1.41 and the live view's coder still runs:
+        // the card reads back what setting up has cost so far.
         rig.emit(Event::CreationResumed {
             mode,
-            steps: vec![CreationProgress {
-                step: CreationStep::SaveConfig,
-                state: StepState::Done,
-                detail: None,
-                retries: Vec::new(),
-            }],
+            steps: vec![
+                done(CreationStep::SaveConfig),
+                done(CreationStep::Scaffold),
+                CreationProgress::new(CreationStep::LiveView, StepState::Running, None),
+            ],
             finished: false,
+            spend: SetupSpend {
+                steps: vec![
+                    spent(CreationStep::Scaffold, 1_410_000, false),
+                    spent(CreationStep::LiveView, 0, true),
+                ],
+            },
         });
         rig.harness.run();
+        assert!(rig.has_label("Setup so far: $1.41"));
         let screen = rig.project_screen();
         match mode {
             CreatorMode::NewProject => assert!(matches!(screen.mode, ProjectMode::Creating(_))),
@@ -330,6 +345,27 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
         assert!(rig.has_label("Building todo-web’s workspace"));
         rig.click(crate::screens::creator::generation::DETAILS);
         assert!(rig.has_label("Save project configuration: done"));
+        if mode == CreatorMode::NewProject {
+            let row = rig.harness.get_by_label("Set up the project: done");
+            assert_eq!(row.value().as_deref(), Some("$1.41"));
+            // The coder lands: its step says what it cost, and the total
+            // takes it in, no longer "so far" once setting up is over.
+            rig.emit(Event::CreationProgress(done(CreationStep::LiveView)));
+            rig.emit(Event::SetupSpent(SetupSpend {
+                steps: vec![
+                    spent(CreationStep::Scaffold, 1_410_000, false),
+                    spent(CreationStep::LiveView, 4_900_000, false),
+                ],
+            }));
+            rig.emit(Event::CreationFinished {
+                conversation: crate::tests::fixtures::conv(),
+                made: Vec::new(),
+            });
+            rig.harness.run();
+            assert!(rig.has_label("Setup: $6.31"), "the whole of it");
+            let row = rig.harness.get_by_label("Add the live view client: done");
+            assert_eq!(row.value().as_deref(), Some("$4.90"));
+        }
     }
 }
 
