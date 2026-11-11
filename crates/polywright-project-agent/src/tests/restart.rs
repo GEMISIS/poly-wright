@@ -51,6 +51,7 @@ fn record(
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     }
 }
 
@@ -145,6 +146,10 @@ fn tasks_left_running_are_followed_again_when_the_project_opens() {
                 }
     });
     assert_eq!(orphan.disposition, TaskDisposition::Pending);
+    // PolyWright closed before Leviath confirmed a run: one may be
+    // spending, so its cost is unknown, never nothing.
+    assert!(!orphan.never_launched);
+    assert!(orphan.run_spend().unpriced);
     assert!(h.rig.lander.find(&id("b")).is_some());
     assert!(h.rig.vcs.calls().is_empty());
 

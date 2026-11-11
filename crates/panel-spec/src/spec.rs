@@ -132,6 +132,15 @@ impl PackRef {
         self.params.get(name).and_then(Value::as_str)
     }
 
+    /// The agent it starts, when it is an agent button (`ctl.invoke`)
+    /// naming one.
+    pub fn started_agent(&self) -> Option<&str> {
+        match self.id == "ctl.invoke" {
+            true => self.param_str("agent"),
+            false => None,
+        }
+    }
+
     /// The selection its `item` names (`item: $name`), if it names one.
     pub fn selection_item(&self) -> Option<&str> {
         self.param_str("item")?.strip_prefix('$')

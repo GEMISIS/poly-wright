@@ -451,6 +451,15 @@ pub struct TaskRecord {
     /// submission was refused. Empty for a record from before it was kept.
     #[serde(default, skip_serializing_if = "RefusedOutput::is_empty")]
     pub refused: RefusedOutput,
+    /// Whether PolyWright knows no run was ever launched for it: the
+    /// backend answered its start with a refusal, or it ended before a
+    /// start was sent. A missing [`Self::run_id`] does not say so: a start
+    /// whose answer was lost, a task stopped while it was being started,
+    /// and one PolyWright closed on before the backend confirmed it, may
+    /// each have a run spending with no id recorded. False in a record
+    /// from before it was kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_launched: bool,
 }
 
 /// The argument names a task's refused `submit_output` calls sent, and the
@@ -477,26 +486,39 @@ impl RefusedOutput {
 impl TaskRecord {
     /// What its run cost, as the backend reported it: the whole, or what
     /// its priced calls cost and that some were not; unknown for a run
-    /// launched that has no result; nothing for a task that never launched
-    /// one. The calls PolyWright made for it itself are on the ledger of
-    /// calls ([`crate::spend::CallLedger::task`]).
+    /// launched that has no result; nothing for a task PolyWright knows
+    /// never launched one ([`Self::never_launched`]). What a result says
+    /// of its cost is always kept. The calls PolyWright made for it itself
+    /// are on the ledger of calls ([`crate::spend::CallLedger::task`]).
+    ///
+    /// In the live run of 2026-11-11 the backend refused all six agent
+    /// creators at spawn, each got a failure as its result with no cost,
+    /// and reading those as runs that said nothing of their cost made the
+    /// whole setup's total a floor. Only a known refusal is free: a
+    /// missing run id alone is not proof that nothing ran.
     pub fn run_spend(&self) -> Spend {
-        let unsaid = Spend {
-            priced_micros: 0,
-            unpriced: true,
-            read: true,
-        };
         match &self.result {
-            Some(result) => Spend {
-                priced_micros: result.cost_micros.unwrap_or(result.priced_micros),
-                unpriced: result.cost_micros.is_none(),
-                read: true,
-            },
+            Some(result)
+                if !self.never_launched
+                    || result.cost_micros.is_some()
+                    || result.priced_micros > 0 =>
+            {
+                Spend {
+                    priced_micros: result.cost_micros.unwrap_or(result.priced_micros),
+                    unpriced: result.cost_micros.is_none(),
+                    read: true,
+                }
+            }
             // A run was launched, and nothing said what it cost: stopped,
             // failed, or still going. Unknown, never free.
-            None if self.run_id.is_some() => unsaid,
-            // No run was ever launched: it cost nothing.
-            None => Spend::default(),
+            None if self.run_id.is_some() => Spend {
+                priced_micros: 0,
+                unpriced: true,
+                read: true,
+            },
+            // Known never to have launched a run, and nothing said of a
+            // cost; or not started at all: it cost nothing.
+            _ => Spend::default(),
         }
     }
 
@@ -832,6 +854,7 @@ mod tests {
             runs_as: None,
             inputs: Default::default(),
             refused: RefusedOutput::default(),
+            never_launched: false,
         }
     }
 
@@ -859,6 +882,48 @@ mod tests {
         assert_eq!((launched.priced_micros, launched.unpriced), (0, true));
         task.run_id = None;
         assert_eq!(task.run_spend(), Spend::default());
+    }
+
+    #[test]
+    fn only_a_task_known_never_to_have_launched_a_run_cost_nothing() {
+        // The live run of 2026-11-11: each agent creator the backend
+        // refused at spawn has a failure as its result, no cost, and no
+        // run. Known, and nothing.
+        let mut task = record();
+        task.run_id = None;
+        task.status = TaskStatus::Failed {
+            message: "the backend refused the request".to_string(),
+        };
+        task.result.as_mut().unwrap().cost_micros = None;
+        // With no run id alone (a start whose answer was lost, one stopped
+        // while being started, one PolyWright closed on): unknown.
+        let unsure = task.run_spend();
+        assert_eq!((unsure.priced_micros, unsure.unpriced), (0, true));
+        task.never_launched = true;
+        assert_eq!(task.run_spend(), Spend::default());
+        assert_eq!(crate::spend::spend_words(&task.run_spend()), None);
+        // Kept, and read back; left out while false.
+        let saved = serde_json::to_value(&task).unwrap();
+        assert_eq!(saved["never_launched"], true);
+        let back: TaskRecord = serde_json::from_value(saved).unwrap();
+        assert!(back.never_launched);
+        assert!(
+            serde_json::to_value(record())
+                .unwrap()
+                .get("never_launched")
+                .is_none()
+        );
+        // What a result says of its cost is always kept: a whole cost, or
+        // a priced part with the rest unknown.
+        task.result.as_mut().unwrap().cost_micros = Some(300);
+        assert_eq!(task.run_spend().micros(), Some(300));
+        let result = task.result.as_mut().unwrap();
+        result.cost_micros = None;
+        result.priced_micros = 900;
+        let part = task.run_spend();
+        assert_eq!((part.priced_micros, part.unpriced), (900, true));
+        task.never_launched = false;
+        assert_eq!(task.run_spend(), part);
     }
 
     #[test]

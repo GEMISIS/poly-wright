@@ -415,6 +415,7 @@ fn coder_task(name: &str) -> TaskRecord {
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     }
 }
 

@@ -23,9 +23,7 @@ use super::designer::{finish, with_designer};
 use super::jobs_first::{design, designed, jobs, latest, started};
 use super::support::*;
 use crate::creator::KIND_FOLDERS;
-use crate::first_step::{
-    AWAITS_ANSWER, FIRST_TASKS, INVITE, PANEL_BUTTONS, PANELS_TITLE, START_ONE,
-};
+use crate::first_step::{AWAITS_ANSWER, FIRST_TASKS, INVITE, PANELS_TITLE, START_ONE};
 use crate::focus::SCAFFOLD_KIND_NOTE;
 use crate::generate::NO_DESIGNER;
 use crate::panels::PANEL_DESIGNER;
@@ -343,7 +341,8 @@ fn a_new_project_opens_with_one_invitation_and_a_plain_request_is_a_request() {
     }
     // One invitation, a notice after the set-up one, kept in the record;
     // no question waits. It is posted once setting up is said to be over.
-    let invitation = format!("{PANEL_BUTTONS} {INVITE}");
+    // Its one panel has no agent button: no button is promised.
+    let invitation = INVITE.to_string();
     h.message(
         "the invitation",
         &|c| matches!(c, MessageContent::Notice { text, .. } if *text == invitation),

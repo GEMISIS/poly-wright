@@ -338,6 +338,28 @@ pub enum BackendError {
     /// not load. The same graph sent inline would not meet this.
     #[error("the installed agent could not be used: {0}")]
     Blueprint(String),
+    /// The backend refused a start in a way that does not prove nothing
+    /// started: an error code PolyWright does not know, or a refusal of
+    /// the start's idempotency key, which a run may hold. Worded as the
+    /// refusal it is, but never taken as proof that no run was launched
+    /// ([`Self::refused_start`]).
+    #[error("the backend refused the request: {0}")]
+    Unclear(String),
+}
+
+impl BackendError {
+    /// Whether, as a start's error, it says for certain that no run was
+    /// launched: the backend answered the start with a refusal (an invalid
+    /// graph, a blueprint it could not use), or the start was refused
+    /// before it was sent. Leviath's start makes these only from such an
+    /// answer, never from a lost one: a deadline, a dropped connection or
+    /// a spawn whose outcome Leviath does not know is [`Self::Transport`],
+    /// an answer it could not read or a server error is
+    /// [`Self::Unavailable`], and a refusal that proves nothing is
+    /// [`Self::Unclear`]; a run may have started behind each.
+    pub fn refused_start(&self) -> bool {
+        matches!(self, Self::Rejected(_) | Self::Blueprint(_))
+    }
 }
 
 impl From<BackendError> for polywright_core::provider_commands::LeviathError {
@@ -694,6 +716,25 @@ mod tests {
         assert_eq!(github_server(&servers), Some(&servers[2]));
         assert_eq!(github_server(&servers[..2]), None);
         assert_eq!(servers[2].tool("create_issue"), "github__create_issue");
+    }
+
+    #[test]
+    fn only_a_refusal_says_no_run_was_launched() {
+        let refused = [
+            BackendError::Rejected("invalid graph".into()),
+            BackendError::Blueprint("not installed".into()),
+        ];
+        assert!(refused.iter().all(BackendError::refused_start));
+        let unsure = [
+            BackendError::Unclear("m (SOMETHING_NEW)".into()),
+            BackendError::Transport("deadline".into()),
+            BackendError::Unavailable("HTTP 500".into()),
+            BackendError::NotFound("run".into()),
+            BackendError::Outdated {
+                needs: "spawn".into(),
+            },
+        ];
+        assert!(!unsure.iter().any(BackendError::refused_start));
     }
 
     #[test]

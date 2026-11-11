@@ -438,6 +438,7 @@ impl Service {
             runs_as: None,
             inputs: args.inputs.clone(),
             refused: Default::default(),
+            never_launched: false,
         };
         if let Err(error) = self.keep_task(&record, scout.is_some()) {
             return Err(self.abandon(&workspace, &error).into());

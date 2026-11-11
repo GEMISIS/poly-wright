@@ -1161,7 +1161,7 @@ fn invokes(entry: &panel_spec::ComponentInstance, agent: &str) -> bool {
     entry
         .controllers
         .iter()
-        .any(|pack| pack.id == "ctl.invoke" && pack.param_str("agent") == Some(agent))
+        .any(|pack| pack.started_agent() == Some(agent))
 }
 
 #[cfg(test)]

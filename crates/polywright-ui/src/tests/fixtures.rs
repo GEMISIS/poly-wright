@@ -124,6 +124,7 @@ pub(crate) fn task_at(id: &str, title: &str, status: TaskStatus, secs: u64) -> T
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     }
 }
 

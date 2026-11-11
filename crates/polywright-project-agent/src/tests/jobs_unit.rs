@@ -136,6 +136,7 @@ fn ended(id: &str, status: TaskStatus, summary: &str) -> TaskRecord {
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     }
 }
 

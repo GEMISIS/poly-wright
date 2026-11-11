@@ -580,3 +580,48 @@ fn refused_submissions_that_sent_only_content_say_so_plainly() {
     assert!(said.contains("every submission was refused"), "{said}");
     assert!(said.contains("not valid json: expected value"), "{said}");
 }
+
+/// A start refused by the backend's answer launched no run: its cost is
+/// known, nothing. A start whose answer was lost, or that the backend
+/// could not take, may have one spending: unknown (the live run of
+/// 2026-11-11 read six refused agent creators as unknown).
+#[test]
+fn only_a_start_the_backend_refused_is_known_to_cost_nothing() {
+    for (error, free) in [
+        (BackendError::Rejected("bad graph".to_string()), true),
+        (BackendError::Transport("deadline".to_string()), false),
+        (BackendError::Unavailable("HTTP 502".to_string()), false),
+        (
+            BackendError::Unclear("m (SOMETHING_NEW)".to_string()),
+            false,
+        ),
+    ] {
+        let rig = dispatching(vec![FakeTaskScript::Refuse(error.clone())]);
+        let (mut h, task) = started(rig);
+        let ended =
+            crate::tests::blueprints::record_when(&mut h, &task, &|r| r.status.is_terminal());
+        assert_eq!(ended.run_id, None, "{error}");
+        assert_eq!(ended.never_launched, free, "{error}");
+        let spend = ended.run_spend();
+        assert_eq!((spend.priced_micros, spend.unpriced), (0, !free), "{error}");
+        h.stop();
+    }
+}
+
+/// A task stopped while its start is in flight, before the backend's run
+/// id reached it, may have a run spending: its cost is unknown.
+#[test]
+fn a_task_stopped_before_its_run_id_came_has_an_unknown_cost() {
+    let rig = dispatching(vec![FakeTaskScript::Events(Vec::new())]);
+    let (mut h, task) = started(rig);
+    h.send(Command::StopTask(task.clone()));
+    h.sync();
+    finish(&h, &task, TaskStatus::Cancelled);
+    let ended = crate::tests::blueprints::record_when(&mut h, &task, &|r| r.status.is_terminal());
+    assert_eq!(
+        (ended.run_id.as_deref(), ended.never_launched),
+        (None, false)
+    );
+    assert!(ended.run_spend().unpriced);
+    h.stop();
+}

@@ -42,6 +42,7 @@ pub(crate) fn record(workdir: &Path, run: Option<&str>) -> polywright_core::task
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     }
 }
 

@@ -43,14 +43,22 @@ pub enum GqlError {
     Decode(String),
 }
 
+/// The code Leviath answers a `spawnRun` with when it ran past the
+/// server's own spawn deadline: whether its run started is not known, and
+/// the spawn is to be sent again under the same idempotency key to find
+/// out without starting a second one.
+pub const SPAWN_OUTCOME_UNKNOWN: &str = "SPAWN_OUTCOME_UNKNOWN";
+
 impl GqlError {
     /// Whether a mutation that failed this way may still have taken effect:
-    /// a request deadline (408) or a lost connection.
+    /// a request deadline (408), a lost connection, or a spawn whose
+    /// outcome Leviath says it does not know.
     pub fn is_uncertain(&self) -> bool {
-        matches!(
-            self,
-            GqlError::Http { status: 408, .. } | GqlError::Transport(_)
-        )
+        match self {
+            GqlError::Http { status: 408, .. } | GqlError::Transport(_) => true,
+            GqlError::Graphql { code, .. } => code == SPAWN_OUTCOME_UNKNOWN,
+            _ => false,
+        }
     }
 }
 
@@ -70,6 +78,9 @@ pub fn backend_error(error: GqlError) -> BackendError {
     let text = error.to_string();
     match error {
         GqlError::Http { status: 408, .. } | GqlError::Transport(_) => {
+            BackendError::Transport(text)
+        }
+        GqlError::Graphql { code, .. } if code == SPAWN_OUTCOME_UNKNOWN => {
             BackendError::Transport(text)
         }
         GqlError::Http { .. } | GqlError::Decode(_) => BackendError::Unavailable(text),

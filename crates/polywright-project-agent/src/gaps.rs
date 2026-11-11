@@ -469,6 +469,23 @@ fn bound_key(instance: &ComponentInstance) -> Option<String> {
     }
 }
 
+/// Every panel of the project at `root`, committed and local, read as the
+/// panel host and the renderer read one (its YAML's merge keys applied),
+/// each with its file's text; a panel that does not read is left out.
+pub(crate) fn project_panels(root: &std::path::Path) -> Vec<(PanelSpec, String)> {
+    panel::read_panels(root)
+        .into_iter()
+        .filter_map(|(_, read)| {
+            read.ok().and_then(|file| {
+                let text = panel::to_text(&file);
+                panel_spec::yaml::parse_panel(&text)
+                    .ok()
+                    .map(|spec| (spec, text))
+            })
+        })
+        .collect()
+}
+
 /// What `spec` reaches: the kinds it edits (its links' kinds by
 /// `links`), the agents it can start, and the command items it runs (a
 /// Run button's `command`, else the item it is bound to).
@@ -479,10 +496,13 @@ fn reach(catalog: &Catalog, spec: &PanelSpec, links: &BTreeMap<(String, String),
         if editing(catalog, instance) {
             edited.extend(bound_kind(spec, instance, links));
         }
-        for pack in instance.controllers.iter().filter(|pack| pack.id == INVOKE) {
-            let agent = pack.param_str("agent").map(str::to_owned);
-            started.extend(agent.clone());
-            reach.invoked.extend(agent);
+        for agent in instance
+            .controllers
+            .iter()
+            .filter_map(|pack| pack.started_agent())
+        {
+            started.insert(agent.to_owned());
+            reach.invoked.insert(agent.to_owned());
         }
         for pack in instance.controllers.iter().filter(|pack| pack.id == RUN) {
             let command = pack.param_str("command").map(str::to_owned);
@@ -771,17 +791,7 @@ impl Service {
             .flatten()
             .unwrap_or_default()
             .covers;
-        let specs: Vec<(PanelSpec, String)> = panel::read_panels(&self.project.root)
-            .into_iter()
-            .filter_map(|(_, read)| {
-                read.ok().and_then(|file| {
-                    let text = panel::to_text(&file);
-                    panel_spec::yaml::parse_panel(&text)
-                        .ok()
-                        .map(|spec| (spec, text))
-                })
-            })
-            .collect();
+        let specs = project_panels(&self.project.root);
         let subjects = self.subjects();
         (
             gaps(&subjects, &specs, &covers),
