@@ -4137,6 +4137,43 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     ] {
         assert!(summary.contains(phrase), "{phrase:?} in {summary}");
     }
+    // Nor what a writer reported: PolyWright says that from the writer's
+    // own record, and the summary's reworded copy said every thing twice
+    // (issue #212). Its left_out is only what no writer could report.
+    for phrase in [
+        "Never copy a writer's `left_out` into yours",
+        "PolyWright says what every writer reported itself",
+        "never a written panel's spec",
+        "say nothing in left_out of a panel a writer submitted as written",
+        "only for what `task` asked for that no writer could report",
+        "something no planned panel covers",
+        "a panel planned and not written",
+    ] {
+        assert!(summary.contains(phrase), "{phrase:?} in {summary}");
+    }
+    assert!(
+        !summary.contains("goes in left_out, as it said"),
+        "{summary}"
+    );
+    let summary = designer_stage(graph, "summary");
+    let instructions = summary["output"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("never what a writer reported, which PolyWright says itself"),
+        "{instructions}"
+    );
+    let entries = &summary["output"]["schema"]["properties"]["left_out"]["description"];
+    assert!(
+        entries
+            .as_str()
+            .unwrap()
+            .contains("Never what a writer reported"),
+        "{entries}"
+    );
+    let entries = &writer["output"]["schema"]["properties"]["left_out"]["description"];
+    assert_eq!(
+        entries,
+        "Each thing the request asked for that is not included, once."
+    );
 }
 
 #[test]

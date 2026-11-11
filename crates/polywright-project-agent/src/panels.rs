@@ -138,6 +138,10 @@ pub(crate) struct Gathered {
     /// What the request asked for that the panels leave out, each with
     /// why, as their writers said it on the run's desk.
     pub(crate) left_out: Vec<LeftOut>,
+    /// The panels whose writer's answer was accepted as written
+    /// ([`crate::context_mcp::reported_of`]): what their writers kept is
+    /// all they leave out, whatever the summary says of them.
+    pub(crate) reported: BTreeSet<String>,
     /// The panels the run may own: those in its scope, and the new ones it
     /// had room for.
     pub(crate) owned: BTreeSet<String>,
@@ -234,6 +238,7 @@ impl Service {
         gathered.no_plan = crate::context_mcp::no_plan_of(root, run);
         gathered.handed_on = self.hands_on(record, &gathered);
         gathered.left_out = crate::context_mcp::left_out_of(root, run);
+        gathered.reported = crate::context_mcp::reported_of(root, run);
         for panel in designed
             .panels
             .into_iter()
@@ -369,18 +374,18 @@ impl Gathered {
             parts.push(format!("{UNCHANGED} {}.", self.unchanged.join(", ")));
         }
         // What the writers kept on the desk, then whatever else the summary
-        // adds, each once.
+        // adds, each once: never of a panel its writer reported on.
         let summary_said: Vec<LeftOut> = designed
             .iter()
             .flat_map(|designed| designed.left_out.iter().cloned())
             .collect();
-        let said = left_out::merge(&self.left_out, &summary_said);
+        let said = left_out::merge(&self.left_out, &summary_said, &self.reported);
         // A request handed on for kinds (the model designer designs them,
         // then it runs again) leaves nothing out: what the summary adds would
         // be about the hand-off itself (live run B2's "the model-designer
         // approval flow was not started"). What writers kept is said.
         let said = match self.handed_on {
-            true => left_out::merge(&self.left_out, &[]),
+            true => left_out::merge(&self.left_out, &[], &self.reported),
             false => said,
         };
         if !said.is_empty() {

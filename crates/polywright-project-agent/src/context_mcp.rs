@@ -1185,7 +1185,7 @@ mod specs;
 mod written;
 pub(crate) use join::{JOIN_TOOL, JOINED};
 pub use specs::{is_read_tool, is_two_way_tool, launch_allows};
-pub use written::{NoPlan, left_out_of, no_plan_of, was_written};
+pub use written::{NoPlan, left_out_of, no_plan_of, reported_of, was_written};
 
 #[cfg(test)]
 pub(crate) mod tests;

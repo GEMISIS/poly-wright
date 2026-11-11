@@ -21,8 +21,14 @@ fn left_out(panel: bool) -> Value {
         "why": text("Why it is not included, in a sentence.")
     });
     let required = ["what", "why"];
+    let mut description = "Each thing the request asked for that is not included, once.";
     if panel {
         properties["panel"] = text("The id of the panel that leaves it out, when one does.");
+        // PolyWright says each writer's own entries; the designer's copy of
+        // them, reworded, said every thing twice (issue #212).
+        description = "Each thing the request asked for that no writer could report, once: what \
+            no planned panel covers, or what a panel planned and not written would have held. \
+            Never what a writer reported, which PolyWright says itself.";
     }
     json!({
         "type": "array",
@@ -32,7 +38,7 @@ fn left_out(panel: bool) -> Value {
             "required": required,
             "additionalProperties": false
         },
-        "description": "Each thing the request asked for that is not included, once."
+        "description": description
     })
 }
 

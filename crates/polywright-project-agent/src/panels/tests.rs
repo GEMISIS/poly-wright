@@ -841,7 +841,7 @@ fn a_thing_left_out_is_said_once_and_polish_keeps_every_note() {
 #[test]
 fn a_summary_entry_is_dropped_only_for_the_same_panel_and_thing() {
     // One kept summary entry never hides a later one of the same panel.
-    let said = left_out::merge(
+    let said = merge(
         &[],
         &[
             entry(Some("files"), "sort by date", "x"),
@@ -861,18 +861,15 @@ fn a_summary_entry_is_dropped_only_for_the_same_panel_and_thing() {
         entry(Some("files"), "owner column", "a"),
         entry(None, "", ""),
     ];
-    assert_eq!(left_out::merge(&recorded, &[]).len(), 5);
+    assert_eq!(merge(&recorded, &[]).len(), 5);
     // A summary entry for a panel not recorded is added.
-    let said = left_out::merge(&recorded, &[entry(Some("shots"), "owner", "z")]);
+    let said = merge(&recorded, &[entry(Some("shots"), "owner", "z")]);
     assert_eq!(said.len(), 6);
     // A thing named but with no panel is the recorded one, for any panel.
-    assert_eq!(
-        left_out::merge(&recorded, &[entry(None, "Owner", "z")]).len(),
-        5
-    );
+    assert_eq!(merge(&recorded, &[entry(None, "Owner", "z")]).len(), 5);
     // Another thing that only mentions a recorded word is its own thing.
     let recorded = [entry(Some("files"), "size", "no size")];
-    let said = left_out::merge(
+    let said = merge(
         &recorded,
         &[entry(None, "a chart of file size distribution", "q")],
     );
@@ -890,7 +887,7 @@ fn a_plain_line_is_shown_as_it_is_and_dropped_only_when_exactly_repeated() {
         entry(None, "owner", "no field"),
     ];
     assert_eq!(
-        left_out::merge(&recorded, &summary),
+        merge(&recorded, &summary),
         [
             "files: a type column",
             "a type column:",
@@ -899,8 +896,137 @@ fn a_plain_line_is_shown_as_it_is_and_dropped_only_when_exactly_repeated() {
         ]
     );
     // An entry without a why or a panel is its name alone.
+    assert_eq!(merge(&[entry(Some(" "), "owner", "")], &[]), ["owner"]);
+}
+
+/// What `recorded` and `summary` say left out when no writer reported a
+/// panel written.
+fn merge(recorded: &[LeftOut], summary: &[LeftOut]) -> Vec<String> {
+    left_out::merge(recorded, summary, &BTreeSet::new())
+}
+
+/// An entry from a `panel: what: why` line as live run 6 of 2026-11-11
+/// printed it.
+fn printed(line: &str) -> LeftOut {
+    let mut parts = line.splitn(3, ": ");
+    let panel = parts.next().unwrap();
+    let what = parts.next().unwrap();
+    entry(Some(panel), what, parts.next().unwrap())
+}
+
+/// The 19 things live run 6's writers recorded on the desk, one per line.
+const LIVE_RECORDED: [&str; 19] = [
+    "audio: Recompose: No agent named composer exists in the project (available: coder, investigator, scaffolder, panel_designer), so the ctl.invoke button was rejected.",
+    "audio: Regenerate: No agent named sound-designer exists, and no sound-effect generation model is connected, so generation waits.",
+    "audio: agent_status:composer: agent/composer is not an item in the project.",
+    "audio: agent_status:sound-designer: agent/sound-designer is not an item in the project.",
+    "cast: ctl.invoke Redraw (character and monster): The sprite-artist agent does not exist yet (only coder, investigator, scaffolder and panel_designer do), so the check rejects the buttons.",
+    "cast: view.agent_status sprite-artist: There is no agent/sprite-artist item to bind to yet.",
+    "cast: table inline editing: ctl.field_edit does not apply to view.table, so the monster values are edited in the field_grid beside the sprite.",
+    "levels: ctl.invoke:level-designer: No level-designer agent exists (only coder, investigator, scaffolder, panel_designer), so the Lay out / Regenerate button can't be added.",
+    "levels: view.agent_status:level-designer: There is no level-designer agent item to bind to.",
+    "spells-and-tiles: invoke sprite-artist (effect, icon): no agent named sprite-artist exists; only coder, investigator, scaffolder and panel_designer do",
+    "spells-and-tiles: invoke tile-artist Regenerate: no agent named tile-artist exists in the project",
+    "spells-and-tiles: agent_status tile-artist: there is no agent/tile-artist item to bind to",
+    "story: ctl.text_edit on script: ctl.text_edit does not accept a markdown asset binding (needs a document or record), so the script is shown read-only.",
+    "story: graph of chapter+level+character+music: view.graph binds one kind per component; I used separate chapter and level graphs (levels link to chapters and music); character is not shown.",
+    "story: ctl.field_edit on collection table: ctl.field_edit does not apply to view.table; members are edited in a field_grid beside it.",
+    "story: ctl.invoke Project Agent: No agent item exists; drafts come from the Project Agent conversation.",
+    "workshop: agent_status:game-coder: No agent items exist in the project (only coder, investigator, scaffolder and panel_designer are known to the invoke check), so there is nothing to bind a status view to.",
+    "workshop: agent definition text_edit: Agent items are locked and refuse ctl.text_edit, and the toml definition part cannot be bound to text_doc, so the Agents tab shows the agent's fields read-only.",
+    "workshop: invoke:game-coder: There is no agent named game-coder; the request button uses the available coder agent on the Project Agent conversation.",
+];
+
+/// The 16 of them live run 6's summary stage said again, in other words.
+const LIVE_RESTATED: [&str; 16] = [
+    "story: ctl.text_edit:script: ctl.text_edit does not accept a markdown asset binding, so the chapter script is shown read-only.",
+    "story: graph:character: view.graph binds one kind per component, so the chapter and level graphs were built and character is not shown.",
+    "story: ctl.field_edit:collection table: ctl.field_edit does not apply to a table; collection members are edited in a field grid beside it.",
+    "story: ctl.invoke:Project Agent: No agent item exists; chapters are drafted by the Project Agent in conversation.",
+    "cast: ctl.invoke:Redraw (character and monster): The sprite-artist agent does not exist in the project yet, so the Redraw buttons were rejected.",
+    "cast: view.agent_status:sprite-artist: There is no agent/sprite-artist item to bind to yet.",
+    "spells-and-tiles: ctl.invoke:sprite-artist (effect, icon): The sprite-artist agent does not exist in the project yet, so these Redraw buttons were rejected.",
+    "spells-and-tiles: ctl.invoke:tile-artist Regenerate: The tile-artist agent does not exist in the project yet.",
+    "spells-and-tiles: view.agent_status:tile-artist: There is no agent/tile-artist item to bind to.",
+    "audio: ctl.invoke:composer (Recompose): The composer agent does not exist in the project yet, so the button was rejected.",
+    "audio: ctl.invoke:sound-designer (Regenerate): The sound-designer agent does not exist and no sound-effect model is connected, so generation waits.",
+    "audio: view.agent_status:composer: agent/composer is not an item in the project yet.",
+    "audio: view.agent_status:sound-designer: agent/sound-designer is not an item in the project yet.",
+    "workshop: view.agent_status:game-coder: No game-coder agent item exists, so there is nothing to bind a status view to.",
+    "workshop: ctl.text_edit:agent definition: Agent items are locked and the TOML definition part cannot be bound to a text document, so the Agents tab shows the definition read-only.",
+    "workshop: ctl.invoke:game-coder: No game-coder agent exists, so the request button was not added; feature requests go through the Project Agent conversation for now.",
+];
+
+#[test]
+fn live_run_6_says_each_thing_its_writers_left_out_once() {
+    // Issue #212: the summary stage reworded 16 of the writers' 19
+    // entries, and both copies were printed, 35 lines for 19 things.
+    let recorded: Vec<LeftOut> = LIVE_RECORDED.iter().map(|line| printed(line)).collect();
+    let restated: Vec<LeftOut> = LIVE_RESTATED.iter().map(|line| printed(line)).collect();
+    assert_eq!(merge(&recorded, &restated).len(), 35);
+    let reported = [
+        "audio",
+        "cast",
+        "levels",
+        "spells-and-tiles",
+        "story",
+        "workshop",
+    ];
+    let gathered = Gathered {
+        left_out: recorded,
+        reported: reported.map(str::to_string).into(),
+        ..Gathered::default()
+    };
+    let summary = summarized(&gathered, restated);
+    let lines: Vec<String> = LIVE_RECORDED
+        .iter()
+        .map(|line| format!("- {line}"))
+        .collect();
+    assert!(
+        summary.contains(&format!("{LEFT_OUT}\n{}", lines.join("\n"))),
+        "{summary}"
+    );
+    assert_eq!(summary.matches("\n- ").count(), 19, "{summary}");
+}
+
+#[test]
+fn a_summary_entry_is_said_only_of_a_panel_no_writer_reported_as_written() {
+    let recorded = [entry(Some("files"), "owner", "no owner field")];
+    let reported = BTreeSet::from(["files".to_string(), "tasks".to_string()]);
+    let summary = [
+        // Of a reported panel, in any case: its writer's record stands,
+        // even when the writer recorded nothing for it.
+        entry(Some("files"), "an owner column", "reworded"),
+        entry(Some(" Tasks "), "due date", "the writer said nothing of it"),
+        // Of a panel planned and not written, or never reported on: said.
+        entry(Some("maps"), "map view", "the maps panel was not written"),
+        // Of no panel: said, as before.
+        entry(None, "a calendar", "no planned panel covers it"),
+        LeftOut::Plain("tasks: a plain line".to_string()),
+    ];
     assert_eq!(
-        left_out::merge(&[entry(Some(" "), "owner", "")], &[]),
-        ["owner"]
+        left_out::merge(&recorded, &summary, &reported),
+        [
+            "files: owner: no owner field",
+            "maps: map view: the maps panel was not written",
+            "a calendar: no planned panel covers it",
+            "tasks: a plain line",
+        ]
+    );
+    // A request handed on still says what the writers kept, and only that.
+    let gathered = Gathered {
+        left_out: recorded.to_vec(),
+        reported,
+        handed_on: true,
+        ..Gathered::default()
+    };
+    let said = summarized(&gathered, summary.to_vec());
+    assert!(
+        said.contains(&format!("{LEFT_OUT}\n- files: owner: no owner field")),
+        "{said}"
+    );
+    assert!(
+        !said.contains("maps") && !said.contains("calendar"),
+        "{said}"
     );
 }
