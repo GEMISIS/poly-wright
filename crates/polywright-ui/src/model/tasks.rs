@@ -31,13 +31,6 @@ pub(crate) struct NeedsInput {
     pub(crate) options: Vec<AnswerChoice>,
 }
 
-impl NeedsInput {
-    /// Whether it offers the answer with word `id`.
-    pub(crate) fn offers(&self, id: &str) -> bool {
-        self.options.iter().any(|option| option.id == id)
-    }
-}
-
 /// Where a message to a running task is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MessageState {

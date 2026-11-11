@@ -1832,7 +1832,7 @@ fn every_shell_stage_keeps_approvals_few_and_respects_a_denial() {
             // Live run 8: `G=/path/godot; $G ...` asked again after every
             // "/approve task", since Leviath cannot read a variable's program.
             assert!(
-                says("Write each program and path out in full, never through a shell variable"),
+                says("never through a shell variable"),
                 "{id} {name}: spells its commands out"
             );
         }
@@ -2713,9 +2713,11 @@ fn the_coder_never_claims_a_run_it_did_not_make_and_confirms_the_apis_it_cannot_
             ][..],
         ),
     ] {
-        let prompt = prompt_of(stage);
+        // Line breaks read as spaces, so rewrapping a paragraph moves none.
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let prompt = words(prompt_of(stage));
         for phrase in phrases {
-            assert!(prompt.contains(phrase), "{stage} says {phrase:?}");
+            assert!(prompt.contains(&words(phrase)), "{stage} says {phrase:?}");
         }
     }
 }

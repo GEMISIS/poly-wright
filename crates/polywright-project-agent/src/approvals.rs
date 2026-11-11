@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use polywright_backend::{Interaction, InteractionAnswer, InteractionKind};
 use polywright_core::decision::Door;
-use polywright_core::task::{ALLOW_ONCE, ALLOW_TASK, DENY, DENY_WITH_NOTE};
+use polywright_core::task::{ALLOW_ONCE, ALLOW_TASK, DENY, DENY_WITH_NOTE, offers_scope};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{TaskAnswer, TaskId, TaskStatus};
 
@@ -300,15 +300,17 @@ pub(crate) fn hold_for_requests(live: &mut LiveTask) {
 }
 
 /// How a tool call is allowed without asking: for the rest of its task
-/// when the request offers that, otherwise once.
+/// when the request offers that with something to keep
+/// ([`offers_scope`]), otherwise once. A run scope that keeps nothing
+/// allows the call once whatever it is called, so it is not sent as more.
 pub(crate) fn unasked_answer(interaction: &Interaction) -> InteractionAnswer {
-    if interaction.offers(ALLOW_TASK) {
+    if offers_scope(&interaction.answer_options, ALLOW_TASK) {
         InteractionAnswer::Option {
             id: ALLOW_TASK.to_string(),
             feedback: None,
         }
     } else {
-        InteractionAnswer::Approve
+        once_answer(interaction)
     }
 }
 

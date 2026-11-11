@@ -1067,7 +1067,7 @@ impl ChatState {
             Some(pending) if offers_scope(&pending.options, id) => {
                 self.task_input_plan(TaskAnswer::option(id))
             }
-            Some(pending) => Plan::Say(render::not_longer(&pending.options, reach)),
+            Some(pending) => Plan::Say(render::not_longer(&pending.options, id, reach)),
             None => Plan::Say(NO_TASK_INPUT.to_string()),
         }
     }

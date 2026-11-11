@@ -602,6 +602,22 @@ pub fn approval_options() -> Vec<polywright_core::AnswerChoice> {
     .collect()
 }
 
+/// Leviath's answers, in its own words, for a tool approval whose wider
+/// scopes keep `covers`, or nothing at all ("nothing reusable").
+pub fn leviath_approval_options(covers: Option<&str>) -> Vec<polywright_core::AnswerChoice> {
+    let scope = |scope: &str| match covers {
+        Some(what) => format!("Allow {what} for this {scope}"),
+        None => format!("Allow for this {scope} (nothing reusable - it will ask again)"),
+    };
+    vec![
+        polywright_core::AnswerChoice::new("allow", "Allow once"),
+        polywright_core::AnswerChoice::new("allow-stage", &scope("stage")),
+        polywright_core::AnswerChoice::new("allow-run", &scope("run")),
+        polywright_core::AnswerChoice::new("deny", "Deny"),
+        polywright_core::AnswerChoice::new("deny-feedback", "Deny with feedback"),
+    ]
+}
+
 /// [`tool_prompt`] for the shell.
 pub fn shell_prompt(command: &str) -> String {
     tool_prompt("shell", command)

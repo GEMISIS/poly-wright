@@ -10,7 +10,7 @@ use polywright_core::conversation::{ConversationKind, CreatorMode};
 use polywright_core::decision::Door;
 use polywright_core::setup::SetupReport;
 use polywright_core::specialist::AgentSummary;
-use polywright_core::task::TaskRecord;
+use polywright_core::task::{ONLY_ONCE, TaskRecord};
 use polywright_core::worker::{CreationProgress, CreationStep, StepState};
 use polywright_core::{Command, Event, Subject, TaskAnswer, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
@@ -316,6 +316,35 @@ fn allow_s_menu_offers_the_scopes_the_request_does() {
     rig.commands();
     rig.click(ALLOW_ONCE);
     assert_eq!(rig.commands(), [answer("t3", true, None)]);
+}
+
+#[test]
+fn a_request_that_can_only_be_allowed_once_says_why_in_the_dialog() {
+    // Live run 8: Leviath keeps nothing of `$G --version`, so "for the
+    // rest of this task" would have allowed it once.
+    let _trace = tracing_guard();
+    let mut rig = workspace_in(Setup::default(), vec![waiting_task("t1", "One", "coder")]);
+    let nothing =
+        |scope: &str| format!("Allow for this {scope} (nothing reusable - it will ask again)");
+    let choice = polywright_core::AnswerChoice::new;
+    rig.emit(Event::TaskNeedsInput {
+        task: TaskId("t1".to_string()),
+        interaction: "it1".to_string(),
+        prompt: approval("shell", "G=/opt/tool; $G --version"),
+        door: Door::OneWay,
+        options: vec![
+            choice("allow", "Allow once"),
+            choice("allow-stage", &nothing("stage")),
+            choice("allow-run", &nothing("run")),
+            choice("deny", "Deny"),
+        ],
+    });
+    rig.harness.run();
+    rig.commands();
+    assert!(open(&rig));
+    assert!(rig.has_label(ONLY_ONCE));
+    rig.click(ALLOW_ONCE);
+    assert_eq!(rig.commands(), [answer("t1", true, None)]);
 }
 
 #[test]

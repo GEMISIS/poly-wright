@@ -1863,10 +1863,52 @@ fn each_scope_says_what_the_backend_says_it_covers() {
         "{printed}"
     );
     assert!(!printed.contains(ONLY_ONCE), "{printed}");
+    // The scope asked for keeps nothing, and the other one is on offer:
+    // that is what `/approve task` says, not that nothing can be allowed.
     assert_eq!(
         state.plan(Input::ApproveFor(Scope::Task)),
         Plan::Say(
-            "This request can't be allowed for the rest of the task; /approve allows it once.\n"
+            "/approve task keeps nothing for this request, so it would allow it only once; \
+             /approve step (covers: npm test) is on offer, or /approve allows it once.\n"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        sent(state.plan(Input::ApproveFor(Scope::Step))),
+        answered("task_abc123", "i1", TaskAnswer::option("allow-stage"))
+    );
+}
+
+#[test]
+fn a_step_that_keeps_nothing_points_at_the_task_that_does() {
+    // A stage grant covers the line for now, so the stage keeps nothing
+    // new, while the run would keep `npm test` past the stage.
+    let mut state = open();
+    let options = vec![
+        polywright_core::AnswerChoice::new("allow", "Allow once"),
+        polywright_core::AnswerChoice::new(
+            "allow-stage",
+            "Allow for this stage (nothing reusable - it will ask again)",
+        ),
+        polywright_core::AnswerChoice::new("allow-run", "Allow npm test for this run"),
+        polywright_core::AnswerChoice::new("deny", "Deny"),
+    ];
+    let printed = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "i1".to_string(),
+        prompt: "shell: npm test".to_string(),
+        door: Door::TwoWay,
+        options,
+    });
+    assert!(
+        printed.contains("For longer: /approve task (covers: npm test), /approve all."),
+        "{printed}"
+    );
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::Step)),
+        Plan::Say(
+            "/approve step keeps nothing for this request, so it would allow it only once; \
+             /approve task (covers: npm test) is on offer, or /approve allows it once.\n"
                 .to_string()
         )
     );

@@ -598,6 +598,11 @@ fn answer_row(
         });
         return (None, false);
     }
+    // How long an approval lasts, as the chat says it under its offer.
+    if let Some(note) = answers::reach_note(request) {
+        ui.label(Text::Callout.color(note, p.text_secondary));
+        ui.add_space(space::S8);
+    }
     let telling = ui_state.answers.telling.contains(task);
     if !telling && !read.options.is_empty() {
         ui.horizontal_wrapped(|ui| {
@@ -639,10 +644,9 @@ fn answer_row(
         });
     } else {
         let scopes = answers::scopes(request);
-        let allow = if scopes.is_empty() {
-            approve_label(read.approve.as_deref())
-        } else {
-            answers::ALLOW_ONCE.to_string()
+        let allow = match answers::allows_once(request, &scopes) {
+            true => answers::ALLOW_ONCE.to_string(),
+            false => approve_label(read.approve.as_deref()),
         };
         let mut menu = None;
         super::messages::trailing(ui, &mut |ui| {

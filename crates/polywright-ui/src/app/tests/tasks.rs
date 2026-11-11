@@ -12,7 +12,8 @@ use polywright_core::report::{
     Verified,
 };
 use polywright_core::task::{
-    ChangedFile, FileChange, TaskDisposition, TaskLanding, TaskRecord, TaskResult,
+    COVERS_ONLY, ChangedFile, FileChange, ONLY_ONCE, TaskDisposition, TaskLanding, TaskRecord,
+    TaskResult,
 };
 use polywright_core::{Command, Event, TaskAnswer, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
@@ -142,6 +143,15 @@ fn asking(prompt: &str, door: Door) -> Rig {
 
 /// [`asking`], the request offering the answers `offers` by word.
 fn asking_offering(prompt: &str, door: Door, offers: &[&str]) -> Rig {
+    let options = offers
+        .iter()
+        .map(|id| polywright_core::AnswerChoice::new(id, id))
+        .collect();
+    asking_with(prompt, door, options)
+}
+
+/// [`asking_offering`], with the answers labelled as `options` says.
+fn asking_with(prompt: &str, door: Door, options: Vec<polywright_core::AnswerChoice>) -> Rig {
     let mut rig = rig_with(vec![started()]);
     rig.emit(Event::TaskUpdated(Box::new(task(
         "t1",
@@ -155,10 +165,7 @@ fn asking_offering(prompt: &str, door: Door, offers: &[&str]) -> Rig {
         interaction: "i3".to_string(),
         prompt: prompt.to_string(),
         door,
-        options: offers
-            .iter()
-            .map(|id| polywright_core::AnswerChoice::new(id, id))
-            .collect(),
+        options,
     });
     rig.harness.run();
     decide_later(&mut rig);
@@ -339,6 +346,53 @@ fn a_card_allows_everything_only_once_confirmed() {
         ]
     );
     assert_eq!(rig.project_screen().ui_state.answers.confirming, None);
+}
+
+/// Leviath's answers for a tool approval whose scopes keep `covers`, or
+/// nothing, in its own words.
+fn leviath_answers(covers: Option<&str>) -> Vec<polywright_core::AnswerChoice> {
+    let scope = |scope: &str| match covers {
+        Some(what) => format!("Allow {what} for this {scope}"),
+        None => format!("Allow for this {scope} (nothing reusable - it will ask again)"),
+    };
+    let choice = polywright_core::AnswerChoice::new;
+    vec![
+        choice("allow", "Allow once"),
+        choice("allow-stage", &scope("stage")),
+        choice("allow-run", &scope("run")),
+        choice("deny", "Deny"),
+        choice("deny-feedback", "Deny with feedback"),
+    ]
+}
+
+#[test]
+fn a_card_that_can_only_allow_once_says_why() {
+    // Live run 8: "for the rest of this task" on a command Leviath keeps
+    // nothing of allowed it once, and the task asked again.
+    let _trace = tracing_guard();
+    let prompt = tool_prompt("G=/opt/tool; $G --version");
+    let mut rig = asking_with(&prompt, Door::OneWay, leviath_answers(None));
+    assert!(rig.has_label(ONLY_ONCE));
+    assert!(!rig.has_label(COVERS_ONLY));
+    rig.click(MORE_ALLOW);
+    assert!(!rig.has_label(FOR_TASK), "a scope that keeps nothing");
+    // Allowing everything allows this one once, not "for the run".
+    rig.click(ALLOW_ALL);
+    rig.harness.run();
+    rig.click("Turn on");
+    assert_eq!(
+        rig.commands(),
+        [allow(None), Command::SetRunWithoutAsking(true)]
+    );
+
+    let mut rig = asking_with(&prompt, Door::OneWay, leviath_answers(None));
+    rig.click(ALLOW_ONCE);
+    assert_eq!(rig.commands(), [allow(None)]);
+
+    // A scope that names programs says what a later command needs.
+    let rig = asking_with(&prompt, Door::OneWay, leviath_answers(Some("npm test")));
+    assert!(rig.has_label(COVERS_ONLY));
+    assert!(!rig.has_label(ONLY_ONCE));
 }
 
 #[test]
