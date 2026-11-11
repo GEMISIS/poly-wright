@@ -220,3 +220,76 @@ fn the_closest_file_prefers_its_folder_then_its_type_then_the_shortest() {
     assert_eq!(closest("a/hero"), None);
     assert_eq!(closest(""), None);
 }
+
+#[test]
+fn a_vendored_package_is_neither_read_nor_offered() {
+    let dir = project(&[
+        ("addons/gut/plugin.cfg", "[plugin]"),
+        (
+            "addons/gut/test.gd",
+            "load(\"asset://some_dir/file_does_not.exist.png\")\n",
+        ),
+        ("addons/gut/x.png", ""),
+        ("node_modules/left-pad/package.json", "{}"),
+        ("node_modules/left-pad/a.js", "load(\"asset://art/lp.png\")"),
+        ("vendor/dep/.cargo-checksum.json", "{}"),
+        ("vendor/dep/a.rs", "load(\"asset://art/dep.png\")"),
+        ("scripts/foo.gd", "load(\"asset://art/x.png\")\n"),
+        // A folder of `addons` with no plugin file is the project's own.
+        ("addons/mine/m.gd", "load(\"asset://art/m.png\")\n"),
+    ]);
+    let found = missing(dir.path(), &roots());
+    let from: Vec<&str> = found.iter().map(|gap| gap.file.as_str()).collect();
+    assert_eq!(from, ["addons/mine/m.gd", "scripts/foo.gd"]);
+    assert!(found.iter().all(|gap| gap.closest.is_none()));
+    let files = code_files(dir.path());
+    assert!(files.iter().all(|file| !file.starts_with("addons/gut/")));
+}
+
+#[test]
+fn a_vendored_file_is_never_the_file_like_a_missing_one() {
+    let dir = project(&[
+        ("addons/gut/plugin.cfg", "[plugin]"),
+        ("addons/gut/hero.png", ""),
+        ("scripts/foo.gd", "load(\"asset://art/hero.png\")\n"),
+    ]);
+    let found = missing(dir.path(), &roots());
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].closest, None);
+}
+
+#[test]
+fn scoped_and_nested_packages_are_vendored_at_any_depth() {
+    let dir = project(&[
+        ("node_modules/@scope/pkg/package.json", "{}"),
+        (
+            "node_modules/@scope/pkg/lib/a.js",
+            "load(\"asset://art/s.png\")",
+        ),
+        ("vendor/acme/lib/composer.json", "{}"),
+        ("vendor/acme/lib/src/a.php", "load(\"asset://art/c.png\")"),
+        ("vendor/acme/other.txt", "x"),
+        ("scripts/foo.gd", "load(\"asset://art/x.png\")\n"),
+    ]);
+    assert_eq!(
+        code_files(dir.path()),
+        ["scripts/foo.gd", "vendor/acme/other.txt"]
+    );
+}
+
+#[test]
+fn a_plugin_godot_enables_is_vendored_even_when_its_file_is_lost() {
+    let dir = project(&[
+        (
+            "project.godot",
+            "[application]\nenabled=PackedStringArray(\"res://x/y.cfg\")\n\n\
+             [editor_plugins]\n\n\
+             enabled=PackedStringArray(\"res://addons/gut/plugin.cfg\", \"bare.cfg\")\n",
+        ),
+        ("addons/gut/test.gd", "load(\"asset://art/g.png\")"),
+        ("x/a.gd", "load(\"asset://art/a.png\")"),
+    ]);
+    let files = code_files(dir.path());
+    assert!(files.contains(&"x/a.gd".to_owned()));
+    assert!(!files.iter().any(|file| file.starts_with("addons/")));
+}

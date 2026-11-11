@@ -80,8 +80,10 @@ impl Ask {
         }
     }
 
-    /// The task's title, for both its steps: "Plan the sheet's tiles, then
-    /// draw it".
+    /// The task's title, for both its steps: "Plan Forest Temple's tiles,
+    /// then draw its sheet". The item names the part, never the slot, which
+    /// a designer may name like the field ("Plan the tiles's tiles", live
+    /// run 15); the slot only says what is made.
     pub(crate) fn title(&self) -> String {
         let pictures = self
             .slot
@@ -90,9 +92,10 @@ impl Ask {
             .any(|mime| mime.starts_with("image/"));
         let verb = if pictures { "draw" } else { "make" };
         format!(
-            "Plan the {}'s {}, then {verb} it",
-            self.slot.name,
-            words(&self.params)
+            "Plan {}'s {}, then {verb} its {}",
+            name_of(&self.item),
+            words(&self.params),
+            self.slot.name
         )
     }
 
@@ -146,6 +149,16 @@ impl Ask {
         }
         text
     }
+}
+
+/// What the user calls `item`: its name ([`polywright_context::registry::name_of`]),
+/// else the last part of its key (`mira` for `dancer/mira`), never the whole
+/// `kind/key` path in a possessive.
+pub(crate) fn name_of(item: &ItemRecord) -> String {
+    polywright_context::registry::name_of(item).unwrap_or_else(|| {
+        let id = &item.id.0;
+        id.rsplit('/').next().unwrap_or(id).to_owned()
+    })
 }
 
 /// `params` as words: "tiles", "tile size and tiles".

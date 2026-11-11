@@ -21,7 +21,21 @@
 //! into a folder the project's ignore files leave out, a tool's tagged
 //! cache, `.git`) is never the project's own file, so it is never missing:
 //! live run 14's gap review reported twelve, the files an engine writes
-//! beside each asset naming their copies in its cache. Each one missing is
+//! beside each asset naming their copies in its cache.
+//!
+//! A vendored package is never the project's own either, and is not read
+//! at all. Live run 15's Godot setup vendored GUT into `addons/gut/`, and
+//! the gap review reported twelve files named from inside it, one of them
+//! GUT's own test placeholder (`res://some_dir/another_dir/file_does_not.exist`).
+//! A folder is vendored when its own packaging file shows it is a package
+//! someone else made ([`PACKAGES`]: `plugin.cfg` under `addons/`,
+//! `package.json` under `node_modules/`, `.cargo-checksum.json` or
+//! `composer.json` under `vendor/`, at any depth, so `@scope/pkg` counts),
+//! or when Godot's own record says so: `project.godot`'s `[editor_plugins]`
+//! `enabled=` list, which names a plugin even when its file was lost. No
+//! scaffold manifest is consulted: the scaffolder keeps none of what it
+//! installed, and the folder itself is the better evidence. Each one
+//! missing is
 //! said with where it is
 //! named and its fix: the file in the project most like it (the one that
 //! landed under a name of its agent's own, or in another format of its
@@ -140,20 +154,84 @@ pub(crate) enum Named<'a> {
     Relative(&'a str),
 }
 
+/// The folders a package is installed into, and the files that show a
+/// folder of one is a package of its own: an addon's `plugin.cfg`, an npm
+/// package's `package.json`, a vendored crate's `.cargo-checksum.json` or a
+/// composer package's `composer.json`.
+pub(crate) const PACKAGES: [(&str, &[&str]); 3] = [
+    ("addons", &["plugin.cfg"]),
+    ("node_modules", &["package.json"]),
+    ("vendor", &[".cargo-checksum.json", "composer.json"]),
+];
+
+/// The folders `project.godot` enables as editor plugins
+/// (`enabled=PackedStringArray("res://addons/gut/plugin.cfg")`), from the
+/// project's root: Godot's own record of what is installed.
+fn enabled_plugins(root: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(root.join("project.godot")).unwrap_or_default();
+    let mut section = "";
+    let mut folders = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line;
+        } else if section == "[editor_plugins]" && line.starts_with("enabled=") {
+            for named in quoted(line) {
+                let path = named.strip_prefix("res://").unwrap_or(named);
+                folders.extend(path.rsplit_once('/').map(|(folder, _)| folder.to_owned()));
+            }
+        }
+    }
+    folders
+}
+
+/// Whether the folder `dir`, from `root`, is a vendored package: Godot
+/// enables it as a plugin (`plugins`), or it holds the packaging file of
+/// a container ([`PACKAGES`]) that is somewhere above it, so scoped
+/// (`node_modules/@scope/pkg`) and nested (`vendor/<vendor>/<pkg>`)
+/// packages count. The walk prunes at the first folder that is one.
+fn is_package(root: &Path, dir: &str, plugins: &[String]) -> bool {
+    if plugins.iter().any(|plugin| plugin == dir) {
+        return true;
+    }
+    let parts: Vec<&str> = dir.split('/').collect();
+    let above = &parts[..parts.len() - 1];
+    PACKAGES.iter().any(|(container, markers)| {
+        above.contains(container)
+            && markers
+                .iter()
+                .any(|marker| root.join(dir).join(marker).is_file())
+    })
+}
+
 /// The files under `root` the project's ignore rules keep, as landing
-/// reads them ([`polywright_landing::skips`]), and not hidden, each from
-/// the root.
+/// reads them ([`polywright_landing::skips`]), not hidden and not vendored
+/// ([`is_package`]), each from the root. A vendored folder is pruned the
+/// moment the walk meets it, so a `node_modules` is never entered. The
+/// other readers of these files (the root prefix, the fields the code
+/// reads) leave it out too, which is intended: a vendored addon's `res://`
+/// paths say nothing about how the project's own code loads files.
 pub(crate) fn code_files(root: &Path) -> Vec<String> {
-    let walk = ignore::WalkBuilder::new(root).build();
+    let rel = |path: &Path| {
+        // The walk is of `root`: every path it finds is under it.
+        let path = path.strip_prefix(root).unwrap_or(path);
+        path.to_string_lossy().replace('\\', "/")
+    };
+    let plugins = enabled_plugins(root);
+    let walk = ignore::WalkBuilder::new(root)
+        .filter_entry({
+            let root = root.to_path_buf();
+            move |entry| {
+                let dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+                let path = entry.path().strip_prefix(&root).unwrap_or(entry.path());
+                let path = path.to_string_lossy().replace('\\', "/");
+                !(dir && !path.is_empty() && is_package(&root, &path, &plugins))
+            }
+        })
+        .build();
     let mut files: Vec<String> = walk
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_some_and(|kind| kind.is_file()))
-        .map(|entry| {
-            // The walk is of `root`: every path it finds is under it.
-            let path = entry.path();
-            let path = path.strip_prefix(root).unwrap_or(path);
-            path.to_string_lossy().replace('\\', "/")
-        })
+        .map(|entry| rel(entry.path()))
         .filter(|file| !polywright_landing::skips(root, file))
         .collect();
     files.sort();

@@ -41,7 +41,7 @@
 //! ```
 //!
 //! In the chat and the task list it is one piece of work in two steps: the
-//! plan task, titled for both ("Plan the sheet's tiles, then draw it"),
+//! plan task, titled for both ("Plan Forest Temple's tiles, then draw its sheet"),
 //! whose card says what it saved, then the task it stood in for, which a
 //! panel's button follows on from as the same press ([`ended`]). What the
 //! planning cost is on its own task, like any other run's.

@@ -77,6 +77,7 @@ fn temple() -> ItemRecord {
     let mut set = item("tileset/forest-temple");
     set.fields
         .insert("theme".to_owned(), json!("mossy temple ruins"));
+    set.fields.insert("name".to_owned(), json!("Forest Temple"));
     set
 }
 
@@ -192,7 +193,10 @@ fn live_run_2026_11_10_a_tile_set_with_no_tiles_plans_them_then_draws_its_sheet(
     let (mut h, plan) = drawing(false);
     let request = h.rig.backend.wait_started(1)[0].clone();
     // One piece of work in two steps: the plan's title says both.
-    assert_eq!(request.title, "Plan the sheet's tiles, then draw it");
+    assert_eq!(
+        request.title,
+        "Plan Forest Temple's tiles, then draw its sheet"
+    );
     assert_eq!(stages(&request.graph), [STAGE]);
     let stage = &request.graph["stages"][0];
     assert_eq!(stage["tools"], json!(["submit_output"]));
@@ -213,7 +217,7 @@ fn live_run_2026_11_10_a_tile_set_with_no_tiles_plans_them_then_draws_its_sheet(
     // asked; never the part's scope, which its own run reads.
     let spec = sent(&request, SPEC).unwrap();
     for said in [
-        "The item: tileset/forest-temple; fields {\"theme\":\"mossy temple ruins\"}",
+        "The item: tileset/forest-temple; fields {\"name\":\"Forest Temple\",\"theme\":\"mossy temple ruins\"}",
         "It is a Tile Set: Square tiles a level is built from.",
         "Its sheet part holds to tile_sheet@1:",
         "What the kind gives its spec: columns 8, pixel_art true, tile_size 16.",
@@ -294,7 +298,10 @@ fn an_answer_that_breaks_the_spec_is_sent_back_once_then_reported_in_full() {
     finish(&h, &plan, TaskStatus::Succeeded, &twice.to_string());
     let again = h.task_started();
     let request = h.rig.backend.wait_started(2)[1].clone();
-    assert_eq!(request.title, "Plan the sheet's tiles, then draw it");
+    assert_eq!(
+        request.title,
+        "Plan Forest Temple's tiles, then draw its sheet"
+    );
     let spec = sent(&request, SPEC).unwrap();
     assert!(spec.contains("Your last answer was refused."), "{spec}");
     assert!(spec.contains("\"check\": \"/tiles/1/name\""), "{spec}");
@@ -478,7 +485,7 @@ fn dancing(reported: bool) -> (Harness, TaskId) {
 fn an_animation_whose_item_names_no_states_plans_them_through_the_same_path() {
     let (mut h, plan) = dancing(false);
     let request = h.rig.backend.wait_started(1)[0].clone();
-    assert_eq!(request.title, "Plan the sprite's states, then draw it");
+    assert_eq!(request.title, "Plan mira's states, then draw its sprite");
     assert_eq!(stages(&request.graph), [STAGE]);
     let schema = &request.graph["stages"][0]["output"]["schema"];
     assert_eq!(schema["required"], json!(["states"]));
@@ -571,7 +578,10 @@ fn a_press_plans_first_and_the_button_follows_on_to_the_drawing() {
     };
     assert_eq!(title, "tile-artist on tileset/forest-temple");
     let request = unit.rig.backend.wait_started(1)[0].clone();
-    assert_eq!(request.title, "Plan the sheet's tiles, then draw it");
+    assert_eq!(
+        request.title,
+        "Plan Forest Temple's tiles, then draw its sheet"
+    );
     // The panel and the press's prompt go with the plan; its scope does
     // not.
     assert!(sent(&request, "panel").is_some());
@@ -936,7 +946,10 @@ fn the_plan_runs_one_text_stage_on_the_design_s_plan_model_or_the_open_role() {
     plain.description.clear();
     plain.parts[0].accepts = vec!["application/json".to_owned()];
     let ask = ask_of(&plain);
-    assert_eq!(ask.title(), "Plan the sheet's tiles, then make it");
+    assert_eq!(
+        ask.title(),
+        "Plan Forest Temple's tiles, then make its sheet"
+    );
     let told = [RepairDiff {
         check: "/tiles/1/name".to_owned(),
         expected: "a name no other tile has".to_owned(),
@@ -986,7 +999,7 @@ fn plan_record(status: TaskStatus) -> TaskRecord {
         id: TaskId("p1".to_owned()),
         conversation: None,
         specialist: "tile-artist".to_owned(),
-        title: "Plan the sheet's tiles, then draw it".to_owned(),
+        title: "Plan Forest Temple's tiles, then draw its sheet".to_owned(),
         instructions: String::new(),
         constraints: Vec::new(),
         workdir: std::path::PathBuf::new(),
@@ -1108,7 +1121,10 @@ fn a_plan_sent_again_or_after_a_retry_keeps_what_its_dispatch_began_with() {
     let owner = ConversationId("c1".to_owned());
     let asked = (&owner, sheet_args(), &mut context);
     let (args, pending) = service.plan_first(&task, (ask, &mut graph), asked, &began);
-    assert_eq!(args.title, "Plan the sheet's tiles, then draw it");
+    assert_eq!(
+        args.title,
+        "Plan Forest Temple's tiles, then draw its sheet"
+    );
     assert_eq!(stages(&graph), [STAGE]);
     let names: Vec<&str> = context.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, ["project", SPEC]);
@@ -1370,4 +1386,18 @@ fn a_button_s_press_follows_on_from_its_plan() {
     let live = |task: &TaskId| *task == drawing;
     assert_eq!(going.claim(&draw, &live), Err("t".to_owned()));
     assert_eq!(going.claim(&note, &live), Ok(()));
+}
+
+#[test]
+fn an_item_is_named_by_its_trimmed_name_else_the_last_part_of_its_key() {
+    use super::graph::name_of;
+    let mut set = item("tileset/forest-temple");
+    assert_eq!(name_of(&set), "forest-temple");
+    set.fields.insert("name".to_owned(), json!("  "));
+    set.fields
+        .insert("title".to_owned(), json!(" Forest Temple "));
+    assert_eq!(name_of(&set), "Forest Temple");
+    set.id.0 = "a/b".to_owned();
+    set.fields.clear();
+    assert_eq!(name_of(&set), "b");
 }

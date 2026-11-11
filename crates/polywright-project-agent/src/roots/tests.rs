@@ -101,3 +101,20 @@ fn a_prefix_the_code_shows_is_kept_as_the_projects_setting() {
     let other = code("load(\"/art/hero.png\")");
     assert_eq!(unit.service.roots(&other), Roots::of("asset://"));
 }
+
+#[test]
+fn a_path_inside_a_vendored_addon_is_no_evidence_for_the_root_prefix() {
+    let dir = project();
+    for (path, text) in [
+        ("addons/gut/plugin.cfg", "[plugin]"),
+        ("addons/gut/test.gd", "load(\"res://art/hero.png\")"),
+        ("src/main.src", "load(\"asset://art/hero.png\")"),
+    ] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let texts = crate::tuning::code_texts(dir.path());
+    let found = roots(None, dir.path(), &texts);
+    assert_eq!(found.prefix.as_deref(), Some("asset://"));
+}
