@@ -250,7 +250,12 @@ apollo-compiler = "1"
 # shared context assembly (`context`) and hydration (`mime::hydrate`) of
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
-# release carries them; deny.toml allows this one git source.
+# release carries them; deny.toml allows this one git source. At c8f38f18 for
+# Leviath #1103, which holds a stage's system prompt still so its
+# conversation is read back from the provider's cache instead of written
+# again on every call, and for #1099/#1101, which retired `default_provider`:
+# PolyWright now relies on `provider_order` being the one routing setting,
+# with an empty order meaning no provider is set up.
 leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "c8f38f186a0ecc41586d1401b544d27a6d0f45bd" }
 # Leviath's region kinds (polywright-project-agent), and its spawn-time
 # resolver, which polywright-leviath runs in process behind `offline-check`

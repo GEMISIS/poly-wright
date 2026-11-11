@@ -516,10 +516,8 @@ pub trait Backend: Send + Sync {
     /// Add `provider` to the end of the user's provider order, so
     /// specialists can use it after every provider the user already has. A
     /// provider already anywhere in the order, or not set up, is left as it
-    /// is. When the order is empty and the default provider is another one
-    /// that is set up, the order becomes that default, then `provider`. The
-    /// default provider itself is never written. Answers where `provider`
-    /// stands afterwards, and what was added.
+    /// is; into an empty order it goes alone. No other entry moves. Answers
+    /// where `provider` stands afterwards, and what was added.
     fn append_provider(
         &self,
         provider: String,
@@ -527,8 +525,8 @@ pub trait Backend: Send + Sync {
     /// Take `provider`, whose key or sign-in was just taken away, out of
     /// the user's provider order when the backend can no longer use it.
     /// Only for a provider PolyWright added to the order, which the caller
-    /// checks; nothing else moves, and the default provider is never
-    /// touched. Answers whether it is gone from the backend.
+    /// checks; nothing else moves. Answers whether it is gone from the
+    /// backend.
     fn withdraw_provider(&self, provider: String) -> BoxFuture<'_, Result<bool, BackendError>>;
     /// Take the key the backend holds for `provider` out of its settings.
     fn forget_key(&self, provider: String) -> BoxFuture<'_, Result<(), BackendError>>;

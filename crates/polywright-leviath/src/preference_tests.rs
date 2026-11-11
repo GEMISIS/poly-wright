@@ -353,6 +353,19 @@ fn a_provider_taken_away_leaves_the_order_and_nothing_else_moves() {
 }
 
 #[test]
+fn a_gateway_is_not_withdrawn_when_an_unrelated_key_is_forgotten() {
+    // PolyWright added both; the OpenRouter key is forgotten.
+    let config = shape(&["acme", "openrouter"], &[], &["acme"]);
+    assert_eq!(
+        withdrawn(&config, "openrouter"),
+        (Some(json!({ "set": { "providerOrder": ["acme"] } })), true),
+        "only the forgotten provider leaves"
+    );
+    // The gateway still serves, so it stays, as it counted when added.
+    assert_eq!(withdrawn(&config, "acme"), (None, false));
+}
+
+#[test]
 fn a_provider_leviath_can_still_use_stays_where_it_is() {
     let kept = shape(&["openrouter"], &["openrouter"], &[]);
     assert_eq!(withdrawn(&kept, "openrouter"), (None, false));

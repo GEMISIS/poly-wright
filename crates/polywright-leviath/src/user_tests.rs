@@ -213,6 +213,39 @@ async fn the_preference_is_read_without_admin_rights() {
 }
 
 #[tokio::test]
+async fn a_lev_that_still_routes_by_default_provider_is_outdated_and_never_written() {
+    let _t = polywright_testkit::tracing_guard();
+    let mock = crate::mock_tests::Mock::start().await;
+    mock.on(
+        "PolywrightProbe",
+        crate::mock_tests::probe_reply_with_default_provider(),
+    );
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.healthy();
+    let rig = Rig { mock, spawner };
+    // Where a provider stands is not known: never "left out" or "not set up".
+    let _reader = rig.serve();
+    assert_eq!(
+        read_preference(lev(), &rig.parts(fast()), "openrouter").await,
+        ProviderPreference::Unknown
+    );
+    // A key shared from the user's gesture says to update Leviath, and
+    // nothing is written to its config.
+    let _admin = rig.serve();
+    let shared = share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await;
+    let Err(BackendError::Unavailable(message)) = shared else {
+        panic!("{shared:?}");
+    };
+    assert!(
+        message.contains("Your lev is older than PolyWright needs (its provider routing still has `default_provider`")
+            && message.contains(polywright_core::setup::LEVIATH_UPDATE_REMEDY),
+        "{message}"
+    );
+    assert!(writes(&rig).is_empty());
+    assert!(rig.mock.requests("PolywrightConfig").is_empty());
+}
+
+#[tokio::test]
 async fn a_preference_that_cannot_be_read_is_unknown() {
     let _t = polywright_testkit::tracing_guard();
     // The daemon is stopped: nothing is started to read it.

@@ -64,6 +64,23 @@ fn every_document_is_valid_against_leviath_s_schema() {
 }
 
 #[test]
+fn leviath_s_schema_has_every_required_field_and_none_retired() {
+    let schema = Schema::parse_and_validate(SDL, "leviath.graphql").expect("the SDL is valid");
+    let has = |ty: &str, field: &str| {
+        schema
+            .get_object(ty)
+            .is_some_and(|object| object.fields.contains_key(field))
+    };
+    for (ty, field) in REQUIRED_FIELDS {
+        assert!(has(ty, field), "{ty}.{field} is required");
+    }
+    for (ty, field, _) in RETIRED_FIELDS {
+        assert!(schema.get_object(ty).is_some(), "{ty} is served");
+        assert!(!has(ty, field), "{ty}.{field} is retired");
+    }
+}
+
+#[test]
 fn the_result_reads_the_parts_in_the_region_polywright_routes_media_to() {
     let made = format!(
         "regions: {{ has: \"{}\" }}",

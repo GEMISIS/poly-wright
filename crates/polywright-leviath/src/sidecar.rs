@@ -28,6 +28,7 @@ use crate::gql::{Client, Endpoint, GqlError, decode};
 use crate::host::{Host, data_dir, new_token};
 use crate::ops::{
     CAP_GRAPHQL, CAP_IDEMPOTENCY, CAP_SUBSCRIPTIONS, PROBE, ProbeData, REQUIRED_FIELDS,
+    RETIRED_FIELDS,
 };
 use crate::preflight::{self, BUILD_REMEDY, attention, lev_command, outdated, tail};
 use crate::resolve;
@@ -623,6 +624,7 @@ pub fn identity_pending(probe: &ProbeData) -> bool {
         && REQUIRED_FIELDS
             .iter()
             .all(|(ty, field)| probe.has_field(ty, field))
+        && retired(probe).is_empty()
         && (daemon.build.is_none() || !daemon.reachable)
 }
 
@@ -644,6 +646,15 @@ pub async fn check(client: &Client, timings: &Timings) -> Result<Probed, Backend
         subscriptions: verdict(&probe)?,
         blueprints: probe.keeps_blueprints(),
     })
+}
+
+/// What `probe` still serves of [`RETIRED_FIELDS`], each in words.
+fn retired(probe: &ProbeData) -> Vec<String> {
+    RETIRED_FIELDS
+        .iter()
+        .filter(|(ty, field, _)| probe.has_field(ty, field))
+        .map(|(_, _, words)| (*words).to_string())
+        .collect()
 }
 
 /// The status when the probe got no usable answer.
@@ -674,8 +685,12 @@ pub fn verdict(probe: &ProbeData) -> Result<bool, BackendStatus> {
     if !server.capabilities.iter().any(|c| c == CAP_IDEMPOTENCY) {
         lacks.push(CAP_IDEMPOTENCY.to_string());
     }
+    let mut why: Vec<String> = retired(probe);
     if !lacks.is_empty() {
-        return Err(outdated(&format!("its API lacks {}", lacks.join(", "))));
+        why.insert(0, format!("its API lacks {}", lacks.join(", ")));
+    }
+    if !why.is_empty() {
+        return Err(outdated(&why.join("; ")));
     }
     if let Some(advice) = &probe.daemon.restart_advised {
         return Err(attention(

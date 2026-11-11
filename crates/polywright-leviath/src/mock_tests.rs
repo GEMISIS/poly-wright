@@ -453,6 +453,22 @@ pub fn admin_probe_reply() -> Reply {
     data(probe)
 }
 
+/// [`probe_reply`] from a `lev` older than Leviath's `provider_order`
+/// change: its routing still has `defaultProvider`.
+pub fn probe_reply_with_default_provider() -> Reply {
+    let caps = ["graphql", "spawn.idempotency"];
+    let mut probe = json!({
+        "config": { "server": { "apiVersion": "0.6.4", "capabilities": caps } },
+        "daemon": { "reachable": true, "version": "0.6.4", "build": "abc", "restartAdvised": null },
+    });
+    served_types(&mut probe);
+    probe["RoutingConfigOutput"]["fields"]
+        .as_array_mut()
+        .expect("the routing fields")
+        .push(json!({ "name": "defaultProvider" }));
+    data(probe)
+}
+
 /// Add to a probe answer every type the probe asks about, with the field
 /// PolyWright needs of it: what a new enough Leviath serves.
 pub fn served_types(probe: &mut Value) {
@@ -466,6 +482,7 @@ pub fn served_types(probe: &mut Value) {
         let fields = probe[ty]["fields"].as_array_mut().expect("a type's fields");
         fields.push(json!({ "name": field }));
     }
+    probe["RoutingConfigOutput"] = json!({ "fields": [{ "name": "providerOrder" }] });
 }
 
 /// A WebSocket script: what the mock does with one `/ws/graphql` connection.

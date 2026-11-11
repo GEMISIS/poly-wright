@@ -103,8 +103,8 @@ pub struct UserSettings {
     pub default_provider: String,
     /// The providers PolyWright itself added to the end of Leviath's
     /// `provider_order`, so a forget or sign-out takes back only what it
-    /// added. (PolyWright never writes Leviath's `default_provider`; an
-    /// older file's `default_filled_by_polywright` is read and dropped.)
+    /// added. (The order is Leviath's one routing setting; an older file's
+    /// `default_filled_by_polywright` is read and dropped.)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preferred_by_polywright: Vec<String>,
     /// The built-in agents PolyWright installed into Leviath as

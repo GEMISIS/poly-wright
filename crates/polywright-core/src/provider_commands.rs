@@ -253,8 +253,8 @@ pub fn refusal_text(ops: &dyn ProviderOps, error: &LeviathError, otherwise: Stri
 /// back out and drop it from the record, so bare model names never wait on
 /// a provider that is gone. One Leviath can still use (a key an environment
 /// variable gives, a copy Leviath kept) stays where it is, and one the user
-/// put there is left alone. The default provider is never touched. A
-/// refusal is only logged (and remembered, when Leviath is too old).
+/// put there is left alone, and no other entry moves. A refusal is only
+/// logged (and remembered, when Leviath is too old).
 pub fn withdraw(ops: &dyn ProviderOps, provider: &str) {
     if !ops.by_polywright().iter().any(|name| name == provider) {
         return;

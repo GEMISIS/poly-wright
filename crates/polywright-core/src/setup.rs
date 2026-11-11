@@ -136,7 +136,11 @@ pub const LEVIATH_UPDATE_REMEDY: &str = "Update Leviath from main: in your Levia
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum ProviderPreference {
-    /// Not checked yet, or Leviath could not be asked.
+    /// Not checked yet, or Leviath could not be asked. A `lev` too old for
+    /// PolyWright (one that still routes by `default_provider`) is refused
+    /// as outdated before its preference is read, so it reads as this,
+    /// never as left out or not set up, and the setup item says to update
+    /// Leviath.
     #[default]
     Unknown,
     /// Leviath has no key for the provider, or has it turned off: there is

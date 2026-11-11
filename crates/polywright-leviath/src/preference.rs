@@ -8,6 +8,16 @@
 //! An empty order means no provider is set up. PolyWright only ever writes
 //! `provider_order`, and never moves an entry in it.
 //!
+//! PolyWright runs whichever `lev` the user has (`POLYWRIGHT_LEV`, the
+//! running daemon's own executable, the login shell's), never one it
+//! installed at its own pinned Leviath. An older `lev` still has
+//! `default_provider`, and there an order that names only the provider
+//! PolyWright added would override a default that served, so it would stop
+//! serving without a word. Every server PolyWright talks to is probed first,
+//! and one whose routing still has `defaultProvider`
+//! ([`crate::ops::RETIRED_FIELDS`]) is refused as outdated, saying to
+//! update Leviath, before anything here reads or writes its order.
+//!
 //! - **Adding a provider** ([`append`]), right after it was connected
 //!   (a key stored, a sign-in finished) or the user asked: one already
 //!   anywhere in the order counts as set up, and nothing changes. Otherwise
@@ -85,21 +95,28 @@ fn standing(config: ConfigShape, provider: &str) -> ProviderPreference {
 /// already anywhere in the order, whatever its place. Otherwise it goes at
 /// the end, and only this provider is PolyWright's.
 pub fn appended(config: &ConfigShape, provider: &str) -> Option<Vec<String>> {
-    let enabled = config
-        .providers
-        .iter()
-        .any(|row| row.is_enabled && row.id == provider);
-    let set_up = enabled
-        || config
-            .gateways
-            .iter()
-            .any(|gateway| gateway.name == provider);
     let mut order = config.routing.provider_order.clone();
-    if !set_up || order.iter().any(|name| name == provider) {
+    if !set_up(config, provider) || order.iter().any(|name| name == provider) {
         return None;
     }
     order.push(provider.to_string());
     Some(order)
+}
+
+/// Whether Leviath can use `provider` in `config`: a provider turned on,
+/// or a gateway, which Leviath lists only while it is configured. Adding
+/// and taking out read the same answer, so a gateway PolyWright added is
+/// never taken back out while it still serves.
+fn set_up(config: &ConfigShape, provider: &str) -> bool {
+    let enabled = config
+        .providers
+        .iter()
+        .any(|row| row.is_enabled && row.id == provider);
+    enabled
+        || config
+            .gateways
+            .iter()
+            .any(|gateway| gateway.name == provider)
 }
 
 /// Write `key` for `provider` through `admin`, a `--allow-admin` server,
@@ -148,11 +165,7 @@ pub async fn append(
 /// leaves the order, which may then be empty. Every other entry stays as
 /// it is.
 pub fn withdrawn(config: &ConfigShape, provider: &str) -> (Option<serde_json::Value>, bool) {
-    let enabled = config
-        .providers
-        .iter()
-        .any(|row| row.is_enabled && row.id == provider);
-    if enabled {
+    if set_up(config, provider) {
         return (None, false);
     }
     let current = &config.routing.provider_order;
