@@ -151,12 +151,14 @@ impl Ask {
     }
 }
 
-/// What the user calls `item`: its first name field, else its key.
-fn name_of(item: &ItemRecord) -> String {
-    let named = polywright_context::fresh::NAME_FIELDS
-        .iter()
-        .find_map(|field| item.fields.get(*field)?.as_str());
-    named.map_or_else(|| item.key().to_string(), str::to_owned)
+/// What the user calls `item`: its name ([`polywright_context::registry::name_of`]),
+/// else the last part of its key (`mira` for `dancer/mira`), never the whole
+/// `kind/key` path in a possessive.
+pub(crate) fn name_of(item: &ItemRecord) -> String {
+    polywright_context::registry::name_of(item).unwrap_or_else(|| {
+        let id = &item.id.0;
+        id.rsplit('/').next().unwrap_or(id).to_owned()
+    })
 }
 
 /// `params` as words: "tiles", "tile size and tiles".

@@ -485,10 +485,7 @@ fn dancing(reported: bool) -> (Harness, TaskId) {
 fn an_animation_whose_item_names_no_states_plans_them_through_the_same_path() {
     let (mut h, plan) = dancing(false);
     let request = h.rig.backend.wait_started(1)[0].clone();
-    assert_eq!(
-        request.title,
-        "Plan dancer/mira's states, then draw its sprite"
-    );
+    assert_eq!(request.title, "Plan mira's states, then draw its sprite");
     assert_eq!(stages(&request.graph), [STAGE]);
     let schema = &request.graph["stages"][0]["output"]["schema"];
     assert_eq!(schema["required"], json!(["states"]));
@@ -1389,4 +1386,18 @@ fn a_button_s_press_follows_on_from_its_plan() {
     let live = |task: &TaskId| *task == drawing;
     assert_eq!(going.claim(&draw, &live), Err("t".to_owned()));
     assert_eq!(going.claim(&note, &live), Ok(()));
+}
+
+#[test]
+fn an_item_is_named_by_its_trimmed_name_else_the_last_part_of_its_key() {
+    use super::graph::name_of;
+    let mut set = item("tileset/forest-temple");
+    assert_eq!(name_of(&set), "forest-temple");
+    set.fields.insert("name".to_owned(), json!("  "));
+    set.fields
+        .insert("title".to_owned(), json!(" Forest Temple "));
+    assert_eq!(name_of(&set), "Forest Temple");
+    set.id.0 = "a/b".to_owned();
+    set.fields.clear();
+    assert_eq!(name_of(&set), "b");
 }

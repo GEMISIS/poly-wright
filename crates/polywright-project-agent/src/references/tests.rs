@@ -244,9 +244,6 @@ fn a_vendored_package_is_neither_read_nor_offered() {
     assert!(found.iter().all(|gap| gap.closest.is_none()));
     let files = code_files(dir.path());
     assert!(files.iter().all(|file| !file.starts_with("addons/gut/")));
-    assert!(vendored(dir.path(), "addons/gut/sub/deep.gd"));
-    assert!(!vendored(dir.path(), "addons/gut"));
-    assert!(!vendored(dir.path(), "plugin.cfg"));
 }
 
 #[test]
@@ -259,4 +256,40 @@ fn a_vendored_file_is_never_the_file_like_a_missing_one() {
     let found = missing(dir.path(), &roots());
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].closest, None);
+}
+
+#[test]
+fn scoped_and_nested_packages_are_vendored_at_any_depth() {
+    let dir = project(&[
+        ("node_modules/@scope/pkg/package.json", "{}"),
+        (
+            "node_modules/@scope/pkg/lib/a.js",
+            "load(\"asset://art/s.png\")",
+        ),
+        ("vendor/acme/lib/composer.json", "{}"),
+        ("vendor/acme/lib/src/a.php", "load(\"asset://art/c.png\")"),
+        ("vendor/acme/other.txt", "x"),
+        ("scripts/foo.gd", "load(\"asset://art/x.png\")\n"),
+    ]);
+    assert_eq!(
+        code_files(dir.path()),
+        ["scripts/foo.gd", "vendor/acme/other.txt"]
+    );
+}
+
+#[test]
+fn a_plugin_godot_enables_is_vendored_even_when_its_file_is_lost() {
+    let dir = project(&[
+        (
+            "project.godot",
+            "[application]\nenabled=PackedStringArray(\"res://x/y.cfg\")\n\n\
+             [editor_plugins]\n\n\
+             enabled=PackedStringArray(\"res://addons/gut/plugin.cfg\", \"bare.cfg\")\n",
+        ),
+        ("addons/gut/test.gd", "load(\"asset://art/g.png\")"),
+        ("x/a.gd", "load(\"asset://art/a.png\")"),
+    ]);
+    let files = code_files(dir.path());
+    assert!(files.contains(&"x/a.gd".to_owned()));
+    assert!(!files.iter().any(|file| file.starts_with("addons/")));
 }
