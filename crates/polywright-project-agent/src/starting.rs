@@ -15,24 +15,23 @@
 //! - **Kinds first.** Accepting saves each kind in `.polywright/kinds/`
 //!   with the configuration, and for a new project makes its folder; the
 //!   panels and the agents name them ([`Service::save_kinds`]).
-//! - **Then the agents and the panels, side by side.** Each agent is
-//!   designed by the agent creator, on its own task, under the id it was
-//!   proposed with ([`Service::start_agents`]); its design is checked,
-//!   routed and saved or proposed as the user's preferences say, with no
-//!   call waiting for it. The panel designer meanwhile plans from the
-//!   kinds and the workflow ([`Service::kinds_input`],
-//!   [`Service::workflow_input`]); a panel that starts an agent still being
-//!   set up says so ([`Service::not_ready`]).
-//! - **Panels don't wait for agents.** The starting panels are built as
-//!   soon as the scaffold lands, while the agents are still designed: an
-//!   agent's design takes minutes, and one may fail. Each panel binds its
-//!   badge and its buttons to the agent's live state (an `agent_status`
-//!   source), so it shows the agent being set up, then ready or failed, as
-//!   it happens, and its dispatch says why it can't start meanwhile. A
-//!   design that fails is remembered as failed for those sources. Waiting
-//!   would hold every panel back on the slowest design, and still leave a
-//!   panel naming an agent that failed; a panel naming an agent the project
-//!   neither has nor is setting up is refused by its smoke test instead.
+//! - **Then the agents, each on its own task.** Each agent is designed by
+//!   the agent creator under the id it was proposed with
+//!   ([`Service::start_agents`]); its design is checked, routed and saved
+//!   or proposed as the user's preferences say, with no call waiting for
+//!   it.
+//! - **The panels wait for the agents.** The panel designer starts only
+//!   once every agent is made or could not be
+//!   ([`crate::setup_flow::panels_wait`]), so each button it plans names an
+//!   agent that is saved: one planned before was rejected by the button
+//!   check, and the gap review reported it. It plans from the kinds and the
+//!   workflow ([`Service::kinds_input`], [`Service::workflow_input`]), the
+//!   workflow built when it is read, with each agent as it stands then: made,
+//!   still being set up, or not in the project, with why (its setup failed,
+//!   its design was declined, or it was removed). One not in the project
+//!   gets no button and no status view, and the designer reports it as
+//!   left out. Tried again and made after the panels were planned, it brings
+//!   the offer to update the panels ([`crate::gaps`]).
 
 use polywright_context::{Actor, Origin};
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +66,7 @@ use crate::tasks::{After, Caller};
 mod standing;
 
 pub(crate) use standing::accepted_work;
-use standing::{NOT_AVAILABLE, Standing, workflow_now};
+use standing::{Standing, workflow_now};
 
 /// What the creator is told when its proposal can't be set up as it is.
 pub(crate) const FIX_PROPOSAL: &str =
@@ -491,17 +490,20 @@ impl Service {
             let _ = write!(text, "\n- {} fields: {fields}", kind.id);
         }
         let saved = self.project_specialists();
-        let mut agents: Vec<String> = saved
+        let listed: Vec<_> = saved
             .iter()
             .filter(|known| !known.consumes.is_empty() || !known.produces.is_empty())
+            .collect();
+        let mut agents: Vec<String> = listed
+            .iter()
             .map(|known| agent_line(&known.id, &known.name, &known.consumes, &known.produces, ""))
             .collect();
         // An agent is saved before it leaves `starting`
         // ([`Service::answer_design`]): in between, it is listed once, as
-        // saved.
+        // saved when the saved list shows it.
         let unsaved = starting
             .values()
-            .filter(|agent| !saved.iter().any(|known| known.id == agent.id));
+            .filter(|agent| !listed.iter().any(|known| known.id == agent.id));
         agents.extend(unsaved.map(|agent| {
             let note = format!(" ({BEING_SET_UP})");
             agent_line(
@@ -524,7 +526,13 @@ impl Service {
     /// from what.
     pub(crate) fn workflow_input(&self) -> String {
         let record = self.creation_record().filter(|record| !record.finished);
-        let accepted = record.and_then(|record| workflow_now(&record).or(record.workflow));
+        let saved: Vec<String> = self
+            .project_specialists()
+            .into_iter()
+            .map(|known| known.id)
+            .collect();
+        let saved = |id: &str| saved.iter().any(|known| known == id);
+        let accepted = record.and_then(|record| workflow_now(&record, &saved));
         if let Some(workflow) = accepted {
             return workflow;
         }
@@ -1030,18 +1038,18 @@ pub(crate) fn steps_words(steps: &[WorkflowStep]) -> String {
     steps_standing(steps, &|_| Standing::SettingUp)
 }
 
-/// [`steps_words`], a step by an agent whose setup failed (as `standing`
-/// says) marked as not available, so no panel offers it.
+/// [`steps_words`], a step by an agent the project does not have (as
+/// `standing` says) marked with why, so no panel offers it.
 fn steps_standing(steps: &[WorkflowStep], standing: &dyn Fn(&str) -> Standing) -> String {
     let lines: Vec<String> = steps
         .iter()
         .map(|step| {
             let who = step.who.trim();
             let by = match step.by {
-                StepBy::Agent if standing(who) == Standing::Failed => {
-                    format!("by the agent {who} ({NOT_AVAILABLE})")
-                }
-                StepBy::Agent => format!("by the agent {who}"),
+                StepBy::Agent => match standing(who) {
+                    Standing::Absent(why) => format!("by the agent {who} ({why})"),
+                    _ => format!("by the agent {who}"),
+                },
                 StepBy::ProjectAgent => "by the Project Agent".to_string(),
                 StepBy::Command => format!("by a command: {who}"),
                 StepBy::User => "by the user".to_string(),
@@ -1063,7 +1071,7 @@ pub(crate) fn workflow_words(args: &ProposeProjectArgs) -> Option<String> {
 }
 
 /// `steps` and `agents` in words, each agent as `standing` says, by its id:
-/// a made one plainly, one whose setup failed as not available, and one
+/// a made one plainly, one the project does not have with why, and one
 /// still being set up as such; `None` when there is neither.
 fn work_words(
     steps: &[WorkflowStep],
@@ -1081,7 +1089,7 @@ fn work_words(
         let purpose = agent.purpose.trim();
         let note = match standing(&agent.id) {
             Standing::Made => format!(": {purpose}"),
-            Standing::Failed => format!(" ({NOT_AVAILABLE}): {purpose}"),
+            Standing::Absent(why) => format!(" ({why}): {purpose}"),
             Standing::SettingUp => format!(" ({BEING_SET_UP}): {purpose}"),
         };
         let line = agent_line(

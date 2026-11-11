@@ -189,7 +189,7 @@ impl Service {
         let mut record = CreationRecord::started(proposal.mode, &proposal.args.name, id, call);
         record.panels_request = Some(starting_request(&proposal.args));
         record.workflow = workflow_words(&proposal.args);
-        record.accepted = accepted_work(&proposal.args);
+        record.accepted = Some(accepted_work(&proposal.args));
         record.jobs_first = self.jobs_first();
         record.live_view = Some(proposal.args.live_view.trim().to_string())
             .filter(|view| scaffolds && !view.is_empty());

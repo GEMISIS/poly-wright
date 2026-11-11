@@ -257,7 +257,7 @@ fn a_designer_is_given_its_scope_and_its_storage() {
 fn a_designer_while_setting_up_hears_how_each_agent_stands_now() {
     use polywright_core::creation::{AgentOutcome, CreationRecord, SetupAgent};
     let unit = Rig::new(Vec::new()).unit();
-    let args = serde_json::from_value(json!({
+    let args: polywright_backend::tools::ProposeProjectArgs = serde_json::from_value(json!({
         "name": "n", "description": "d", "kind": "k", "rationale": "r",
         "workflow": [{"step": "score", "by": "agent", "who": "composer"}],
         "agents": [{"id": "composer", "name": "Composer", "purpose": "Scores.", "why": "w"}]
@@ -270,10 +270,10 @@ fn a_designer_while_setting_up_hears_how_each_agent_stands_now() {
         "p",
     );
     record.workflow = crate::starting::workflow_words(&args);
-    record.accepted = crate::starting::accepted_work(&args);
+    record.accepted = Some(crate::starting::accepted_work(&args));
     let failed = SetupAgent {
         name: "Composer".to_string(),
-        proposal: json!(null),
+        proposal: serde_json::to_value(&args.agents[0]).unwrap(),
         outcome: AgentOutcome::Failed("no model".to_string()),
     };
     record.agents.insert("composer".to_string(), failed);

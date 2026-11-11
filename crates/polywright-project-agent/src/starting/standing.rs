@@ -6,66 +6,115 @@
 //! The words written when the proposal was accepted say each agent is still
 //! being set up, so a designer given them planned buttons for an agent whose
 //! setup had failed, which the button check rejects and the gap review
-//! reports (issue #215). The record keeps what was accepted
-//! ([`CreationRecord::accepted`]), and the input is built from it and the
-//! agents' outcomes each time it is read ([`workflow_now`]).
+//! reports (issue #215). The record keeps the steps and the agents' order
+//! ([`CreationRecord::accepted`]), each agent's brief and outcome
+//! ([`CreationRecord::agents`]), and the input is built from them and the
+//! project's saved agents each time it is read ([`workflow_now`]).
 
 use polywright_backend::tools::{ProposeProjectArgs, ProposedAgent, WorkflowStep};
-use polywright_core::creation::{AgentOutcome, CreationRecord};
-use serde::{Deserialize, Serialize};
+use polywright_core::creation::{AcceptedWork, AgentOutcome, CreationRecord};
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+use crate::setup_agents::{DECLINED, kept_brief};
 
 /// What the workflow input says of an agent whose setup failed, and of a
-/// step it was to do: it will not exist, so no panel starts it.
-pub(crate) const NOT_AVAILABLE: &str = "not available: its setup failed";
+/// step it was to do: it does not exist, so no panel starts it.
+pub(crate) const SETUP_FAILED: &str = "not available: its setup failed";
 
-/// The work an accepted proposal set out, as the record keeps it.
-#[derive(Serialize, Deserialize)]
-struct AcceptedWork {
-    /// Its workflow steps.
-    workflow: Vec<WorkflowStep>,
-    /// The agents it sets up.
-    agents: Vec<ProposedAgent>,
-}
+/// What it says of an agent whose design the user declined.
+pub(crate) const DECLINED_NOTE: &str = "not wanted: its design was declined";
+
+/// What it says of an agent that was made, and that the project no longer
+/// has.
+pub(crate) const GONE: &str = "not available: it is no longer in the project";
 
 /// How an agent the accepted proposal names stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Standing {
     /// It is saved in the project.
     Made,
-    /// Its setup failed: it will not exist unless the user tries again.
-    Failed,
     /// It is still being designed, or waits for the user's OK.
     SettingUp,
+    /// It is not in the project, for the reason this says in words
+    /// ([`SETUP_FAILED`], [`DECLINED_NOTE`] or [`GONE`]).
+    Absent(&'static str),
 }
 
 impl Standing {
-    /// The standing of an agent that came out as `outcome`; one setting up
-    /// has not started yet is still being set up.
-    fn of(outcome: Option<&AgentOutcome>) -> Self {
+    /// The standing of an agent that came out as `outcome`, `saved` saying
+    /// whether the project has it now; one setting up has not started yet
+    /// is still being set up.
+    fn of(outcome: &AgentOutcome, saved: bool) -> Self {
         match outcome {
-            Some(AgentOutcome::Made) => Self::Made,
-            Some(AgentOutcome::Failed(_)) => Self::Failed,
-            _ => Self::SettingUp,
+            AgentOutcome::Made if saved => Self::Made,
+            AgentOutcome::Made => Self::Absent(GONE),
+            AgentOutcome::Failed(why) if why == DECLINED => Self::Absent(DECLINED_NOTE),
+            AgentOutcome::Failed(_) => Self::Absent(SETUP_FAILED),
+            AgentOutcome::Designing | AgentOutcome::AwaitingApproval => Self::SettingUp,
         }
     }
 }
 
-/// The work `args` sets out, for the record to keep.
-pub(crate) fn accepted_work(args: &ProposeProjectArgs) -> Option<serde_json::Value> {
-    let work = AcceptedWork {
-        workflow: args.workflow.clone(),
-        agents: args.agents.clone(),
-    };
-    serde_json::to_value(work).ok()
+/// The work `args` sets out, for the record to keep: its steps, and its
+/// agents by id, each one's brief being kept in the record's agents
+/// ([`crate::Service::agents_starting`]).
+pub(crate) fn accepted_work(args: &ProposeProjectArgs) -> AcceptedWork {
+    AcceptedWork {
+        steps: args.workflow.iter().map(kept_brief).collect(),
+        agents: args.agents.iter().map(|agent| agent.id.clone()).collect(),
+    }
 }
 
-/// The workflow `record` keeps, each agent as its outcome says now; `None`
-/// when it keeps no accepted work (a record written before 2026-11-11), or
-/// what it keeps can't be read back, so the words it was accepted with are
-/// used instead, or when the work names no step and no agent.
-pub(crate) fn workflow_now(record: &CreationRecord) -> Option<String> {
-    let kept = record.accepted.clone()?;
-    let work = serde_json::from_value::<AcceptedWork>(kept).ok()?;
-    let standing = |id: &str| Standing::of(record.agents.get(id).map(|agent| &agent.outcome));
-    super::work_words(&work.workflow, &work.agents, &standing)
+/// The workflow `record` keeps, each agent as its outcome and `saved` (by
+/// its id, whether the project has it) say now; `None` when the work names
+/// no step and no agent.
+///
+/// A record written before 2026-11-11 keeps no accepted work, only the
+/// words the proposal was accepted with ([`CreationRecord::workflow`]),
+/// which are read as they are. The agents' briefs are in the record from
+/// the moment they start ([`crate::Service::start_agents`]); a reader
+/// before that gets those words too, which are right then, since every
+/// agent is still being set up (none reads the input then: the job
+/// deriver, the agent creator and the panel designer all start after).
+/// So does one whose work can't be read back, which is logged.
+pub(crate) fn workflow_now(
+    record: &CreationRecord,
+    saved: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let read = record
+        .accepted
+        .as_ref()
+        .and_then(|work| read_work(record, work));
+    let Some((steps, agents)) = read else {
+        return record.workflow.clone();
+    };
+    let standing: BTreeMap<&str, Standing> = agents
+        .iter()
+        .map(|(agent, outcome)| (agent.id.as_str(), Standing::of(outcome, saved(&agent.id))))
+        .collect();
+    let agents: Vec<ProposedAgent> = agents.iter().map(|(agent, _)| agent.clone()).collect();
+    let standing = |id: &str| standing.get(id).copied().unwrap_or(Standing::SettingUp);
+    super::work_words(&steps, &agents, &standing)
+}
+
+/// The steps an accepted proposal names, and its agents' briefs, each with
+/// how it came out, as read back from the record.
+type ReadWork<'a> = (Vec<WorkflowStep>, Vec<(ProposedAgent, &'a AgentOutcome)>);
+
+/// The steps `work` names and its agents' briefs with how each came out,
+/// read back from `record`; `None` when an agent has not started yet, or a
+/// step or a brief can't be read back, which is logged.
+fn read_work<'a>(record: &'a CreationRecord, work: &AcceptedWork) -> Option<ReadWork<'a>> {
+    let kept: Option<Vec<_>> = work.agents.iter().map(|id| record.agents.get(id)).collect();
+    let steps = work.steps.iter().map(WorkflowStep::deserialize);
+    let briefs = kept?.into_iter().map(|agent| {
+        ProposedAgent::deserialize(&agent.proposal).map(|brief| (brief, &agent.outcome))
+    });
+    let read = steps
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|steps| Ok((steps, briefs.collect::<Result<Vec<_>, _>>()?)));
+    read.map_err(|error| tracing::warn!(%error, "the accepted workflow could not be read back"))
+        .ok()
 }

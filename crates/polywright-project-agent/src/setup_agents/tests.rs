@@ -778,3 +778,73 @@ fn only_the_caller_that_marks_setting_up_finished_finishes_it() {
     assert!(matches!(unit.service.finish_record(), Some(Some(_))));
     assert_eq!(unit.service.finish_record(), None, "already finished");
 }
+
+#[test]
+fn an_agent_tried_again_once_the_panels_were_planned_brings_the_offer_to_update_them() {
+    use polywright_core::jobs::{Jobs, Seen};
+    let unit = Rig::new(Vec::new()).unit();
+    let home = unit.service.open_conversation();
+    let mut record = record_with(&[(
+        "composer",
+        kept("Composer", AgentOutcome::Failed(refused())),
+    )]);
+    record.agent = Some(home);
+    unit.service.begin_record(record);
+    let offered = |agents: &[&str]| Jobs {
+        offered: Seen {
+            kinds: Vec::new(),
+            agents: agents.iter().map(|id| id.to_string()).collect(),
+        },
+        ..Jobs::default()
+    };
+    let seen = || {
+        unit.rig
+            .store
+            .inner
+            .load_jobs()
+            .unwrap()
+            .unwrap()
+            .offered
+            .agents
+    };
+    // Panels not begun yet wait for it: what the jobs saw is left alone.
+    unit.rig
+        .store
+        .inner
+        .save_jobs(&offered(&["composer", "game-coder"]))
+        .unwrap();
+    unit.service.retry_setup_agent("composer");
+    assert_eq!(seen(), ["composer", "game-coder"]);
+    // Planned while it was failed, the panels have no button for it: it
+    // is taken out of what the jobs saw.
+    unit.service.change_record(&mut |record| {
+        let composer = record.agents.get_mut("composer").unwrap();
+        composer.outcome = AgentOutcome::Failed(refused());
+        record.finished = true;
+    });
+    unit.service.retry_setup_agent("composer");
+    assert_eq!(seen(), ["game-coder"]);
+    // Once it is made, the user is offered to update the panels for it.
+    let composer = polywright_core::specialist::ProjectSpecialist {
+        id: "composer".to_string(),
+        name: "Composer".to_string(),
+        ..crate::tests::kinds::artist()
+    };
+    unit.rig.store.inner.save_specialist(&composer).unwrap();
+    unit.service.offer_panel_update();
+    assert!(unit.service.panel_offer.lock().unwrap().asked.is_some());
+    let asked = unit
+        .events()
+        .into_iter()
+        .any(|event| format!("{event:?}").contains("the project gained the agent composer"));
+    assert!(asked, "the offer names it");
+    // What the jobs saw that can't be saved is said.
+    unit.service.change_record(&mut |record| {
+        let composer = record.agents.get_mut("composer").unwrap();
+        composer.outcome = AgentOutcome::Failed(refused());
+    });
+    unit.rig.store.fail.set("save_jobs");
+    unit.service.retry_setup_agent("composer");
+    unit.rig.store.fail.clear("save_jobs");
+    assert_eq!(seen(), ["game-coder"]);
+}

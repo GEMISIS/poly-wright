@@ -12,7 +12,8 @@
 //! for each ([`StepRetry`]). Try again is only ever the user's own gesture
 //! ([`Command::RetrySetupAgent`](polywright_core::Command::RetrySetupAgent)):
 //! it has the agent creator design that agent again from the proposal's
-//! same brief.
+//! same brief. Made once the panels were planned, it brings the offer to
+//! update the panels, which would otherwise never plan its button.
 //!
 //! The panels are planned only once every agent is made or could not be,
 //! so each agent they start exists ([`crate::setup_flow::panels_wait`]): a
@@ -283,11 +284,12 @@ pub(crate) fn saved_notice(name: &str) -> String {
     format!("{name}'s configuration is saved. {STILL_SETTING_UP}")
 }
 
-/// `brief` as the record keeps it; a brief that can't be written down is
-/// kept as nothing, and logged, so Try again says it can't be read back.
-fn kept_brief<T: serde::Serialize>(brief: &T) -> serde_json::Value {
+/// `brief` (an agent's, or a workflow step) as the record keeps it; one
+/// that can't be written down is kept as nothing, and logged, so Try again
+/// and the panel designer's `workflow` input say it can't be read back.
+pub(crate) fn kept_brief<T: serde::Serialize>(brief: &T) -> serde_json::Value {
     serde_json::to_value(brief).unwrap_or_else(|error| {
-        tracing::warn!(%error, "an agent's brief could not be kept for Try again");
+        tracing::warn!(%error, "part of the accepted proposal could not be kept");
         serde_json::Value::Null
     })
 }
@@ -393,9 +395,31 @@ impl Service {
         match self.retry_of(id) {
             Ok((agent, home, call)) => {
                 self.state().failed_agents.remove(id);
+                self.unseen_by_panels(id);
                 self.start_agents(&home, &call, &[agent]);
             }
             Err(message) => self.refuse_with(NoticeLevel::Warning, Subject::Settings, message),
+        }
+    }
+
+    /// The agent `id`, tried again, is not in the panels' plan when they
+    /// were planned while it was failed: take it out of what the jobs were
+    /// worked out with, so once it is made the user is offered to update
+    /// the panels for it ([`Service::offer_panel_update`]). Nothing else
+    /// sends the panel designer back, and the gap review is over by then,
+    /// so a made agent would have no button. Panels not begun yet wait for
+    /// it instead ([`crate::setup_flow::panels_wait`]).
+    fn unseen_by_panels(&self, id: &str) {
+        let begun = self
+            .creation_record()
+            .is_some_and(|record| crate::setup_flow::panels_begun(&record));
+        let jobs = self.store.load_jobs().ok().flatten().filter(|_| begun);
+        let Some(mut jobs) = jobs else {
+            return;
+        };
+        jobs.offered.agents.retain(|seen| seen != id);
+        if let Err(error) = self.store.save_jobs(&jobs) {
+            self.store_failed(&error);
         }
     }
 

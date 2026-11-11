@@ -444,8 +444,12 @@ fn media_two_of_an_agent_s_kinds_take_is_one_need_saying_both() {
     assert_eq!(needs[0].why, "it makes a sprite's sheet and a tile's art");
 }
 
-/// A record setting up `args`, kept as the creator keeps it.
-fn accepted_record(args: &ProposeProjectArgs) -> CreationRecord {
+/// A record setting up `args`, kept as the creator keeps it, each agent
+/// started and come out as `outcome` gives it by id.
+fn accepted_record(
+    args: &ProposeProjectArgs,
+    outcome: &dyn Fn(&str) -> AgentOutcome,
+) -> CreationRecord {
     let mut record = CreationRecord::started(
         CreatorMode::NewProject,
         "n",
@@ -453,104 +457,122 @@ fn accepted_record(args: &ProposeProjectArgs) -> CreationRecord {
         "p",
     );
     record.workflow = workflow_words(args);
-    record.accepted = accepted_work(args);
+    record.accepted = Some(accepted_work(args));
+    for agent in &args.agents {
+        let kept = polywright_core::creation::SetupAgent {
+            name: agent.name.clone(),
+            proposal: serde_json::to_value(agent).unwrap(),
+            outcome: outcome(&agent.id),
+        };
+        record.agents.insert(agent.id.clone(), kept);
+    }
     record
 }
 
-/// An agent the record follows, come out as `outcome`.
-fn kept(outcome: AgentOutcome) -> polywright_core::creation::SetupAgent {
-    polywright_core::creation::SetupAgent {
-        name: "agent".to_string(),
-        proposal: json!(null),
-        outcome,
-    }
+/// A proposal with a step by each of `agents` (by id), and each of them.
+fn work_by(agents: &[&str]) -> ProposeProjectArgs {
+    let steps: Vec<serde_json::Value> = agents
+        .iter()
+        .map(|id| json!({"step": format!("{id} work"), "to": ["page"], "by": "agent", "who": format!(" {id} ")}))
+        .chain([json!({"step": "read", "from": ["page"], "by": "user"})])
+        .collect();
+    let briefs: Vec<serde_json::Value> = agents
+        .iter()
+        .map(|id| json!({"id": id, "name": id.to_uppercase(), "purpose": format!(" Does {id}. "), "why": "w"}))
+        .collect();
+    proposal(json!({"workflow": steps, "agents": briefs}))
 }
 
 #[test]
 fn the_accepted_workflow_says_how_each_agent_stands_when_it_is_read() {
-    let args = proposal(json!({
-        "workflow": [
-            {"step": "draw", "to": ["page"], "by": "agent", "who": "artist"},
-            {"step": "score", "to": ["page"], "by": "agent", "who": " composer "},
-            {"step": "voice", "to": ["page"], "by": "agent", "who": "narrator"},
-            {"step": "read", "from": ["page"], "by": "user"}
-        ],
-        "agents": [
-            {"id": "artist", "name": "Artist", "purpose": "Draws.", "why": "w",
-             "produces": [{"kind": "page"}]},
-            {"id": "composer", "name": "Composer", "purpose": " Scores. ", "why": "w"},
-            {"id": "narrator", "name": "Narrator", "purpose": "Voices.", "why": "w"},
-            {"id": "editor", "name": "Editor", "purpose": "Edits.", "why": "w"}
-        ]
-    }));
-    let unit = Rig::new(Vec::new()).unit();
-    let mut record = accepted_record(&args);
-    record
-        .agents
-        .insert("artist".to_string(), kept(AgentOutcome::Made));
-    let failed = AgentOutcome::Failed("no model".to_string());
-    record.agents.insert("composer".to_string(), kept(failed));
-    let awaiting = AgentOutcome::AwaitingApproval;
-    record.agents.insert("narrator".to_string(), kept(awaiting));
-    unit.service.begin_record(record);
-    // A made agent is a plain line; one whose setup failed is not
-    // available, and so is its step; one waiting for the user's OK, or
-    // not started yet, is still being set up.
+    let rig = Rig::new(Vec::new());
+    rig.store
+        .inner
+        .save_specialist(&mine("artist", Vec::new(), true))
+        .unwrap();
+    let unit = rig.unit();
+    let args = work_by(&["artist", "composer", "editor", "keeper", "narrator"]);
+    let outcome = |id: &str| match id {
+        "artist" | "keeper" => AgentOutcome::Made,
+        "composer" => AgentOutcome::Failed("no model".to_string()),
+        "editor" => AgentOutcome::Failed(crate::setup_agents::DECLINED.to_string()),
+        _ => AgentOutcome::AwaitingApproval,
+    };
+    unit.service.begin_record(accepted_record(&args, &outcome));
+    // A made agent the project has is a plain line; one whose setup failed,
+    // whose design was declined, or that the project no longer has says
+    // so, and so does its step; one waiting for the user's OK is still
+    // being set up.
     assert_eq!(
         unit.service.workflow_input(),
-        "- draw:  -> page, by the agent artist\n\
-         - score:  -> page, by the agent composer (not available: its setup failed)\n\
-         - voice:  -> page, by the agent narrator\n\
+        "- artist work:  -> page, by the agent artist\n\
+         - composer work:  -> page, by the agent composer (not available: its setup failed)\n\
+         - editor work:  -> page, by the agent editor (not wanted: its design was declined)\n\
+         - keeper work:  -> page, by the agent keeper (not available: it is no longer in the \
+         project)\n\
+         - narrator work:  -> page, by the agent narrator\n\
          - read: page -> , by the user\n\
-         - artist (Artist): consumes none named; produces page: Draws.\n\
-         - composer (Composer): consumes none named; produces none named (not available: its \
-         setup failed): Scores.\n\
-         - narrator (Narrator): consumes none named; produces none named (being set up): \
-         Voices.\n\
-         - editor (Editor): consumes none named; produces none named (being set up): Edits."
+         - artist (ARTIST): consumes none named; produces none named: Does artist.\n\
+         - composer (COMPOSER): consumes none named; produces none named (not available: its \
+         setup failed): Does composer.\n\
+         - editor (EDITOR): consumes none named; produces none named (not wanted: its design \
+         was declined): Does editor.\n\
+         - keeper (KEEPER): consumes none named; produces none named (not available: it is no \
+         longer in the project): Does keeper.\n\
+         - narrator (NARRATOR): consumes none named; produces none named (being set up): Does \
+         narrator."
     );
     // Tried again, it is being set up once more.
     unit.service.change_record(&mut |record| {
-        record
-            .agents
-            .insert("composer".to_string(), kept(AgentOutcome::Designing));
+        let composer = record.agents.get_mut("composer").unwrap();
+        composer.outcome = AgentOutcome::Designing;
     });
     let workflow = unit.service.workflow_input();
-    assert!(!workflow.contains(NOT_AVAILABLE), "{workflow}");
+    assert!(!workflow.contains(standing::SETUP_FAILED), "{workflow}");
     assert!(
-        workflow.contains("produces none named (being set up): Scores."),
+        workflow.contains("none named (being set up): Does composer."),
         "{workflow}"
     );
 }
 
 #[test]
-fn a_record_kept_before_its_work_was_reads_its_words_as_before() {
+fn a_workflow_that_can_t_be_built_reads_as_the_words_it_was_accepted_with() {
     let unit = Rig::new(Vec::new()).unit();
+    let words = "- a (A): consumes none named; produces page (being set up): Draws.";
     // Written before 2026-11-11: only the words, every agent being set up,
     // whatever has become of it since.
     let old: CreationRecord = serde_json::from_value(json!({
         "name": "n",
-        "workflow": "- a (A): consumes none named; produces page (being set up): Draws.",
+        "workflow": words,
         "agents": {"a": {"name": "A", "proposal": null, "outcome": "made"}}
     }))
     .unwrap();
     assert_eq!(old.accepted, None);
     unit.service.begin_record(old);
-    assert_eq!(
-        unit.service.workflow_input(),
-        "- a (A): consumes none named; produces page (being set up): Draws."
-    );
-    // Work that can't be read back is read as its words too.
-    unit.service
-        .change_record(&mut |record| record.accepted = Some(json!("unreadable")));
-    assert!(
-        unit.service
-            .workflow_input()
-            .ends_with("(being set up): Draws.")
-    );
+    assert_eq!(unit.service.workflow_input(), words);
+    // An agent not started yet has no brief in the record: every agent is
+    // still being set up, as the words say.
+    let args = work_by(&["a"]);
+    let mut record = accepted_record(&args, &|_| AgentOutcome::Made);
+    record.agents.clear();
+    record.workflow = Some(words.to_string());
+    unit.service.begin_record(record.clone());
+    assert_eq!(unit.service.workflow_input(), words);
+    // A brief, or a step, that can't be read back is logged, and read as
+    // the words too.
+    let mut unreadable = accepted_record(&args, &|_| AgentOutcome::Made);
+    unreadable.workflow = Some(words.to_string());
+    unreadable.agents.get_mut("a").unwrap().proposal = json!(null);
+    unit.service.begin_record(unreadable.clone());
+    assert_eq!(unit.service.workflow_input(), words);
+    let mut bad_step = accepted_record(&args, &|_| AgentOutcome::Made);
+    bad_step.workflow = Some(words.to_string());
+    bad_step.accepted.as_mut().unwrap().steps = vec![json!("a step")];
+    unit.service.begin_record(bad_step);
+    assert_eq!(unit.service.workflow_input(), words);
     // Work that names no step and no agent leaves the input to the
     // project's agents, as the words did.
-    let none = accepted_record(&proposal(json!({})));
+    let none = accepted_record(&proposal(json!({})), &|_| AgentOutcome::Made);
     assert!(none.accepted.is_some());
     unit.service.begin_record(none);
     assert_eq!(unit.service.workflow_input(), NO_WORKFLOW);
@@ -569,28 +591,44 @@ fn an_agent_saved_before_it_leaves_starting_is_listed_once() {
         slot: None,
     }];
     rig.store.inner.save_specialist(&writer).unwrap();
+    // Saved with no kinds, it is not in the saved list.
+    rig.store
+        .inner
+        .save_specialist(&mine("quiet", Vec::new(), true))
+        .unwrap();
     let unit = rig.unit();
-    let starting: ProposedAgent = serde_json::from_value(json!({
-        "id": "writer", "name": "Writer", "purpose": "Writes.", "why": "w",
-        "produces": [{"kind": "page"}]
-    }))
-    .unwrap();
-    let other: ProposedAgent = serde_json::from_value(json!({
-        "id": "reader", "name": "Reader", "purpose": "Reads.", "why": "w",
-        "consumes": [{"kind": "page"}]
-    }))
-    .unwrap();
+    let brief =
+        |value: serde_json::Value| -> ProposedAgent { serde_json::from_value(value).unwrap() };
     {
         let mut state = unit.service.state();
-        state.starting_agents.insert("writer".to_string(), starting);
-        state.starting_agents.insert("reader".to_string(), other);
+        let starting = &mut state.starting_agents;
+        starting.insert(
+            "writer".to_string(),
+            brief(
+                json!({"id": "writer", "name": "Writer", "purpose": "Writes.", "why": "w",
+                         "produces": [{"kind": "page"}]}),
+            ),
+        );
+        starting.insert(
+            "reader".to_string(),
+            brief(
+                json!({"id": "reader", "name": "Reader", "purpose": "Reads.", "why": "w",
+                         "consumes": [{"kind": "page"}]}),
+            ),
+        );
+        starting.insert(
+            "quiet".to_string(),
+            brief(json!({"id": "quiet", "name": "Quiet", "purpose": "Waits.", "why": "w"})),
+        );
     }
     // While it is saved and not yet out of `starting`, the writer is listed
-    // as saved, and only once.
+    // once, as saved; one the saved list leaves out is still listed, as
+    // being set up.
     let kinds = unit.service.kinds_input();
     assert!(
         kinds.ends_with(
-            "Agents:\n- writer (writer name): consumes none named; produces page\n- reader \
+            "Agents:\n- writer (writer name): consumes none named; produces page\n- quiet \
+             (Quiet): consumes none named; produces none named (being set up)\n- reader \
              (Reader): consumes page; produces none named (being set up)"
         ),
         "{kinds}"

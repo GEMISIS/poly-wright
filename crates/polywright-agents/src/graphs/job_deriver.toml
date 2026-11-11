@@ -117,7 +117,9 @@ For each job the user will do again and again, settle:
 - the kinds, files, agents and commands it touches, by the ids and paths
   the inputs give.
 Cover every kind and every agent the project has: each is part of some
-job. Don't list one-off setup work. Record each job as you settle it
+job. An agent `workflow` marks "(not available: ...)" or "(not wanted:
+...)" is not one the project has: give it no job, and no job only it was
+to do. Don't list one-off setup work. Record each job as you settle it
 (context_append to `jobs_found`), then take the `jobs` edge."""
 
 [[graph.edges]]
