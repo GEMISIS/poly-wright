@@ -5,6 +5,7 @@
 use polywright_backend::tools::{ProposedItem, ProposedPanel, ProposedTask};
 use polywright_core::conversation::CreatorMode;
 use polywright_core::creation::CreationRecord;
+use polywright_core::panel;
 use polywright_core::store::{ItemStore, TranscriptRecord};
 use polywright_core::worker::Event;
 
@@ -35,61 +36,51 @@ fn questions(events: &[Event]) -> Vec<Question> {
     events.iter().filter_map(question_of).collect()
 }
 
-/// The notices posted among `events`.
-fn notices(events: &[Event]) -> Vec<String> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            Event::MessageAdded { message, .. } => match &message.content {
-                MessageContent::Notice { text, .. } => Some(text.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
+/// Write the panel `id` into `unit`'s project.
+fn with_panel(unit: &Unit, id: &str) {
+    let root = &unit.rig.project.root;
+    let path = panel::panel_path(root, panel::PanelStorage::Committed, id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, crate::tests::designer::spec(id, id)).unwrap();
 }
 
 #[test]
-fn the_invitation_is_one_notice_posted_once_for_a_new_project_and_never_for_one_that_existed() {
+fn the_invitation_is_one_notice_posted_as_setting_up_finishes_and_never_for_one_that_existed() {
     // In the live run of 2026-11-10 the first step was a free-text
     // question, and the CLI took the user's next request as its answer. A
     // notice waits for nothing.
     let unit = setting_up(CreatorMode::NewProject);
-    unit.service.offer_first_step(&home());
-    unit.service.offer_first_step(&home());
+    unit.service.finish_creation(home());
+    // Setting up finishes once: finishing again, as a restart would, posts
+    // nothing more.
+    unit.service.finish_creation(home());
     let events = unit.events();
     assert!(questions(&events).is_empty(), "no question");
     assert_eq!(
         notices(&events),
-        [INVITE.to_string()],
-        "once, with no panel"
+        ["Story is set up.".to_string(), INVITE.to_string()],
+        "said once, in one voice, with no panel"
     );
-    let record = unit.service.creation_record().unwrap();
-    assert_eq!(record.first_step, Some(FirstStep::Invited));
-    // The transcript keeps it, so a restart shows it without posting again.
+    // The transcript keeps it, in the Project Agent's own voice.
     let kept = unit.rig.store.transcript(&home());
-    let invited = MessageContent::Notice {
-        text: INVITE.to_string(),
-        tone: NoticeTone::Success,
-    };
     assert!(kept.iter().any(|record| matches!(record,
-        TranscriptRecord::Message { message } if message.content == invited)));
+    TranscriptRecord::Message { message } if message.role == Role::Agent
+        && message.content == MessageContent::Notice {
+            text: INVITE.to_string(),
+            tone: NoticeTone::Success,
+        })));
     // With panels, it starts with their buttons.
-    let with_panel = setting_up(CreatorMode::NewProject);
-    let root = &with_panel.rig.project.root;
-    let path = panel::panel_path(root, panel::PanelStorage::Committed, "board");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, crate::tests::designer::spec("board", "Board")).unwrap();
-    with_panel.service.offer_first_step(&home());
+    let panelled = setting_up(CreatorMode::NewProject);
+    with_panel(&panelled, "board");
+    panelled.service.offer_first_step(&home());
     assert_eq!(
-        notices(&with_panel.events()),
+        notices(&panelled.events()),
         [format!("{PANEL_BUTTONS} {INVITE}")]
     );
 
     let existing = setting_up(CreatorMode::ExistingProject);
     existing.service.offer_first_step(&home());
     assert!(existing.events().is_empty());
-    assert_eq!(existing.service.creation_record().unwrap().first_step, None);
     // Nor is one posted where there is no Project Agent conversation, or
     // in a conversation that isn't the Project Agent's, or with no record
     // of setting up at all.
@@ -108,13 +99,42 @@ fn the_invitation_is_one_notice_posted_once_for_a_new_project_and_never_for_one_
         .insert(creator.clone(), interview);
     elsewhere.service.offer_first_step(&creator);
     assert!(notices(&elsewhere.events()).is_empty());
-    assert_eq!(
-        elsewhere.service.creation_record().unwrap().first_step,
-        None
-    );
     let unrecorded = Rig::new(Vec::new()).unit();
     unrecorded.service.offer_first_step(&home());
     assert!(unrecorded.events().is_empty());
+}
+
+#[test]
+fn while_a_structure_is_proposed_nothing_is_created_or_started() {
+    let unit = setting_up(CreatorMode::NewProject);
+    let dispatch = polywright_backend::tools::DISPATCH_SPECIALIST;
+    let read = polywright_backend::tools::READ_FILE;
+    // In a round that proposes, every creating tool is refused, before the
+    // proposal is made as after; reading is not.
+    assert_eq!(
+        unit.service.awaits_answer(&home(), dispatch, true),
+        Some(AWAITS_ANSWER)
+    );
+    assert_eq!(unit.service.awaits_answer(&home(), read, true), None);
+    // In a round that doesn't, nothing is refused until a proposal waits.
+    assert_eq!(unit.service.awaits_answer(&home(), dispatch, false), None);
+    let args = ProposeStructureArgs {
+        summary: "s".into(),
+        tasks: vec![task("Plan", None)],
+        ..ProposeStructureArgs::default()
+    };
+    assert_eq!(unit.service.propose_structure(&home(), "s", args), Ok(None));
+    for name in FENCED {
+        assert_eq!(
+            unit.service.awaits_answer(&home(), name, false),
+            Some(AWAITS_ANSWER),
+            "{name}"
+        );
+    }
+    assert_eq!(unit.service.awaits_answer(&home(), read, false), None);
+    // A conversation that isn't open waits for nothing.
+    let nowhere = ConversationId("nowhere".into());
+    assert_eq!(unit.service.awaits_answer(&nowhere, dispatch, false), None);
 }
 
 fn item(kind: &str, id: &str) -> ProposedItem {
@@ -189,6 +209,12 @@ fn a_proposal_is_checked_before_it_is_put_to_the_user() {
         said.contains("the panel id \"Bad\" is not lowercase"),
         "{said}"
     );
+    // A panel the project has already is never proposed again: "Create it"
+    // would have the designer rewrite it.
+    with_panel(&unit, "board");
+    twice.panels = vec![panel("board")];
+    let said = unit.service.structure_problems(&twice).join("\n");
+    assert!(said.contains("the panel board exists already"), "{said}");
     twice.panels = vec![panel("fine")];
     twice.tasks = vec![task("Code", Some("coder"))];
     assert!(unit.service.structure_problems(&twice).is_empty());
@@ -211,7 +237,7 @@ fn a_proposal_is_checked_before_it_is_put_to_the_user() {
 
 #[test]
 fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does() {
-    let mut proposal = StructureProposal {
+    let proposal = StructureProposal {
         args: ProposeStructureArgs {
             summary: " A platformer with slimes. ".into(),
             items: vec![
@@ -261,15 +287,6 @@ fn the_question_and_the_panels_task_say_what_is_proposed_and_what_accepting_does
         "{task}"
     );
     assert!(!panels_task(&proposal.args, &[]).contains("Bind each"));
-    // With nothing but a summary, the question is the summary and the effect.
-    proposal.args.items.clear();
-    proposal.args.panels.clear();
-    proposal.args.tasks.clear();
-    assert_eq!(
-        structure_question(&proposal, "Slimes").prompt,
-        format!("Create this structure for Slimes?\n\nA platformer with slimes.\n\n{NOTHING_RUNS}")
-    );
-    assert_eq!(create_it(&proposal.args), "Accept it as proposed.");
 }
 
 #[test]

@@ -545,6 +545,11 @@ impl Service {
             let mut results = Vec::new();
             let mut waiting = false;
             let mut handed_off = false;
+            // A round that proposes a structure creates nothing beside it,
+            // before or after the proposal ([`crate::first_step`]).
+            let proposing = calls
+                .iter()
+                .any(|call| call.name == polywright_backend::tools::PROPOSE_STRUCTURE);
             for call in &calls {
                 // A stop during the round closes the calls not yet run: none
                 // of them asks, dispatches or reads anything.
@@ -553,7 +558,10 @@ impl Service {
                     continue;
                 }
                 self.actions.add(1);
-                let result = self.call_tool(id, kind, call);
+                let result = match self.awaits_answer(id, &call.name, proposing) {
+                    Some(why) => Some(tool_result(&call.id, why.to_string(), true)),
+                    None => self.call_tool(id, kind, call),
+                };
                 handed_off |= budget::hands_off(&call.name, result.as_ref());
                 match result {
                     Some(result) => results.push(result),

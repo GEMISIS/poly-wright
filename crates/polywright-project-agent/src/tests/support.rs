@@ -1811,6 +1811,20 @@ impl Harness {
     }
 }
 
+/// The texts of the notices posted among `events`.
+pub(crate) fn notices(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::MessageAdded { message, .. } => match &message.content {
+                MessageContent::Notice { text, .. } => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// The question an event carries, if it is one.
 pub(crate) fn question_of(event: &Event) -> Option<Question> {
     match event {

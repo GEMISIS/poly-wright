@@ -222,8 +222,19 @@ fn agents_not_made_fail_the_step_with_a_short_why_each_and_a_try_again_each() {
 #[test]
 fn the_final_notice_says_how_the_scaffold_went_and_which_agents_were_not_made() {
     let mut record = record_with(&[("game-coder", kept("Game Coder", AgentOutcome::Made))]);
+    // A new project's invitation follows, in the Project Agent's voice, so
+    // this notice doesn't say what to do next; a project that existed is
+    // told.
     assert_eq!(
         set_up_notice(&record),
+        ("magic-demo is set up.".to_string(), NoticeTone::Success)
+    );
+    let existing = CreationRecord {
+        mode: CreatorMode::ExistingProject,
+        ..record.clone()
+    };
+    assert_eq!(
+        set_up_notice(&existing),
         (
             "magic-demo is set up. Tell the Project Agent what to work on next.".to_string(),
             NoticeTone::Success

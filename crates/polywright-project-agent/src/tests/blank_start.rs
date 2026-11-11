@@ -8,7 +8,7 @@
 
 use polywright_backend::tools::{DISPATCH_SPECIALIST, PROPOSE_PROJECT, PROPOSE_STRUCTURE};
 use polywright_core::conversation::{Answer, CreatorMode, MessageContent};
-use polywright_core::creation::{FirstStep, SCAFFOLD_TASK};
+use polywright_core::creation::SCAFFOLD_TASK;
 use polywright_core::item::ItemKey;
 use polywright_core::kind::COMMAND;
 use polywright_core::store::{ItemStore, StateStore};
@@ -23,7 +23,9 @@ use super::designer::{finish, with_designer};
 use super::jobs_first::{design, designed, jobs, latest, started};
 use super::support::*;
 use crate::creator::KIND_FOLDERS;
-use crate::first_step::{FIRST_TASKS, INVITE, PANEL_BUTTONS, PANELS_TITLE, START_ONE};
+use crate::first_step::{
+    AWAITS_ANSWER, FIRST_TASKS, INVITE, PANEL_BUTTONS, PANELS_TITLE, START_ONE,
+};
 use crate::focus::SCAFFOLD_KIND_NOTE;
 use crate::generate::NO_DESIGNER;
 use crate::panels::PANEL_DESIGNER;
@@ -55,7 +57,7 @@ fn structure() -> Value {
         "summary": "A platformer with one slime to start.",
         "items": [{"kind": "enemy", "item": "slime", "name": "Slime", "fields": {"hp": 3}},
                   {"kind": "enemy", "item": "ghost", "fields": {"title": "Ghost", "hp": "lots"}}],
-        "panels": [{"id": "enemies", "title": "Enemies", "what": "edit each enemy's hp and sprite"}],
+        "panels": [{"id": "bestiary", "title": "Bestiary", "what": "browse every enemy with its sprite"}],
         "tasks": [
             {"title": "Draw the slime", "what": "its 64x64 sprite", "specialist": "coder"},
             {"title": "Lay out level one", "what": "a short level with the slime"}
@@ -317,20 +319,6 @@ fn own_items(h: &Harness) -> Vec<String> {
         .collect()
 }
 
-/// The notices posted among `events`.
-fn notices(events: &[Event]) -> Vec<String> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            Event::MessageAdded { message, .. } => match &message.content {
-                MessageContent::Notice { text, .. } => Some(text.clone()),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
-}
-
 #[test]
 fn a_new_project_opens_with_one_invitation_and_a_plain_request_is_a_request() {
     // The live run of 2026-11-10: setup ended with a free-text question,
@@ -372,8 +360,6 @@ fn a_new_project_opens_with_one_invitation_and_a_plain_request_is_a_request() {
             < said.iter().position(|text| *text == invitation),
         "{said:?}"
     );
-    let record = h.rig.store.inner.load_creation().unwrap().unwrap();
-    assert_eq!(record.first_step, Some(FirstStep::Invited));
     // A plain request dispatches as any request.
     h.say(&home, "Create a tile set named Forest Temple");
     let task = h.task_started();
@@ -393,9 +379,13 @@ fn a_new_project_opens_with_one_invitation_and_a_plain_request_is_a_request() {
 fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
     let (mut h, home) = set_up(
         vec![
-            // The description's turn proposes the structure; changed once,
-            // proposed again, then accepted.
-            calls(vec![call("s1", PROPOSE_STRUCTURE, structure())]),
+            // The description's turn proposes the structure, with a
+            // dispatch before it in the same round, which is refused;
+            // changed once, proposed again, then accepted.
+            calls(vec![
+                call("d", DISPATCH_SPECIALIST, dispatch_args("coder")),
+                call("s1", PROPOSE_STRUCTURE, structure()),
+            ]),
             calls(vec![call("s2", PROPOSE_STRUCTURE, structure())]),
             reply("Here is the plan."),
         ],
@@ -423,6 +413,16 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
         answer: Answer::Text("add hit points of 5".to_string()),
     });
     let again = h.question();
+    // The dispatch in the proposing round was refused: the model hears why
+    // once its next turn runs.
+    assert_eq!(result_for(&h, "d"), AWAITS_ANSWER);
+    assert!(
+        h.rig
+            .backend
+            .started()
+            .iter()
+            .all(|request| request.specialist != "coder")
+    );
     assert!(
         again
             .prompt
@@ -441,7 +441,7 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
     assert_eq!(request.specialist, PANEL_DESIGNER);
     assert_eq!(request.title, PANELS_TITLE);
     assert!(
-        request.instructions.contains("- Enemies (enemies):"),
+        request.instructions.contains("- Bestiary (bestiary):"),
         "{}",
         request.instructions
     );
@@ -494,7 +494,7 @@ fn a_described_project_gets_a_structure_proposal_that_makes_nothing_unasked() {
         "{told}"
     );
     assert!(
-        told.contains("The panel designer is building the panels enemies (task "),
+        told.contains("The panel designer is building the panels bestiary (task "),
         "{told}"
     );
     assert!(

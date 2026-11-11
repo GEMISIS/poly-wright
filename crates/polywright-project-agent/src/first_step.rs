@@ -8,8 +8,8 @@
 //! ([`Service::offer_first_step`]), a notice and not a question: each
 //! panel's buttons start its agents, and the user can tell it what to make
 //! first, or describe the whole project for a proposal of its first items
-//! and tasks. The invitation is kept in the creation record
-//! ([`FirstStep::Invited`]), so a restart never posts it twice.
+//! and tasks. It is posted once, as setting up finishes: a restart finds
+//! setting up finished and posts nothing.
 //!
 //! It was a question once, "Describe what you are making", waiting for a
 //! free-text answer. In a live run (2026-11-10) a setup that made the
@@ -24,7 +24,11 @@
 //! one thing, the Project Agent's ordinary turn calls `propose_structure`
 //! with the items to make first, the panels to build and the first tasks.
 //! Its own question is the gate: nothing exists until the user says
-//! "Create it". Accepting saves the items (empty, through the store, so
+//! "Create it". That is enforced, not left to the model: in a round that
+//! proposes, and while a proposal waits for its answer, every tool that
+//! creates, changes or starts something is refused ([`AWAITS_ANSWER`]).
+//! A panel the project already has is never proposed again, since "Create
+//! it" would have the designer rewrite it. Accepting saves the items (empty, through the store, so
 //! they can be undone), has the panel designer build the panels in one
 //! task, and lists the first tasks for the user to start one by one: no
 //! paid run starts from the one click. The question says only what this
@@ -39,11 +43,9 @@ use polywright_backend::tools::{ProposeStructureArgs, SaveItemArgs};
 use polywright_core::conversation::{
     ConversationKind, CreatorMode, MessageContent, NoticeTone, Question, QuestionOption, Role,
 };
-use polywright_core::creation::FirstStep;
 use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::item::ItemKey;
 use polywright_core::kind::KindCatalog;
-use polywright_core::panel;
 use polywright_core::{ConversationId, QuestionId};
 
 use crate::conversation::Purpose;
@@ -63,6 +65,25 @@ pub(crate) const PANEL_BUTTONS: &str = "Each panel's buttons start its agents.";
 /// [`PANEL_BUTTONS`] when it has panels.
 pub(crate) const INVITE: &str = "Tell me what to make first, or describe the whole project and \
     I'll propose its first items and tasks for your approval; nothing is created until you say so.";
+
+/// Why a tool that creates, changes or starts something is refused while a
+/// structure is proposed.
+pub(crate) const AWAITS_ANSWER: &str = "The proposal is waiting for the user's answer: nothing \
+    is created or started until they accept it. Say what you would do, and wait for their answer.";
+
+/// The tools refused while a structure is proposed ([`AWAITS_ANSWER`]):
+/// each creates, changes or starts something.
+pub(crate) const FENCED: [&str; 9] = [
+    polywright_backend::tools::DISPATCH_SPECIALIST,
+    polywright_backend::tools::FOLLOW_UP_TASK,
+    polywright_backend::tools::CREATE_SPECIALIST,
+    polywright_backend::tools::SAVE_ITEM,
+    polywright_backend::tools::MERGE_ITEMS,
+    polywright_backend::tools::PLACE_OUTPUT,
+    polywright_backend::tools::KEEP_ATTACHMENT,
+    polywright_backend::tools::EDIT_PANEL,
+    polywright_backend::tools::RESTORE_PANEL,
+];
 
 /// How the card listing the first tasks starts.
 pub(crate) const FIRST_TASKS: &str = "First tasks, when you're ready:";
@@ -86,16 +107,16 @@ pub(crate) struct StructureProposal {
 
 impl Service {
     /// Invite a new project to its first step in `home`, the Project
-    /// Agent's conversation, once: a project that already existed, or one
-    /// that was invited before, gets nothing.
+    /// Agent's conversation. Setting up finishes once, so this runs once; a
+    /// project that already existed gets nothing.
     pub(crate) fn offer_first_step(&self, home: &ConversationId) {
         let Some(record) = self.creation_record() else {
             return;
         };
-        if record.mode != CreatorMode::NewProject || record.first_step.is_some() {
+        if record.mode != CreatorMode::NewProject {
             return;
         }
-        let text = invitation(!panel::read_panels(&self.project.root).is_empty());
+        let text = invitation(!self.existing_panels().is_empty());
         {
             let mut state = self.state();
             let Some(conversation) = state.conversations.get_mut(home) else {
@@ -108,9 +129,37 @@ impl Service {
                 text,
                 tone: NoticeTone::Success,
             };
-            self.post(home, conversation, Role::System, notice);
+            self.post(home, conversation, Role::Agent, notice);
         }
-        self.change_record(&mut |record| record.first_step = Some(FirstStep::Invited));
+    }
+
+    /// Why the tool `name`, called in `id` in a round whose calls include a
+    /// proposal (`proposing`), is refused: it creates, changes or starts
+    /// something while a structure is proposed, in that round or waiting
+    /// for the user's answer.
+    pub(crate) fn awaits_answer(
+        &self,
+        id: &ConversationId,
+        name: &str,
+        proposing: bool,
+    ) -> Option<&'static str> {
+        if !FENCED.contains(&name) {
+            return None;
+        }
+        let waiting = || {
+            self.state()
+                .conversations
+                .get(id)
+                .is_some_and(|conversation| {
+                    conversation.outstanding.iter().any(|outstanding| {
+                        outstanding
+                            .asked
+                            .as_ref()
+                            .is_some_and(|asked| matches!(asked.purpose, Purpose::Structure(_)))
+                    })
+                })
+        };
+        (proposing || waiting()).then_some(AWAITS_ANSWER)
     }
 
     /// propose_structure: ask the user to confirm the proposal.
@@ -136,8 +185,8 @@ impl Service {
 
     /// What is wrong with the proposal `args`, a line each: an item of a
     /// kind the project lacks, or one there is already, an id that is no
-    /// id, too many panels, a task for a specialist nobody knows, or
-    /// nothing at all.
+    /// id, too many panels, a panel the project has already, a task for a
+    /// specialist nobody knows, or nothing at all.
     pub(crate) fn structure_problems(&self, args: &ProposeStructureArgs) -> Vec<String> {
         let mut problems = Vec::new();
         if args.items.is_empty() && args.panels.is_empty() && args.tasks.is_empty() {
@@ -180,6 +229,7 @@ impl Service {
             ));
         }
         let mut ids = BTreeSet::new();
+        let existing = self.existing_panels();
         for panel in &args.panels {
             let id = panel.id.trim();
             let plain = !id.is_empty()
@@ -192,6 +242,11 @@ impl Service {
                 ));
             } else if !ids.insert(id.to_string()) {
                 problems.push(format!("the panel {id} is proposed twice"));
+            } else if existing.contains(id) {
+                problems.push(format!(
+                    "the panel {id} exists already; propose only new panels, and ask the \
+                     panel_designer to change one the project has"
+                ));
             }
         }
         for task in &args.tasks {
@@ -469,7 +524,8 @@ pub(crate) fn structure_question(proposal: &StructureProposal, name: &str) -> Qu
 pub(crate) const NOTHING_RUNS: &str = "Nothing runs until you ask.";
 
 /// What accepting the structure `args` does, from what it proposes: a
-/// structure with no panel never mentions the panel designer.
+/// structure with no panel never mentions the panel designer. A proposal
+/// always has something in it ([`EMPTY_STRUCTURE`]).
 pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
     let does = proposed(
         args,
@@ -479,30 +535,22 @@ pub(crate) fn accept_effect(args: &ProposeStructureArgs) -> String {
             "lists the tasks for you to start one by one",
         ],
     );
-    match joined(&does) {
-        None => NOTHING_RUNS.to_string(),
-        Some(said) => format!("Accepting {said}. {NOTHING_RUNS}"),
-    }
+    format!("Accepting {}. {NOTHING_RUNS}", joined(&does))
 }
 
 /// What the "Create it" option of the structure `args` says it does.
 pub(crate) fn create_it(args: &ProposeStructureArgs) -> String {
-    let does = proposed(
+    let does = joined(&proposed(
         args,
         ["save the items", "build the panels", "list the tasks"],
-    );
-    match joined(&does) {
-        None => "Accept it as proposed.".to_string(),
-        Some(said) => {
-            let mut chars = said.chars();
-            let first: String = chars
-                .next()
-                .into_iter()
-                .flat_map(char::to_uppercase)
-                .collect();
-            format!("{first}{}.", chars.as_str())
-        }
-    }
+    ));
+    let mut chars = does.chars();
+    let first: String = chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .collect();
+    format!("{first}{}.", chars.as_str())
 }
 
 /// Of `[items, panels, tasks]`, what `args` proposes.
@@ -518,13 +566,13 @@ fn proposed(args: &ProposeStructureArgs, said: [&'static str; 3]) -> Vec<&'stati
         .collect()
 }
 
-/// `parts` as a list in a sentence: "a", "a and b", "a, b and c"; `None`
-/// for no part.
-fn joined(parts: &[&str]) -> Option<String> {
-    match parts {
-        [] => None,
-        [one] => Some((*one).to_string()),
-        [rest @ .., last] => Some(format!("{} and {last}", rest.join(", "))),
+/// `parts`, at least one, as a list in a sentence: "a", "a and b",
+/// "a, b and c".
+fn joined(parts: &[&str]) -> String {
+    let (last, rest) = parts.split_last().unwrap_or((&"", &[]));
+    match rest.is_empty() {
+        true => (*last).to_string(),
+        false => format!("{} and {last}", rest.join(", ")),
     }
 }
 
