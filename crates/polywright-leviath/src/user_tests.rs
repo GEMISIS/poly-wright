@@ -26,7 +26,7 @@ fn updated() -> crate::mock_tests::Reply {
 }
 
 /// A config with Anthropic, OpenRouter and Codex, those in `enabled` set up.
-fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests::Reply {
+fn config(order: &[&str], enabled: &[&str]) -> crate::mock_tests::Reply {
     let rows: Vec<serde_json::Value> = ["anthropic", "openrouter", "codex"]
         .iter()
         .map(|id| {
@@ -34,7 +34,7 @@ fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests:
         })
         .collect();
     data(json!({ "config": {
-        "routing": { "defaultProvider": default, "providerOrder": order },
+        "routing": { "providerOrder": order },
         "providers": rows,
         "gateways": [],
     } }))
@@ -93,10 +93,9 @@ fn serve(rig: &Rig) -> String {
 async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed() {
     let rig = Rig::new(false).await;
     let admin = rig.serve();
-    rig.mock.on("PolywrightUpdateConfig", updated()).on(
-        "PolywrightConfig",
-        config(&[], "anthropic", &["openrouter"]),
-    );
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightConfig", config(&[], &["openrouter"]));
     assert_eq!(
         share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await,
         Ok(PreferenceChange {
@@ -123,12 +122,12 @@ async fn a_shared_key_is_written_through_a_settings_server_that_is_then_closed()
 }
 
 #[tokio::test]
-async fn a_shared_key_goes_after_the_default_the_user_has() {
+async fn a_shared_key_goes_after_the_providers_the_user_has() {
     let rig = Rig::new(false).await;
     let _admin = rig.serve();
     rig.mock.on("PolywrightUpdateConfig", updated()).on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "openrouter"]),
+        config(&["anthropic"], &["anthropic", "openrouter"]),
     );
     assert_eq!(
         share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await,
@@ -150,11 +149,7 @@ async fn letting_specialists_use_a_provider_puts_it_after_the_user_s_own() {
     rig.mock
         .on(
             "PolywrightConfig",
-            config(
-                &["codex"],
-                "anthropic",
-                &["anthropic", "openrouter", "codex"],
-            ),
+            config(&["codex"], &["anthropic", "openrouter", "codex"]),
         )
         .on("PolywrightUpdateConfig", updated());
     assert_eq!(
@@ -181,7 +176,7 @@ async fn withdrawing_a_provider_uses_a_settings_server_of_its_own() {
     rig.mock
         .on(
             "PolywrightConfig",
-            config(&["openrouter", "codex"], "openrouter", &["codex"]),
+            config(&["openrouter", "codex"], &["codex"]),
         )
         .on("PolywrightUpdateConfig", updated());
     let parts = rig.parts(fast());
@@ -202,7 +197,7 @@ async fn the_preference_is_read_without_admin_rights() {
     let reader = rig.serve();
     rig.mock.on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "openrouter"]),
+        config(&["anthropic"], &["anthropic", "openrouter"]),
     );
     assert_eq!(
         read_preference(lev(), &rig.parts(fast()), "openrouter").await,
@@ -215,6 +210,39 @@ async fn the_preference_is_read_without_admin_rights() {
         "{serve}"
     );
     assert!(writes(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_lev_that_still_routes_by_default_provider_is_outdated_and_never_written() {
+    let _t = polywright_testkit::tracing_guard();
+    let mock = crate::mock_tests::Mock::start().await;
+    mock.on(
+        "PolywrightProbe",
+        crate::mock_tests::probe_reply_with_default_provider(),
+    );
+    let spawner = Arc::new(FakeSpawner::default());
+    spawner.healthy();
+    let rig = Rig { mock, spawner };
+    // Where a provider stands is not known: never "left out" or "not set up".
+    let _reader = rig.serve();
+    assert_eq!(
+        read_preference(lev(), &rig.parts(fast()), "openrouter").await,
+        ProviderPreference::Unknown
+    );
+    // A key shared from the user's gesture says to update Leviath, and
+    // nothing is written to its config.
+    let _admin = rig.serve();
+    let shared = share_key(lev(), &rig.parts(fast()), "openrouter", &key()).await;
+    let Err(BackendError::Unavailable(message)) = shared else {
+        panic!("{shared:?}");
+    };
+    assert!(
+        message.contains("Your lev is older than PolyWright needs (its provider routing still has `default_provider`")
+            && message.contains(polywright_core::setup::LEVIATH_UPDATE_REMEDY),
+        "{message}"
+    );
+    assert!(writes(&rig).is_empty());
+    assert!(rig.mock.requests("PolywrightConfig").is_empty());
 }
 
 #[tokio::test]
@@ -254,10 +282,7 @@ async fn providers_and_sign_ins_are_read_in_one_reading_server() {
     let rig = Rig::new(false).await;
     let reader = rig.serve();
     rig.mock
-        .on(
-            "PolywrightConfig",
-            config(&["openrouter"], "anthropic", &["openrouter"]),
-        )
+        .on("PolywrightConfig", config(&["openrouter"], &["openrouter"]))
         .on("PolywrightProviderStates", states(true));
     let ((known, order), states) = read_providers(lev(), &rig.parts(fast()))
         .await
@@ -281,12 +306,10 @@ async fn providers_that_cannot_be_read_are_an_error() {
     // The config reads, but the sign-ins do not.
     let rig = Rig::new(false).await;
     let _reader = rig.serve();
-    rig.mock
-        .on("PolywrightConfig", config(&[], "anthropic", &[]))
-        .on(
-            "PolywrightProviderStates",
-            gql_error("INTERNAL", "no store"),
-        );
+    rig.mock.on("PolywrightConfig", config(&[], &[])).on(
+        "PolywrightProviderStates",
+        gql_error("INTERNAL", "no store"),
+    );
     assert!(read_providers(lev(), &rig.parts(fast())).await.is_err());
 }
 
@@ -318,7 +341,7 @@ async fn a_sign_in_opens_the_browser_then_waits_for_the_grant() {
             "PolywrightProvider",
             data(json!({ "provider": { "enabled": true, "signedIn": true } })),
         )
-        .on("PolywrightConfig", config(&[], "anthropic", &["codex"]))
+        .on("PolywrightConfig", config(&[], &["codex"]))
         .on("PolywrightUpdateConfig", updated());
     let opened = Mutex::new(Vec::new());
     let how = ConnectHow::SignIn {
@@ -383,7 +406,7 @@ async fn a_key_connects_at_once_and_a_refusal_never_repeats_it() {
     let _admin = rig.serve();
     rig.mock.on("PolywrightUpdateConfig", updated()).on(
         "PolywrightConfig",
-        config(&["openrouter"], "anthropic", &["anthropic", "openrouter"]),
+        config(&["openrouter"], &["anthropic", "openrouter"]),
     );
     let how = ConnectHow::ApiKey {
         provider: "openrouter".into(),

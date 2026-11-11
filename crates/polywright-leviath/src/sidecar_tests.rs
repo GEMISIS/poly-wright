@@ -353,6 +353,36 @@ fn a_server_older_than_polywright_needs_is_refused_with_what_it_lacks() {
         ))
     );
     assert!(format!("{:?}", verdict(&old)).contains("Your lev is older than PolyWright needs"));
+    // A routing that still has `defaultProvider`: outdated, said plainly,
+    // beside anything else it lacks.
+    let mut routed = probe(&["graphql"], true, None);
+    routed.types.insert(
+        "RoutingConfigOutput".into(),
+        Some(TypeShape {
+            fields: vec![
+                Named {
+                    name: "providerOrder".into(),
+                },
+                Named {
+                    name: "defaultProvider".into(),
+                },
+            ],
+            input_fields: Vec::new(),
+        }),
+    );
+    let still = "its provider routing still has `default_provider`, which newer Leviath \
+                 replaced with `provider_order` alone";
+    assert_eq!(verdict(&routed), Err(outdated(still)));
+    assert!(!identity_pending(&routed));
+    routed.types.insert("ModelPricingOutput".into(), None);
+    assert_eq!(
+        verdict(&routed),
+        Err(outdated(&format!(
+            "its API lacks ModelPricingOutput.unit; {still}"
+        )))
+    );
+    // Without it, the same server passes.
+    assert_eq!(verdict(&probe(&["graphql"], true, None)), Ok(false));
     // A type the answer left out altogether.
     let mut bare = probe(&["graphql"], true, None);
     bare.types.remove("ConfigOutput");

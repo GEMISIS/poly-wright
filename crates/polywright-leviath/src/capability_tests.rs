@@ -66,7 +66,7 @@ async fn reads_go_to_the_window_s_own_sidecar() {
         .on(
             "PolywrightConfig",
             data(json!({ "config": {
-                "routing": { "defaultProvider": "openai", "providerOrder": [] },
+                "routing": { "providerOrder": ["openai"] },
                 "providers": [{ "id": "openai", "name": "OpenAI", "auth": "API_KEY", "isEnabled": true }],
                 "gateways": [],
             } })),
@@ -257,7 +257,7 @@ async fn nothing_is_asked_of_a_leviath_that_is_not_ready() {
 }
 
 /// A config with Anthropic, OpenRouter and Codex, those in `enabled` set up.
-fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests::Reply {
+fn config(order: &[&str], enabled: &[&str]) -> crate::mock_tests::Reply {
     let rows: Vec<Value> = ["anthropic", "openrouter", "codex"]
         .iter()
         .map(|id| {
@@ -265,7 +265,7 @@ fn config(order: &[&str], default: &str, enabled: &[&str]) -> crate::mock_tests:
         })
         .collect();
     data(json!({ "config": {
-        "routing": { "defaultProvider": default, "providerOrder": order },
+        "routing": { "providerOrder": order },
         "providers": rows,
         "gateways": [],
     } }))
@@ -290,10 +290,7 @@ async fn a_shared_key_fills_an_empty_preference_in_the_same_session() {
     let admin = rig.serve();
     rig.mock
         .on("PolywrightUpdateConfig", updated())
-        .on(
-            "PolywrightConfig",
-            config(&[], "anthropic", &["openrouter"]),
-        )
+        .on("PolywrightConfig", config(&[], &["openrouter"]))
         .on("PolywrightRefreshModels", refreshed());
     let backend = backend(&rig, fast());
     assert_eq!(
@@ -341,7 +338,7 @@ async fn sharing_a_key_reports_each_way_it_can_fail() {
         .on("PolywrightUpdateConfig", updated())
         .on(
             "PolywrightConfig",
-            config(&[], "anthropic", &["anthropic", "openrouter"]),
+            config(&["anthropic"], &["anthropic", "openrouter"]),
         );
     assert_eq!(
         backend.share_key("openrouter".into(), key()).await,
@@ -368,7 +365,7 @@ async fn letting_specialists_use_a_provider_appends_it_through_a_settings_server
     rig.mock
         .on(
             "PolywrightConfig",
-            config(&["anthropic"], "anthropic", &["anthropic", "openrouter"]),
+            config(&["anthropic"], &["anthropic", "openrouter"]),
         )
         .on("PolywrightUpdateConfig", updated());
     let backend = backend(&rig, fast());
@@ -394,7 +391,7 @@ async fn adding_after_a_sign_in_and_signing_out_each_use_a_settings_server() {
     let rig = Rig::new(false).await;
     let filling = rig.serve();
     rig.mock
-        .on("PolywrightConfig", config(&[], "anthropic", &["codex"]))
+        .on("PolywrightConfig", config(&[], &["codex"]))
         .on("PolywrightUpdateConfig", updated())
         .on(
             "PolywrightSignOut",
@@ -878,10 +875,7 @@ async fn a_fresh_leviath_takes_its_first_key_then_starts_its_sidecar() {
     let _sidecar = rig.serve();
     rig.mock
         .on("PolywrightUpdateConfig", updated())
-        .on(
-            "PolywrightConfig",
-            config(&[], "anthropic", &["openrouter"]),
-        )
+        .on("PolywrightConfig", config(&[], &["openrouter"]))
         .on("PolywrightRefreshModels", refreshed());
     let backend = backend(&rig, fast());
     let shared = backend.share_key("openrouter".into(), key()).await;
@@ -905,10 +899,9 @@ async fn a_leviath_that_still_cannot_start_keeps_the_key_without_a_refresh() {
     let _t = polywright_testkit::tracing_guard();
     let rig = fresh(usize::from(u8::MAX)).await;
     let _admin = rig.serve();
-    rig.mock.on("PolywrightUpdateConfig", updated()).on(
-        "PolywrightConfig",
-        config(&[], "anthropic", &["openrouter"]),
-    );
+    rig.mock
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightConfig", config(&[], &["openrouter"]));
     let backend = backend(&rig, fast());
     assert!(backend.share_key("openrouter".into(), key()).await.is_ok());
     assert!(rig.mock.requests("PolywrightRefreshModels").is_empty());
@@ -977,10 +970,7 @@ async fn an_older_lev_refuses_only_what_it_lacks() {
     let _sharing = rig.serve();
     rig.mock
         .on("PolywrightUpdateConfig", updated())
-        .on(
-            "PolywrightConfig",
-            config(&["openrouter"], "openrouter", &["openrouter"]),
-        )
+        .on("PolywrightConfig", config(&["openrouter"], &["openrouter"]))
         .on("PolywrightRefreshModels", refreshed());
     assert!(backend.share_key("openrouter".into(), key()).await.is_ok());
     assert_eq!(rig.mock.requests("PolywrightAdminProbe").len(), asked);
@@ -996,10 +986,7 @@ async fn providers_are_read_on_the_sidecar_when_it_is_up_and_on_a_reader_otherwi
     let rig = fresh(usize::from(u8::MAX)).await;
     let reader = rig.serve();
     rig.mock
-        .on(
-            "PolywrightConfig",
-            config(&["anthropic"], "anthropic", &["openrouter"]),
-        )
+        .on("PolywrightConfig", config(&["anthropic"], &["openrouter"]))
         .on("PolywrightProviderStates", states.clone());
     let short = backend(&rig, fast());
     let ((known, order), read) = short.read_providers().await.expect("read");
@@ -1020,10 +1007,7 @@ async fn providers_are_read_on_the_sidecar_when_it_is_up_and_on_a_reader_otherwi
     let rig = Rig::new(false).await;
     let _sidecar = rig.serve();
     rig.mock
-        .on(
-            "PolywrightConfig",
-            config(&["openrouter"], "openrouter", &["openrouter"]),
-        )
+        .on("PolywrightConfig", config(&["openrouter"], &["openrouter"]))
         .on("PolywrightProviderStates", states);
     let backend = backend(&rig, fast());
     assert!(matches!(
@@ -1039,10 +1023,7 @@ async fn providers_are_read_on_the_sidecar_when_it_is_up_and_on_a_reader_otherwi
         let rig = Rig::new(false).await;
         let _sidecar = rig.serve();
         rig.mock
-            .on(
-                "PolywrightConfig",
-                config(&["openrouter"], "openrouter", &["openrouter"]),
-            )
+            .on("PolywrightConfig", config(&["openrouter"], &["openrouter"]))
             .on(
                 "PolywrightProviderStates",
                 data(json!({ "providers": { "cursor": null, "results": [] } })),

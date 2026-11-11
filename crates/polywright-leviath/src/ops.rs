@@ -11,7 +11,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 /// The readiness probe: the server's capabilities, the daemon behind it, and
-/// the fields of each type [`REQUIRED_FIELDS`] names, each under its own name.
+/// the fields of each type [`REQUIRED_FIELDS`] and [`RETIRED_FIELDS`] name,
+/// each under its own name.
 pub const PROBE: &str = "query PolywrightProbe {
   config { server { apiVersion capabilities } }
   daemon { reachable version build restartAdvised }
@@ -22,6 +23,7 @@ pub const PROBE: &str = "query PolywrightProbe {
   OutputShapeOutput: __type(name: \"OutputShapeOutput\") { fields { name } }
   BlueprintOutput: __type(name: \"BlueprintOutput\") { fields { name } }
   Mutation: __type(name: \"Mutation\") { fields { name } }
+  RoutingConfigOutput: __type(name: \"RoutingConfigOutput\") { fields { name } }
 }";
 
 /// The fields PolyWright reads that the oldest Leviath it works with
@@ -35,6 +37,22 @@ pub const REQUIRED_FIELDS: [(&str, &str); 5] = [
     ("ConfigOutput", "toolCredentials"),
     ("OutputShapeOutput", "validatorTool"),
 ];
+
+/// The fields a Leviath PolyWright works with no longer serves, by type,
+/// each with what it means in words. `RoutingConfigOutput.defaultProvider`
+/// went when Leviath made `provider_order` its one routing setting
+/// (Leviath #1099, #1101): PolyWright adds a provider to an empty order as
+/// the whole order, which an older `lev` reads as overriding its default
+/// provider, so a working default would silently stop serving. PolyWright
+/// runs whichever `lev` the user has (`POLYWRIGHT_LEV`, the running
+/// daemon's, the login shell's), never one it installed, so an older one is
+/// refused as outdated rather than driven with the newer rule.
+pub const RETIRED_FIELDS: [(&str, &str, &str); 1] = [(
+    "RoutingConfigOutput",
+    "defaultProvider",
+    "its provider routing still has `default_provider`, which newer Leviath \
+     replaced with `provider_order` alone",
+)];
 
 /// The fields installing PolyWright's own agents as blueprints needs, by
 /// type: a blueprint's digest and version, and the mutations that install

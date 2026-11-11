@@ -33,13 +33,13 @@ fn rows(enabled: &[&str]) -> Vec<Value> {
         .collect()
 }
 
-fn config(order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]) -> Reply {
+fn config(order: &[&str], enabled: &[&str], gateways: &[&str]) -> Reply {
     let gateways: Vec<Value> = gateways
         .iter()
         .map(|name| json!({ "name": name }))
         .collect();
     data(json!({ "config": {
-        "routing": { "defaultProvider": default, "providerOrder": order },
+        "routing": { "providerOrder": order },
         "providers": rows(enabled),
         "gateways": gateways,
     } }))
@@ -81,7 +81,7 @@ fn added(standing: ProviderPreference, added: &[&str]) -> PreferenceChange {
     }
 }
 
-fn shape(order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]) -> ConfigShape {
+fn shape(order: &[&str], enabled: &[&str], gateways: &[&str]) -> ConfigShape {
     let row = |id: &str| ProviderRow {
         id: id.into(),
         name: id.into(),
@@ -90,7 +90,6 @@ fn shape(order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]) -> 
     };
     ConfigShape {
         routing: Routing {
-            default_provider: default.into(),
             provider_order: names(order),
         },
         providers: PROVIDERS.map(row).to_vec(),
@@ -105,17 +104,17 @@ fn shape(order: &[&str], default: &str, enabled: &[&str], gateways: &[&str]) -> 
 
 // ─── the rule ────────────────────────────────────────────────────────────────
 
-fn after(order: &[&str], default: &str, enabled: &[&str], provider: &str) -> Option<Vec<String>> {
-    appended(&shape(order, default, enabled, &[]), provider)
+fn after(order: &[&str], enabled: &[&str], provider: &str) -> Option<Vec<String>> {
+    appended(&shape(order, enabled, &[]), provider)
 }
 
 #[test]
 fn a_provider_already_anywhere_in_the_order_is_set_up_and_nothing_changes() {
     let enabled = ["openai", "openrouter", "codex"];
     let order = ["openai", "openrouter", "codex"];
-    assert_eq!(after(&order, "anthropic", &enabled, "openrouter"), None);
-    assert_eq!(after(&order, "anthropic", &enabled, "codex"), None);
-    assert_eq!(after(&order, "anthropic", &enabled, "openai"), None);
+    assert_eq!(after(&order, &enabled, "openrouter"), None);
+    assert_eq!(after(&order, &enabled, "codex"), None);
+    assert_eq!(after(&order, &enabled, "openai"), None);
 }
 
 #[test]
@@ -123,7 +122,6 @@ fn a_provider_outside_the_order_goes_last_and_nothing_moves() {
     assert_eq!(
         after(
             &["openai", "codex"],
-            "anthropic",
             &["openai", "codex", "openrouter"],
             "openrouter"
         ),
@@ -131,58 +129,29 @@ fn a_provider_outside_the_order_goes_last_and_nothing_moves() {
     );
     // A best-tier provider still goes last: PolyWright never reorders.
     assert_eq!(
-        after(&["codex"], "codex", &["codex", "openrouter"], "openrouter"),
+        after(&["codex"], &["codex", "openrouter"], "openrouter"),
         Some(names(&["codex", "openrouter"]))
     );
 }
 
 #[test]
-fn an_empty_order_keeps_a_default_that_is_set_up_first() {
+fn an_empty_order_takes_the_provider_alone() {
+    // A fresh home has no provider set up, and nothing is assumed first.
     assert_eq!(
-        after(&[], "anthropic", &["anthropic", "openrouter"], "openrouter"),
-        Some(names(&["anthropic", "openrouter"]))
-    );
-    // A gateway the default names is set up too.
-    assert_eq!(
-        appended(
-            &shape(&[], "acme", &["openrouter"], &["acme"]),
-            "openrouter"
-        ),
-        Some(names(&["acme", "openrouter"]))
-    );
-}
-
-#[test]
-fn an_empty_order_without_a_usable_default_is_the_provider_alone() {
-    // A fresh home names anthropic, with no key for it.
-    assert_eq!(
-        after(&[], "anthropic", &["openrouter"], "openrouter"),
+        after(&[], &["openrouter"], "openrouter"),
         Some(names(&["openrouter"]))
     );
-    // No default at all.
+    // A gateway counts as set up too.
     assert_eq!(
-        after(&[], "", &["openrouter"], "openrouter"),
-        Some(names(&["openrouter"]))
-    );
-}
-
-#[test]
-fn an_empty_order_whose_default_is_this_provider_is_already_set_up() {
-    // Leviath follows the default alone: nothing to write or record.
-    assert_eq!(
-        after(&[], "openrouter", &["openrouter"], "openrouter"),
-        None
-    );
-    assert_eq!(
-        after(&[], "openrouter", &["openrouter", "codex"], "openrouter"),
-        None
+        appended(&shape(&[], &[], &["acme"]), "acme"),
+        Some(names(&["acme"]))
     );
 }
 
 #[test]
 fn a_provider_that_is_not_set_up_is_never_added() {
-    assert_eq!(after(&[], "anthropic", &[], "openrouter"), None);
-    assert_eq!(after(&["openai"], "anthropic", &["openai"], "codex"), None);
+    assert_eq!(after(&[], &[], "openrouter"), None);
+    assert_eq!(after(&["openai"], &["openai"], "codex"), None);
 }
 
 // ─── reading ─────────────────────────────────────────────────────────────────
@@ -192,7 +161,7 @@ async fn where_a_provider_stands_is_read_from_the_config() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "openrouter"], &[]),
+        config(&["anthropic"], &["anthropic", "openrouter"], &[]),
     )
     .on("PolywrightConfig", gql_error("INTERNAL", "no config"));
     assert_eq!(
@@ -210,11 +179,8 @@ async fn where_a_provider_stands_is_read_from_the_config() {
 #[tokio::test]
 async fn a_fresh_home_gets_the_shared_provider_as_its_whole_order() {
     let (mock, client) = server().await;
-    mock.on(
-        "PolywrightConfig",
-        config(&[], "anthropic", &["openrouter"], &[]),
-    )
-    .on("PolywrightUpdateConfig", updated());
+    mock.on("PolywrightConfig", config(&[], &["openrouter"], &[]))
+        .on("PolywrightUpdateConfig", updated());
     let key = Secret::new("sk-secret-123".into());
     assert_eq!(
         share(&client, "openrouter", &key, T).await,
@@ -250,12 +216,9 @@ async fn sharing_reports_what_leviath_refused() {
     );
 
     let (mock, client) = server().await;
-    mock.on(
-        "PolywrightConfig",
-        config(&[], "anthropic", &["openrouter"], &[]),
-    )
-    .on("PolywrightUpdateConfig", updated())
-    .on("PolywrightUpdateConfig", gql_error("BAD_USER_INPUT", "no"));
+    mock.on("PolywrightConfig", config(&[], &["openrouter"], &[]))
+        .on("PolywrightUpdateConfig", updated())
+        .on("PolywrightUpdateConfig", gql_error("BAD_USER_INPUT", "no"));
     assert_eq!(
         share(&client, "openrouter", &key, T).await,
         Err(BackendError::Rejected("no (BAD_USER_INPUT)".into()))
@@ -271,24 +234,9 @@ async fn a_provider_in_the_middle_of_the_order_writes_nothing() {
         "PolywrightConfig",
         config(
             &["openai", "openrouter", "codex"],
-            "anthropic",
             &["openai", "openrouter", "codex"],
             &[],
         ),
-    );
-    assert_eq!(
-        append(&client, "openrouter", T).await,
-        Ok(unchanged(preferred()))
-    );
-    assert!(writes(&mock).is_empty());
-}
-
-#[tokio::test]
-async fn an_empty_order_whose_default_is_the_provider_writes_and_records_nothing() {
-    let (mock, client) = server().await;
-    mock.on(
-        "PolywrightConfig",
-        config(&[], "openrouter", &["anthropic", "openrouter"], &[]),
     );
     assert_eq!(
         append(&client, "openrouter", T).await,
@@ -302,7 +250,7 @@ async fn an_absent_provider_is_appended_last() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&["openai"], "anthropic", &["openai", "openrouter"], &[]),
+        config(&["openai"], &["openai", "openrouter"], &[]),
     )
     .on("PolywrightUpdateConfig", updated());
     assert_eq!(
@@ -316,32 +264,9 @@ async fn an_absent_provider_is_appended_last() {
 }
 
 #[tokio::test]
-async fn an_empty_order_with_a_connected_default_writes_both_and_records_only_ours() {
-    let (mock, client) = server().await;
-    mock.on(
-        "PolywrightConfig",
-        config(&[], "anthropic", &["anthropic", "codex"], &[]),
-    )
-    .on("PolywrightUpdateConfig", updated());
-    assert_eq!(
-        append(&client, "codex", T).await,
-        Ok(added(preferred(), &["codex"])),
-        "the user's default is never recorded as PolyWright's"
-    );
-    assert_eq!(
-        writes(&mock),
-        vec![json!({ "set": { "providerOrder": ["anthropic", "codex"] } })],
-        "the default provider itself is never written"
-    );
-}
-
-#[tokio::test]
 async fn adding_a_provider_that_is_not_set_up_or_refused_changes_nothing() {
     let (mock, client) = server().await;
-    mock.on(
-        "PolywrightConfig",
-        config(&["openai"], "anthropic", &["openai"], &[]),
-    );
+    mock.on("PolywrightConfig", config(&["openai"], &["openai"], &[]));
     assert_eq!(
         append(&client, "openrouter", T).await,
         Ok(unchanged(ProviderPreference::NotSetUp))
@@ -358,7 +283,7 @@ async fn adding_a_provider_that_is_not_set_up_or_refused_changes_nothing() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&["openai"], "anthropic", &["openai", "openrouter"], &[]),
+        config(&["openai"], &["openai", "openrouter"], &[]),
     )
     .on(
         "PolywrightUpdateConfig",
@@ -375,11 +300,8 @@ async fn adding_a_provider_that_is_not_set_up_or_refused_changes_nothing() {
 /// A first provider connected to a fresh home, then a second: each write.
 async fn sequence(first: &str, second: &str) -> Vec<Value> {
     let (mock, client) = server().await;
-    mock.on("PolywrightConfig", config(&[], "anthropic", &[first], &[]))
-        .on(
-            "PolywrightConfig",
-            config(&[first], "anthropic", &[first, second], &[]),
-        )
+    mock.on("PolywrightConfig", config(&[], &[first], &[]))
+        .on("PolywrightConfig", config(&[first], &[first, second], &[]))
         .on("PolywrightUpdateConfig", updated());
     let one = append(&client, first, T).await.expect("first");
     assert_eq!(one, added(preferred(), &[first]));
@@ -410,30 +332,42 @@ async fn a_key_then_a_sign_in_keeps_the_order_they_were_connected_in() {
 // ─── taking a provider back out ──────────────────────────────────────────────
 
 #[test]
-fn a_provider_taken_away_leaves_the_order_and_the_default_stays() {
-    let theirs = shape(&["openai", "codex"], "codex", &["openai"], &[]);
+fn a_provider_taken_away_leaves_the_order_and_nothing_else_moves() {
+    let theirs = shape(&["openai", "codex"], &["openai"], &[]);
     assert_eq!(
         withdrawn(&theirs, "codex"),
         (
             Some(json!({ "set": { "providerOrder": ["openai"] } })),
             true
-        ),
-        "the default provider is never written"
+        )
     );
     // The last entry: the order is left empty.
-    let alone = shape(&["codex"], "anthropic", &[], &[]);
+    let alone = shape(&["codex"], &[], &[]);
     assert_eq!(
         withdrawn(&alone, "codex"),
         (Some(json!({ "set": { "providerOrder": [] } })), true)
     );
     // Not in the order (the user took it out): gone, nothing to write.
-    let outside = shape(&["openai"], "codex", &["openai"], &[]);
+    let outside = shape(&["openai"], &["openai"], &[]);
     assert_eq!(withdrawn(&outside, "codex"), (None, true));
 }
 
 #[test]
+fn a_gateway_is_not_withdrawn_when_an_unrelated_key_is_forgotten() {
+    // PolyWright added both; the OpenRouter key is forgotten.
+    let config = shape(&["acme", "openrouter"], &[], &["acme"]);
+    assert_eq!(
+        withdrawn(&config, "openrouter"),
+        (Some(json!({ "set": { "providerOrder": ["acme"] } })), true),
+        "only the forgotten provider leaves"
+    );
+    // The gateway still serves, so it stays, as it counted when added.
+    assert_eq!(withdrawn(&config, "acme"), (None, false));
+}
+
+#[test]
 fn a_provider_leviath_can_still_use_stays_where_it_is() {
-    let kept = shape(&["openrouter"], "openrouter", &["openrouter"], &[]);
+    let kept = shape(&["openrouter"], &["openrouter"], &[]);
     assert_eq!(withdrawn(&kept, "openrouter"), (None, false));
 }
 
@@ -442,7 +376,7 @@ async fn withdrawing_writes_only_a_change() {
     let (mock, client) = server().await;
     mock.on(
         "PolywrightConfig",
-        config(&["openrouter", "codex"], "openrouter", &["openrouter"], &[]),
+        config(&["openrouter", "codex"], &["openrouter"], &[]),
     )
     .on("PolywrightUpdateConfig", updated());
     assert_eq!(withdraw(&client, "codex", T).await, Ok(true));
@@ -458,14 +392,14 @@ async fn withdrawing_writes_only_a_change() {
     assert!(writes(&mock).is_empty());
     // Nor does a write Leviath refuses go unsaid.
     let (mock, client) = server().await;
-    mock.on("PolywrightConfig", config(&["codex"], "codex", &[], &[]))
+    mock.on("PolywrightConfig", config(&["codex"], &[], &[]))
         .on("PolywrightUpdateConfig", gql_error("INTERNAL", "down"));
     assert!(withdraw(&client, "codex", T).await.is_err());
 }
 
 /// A config where codex signs in, with `enabled` turned on, and Leviath's
 /// sign-ins saying whether codex is signed in.
-fn signing_in(mock: &Mock, order: &[&str], default: &str, enabled: &[&str], signed_in: bool) {
+fn signing_in(mock: &Mock, order: &[&str], enabled: &[&str], signed_in: bool) {
     let rows: Vec<Value> = ["openrouter", "codex"]
         .iter()
         .map(|id| {
@@ -476,7 +410,7 @@ fn signing_in(mock: &Mock, order: &[&str], default: &str, enabled: &[&str], sign
     mock.on(
         "PolywrightConfig",
         data(json!({ "config": {
-            "routing": { "defaultProvider": default, "providerOrder": order },
+            "routing": { "providerOrder": order },
             "providers": rows,
             "gateways": [],
         } })),
@@ -495,16 +429,15 @@ fn signing_in(mock: &Mock, order: &[&str], default: &str, enabled: &[&str], sign
 async fn a_signed_out_sign_in_is_gone_though_leviath_keeps_its_config() {
     // Signing out of ChatGPT, the only entry, leaves the order empty.
     let (mock, client) = server().await;
-    signing_in(&mock, &["codex"], "codex", &["codex"], false);
+    signing_in(&mock, &["codex"], &["codex"], false);
     assert_eq!(withdraw(&client, "codex", T).await, Ok(true));
     assert_eq!(
         writes(&mock),
         vec![json!({ "set": { "providerOrder": [] } })]
     );
-    // A new OpenRouter key then stands alone: the signed-out default
-    // serves nothing, so it is not kept first.
+    // A new OpenRouter key then stands alone.
     let (mock, client) = server().await;
-    signing_in(&mock, &[], "codex", &["openrouter", "codex"], false);
+    signing_in(&mock, &[], &["openrouter", "codex"], false);
     let appended = append(&client, "openrouter", T).await.unwrap();
     assert_eq!(appended.added, names(&["openrouter"]));
     assert_eq!(
@@ -513,15 +446,12 @@ async fn a_signed_out_sign_in_is_gone_though_leviath_keeps_its_config() {
     );
     // Signed in, it is still there: nothing moves.
     let (mock, client) = server().await;
-    signing_in(&mock, &["codex"], "codex", &["codex"], true);
+    signing_in(&mock, &["codex"], &["codex"], true);
     assert_eq!(withdraw(&client, "codex", T).await, Ok(false));
     assert!(writes(&mock).is_empty());
     // The sign-ins cannot be read: the config stands as it is.
     let (mock, client) = server().await;
-    mock.on(
-        "PolywrightConfig",
-        config(&["codex"], "codex", &["codex"], &[]),
-    )
-    .on("PolywrightProviderStates", gql_error("INTERNAL", "down"));
+    mock.on("PolywrightConfig", config(&["codex"], &["codex"], &[]))
+        .on("PolywrightProviderStates", gql_error("INTERNAL", "down"));
     assert_eq!(withdraw(&client, "codex", T).await, Ok(false));
 }

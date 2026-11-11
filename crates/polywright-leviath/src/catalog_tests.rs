@@ -18,9 +18,9 @@ async fn mock() -> (Mock, Client) {
     (mock, client)
 }
 
-fn config_reply(order: &[&str], default: &str) -> Reply {
+fn config_reply(order: &[&str]) -> Reply {
     data(json!({ "config": {
-        "routing": { "defaultProvider": default, "providerOrder": order },
+        "routing": { "providerOrder": order },
         "providers": [
             { "id": "openai", "name": "OpenAI", "auth": "API_KEY", "isEnabled": true },
             { "id": "anthropic", "name": "Anthropic", "auth": "API_KEY", "isEnabled": false },
@@ -56,7 +56,7 @@ fn rejected(text: &str) -> BackendError {
 #[tokio::test]
 async fn models_are_read_page_by_page_and_marked_configured() {
     let (mock, client) = mock().await;
-    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+    mock.on("PolywrightConfig", config_reply(&[]))
         .on(
             "PolywrightModels",
             page(
@@ -121,7 +121,7 @@ async fn a_model_carries_its_context_window_when_leviath_knows_it() {
     offered["maxContextTokens"] = json!(1_000_000);
     let mut offered_zero = catalog_row("google", "veo-lite", false);
     offered_zero["maxContextTokens"] = json!(0);
-    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+    mock.on("PolywrightConfig", config_reply(&[]))
         .on("PolywrightModels", page(None, vec![roomy, zero, unsaid]))
         .on(
             "PolywrightCatalog",
@@ -151,7 +151,7 @@ async fn a_routable_model_carries_its_price() {
     priced["pricing"] = json!({ "inputPerMtok": "0.4", "outputPerMtok": "0" });
     let mut unpriced = row("meta", "muse", &[]);
     unpriced["pricing"] = Value::Null;
-    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+    mock.on("PolywrightConfig", config_reply(&[]))
         .on("PolywrightModels", page(None, vec![priced, unpriced]))
         .on("PolywrightCatalog", catalog_page(None, vec![]));
     let models = models(&client, T).await.expect("models");
@@ -169,7 +169,7 @@ async fn a_routable_model_carries_its_price() {
 #[tokio::test]
 async fn the_catalog_adds_models_on_providers_not_set_up() {
     let (mock, client) = mock().await;
-    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+    mock.on("PolywrightConfig", config_reply(&[]))
         .on(
             "PolywrightModels",
             page(None, vec![row("openai", "gpt", &[])]),
@@ -243,7 +243,7 @@ async fn the_catalog_adds_models_on_providers_not_set_up() {
 async fn a_catalog_that_cannot_be_read_leaves_the_routable_models() {
     let _t = polywright_testkit::tracing_guard();
     let (mock, client) = mock().await;
-    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+    mock.on("PolywrightConfig", config_reply(&[]))
         .on(
             "PolywrightModels",
             page(None, vec![row("openai", "gpt", &[])]),
@@ -256,7 +256,7 @@ async fn a_catalog_that_cannot_be_read_leaves_the_routable_models() {
 #[tokio::test]
 async fn a_catalog_cursor_that_never_ends_stops_after_the_page_cap() {
     let (mock, client) = mock().await;
-    mock.on("PolywrightConfig", config_reply(&[], "openai"))
+    mock.on("PolywrightConfig", config_reply(&[]))
         .on("PolywrightModels", page(None, vec![]))
         .on(
             "PolywrightCatalog",
@@ -513,7 +513,7 @@ async fn mcp_servers_stop_at_the_page_cap_and_report_a_failure() {
 #[tokio::test]
 async fn a_cursor_that_never_ends_stops_after_the_page_cap() {
     let (mock, client) = mock().await;
-    mock.on("PolywrightConfig", config_reply(&[], "")).on(
+    mock.on("PolywrightConfig", config_reply(&[])).on(
         "PolywrightModels",
         page(Some("again"), vec![row("openai", "gpt", &[])]),
     );
@@ -529,7 +529,7 @@ async fn models_fail_when_the_config_or_a_page_cannot_be_read() {
         models(&client, T).await,
         Err(BackendError::Unavailable(_))
     ));
-    mock.on("PolywrightConfig", config_reply(&[], "openai")).on(
+    mock.on("PolywrightConfig", config_reply(&[])).on(
         "PolywrightModels",
         gql_error("BAD_USER_INPUT", "bad cursor"),
     );
@@ -542,10 +542,7 @@ async fn models_fail_when_the_config_or_a_page_cannot_be_read() {
 #[tokio::test]
 async fn providers_list_the_config_s_providers_then_its_gateways() {
     let (mock, client) = mock().await;
-    mock.on(
-        "PolywrightConfig",
-        config_reply(&["anthropic", "openai"], "openai"),
-    );
+    mock.on("PolywrightConfig", config_reply(&["anthropic", "openai"]));
     let (providers, order) = providers(&client, T).await.expect("providers");
     let summary: Vec<(&str, ProviderAuth, bool)> = providers
         .iter()
@@ -567,13 +564,11 @@ async fn providers_list_the_config_s_providers_then_its_gateways() {
 }
 
 #[tokio::test]
-async fn an_empty_provider_order_falls_back_to_the_default_provider() {
+async fn an_empty_provider_order_is_no_provider_set_up() {
     let (mock, client) = mock().await;
-    mock.on("PolywrightConfig", config_reply(&[], "openai"))
-        .on("PolywrightConfig", config_reply(&[], ""));
-    assert_eq!(providers(&client, T).await.expect("first").1, ["openai"]);
+    mock.on("PolywrightConfig", config_reply(&[]));
     assert_eq!(
-        providers(&client, T).await.expect("second").1,
+        providers(&client, T).await.expect("the config").1,
         Vec::<String>::new()
     );
 }

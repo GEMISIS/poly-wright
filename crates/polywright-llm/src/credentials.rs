@@ -560,7 +560,6 @@ fn origin_of(origin: &LeviathOrigin) -> KeyOrigin {
 fn routing(a: &UserCreds) -> RoutingDefaults {
     let defaults = &a.defaults;
     RoutingDefaults {
-        provider: Some(defaults.provider.clone()).filter(|p| !p.is_empty()),
         provider_order: defaults.provider_order.clone(),
         fallback_order: defaults
             .fallback_order

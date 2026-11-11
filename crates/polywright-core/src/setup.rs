@@ -131,12 +131,16 @@ pub const LEVIATH_UPDATE_REMEDY: &str = "Update Leviath from main: in your Levia
 
 /// Where a provider stands in Leviath's provider preference, which decides
 /// what a specialist's bare model name (one with no provider) runs on. The
-/// preference is `provider_order`, or `default_provider` alone when that
-/// order is empty, and a provider outside it never serves a bare name.
+/// preference is `provider_order`, and a provider outside it never serves a
+/// bare name; an empty order means no provider is set up.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum ProviderPreference {
-    /// Not checked yet, or Leviath could not be asked.
+    /// Not checked yet, or Leviath could not be asked. A `lev` too old for
+    /// PolyWright (one that still routes by `default_provider`) is refused
+    /// as outdated before its preference is read, so it reads as this,
+    /// never as left out or not set up, and the setup item says to update
+    /// Leviath.
     #[default]
     Unknown,
     /// Leviath has no key for the provider, or has it turned off: there is
@@ -155,8 +159,7 @@ pub enum ProviderPreference {
 
 impl ProviderPreference {
     /// Where `provider` stands, from every provider Leviath knows and its
-    /// preference, best first (`provider_order`, or the default provider
-    /// alone when that is empty).
+    /// preference, best first (`provider_order`).
     pub fn of(provider: &str, providers: &[ProviderInfo], preference: &[String]) -> Self {
         let set_up = providers
             .iter()

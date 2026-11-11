@@ -39,7 +39,7 @@ pub const CATALOG: &str = "query PolywrightCatalog($after: Cursor) {
 /// routed.
 pub const CONFIG: &str = "query PolywrightConfig {
   config {
-    routing { defaultProvider providerOrder }
+    routing { providerOrder }
     providers { id name auth isEnabled }
     gateways { name }
   }
@@ -389,9 +389,8 @@ pub struct McpServersData {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Routing {
-    /// The provider that decides when the order says nothing.
-    pub default_provider: String,
-    /// The providers allowed to serve a bare name, best first.
+    /// The providers allowed to serve a bare name, best first. Empty means
+    /// no provider is set up.
     pub provider_order: Vec<String>,
 }
 
