@@ -73,9 +73,15 @@ fn the_invitation_is_one_notice_posted_as_setting_up_finishes_and_never_for_one_
     let panelled = setting_up(CreatorMode::NewProject);
     with_panel(&panelled, "board");
     panelled.service.offer_first_step(&home());
+    // The promise is the proposal's alone: under Autonomous autonomy a
+    // plain request is acted on at once, as the live run of 2026-11-11 did.
     assert_eq!(
         notices(&panelled.events()),
-        [format!("{PANEL_BUTTONS} {INVITE}")]
+        [
+            "Each panel's buttons start its agents. Tell me what to make first, or describe the \
+          whole project and I'll propose its first items and tasks for your approval before \
+          anything is created."
+        ]
     );
 
     let existing = setting_up(CreatorMode::ExistingProject);

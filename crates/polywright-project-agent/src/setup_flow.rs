@@ -13,7 +13,9 @@
 //!    so a project with a scaffold has them worked out beside the
 //!    scaffolder, as soon as its model is approved.
 //! 2. **Panels** ([`CreationStep::Panels`]): the panel designer, planning
-//!    from the jobs and the real items (its `jobs` input).
+//!    from the jobs and the real items (its `jobs` input). It waits for
+//!    the agents the proposal names, made or not ([`AWAITING_AGENTS`]):
+//!    the last one's end starts it ([`crate::setup_agents`]).
 //! 3. **Gap review** ([`CreationStep::GapReview`], [`crate::gaps`]).
 //!
 //! A catalog with no job deriver sets projects up as before, panels
@@ -45,6 +47,8 @@ pub(crate) enum Next {
     Review,
     /// Say setting up is over.
     Finish,
+    /// Wait for the agents the proposal names before planning the panels.
+    AwaitAgents,
     /// Wait for a task or the user.
     Wait,
 }
@@ -63,11 +67,21 @@ pub(crate) fn next(record: &CreationRecord) -> Next {
             false => Next::DeriveJobs,
         };
     }
+    // The panels wait for the agents: a button or a status view naming
+    // one still being designed is rejected, since no agent of that name
+    // exists yet. In the live setup run of 2026-11-11 (a Godot scaffold on
+    // OpenRouter) the panel designer started a minute and a half before
+    // the first agent was saved, every agent button it wrote was rejected
+    // ("No agent named composer exists in the project"), and the gap
+    // review then reported a missing button for each of the six agents.
     if pending(CreationStep::Panels) {
-        return Next::Panels;
+        return match record.agents_over() {
+            true => Next::Panels,
+            false => Next::AwaitAgents,
+        };
     }
-    // The gap review waits for the agents: one still being designed would
-    // have no panel planned for it ([`crate::setup_agents`]).
+    // The gap review waits for the agents too: one still being designed
+    // (tried again after the panels) would have no panel planned for it.
     if pending(CreationStep::GapReview) {
         return match record.agents_over() {
             true => Next::Review,
@@ -86,6 +100,10 @@ pub(crate) const JOBS_TASK_TEXT: &str = "List the jobs that recur in this projec
 pub(crate) const FROM_JOBS: &str = "Plan the panels from `jobs`, the jobs that recur in this \
     project and its real items, not from the description: every job that needs a panel gets \
     one, and each panel's editors bind to the real items.";
+
+/// What the Panels step says while it waits for the agents the proposal
+/// names.
+pub(crate) const AWAITING_AGENTS: &str = "Waiting for the agents to be made";
 
 /// The Jobs step's failure when no jobs came back.
 pub(crate) const NO_JOBS: &str = "The job deriver didn't hand back the project's jobs, so the \
@@ -123,7 +141,19 @@ impl Service {
             Next::Panels => self.panels_from_jobs(&home, &record),
             Next::Review => self.review_gaps(&home, &record),
             Next::Finish => self.finish_creation(home),
+            Next::AwaitAgents => self.await_agents(&record),
             Next::Wait => {}
+        }
+    }
+
+    /// Say on the Panels step that it waits for the agents, once.
+    fn await_agents(&self, record: &CreationRecord) {
+        let said = record.step(CreationStep::Panels).is_some_and(|known| {
+            known.state == StepState::Pending && known.detail.as_deref() == Some(AWAITING_AGENTS)
+        });
+        if !said {
+            let detail = Some(AWAITING_AGENTS.to_string());
+            self.progress(CreationStep::Panels, StepState::Pending, detail);
         }
     }
 

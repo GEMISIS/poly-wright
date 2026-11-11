@@ -62,9 +62,12 @@ use crate::turn::conversation;
 pub(crate) const PANEL_BUTTONS: &str = "Each panel's buttons start its agents.";
 
 /// The invitation a new project gets once it is set up, after
-/// [`PANEL_BUTTONS`] when it has panels.
+/// [`PANEL_BUTTONS`] when it has panels. Only the proposal waits for the
+/// user's approval: under Autonomous autonomy a plain request is acted on
+/// at once (in the live run of 2026-11-11 the Project Agent saved a tile
+/// set and started its draw), so the invitation promises nothing more.
 pub(crate) const INVITE: &str = "Tell me what to make first, or describe the whole project and \
-    I'll propose its first items and tasks for your approval; nothing is created until you say so.";
+    I'll propose its first items and tasks for your approval before anything is created.";
 
 /// Why a tool that creates, changes or starts something is refused while a
 /// structure is proposed.

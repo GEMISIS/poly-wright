@@ -84,6 +84,17 @@ fn unit(mut rig: Rig, record: Option<CreationRecord>) -> Unit {
     unit
 }
 
+/// [`unit`], with the panel designer in its catalog.
+fn with_panel_designer(record: CreationRecord) -> Unit {
+    let mut rig = Rig::new(Vec::new());
+    rig.catalog = jobs_catalog();
+    let unit = super::designer::with_designer(rig).unit();
+    unit.service.begin_record(record);
+    let fresh = unit.service.fresh(&home(), ConversationKind::ProjectAgent);
+    unit.service.state().conversations.insert(home(), fresh);
+    unit
+}
+
 /// The news of each step among `events`, in order.
 fn steps(events: &[Event]) -> Vec<(CreationStep, StepState)> {
     events
@@ -180,6 +191,57 @@ fn every_step_that_cannot_start_says_so_and_setting_up_still_ends() {
     assert!(failed(CreationStep::Jobs));
     assert!(failed(CreationStep::Panels));
     assert!(steps(&seen).contains(&(CreationStep::GapReview, StepState::Skipped)));
+}
+
+#[test]
+fn the_panels_wait_for_the_agents_and_the_last_one_s_end_starts_them() {
+    use crate::setup_flow::AWAITING_AGENTS;
+    use polywright_core::creation::{AgentOutcome, SetupAgent};
+    // In the live run of 2026-11-11 the panel designer started before any
+    // agent was saved, and every agent button it wrote was rejected.
+    let done = [
+        CreationStep::SaveConfig,
+        CreationStep::Scaffold,
+        CreationStep::Jobs,
+    ];
+    let panels = |events: &[Event]| -> Vec<StepState> {
+        steps(events)
+            .into_iter()
+            .filter(|(step, _)| *step == CreationStep::Panels)
+            .map(|(_, state)| state)
+            .collect()
+    };
+    let ends = [
+        AgentOutcome::Made,
+        AgentOutcome::Failed("its design failed".to_string()),
+    ];
+    for end in ends {
+        let mut designing = record(CreatorMode::NewProject, &done);
+        designing.agents.insert(
+            "composer".to_string(),
+            SetupAgent {
+                name: "Composer".to_string(),
+                proposal: serde_json::Value::Null,
+                outcome: AgentOutcome::Designing,
+            },
+        );
+        let unit = with_panel_designer(designing);
+        unit.service.advance_setup();
+        // Carrying on again while it waits says nothing more.
+        unit.service.advance_setup();
+        assert_eq!(panels(&unit.events()), [StepState::Pending], "{end:?}");
+        let kept = unit.service.creation_record().unwrap();
+        let step = kept.step(CreationStep::Panels).unwrap();
+        assert_eq!(step.detail.as_deref(), Some(AWAITING_AGENTS));
+        // The last agent's end, made or not, starts the panel designer.
+        unit.service.agent_came_out("composer", end.clone());
+        let news = panels(&unit.events());
+        assert_eq!(news, [StepState::Running], "{end:?}");
+    }
+    // With no agents in the proposal, the panels start at once.
+    let unit = with_panel_designer(record(CreatorMode::NewProject, &done));
+    unit.service.advance_setup();
+    assert_eq!(panels(&unit.events()), [StepState::Running]);
 }
 
 #[test]

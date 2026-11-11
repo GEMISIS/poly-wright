@@ -47,7 +47,7 @@ fn a_project_goes_jobs_then_panels_then_review_whether_new_or_not() {
 }
 
 #[test]
-fn the_gap_review_waits_for_an_agent_still_designed() {
+fn the_panels_and_the_gap_review_wait_for_an_agent_still_designed() {
     use polywright_core::creation::{AgentOutcome, SetupAgent};
     let mut waiting = record(
         CreatorMode::NewProject,
@@ -62,6 +62,15 @@ fn the_gap_review_waits_for_an_agent_still_designed() {
         },
     );
     assert_eq!(next(&waiting), Next::Wait);
+    // The panels wait for it too, and for nothing once it is over, made
+    // or not.
+    waiting
+        .steps
+        .retain(|known| known.step != CreationStep::Panels);
+    assert_eq!(next(&waiting), Next::AwaitAgents);
+    let composer = waiting.agents.get_mut("composer").unwrap();
+    composer.outcome = AgentOutcome::Failed("its design failed".to_string());
+    assert_eq!(next(&waiting), Next::Panels);
 }
 
 #[test]

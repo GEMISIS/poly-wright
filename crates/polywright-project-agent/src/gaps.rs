@@ -49,6 +49,11 @@
 //!   map wider or higher than its level says, is a gap
 //!   ([`crate::layouts`]).
 //!
+//! The review comes after the panels, and the panels after the agents the
+//! proposal names, made or not ([`crate::setup_flow`]): a button naming an
+//! agent not saved yet is rejected, so a review of panels planned before
+//! the agents would report a gap for each one.
+//!
 //! The check is exact, so it needs no model: the judgement is the
 //! designer's plan's, which the gaps go back to once ([`GAP_TASK`]), asked
 //! only for new panels that close them. Only a job no panel was planned
