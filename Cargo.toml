@@ -251,17 +251,20 @@ apollo-compiler = "1"
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
 # release carries them; deny.toml allows this one git source. At 41492f8f
-# for Leviath #1106, which times each subscription event on its own clock:
-# before it, every event of a run watcher's subscription older than 30 s
-# that had to wait at all came back as REQUEST_TIMEOUT (six watchers at
-# once in the live run of 2026-11-11), and for #1107, which exports the
-# stream usage merge as `TokenUsage::merged` so PolyWright prices its own
-# calls with Leviath's rule instead of a copy. It keeps #1103, which holds a
-# stage's system prompt still so its conversation is read back from the
-# provider's cache instead of written again on every call, and #1099/#1101,
-# which retired `default_provider`: PolyWright relies on `provider_order`
-# being the one routing setting, with an empty order meaning no provider is
-# set up.
+# for Leviath #1107, which exports the stream usage merge as
+# `TokenUsage::merged`, so PolyWright prices its own calls with Leviath's
+# rule instead of a copy; and so PolyWright is built and tested against the
+# Leviath whose `lev serve` has #1106, which times each subscription event
+# on its own clock (before it, any event of a subscription older than 30 s
+# that had to wait came back as REQUEST_TIMEOUT: six run watchers at once in
+# the live run of 2026-11-11). #1106 is in `leviath-cli`, which PolyWright
+# does not link: it reaches a user through their own `lev`, not through
+# this pin, and PolyWright does not check today whether that `lev` was built
+# at or after this revision. It keeps #1103, which holds a stage's system
+# prompt still so its conversation is read back from the provider's cache
+# instead of written again on every call, and #1099/#1101, which retired
+# `default_provider`: PolyWright relies on `provider_order` being the one
+# routing setting, with an empty order meaning no provider is set up.
 leviath-core ={ git = "https://github.com/GEMISIS/leviath", rev = "41492f8fdbffcc21fbaed8176a587e8b963b32dc" }
 # Leviath's region kinds (polywright-project-agent), and its spawn-time
 # resolver, which polywright-leviath runs in process behind `offline-check`

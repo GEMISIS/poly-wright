@@ -154,10 +154,15 @@ impl Turn {
             self.reasoning = chunk.reasoning;
         }
         if let Some(tokens) = chunk.tokens {
-            self.call = Some(match self.call.take() {
-                Some(call) => call.merged(tokens),
-                None => tokens,
-            });
+            // Every chunk, the first included, folds onto an empty usage
+            // as Leviath's `collect_stream` folds a stream's: a chunk whose
+            // total disagrees with its parts is reconciled the same way.
+            self.call = Some(
+                self.call
+                    .take()
+                    .unwrap_or_else(|| TokenUsage::new(0, 0, 0, 0))
+                    .merged(tokens),
+            );
         }
         if chunk.finish_reason.is_some() {
             self.finish = chunk.finish_reason;

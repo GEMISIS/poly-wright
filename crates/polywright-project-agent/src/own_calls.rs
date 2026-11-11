@@ -109,19 +109,32 @@ impl Calls {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Change the ledger with `change`, owing a save and `news` of it, both
-    /// under its lock so they keep the order of the changes.
+    /// Run `with` on the ledger and queue the news it gives, owing a save
+    /// when `save` says so, all under one hold of the ledger's lock: the
+    /// queue then keeps the order the ledger changed in, and news read from
+    /// the ledger is never queued behind a change it does not carry. The
+    /// ledger's lock is taken before the queue's, as [`Service::owed`]
+    /// takes them.
+    fn queued<T>(&self, save: bool, with: impl FnOnce(&mut CallLedger) -> (T, Option<Event>)) -> T {
+        let mut held = self.ledger.lock();
+        let (out, news) = with(&mut held);
+        let mut pending = self.pending();
+        pending.save |= save;
+        pending.news.extend(news);
+        out
+    }
+
+    /// Change the ledger with `change`, owing a save and `news` of it.
     fn change<T>(
         &self,
         change: impl FnOnce(&mut CallLedger) -> T,
         news: impl FnOnce(&T) -> Option<Event>,
     ) -> T {
-        let mut held = self.ledger.lock();
-        let changed = change(&mut held);
-        let mut pending = self.pending();
-        pending.save = true;
-        pending.news.extend(news(&changed));
-        changed
+        self.queued(true, |ledger| {
+            let changed = change(ledger);
+            let news = news(&changed);
+            (changed, news)
+        })
     }
 }
 
@@ -140,19 +153,15 @@ impl Service {
 
     /// Tell the UI what the project's own calls have cost, whole.
     ///
-    /// The ledger is read and its news queued under one hold of its lock,
-    /// as [`Calls::change`] queues a change's: read in one hold and queued
-    /// in another, a call counted between them would be followed in the
-    /// queue by the older whole ledger, and the UI would show that line
-    /// stale until the next call. No save is owed, since nothing changed.
+    /// Read and queued under one hold of the ledger's lock
+    /// ([`Calls::queued`]): read in one hold and queued in another, a call
+    /// counted between them would be followed in the queue by the older
+    /// whole ledger, and the UI would show that line stale until the next
+    /// call. No save is owed, since nothing changed.
     pub(crate) fn say_ledger(&self) {
-        {
-            let held = self.calls.ledger.lock();
-            self.calls
-                .pending()
-                .news
-                .push_back(Event::CallsSpent(held.clone()));
-        }
+        self.calls.queued(false, |ledger| {
+            ((), Some(Event::CallsSpent(ledger.clone())))
+        });
         self.drain_calls();
     }
 

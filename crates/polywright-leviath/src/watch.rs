@@ -155,6 +155,22 @@ enum Step {
     Stream,
 }
 
+/// What the watcher's warning says of a `next` payload that gave no frame.
+///
+/// An event Leviath answered with an error is not a frame that could not
+/// be read, so the two say what they are: in the live run of 2026-11-11 six
+/// watchers logged a `REQUEST_TIMEOUT` as an unreadable frame at once. With
+/// a `lev` at or after Leviath #1106 that code means one event took longer
+/// than the limit to resolve; with an older one it is the subscription's
+/// age (any event that had to wait once the subscription was 30 s old).
+/// PolyWright does not check today which of the two it runs.
+fn lost_frame_words(error: &GqlError) -> &'static str {
+    match error {
+        GqlError::Graphql { .. } => "Leviath answered an event with an error; reading the run",
+        _ => "an unreadable frame from Leviath; reading the run",
+    }
+}
+
 /// Follows one task's run and reports it on the task's sink.
 pub struct Watcher {
     sidecar: Arc<Sidecar>,
@@ -397,19 +413,16 @@ impl Watcher {
                 self.emit(out);
                 next
             }
-            // Leviath answered this event with an error, which is not a
-            // frame that could not be read, so the two say what they are;
-            // reading the run makes either good. Since Leviath #1106 each
-            // event of a subscription has its own deadline, so a
-            // REQUEST_TIMEOUT here means that one event took longer than
-            // the limit to resolve (before it, six watchers logged one at
-            // once in the live run of 2026-11-11, misnamed as unreadable).
-            Err(error @ GqlError::Graphql { .. }) => {
-                tracing::warn!(%error, "Leviath answered an event with an error; reading the run");
-                Next::Reread
-            }
+            // Either way the frame is lost for good: the payload has no
+            // usable `data`, so how far the stream got does not move and no
+            // replay brings it back. Reading the run makes good the run's
+            // own state, and only it; resyncing reads the tree and the tool
+            // each live run is in at once, which a lost tool frame leaves
+            // stale. The two read different things, so neither repeats the
+            // other.
             Err(error) => {
-                tracing::warn!(%error, "an unreadable frame from Leviath; reading the run");
+                tracing::warn!(%error, "{}", lost_frame_words(&error));
+                self.resynced();
                 Next::Reread
             }
         }
