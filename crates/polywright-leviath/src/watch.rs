@@ -421,7 +421,8 @@ impl Watcher {
             // stale. The two read different things, so neither repeats the
             // other.
             Err(error) => {
-                tracing::warn!(%error, "{}", lost_frame_words(&error));
+                let words = lost_frame_words(&error);
+                tracing::warn!(%error, "{words}");
                 self.resynced();
                 Next::Reread
             }
