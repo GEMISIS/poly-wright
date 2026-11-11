@@ -66,7 +66,7 @@ mod workers;
 mod ws;
 
 use crate::askers::Askers;
-use crate::gql::{Client, backend_error, decode};
+use crate::gql::{Client, GqlError, backend_error, decode};
 use crate::inputs::{answer_write, spawn_request};
 use crate::ops::{ANSWER, AnswerData, CANCEL, SPAWN, SpawnData, SpawnOutcome};
 use crate::sidecar::{Ctx, Live, Phase, Sidecar};
@@ -474,7 +474,7 @@ impl LeviathBackend {
                 Err(error) if error.is_uncertain() && tries < SPAWN_TRIES => {
                     tracing::warn!(%error, "Leviath did not confirm a spawn; sending it again");
                 }
-                Err(error) => return Err(backend_error(error)),
+                Err(error) => return Err(spawn_error(error)),
             }
         }
     }
@@ -519,6 +519,30 @@ struct Spawned {
     warnings: Vec<String>,
 }
 
+/// The codes Leviath answers a `spawnRun` with that prove no run started:
+/// `BAD_USER_INPUT`, the document or its input refused before a resolver
+/// ran. The others a spawn can be answered with (`DAEMON_UNAVAILABLE`,
+/// `DAEMON_INCOMPATIBLE`, `INTERNAL`) are server errors, and
+/// [`gql::SPAWN_OUTCOME_UNKNOWN`] says outright that it is not known.
+const SPAWN_REFUSALS: [&str; 1] = ["BAD_USER_INPUT"];
+
+/// The error a spawn that failed as `error` becomes: as any request's,
+/// but a refusal whose code is not one that proves no run started
+/// ([`SPAWN_REFUSALS`]) is [`BackendError::Unclear`], so a code Leviath
+/// adds later is never taken for a known nothing.
+fn spawn_error(error: GqlError) -> BackendError {
+    let proves = matches!(&error, GqlError::Graphql { code, .. }
+        if SPAWN_REFUSALS.contains(&code.as_str()));
+    match backend_error(error) {
+        BackendError::Rejected(text) if !proves => BackendError::Unclear(text),
+        other => other,
+    }
+}
+
+/// Where Leviath refuses a spawn whose idempotency key is held by another
+/// request's run, or start: a run may hold it.
+const KEY_PATH: &str = "delivery.idempotency";
+
 /// The run in a spawn's answer, or why it was refused.
 fn accepted(data: serde_json::Value) -> Result<Spawned, BackendError> {
     let spawned: SpawnData = decode(data).map_err(backend_error)?;
@@ -538,12 +562,11 @@ fn accepted(data: serde_json::Value) -> Result<Spawned, BackendError> {
             // A blueprint Leviath could not load (not installed, pinned to
             // another revision, invalid) is refused at `source.blueprint`,
             // and nothing past it is checked.
-            let named = issues
-                .iter()
-                .any(|issue| issue.path.starts_with(BLUEPRINT_SOURCE));
-            Err(match named {
-                true => BackendError::Blueprint(why),
-                false => BackendError::Rejected(why),
+            let at = |place: &str| issues.iter().any(|issue| issue.path.starts_with(place));
+            Err(match (at(BLUEPRINT_SOURCE), at(KEY_PATH)) {
+                (_, true) => BackendError::Unclear(why),
+                (true, false) => BackendError::Blueprint(why),
+                (false, false) => BackendError::Rejected(why),
             })
         }
     }

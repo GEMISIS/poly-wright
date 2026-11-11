@@ -323,5 +323,6 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     }
 }

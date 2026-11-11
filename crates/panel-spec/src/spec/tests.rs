@@ -11,6 +11,17 @@ fn layout(value: Value) -> Result<Layout, String> {
 }
 
 #[test]
+fn only_an_agent_button_starts_an_agent() {
+    let mut button = PackRef::new("ctl.invoke");
+    assert_eq!(button.started_agent(), None, "names none");
+    button.params.insert("agent".into(), json!("composer"));
+    assert_eq!(button.started_agent(), Some("composer"));
+    let mut run = PackRef::new("ctl.run");
+    run.params.insert("agent".into(), json!("composer"));
+    assert_eq!(run.started_agent(), None);
+}
+
+#[test]
 fn layout_forms_round_trip() {
     for value in [
         json!("main"),

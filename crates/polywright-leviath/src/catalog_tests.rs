@@ -1085,7 +1085,11 @@ fn a_key_is_masked_out_of_every_kind_of_error() {
         ),
         (
             BackendError::Blueprint(said.into()),
-            BackendError::Blueprint(masked),
+            BackendError::Blueprint(masked.clone()),
+        ),
+        (
+            BackendError::Unclear(said.into()),
+            BackendError::Unclear(masked),
         ),
         (
             BackendError::Outdated {

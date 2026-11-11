@@ -546,6 +546,9 @@ fn stopping_a_task_while_its_agent_is_read_ends_it_unstarted() {
     let ended = record_when(&mut h, &task, &|r| r.status.is_terminal());
     assert_eq!(ended.status, TaskStatus::Cancelled);
     assert!(h.rig.backend.started().is_empty());
+    // Nothing was sent: it is known to have cost nothing.
+    assert!(ended.never_launched);
+    assert_eq!(ended.run_spend(), polywright_core::agents::Spend::default());
     assert!(blueprint_writes(&h).is_empty(), "nothing installed for it");
     h.stop();
 }

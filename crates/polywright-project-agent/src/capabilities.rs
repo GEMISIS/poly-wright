@@ -991,7 +991,8 @@ pub(crate) fn plain(error: &BackendError) -> String {
     match error {
         BackendError::Rejected(why)
         | BackendError::NotFound(why)
-        | BackendError::Blueprint(why) => why.clone(),
+        | BackendError::Blueprint(why)
+        | BackendError::Unclear(why) => why.clone(),
         BackendError::Outdated { needs } => {
             polywright_core::provider_commands::outdated_message(needs)
         }

@@ -615,6 +615,7 @@ fn running(
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     };
     unit.service.state().tasks.insert(
         task.clone(),

@@ -396,6 +396,87 @@ async fn each_run_a_task_starts_is_spawned_under_its_own_key() {
     assert_ne!(keys[0], keys[1]);
 }
 
+/// Leviath answers a spawn past its own deadline with
+/// `SPAWN_OUTCOME_UNKNOWN`: its run may have started, so the spawn is sent
+/// again under its key, and one never confirmed fails as a lost answer.
+#[tokio::test]
+async fn a_spawn_whose_outcome_leviath_does_not_know_is_sent_again_under_its_key() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let first = backend(&rig);
+    let unknown = || {
+        gql_error(
+            gql::SPAWN_OUTCOME_UNKNOWN,
+            "spawnRun took longer than 330 s",
+        )
+    };
+    rig.mock
+        .on("PolywrightSpawn", unknown())
+        .on("PolywrightSpawn", spawned("r9"))
+        .on("PolywrightRun", run_reply(run("r9", "COMPLETE")))
+        .on("PolywrightResult", result_reply("r9", "COMPLETE", "Did it"));
+    let (sink, events) = recorder();
+    first.start(request("t1"), sink).await.expect("sent again");
+    assert_eq!(wait_finished(&events).await[0], accepted("t1", "r9"));
+    let sent = rig.mock.requests("PolywrightSpawn");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].variables, sent[1].variables, "the same key");
+
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let again = backend(&rig);
+    rig.mock.on("PolywrightSpawn", unknown());
+    let error = again
+        .start(request("t1"), recorder().0)
+        .await
+        .expect_err("never confirmed");
+    assert!(matches!(error, BackendError::Transport(_)), "{error:?}");
+    assert!(!error.refused_start());
+    assert_eq!(
+        rig.mock.requests("PolywrightSpawn").len(),
+        SPAWN_TRIES as usize
+    );
+}
+
+/// Only a refusal that proves nothing started is one: a code PolyWright
+/// does not know, and a refusal of the spawn's key, which a run may hold,
+/// keep their words but not that claim.
+#[tokio::test]
+async fn a_spawn_refused_in_a_way_that_proves_nothing_is_not_known_to_have_started_nothing() {
+    let rig = Rig::new(false).await;
+    let _serve = rig.serve();
+    let backend = backend(&rig);
+    rig.mock
+        .on("PolywrightSpawn", gql_error("SOMETHING_NEW", "maybe"))
+        .on(
+            "PolywrightSpawn",
+            data(json!({ "spawnRun": {
+                "__typename": "SpawnRejectedOutput",
+                "issues": [{
+                    "path": "delivery.idempotency_key", "code": "CONFLICT",
+                    "message": "held by run 'r1'", "hint": null,
+                }],
+            } })),
+        );
+    let unknown = backend.start(request("t1"), recorder().0).await;
+    assert_eq!(
+        unknown,
+        Err(BackendError::Unclear("maybe (SOMETHING_NEW)".into()))
+    );
+    let held = backend.start(request("t1"), recorder().0).await;
+    assert_eq!(
+        held,
+        Err(BackendError::Unclear(
+            "delivery.idempotency_key: held by run 'r1'".into()
+        ))
+    );
+    for error in [unknown, held] {
+        assert!(!error.unwrap_err().refused_start());
+    }
+    // Neither is sent again: neither is a lost answer.
+    assert_eq!(rig.mock.requests("PolywrightSpawn").len(), 2);
+}
+
 #[tokio::test]
 async fn a_spawn_lost_every_time_fails_as_transport() {
     let rig = Rig::new(false).await;

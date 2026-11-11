@@ -90,6 +90,7 @@ fn a_failure_says_what_to_do() {
             BackendError::Blueprint("No such revision".to_string()),
             "No such revision",
         ),
+        (BackendError::Unclear("Held".to_string()), "Held"),
     ] {
         assert_eq!(plain(&error), text);
     }

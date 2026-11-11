@@ -708,6 +708,7 @@ pub fn mask(error: BackendError, key: Option<&Secret>) -> BackendError {
         BackendError::NotFound(text) => BackendError::NotFound(hide(text)),
         BackendError::Transport(text) => BackendError::Transport(hide(text)),
         BackendError::Blueprint(text) => BackendError::Blueprint(hide(text)),
+        BackendError::Unclear(text) => BackendError::Unclear(hide(text)),
         outdated @ BackendError::Outdated { .. } => outdated,
     }
 }

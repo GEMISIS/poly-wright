@@ -6,7 +6,7 @@ use polywright_backend::tools::{ProposedItem, ProposedPanel, ProposedTask};
 use polywright_core::conversation::CreatorMode;
 use polywright_core::creation::CreationRecord;
 use polywright_core::panel;
-use polywright_core::store::{ItemStore, TranscriptRecord};
+use polywright_core::store::{ItemStore, StateStore, TranscriptRecord};
 use polywright_core::worker::Event;
 
 use super::*;
@@ -69,18 +69,18 @@ fn the_invitation_is_one_notice_posted_as_setting_up_finishes_and_never_for_one_
             text: INVITE.to_string(),
             tone: NoticeTone::Success,
         })));
-    // With panels, it starts with their buttons.
+    // With a panel whose button starts an agent, it starts with the buttons.
     let panelled = setting_up(CreatorMode::NewProject);
-    with_panel(&panelled, "board");
+    with_button(&panelled, "board", &builtin());
     panelled.service.offer_first_step(&home());
     // The promise is the proposal's alone: under Autonomous autonomy a
     // plain request is acted on at once, as the live run of 2026-11-11 did.
     assert_eq!(
         notices(&panelled.events()),
         [
-            "Each panel's buttons start its agents. Tell me what to make first, or describe the \
-          whole project and I'll propose its first items and tasks for your approval before \
-          anything is created."
+            "Your panels' agent buttons start their agents. Tell me what to make first, or \
+          describe the whole project and I'll propose its first items and tasks for your \
+          approval before anything is created."
         ]
     );
 
@@ -108,6 +108,135 @@ fn the_invitation_is_one_notice_posted_as_setting_up_finishes_and_never_for_one_
     let unrecorded = Rig::new(Vec::new()).unit();
     unrecorded.service.offer_first_step(&home());
     assert!(unrecorded.events().is_empty());
+}
+
+/// A built-in agent's id.
+fn builtin() -> String {
+    polywright_agents::catalog().specialists[0].id.clone()
+}
+
+/// Write the panel `id` into `unit`'s project, kept in `storage`, with a
+/// button that starts `agent`.
+fn with_button_in(unit: &Unit, storage: panel::PanelStorage, id: &str, agent: &str) {
+    let path = panel::panel_path(&unit.rig.project.root, storage, id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let text = format!(
+        "panel_id: {id}\ntitle: {id}\nlayout: main\ncomponents:\n  - slot: main\n    \
+         component: view.table\n    bind: {{ items: [task] }}\n    controllers:\n      - \
+         {{ pack: ctl.invoke, agent: {agent}, prompt: Go, label: Go }}\n"
+    );
+    std::fs::write(path, text).unwrap();
+}
+
+/// [`with_button_in`], committed.
+fn with_button(unit: &Unit, id: &str, agent: &str) {
+    with_button_in(unit, panel::PanelStorage::Committed, id, agent);
+}
+
+/// Note that setting `unit`'s project up could not make the Composer.
+fn composer_failed(unit: &Unit) {
+    unit.service.change_record(&mut |record| {
+        let agent = polywright_core::creation::SetupAgent {
+            name: "Composer".to_string(),
+            proposal: serde_json::Value::Null,
+            outcome: polywright_core::creation::AgentOutcome::Failed("refused".to_string()),
+        };
+        record.agents.insert("composer".to_string(), agent);
+    });
+}
+
+/// The invitation `unit` posts once setting up is over, and its tone.
+fn invited(unit: &Unit) -> (String, NoticeTone) {
+    unit.service.offer_first_step(&home());
+    let said: Vec<(String, NoticeTone)> = unit
+        .events()
+        .iter()
+        .filter_map(|event| match event {
+            Event::MessageAdded { message, .. } => match &message.content {
+                MessageContent::Notice { text, tone } => Some((text.clone(), *tone)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    said[0].clone()
+}
+
+/// The invitation `unit` posts, said as a success.
+fn invited_ok(unit: &Unit) -> String {
+    let (text, tone) = invited(unit);
+    assert_eq!(tone, NoticeTone::Success, "{text}");
+    text
+}
+
+#[test]
+fn the_invitation_promises_only_buttons_that_are_there() {
+    // The live run of 2026-11-11: no agent was made, five of six panels had
+    // no agent button, and the invitation began "Each panel's buttons
+    // start its agents."
+    // No panels: the invitation alone.
+    let bare = setting_up(CreatorMode::NewProject);
+    assert_eq!(invited_ok(&bare), INVITE);
+    // Panels with no agent button, or one that does not read as a panel:
+    // nothing is said of buttons.
+    let buttonless = setting_up(CreatorMode::NewProject);
+    with_panel(&buttonless, "board");
+    let broken = panel::panel_path(
+        &buttonless.rig.project.root,
+        panel::PanelStorage::Committed,
+        "broken",
+    );
+    std::fs::write(broken, "panel_id: broken\ncomponents: 3\n").unwrap();
+    assert_eq!(invited_ok(&buttonless), INVITE);
+    // A button naming an agent there is none of starts nothing, and then
+    // the others' are not spoken of either.
+    let dead = setting_up(CreatorMode::NewProject);
+    with_button(&dead, "music", "composer");
+    assert_eq!(invited_ok(&dead), INVITE);
+    let mixed = setting_up(CreatorMode::NewProject);
+    with_button(&mixed, "board", &builtin());
+    with_button(&mixed, "music", "composer");
+    assert_eq!(invited_ok(&mixed), INVITE);
+    // Every button starting an agent the project has, its own or a
+    // built-in, kept with the panels or locally: the buttons are said.
+    let own = setting_up(CreatorMode::NewProject);
+    with_button(&own, "board", &builtin());
+    with_button_in(&own, panel::PanelStorage::Local, "music", "composer");
+    let composer = crate::tests::routing::mine("composer", Vec::new(), false);
+    own.rig.store.inner.save_specialist(&composer).unwrap();
+    assert_eq!(invited_ok(&own), format!("{PANEL_BUTTONS} {INVITE}"));
+}
+
+#[test]
+fn after_failed_agents_the_invitation_says_only_what_the_set_up_notice_did_not() {
+    // Which agents could not be made, and Try again, the set-up notice just
+    // before it says. With jobs to compare against, a made agent brings the
+    // offer to update the panels, and that is said, as a warning.
+    let jobs = polywright_core::jobs::Jobs::default();
+    let failed = setting_up(CreatorMode::NewProject);
+    with_panel(&failed, "board");
+    composer_failed(&failed);
+    failed.rig.store.inner.save_jobs(&jobs).unwrap();
+    assert_eq!(
+        invited(&failed),
+        (format!("{PANELS_OFFERED} {INVITE}"), NoticeTone::Warning)
+    );
+    let with_buttons = setting_up(CreatorMode::NewProject);
+    with_button(&with_buttons, "board", &builtin());
+    composer_failed(&with_buttons);
+    with_buttons.rig.store.inner.save_jobs(&jobs).unwrap();
+    assert_eq!(
+        invited(&with_buttons),
+        (
+            format!("{PANEL_BUTTONS} {PANELS_OFFERED} {INVITE}"),
+            NoticeTone::Warning
+        )
+    );
+    // With no jobs, no offer comes: nothing more is said.
+    let unoffered = setting_up(CreatorMode::NewProject);
+    composer_failed(&unoffered);
+    assert_eq!(invited_ok(&unoffered), INVITE);
 }
 
 #[test]

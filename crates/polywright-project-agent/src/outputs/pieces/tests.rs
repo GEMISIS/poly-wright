@@ -254,6 +254,7 @@ fn record(job: PiecesJob) -> TaskRecord {
         runs_as: None,
         inputs: Default::default(),
         refused: Default::default(),
+        never_launched: false,
     }
 }
 

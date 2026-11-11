@@ -586,16 +586,22 @@ impl Shots {
     }
 }
 
+/// The agents `spec`'s agent buttons start, one for each button.
+pub(crate) fn started_agents(spec: &PanelSpec) -> impl Iterator<Item = &str> {
+    let instances = spec.header.iter().chain(&spec.components);
+    let packs = instances.flat_map(|instance| &instance.controllers);
+    packs.filter_map(panel_spec::PackRef::started_agent)
+}
+
 /// The agents `spec` names: its agent buttons' and its agent status
 /// views', each once.
 pub(crate) fn named_agents(spec: &PanelSpec) -> Vec<String> {
     let mut agents: Vec<String> = Vec::new();
     for instance in spec.header.iter().chain(&spec.components) {
-        let buttons = instance
+        let named = instance
             .controllers
             .iter()
-            .filter(|pack| pack.id == "ctl.invoke");
-        let named = buttons.filter_map(|pack| pack.param_str("agent"));
+            .filter_map(panel_spec::PackRef::started_agent);
         let shown = instance
             .bind
             .as_ref()

@@ -436,3 +436,57 @@ fn a_sweep_that_cannot_be_saved_says_so() {
         "{events:?}"
     );
 }
+
+/// An agent creator the backend refused at spawn, as the live run of
+/// 2026-11-11 kept each of six: failed, a result with no cost, no run.
+fn refused(id: &str) -> TaskRecord {
+    let failed = TaskStatus::Failed {
+        message: "the backend refused the request".to_string(),
+    };
+    let mut task = task(id, "agent_creator", failed, None);
+    task.result = Some(TaskResult::default());
+    task.never_launched = true;
+    task
+}
+
+#[test]
+fn a_setup_whose_agent_creators_were_refused_says_its_total_exactly() {
+    // The live run of 2026-11-11: every call made was priced, and the six
+    // refused agent creators still turned the total into "at least".
+    let unit = Rig::new(Vec::new()).unit();
+    let mut record = CreationRecord::default();
+    record.task_started(&TaskId("a".to_string()), CreationStep::Agents);
+    record.task_started(&TaskId("m".to_string()), CreationStep::DesignModel);
+    unit.service.begin_record(record);
+    unit.service.setup_task_spent(&refused("a"));
+    unit.service
+        .setup_task_spent(&ended("m", TaskStatus::Succeeded, Some(970_000)));
+    let spend = last_spend(&unit.events());
+    assert_eq!((spend.total(), spend.unknown()), (970_000, false));
+    assert_eq!(spend.said(true).as_deref(), Some("Setup: $0.97"));
+    // A run launched that said nothing of its cost still makes it a floor,
+    // and so does a call made and not priced.
+    let mut launched = CreationRecord::default();
+    launched.task_started(&TaskId("a".to_string()), CreationStep::Agents);
+    launched.task_started(&TaskId("s".to_string()), CreationStep::Scaffold);
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service.begin_record(launched);
+    unit.service.setup_task_spent(&refused("a"));
+    let spend = last_spend(&unit.events());
+    assert_eq!((spend.total(), spend.unknown()), (0, false));
+    let mut said_nothing = ended("s", TaskStatus::Succeeded, None);
+    said_nothing.result.as_mut().unwrap().priced_micros = 400;
+    unit.service.setup_task_spent(&said_nothing);
+    let spend = last_spend(&unit.events());
+    assert_eq!((spend.total(), spend.unknown()), (400, true));
+    // A start whose answer was lost has no run id either, and may have a
+    // run spending: unknown.
+    let mut unsure = CreationRecord::default();
+    unsure.task_started(&TaskId("a".to_string()), CreationStep::Agents);
+    let unit = Rig::new(Vec::new()).unit();
+    unit.service.begin_record(unsure);
+    let mut lost = refused("a");
+    lost.never_launched = false;
+    unit.service.setup_task_spent(&lost);
+    assert!(last_spend(&unit.events()).unknown());
+}

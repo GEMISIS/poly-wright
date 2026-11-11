@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use polywright_backend::{TaskRequest, TaskSink};
+use polywright_backend::{BackendError, TaskRequest, TaskSink};
 use polywright_core::{TaskId, TaskStatus};
 
 use super::{Begin, ORPHANED, failed};
@@ -38,7 +38,11 @@ impl Service {
                 self.set_resolving(task, false);
                 match resolved {
                     Resolved::Go(request) => self.start(task, *request, sink),
-                    Resolved::Cancelled => Begun::Ended(TaskStatus::Cancelled),
+                    // Cancelled before anything was sent.
+                    Resolved::Cancelled => {
+                        self.never_launched(task);
+                        Begun::Ended(TaskStatus::Cancelled)
+                    }
                     Resolved::Waiting => Begun::Waiting,
                 }
             }
@@ -67,12 +71,31 @@ impl Service {
             };
             // Refused by name: its own copy goes inline instead.
             let Some(inline) = self.inline_instead(task, &request, &error) else {
-                return Begun::Ended(failed(error.to_string()));
+                return self.start_failed(task, &error);
             };
             match self.runtime.block_on(self.backend.start(inline, sink)) {
                 Ok(()) => Begun::Running,
-                Err(error) => Begun::Ended(failed(error.to_string())),
+                Err(error) => self.start_failed(task, &error),
             }
         }
+    }
+
+    /// `task`'s start failed with `error`: it ended. When the backend
+    /// answered with a refusal, its record keeps that no run was launched,
+    /// so its cost is known to be nothing; any other failure leaves it
+    /// unknown, since a run may have started (in the live run of 2026-11-11
+    /// six refused agent creators made the setup's total a floor).
+    fn start_failed(&self, task: &TaskId, error: &BackendError) -> Begun {
+        if error.refused_start() {
+            self.never_launched(task);
+        }
+        Begun::Ended(failed(error.to_string()))
+    }
+
+    /// Note on the live `task`'s record that no run was launched for it.
+    fn never_launched(&self, task: &TaskId) {
+        let mut state = self.state();
+        let live = state.tasks.get_mut(task).into_iter();
+        live.for_each(|live| live.record.never_launched = true);
     }
 }

@@ -184,6 +184,11 @@ fn errors_become_backend_errors() {
         backend_error(gql("CONFLICT")),
         BackendError::Rejected("m (CONFLICT)".into())
     );
+    // A spawn past Leviath's own deadline may have started its run.
+    assert_eq!(
+        backend_error(gql(SPAWN_OUTCOME_UNKNOWN)),
+        BackendError::Transport(format!("m ({SPAWN_OUTCOME_UNKNOWN})"))
+    );
 }
 
 #[test]
@@ -196,6 +201,12 @@ fn only_a_deadline_or_a_lost_connection_is_uncertain() {
         .is_uncertain()
     );
     assert!(GqlError::Transport(String::new()).is_uncertain());
+    let coded = |code: &str| GqlError::Graphql {
+        code: code.into(),
+        message: String::new(),
+    };
+    assert!(coded(SPAWN_OUTCOME_UNKNOWN).is_uncertain());
+    assert!(!coded("BAD_USER_INPUT").is_uncertain());
     assert!(
         !GqlError::Http {
             status: 500,
