@@ -23,12 +23,16 @@ fn left_out(panel: bool) -> Value {
     let required = ["what", "why"];
     let mut description = "Each thing the request asked for that is not included, once.";
     if panel {
-        properties["panel"] = text("The id of the panel that leaves it out, when one does.");
-        // PolyWright says each writer's own entries; the designer's copy of
-        // them, reworded, said every thing twice (issue #212).
-        description = "Each thing the request asked for that no writer could report, once: what \
-            no planned panel covers, or what a panel planned and not written would have held. \
-            Never what a writer reported, which PolyWright says itself.";
+        properties["panel"] = text(
+            "The id of a planned panel whose writer reported nothing left out, when the thing \
+             belonged to it; none when no planned panel covers the thing.",
+        );
+        // PolyWright prints each writer's own list; the designer's copy of
+        // it, reworded, said every thing twice (issue #212).
+        description = "Each thing the request asked for that no writer's left_out says, once: \
+            what no planned panel covers (no panel), or what belonged to a planned panel whose \
+            writer reported nothing left out (its id). Nothing of a panel whose report carries \
+            a left_out, which PolyWright prints itself.";
     }
     json!({
         "type": "array",

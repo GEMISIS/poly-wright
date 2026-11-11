@@ -49,29 +49,6 @@ fn an_answer_passes_only_for_a_panel_written_in_this_run_or_one_said_unwritten()
 }
 
 #[test]
-fn only_a_panel_whose_answer_passed_as_written_is_reported() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let run = polywright_context::stage::StagedRun::new(root, "task_1");
-    let staged = run.dir();
-    assert!(super::reported_of(root, "task_1").is_empty());
-    // Written and accepted, with nothing left out: reported.
-    mark(staged, "sprites");
-    let written = json!({"id": "sprites", "title": "Sprites"});
-    assert_eq!(verdict(staged, written), json!({"ok": true}));
-    // Said unwritten, or refused: not reported, whatever it left out.
-    let honest = json!({"id": "maps", "written": false, "why": "no kind", "left_out": ["a map"]});
-    assert_eq!(verdict(staged, honest), json!({"ok": true}));
-    let refused = json!({"id": "levels", "title": "Levels"});
-    assert_eq!(verdict(staged, refused)["ok"], false);
-    assert_eq!(
-        super::reported_of(root, "task_1"),
-        ["sprites".to_string()].into()
-    );
-    assert!(super::reported_of(root, "task_2").is_empty());
-}
-
-#[test]
 fn a_note_that_cannot_be_kept_is_only_logged() {
     let dir = tempfile::tempdir().unwrap();
     // The staged "folder" is a file: the note can't be written.

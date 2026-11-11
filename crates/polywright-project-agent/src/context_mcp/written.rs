@@ -13,11 +13,8 @@
 //! An accepted answer's `left_out`, what its brief asked for that the panel
 //! does not include, with why, is kept on the run's desk too
 //! ([`left_out_of`]), so the task's result says it whatever the summary
-//! stage repeats. So is each panel whose writer's answer was accepted as
-//! written ([`reported_of`]): that writer's record is the authority on what
-//! its panel leaves out.
+//! stage repeats.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 
 use panel_spec::error::{ErrorCode, PanelError};
@@ -33,10 +30,6 @@ const WRITTEN_DIR: &str = "written";
 /// The folder of the staged run that keeps, by panel, what its writer said
 /// the panel leaves out.
 const LEFT_OUT_DIR: &str = "left_out";
-
-/// The folder of the staged run that notes the panels whose writer's
-/// answer was accepted as written.
-const REPORTED_DIR: &str = "reported";
 
 /// The file of the staged run that holds why its plan stage planned
 /// nothing ([`no_plan`]).
@@ -154,34 +147,11 @@ pub fn was_written(root: &Path, run: &str, id: &str) -> bool {
 /// A note that can't be kept is only logged: the writer's answer is then
 /// refused, and it writes again.
 pub(super) fn mark(staged: &Path, id: &str) {
-    note(staged, WRITTEN_DIR, id);
-}
-
-/// Note the panel `id` in the folder `dir` of the staged run at `staged`.
-/// A note that can't be kept is only logged.
-fn note(staged: &Path, dir: &str, id: &str) {
-    let dir = staged.join(dir);
+    let dir = staged.join(WRITTEN_DIR);
     let kept = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(dir.join(id), ""));
     if let Err(error) = kept {
-        tracing::warn!(%error, panel = id, "a panel could not be noted on the desk");
+        tracing::warn!(%error, panel = id, "a written panel could not be noted");
     }
-}
-
-/// The panels of the panel designer run `run` of the project at `root`
-/// whose writer's answer was accepted as written. Each writer looked at its
-/// own panel's spec, so what it reported left out, or that it reported
-/// nothing, is what that panel leaves out. The summary stage sees only the
-/// writers' answers and the plan, never a spec, so whatever it says such a
-/// panel leaves out can only restate a writer: live run 6 of 2026-11-11
-/// said 16 of 19 things a second time, reworded.
-pub fn reported_of(root: &Path, run: &str) -> BTreeSet<String> {
-    let dir = StagedRun::new(root, run).dir().join(REPORTED_DIR);
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect()
 }
 
 /// What the writers of the panel designer run `run` of the project at
@@ -256,13 +226,8 @@ pub(super) fn check_written(staged: &Path, args: &Value) -> Value {
         (true, _) if why.is_empty() => refused(format!(
             "say why the panel {id} was not written: add \"why\", the errors left, in a sentence"
         )),
-        (true, _) => {
+        (true, _) | (false, true) => {
             keep_left_out(staged, id, &answer);
-            json!({"ok": true})
-        }
-        (false, true) => {
-            keep_left_out(staged, id, &answer);
-            note(staged, REPORTED_DIR, id);
             json!({"ok": true})
         }
         (false, false) => refused(format!(

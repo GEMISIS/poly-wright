@@ -4137,17 +4137,16 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     ] {
         assert!(summary.contains(phrase), "{phrase:?} in {summary}");
     }
-    // Nor what a writer reported: PolyWright says that from the writer's
-    // own record, and the summary's reworded copy said every thing twice
-    // (issue #212). Its left_out is only what no writer could report.
+    // Nor anything of a panel whose writer listed what it leaves out:
+    // PolyWright prints that list, and the summary's reworded copy said
+    // every thing twice (issue #212). One rule, in the prompt, the
+    // instructions and the schema.
     for phrase in [
-        "Never copy a writer's `left_out` into yours",
-        "PolyWright says what every writer reported itself",
-        "never a written panel's spec",
-        "say nothing in left_out of a panel a writer submitted as written",
-        "only for what `task` asked for that no writer could report",
-        "something no planned panel covers",
-        "a panel planned and not written",
+        "For a panel whose report carries a `left_out`, say nothing in left_out",
+        "PolyWright prints that writer's list itself",
+        "something `task` asked for that no planned panel covers, with no panel",
+        "including a job the plan left out of a panel that was written",
+        "a planned panel whose writer reported nothing left out for it, with that panel's id",
     ] {
         assert!(summary.contains(phrase), "{phrase:?} in {summary}");
     }
@@ -4157,17 +4156,29 @@ fn the_panel_designer_plans_then_fans_out_to_one_writer_per_panel() {
     );
     let summary = designer_stage(graph, "summary");
     let instructions = summary["output"]["instructions"].as_str().unwrap();
+    for phrase in [
+        "nothing of a panel whose report carries a left_out",
+        "a job the plan left out of a written panel included",
+        "a planned panel whose writer reported nothing left out, with that panel's id",
+    ] {
+        assert!(
+            instructions.contains(phrase),
+            "{phrase:?} in {instructions}"
+        );
+    }
+    let entries = &summary["output"]["schema"]["properties"]["left_out"];
+    let said = entries["description"].as_str().unwrap();
     assert!(
-        instructions.contains("never what a writer reported, which PolyWright says itself"),
-        "{instructions}"
+        said.contains("Nothing of a panel whose report carries a left_out"),
+        "{said}"
     );
-    let entries = &summary["output"]["schema"]["properties"]["left_out"]["description"];
+    let panel = entries["items"]["properties"]["panel"]["description"]
+        .as_str()
+        .unwrap();
     assert!(
-        entries
-            .as_str()
-            .unwrap()
-            .contains("Never what a writer reported"),
-        "{entries}"
+        panel.contains("whose writer reported nothing left out")
+            && panel.contains("none when no planned panel covers the thing"),
+        "{panel}"
     );
     let entries = &writer["output"]["schema"]["properties"]["left_out"]["description"];
     assert_eq!(

@@ -408,7 +408,7 @@ allow_complete = true
 require_output = true
 hide = ["guide", "reading"]
 reset = ["conversation"]
-output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why), left_out (only what `task` asked for that no writer could report: what no planned panel covers, or what belonged to a panel planned and not written; never what a writer reported, which PolyWright says itself, never a panel submitted as written, never a panel that already exists; one {panel, what, why} object each, or empty) and notes (a sentence or two, or empty)." }
+output = { format = "json", instructions = "One JSON object: panels (each written panel as id, title and the jobs its plan entry covers), failed (each panel planned but not written, as id and why), left_out (nothing of a panel whose report carries a left_out, which PolyWright prints itself; only what `task` asked for that no planned panel covers, with no panel, a job the plan left out of a written panel included, and what belonged to a planned panel whose writer reported nothing left out, with that panel's id; never a panel that already exists; one {panel, what, why} object each, or empty) and notes (a sentence or two, or empty)." }
 system_prompt = """
 Report what was written, from `panel_reports` and `plan`: each panel a
 writer submitted as written goes in panels, with the jobs its plan entry
@@ -420,15 +420,14 @@ left_out empty too: PolyWright carries the request on (the model designer
 designs those kinds, the user adds them, and the request runs again), so
 nothing of it is left out, and never say the kinds, the model designer or
 an approval were not started or not done. If `error_report` says a stage
-failed, say so in notes. Never copy a writer's `left_out` into yours:
-PolyWright says what every writer reported itself, in full, from the
-writer's own record, and a copy in other words says each thing twice. You
-see the writers' reports and the plan, never a written panel's spec, so
-say nothing in left_out of a panel a writer submitted as written: its
-writer is the one who looked. Your left_out is only for what `task` asked
-for that no writer could report: something no planned panel covers, or
-something that belonged to a panel planned and not written, each with
-panel (when one), what and why. Never leave such a thing out silently. A panel that already exists in the
+failed, say so in notes. For a panel whose report carries a `left_out`,
+say nothing in left_out: PolyWright prints that writer's list itself, in
+full, and a second wording would print each thing twice. Your left_out
+lists only (a) something `task` asked for that no planned panel covers,
+with no panel, including a job the plan left out of a panel that was
+written; and (b) something that belonged to a planned panel whose writer
+reported nothing left out for it, with that panel's id. Each has what and
+why. Never leave such a thing out silently. A panel that already exists in the
 project (one `scope` or `plan` names as existing) is never left out, and
 neither is anything only the earlier messages in `request` asked for: they
 are context, and what they asked for may already be done.

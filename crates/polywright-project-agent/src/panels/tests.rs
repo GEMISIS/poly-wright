@@ -899,10 +899,10 @@ fn a_plain_line_is_shown_as_it_is_and_dropped_only_when_exactly_repeated() {
     assert_eq!(merge(&[entry(Some(" "), "owner", "")], &[]), ["owner"]);
 }
 
-/// What `recorded` and `summary` say left out when no writer reported a
-/// panel written.
+/// What `recorded` and `summary` say left out, with no panel titles at
+/// hand.
 fn merge(recorded: &[LeftOut], summary: &[LeftOut]) -> Vec<String> {
-    left_out::merge(recorded, summary, &BTreeSet::new())
+    left_out::merge(recorded, summary, &[])
 }
 
 /// An entry from a `panel: what: why` line as live run 6 of 2026-11-11
@@ -960,21 +960,16 @@ const LIVE_RESTATED: [&str; 16] = [
 #[test]
 fn live_run_6_says_each_thing_its_writers_left_out_once() {
     // Issue #212: the summary stage reworded 16 of the writers' 19
-    // entries, and both copies were printed, 35 lines for 19 things.
+    // entries, and both copies were printed, 35 lines for 19 things: the
+    // rewording made each a thing of its own.
     let recorded: Vec<LeftOut> = LIVE_RECORDED.iter().map(|line| printed(line)).collect();
     let restated: Vec<LeftOut> = LIVE_RESTATED.iter().map(|line| printed(line)).collect();
-    assert_eq!(merge(&recorded, &restated).len(), 35);
-    let reported = [
-        "audio",
-        "cast",
-        "levels",
-        "spells-and-tiles",
-        "story",
-        "workshop",
-    ];
+    assert_eq!(
+        merge(&recorded, &[]).len() + merge(&[], &restated).len(),
+        35
+    );
     let gathered = Gathered {
         left_out: recorded,
-        reported: reported.map(str::to_string).into(),
         ..Gathered::default()
     };
     let summary = summarized(&gathered, restated);
@@ -990,43 +985,118 @@ fn live_run_6_says_each_thing_its_writers_left_out_once() {
 }
 
 #[test]
-fn a_summary_entry_is_said_only_of_a_panel_no_writer_reported_as_written() {
-    let recorded = [entry(Some("files"), "owner", "no owner field")];
-    let reported = BTreeSet::from(["files".to_string(), "tasks".to_string()]);
-    let summary = [
-        // Of a reported panel, in any case: its writer's record stands,
-        // even when the writer recorded nothing for it.
-        entry(Some("files"), "an owner column", "reworded"),
-        entry(Some(" Tasks "), "due date", "the writer said nothing of it"),
-        // Of a panel planned and not written, or never reported on: said.
-        entry(Some("maps"), "map view", "the maps panel was not written"),
-        // Of no panel: said, as before.
-        entry(None, "a calendar", "no planned panel covers it"),
-        LeftOut::Plain("tasks: a plain line".to_string()),
+fn a_summary_entry_is_not_said_of_a_panel_its_writer_kept_records_for() {
+    // The writer of `files` wrote it; the writer of `maps` answered
+    // written false; both kept what they leave out. `maps` was kept by a
+    // plain line, which the desk starts with its id.
+    let recorded = [
+        entry(Some("files"), "owner", "no owner field"),
+        LeftOut::Plain("maps: no tile layer to draw".to_string()),
     ];
-    assert_eq!(
-        left_out::merge(&recorded, &summary, &reported),
-        [
-            "files: owner: no owner field",
-            "maps: map view: the maps panel was not written",
-            "a calendar: no planned panel covers it",
-            "tasks: a plain line",
-        ]
-    );
-    // A request handed on still says what the writers kept, and only that.
     let gathered = Gathered {
+        added: vec![("files".to_string(), "Files".to_string())],
         left_out: recorded.to_vec(),
-        reported,
-        handed_on: true,
         ..Gathered::default()
     };
-    let said = summarized(&gathered, summary.to_vec());
-    assert!(
-        said.contains(&format!("{LEFT_OUT}\n- files: owner: no owner field")),
-        "{said}"
+    let summary = summarized(
+        &gathered,
+        vec![
+            // Of a panel with records, written or not: not said, by id in
+            // any case or spacing.
+            entry(Some("files"), "an owner column", "reworded"),
+            entry(Some(" Maps "), "map view", "the maps panel was not written"),
+            // Of a panel written whose writer kept nothing, or one that
+            // failed with none: said, as nothing of it can be restated.
+            entry(Some("tasks"), "due date", "the plan dropped it"),
+            entry(Some("sounds"), "waveform", "the sounds panel failed"),
+            // Of no panel, such as a job no planned panel covers: said.
+            entry(None, "a calendar", "no planned panel covers it"),
+            LeftOut::Plain("files: a plain line".to_string()),
+        ],
     );
     assert!(
-        !said.contains("maps") && !said.contains("calendar"),
+        summary.contains(&format!(
+            "{LEFT_OUT}\n- files: owner: no owner field\n- maps: no tile layer to draw\n- tasks: \
+             due date: the plan dropped it\n- sounds: waveform: the sounds panel failed\n- a \
+             calendar: no planned panel covers it\n- files: a plain line"
+        )),
+        "{summary}"
+    );
+    assert!(!summary.contains("reworded") && !summary.contains("map view"));
+    // A request handed on still says what the writers kept, and only that.
+    let handed_on = Gathered {
+        handed_on: true,
+        ..gathered
+    };
+    let said = summarized(&handed_on, vec![entry(None, "a calendar", "x")]);
+    assert!(
+        said.contains(&format!(
+            "{LEFT_OUT}\n- files: owner: no owner field\n- maps: no tile layer to draw"
+        )),
         "{said}"
     );
+    assert!(!said.contains("calendar"), "{said}");
+}
+
+#[test]
+fn a_summary_entry_naming_a_panel_by_its_title_finds_its_id() {
+    let recorded = [
+        entry(Some("audio"), "Recompose", "no composer agent"),
+        // Records that name no panel id leave every panel open.
+        entry(None, "a loose thing", "x"),
+        LeftOut::Plain("no id here".to_string()),
+        LeftOut::Plain("Not An Id: y".to_string()),
+    ];
+    let titles = [("audio", "Music and Sound"), ("cast", "Characters")];
+    let said = left_out::merge(
+        &recorded,
+        &[
+            // The title, folded as a thing's name is: not said.
+            entry(Some("the music and sound"), "Regenerate", "reworded"),
+            // A title whose panel has no records, or no title at all: said.
+            entry(Some("Characters"), "portrait", "z"),
+            entry(Some("Music"), "volume", "w"),
+            entry(Some("a"), "loop", "v"),
+        ],
+        &titles,
+    );
+    assert_eq!(
+        said,
+        [
+            "audio: Recompose: no composer agent",
+            "a loose thing: x",
+            "no id here",
+            "Not An Id: y",
+            "Characters: portrait: z",
+            "Music: volume: w",
+            "a: loop: v",
+        ]
+    );
+    // Titles come from the panels added and those the summary named.
+    let gathered = Gathered {
+        added: vec![("cast".to_string(), "Characters".to_string())],
+        left_out: vec![
+            entry(Some("cast"), "role", "no role field"),
+            entry(Some("story"), "script", "read-only"),
+        ],
+        ..Gathered::default()
+    };
+    let designed = PanelsDesigned {
+        panels: vec![PanelNamed {
+            id: "story".to_string(),
+            title: "Story".to_string(),
+            jobs: Vec::new(),
+        }],
+        left_out: vec![
+            entry(Some("characters"), "a role column", "reworded"),
+            entry(Some("Story"), "script editing", "reworded"),
+        ],
+        ..PanelsDesigned::default()
+    };
+    let mut result = TaskResult {
+        summary: serde_json::to_string(&designed).unwrap(),
+        ..TaskResult::default()
+    };
+    gathered.report(&mut result);
+    assert!(!result.summary.contains("reworded"), "{}", result.summary);
 }
