@@ -681,6 +681,7 @@ fn the_live_view_s_coder_asking_to_run_a_command_holds_its_row() {
     let mut rig = generating();
     rig.emit(progress(CreationStep::Scaffold, StepState::Done, None));
     rig.emit(progress(CreationStep::LiveView, StepState::Running, None));
+    rig.emit(progress(CreationStep::Panels, StepState::Running, None));
     rig.emit(Event::TaskUpdated(Box::new(waiting_task(
         "t_view",
         "Add the live view client",
@@ -707,6 +708,9 @@ fn the_live_view_s_coder_asking_to_run_a_command_holds_its_row() {
         row_value(&rig, "Add the live view client: waiting for you"),
         WAITING_OK
     );
+    // The coder's request is not the panels'.
+    rig.click(crate::screens::creator::generation::DETAILS);
+    assert!(rig.has_label("Generate the workspace panels: running"));
 }
 
 #[test]
