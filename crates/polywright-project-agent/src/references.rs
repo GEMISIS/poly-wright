@@ -140,9 +140,29 @@ pub(crate) enum Named<'a> {
     Relative(&'a str),
 }
 
+/// The folders a package is installed into, and the file that shows a
+/// folder of one is a package of its own: an addon's `plugin.cfg`, an npm
+/// package's `package.json`, a vendored crate's `.cargo-checksum.json`.
+pub(crate) const PACKAGES: [(&str, &str); 3] = [
+    ("addons", "plugin.cfg"),
+    ("node_modules", "package.json"),
+    ("vendor", ".cargo-checksum.json"),
+];
+
+/// Whether `file`, from `root`, is in a vendored package ([`PACKAGES`]).
+pub(crate) fn vendored(root: &Path, file: &str) -> bool {
+    let parts: Vec<&str> = file.split('/').collect();
+    let folders = parts.len().saturating_sub(1);
+    (1..folders).any(|at| {
+        PACKAGES.iter().any(|(container, marker)| {
+            parts[at - 1] == *container && root.join(parts[..=at].join("/")).join(marker).is_file()
+        })
+    })
+}
+
 /// The files under `root` the project's ignore rules keep, as landing
-/// reads them ([`polywright_landing::skips`]), and not hidden, each from
-/// the root.
+/// reads them ([`polywright_landing::skips`]), not hidden and not vendored
+/// ([`vendored`]), each from the root.
 pub(crate) fn code_files(root: &Path) -> Vec<String> {
     let walk = ignore::WalkBuilder::new(root).build();
     let mut files: Vec<String> = walk
@@ -154,7 +174,7 @@ pub(crate) fn code_files(root: &Path) -> Vec<String> {
             let path = path.strip_prefix(root).unwrap_or(path);
             path.to_string_lossy().replace('\\', "/")
         })
-        .filter(|file| !polywright_landing::skips(root, file))
+        .filter(|file| !polywright_landing::skips(root, file) && !vendored(root, file))
         .collect();
     files.sort();
     files
