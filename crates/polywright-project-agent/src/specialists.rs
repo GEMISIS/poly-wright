@@ -29,7 +29,7 @@ use polywright_core::kind::{KindCatalog, KindRef};
 use polywright_core::specialist::{AgentSummary, ProjectSpecialist, StageStatus, stage_models};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{ConversationId, DecisionId, SpecialistProposalId};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::calls::agent_decision;
 use crate::capabilities::catalog_text;
@@ -634,8 +634,26 @@ pub(crate) fn merged_kinds(first: &[KindRef], more: &[KindRef]) -> Vec<KindRef> 
 }
 
 /// Every stage of `graph`.
-fn stages(graph: &Value) -> &[Value] {
+pub(crate) fn stages(graph: &Value) -> &[Value] {
     graph["stages"].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The `tool_permissions` of `graph` and of each of its stages, the
+/// graph's first: every table a tool's level is said in.
+pub(crate) fn permission_tables_mut(graph: &mut Value) -> Vec<&mut Map<String, Value>> {
+    let mut tables = Vec::new();
+    for (key, value) in graph.as_object_mut().into_iter().flatten() {
+        match key.as_str() {
+            "tool_permissions" => tables.extend(value.as_object_mut()),
+            "stages" => {
+                let stages = value.as_array_mut().into_iter().flatten();
+                let own = stages.filter_map(|stage| stage.get_mut("tool_permissions"));
+                tables.extend(own.filter_map(Value::as_object_mut));
+            }
+            _ => {}
+        }
+    }
+    tables
 }
 
 /// Whether any stage of `graph` can change files or run commands. A tool
@@ -654,22 +672,11 @@ pub(crate) fn changes_things(graph: &Value) -> bool {
 /// Lower any "allow" of a shell, on the graph or a stage, to "ask": an
 /// unattended task allows file writes and edits and nothing else.
 pub(crate) fn keep_asking(graph: &mut Value) {
-    if let Some(table) = graph.as_object_mut() {
-        ask_in(table);
-    }
-    for stage in stages_mut(graph) {
-        ask_in(stage);
-    }
-}
-
-/// [`keep_asking`] for the `tool_permissions` of one graph or stage.
-fn ask_in(owner: &mut serde_json::Map<String, Value>) {
-    let table = owner
-        .get_mut("tool_permissions")
-        .and_then(Value::as_object_mut);
-    for (tool, level) in table.into_iter().flatten() {
-        if ASKING_TOOLS.contains(&tool.as_str()) && *level == "allow" {
-            *level = json!("ask");
+    for table in permission_tables_mut(graph) {
+        for (tool, level) in table.iter_mut() {
+            if ASKING_TOOLS.contains(&tool.as_str()) && *level == "allow" {
+                *level = json!("ask");
+            }
         }
     }
 }

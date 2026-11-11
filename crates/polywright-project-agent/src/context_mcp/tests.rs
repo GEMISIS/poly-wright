@@ -270,9 +270,9 @@ fn a_graph_gets_the_server_and_its_tools_on_every_stage_that_calls_tools() {
         json!(["read_file", "items__find_items"])
     );
     assert_eq!(planned["stages"][1]["tools"].as_array().unwrap().len(), 9);
-    // A second server goes beside the first.
+    // Attached again, the server takes the place of the one before.
     with_context_tools(&mut graph, Path::new("/bin/pw"), &site, Access::Slice);
-    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
+    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 1);
     assert_eq!(tool_specs(Access::Slice).len(), 10);
 }
 

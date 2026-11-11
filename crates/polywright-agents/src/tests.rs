@@ -3663,8 +3663,8 @@ fn the_creators_keep_the_interview_short() {
 fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     use crate::model_tools::{
         CHECK_DESIGN, DESIGN_REFUSAL, DESIGN_STAGE, DESIGN_STAGES, FIND_MODELS, FIX_STAGE,
-        MODEL_SERVER, MODEL_STAGES, PART_ARG, REFUSAL_REGIONS, REGISTER_MIME_TYPE, STAGE_ARG,
-        SUBMISSION, model_tool_name, tool_specs, with_model_tools,
+        MODEL_SERVER, MODEL_STAGES, MODEL_TOOLS, PART_ARG, REFUSAL_REGIONS, REGISTER_MIME_TYPE,
+        STAGE_ARG, SUBMISSION, model_tool_name, tool_specs, with_model_tools,
     };
     let mut graph = catalog().agent_creator.graph;
     let args = vec![
@@ -3758,9 +3758,20 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
         graph["mcp_servers"],
         json!([{"name": MODEL_SERVER, "command": "/bin/polywright", "args": args}])
     );
-    // A server already declared stays beside it.
+    // A server of another name stays beside it; one of its name, started
+    // as another program, is replaced.
+    graph["mcp_servers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "github", "command": "gh"}));
     with_model_tools(&mut graph, std::path::Path::new("/bin/other"), &[]);
-    assert_eq!(graph["mcp_servers"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        graph["mcp_servers"],
+        json!([
+            {"name": "github", "command": "gh"},
+            {"name": MODEL_SERVER, "command": "/bin/other", "args": []},
+        ])
+    );
     // A stage that plans no models is left alone, and one with no tools
     // is given none; a graph with no regions to seed seeds none.
     let mut other = json!({"stages": [{"name": "summary", "tools": []}, {"name": "plan"}]});
@@ -3769,6 +3780,9 @@ fn the_model_tools_go_on_the_creator_s_study_plan_and_review_stages() {
     assert_eq!(other["stages"][1].get("tools"), None);
     assert_eq!(other.get("layout"), None);
     let specs: Vec<Value> = tool_specs();
+    // The server serves exactly the one list of its tools, in its order.
+    let served: Vec<&str> = specs.iter().filter_map(|s| s["name"].as_str()).collect();
+    assert_eq!(served, MODEL_TOOLS);
     assert_eq!(specs[0]["name"], FIND_MODELS);
     assert_eq!(specs[1]["name"], REGISTER_MIME_TYPE);
     assert_eq!(specs[2]["name"], CHECK_DESIGN);

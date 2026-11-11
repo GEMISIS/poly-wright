@@ -5,115 +5,140 @@
 //! launches: the item store's ([`crate::context_mcp`]) and the agent
 //! creator's model tools ([`polywright_agents::model_tools`]). Leviath
 //! asks before any MCP tool by default, and lets a graph's
-//! `tool_permissions` only tighten that, so a graph's `"allow"` for one of
-//! them is not what lets it through: the spawn's launch `allow` is the one
-//! way. A validator left at ask refuses the whole spawn, and a region's
-//! seed left at ask fails as each stage starts. Live run 7, the first at
-//! the default settings, had Leviath refuse every agent creator of a fresh
-//! setup for its validator, `polywright__check_design`, which only the
-//! graph had allowed.
+//! `tool_permissions` only tighten that (`leviath-cli/src/tools.rs`,
+//! `resolve_policy`: a graph may loosen only `web_search` and
+//! `web_fetch`), so a graph's `"allow"` for one of them is not what lets
+//! it through: the spawn's launch `allow` is the one way. A validator left
+//! at ask refuses the whole spawn, and a region's seed left at ask fails
+//! as each stage starts. Live run 7, the first at the default settings,
+//! had Leviath refuse every agent creator of a fresh setup for its
+//! validator, `polywright__check_design`, which only the graph had
+//! allowed.
 //!
-//! So a graph still says which of these tools go without asking, and
-//! [`launch_allows`] reads that once, for both servers, into the launch.
+//! Leviath does not, today, let a graph its caller wrote loosen even the
+//! servers that graph declares itself, which is why PolyWright reads the
+//! marks into the launch rather than leaving them to Leviath. So a graph
+//! still says, in Leviath's own terms, which of these tools go
+//! without asking, and [`launch_allows`] reads that once, for both
+//! servers, into the launch, as Leviath would resolve it at each place the
+//! graph reaches the tool.
 
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use polywright_agents::model_tools::{MODEL_SERVER, MODEL_TOOLS};
 use serde_json::Value;
 
-use crate::context_mcp::{SERVER, every_tool_spec, is_read_tool};
+use crate::context_mcp::{Access, SERVER, is_read_tool, tool_names};
+use crate::specialists::stages;
+
+/// Every tool the store serves, under any access.
+static STORE_TOOLS: LazyLock<BTreeSet<&'static str>> = LazyLock::new(|| {
+    let every = [Access::Read, Access::Propose, Access::Slice, Access::Design];
+    every.into_iter().flat_map(tool_names).collect()
+});
 
 /// `allow` with each tool of PolyWright's own servers that `graph` reaches
 /// and lets go without asking, for a spawn's launch to allow.
 ///
-/// A tool counts only when it is one its server declares and the server is
-/// one PolyWright attached: the graph declares it by its name, started as
-/// `program`, PolyWright's own. The graph reaches it when a stage is given
-/// it, a stage's output is checked by it (`output.validator_tool`), a
-/// region is seeded by it, or the graph or a stage marks it in
-/// `tool_permissions`. It goes without asking when the graph or a stage
-/// marks it `"allow"` and none marks it anything else, or, unmarked, when
-/// it is one of the store's tools that only reads ([`is_read_tool`]). So
-/// never anything the graph does not allow: the store's writes, the look
-/// and the model tools only as the graph marks them.
+/// A tool counts only when its server is one PolyWright attached (the
+/// graph declares it by its name, started as `program`, PolyWright's own)
+/// and the server serves it. The graph reaches it where a stage is given
+/// it, a stage's output is checked by it (`output.validator_tool`), or a
+/// region is seeded by it; a mark in `tool_permissions` alone reaches
+/// nothing. Since the launch's allow holds for the whole run, the tool goes
+/// in it only when every place that reaches it lets it go, each as Leviath
+/// resolves it there: a stage that is given it or validates with it by its
+/// own mark, else the graph's; a seed, which runs as each stage starts, by
+/// every stage's own mark, else the graph's. One of them saying anything
+/// but `"allow"` (or nothing) keeps it out. The store's reads are the
+/// exception, as before: each one reached goes, whatever the marks say,
+/// since it changes nothing; a deny still holds, as no launch lifts one.
 pub(crate) fn launch_allows(graph: &Value, mut allow: Vec<String>, program: &Path) -> Vec<String> {
-    for tool in own_tools(graph, program) {
-        if goes_unasked(graph, &tool) && !allow.contains(&tool) {
+    let store = attached(graph, SERVER, program);
+    let models = attached(graph, MODEL_SERVER, program);
+    for tool in reached(graph) {
+        let own = match tool.split_once("__") {
+            Some((SERVER, name)) => store && STORE_TOOLS.contains(name),
+            Some((MODEL_SERVER, name)) => models && MODEL_TOOLS.contains(&name),
+            _ => false,
+        };
+        if own && goes_unasked(graph, &tool) && !allow.contains(&tool) {
             allow.push(tool);
         }
     }
     allow
 }
 
-/// Every tool of PolyWright's own servers attached to `graph` that it
-/// names anywhere, once each, in the order it first names them.
-fn own_tools(graph: &Value, program: &Path) -> Vec<String> {
-    let store: Vec<Value> = every_tool_spec();
-    let declares = |server: &str, tool: &str| match server {
-        SERVER => store.iter().any(|spec| spec["name"] == tool),
-        _ => MODEL_TOOLS.contains(&tool),
-    };
-    let own = |name: &String| {
-        let Some((server, tool)) = name.split_once("__") else {
-            return false;
-        };
-        [SERVER, MODEL_SERVER].contains(&server)
-            && attached(graph, server, program)
-            && declares(server, tool)
-    };
+/// Whether `graph` declares the server `server` started as `program`. One
+/// of that name started as anything else is not PolyWright's: its tools are
+/// never allowed here, so they ask, and the log says why.
+fn attached(graph: &Value, server: &str, program: &Path) -> bool {
+    let program = program.display().to_string();
+    let servers = graph["mcp_servers"].as_array().into_iter().flatten();
+    let mut ours = false;
+    for declared in servers.filter(|declared| declared["name"] == server) {
+        match declared["command"] == program.as_str() {
+            true => ours = true,
+            false => tracing::warn!(
+                server,
+                declared = %declared,
+                "the graph declares a server named {server} that PolyWright did not start, \
+                 so the launch allows none of its tools and Leviath will ask before each"
+            ),
+        }
+    }
+    ours
+}
+
+/// The tools `stage` is given or checks its output with.
+fn stage_reaches(stage: &Value) -> impl Iterator<Item = &str> {
+    let given = stage["tools"].as_array().into_iter().flatten();
+    let validator = stage["output"]["validator_tool"]["tool"].as_str();
+    given.filter_map(Value::as_str).chain(validator)
+}
+
+/// The tools the regions of `graph` are seeded by.
+fn seeds(graph: &Value) -> impl Iterator<Item = &str> {
+    let regions = graph["layout"]["regions"].as_array().into_iter().flatten();
+    let calls = regions.flat_map(|r| r["seed"]["tools"]["calls"].as_array().into_iter().flatten());
+    calls.filter_map(|call| call["tool"].as_str())
+}
+
+/// Every tool `graph` reaches, once each, in the order it first does: each
+/// stage's tools and validator, then each region's seed calls.
+pub(crate) fn reached(graph: &Value) -> Vec<String> {
+    let all = stages(graph)
+        .iter()
+        .flat_map(stage_reaches)
+        .chain(seeds(graph));
     let mut tools: Vec<String> = Vec::new();
-    for name in named(graph).into_iter().filter(own) {
-        if !tools.contains(&name) {
-            tools.push(name);
+    for tool in all {
+        if !tools.iter().any(|known| known == tool) {
+            tools.push(tool.to_owned());
         }
     }
     tools
 }
 
-/// Whether `graph` declares the server `server`, started as `program`.
-fn attached(graph: &Value, server: &str, program: &Path) -> bool {
-    let program = program.display().to_string();
-    let servers = graph["mcp_servers"].as_array().into_iter().flatten();
-    servers
-        .filter(|declared| declared["name"] == server)
-        .any(|declared| declared["command"] == program.as_str())
-}
-
-/// Every tool `graph` names: each stage's tools and validator, each
-/// region's seed calls, and each tool the graph or a stage marks.
-fn named(graph: &Value) -> Vec<String> {
-    let text = |value: &Value| value.as_str().map(str::to_owned);
-    let stages: Vec<&Value> = graph["stages"].as_array().into_iter().flatten().collect();
-    let mut names: Vec<String> = Vec::new();
-    for stage in &stages {
-        let tools = stage["tools"].as_array().into_iter().flatten();
-        names.extend(tools.filter_map(text));
-        names.extend(text(&stage["output"]["validator_tool"]["tool"]));
-    }
-    for region in graph["layout"]["regions"].as_array().into_iter().flatten() {
-        let calls = region["seed"]["tools"]["calls"].as_array();
-        names.extend(calls.into_iter().flatten().filter_map(|c| text(&c["tool"])));
-    }
-    for owner in std::iter::once(graph).chain(stages) {
-        let marks = owner["tool_permissions"].as_object().into_iter().flatten();
-        names.extend(marks.map(|(tool, _)| tool.clone()));
-    }
-    names
-}
-
-/// Whether `tool` goes without asking in `graph`: marked `"allow"` by the
-/// graph or a stage and nothing else by any, or unmarked and only reading.
+/// Whether `tool`, which `graph` reaches, goes without asking at every
+/// place it does ([`launch_allows`]).
 fn goes_unasked(graph: &Value, tool: &str) -> bool {
-    let stages = graph["stages"].as_array().into_iter().flatten();
-    let marks: Vec<&Value> = std::iter::once(graph)
-        .chain(stages)
-        .map(|owner| &owner["tool_permissions"][tool])
-        .filter(|mark| !mark.is_null())
-        .collect();
-    match marks.is_empty() {
-        true => is_read_tool(tool),
-        false => marks.iter().all(|mark| *mark == "allow"),
+    if is_read_tool(tool) {
+        return true;
     }
+    let mark = |owner: &Value| owner["tool_permissions"][tool] == "allow";
+    let seeded = seeds(graph).any(|seed| seed == tool);
+    let mut deciding = stages(graph)
+        .iter()
+        .filter(|stage| seeded || stage_reaches(stage).any(|given| given == tool))
+        .map(|stage| match stage["tool_permissions"].get(tool) {
+            Some(_) => mark(stage),
+            None => mark(graph),
+        })
+        .peekable();
+    deciding.peek().is_some() && deciding.all(|allowed| allowed)
 }
 
 #[cfg(test)]

@@ -160,7 +160,8 @@ pub fn tool_specs() -> Vec<Value> {
 }
 
 /// `graph`, the agent creator's, with the model tools: their server,
-/// started as `program` with `args`, beside any it declares, each of
+/// started as `program` with `args`, in place of any of its name the graph
+/// declares ([`attach_server`]), each of
 /// [`MODEL_TOOLS`] marked `"allow"` in the graph's `tool_permissions`, the
 /// model tools given to each of [`MODEL_STAGES`], [`CHECK_DESIGN`] the
 /// validator of each of [`DESIGN_STAGES`]' output, told which stage
@@ -172,28 +173,31 @@ pub fn tool_specs() -> Vec<Value> {
 /// and lets a graph only tighten that, so a validator at ask refuses the
 /// spawn (live run 7, the first at the default settings, had every agent
 /// creator refused so). PolyWright's launch reads the marks into the
-/// spawn's `allow`, which is what lets them go without asking. That is
-/// meant for all four: none changes the project, and PolyWright decides a
-/// registration under the user's autonomy setting itself.
+/// spawn's `allow`, which is what lets them go without asking.
+///
+/// Three of the four only read or check. [`REGISTER_MIME_TYPE`] writes: a
+/// registration adds a row to Leviath's mime registry, which is the whole
+/// machine's, not the project's. What stands between the model's call and
+/// that row is PolyWright's own decision, not Leviath's ask: under an
+/// autonomy setting that lets a low-impact two-way decision go ahead
+/// ("Balanced", "Autonomous") it is written and recorded as an assumption;
+/// under one that asks ("Guide me") it is written only when the call says
+/// the user confirmed it (`user_confirmed`), and is refused otherwise with
+/// what to ask.
 pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
-    let server = json!({
-        "name": MODEL_SERVER,
-        "command": program.display().to_string(),
-        "args": args,
-    });
-    match graph.get_mut("mcp_servers").and_then(Value::as_array_mut) {
-        Some(servers) => servers.push(server),
-        None => graph["mcp_servers"] = json!([server]),
+    attach_server(
+        graph,
+        json!({
+            "name": MODEL_SERVER,
+            "command": program.display().to_string(),
+            "args": args,
+        }),
+    );
+    let [find, register, validator, refusal] = MODEL_TOOLS.map(model_tool_name);
+    for tool in [&find, &register, &validator, &refusal] {
+        graph["tool_permissions"][tool] = json!("allow");
     }
-    let names = [
-        model_tool_name(FIND_MODELS),
-        model_tool_name(REGISTER_MIME_TYPE),
-    ];
-    let validator = model_tool_name(CHECK_DESIGN);
-    let refusal = model_tool_name(DESIGN_REFUSAL);
-    for tool in MODEL_TOOLS {
-        graph["tool_permissions"][model_tool_name(tool)] = json!("allow");
-    }
+    let names = [find, register];
     seed_refusal_regions(graph, &refusal);
     let stages = graph["stages"].as_array_mut().into_iter().flatten();
     for stage in stages {
@@ -215,6 +219,20 @@ pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
                 "args": {STAGE_ARG: stage["name"]},
             });
         }
+    }
+}
+
+/// `graph` declaring `server` in its `mcp_servers`, in place of any server
+/// of the same name it declared already: a graph saved or built before
+/// may name one started as another program, whose tools PolyWright's
+/// launch would never let through.
+pub fn attach_server(graph: &mut Value, server: Value) {
+    match graph.get_mut("mcp_servers").and_then(Value::as_array_mut) {
+        Some(servers) => {
+            servers.retain(|declared| declared["name"] != server["name"]);
+            servers.push(server);
+        }
+        None => graph["mcp_servers"] = json!([server]),
     }
 }
 

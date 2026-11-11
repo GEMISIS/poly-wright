@@ -17,9 +17,11 @@ use crate::context_mcp::{Access, ContextSite, own_program, with_context_tools};
 /// The MCP tools of `graph` that Leviath would leave at ask under
 /// `launch`, the spawn's `launch` as `polywright_leviath::spawn_launch`
 /// makes it, where nobody can be asked or PolyWright meant them to go
-/// through: each tool of a server the graph declares that is a stage's
-/// `output.validator_tool`, that seeds a region, or that the graph or a
-/// stage marks `"allow"`, and that the launch does not allow.
+/// through. Of each tool of a server the graph declares that the graph
+/// reaches (a stage's tools, a stage's `output.validator_tool`, a region's
+/// seed call): each that is a validator, each that seeds a region, and each
+/// that the graph or a stage marks `"allow"` and none marks otherwise, that
+/// the launch does not allow.
 ///
 /// Leviath's rule, at the pinned revision: an MCP tool's default is ask,
 /// and a graph's `tool_permissions` may only tighten a tool's default,
@@ -36,43 +38,40 @@ pub(crate) fn unasked(graph: &Value, launch: Option<&Value>) -> Vec<String> {
     if launch["unattended"]["all"] == true {
         return Vec::new();
     }
-    let strings = |value: &Value| -> Vec<String> {
-        let all = value.as_array().into_iter().flatten();
-        all.filter_map(Value::as_str).map(str::to_owned).collect()
-    };
-    let allowed = strings(&launch["allow"]);
+    let allowed = launch["allow"].as_array().cloned().unwrap_or_default();
     let servers = graph["mcp_servers"].as_array().into_iter().flatten();
     let declared: Vec<&str> = servers.filter_map(|s| s["name"].as_str()).collect();
-    let stages: Vec<&Value> = graph["stages"].as_array().into_iter().flatten().collect();
-    let mut needed: Vec<String> = Vec::new();
-    for owner in std::iter::once(graph).chain(stages.iter().copied()) {
-        let marks = owner["tool_permissions"].as_object().into_iter().flatten();
-        let marked = marks.filter(|(_, level)| *level == "allow");
-        needed.extend(marked.map(|(tool, _)| tool.clone()));
+    let stages = crate::specialists::stages(graph);
+    let validators = stages
+        .iter()
+        .filter_map(|s| s["output"]["validator_tool"]["tool"].as_str());
+    let regions = graph["layout"]["regions"].as_array().into_iter().flatten();
+    let calls = regions.flat_map(|r| r["seed"]["tools"]["calls"].as_array().into_iter().flatten());
+    let must: Vec<&str> = validators
+        .chain(calls.filter_map(|c| c["tool"].as_str()))
+        .collect();
+    // Every level the graph or a stage says of each tool.
+    let mut copy = graph.clone();
+    let mut said: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for table in crate::specialists::permission_tables_mut(&mut copy) {
+        for (tool, level) in table.iter() {
+            said.entry(tool.clone()).or_default().push(level.clone());
+        }
     }
-    for stage in &stages {
-        let validator = stage["output"]["validator_tool"]["tool"].as_str();
-        needed.extend(validator.map(str::to_owned));
-    }
-    for region in graph["layout"]["regions"].as_array().into_iter().flatten() {
-        let calls = region["seed"]["tools"]["calls"].as_array();
-        let tools = calls
-            .into_iter()
-            .flatten()
-            .filter_map(|c| c["tool"].as_str());
-        needed.extend(tools.map(str::to_owned));
-    }
-    let own = |tool: &String| {
+    let wanted = |tool: &str| {
+        let allowed = said
+            .get(tool)
+            .is_some_and(|levels| levels.iter().all(|level| *level == "allow"));
+        must.contains(&tool) || allowed
+    };
+    let own = |tool: &str| {
         let server = tool.split_once("__").map(|(server, _)| server);
         server.is_some_and(|server| declared.contains(&server))
     };
-    let mut left: Vec<String> = Vec::new();
-    for tool in needed.into_iter().filter(own) {
-        if !allowed.contains(&tool) && !left.contains(&tool) {
-            left.push(tool);
-        }
-    }
-    left
+    let reached = crate::launch_allow::reached(graph).into_iter();
+    let left = reached.filter(|tool| own(tool) && wanted(tool));
+    left.filter(|tool| !allowed.iter().any(|allowed| allowed == tool.as_str()))
+        .collect()
 }
 
 /// The GitHub server the bug filer is given tools of.

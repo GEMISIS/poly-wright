@@ -76,7 +76,7 @@ fn rig(after: Vec<Step>) -> Rig {
     let mut steps = vec![dispatch(), reply("I started the panel.")];
     steps.extend(after);
     let mut rig = with_designer(Rig::new(steps)).with_lander();
-    rig.catalog.model_designer.graph = json!({"stages": [{"name": "design"}]});
+    rig.catalog.model_designer.graph = model_designer_stub();
     rig.store.inner.save_kind(&tileset()).unwrap();
     rig
 }
@@ -341,7 +341,7 @@ fn a_second_panel_request_is_its_tasks_request_and_the_first_only_earlier_contex
         reply("I started the level panel."),
     ];
     let mut rig = with_designer(Rig::new(steps)).with_lander();
-    rig.catalog.model_designer.graph = json!({"stages": [{"name": "design"}]});
+    rig.catalog.model_designer.graph = model_designer_stub();
     rig.store.inner.save_kind(&tileset()).unwrap();
     let mut h = rig.start();
     let conversation = h.open();

@@ -584,10 +584,6 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
         None => return Ok(()),
     };
     let mut request = request.clone();
-    // What the launch allows of PolyWright's own tools, read as the
-    // service reads it, from the graph checked in place of the stub.
-    let program = Path::new("polywright");
-    request.allow = crate::launch_allow::launch_allows(&graph, request.allow, program);
     for attachment in &mut request.attachments {
         if let polywright_backend::AttachmentContent::Path(path) = &attachment.content
             && !request.workdir.join(path).is_file()
@@ -613,9 +609,13 @@ pub(crate) async fn checked_launch(request: &TaskRequest, project: &Path) -> Res
         .expect("PolyWright's own servers and the web tools have names Leviath takes");
     check_launch(&request, &graph, &env).await?;
     // The resolver linked here leaves out Leviath's permission rule, which
-    // refuses a validator at ask and fails a seed at ask.
+    // refuses a validator at ask and fails a seed at ask. It is held to the
+    // graph and the allow the service sent, as sent: a stub stands in for
+    // a built-in's graph above, and its allow was read from the stub, so
+    // the rig's stubs reach PolyWright's own tools as the shipped graphs do
+    // (the creator's, the panel designer's, the model designer's).
     let launch = polywright_leviath::spawn_launch(&request);
-    let left = super::launch_allows::unasked(&graph, launch.as_ref());
+    let left = super::launch_allows::unasked(&request.graph, launch.as_ref());
     match left.is_empty() {
         true => Ok(()),
         false => Err(format!(
@@ -1359,7 +1359,19 @@ pub(crate) fn catalog() -> AgentCatalog {
             specialist("investigator", true),
             specialist("scaffolder", false),
         ],
-        agent_creator: specialist("agent-creator", true),
+        // Stages and a region the model tools reach, as the shipped
+        // creator's do: a planning stage, the design stage they check, and
+        // a region they seed.
+        agent_creator: SpecialistDefinition {
+            graph: json!({
+                "stages": [
+                    {"name": "plan", "tools": ["read_file"]},
+                    {"name": "design", "tools": ["submit_output"]},
+                ],
+                "layout": {"regions": [{"name": "refused_design"}]},
+            }),
+            ..specialist("agent-creator", true)
+        },
         provider_scout: specialist("provider-scout", true),
         limit_scout: specialist("limit-scout", true),
         bug_filer: SpecialistDefinition {
@@ -1393,6 +1405,16 @@ pub(crate) fn catalog() -> AgentCatalog {
             ..specialist("model-designer", true)
         },
     }
+}
+
+/// A model designer's stub graph whose one stage hands its answer to the
+/// store's `check_model`, as the shipped graph's design stage does.
+pub(crate) fn model_designer_stub() -> Value {
+    json!({"stages": [{
+        "name": "design",
+        "tools": ["submit_output"],
+        "output": {"validator_tool": {"tool": "items__check_model", "content_arg": "submission"}},
+    }]})
 }
 
 /// [`catalog`], setting projects up through their jobs: its job deriver
