@@ -287,6 +287,25 @@ async fn a_quiet_run_is_read_again_on_a_timer() {
 }
 
 #[tokio::test]
+async fn an_event_answered_with_an_error_and_an_unreadable_frame_both_mean_reading_the_run() {
+    // The two are warned about in their own words (see `frame`); either
+    // way what the frame would have said is read from the run.
+    let _t = polywright_testkit::tracing_guard();
+    let rig = Rig::new(true).await;
+    let (sidecar, _serve) = rig.up(fast()).await;
+    let (sink, _events) = recorder();
+    let mut watcher = Watcher::new(sidecar.clone(), sink, task(), "r1".into());
+    let timed_out = json!({ "errors": [{
+        "message": "request took longer than 30 s",
+        "extensions": { "code": "REQUEST_TIMEOUT" }
+    }] });
+    assert_eq!(watcher.on_payload(&timed_out), Next::Reread);
+    let garbled = json!({ "data": { "runEvents": 5 } });
+    assert_eq!(watcher.on_payload(&garbled), Next::Reread);
+    sidecar.stop();
+}
+
+#[tokio::test]
 async fn lost_frames_and_bad_frames_mean_reading_the_run() {
     let _t = polywright_testkit::tracing_guard();
     let rig = Rig::new(true).await;
@@ -307,8 +326,6 @@ async fn lost_frames_and_bad_frames_mean_reading_the_run() {
             json!({ "type": "next", "id": "1", "payload": { "errors": [{ "message": "m" }] } }),
         )
         .await;
-        conn.send(json!({ "type": "next", "id": "1", "payload": { "data": { "runEvents": 5 } } }))
-            .await;
         conn.hold().await;
     });
     let (sink, events) = recorder();
