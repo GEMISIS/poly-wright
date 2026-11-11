@@ -38,8 +38,8 @@ use leviath_runtime::pipeline::{Candidate, model_key, resolve_stage_candidates_n
 use leviath_runtime::spec::graph::ModelChoice;
 use leviath_runtime::{ModelDefaults, ProviderRegistry};
 use polywright_backend::{
-    BoxFuture, CancelToken, CredentialProvider, Reasoner, ReasonerError, TurnItem, TurnOutcome,
-    TurnRequest, TurnSink,
+    BoxFuture, CancelToken, CredentialProvider, Reasoner, ReasonerError, TurnFailure, TurnItem,
+    TurnOutcome, TurnRequest, TurnSink,
 };
 use polywright_core::{Secret, providers};
 
@@ -152,11 +152,7 @@ impl LeviathReasoner {
     }
 
     /// Run one turn, racing it against its cancel token.
-    async fn run(
-        &self,
-        request: TurnRequest,
-        sink: TurnSink,
-    ) -> Result<TurnOutcome, ReasonerError> {
+    async fn run(&self, request: TurnRequest, sink: TurnSink) -> Result<TurnOutcome, TurnFailure> {
         let mut turn = Turn::default();
         // Biased, so a turn cancelled before it starts never builds anything.
         let ended = tokio::select! {
@@ -166,7 +162,11 @@ impl LeviathReasoner {
         };
         match ended {
             Some(Ok(outcome)) => Ok(outcome),
-            Some(Err(error)) if !request.cancel.is_cancelled() => Err(error),
+            // Failed: with what its calls were billed before it did.
+            Some(Err(error)) if !request.cancel.is_cancelled() => Err(TurnFailure {
+                error,
+                usage: turn.spent(),
+            }),
             // Stopped, or failed once the user had pressed Stop: either way
             // the turn was cancelled, and what arrived is kept.
             _ => Ok(turn.cancelled()),
@@ -210,7 +210,7 @@ impl Reasoner for LeviathReasoner {
         &self,
         request: TurnRequest,
         sink: TurnSink,
-    ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>> {
+    ) -> BoxFuture<'_, Result<TurnOutcome, TurnFailure>> {
         Box::pin(self.run(request, sink))
     }
 
@@ -257,17 +257,19 @@ async fn attempt(
             })
             .await,
         )?;
-        *turn = Turn::default();
+        *turn = std::mem::take(turn).next(provider.pricing(&inference.model));
         let driven = stream::drive(provider.as_ref(), &inference, sink, turn).await;
         let started = turn.started();
-        let error = match driven.and_then(|()| std::mem::take(turn).finished()) {
-            Ok(outcome) => {
+        // Checked before the turn is taken: a route that ended wrong still
+        // carries what it was billed to the next.
+        let error = match driven.and_then(|()| turn.ended()) {
+            Ok(finish) => {
                 tracing::info!(
                     provider = %candidate.provider,
                     model = %candidate.model,
                     "a model served the Project Agent's turn"
                 );
-                return Ok(outcome);
+                return Ok(std::mem::take(turn).closed(finish));
             }
             Err(error) => error,
         };

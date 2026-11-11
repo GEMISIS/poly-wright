@@ -104,6 +104,7 @@ fn outcome(text: &str) -> TurnOutcome {
         usage: Usage {
             input_tokens: 10,
             output_tokens: 2,
+            ..Usage::default()
         },
     }
 }
@@ -750,7 +751,7 @@ async fn scripted_turns_stream_their_events_and_record_the_request() {
     );
     assert_eq!(
         reasoner.turn(turn_request("again"), sink).await,
-        Err(ReasonerError::RateLimited("slow down".to_string()))
+        Err(ReasonerError::RateLimited("slow down".to_string()).into())
     );
     let requests = reasoner.requests();
     assert_eq!(requests.len(), 2);
@@ -763,7 +764,7 @@ async fn a_reasoner_out_of_turns_fails_with_a_protocol_error() {
     let (sink, seen) = turn_sink();
     assert_eq!(
         reasoner.turn(turn_request("hi"), sink).await,
-        Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()))
+        Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()).into())
     );
     assert!(seen.is_empty());
     assert_eq!(

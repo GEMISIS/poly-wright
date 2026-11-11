@@ -300,8 +300,10 @@ impl Service {
     }
 
     /// OpenConversation: the open conversation, else the latest saved one,
-    /// else a new one. The first time, it also picks up the tasks left
-    /// running when PolyWright last closed. Returns its id.
+    /// else a new one, and what the project's own calls have cost, whole,
+    /// told once the state's lock is let go. The first time, it also picks
+    /// up the tasks left running when PolyWright last closed. Returns its
+    /// id.
     pub(crate) fn open_conversation(self: &Arc<Self>) -> ConversationId {
         self.resume_tasks();
         let mut state = self.state();
@@ -315,6 +317,8 @@ impl Service {
             }
         };
         self.opened(&state, &id);
+        drop(state);
+        self.say_ledger();
         id
     }
 

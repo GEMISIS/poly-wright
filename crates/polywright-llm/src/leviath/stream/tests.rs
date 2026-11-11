@@ -369,3 +369,173 @@ fn reasoning_deltas_become_thinking_deltas() {
         ]
     );
 }
+
+/// A chunk that says only what was used: `fresh` input, `cached` read
+/// from the cache, `written` to it, `output`, and the cost the provider
+/// reported, if it did.
+fn used(
+    fresh: usize,
+    cached: usize,
+    written: usize,
+    output: usize,
+    cost: Option<f64>,
+) -> StreamChunk {
+    StreamChunk {
+        tokens: Some(TokenUsage::new(fresh, cached, written, output).with_reported_cost(cost)),
+        ..chunk()
+    }
+}
+
+/// `chunks` applied to a turn whose model `pricing` prices, then finished.
+fn billed(pricing: Option<ModelPricing>, chunks: Vec<StreamChunk>) -> Usage {
+    let (sink, _) = recording();
+    let mut turn = Turn::default().next(pricing);
+    for chunk in chunks {
+        turn.apply(chunk, &sink);
+    }
+    turn.apply(finish(FinishReason::Complete, 0, 0), &sink);
+    turn.finished().unwrap().usage
+}
+
+#[test]
+fn the_provider_s_reported_cost_is_the_cost_and_a_later_report_replaces_it() {
+    // OpenRouter reports the whole call's cost; rates never recompute it.
+    let rates = Some(ModelPricing::flat(1000.0, 1000.0));
+    let usage = billed(rates, vec![used(10, 0, 0, 2, Some(0.0004))]);
+    assert_eq!(usage.spent.cost_micros(), Some(400));
+    let usage = billed(
+        None,
+        vec![used(10, 0, 0, 2, Some(0.1)), used(5, 0, 0, 1, Some(0.3))],
+    );
+    assert_eq!(usage.spent.cost_micros(), Some(300_000));
+    // A later chunk that reports nothing leaves the reported cost standing.
+    let usage = billed(
+        None,
+        vec![used(10, 0, 0, 2, Some(0.1)), used(5, 0, 0, 1, None)],
+    );
+    assert_eq!(usage.spent.cost_micros(), Some(100_000));
+}
+
+#[test]
+fn without_a_reported_cost_the_serving_model_s_rates_price_the_merged_call() {
+    // Over three chunks: fresh 10, cached 4, written 4 and 6 out, at $1 per
+    // million fresh, $0.5 cached, $2 written and $3 out.
+    let rates = ModelPricing {
+        cached_input_per_mtok: 0.5,
+        cache_write_per_mtok: 2.0,
+        ..ModelPricing::flat(1.0, 3.0)
+    };
+    let usage = billed(
+        Some(rates),
+        vec![used(6, 3, 0, 2, None), used(4, 0, 2, 4, None)],
+    );
+    // The finish chunk adds its own: cached 1, written 2.
+    assert_eq!(usage.input_tokens, 10 + 4 + 4);
+    assert_eq!(usage.cached_tokens, 4);
+    assert_eq!(usage.cache_write_tokens, 4);
+    assert_eq!(usage.output_tokens, 6);
+    assert_eq!(usage.spent.cost_micros(), Some(10 + 2 + 8 + 18));
+}
+
+#[test]
+fn a_call_nothing_prices_has_an_unknown_cost_never_a_free_one() {
+    assert_eq!(
+        billed(None, vec![used(10, 0, 0, 2, None)])
+            .spent
+            .cost_micros(),
+        None
+    );
+    // Answered with no usage at all: billed something nobody said.
+    let (sink, _) = recording();
+    let mut turn = Turn::default().next(Some(ModelPricing::flat(1.0, 1.0)));
+    turn.apply(text("Hi"), &sink);
+    assert_eq!(turn.cancelled().usage.spent.cost_micros(), None);
+    // A reported figure that is no cost is not one.
+    for nonsense in [-1.0, f64::NAN, f64::INFINITY] {
+        let usage = billed(None, vec![used(1, 0, 0, 1, Some(nonsense))]);
+        assert_eq!(usage.spent.cost_micros(), None, "{nonsense}");
+    }
+}
+
+#[test]
+fn a_turn_that_heard_nothing_spent_nothing() {
+    assert_eq!(Turn::default().cancelled().usage, Usage::default());
+}
+
+#[test]
+fn the_next_candidate_carries_what_the_last_was_billed() {
+    let (sink, _) = recording();
+    let mut turn = Turn::default().next(Some(ModelPricing::flat(1.0, 1.0)));
+    turn.apply(used(100, 0, 0, 0, None), &sink);
+    turn.apply(finish(FinishReason::Complete, 0, 0), &sink);
+    // A candidate that heard nothing adds nothing.
+    let mut turn = turn.next(None).next(Some(ModelPricing::flat(1.0, 1.0)));
+    turn.apply(used(10, 0, 0, 5, Some(0.00002)), &sink);
+    turn.apply(finish(FinishReason::Complete, 0, 0), &sink);
+    let usage = turn.finished().unwrap().usage;
+    assert_eq!(usage.input_tokens, 100 + 3 + 10 + 3);
+    assert_eq!(usage.output_tokens, 5);
+    assert_eq!(usage.spent.cost_micros(), Some(103 + 20));
+    assert_eq!(usage.spent.calls, 2);
+}
+
+#[test]
+fn a_call_that_broke_off_keeps_its_priced_part_as_a_floor_unless_its_cost_was_reported() {
+    let rates = Some(ModelPricing::flat(1.0, 1.0));
+    let (sink, _) = recording();
+    let mut turn = Turn::default().next(rates);
+    turn.apply(used(100, 0, 0, 0, None), &sink);
+    // Stopped with no finish: what was counted so far is priced, and is a
+    // floor.
+    let spent = turn.cancelled().usage.spent;
+    assert_eq!((spent.priced_micros, spent.unpriced), (100, true));
+    // The provider's own figure for the whole call had arrived: exact.
+    let mut turn = Turn::default().next(rates);
+    turn.apply(used(100, 0, 0, 0, Some(0.0005)), &sink);
+    let spent = turn.cancelled().usage.spent;
+    assert_eq!((spent.priced_micros, spent.unpriced), (500, false));
+}
+
+#[test]
+fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_billed() {
+    use leviath_providers::UnavailableReason;
+    let labelled = |kind| ProviderError::labelled(kind, "calling", "it failed");
+    let refused = [
+        ProviderError::ApiError("[bad-request] HTTP 400".to_string()),
+        ProviderError::Unavailable {
+            reason: UnavailableReason::AuthFailed,
+            detail: "401".to_string(),
+        },
+        ProviderError::RateLimitExceeded {
+            retry_after_secs: None,
+        },
+        ProviderError::ClientBuild("no roots".to_string()),
+        ProviderError::RetentionRefused("zdr".to_string()),
+        ProviderError::TokenLimitExceeded {
+            used: 1,
+            reply_budget: 1,
+            max: 1,
+        },
+        labelled(FailureKind::DnsFailure),
+        labelled(FailureKind::ConnectionRefused),
+        labelled(FailureKind::TlsFailure),
+        labelled(FailureKind::BadRequest),
+        labelled(FailureKind::NotFound),
+        labelled(FailureKind::ServerError),
+        labelled(FailureKind::ModelUnavailable),
+    ];
+    for error in &refused {
+        assert!(!may_have_billed(error), "{error}");
+    }
+    let maybe = [
+        labelled(FailureKind::Timeout),
+        labelled(FailureKind::ConnectionDropped),
+        labelled(FailureKind::Transport),
+        ProviderError::RequestFailed("connection reset".to_string()),
+        ProviderError::InvalidResponse("garbled".to_string()),
+        ProviderError::Other("unplaced".to_string()),
+    ];
+    for error in &maybe {
+        assert!(may_have_billed(error), "{error}");
+    }
+}

@@ -17,7 +17,7 @@ use polywright_backend::{
     AgentCatalog, AgentDefinition, Backend, BackendError, BoxFuture, CredentialError,
     CredentialProvider, InteractionAnswer, McpServer, MimeRows, Parameters, Providers, Reasoner,
     ReasonerError, SpecialistDefinition, StageTime, StopReason, TaskRequest, TaskSink, ToolSpec,
-    TurnEvent, TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
+    TurnEvent, TurnFailure, TurnItem, TurnOutcome, TurnRequest, TurnSink, Usage, WorkerOutput,
 };
 use polywright_context::bound::reads::CodeReads;
 use polywright_core::capability::{ConnectHow, ConnectOutcome, ModelInfo};
@@ -978,7 +978,7 @@ pub(crate) enum Gate {
 pub(crate) struct Step {
     pub(crate) gate: Gate,
     pub(crate) events: Vec<TurnEvent>,
-    pub(crate) outcome: Result<TurnOutcome, ReasonerError>,
+    pub(crate) outcome: Result<TurnOutcome, TurnFailure>,
 }
 
 /// A reasoner playing [`Step`]s and recording every request.
@@ -1026,13 +1026,13 @@ impl Reasoner for TestReasoner {
         &self,
         request: TurnRequest,
         sink: TurnSink,
-    ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>> {
+    ) -> BoxFuture<'_, Result<TurnOutcome, TurnFailure>> {
         let cancel = request.cancel.clone();
         self.requests.lock().unwrap().push(request);
         let step = self.steps.lock().unwrap().pop_front();
         Box::pin(async move {
             let Some(step) = step else {
-                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()));
+                return Err(ReasonerError::Protocol(OUT_OF_TURNS.to_string()).into());
             };
             match step.gate {
                 Gate::Open => {}
@@ -1058,10 +1058,7 @@ impl Reasoner for TestReasoner {
 
 // ── Scripts ─────────────────────────────────────────────────────────────
 
-pub(crate) fn outcome(
-    items: Vec<TurnItem>,
-    stop: StopReason,
-) -> Result<TurnOutcome, ReasonerError> {
+pub(crate) fn outcome(items: Vec<TurnItem>, stop: StopReason) -> Result<TurnOutcome, TurnFailure> {
     Ok(TurnOutcome {
         items,
         stop,
@@ -1134,7 +1131,7 @@ pub(crate) fn fails(error: ReasonerError) -> Step {
     Step {
         gate: Gate::Open,
         events: Vec::new(),
-        outcome: Err(error),
+        outcome: Err(error.into()),
     }
 }
 
@@ -1143,7 +1140,28 @@ pub(crate) fn panics() -> Step {
     Step {
         gate: Gate::Panic,
         events: Vec::new(),
-        outcome: Err(ReasonerError::Protocol("never reached".to_string())),
+        outcome: Err(ReasonerError::Protocol("never reached".to_string()).into()),
+    }
+}
+
+/// `step`, its calls having used `usage`, whether it answers or fails.
+pub(crate) fn billed(mut step: Step, usage: Usage) -> Step {
+    match step.outcome.as_mut() {
+        Ok(outcome) => outcome.usage = usage,
+        Err(failure) => failure.usage = usage,
+    }
+    step
+}
+
+/// One call to a provider that cost `micros`, or that nothing priced.
+pub(crate) fn one_call(micros: Option<u64>) -> Usage {
+    Usage {
+        spent: polywright_core::spend::CallSpend {
+            priced_micros: micros.unwrap_or(0),
+            unpriced: micros.is_none(),
+            calls: 1,
+        },
+        ..Usage::default()
     }
 }
 

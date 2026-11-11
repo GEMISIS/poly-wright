@@ -207,6 +207,10 @@ pub(crate) struct Service {
     /// The records of tasks that run before `.polywright/` exists, saved
     /// once it does: kept apart from [`State`] for the same reason.
     pub(crate) unsaved_tasks: Mutex<BTreeMap<TaskId, TaskRecord>>,
+    /// What the project's own model calls have cost ([`crate::own_calls`]):
+    /// kept apart from [`State`] for the same reason, and read as the
+    /// service starts, never under the state's lock.
+    pub(crate) calls: crate::own_calls::Calls,
     /// The files open in the editor.
     pub(crate) editor: Editor,
     /// The file browser's open folders.
@@ -217,6 +221,9 @@ pub(crate) struct Service {
     /// How long one look at a panel may take, drawing and asking the vision model, in
     /// milliseconds ([`crate::look_desk::LOOK_BUDGET`]).
     pub(crate) look_budget_ms: AtomicU64,
+    /// How long a look past its budget waits for the call it stopped, in
+    /// milliseconds ([`crate::look_desk::LOOK_GRACE_MS`]).
+    pub(crate) look_grace_ms: AtomicU64,
     /// How often an agent creator run's model desk is read for
     /// registrations, in milliseconds ([`crate::model_registry`]).
     pub(crate) model_desk_poll_ms: AtomicU64,
@@ -277,6 +284,7 @@ impl Service {
         );
         *crate::panel_host::lock(&panels.poll) = parts.watch_poll;
         let browser = Browser::new(&parts.project.root, events.clone());
+        let calls = crate::own_calls::Calls::new(&parts.project.root);
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),
@@ -319,10 +327,12 @@ impl Service {
             surroundings: parts.surroundings,
             record: Mutex::new(None),
             unsaved_tasks: Mutex::new(BTreeMap::new()),
+            calls,
             editor: Editor::default(),
             browser,
             looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
             look_budget_ms: AtomicU64::new(crate::look_desk::LOOK_BUDGET_MS),
+            look_grace_ms: AtomicU64::new(crate::look_desk::LOOK_GRACE_MS),
             model_desk_poll_ms: AtomicU64::new(crate::model_registry::DESK_EVERY_MS),
             made_poll_ms: AtomicU64::new(crate::made_desk::MADE_EVERY_MS),
             versioning: Mutex::new(()),
@@ -710,6 +720,12 @@ impl Service {
                     self.store_failed(&error);
                 }
             }
+        }
+        drop((state, tasks));
+        // The interview's turns, taken before there was state; saved off
+        // the state's lock.
+        if !existed {
+            self.save_ledger();
         }
         self.emit(Event::ProjectStateReady);
         Ok(())

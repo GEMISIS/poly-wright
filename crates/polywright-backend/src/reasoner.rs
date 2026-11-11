@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use leviath_core::mime::{BlobRef, Part};
 use leviath_core::region::{EntryContent, Region, RegionKind, Volatility};
 use leviath_core::tool_routing::{self, ResultSink, Stored};
+use polywright_core::spend::CallSpend;
 use serde::{Deserialize, Serialize};
 
 use crate::BoxFuture;
@@ -331,13 +332,45 @@ pub enum StopReason {
     Cancelled,
 }
 
-/// Token counts for a turn.
+/// What a turn's calls to providers used and cost.
+///
+/// The live run of 2026-11-11 billed 22 of PolyWright's own turns that no
+/// total showed, because a turn carried its token counts and nothing else.
+/// So a turn carries what its calls cost too, as the reasoner priced them.
+/// A call is counted once its request reached a provider, whether it
+/// answered, failed or was stopped; one that never left (no key, no model,
+/// stopped before it was sent) is no call. What they cost is a
+/// [`CallSpend`], the one sum every cost is kept in: what was priced and,
+/// apart, whether some call was not, so a call nothing priced makes the
+/// whole a floor and never erases what the others cost.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Usage {
-    /// Tokens read.
+    /// What its calls cost, and how many reached a provider.
+    pub spent: CallSpend,
+    /// Tokens read: fresh, read from the cache and written to it.
     pub input_tokens: u64,
     /// Tokens written.
     pub output_tokens: u64,
+    /// Of the tokens read, those served from the provider's cache.
+    pub cached_tokens: u64,
+    /// Of the tokens read, those written into the provider's cache.
+    pub cache_write_tokens: u64,
+}
+
+impl Usage {
+    /// This and `other` together: every count added, and their costs by
+    /// [`CallSpend::and`].
+    pub fn and(self, other: Usage) -> Usage {
+        Usage {
+            spent: self.spent.and(other.spent),
+            input_tokens: self.input_tokens.saturating_add(other.input_tokens),
+            output_tokens: self.output_tokens.saturating_add(other.output_tokens),
+            cached_tokens: self.cached_tokens.saturating_add(other.cached_tokens),
+            cache_write_tokens: self
+                .cache_write_tokens
+                .saturating_add(other.cache_write_tokens),
+        }
+    }
 }
 
 /// A finished turn.
@@ -348,7 +381,7 @@ pub struct TurnOutcome {
     pub items: Vec<TurnItem>,
     /// Why it ended.
     pub stop: StopReason,
-    /// What it cost in tokens.
+    /// What it used and cost.
     pub usage: Usage,
 }
 
@@ -388,15 +421,38 @@ pub enum ReasonerError {
     Bug(String),
 }
 
+/// A turn that failed, with what its calls were billed before it did: a
+/// route that reached a provider and then failed was billed all the same,
+/// so a failed turn's cost is counted like any other's.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{error}")]
+pub struct TurnFailure {
+    /// Why it failed.
+    pub error: ReasonerError,
+    /// What its calls used before it failed; no call when none reached a
+    /// provider.
+    pub usage: Usage,
+}
+
+impl From<ReasonerError> for TurnFailure {
+    /// A failure before any call reached a provider.
+    fn from(error: ReasonerError) -> Self {
+        Self {
+            error,
+            usage: Usage::default(),
+        }
+    }
+}
+
 /// Runs the Project Agent's turns.
 pub trait Reasoner: Send + Sync {
     /// Run one turn, streaming its events to `sink`, and resolve with the
-    /// finished turn.
+    /// finished turn, or why it failed and what it was billed meanwhile.
     fn turn(
         &self,
         request: TurnRequest,
         sink: TurnSink,
-    ) -> BoxFuture<'_, Result<TurnOutcome, ReasonerError>>;
+    ) -> BoxFuture<'_, Result<TurnOutcome, TurnFailure>>;
 
     /// Forget any credential kept between turns, so the next turn reads it
     /// from the credential store again. Called after the user stores a key.
@@ -672,13 +728,49 @@ mod tests {
     }
 
     #[test]
-    fn usage_starts_at_zero() {
+    fn usage_starts_with_no_call_and_nothing_spent() {
+        let none = Usage::default();
+        assert_eq!((none.spent.calls, none.spent.cost_micros()), (0, Some(0)));
+    }
+
+    #[test]
+    fn usages_add_and_an_unpriced_call_keeps_what_the_others_cost() {
+        let one = Usage {
+            spent: CallSpend {
+                priced_micros: 300,
+                unpriced: false,
+                calls: 1,
+            },
+            input_tokens: 10,
+            output_tokens: 2,
+            cached_tokens: 4,
+            cache_write_tokens: 1,
+        };
+        let both = one.and(one);
         assert_eq!(
-            Usage::default(),
-            Usage {
-                input_tokens: 0,
-                output_tokens: 0,
-            }
+            (both.input_tokens, both.output_tokens, both.cached_tokens),
+            (20, 4, 8)
         );
+        assert_eq!((both.spent.calls, both.cache_write_tokens), (2, 2));
+        assert_eq!(both.spent.cost_micros(), Some(600));
+        let unknown = Usage {
+            spent: CallSpend {
+                priced_micros: 0,
+                unpriced: true,
+                calls: 1,
+            },
+            ..one
+        };
+        for floor in [one.and(unknown), unknown.and(one)] {
+            assert_eq!(floor.spent.cost_micros(), None);
+            assert_eq!(floor.spent.priced_micros, 300, "what was priced stays");
+        }
+    }
+
+    #[test]
+    fn a_failure_says_its_error_and_one_before_any_call_cost_nothing() {
+        let failure = TurnFailure::from(ReasonerError::Bug("x".to_string()));
+        assert_eq!(failure.to_string(), "PolyWright hit a bug: x");
+        assert_eq!(failure.usage, Usage::default());
     }
 }

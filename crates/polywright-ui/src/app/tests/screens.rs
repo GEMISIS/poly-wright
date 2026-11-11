@@ -371,7 +371,7 @@ fn running_steps_say_what_they_are_doing() {
 
 #[test]
 fn a_step_says_what_its_tasks_cost_once_they_have_ended() {
-    use crate::screens::creator::generation::{spend_line, step_cost};
+    use crate::screens::creator::generation::{spend_line, step_cost, turns_cost};
     use polywright_core::worker::{SetupSpend, StepSpend};
     let spent = |micros, unknown, running| StepSpend {
         step: CreationStep::LiveView,
@@ -404,11 +404,38 @@ fn a_step_says_what_its_tasks_cost_once_they_have_ended() {
     );
     let over = SetupSpend {
         steps: vec![spent(4_900_000, false, false)],
+        turns: Default::default(),
     };
     assert_eq!(spend_line(&over, true).as_deref(), Some("Setup: $4.90"));
     assert_eq!(
         spend_line(&over, false).as_deref(),
         Some("Setup so far: $4.90")
+    );
+    // The setup conversation's turns alone are worth a line, and a row.
+    use crate::tests::fixtures::call;
+    let turns = polywright_core::spend::CallSpend::default();
+    assert_eq!(turns_cost(&turns), None, "no call made");
+    let turns = turns.and(call(Some(150_000)));
+    assert_eq!(turns_cost(&turns).as_deref(), Some("1 call · $0.15"));
+    // One message's six tool rounds are six calls, and say so.
+    let six = (0..6).fold(polywright_core::spend::CallSpend::default(), |sum, _| {
+        sum.and(call(Some(10_000)))
+    });
+    assert_eq!(turns_cost(&six).as_deref(), Some("6 calls · $0.06"));
+    // Calls that cost nothing say how many, and no "$0.00".
+    assert_eq!(turns_cost(&call(Some(0))).as_deref(), Some("1 call"));
+    let turns = turns.and(call(None));
+    let talked = SetupSpend {
+        steps: Vec::new(),
+        turns,
+    };
+    assert_eq!(
+        spend_line(&talked, false).as_deref(),
+        Some("Setup so far: at least $0.15")
+    );
+    assert_eq!(
+        turns_cost(&turns).as_deref(),
+        Some("2 calls · at least $0.15")
     );
     assert!(doing(CreationStep::LiveView).contains("live view"));
 }

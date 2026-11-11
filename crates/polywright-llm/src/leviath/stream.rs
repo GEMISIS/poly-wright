@@ -7,6 +7,26 @@
 //! text, each call's argument JSON (arriving in fragments, parsed once at
 //! the end), the sealed reasoning blob, the finish reason and the usage.
 //!
+//! The usage is what was billed, priced as Leviath prices a run's calls. A
+//! call's usage chunks merge as Leviath merges a stream's (the counts add,
+//! a reported cost replaces, since it is the whole call's), and the merged
+//! call is priced once ([`TokenUsage::priced_cost`]): the provider's own
+//! figure when it reported one, else its published rates for the model
+//! that served, else unknown. A turn that moved on from a candidate
+//! carries what that candidate was billed ([`Turn::next`]), so a route
+//! that spent tokens before it failed is counted too, and so is a turn
+//! that failed or was stopped.
+//!
+//! A call counts once its request reached the provider: its stream opened,
+//! it was stopped while it was being sent, or it went out and no answer
+//! came ([`may_have_billed`]), when nobody can say it was not billed. One
+//! the provider answered with an error status (a rejected key, a rate
+//! limit, a model it doesn't have) was not billed and is no call, nor is
+//! one that never went out. A call that counts with no usage at all was
+//! billed something nobody said: unknown, never free; and one that did not
+//! end as the provider meant keeps what its usage so far prices at, as a
+//! floor ([`Turn::spent`]).
+//!
 //! A finished turn's items are `[Reasoning?, Agent?, ToolCall…]`: the blob
 //! first, because it belongs to the turn it precedes; and only with
 //! something after it, because a provider refuses reasoning that is not
@@ -18,9 +38,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use futures_util::StreamExt;
 use leviath_providers::provider::{StreamChunk, ToolCallDelta};
 use leviath_providers::{
-    FailureKind, FinishReason, InferenceRequest, Provider, ProviderError, TokenUsage,
+    FailureKind, FinishReason, InferenceRequest, ModelPricing, Provider, ProviderError, TokenUsage,
 };
 use polywright_backend::{StopReason, TurnEvent, TurnItem, TurnOutcome, TurnSink, Usage};
+use polywright_core::spend::CallSpend;
 use serde_json::Value;
 
 /// What a finish reason Leviath does not recognise says when the provider
@@ -39,8 +60,14 @@ pub(crate) struct Turn {
     calls: BTreeMap<usize, Call>,
     /// The sealed reasoning blob, when one arrived.
     reasoning: Option<String>,
-    /// Token counts so far.
+    /// What the candidates tried before this one were billed.
     usage: Usage,
+    /// This call's usage, its chunks merged.
+    call: Option<TokenUsage>,
+    /// What the model serving this call charges, as its provider says.
+    pricing: Option<ModelPricing>,
+    /// Whether this call's request reached the provider, or may have.
+    sent: bool,
     /// Why the response ended, once it said.
     finish: Option<FinishReason>,
     /// Whether anything reached the sink.
@@ -69,8 +96,49 @@ impl Turn {
         self.started
     }
 
+    /// A fresh turn for the next candidate, whose model `pricing` prices,
+    /// carrying what this one's candidates were billed.
+    pub(crate) fn next(self, pricing: Option<ModelPricing>) -> Turn {
+        Turn {
+            usage: self.spent(),
+            pricing,
+            ..Turn::default()
+        }
+    }
+
+    /// What every candidate tried so far was billed, this one's call
+    /// included once it reached the provider. A call that did not end as
+    /// the provider meant (stopped, broken off, failed mid-stream) keeps
+    /// what its usage so far prices at but is a floor: what it was billed
+    /// in all nobody said, unless the provider's own figure for the whole
+    /// call had arrived.
+    pub(crate) fn spent(&self) -> Usage {
+        if !self.sent {
+            return self.usage;
+        }
+        let call = self.call.as_ref();
+        let counts = |count: fn(&TokenUsage) -> usize| call.map_or(0, |call| count(call) as u64);
+        let reported = call.is_some_and(|call| call.reported_cost_usd.is_some());
+        let whole = self.finish.is_some() || reported;
+        let cost = call
+            .and_then(|call| call.priced_cost(self.pricing.as_ref()))
+            .and_then(micros);
+        self.usage.and(Usage {
+            spent: CallSpend {
+                priced_micros: cost.unwrap_or(0),
+                unpriced: cost.is_none() || !whole,
+                calls: 1,
+            },
+            input_tokens: counts(TokenUsage::input_tokens),
+            output_tokens: counts(|call| call.completion_tokens),
+            cached_tokens: counts(|call| call.cached_tokens),
+            cache_write_tokens: counts(|call| call.cache_write_tokens),
+        })
+    }
+
     /// Take in one chunk, streaming what it carries to `sink`.
     pub(crate) fn apply(&mut self, chunk: StreamChunk, sink: &TurnSink) {
+        self.sent = true;
         if !chunk.delta.is_empty() {
             self.text.push_str(&chunk.delta);
             self.emit(sink, TurnEvent::TextDelta(chunk.delta));
@@ -85,7 +153,7 @@ impl Turn {
             self.reasoning = chunk.reasoning;
         }
         if let Some(tokens) = chunk.tokens {
-            self.add_usage(&tokens);
+            self.call = Some(merged(self.call.take(), tokens));
         }
         if chunk.finish_reason.is_some() {
             self.finish = chunk.finish_reason;
@@ -121,24 +189,20 @@ impl Turn {
         self.emit(sink, TurnEvent::ToolCallStarted { id, name });
     }
 
-    /// Add a usage chunk to the running counts: every input count, fresh,
-    /// cached and written to the cache, is input.
-    fn add_usage(&mut self, tokens: &TokenUsage) {
-        let input = tokens
-            .prompt_tokens
-            .saturating_add(tokens.cached_tokens)
-            .saturating_add(tokens.cache_write_tokens);
-        self.usage.input_tokens = self.usage.input_tokens.saturating_add(input as u64);
-        self.usage.output_tokens = self
-            .usage
-            .output_tokens
-            .saturating_add(tokens.completion_tokens as u64);
+    /// The finished turn, once the stream has ended: [`Turn::ended`], then
+    /// [`Turn::closed`], as a candidate's turn is read.
+    #[cfg(test)]
+    pub(crate) fn finished(self) -> Result<TurnOutcome, ProviderError> {
+        let finish = self.ended()?;
+        Ok(self.closed(finish))
     }
 
-    /// The finished turn, once the stream has ended. A stream that ended
-    /// before the model said it had finished broke off, and a call whose tool
-    /// was never named makes the reply malformed: both as Leviath reads them.
-    pub(crate) fn finished(self) -> Result<TurnOutcome, ProviderError> {
+    /// How the stream ended, or why it ended wrong. A stream that ended
+    /// before the model said it had finished broke off, and a call whose
+    /// tool was never named makes the reply malformed: both as Leviath reads
+    /// them. The turn is left as it was, so a route that failed still counts
+    /// what it was billed.
+    pub(crate) fn ended(&self) -> Result<FinishReason, ProviderError> {
         let Some(finish) = self.finish.clone() else {
             return Err(ProviderError::labelled(
                 FailureKind::ConnectionDropped,
@@ -146,20 +210,26 @@ impl Turn {
                 "the stream ended before the model said it had finished",
             ));
         };
-        let mut calls = Vec::new();
-        for call in self.calls.values() {
-            let Some(name) = call.name.clone() else {
-                return Err(ProviderError::InvalidResponse(
-                    "the model called a tool without naming it".to_string(),
-                ));
-            };
-            calls.push(TurnItem::ToolCall {
+        if self.calls.values().any(|call| call.name.is_none()) {
+            return Err(ProviderError::InvalidResponse(
+                "the model called a tool without naming it".to_string(),
+            ));
+        }
+        Ok(finish)
+    }
+
+    /// The finished turn, once [`Turn::ended`] said how it ended.
+    pub(crate) fn closed(self, finish: FinishReason) -> TurnOutcome {
+        let mut calls: Vec<TurnItem> = self
+            .calls
+            .values()
+            .map(|call| TurnItem::ToolCall {
                 id: call.id.clone().unwrap_or_else(mint_id),
-                name,
+                name: call.name.clone().unwrap_or_default(),
                 arguments: arguments(&call.arguments),
                 thought_signature: call.thought_signature.clone(),
-            });
-        }
+            })
+            .collect();
         // Cut off at the length cap, a call may be cut off too: the calls
         // stand only when every one of them arrived whole, so the loop never
         // runs a truncated one.
@@ -175,7 +245,7 @@ impl Turn {
             (false, true, FinishReason::Unknown(raw)) if refused(raw) => StopReason::Refusal,
             (false, true, _) => StopReason::EndTurn,
         };
-        Ok(self.outcome(calls, stop))
+        self.outcome(calls, stop)
     }
 
     /// What arrived before the turn was cancelled: the reply text, never a
@@ -187,6 +257,7 @@ impl Turn {
     /// The outcome with `calls` after the text, and the blob first when
     /// anything follows it.
     fn outcome(self, calls: Vec<TurnItem>, stop: StopReason) -> TurnOutcome {
+        let usage = self.spent();
         let mut items = Vec::new();
         if !self.text.is_empty() {
             items.push(TurnItem::Agent { text: self.text });
@@ -195,11 +266,7 @@ impl Turn {
         if let Some(blob) = self.reasoning.filter(|_| !items.is_empty()) {
             items.insert(0, TurnItem::Reasoning { blob });
         }
-        TurnOutcome {
-            items,
-            stop,
-            usage: self.usage,
-        }
+        TurnOutcome { items, stop, usage }
     }
 }
 
@@ -210,11 +277,82 @@ pub(crate) async fn drive(
     sink: &TurnSink,
     turn: &mut Turn,
 ) -> Result<(), ProviderError> {
-    let mut stream = provider.infer_stream(request).await?;
+    // Sent from here: stopped while it goes out, it may have arrived.
+    turn.sent = true;
+    let mut stream = provider
+        .infer_stream(request)
+        .await
+        .inspect_err(|error| turn.sent = may_have_billed(error))?;
     while let Some(chunk) = stream.next().await {
         turn.apply(chunk?, sink);
     }
     Ok(())
+}
+
+/// Whether a call that failed with `error` before its stream opened may
+/// have reached the provider and been billed, as Leviath's error says what
+/// happened.
+///
+/// Not billed, and no call: an answer with an HTTP error status (a key or
+/// credits refused, a rate limit, a bad request, an unknown model, a
+/// server error), and a request that never went out (no connection, no
+/// name, no handshake, no client, refused before sending). Billed for all
+/// anyone can say, so a call of unknown cost: a request that went out and
+/// got no answer (a timeout, a connection dropped in flight), and any
+/// failure Leviath cannot place: a transport failure of no kind
+/// ([`FailureKind::Transport`], or a `RequestFailed` with no label), an
+/// answer it could not read ([`ProviderError::InvalidResponse`]), and
+/// [`ProviderError::Other`].
+fn may_have_billed(error: &ProviderError) -> bool {
+    match error {
+        ProviderError::ApiError(_)
+        | ProviderError::Unavailable { .. }
+        | ProviderError::RateLimitExceeded { .. }
+        | ProviderError::ClientBuild(_)
+        | ProviderError::RetentionRefused(_)
+        | ProviderError::TokenLimitExceeded { .. } => false,
+        _ => !matches!(
+            error.failure_kind(),
+            Some(
+                FailureKind::DnsFailure
+                    | FailureKind::ConnectionRefused
+                    | FailureKind::TlsFailure
+                    | FailureKind::BadRequest
+                    | FailureKind::NotFound
+                    | FailureKind::ServerError
+                    | FailureKind::ModelUnavailable
+            )
+        ),
+    }
+}
+
+/// `chunk` merged into the call's usage so far, as Leviath merges a
+/// stream's: every count adds, and a reported cost replaces, since it is
+/// the whole call's price and comes once.
+///
+/// A copy of Leviath's private `merge_usage` in
+/// `leviath-providers/src/provider/stream.rs` at the pinned revision: the
+/// pin bump that makes Leviath export it replaces this copy with a call.
+fn merged(into: Option<TokenUsage>, chunk: TokenUsage) -> TokenUsage {
+    let Some(into) = into else {
+        return chunk;
+    };
+    TokenUsage::new(
+        into.prompt_tokens.saturating_add(chunk.prompt_tokens),
+        into.cached_tokens.saturating_add(chunk.cached_tokens),
+        into.cache_write_tokens
+            .saturating_add(chunk.cache_write_tokens),
+        into.completion_tokens
+            .saturating_add(chunk.completion_tokens),
+    )
+    .with_reported_total(into.total_tokens.saturating_add(chunk.total_tokens))
+    .with_reported_cost(chunk.reported_cost_usd.or(into.reported_cost_usd))
+}
+
+/// `usd` in millionths of a dollar; `None` for a figure that is no cost
+/// (negative, or not a number).
+fn micros(usd: f64) -> Option<u64> {
+    (usd.is_finite() && usd >= 0.0).then(|| (usd * 1_000_000.0).round() as u64)
 }
 
 /// Whether an unrecognised finish reason says the provider declined.

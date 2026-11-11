@@ -74,10 +74,14 @@ fn what_a_step_is_doing_prints_only_when_it_changes() {
 #[test]
 fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
     let mut creation = Creation::default();
-    let text = creation.resumed(vec![
-        progress(CreationStep::SaveConfig, StepState::Done, None),
-        progress(CreationStep::Jobs, StepState::Pending, None),
-    ]);
+    let text = creation.resumed(
+        vec![
+            progress(CreationStep::SaveConfig, StepState::Done, None),
+            progress(CreationStep::Jobs, StepState::Pending, None),
+        ],
+        false,
+        SetupSpend::default(),
+    );
     assert_eq!(
         text,
         "Setting the project up carries on where it was:\n  Save the configuration: done\n  Jobs: waiting\n"
@@ -101,6 +105,67 @@ fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
          panels)\nWhat it made:\n  Agents: Artist\n  Panels: Board\n"
     );
     assert!(!creation.running());
+}
+
+/// What setting up cost: the setup conversation's calls at `micros`, one
+/// more unknown when `unknown`.
+fn turns(micros: u64, unknown: bool) -> SetupSpend {
+    let mut spend = SetupSpend::default();
+    spend.turns = polywright_core::spend::CallSpend {
+        priced_micros: micros,
+        calls: 1 + u64::from(unknown),
+        unpriced: unknown,
+    };
+    spend
+}
+
+#[test]
+fn a_spend_before_any_news_is_so_far_and_a_resumed_finished_setup_is_whole() {
+    let mut creation = Creation::default();
+    assert!(!creation.running());
+    assert_eq!(
+        creation.spent(turns(420_000, false)),
+        "Setup so far: $0.42\n",
+        "starting, not over"
+    );
+    let mut over = Creation::default();
+    let text = over.resumed(Vec::new(), true, turns(420_000, false));
+    assert!(text.ends_with("Setup: $0.42\n"), "{text}");
+    // A task of it still running keeps it "so far", as the card says.
+    let mut running = turns(420_000, false);
+    running.steps.push(polywright_core::creation::StepSpend {
+        step: CreationStep::LiveView,
+        micros: 0,
+        unknown: false,
+        running: true,
+        tasks: Vec::new(),
+    });
+    assert_eq!(over.spent(running), "Setup so far: $0.42\n");
+    // Read as every total reads: nothing priced but something unknown.
+    assert_eq!(
+        Creation::default().spent(turns(0, true)),
+        "Setup so far: cost unknown\n"
+    );
+    assert_eq!(Creation::default().spent(SetupSpend::default()), "");
+}
+
+#[test]
+fn what_setting_up_cost_prints_when_it_changes_and_when_it_ends() {
+    let mut creation = Creation::default();
+    let text = creation.resumed(Vec::new(), false, turns(300_000, false));
+    assert!(text.ends_with("Setup so far: $0.30\n"), "{text}");
+    assert_eq!(creation.spent(turns(300_000, false)), "", "said already");
+    assert_eq!(creation.spent(SetupSpend::default()), "", "nothing yet");
+    assert_eq!(
+        creation.spent(turns(420_000, true)),
+        "Setup so far: at least $0.42\n"
+    );
+    // Setting up ends: the whole of it, once.
+    assert_eq!(
+        creation.finished(&[]),
+        "Setup finished:\nSetup: at least $0.42\n"
+    );
+    assert_eq!(creation.finished(&[]), "Setup finished:\n");
 }
 
 #[test]

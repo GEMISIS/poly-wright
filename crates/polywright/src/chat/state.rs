@@ -428,8 +428,17 @@ impl ChatState {
                 let text = self.creation.doing(step, &doing);
                 self.block(text)
             }
-            Event::CreationResumed { steps, .. } => {
-                let text = self.creation.resumed(steps);
+            Event::CreationResumed {
+                steps,
+                finished,
+                spend,
+                ..
+            } => {
+                let text = self.creation.resumed(steps, finished, spend);
+                self.block(text)
+            }
+            Event::SetupSpent(spend) => {
+                let text = self.creation.spent(spend);
                 self.block(text)
             }
             Event::CreationFinished { conversation, made } => self.set_up(conversation, &made),
@@ -467,7 +476,8 @@ impl ChatState {
             }
             Event::ActivityUpdated { .. }
             | Event::ActivityDoing { .. }
-            | Event::SetupSpent(_)
+            | Event::CallsSpent(_)
+            | Event::CallSpent { .. }
             | Event::Actions(_)
             | Event::ThinkingDelta { .. }
             | Event::Diff { .. }

@@ -38,6 +38,7 @@ use crate::{
 
 pub mod bindings;
 mod browse;
+mod details;
 mod media;
 mod panels;
 
@@ -489,27 +490,7 @@ pub enum NoticeLevel {
     Error,
 }
 
-/// What comes between a notice's plain sentence and its technical details
-/// (what git or a tool said, an OS error), which the UI keeps behind a
-/// Details toggle. Raw output never leads a notice.
-pub const DETAILS: &str = "\n\nDetails:\n";
-
-/// A notice or refusal that says `plain` and keeps `details` behind
-/// Details; just `plain` when there are none.
-pub fn with_details(plain: &str, details: &str) -> String {
-    match details.trim() {
-        "" => plain.to_string(),
-        details => format!("{plain}{DETAILS}{details}"),
-    }
-}
-
-/// A notice's plain sentence, and its details when it has any.
-pub fn split_details(text: &str) -> (&str, Option<&str>) {
-    match text.split_once(DETAILS) {
-        Some((plain, details)) => (plain, Some(details)),
-        None => (text, None),
-    }
-}
+pub use details::{DETAILS, split_details, with_details};
 
 /// What a [`Event::Refused`] is about, so the UI can clear exactly the
 /// pending state it showed for the refused command.
@@ -628,8 +609,19 @@ pub enum Event {
         spend: SetupSpend,
     },
     /// What setting the project up has cost so far changed: one of its
-    /// tasks started or ended.
+    /// tasks started or ended, or a turn of its conversation was taken.
     SetupSpent(SetupSpend),
+    /// What the project's own model calls have cost so far, whole: sent
+    /// when a conversation opens.
+    CallsSpent(crate::spend::CallLedger),
+    /// What the calls made for one thing have cost now, after another of
+    /// them: only that line of [`Event::CallsSpent`]'s ledger changed.
+    CallSpent {
+        /// What they were made for.
+        what: crate::spend::CallFor,
+        /// What they have cost in all.
+        spent: crate::spend::CallSpend,
+    },
     /// Setting the project up is over: the Project Agent's conversation is
     /// open and the workspace is ready, even if a step failed.
     CreationFinished {
@@ -1539,6 +1531,11 @@ mod tests {
                 spend: SetupSpend::default(),
             },
             Event::SetupSpent(SetupSpend::default()),
+            Event::CallsSpent(crate::spend::CallLedger::default()),
+            Event::CallSpent {
+                what: crate::spend::CallFor::Task(TaskId("task_1".to_string())),
+                spent: crate::spend::CallSpend::default(),
+            },
         ];
         for event in &news {
             endpoint.emit(event.clone());

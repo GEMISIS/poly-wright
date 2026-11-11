@@ -1,10 +1,13 @@
 //! What `polywright chat` prints while the project is set up: one line per
 //! step each time its state (or what it came to) changes, the line saying
-//! what a running step's agent is doing only when that changes, and every
-//! step's outcome once setting up is over, then what it made.
+//! what a running step's agent is doing only when that changes, what
+//! setting up has cost each time that reads differently (the setup card's
+//! own words: [`SetupSpend::said`]), and every step's outcome once setting
+//! up is over, then what it cost and what it made.
 
 use std::collections::BTreeMap;
 
+use polywright_core::creation::SetupSpend;
 use polywright_core::progress::Doing;
 use polywright_core::{CreationProgress, CreationStep, StepState};
 
@@ -17,6 +20,14 @@ pub struct Creation {
     doing: BTreeMap<CreationStep, String>,
     /// Setting up is under way: its news has come, and it is not over.
     running: bool,
+    /// Setting up is over, as its end, or its record when it resumed,
+    /// said: never taken from `running`, which is false before its first
+    /// news too.
+    over: bool,
+    /// What setting up has cost so far.
+    spend: SetupSpend,
+    /// The line last printed of what setting up cost.
+    said: Option<String>,
 }
 
 impl Creation {
@@ -52,26 +63,53 @@ impl Creation {
     }
 
     /// Setting up was under way when PolyWright last closed and carries on:
-    /// where each step stands.
-    pub fn resumed(&mut self, steps: Vec<CreationProgress>) -> String {
+    /// where each step stands, and what it has cost so far, `finished` or
+    /// not.
+    pub fn resumed(
+        &mut self,
+        steps: Vec<CreationProgress>,
+        finished: bool,
+        spend: SetupSpend,
+    ) -> String {
         self.running = true;
+        self.over = finished;
         let mut text = "Setting the project up carries on where it was:\n".to_string();
         for progress in steps {
             text.push_str(&format!("  {}\n", step_line(&progress)));
             self.steps.insert(progress.step, progress);
         }
+        text.push_str(&self.spent(spend));
         text
+    }
+
+    /// What setting up has cost changed: its line, when it reads
+    /// differently from the last one printed. "So far" while setting up is
+    /// not over or a task of it still runs, as the spend itself says
+    /// ([`SetupSpend::said`]), never from whether any news has come yet.
+    pub fn spent(&mut self, spend: SetupSpend) -> String {
+        self.spend = spend;
+        let Some(line) = self.spend.said(self.over) else {
+            return String::new();
+        };
+        if self.said.as_ref() == Some(&line) {
+            return String::new();
+        }
+        self.said = Some(line.clone());
+        format!("{line}\n")
     }
 
     /// Setting up is over: how each step ended, then what it `made` (its
     /// agents, panels, media and open requests, a line each).
     pub fn finished(&mut self, made: &[String]) -> String {
         self.running = false;
+        self.over = true;
         self.doing.clear();
         let mut text = "Setup finished:\n".to_string();
         for progress in self.steps.values() {
             text.push_str(&format!("  {}\n", step_line(progress)));
         }
+        let spend = std::mem::take(&mut self.spend);
+        text.push_str(&self.spent(spend));
         if !made.is_empty() {
             text.push_str("What it made:\n");
             for line in made {

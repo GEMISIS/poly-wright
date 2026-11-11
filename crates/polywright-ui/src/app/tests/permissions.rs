@@ -696,6 +696,7 @@ fn the_live_view_s_coder_asking_to_run_a_command_holds_its_row() {
             running: true,
             tasks: vec![polywright_core::TaskId("t_view".to_string())],
         }],
+        turns: Default::default(),
     }));
     ask(
         &mut rig,

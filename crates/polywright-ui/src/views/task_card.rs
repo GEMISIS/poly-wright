@@ -105,7 +105,9 @@ fn contents(ui: &mut Ui, card: &TaskCard<'_>, ui_state: &mut UiState, out: &mut 
             // What went wrong, if anything, what it cost, then where its
             // changes stand.
             detail.iter().for_each(|detail| line(ui, detail));
-            cost_line(record).iter().for_each(|cost| line(ui, cost));
+            cost_line(&card.tasks.spend_of(record))
+                .iter()
+                .for_each(|cost| line(ui, cost));
             super::landing::card_line(ui, record, card.tasks, ui_state, out);
             tell::sent(ui, card.task, card.tasks, true);
         } else {
@@ -150,10 +152,15 @@ pub(crate) fn runs_as(ui: &mut Ui, record: &TaskRecord) {
     }
 }
 
-/// What a finished task cost, when its run said: `Cost: $0.29`.
-pub(crate) fn cost_line(record: &TaskRecord) -> Option<String> {
-    let micros = record.result.as_ref()?.cost_micros?;
-    Some(format!("Cost: {}", crate::format::dollars(micros)))
+/// What a task cost, `spend`, its run and the calls made for it, as every
+/// cost reads: `Cost: $0.29`, `Cost: at least $0.29`, or `Cost unknown`;
+/// none when it cost nothing.
+pub(crate) fn cost_line(spend: &polywright_core::agents::Spend) -> Option<String> {
+    let words = polywright_core::spend::spend_words(spend)?;
+    Some(match words.as_str() {
+        polywright_core::spend::UNKNOWN_COST => "Cost unknown".to_string(),
+        _ => format!("Cost: {words}"),
+    })
 }
 
 /// What a running task's Stop button says, and its confirmation's.

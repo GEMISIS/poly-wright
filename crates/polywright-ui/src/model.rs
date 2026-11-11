@@ -205,6 +205,8 @@ impl Model {
                 self.creation.spend = spend;
             }
             Event::SetupSpent(spend) => self.creation.spend = spend,
+            Event::CallsSpent(ledger) => self.tasks.calls = ledger,
+            Event::CallSpent { what, spent } => self.tasks.calls.set(&what, spent),
             Event::CreationFinished { .. } => {
                 self.creation.finished = true;
                 self.alerts.push(alerts::setup_finished(&self.creation));

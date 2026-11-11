@@ -11,8 +11,8 @@ use leviath_providers::capabilities::ModelMime;
 use leviath_providers::files::MediaLimits;
 use leviath_providers::provider::{StreamChunk, ToolCallDelta};
 use leviath_providers::{
-    FinishReason, InferenceRequest, InferenceResponse, ModelCapabilities, Provider, ProviderError,
-    TokenUsage,
+    FinishReason, InferenceRequest, InferenceResponse, ModelCapabilities, ModelPricing, Provider,
+    ProviderError, TokenUsage,
 };
 use leviath_runtime::{ModelDefaults, ProviderRegistry};
 
@@ -46,6 +46,8 @@ pub(crate) struct FakeProvider {
     pub(crate) prime_delay_ms: AtomicU64,
     /// How often its catalog was asked for.
     pub(crate) primes: AtomicUsize,
+    /// What its models charge, when it says.
+    pub(crate) pricing: Option<ModelPricing>,
     /// The calls still to play.
     scripts: Mutex<VecDeque<Script>>,
     /// Every request it was sent.
@@ -69,6 +71,7 @@ impl FakeProvider {
             unread: AtomicBool::new(false),
             prime_delay_ms: AtomicU64::new(0),
             primes: AtomicUsize::new(0),
+            pricing: None,
             scripts: Mutex::new(VecDeque::new()),
             requests: Mutex::new(Vec::new()),
         }
@@ -133,6 +136,10 @@ impl Provider for FakeProvider {
 
     fn max_context_tokens(&self, _model: &str) -> usize {
         self.caps.max_context_tokens
+    }
+
+    fn pricing(&self, _model: &str) -> Option<ModelPricing> {
+        self.pricing
     }
 
     fn name(&self) -> &str {

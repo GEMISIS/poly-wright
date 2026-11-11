@@ -159,7 +159,7 @@ impl SubtreeTotals {
 }
 
 /// Whether `n` is zero, for leaving it out of what is written.
-fn is_zero(n: &u64) -> bool {
+pub(crate) fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 

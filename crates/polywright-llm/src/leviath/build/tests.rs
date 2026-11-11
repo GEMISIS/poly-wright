@@ -288,7 +288,8 @@ async fn the_real_builder_runs_a_turn_on_leviaths_own_registry() {
     let error = reasoner.turn(request, Arc::new(|_| {})).await.unwrap_err();
     assert_eq!(
         error,
-        ReasonerError::NoCredentials(crate::leviath::NOT_CONNECTED.to_string())
+        ReasonerError::NoCredentials(crate::leviath::NOT_CONNECTED.to_string()).into(),
+        "no call was made"
     );
 }
 

@@ -231,7 +231,12 @@ fn set_up_with_live_view() -> CreationRecord {
         .insert(LIVE_VIEW_TASK.to_string(), coder.clone());
     record.task_started(&coder, CreationStep::LiveView);
     record.task_started(&TaskId("s".to_string()), CreationStep::Scaffold);
-    record.task_ended(&TaskId("s".to_string()), Some(1_410_000));
+    let scaffold = Spend {
+        priced_micros: 1_410_000,
+        unpriced: false,
+        read: true,
+    };
+    record.task_ended(&TaskId("s".to_string()), &scaffold, Default::default());
     record
 }
 
@@ -287,6 +292,34 @@ fn a_set_up_project_whose_live_view_coder_runs_comes_back_with_it_and_its_cost()
     let saved = h.rig.store.inner.load_creation().unwrap().unwrap();
     assert!(saved.settled(CreationStep::LiveView));
     assert!(!saved.live_view_open());
+    h.stop();
+}
+
+#[test]
+fn the_setup_conversation_s_turns_come_back_in_its_cost() {
+    let mut record = set_up_with_live_view();
+    record.turns = polywright_core::spend::CallSpend {
+        priced_micros: 500_000,
+        calls: 2,
+        unpriced: true,
+    };
+    let running = task(
+        "v",
+        "coder",
+        TaskStatus::Running { stage: None },
+        Some("run-v"),
+    );
+    let mut h = resumable(&record, &[running], Vec::new()).start();
+    h.send(Command::OpenConversation);
+    let spend = match h.next("the resumed setup", &|e| {
+        matches!(e, Event::CreationResumed { .. })
+    }) {
+        Event::CreationResumed { spend, .. } => spend,
+        other => unreachable!("{other:?}"),
+    };
+    assert_eq!(spend.turns.calls, 2);
+    assert_eq!(spend.total(), 1_910_000);
+    assert!(spend.unknown(), "a turn nothing priced makes it a floor");
     h.stop();
 }
 
@@ -378,7 +411,11 @@ fn a_live_view_whose_coder_is_lost_fails_so_the_project_opens() {
 fn a_live_view_coder_still_running_is_left_to_its_end() {
     let unit = Rig::new(Vec::new()).unit();
     let mut record = set_up_with_live_view();
-    record.task_ended(&TaskId("v".to_string()), None);
+    record.task_ended(
+        &TaskId("v".to_string()),
+        &Spend::default(),
+        Default::default(),
+    );
     let running = task("v", "coder", TaskStatus::Running { stage: None }, None);
     unit.rig.store.inner.save_task(&running).unwrap();
     assert!(!unit.service.spent_while_away(&mut record));

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use leviath_core::mime::{Blob, MimeRegistry, MimeType, Part};
 use leviath_core::region::{EntryContent, Volatility};
 use leviath_providers::FinishReason;
-use polywright_backend::{BlobSource, StopReason, TurnEvent, keyed_region, put};
+use polywright_backend::{BlobSource, StopReason, TurnEvent, Usage, keyed_region, put};
 
 use super::*;
 use crate::leviath::fake::{
@@ -106,7 +106,7 @@ async fn a_turn_naming_no_model_has_no_model() {
     let openrouter = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
     let reasoner = reasoner(&[Arc::clone(&openrouter)], &[]);
     let (sink, _) = recording();
-    let error = reasoner.turn(request(&[]), sink).await.unwrap_err();
+    let error = reasoner.turn(request(&[]), sink).await.unwrap_err().error;
     assert_eq!(
         error,
         ReasonerError::NoModel("the turn named no model to run on".to_string())
@@ -173,6 +173,7 @@ async fn a_turn_stopped_before_it_starts_sends_nothing() {
     assert_eq!(outcome.stop, StopReason::Cancelled);
     assert!(outcome.items.is_empty());
     assert!(openrouter.requests().is_empty());
+    assert_eq!(outcome.usage, Usage::default(), "never sent: no call");
 }
 
 #[tokio::test]
@@ -275,7 +276,8 @@ async fn when_every_candidate_moves_on_the_first_failure_is_reported() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert_eq!(
         error,
         ReasonerError::RateLimited("model-a on OpenRouter: Rate limit exceeded".to_string())
@@ -295,7 +297,8 @@ async fn once_the_reply_began_a_failure_ends_the_turn_there() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     let ReasonerError::Transport(text) = &error else {
         panic!("{error:?}");
     };
@@ -330,7 +333,8 @@ async fn a_rejected_key_is_unauthorized_and_scrubbed() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     let ReasonerError::Unauthorized(text) = &error else {
         panic!("{error:?}");
     };
@@ -345,7 +349,8 @@ async fn no_connected_provider_asks_the_user_to_connect_one() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert_eq!(
         error,
         ReasonerError::NoCredentials(NOT_CONNECTED.to_string())
@@ -361,7 +366,8 @@ async fn no_provider_serving_the_models_names_the_shown_providers_only() {
     let error = reasoner
         .turn(request(&["model-a", "model-b"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert_eq!(
         error,
         ReasonerError::NoModel("OpenRouter does not serve model-a, model-b".to_string())
@@ -372,7 +378,8 @@ async fn no_provider_serving_the_models_names_the_shown_providers_only() {
     let error = hidden_only
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert_eq!(
         error,
         ReasonerError::NoModel("no connected provider serves model-a".to_string())
@@ -688,7 +695,8 @@ async fn a_key_that_refreshed_since_the_build_is_scrubbed_too() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert!(error.to_string().contains("echoed [redacted]"), "{error}");
 }
 
@@ -751,7 +759,11 @@ async fn a_registry_that_cannot_be_built_fails_the_turn() {
         }),
     };
     let (sink, _) = recording();
-    let error = failing.turn(request(&["model-a"]), sink).await.unwrap_err();
+    let error = failing
+        .turn(request(&["model-a"]), sink)
+        .await
+        .unwrap_err()
+        .error;
     assert_eq!(error, ReasonerError::Unavailable("no registry".to_string()));
 }
 
@@ -767,7 +779,8 @@ async fn a_keyless_local_provider_alone_asks_the_user_to_connect_one() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert_eq!(
         error,
         ReasonerError::NoCredentials(NOT_CONNECTED.to_string())
@@ -783,7 +796,8 @@ async fn a_request_that_cannot_be_built_is_a_bug() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert!(matches!(error, ReasonerError::Bug(_)), "{error:?}");
 }
 
@@ -826,7 +840,8 @@ async fn a_rejected_key_says_the_provider_s_answer_and_no_lev_advice() {
     let error = reasoner
         .turn(request(&["model-a"]), sink)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .error;
     assert_eq!(
         error,
         ReasonerError::Unauthorized(
@@ -834,4 +849,155 @@ async fn a_rejected_key_says_the_provider_s_answer_and_no_lev_advice() {
         )
     );
     assert!(!error.to_string().contains("lev "), "{error}");
+}
+
+/// A provider called `name` serving `model-a` at $1 a million tokens in
+/// and $2 out.
+fn priced(name: &str) -> Arc<FakeProvider> {
+    let mut provider = FakeProvider::new(name, &["model-a"]);
+    provider.pricing = Some(leviath_providers::ModelPricing::flat(1.0, 2.0));
+    Arc::new(provider)
+}
+
+#[tokio::test]
+async fn a_turn_is_priced_by_the_route_that_served_it() {
+    let (first, second) = (priced("openrouter"), priced("codex"));
+    // Never reached it: nothing was billed.
+    first.script(Script::Refuse(ProviderError::labelled(
+        FailureKind::ConnectionRefused,
+        "connecting",
+        "refused",
+    )));
+    second.script(reply("from codex"));
+    let reasoner = reasoner(&[first, second], &[]);
+    let (sink, _) = recording();
+    let outcome = reasoner.turn(request(&["model-a"]), sink).await.unwrap();
+    // 10 fresh, 1 cached and 2 written at $1, and 5 out at $2.
+    assert_eq!(outcome.usage.spent.cost_micros(), Some(13 + 10));
+    assert_eq!(
+        outcome.usage.spent.calls, 1,
+        "the refused route was billed nothing"
+    );
+    assert_eq!(outcome.usage.cached_tokens, 1);
+    assert_eq!(outcome.usage.cache_write_tokens, 2);
+}
+
+#[tokio::test]
+async fn a_route_billed_before_it_broke_off_is_counted_with_the_one_that_served() {
+    let (first, second) = (priced("openrouter"), priced("codex"));
+    let spent = leviath_providers::provider::StreamChunk {
+        tokens: Some(leviath_providers::TokenUsage::new(100, 0, 0, 0)),
+        ..crate::leviath::fake::chunk()
+    };
+    first.script(Script::Chunks(vec![Ok(spent)]));
+    second.script(reply("whole"));
+    let reasoner = reasoner(&[first, second], &[]);
+    let (sink, _) = recording();
+    let outcome = reasoner.turn(request(&["model-a"]), sink).await.unwrap();
+    assert_eq!(outcome.usage.input_tokens, 100 + 13);
+    // The route that broke off said nothing of its whole cost: a floor.
+    assert_eq!(outcome.usage.spent.cost_micros(), None);
+    assert_eq!(outcome.usage.spent.priced_micros, 100 + 23);
+    assert_eq!(outcome.usage.spent.calls, 2);
+}
+
+#[tokio::test]
+async fn a_request_sent_and_never_answered_is_a_call_of_unknown_cost() {
+    let (first, second) = (priced("openrouter"), priced("codex"));
+    first.script(Script::Refuse(ProviderError::labelled(
+        FailureKind::Timeout,
+        "waiting for the answer",
+        "timed out",
+    )));
+    second.script(reply("from codex"));
+    let reasoner = reasoner(&[first, second], &[]);
+    let (sink, _) = recording();
+    let outcome = reasoner.turn(request(&["model-a"]), sink).await.unwrap();
+    let spent = outcome.usage.spent;
+    assert_eq!(
+        (spent.calls, spent.priced_micros, spent.unpriced),
+        (2, 23, true)
+    );
+}
+
+#[tokio::test]
+async fn a_route_that_answered_without_usage_leaves_the_turn_s_cost_unknown() {
+    let (first, second) = (priced("openrouter"), priced("codex"));
+    first.script(Script::Chunks(vec![Ok(sealed("blob"))]));
+    second.script(reply("whole"));
+    let reasoner = reasoner(&[first, second], &[]);
+    let (sink, _) = recording();
+    let outcome = reasoner.turn(request(&["model-a"]), sink).await.unwrap();
+    assert_eq!(outcome.usage.output_tokens, 5);
+    assert_eq!(outcome.usage.spent.cost_micros(), None);
+}
+
+/// A chunk that only says the call used `fresh` input tokens.
+fn used(fresh: usize) -> leviath_providers::provider::StreamChunk {
+    leviath_providers::provider::StreamChunk {
+        tokens: Some(leviath_providers::TokenUsage::new(fresh, 0, 0, 0)),
+        ..crate::leviath::fake::chunk()
+    }
+}
+
+#[tokio::test]
+async fn a_failed_turn_carries_what_its_calls_were_billed() {
+    let only = priced("openrouter");
+    only.script(Script::Chunks(vec![
+        Ok(used(100)),
+        Err(ProviderError::InvalidResponse("garbled".to_string())),
+    ]));
+    let reasoner = reasoner(&[only], &[]);
+    let (sink, _) = recording();
+    let failure = reasoner
+        .turn(request(&["model-a"]), sink)
+        .await
+        .unwrap_err();
+    assert!(matches!(failure.error, ReasonerError::Protocol(_)));
+    let spent = failure.usage.spent;
+    assert_eq!(
+        (spent.calls, spent.priced_micros, spent.unpriced),
+        (1, 100, true)
+    );
+}
+
+#[tokio::test]
+async fn a_turn_stopped_mid_stream_counts_what_its_call_was_billed() {
+    let only = priced("openrouter");
+    only.script(Script::Hang(vec![used(100), text("Half")]));
+    let reasoner = reasoner(&[only], &[]);
+    let asked = request(&["model-a"]);
+    let cancel = asked.cancel.clone();
+    let sink: TurnSink = Arc::new(move |_| cancel.cancel());
+    let outcome = reasoner.turn(asked, sink).await.unwrap();
+    assert_eq!(outcome.stop, StopReason::Cancelled);
+    let spent = outcome.usage.spent;
+    assert_eq!(
+        (spent.calls, spent.priced_micros, spent.unpriced),
+        (1, 100, true)
+    );
+}
+
+#[tokio::test]
+async fn a_turn_stopped_once_sent_but_before_any_answer_is_a_call_of_unknown_cost() {
+    let only = priced("openrouter");
+    only.script(Script::Hang(Vec::new()));
+    let reasoner = reasoner(&[Arc::clone(&only)], &[]);
+    let asked = request(&["model-a"]);
+    let cancel = asked.cancel.clone();
+    let sent = Arc::clone(&only);
+    let stop = tokio::spawn(async move {
+        while sent.requests().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        cancel.cancel();
+    });
+    let (sink, _) = recording();
+    let outcome = reasoner.turn(asked, sink).await.unwrap();
+    stop.await.unwrap();
+    assert_eq!(outcome.stop, StopReason::Cancelled);
+    assert_eq!(
+        (outcome.usage.spent.calls, outcome.usage.spent.cost_micros()),
+        (1, None)
+    );
 }

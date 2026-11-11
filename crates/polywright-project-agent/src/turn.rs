@@ -525,10 +525,14 @@ impl Service {
                 self.interview(id, &mut request);
             }
             let sink = self.turn_sink(id, turn);
-            let outcome = match self.runtime.block_on(self.reasoner.turn(request, sink)) {
+            let ended = self.runtime.block_on(self.reasoner.turn(request, sink));
+            // Every call that reached a provider is counted, failed or not.
+            let usage = ended.as_ref().map_or_else(|f| f.usage, |o| o.usage);
+            self.turn_spent(id, &usage);
+            let outcome = match ended {
                 Ok(outcome) => outcome,
                 Err(_) if turn.cancel.is_cancelled() => return End::Cancelled,
-                Err(error) => return End::Failed(error),
+                Err(failure) => return End::Failed(failure.error),
             };
             let calls = self.accept(id, &outcome.items);
             if outcome.stop == StopReason::Cancelled || turn.cancel.is_cancelled() {

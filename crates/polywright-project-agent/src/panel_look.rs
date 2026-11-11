@@ -59,6 +59,7 @@ use panel_spec::presets::PresetLayers;
 use panel_spec::slice::{ModelSlice, ViewState};
 use panel_spec::{Binding, Layout, PanelSpec};
 use polywright_backend::{BlobSource, CancelToken, Reasoner, TurnItem, TurnRequest};
+use polywright_core::TaskId;
 use polywright_core::capability::roles::Role;
 use polywright_core::contain;
 use polywright_core::panel::{PanelStorage, panel_path};
@@ -447,6 +448,8 @@ pub(crate) struct Look {
     /// The service, which resolves the panel's bindings and reads its
     /// pictures.
     service: Arc<Service>,
+    /// The panel designer's task, which the vision model's calls cost.
+    task: TaskId,
     /// Draws the panel.
     camera: Arc<dyn PanelCamera>,
     /// Asks the vision model.
@@ -467,19 +470,21 @@ pub(crate) struct Look {
     request: LookRequest,
     /// How long asking the vision model may take.
     budget: Duration,
+    /// How long, past the budget, the call it stopped is waited for.
+    grace: Duration,
     /// The parts of the project's items not made yet, as
     /// `tileset/pond's tiles` ([`Service::unmade_parts`]).
     unmade: Vec<String>,
 }
 
 impl Service {
-    /// Judge the panel `id` a writer asked about with `request`, kept in
-    /// `storage` in the copy at `work`: draw it and ask the vision model, on a thread of
-    /// its own. Said at once when there is no camera, or its spec can't be
-    /// read.
+    /// Judge the panel `id` a writer of `task` asked about with `request`,
+    /// kept in `storage` in the copy at `work`: draw it and ask the vision
+    /// model, on a thread of its own, the task paying for its calls. Said
+    /// at once when there is no camera, or its spec can't be read.
     pub(crate) fn judge_panel(
         self: &Arc<Self>,
-        work: &Path,
+        (task, work): (&TaskId, &Path),
         storage: PanelStorage,
         id: &str,
         request: &LookRequest,
@@ -494,8 +499,10 @@ impl Service {
         };
         let models = self.turn_models(&self.user_settings(), Role::Vision);
         let budget = Duration::from_millis(self.look_budget_ms.load(Ordering::SeqCst));
+        let grace = Duration::from_millis(self.look_grace_ms.load(Ordering::SeqCst));
         let look = Look {
             service: Arc::clone(self),
+            task: task.clone(),
             camera,
             reasoner: Arc::clone(&self.reasoner),
             models,
@@ -505,6 +512,7 @@ impl Service {
             spec,
             request: request.clone(),
             budget,
+            grace,
             unmade: self.unmade_parts(),
         };
         self.busy.fetch_add(1, Ordering::SeqCst);
@@ -695,14 +703,38 @@ impl Look {
         shots: &Shots,
     ) -> Result<LookVerdict, String> {
         let id = &self.id;
-        let asked = runtime.block_on(tokio::time::timeout(self.budget, self.ask(shots)));
+        let cancel = CancelToken::new();
+        let asked = runtime.block_on(async {
+            let mut ask = std::pin::pin!(self.ask(shots, &cancel));
+            tokio::select! {
+                asked = &mut ask => Some(asked),
+                () = tokio::time::sleep(self.budget) => {
+                    // Out of time: the call is stopped through its cancel
+                    // token and waited for, for a short grace, so what the
+                    // provider billed for it is still counted; a critique
+                    // that came back meanwhile is used.
+                    cancel.cancel();
+                    match tokio::time::timeout(self.grace, ask).await {
+                        Ok(Ok(critique)) => Some(Ok(critique)),
+                        Ok(Err(_)) => None,
+                        Err(_) => {
+                            // A reasoner that ignored the stop: the look
+                            // ends all the same, and the call it had sent
+                            // counts as made, at a cost nobody said.
+                            self.service.task_call_spent(&self.task, &unanswered());
+                            None
+                        }
+                    }
+                }
+            }
+        });
         let critique = match asked {
-            Ok(Ok(critique)) => critique,
-            Ok(Err(why)) => {
+            Some(Ok(critique)) => critique,
+            Some(Err(why)) => {
                 tracing::warn!(panel = %id, %why, "a written panel's look could not be judged");
                 return Err(why);
             }
-            Err(_) => {
+            None => {
                 tracing::warn!(panel = %id, "a written panel's look wasn't judged in time");
                 return Err(TOO_SLOW.to_string());
             }
@@ -721,8 +753,9 @@ impl Look {
     /// The vision model's critique of `shots`, against the panel's brief, as a call of
     /// [`SUBMIT_CRITIQUE`] that holds to its fields; asked again with why,
     /// up to [`CRITIQUE_TRIES`] times, when it doesn't; or why it can't be
-    /// had.
-    async fn ask(&self, shots: &Shots) -> Result<Critique, String> {
+    /// had. Each call's cost counts toward the look's task, answered,
+    /// failed or stopped by `cancel`, which ends the asking.
+    async fn ask(&self, shots: &Shots, cancel: &CancelToken) -> Result<Critique, String> {
         let registry = MimeRegistry::builtin();
         let png: leviath_core::mime::MimeType = "image/png".parse().expect("a well-known type");
         let said = shots.said();
@@ -781,6 +814,10 @@ impl Look {
         let mut history = vec![TurnItem::User { text, parts }];
         let mut why = String::new();
         for _ in 0..CRITIQUE_TRIES {
+            // Out of time: no call is sent again.
+            if cancel.is_cancelled() {
+                return Err(TOO_SLOW.to_string());
+            }
             let request = TurnRequest {
                 instructions: RUBRIC.to_string(),
                 context: Vec::new(),
@@ -790,12 +827,21 @@ impl Look {
                 blobs: blobs.clone(),
                 effort: Some("low".to_string()),
                 max_output_tokens: Some(LOOK_TOKENS),
-                cancel: CancelToken::new(),
+                cancel: cancel.clone(),
             };
             let sink = Arc::new(|_| {});
-            let outcome = self.reasoner.turn(request, sink).await;
-            let outcome =
-                outcome.map_err(|error| format!("The vision model couldn't be asked: {error}"))?;
+            let ended = self.reasoner.turn(request, sink).await;
+            let usage = ended.as_ref().map_or_else(|f| f.usage, |o| o.usage);
+            self.service.task_call_spent(&self.task, &usage);
+            // An answer is used whatever the clock says; a failure once the
+            // budget stopped the call is the budget's.
+            let outcome = match ended {
+                Ok(outcome) => outcome,
+                Err(_) if cancel.is_cancelled() => return Err(TOO_SLOW.to_string()),
+                Err(failure) => {
+                    return Err(format!("The vision model couldn't be asked: {failure}"));
+                }
+            };
             let (reply, call) = answered(&outcome.items);
             history.extend(outcome.items);
             let Some((id, arguments)) = call else {
@@ -819,6 +865,18 @@ impl Look {
             }
         }
         Err(why)
+    }
+}
+
+/// One call that was sent and never answered: made, at a cost nobody said.
+fn unanswered() -> polywright_backend::Usage {
+    polywright_backend::Usage {
+        spent: polywright_core::spend::CallSpend {
+            priced_micros: 0,
+            unpriced: true,
+            calls: 1,
+        },
+        ..polywright_backend::Usage::default()
     }
 }
 

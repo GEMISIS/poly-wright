@@ -108,6 +108,7 @@ mod model_registry;
 mod model_routing;
 pub mod model_tools;
 mod outputs;
+mod own_calls;
 mod own_model;
 mod panel_host;
 mod panel_look;

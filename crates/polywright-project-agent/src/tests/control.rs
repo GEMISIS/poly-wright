@@ -423,7 +423,7 @@ fn cancelling_the_thinking_activity_stops_the_turn() {
         Step {
             gate: Gate::Cancel,
             events: Vec::new(),
-            outcome: Err(ReasonerError::Transport("aborted".to_string())),
+            outcome: Err(ReasonerError::Transport("aborted".to_string()).into()),
         },
     ])
     .start();
@@ -647,8 +647,8 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
     assert_eq!(h.count(&|e| matches!(e, Event::Notice { .. })), 2);
     assert_eq!(h.count(&|e| matches!(e, Event::Refused { .. })), 4);
     // Besides the refusals, only what opening and syncing say: the
-    // conversation, and the workspace with its panels and surfaces
-    // (which come when they come).
+    // conversation with what the project's own calls cost, and the
+    // workspace with its panels and surfaces (which come when they come).
     assert_eq!(
         h.count(&|e| !matches!(
             e,
@@ -657,6 +657,7 @@ fn stopping_or_cancelling_what_is_not_running_is_refused_but_an_unknown_activity
                 | Event::Workspace(_)
                 | Event::Panel(_)
                 | Event::ConversationOpened { .. }
+                | Event::CallsSpent(_)
         )),
         0
     );

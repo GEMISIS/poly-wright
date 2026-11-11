@@ -317,8 +317,14 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
             running,
             tasks: Vec::new(),
         };
-        // The scaffolder cost $1.41 and the live view's coder still runs:
-        // the card reads back what setting up has cost so far.
+        // The scaffolder cost $1.41, the setup conversation's three calls
+        // $0.42, and the live view's coder still runs: the card reads back
+        // what setting up has cost so far.
+        let turns = polywright_core::spend::CallSpend {
+            priced_micros: 420_000,
+            calls: 3,
+            unpriced: false,
+        };
         rig.emit(Event::CreationResumed {
             mode,
             steps: vec![
@@ -332,10 +338,11 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
                     spent(CreationStep::Scaffold, 1_410_000, false),
                     spent(CreationStep::LiveView, 0, true),
                 ],
+                turns,
             },
         });
         rig.harness.run();
-        assert!(rig.has_label("Setup so far: $1.41"));
+        assert!(rig.has_label("Setup so far: $1.83"));
         let screen = rig.project_screen();
         match mode {
             CreatorMode::NewProject => assert!(matches!(screen.mode, ProjectMode::Creating(_))),
@@ -346,6 +353,8 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
         assert!(rig.has_label("Building todo-web’s workspace"));
         rig.click(crate::screens::creator::generation::DETAILS);
         assert!(rig.has_label("Save project configuration: done"));
+        let row = rig.harness.get_by_label("Project Agent: done");
+        assert_eq!(row.value().as_deref(), Some("3 calls · $0.42"));
         if mode == CreatorMode::NewProject {
             let row = rig.harness.get_by_label("Set up the project: done");
             assert_eq!(row.value().as_deref(), Some("done · $1.41"));
@@ -357,13 +366,14 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
                     spent(CreationStep::Scaffold, 1_410_000, false),
                     spent(CreationStep::LiveView, 4_900_000, false),
                 ],
+                turns,
             }));
             rig.emit(Event::CreationFinished {
                 conversation: crate::tests::fixtures::conv(),
                 made: Vec::new(),
             });
             rig.harness.run();
-            assert!(rig.has_label("Setup: $6.31"), "the whole of it");
+            assert!(rig.has_label("Setup: $6.73"), "the whole of it");
             let row = rig.harness.get_by_label("Add the live view client: done");
             assert_eq!(row.value().as_deref(), Some("done · $4.90"));
         }

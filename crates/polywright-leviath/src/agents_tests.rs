@@ -560,6 +560,7 @@ fn finished_ok() -> TaskEvent {
             notes: Vec::new(),
             artifacts: vec!["notes.md".into()],
             cost_micros: Some(250_000),
+            priced_micros: 0,
             outputs: vec![RunOutput {
                 name: "notes".into(),
                 path: "notes.md".into(),

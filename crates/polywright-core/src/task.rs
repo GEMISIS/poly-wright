@@ -6,6 +6,7 @@ use chrono::{DateTime, Utc};
 use panel_spec::ActionState;
 use serde::{Deserialize, Serialize};
 
+use crate::agents::Spend;
 use crate::item::ItemKey;
 use crate::kind::KindRef;
 use crate::{ConversationId, TaskId};
@@ -275,6 +276,11 @@ pub struct TaskResult {
     /// What it cost, in millionths of a US dollar, when the backend reports it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_micros: Option<u64>,
+    /// What its priced calls cost, in millionths of a US dollar, kept
+    /// while `cost_micros` is `None` because some call went unpriced: the
+    /// known part of the cost is never lost to the unknown one.
+    #[serde(default, skip_serializing_if = "crate::agents::is_zero")]
+    pub priced_micros: u64,
     /// Problems PolyWright hit while collecting the result, such as a failed
     /// commit of the task's changes. A task with notes cannot be applied.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -469,6 +475,31 @@ impl RefusedOutput {
 }
 
 impl TaskRecord {
+    /// What its run cost, as the backend reported it: the whole, or what
+    /// its priced calls cost and that some were not; unknown for a run
+    /// launched that has no result; nothing for a task that never launched
+    /// one. The calls PolyWright made for it itself are on the ledger of
+    /// calls ([`crate::spend::CallLedger::task`]).
+    pub fn run_spend(&self) -> Spend {
+        let unsaid = Spend {
+            priced_micros: 0,
+            unpriced: true,
+            read: true,
+        };
+        match &self.result {
+            Some(result) => Spend {
+                priced_micros: result.cost_micros.unwrap_or(result.priced_micros),
+                unpriced: result.cost_micros.is_none(),
+                read: true,
+            },
+            // A run was launched, and nothing said what it cost: stopped,
+            // failed, or still going. Unknown, never free.
+            None if self.run_id.is_some() => unsaid,
+            // No run was ever launched: it cost nothing.
+            None => Spend::default(),
+        }
+    }
+
     /// How many files its landing settled in the project.
     pub fn landed_files(&self) -> usize {
         self.landing
@@ -787,6 +818,7 @@ mod tests {
                 artifacts: vec!["notes.md".to_string()],
                 outputs: Vec::new(),
                 cost_micros: Some(1200),
+                priced_micros: 0,
                 notes: vec!["the commit failed: hook rejected it".to_string()],
                 areas: Vec::new(),
                 report: None,
@@ -801,6 +833,32 @@ mod tests {
             inputs: Default::default(),
             refused: RefusedOutput::default(),
         }
+    }
+
+    #[test]
+    fn a_run_that_was_not_all_priced_keeps_what_its_priced_calls_cost() {
+        let mut task = record();
+        assert_eq!(task.run_spend().micros(), Some(1200));
+        let result = task.result.as_mut().unwrap();
+        result.cost_micros = None;
+        result.priced_micros = 900;
+        let spend = task.run_spend();
+        assert_eq!((spend.micros(), spend.priced_micros), (None, 900));
+        assert!(spend.read);
+        // Kept only while something was priced, and read back.
+        let saved = serde_json::to_value(&task).unwrap();
+        assert_eq!(saved["result"]["priced_micros"], 900);
+        let back: TaskRecord = serde_json::from_value(saved).unwrap();
+        assert_eq!(back.run_spend(), spend);
+        let plain = serde_json::to_value(record()).unwrap();
+        assert!(plain["result"].get("priced_micros").is_none());
+        // A run that was launched and said nothing of its cost is unknown;
+        // a task that never launched one cost nothing.
+        task.result = None;
+        let launched = task.run_spend();
+        assert_eq!((launched.priced_micros, launched.unpriced), (0, true));
+        task.run_id = None;
+        assert_eq!(task.run_spend(), Spend::default());
     }
 
     #[test]

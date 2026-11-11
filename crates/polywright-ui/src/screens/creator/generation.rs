@@ -20,6 +20,7 @@
 
 use eframe::egui::{self, Ui};
 use polywright_core::Command;
+use polywright_core::spend::{CallSpend, cost_words};
 use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSpend, StepState};
 
 use super::frame::{self, Heading};
@@ -146,35 +147,42 @@ pub(crate) fn doing(step: CreationStep) -> &'static str {
     }
 }
 
-/// What a step's tasks cost, once none of them runs: "$1.41", or a floor
-/// when one ended with no cost reported.
+/// What a step's tasks cost, once none of them runs, as every cost reads
+/// ([`cost_words`]): "$1.41", a floor when one ended with no cost
+/// reported, and nothing when they cost nothing.
 pub(crate) fn step_cost(spend: &StepSpend) -> Option<String> {
     if spend.running {
         return None;
     }
-    Some(cost_words(spend.micros, spend.unknown))
+    cost_words(spend.micros, spend.unknown)
 }
 
-/// `micros` as a cost, a floor when some cost is `unknown`.
-fn cost_words(micros: u64, unknown: bool) -> String {
-    match (unknown, micros) {
-        (true, 0) => "cost unknown".to_string(),
-        (true, _) => format!("at least {}", crate::format::dollars(micros)),
-        (false, _) => crate::format::dollars(micros),
+/// The row the setup conversation's turns have on the card, beside the
+/// steps: they are no step, and no task.
+pub(crate) const TURNS_ROW: &str = "Project Agent";
+
+/// What the setup conversation's model calls cost, as their row says it:
+/// "6 calls · $0.42"; none before one was made. It counts calls, what is
+/// billed, not turns: one message the agent answers in six tool rounds
+/// is six calls.
+pub(crate) fn turns_cost(turns: &CallSpend) -> Option<String> {
+    if turns.is_empty() {
+        return None;
     }
+    let counted = match turns.calls {
+        1 => "1 call".to_string(),
+        calls => format!("{calls} calls"),
+    };
+    Some(match cost_words(turns.priced_micros, turns.unpriced) {
+        Some(cost) => format!("{counted} · {cost}"),
+        None => counted,
+    })
 }
 
 /// The card's foot: what setting up has cost, "so far" while it is not
-/// `finished` or one of its tasks still runs; none before a task started.
+/// `finished` or one of its tasks still runs ([`SetupSpend::said`]).
 pub(crate) fn spend_line(spend: &SetupSpend, finished: bool) -> Option<String> {
-    if spend.steps.is_empty() {
-        return None;
-    }
-    let cost = cost_words(spend.total(), spend.unknown());
-    Some(match !finished || spend.running() {
-        true => format!("Setup so far: {cost}"),
-        false => format!("Setup: {cost}"),
-    })
+    spend.said(finished)
 }
 
 /// How the user can try a failed step again, if they can.
@@ -358,6 +366,9 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
                     None,
                     permission,
                 );
+            }
+            if let Some(cost) = turns_cost(&creation.spend.turns) {
+                progress_row(ui, TURNS_ROW, ProgressState::Done, Some(&cost));
             }
         });
         if let Some(line) = spend_line(&creation.spend, finished) {
