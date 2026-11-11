@@ -15,13 +15,14 @@ fn lev() -> PathBuf {
     PathBuf::from("/opt/lev")
 }
 
-/// What `lev doctor --offline --json` prints with no provider configured, as
-/// the real one did against an empty `LEVIATH_HOME`.
+/// What `lev doctor --offline --json` prints with no provider configured
+/// against an empty `LEVIATH_HOME`, in the words of the pinned Leviath's
+/// doctor, which reports `provider_order` now that `default_provider` is gone.
 const DOCTOR_NO_PROVIDER: &str = r#"{
   "checks": [
-    {"detail": "default_provider=anthropic; registered: meshy", "name": "config", "status": "ok"},
+    {"detail": "provider_order=(empty); registered: meshy (script providers resolve by name)", "name": "config", "status": "ok"},
     {"detail": "BRAVE_API_KEY is not granted", "name": "search", "status": "warn"},
-    {"detail": "no configured provider to run on. Run `lev setup` to add a provider.", "name": "resolve", "status": "fail"}
+    {"detail": "no configured provider to run on: no provider is set up, `[providers] provider_order` is empty (registered: meshy). Run `lev setup` to add a provider, or list a configured one with `lev providers order <name>`.", "name": "resolve", "status": "fail"}
   ],
   "passed": false
 }"#;
@@ -241,8 +242,10 @@ async fn doctor_failures_are_summarised() {
     assert_eq!(
         status,
         Err(BackendStatus::NeedsProvider {
-            problem: "Leviath is not ready: resolve: no configured provider to run on. Run `lev \
-                      setup` to add a provider."
+            problem: "Leviath is not ready: resolve: no configured provider to run on: no \
+                      provider is set up, `[providers] provider_order` is empty (registered: \
+                      meshy). Run `lev setup` to add a provider, or list a configured one \
+                      with `lev providers order <name>`."
                 .into(),
             remedy: "Run `lev setup` to configure a model provider, then check again.".into(),
         })

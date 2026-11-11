@@ -345,9 +345,6 @@ fn model_ref(model: &str, registry: &ProviderRegistry) -> Option<ModelRef> {
 /// model name may land on any connected provider, the user's first.
 pub(crate) fn ordered(mut defaults: ModelDefaults, registry: &ProviderRegistry) -> ModelDefaults {
     let mut order = defaults.provider_order.clone();
-    if order.is_empty() && !defaults.provider.is_empty() {
-        order.push(defaults.provider.clone());
-    }
     let mut rest: Vec<String> = registry
         .provider_names()
         .into_iter()

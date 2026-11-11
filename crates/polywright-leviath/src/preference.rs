@@ -2,22 +2,21 @@
 //! changes PolyWright makes to it.
 //!
 //! A specialist's graph names bare models, and Leviath sends a bare model
-//! name only to a provider in the preference: `provider_order`, or
-//! `default_provider` alone when that order is empty. PolyWright only ever
-//! writes `provider_order`, and never moves an entry in it.
+//! name only to a provider in the preference: `provider_order`, the one
+//! routing setting Leviath has (it retired `default_provider`, and folds a
+//! config that still names one into the head of the order when it loads).
+//! An empty order means no provider is set up. PolyWright only ever writes
+//! `provider_order`, and never moves an entry in it.
 //!
 //! - **Adding a provider** ([`append`]), right after it was connected
 //!   (a key stored, a sign-in finished) or the user asked: one already
 //!   anywhere in the order counts as set up, and nothing changes. Otherwise
-//!   it goes at the end, so the providers the user already has come first.
-//!   When the order is empty and the default provider is another one that
-//!   is set up, the new order is that default, then this provider, so the
-//!   user's routing is kept ([`appended`]).
+//!   it goes at the end, so the providers the user already has come first
+//!   ([`appended`]).
 //! - **Taking a provider back out** ([`withdraw`]), after its key or
 //!   sign-in was taken away, and only for one PolyWright added (the caller
 //!   checks), and only when Leviath can no longer use it: it leaves the
-//!   order. Nothing else moves, and the default provider is never touched
-//!   ([`withdrawn`]).
+//!   order. Nothing else moves ([`withdrawn`]).
 //!
 //! A browser sign-in provider that is signed out counts as not set up
 //! throughout, though Leviath keeps its config.
@@ -83,32 +82,21 @@ fn standing(config: ConfigShape, provider: &str) -> ProviderPreference {
 
 /// The provider order once `provider` is added, or `None` when nothing
 /// changes: it is not set up (nothing for specialists to use), or it is
-/// already in the preference Leviath follows: anywhere in the order,
-/// whatever its place, or, with the order empty, the default provider.
-/// Otherwise it goes at the end. When the order is empty and the default
-/// provider is another one that is set up, that default comes first: the
-/// order is the only way to say "the user's default, then this one", and
-/// only this provider is PolyWright's.
+/// already anywhere in the order, whatever its place. Otherwise it goes at
+/// the end, and only this provider is PolyWright's.
 pub fn appended(config: &ConfigShape, provider: &str) -> Option<Vec<String>> {
-    let set_up = |id: &str| {
-        let enabled = config
-            .providers
+    let enabled = config
+        .providers
+        .iter()
+        .any(|row| row.is_enabled && row.id == provider);
+    let set_up = enabled
+        || config
+            .gateways
             .iter()
-            .any(|row| row.is_enabled && row.id == id);
-        enabled || config.gateways.iter().any(|gateway| gateway.name == id)
-    };
-    let routing = &config.routing;
-    let mut order = routing.provider_order.clone();
-    let default = routing.default_provider.as_str();
-    let preferred = match order.is_empty() {
-        true => default == provider,
-        false => order.iter().any(|name| name == provider),
-    };
-    if !set_up(provider) || preferred {
+            .any(|gateway| gateway.name == provider);
+    let mut order = config.routing.provider_order.clone();
+    if !set_up || order.iter().any(|name| name == provider) {
         return None;
-    }
-    if order.is_empty() && set_up(default) {
-        order.push(default.to_string());
     }
     order.push(provider.to_string());
     Some(order)
@@ -133,8 +121,8 @@ pub async fn share(
 
 /// Add `provider` to the end of the provider order through `admin`, as
 /// [`appended`] says, and say where it stands and what was added: only
-/// `provider` itself, never a default the user had. One already in the
-/// order, or not set up, is left as it is.
+/// `provider` itself. One already in the order, or not set up, is left as
+/// it is.
 pub async fn append(
     admin: &Client,
     provider: &str,
@@ -157,8 +145,8 @@ pub async fn append(
 /// the write, `None` when nothing would change, and whether it is gone.
 /// When it is still turned on (a key an environment variable gives, a copy
 /// Leviath kept), nothing changes and it is not gone. When it is gone, it
-/// leaves the order, which may then be empty. The default provider and
-/// every other entry stay as they are.
+/// leaves the order, which may then be empty. Every other entry stays as
+/// it is.
 pub fn withdrawn(config: &ConfigShape, provider: &str) -> (Option<serde_json::Value>, bool) {
     let enabled = config
         .providers

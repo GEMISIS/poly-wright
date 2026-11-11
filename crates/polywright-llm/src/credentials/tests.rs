@@ -157,7 +157,10 @@ fn leviaths_file_wins_and_polywrights_own_fills_the_gaps() {
         secrets.capability_cache,
         Some(home.path().join("model_capabilities.json"))
     );
-    assert_eq!(secrets.routing.provider.as_deref(), Some("anthropic"));
+    assert!(
+        secrets.routing.provider_order.is_empty(),
+        "no provider is assumed when the config names none"
+    );
     let keys: Vec<String> = creds
         .all_keys()
         .iter()
@@ -485,7 +488,7 @@ fn every_key_and_token_is_listed_for_scrubbing() {
 
 #[test]
 fn the_routing_preferences_come_from_leviath() {
-    let config = "default_provider = \"\"\noverride_model = \"o\"\n[providers]\n\
+    let config = "default_provider = \"openai\"\noverride_model = \"o\"\n[providers]\n\
                   provider_order = [\"codex\", \"openrouter\"]\n\
                   fallback_order = [\"openrouter/a/b\"]\n";
     let home = home(Some(config), None);
@@ -493,8 +496,11 @@ fn the_routing_preferences_come_from_leviath() {
     assert_eq!(
         routing,
         RoutingDefaults {
-            provider: None,
-            provider_order: vec!["codex".to_string(), "openrouter".to_string()],
+            provider_order: vec![
+                "openai".to_string(),
+                "codex".to_string(),
+                "openrouter".to_string()
+            ],
             fallback_order: vec!["openrouter/a/b".to_string()],
             override_model: Some("o".to_string()),
             fallback_model: None,

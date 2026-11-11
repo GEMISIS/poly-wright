@@ -239,7 +239,6 @@ fn provider_creds(entry: &polywright_backend::ProviderSecret) -> ProviderCreds {
 fn defaults(secrets: &ProviderSecrets) -> ModelDefaults {
     let routing = &secrets.routing;
     ModelDefaults {
-        provider: routing.provider.clone().unwrap_or_default(),
         override_model: routing.override_model.clone(),
         fallback_model: routing.fallback_model.clone(),
         fallback_order: routing

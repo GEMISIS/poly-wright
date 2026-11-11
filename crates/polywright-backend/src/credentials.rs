@@ -34,9 +34,8 @@ pub struct ProviderSecret {
 /// The routing defaults Leviath keeps beside its credentials.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RoutingDefaults {
-    /// Leviath's default provider.
-    pub provider: Option<String>,
-    /// The providers a bare model name tries, best first.
+    /// The providers a bare model name tries, best first. The first is the
+    /// one Leviath asks the override and fallback models of.
     pub provider_order: Vec<String>,
     /// The providers tried when the first fails, best first.
     pub fallback_order: Vec<String>,
@@ -204,7 +203,7 @@ mod tests {
         assert!(quiet.all_keys().is_empty());
         quiet.refresh();
         assert!(!ProviderSecrets::default().reread_cheaply);
-        assert_eq!(RoutingDefaults::default().provider, None);
+        assert!(RoutingDefaults::default().provider_order.is_empty());
     }
 
     #[test]

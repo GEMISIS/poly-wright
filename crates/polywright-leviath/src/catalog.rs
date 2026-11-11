@@ -354,8 +354,7 @@ fn model_info(row: ModelRow, off: &BTreeSet<String>) -> ModelInfo {
 }
 
 /// Every provider in the config, then every gateway, and the provider
-/// order: `routing.providerOrder`, or the default provider alone when the
-/// order is empty.
+/// order, `routing.providerOrder`.
 pub async fn providers(client: &Client, timeout: Duration) -> Result<Providers, BackendError> {
     config(client, timeout).await.map(split)
 }
@@ -371,15 +370,7 @@ pub(crate) fn split(config: ConfigShape) -> Providers {
         auth: ProviderAuth::Other,
         configured: true,
     }));
-    let routing = config.routing;
-    let order = match routing.provider_order.is_empty() {
-        false => routing.provider_order,
-        true => Some(routing.default_provider)
-            .filter(|provider| !provider.is_empty())
-            .into_iter()
-            .collect(),
-    };
-    (providers, order)
+    (providers, config.routing.provider_order)
 }
 
 /// A config provider as a [`ProviderInfo`].

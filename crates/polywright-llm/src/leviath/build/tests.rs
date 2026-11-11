@@ -136,7 +136,6 @@ async fn a_build_reads_the_credentials_and_orders_every_provider() {
         true,
     );
     read.routing = RoutingDefaults {
-        provider: Some("anthropic".to_string()),
         provider_order: vec!["meta".to_string()],
         fallback_order: vec!["openrouter/model-b".to_string(), "/nameless".to_string()],
         override_model: Some("o".to_string()),
@@ -146,7 +145,6 @@ async fn a_build_reads_the_credentials_and_orders_every_provider() {
     let (live, _) = live(Scripted::new(Ok(read)));
     let built = live.built().await.unwrap();
     assert!(built.connected);
-    assert_eq!(built.defaults.provider, "anthropic");
     assert_eq!(
         built.defaults.provider_order,
         ["meta", "openrouter", "codex"]

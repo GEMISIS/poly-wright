@@ -405,23 +405,6 @@ fn candidates_follow_the_users_order_then_polywrights_ranking() {
 }
 
 #[test]
-fn with_no_provider_order_the_default_provider_leads() {
-    let providers = [
-        Arc::new(FakeProvider::new("openrouter", &["model-a"])),
-        Arc::new(FakeProvider::new("codex", &["model-a"])),
-    ];
-    let registry = registry(&providers);
-    let defaults = ModelDefaults {
-        provider: "codex".to_string(),
-        ..ModelDefaults::default()
-    };
-    assert_eq!(
-        ordered(defaults, &registry).provider_order,
-        ["codex", "openrouter"]
-    );
-}
-
-#[test]
 fn a_provider_qualified_model_is_pinned_and_a_gateway_spells_its_own_id() {
     let providers = [
         Arc::new(
