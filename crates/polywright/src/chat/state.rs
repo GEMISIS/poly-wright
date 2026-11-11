@@ -43,7 +43,7 @@ use polywright_core::conversation::{
 };
 use polywright_core::decision::{DecisionRecord, Door};
 use polywright_core::setup::SetupReport;
-use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK, scope_covers};
+use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK, offers_scope};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{
@@ -230,14 +230,6 @@ impl PendingInput {
     /// Whether it offers the answer with word `id`.
     fn offers(&self, id: &str) -> bool {
         self.options.iter().any(|option| option.id == id)
-    }
-
-    /// What the backend says the answer with word `id` covers, when that
-    /// is narrower than the scope: "npm test" from "Allow npm test for
-    /// this run" ([`scope_covers`]).
-    fn reach(&self, id: &str) -> Option<&str> {
-        let option = self.options.iter().find(|option| option.id == id);
-        option.and_then(|option| scope_covers(&option.label))
     }
 }
 
@@ -838,26 +830,8 @@ impl ChatState {
             Door::OneWay => " (a one-way door: hard to undo)",
             Door::TwoWay => "",
         };
-        // Each scope with what the backend says it covers, so the user sees
-        // exactly what "step" or "task" allows: for a compound command it
-        // may be only part of the line.
-        let mut wider: Vec<String> = [(ALLOW_STEP, "/approve step"), (ALLOW_TASK, "/approve task")]
-            .iter()
-            .filter(|(id, _)| pending.offers(id))
-            .map(|(id, command)| match pending.reach(id) {
-                Some(reach) => format!("{command} (covers: {reach})"),
-                None => (*command).to_string(),
-            })
-            .collect();
         let tool = pending.offers(ALLOW_ONCE);
-        if tool {
-            wider.push("/approve all".to_string());
-        }
-        let more = if wider.is_empty() {
-            String::new()
-        } else {
-            format!("\n  For longer: {}.", wider.join(", "))
-        };
+        let more = render::longer(&pending.options);
         let words = render::answer_words(&pending.options);
         let prompt = match words.is_empty() {
             true => prompt,
@@ -1087,13 +1061,13 @@ impl ChatState {
     }
 
     /// `/approve step` or `/approve task`: the latest request, for longer,
-    /// when it offers that.
+    /// when it offers that with something to keep ([`offers_scope`]).
     fn scoped_plan(&mut self, id: &str, reach: &str) -> Plan {
         match self.inputs.last() {
-            Some(pending) if pending.offers(id) => self.task_input_plan(TaskAnswer::option(id)),
-            Some(_) => Plan::Say(format!(
-                "This request can't be allowed for {reach}; /approve allows it once.\n"
-            )),
+            Some(pending) if offers_scope(&pending.options, id) => {
+                self.task_input_plan(TaskAnswer::option(id))
+            }
+            Some(pending) => Plan::Say(render::not_longer(&pending.options, id, reach)),
             None => Plan::Say(NO_TASK_INPUT.to_string()),
         }
     }

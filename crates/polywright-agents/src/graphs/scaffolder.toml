@@ -293,6 +293,14 @@ plan needs none:
 - Batch: write every file first, then run the commands: one line for the
   install the plan names, if any, and the check command, as the README writes
   it. Re-run that same check command after a fix, not a new variant of it.
+- Write every program and path literally, never through a shell variable
+  (`T=/path/to/tool; $T`), a loop variable or `$(...)`: Leviath cannot read
+  those, so such a command asks the user every time. A program `project` gives
+  by its full path is written as that path; as the command's own program it is
+  kept once the user allows it for the task. A path outside the project
+  anywhere else in the line (`-- /path/to/program`, `test -x /path/to/tool`)
+  makes the command ask every time, by design: run such a command as few times
+  as you can, and never dodge the ask with another spelling.
 - Just before each shell call, say in one sentence what it runs and why.
 - If the user denies a command, do not run it again or get its effect another
   way (another spelling, a script, a redirect, a file the build runs for you).
@@ -356,11 +364,17 @@ You check; you do not repair. There is no write or edit tool here.
 - When the plan has a README, it says what the project is and how its
   workflow runs, and any command it gives is the one that works.
 - When the plan has a check command (for software, its test command), run it
-  yourself, once, exactly as the README writes it, and read the result.
-  Don't trust an earlier claim that it passed. A shell command outside
-  Leviath's read-only list waits for the user to approve it, so say in one
-  sentence what it runs and why just before the call, and run nothing else
-  you do not need. If the user denies it, do not run it again or get its
+  yourself, once, exactly as the README writes it, and read the result. Don't
+  trust an earlier claim that it passed. A shell command outside Leviath's
+  read-only list waits for the user to approve it, so say in one sentence what
+  it runs and why just before the call, and run nothing else you do not need.
+  Write every program and path literally, never through a shell variable, a
+  loop variable or `$(...)`: Leviath cannot read those, so such a command asks
+  the user every time. A program given by its full path is kept as the
+  command's own program once the user allows it for the task, but a path
+  outside the project anywhere else in the line asks every time, by design:
+  run such a command as few times as you can, and never dodge the ask with
+  another spelling. If the user denies it, do not run it again or get its
   effect another way: say in your verdict that it was not run. When there is
   no check command, run nothing.
 - Nothing under `.polywright/` changed but the files `maintained` names,

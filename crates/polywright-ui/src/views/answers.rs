@@ -11,7 +11,8 @@
 use std::collections::BTreeSet;
 
 use eframe::egui::{Response, Ui};
-use polywright_core::task::{ALLOW_STEP, ALLOW_TASK, scope_covers};
+use polywright_core::task::{ALLOW_STEP, ALLOW_TASK, COVERS_ONLY, ONLY_ONCE};
+use polywright_core::task::{keeps_nothing, offers_scope, scope_offers};
 use polywright_core::{Command, TaskAnswer, TaskId};
 
 use crate::model::tasks::NeedsInput;
@@ -41,9 +42,6 @@ pub(crate) const DENY_WHY: &str = "Deny and tell it why";
 
 /// Let agents run commands without asking, from now on.
 pub(crate) const ALLOW_ALL: &str = "Allow everything from now on";
-
-/// The scopes in the order Allow's menu lists them, each with its word.
-const SCOPES: [(&str, &str); 2] = [(ALLOW_STEP, FOR_STEP), (ALLOW_TASK, FOR_TASK)];
 
 /// What the user picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,19 +73,44 @@ pub(crate) struct AnswersUi {
 /// The wider scopes `request` offers, as menu labels with their words:
 /// PolyWright's own wording, with what the scope covers when the backend
 /// says it is narrower ("Allow for the rest of this task · covers npm
-/// test", [`scope_covers`]).
+/// test", `scope_covers`). A scope whose approval keeps nothing is left
+/// out ([`scope_offers`]): it would allow the call only once.
 pub(crate) fn scopes(request: &NeedsInput) -> Vec<(&'static str, String)> {
-    let options = &request.options;
-    SCOPES
-        .iter()
-        .filter_map(|(id, ours)| {
-            let option = options.iter().find(|option| option.id == *id);
-            option.map(|option| match scope_covers(&option.label) {
-                Some(what) => (*id, format!("{ours} · covers {what}")),
-                None => (*id, ours.to_string()),
-            })
+    scope_offers(&request.options)
+        .into_iter()
+        .filter(|offer| offer.keeps)
+        .map(|offer| {
+            let ours = match offer.id {
+                ALLOW_STEP => FOR_STEP,
+                _ => FOR_TASK,
+            };
+            match offer.covers {
+                Some(what) => (offer.id, format!("{ours} · covers {what}")),
+                None => (offer.id, ours.to_string()),
+            }
         })
         .collect()
+}
+
+/// What the request says under its buttons about how long an approval
+/// lasts: why it can only be allowed once when its scopes keep nothing
+/// ([`ONLY_ONCE`]), or what a scope that names programs leaves out
+/// ([`COVERS_ONLY`]). The chat says the same under its offer.
+pub(crate) fn reach_note(request: &NeedsInput) -> Option<&'static str> {
+    if keeps_nothing(&request.options) {
+        return Some(ONLY_ONCE);
+    }
+    scope_offers(&request.options)
+        .iter()
+        .any(|offer| offer.keeps && offer.covers.is_some())
+        .then_some(COVERS_ONLY)
+}
+
+/// Whether Allow reads [`ALLOW_ONCE`]: when `scopes`, the request's wider
+/// scopes, are on offer beside it, or when the request can only be allowed
+/// once ([`keeps_nothing`]), so the button says what it gives.
+pub(crate) fn allows_once(request: &NeedsInput, scopes: &[(&'static str, String)]) -> bool {
+    !scopes.is_empty() || keeps_nothing(&request.options)
 }
 
 /// What answering the request shows: Allow's label, the scopes offered,
@@ -196,7 +219,7 @@ pub(crate) fn commands(
         Pick::Deny => vec![answer(TaskAnswer::Deny { note })],
         Pick::Tell => Vec::new(),
         Pick::AllowAll => {
-            let this = if request.offers(ALLOW_TASK) {
+            let this = if offers_scope(&request.options, ALLOW_TASK) {
                 TaskAnswer::option(ALLOW_TASK)
             } else {
                 TaskAnswer::Allow { note: None }

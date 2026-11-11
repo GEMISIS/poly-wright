@@ -531,6 +531,12 @@ fn body(ui: &mut Ui, shown: &Shown<'_>) -> Option<String> {
                 ui.add_space(space::S8);
                 folder_line(ui, folder);
             }
+            // How long an approval lasts, as the chat says it.
+            if let Some(note) = answers::reach_note(shown.request) {
+                ui.add_space(space::S8);
+                let note = Text::Caption.color(note, p.text_secondary);
+                ui.add(egui::Label::new(note).wrap());
+            }
             if shown.request.door == Door::OneWay {
                 ui.add_space(space::S12);
                 one_way(ui);
@@ -693,10 +699,9 @@ fn footer(ui: &mut Ui, shown: &Shown<'_>, state: &mut PermissionUi, act: &mut Op
                 return;
             }
             let scopes = answers::scopes(shown.request);
-            let allow = if scopes.is_empty() {
-                approve_label(shown.read.approve.as_deref())
-            } else {
-                ALLOW_ONCE.to_string()
+            let allow = match answers::allows_once(shown.request, &scopes) {
+                true => ALLOW_ONCE.to_string(),
+                false => approve_label(shown.read.approve.as_deref()),
             };
             let drawn = answers::buttons(
                 ui,

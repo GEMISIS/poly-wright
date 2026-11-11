@@ -31,7 +31,10 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("approval-queue", Launch::Project, queue),
         Scene::app("approval-one-way", Launch::Project, one_way),
         Scene::app("permission-write", Launch::Project, write),
+        Scene::app("approval-only-once", Launch::Project, only_once),
+        Scene::app("approval-covers", Launch::Project, covers),
         Scene::app("taskcard-approval", Launch::Project, card_approval),
+        Scene::app("taskcard-only-once", Launch::Project, card_only_once),
         Scene::app(
             "taskcard-auto-approved",
             Launch::Project,
@@ -59,6 +62,15 @@ fn waiting(id: &str, title: &str, specialist: &str) -> TaskRecord {
 
 /// The workspace with `tasks`, each asking `prompt` behind `door`.
 fn asking(stage: &mut Stage, requests: Vec<(TaskRecord, String, Door)>) {
+    asking_with(stage, requests, fixtures::approval_options);
+}
+
+/// [`asking`], each request offering the answers `options` gives.
+fn asking_with(
+    stage: &mut Stage,
+    requests: Vec<(TaskRecord, String, Door)>,
+    options: impl Fn() -> Vec<polywright_core::AnswerChoice>,
+) {
     common::answer(
         stage,
         Startup {
@@ -73,7 +85,7 @@ fn asking(stage: &mut Stage, requests: Vec<(TaskRecord, String, Door)>) {
             task: record.id,
             prompt,
             door,
-            options: fixtures::approval_options(),
+            options: options(),
         });
     }
     stage.settle();
@@ -83,6 +95,27 @@ fn shell(stage: &mut Stage) {
     let record = waiting("t1", "Add the quick-add bar", "coder");
     let prompt = fixtures::shell_prompt(fixtures::SCAFFOLD_COMMAND);
     asking(stage, vec![(record, prompt, Door::OneWay)]);
+}
+
+/// A command whose program is a variable: Leviath keeps nothing of an
+/// approval for longer, so it can only be allowed once, and says why.
+fn only_once(stage: &mut Stage) {
+    let record = waiting("t1", "Add the live view client", "coder");
+    let prompt = fixtures::shell_prompt("T=/opt/engine/bin/engine; $T --version");
+    asking_with(stage, vec![(record, prompt, Door::OneWay)], || {
+        fixtures::leviath_approval_options(None)
+    });
+}
+
+/// A command whose wider scopes name what they cover, with what a later
+/// command still asks for.
+fn covers(stage: &mut Stage) {
+    let record = waiting("t1", "Add the quick-add bar", "coder");
+    let prompt = fixtures::shell_prompt("npm test");
+    asking_with(stage, vec![(record, prompt, Door::OneWay)], || {
+        fixtures::leviath_approval_options(Some("npm test"))
+    });
+    stage.click("More ways to allow");
 }
 
 fn write(stage: &mut Stage) {
@@ -153,6 +186,29 @@ fn card_approval(stage: &mut Stage) {
         prompt: fixtures::shell_prompt("npm install hotkeys-js@3.13.7 --save-exact"),
         door: Door::OneWay,
         options: fixtures::approval_options(),
+    });
+    stage.settle();
+    stage.click("Decide later");
+}
+
+/// The drawer's card for [`only_once`], the dialog set aside.
+fn card_only_once(stage: &mut Stage) {
+    let record = waiting("t1", "Add the live view client", "coder");
+    common::answer(
+        stage,
+        Startup {
+            messages: drawer_messages(),
+            tasks: vec![record],
+            workspace: fixtures::workspace(),
+            ..Startup::default()
+        },
+    );
+    stage.emit(Event::TaskNeedsInput {
+        task: TaskId("t1".to_string()),
+        interaction: "i_t1".to_string(),
+        prompt: fixtures::shell_prompt("T=/opt/engine/bin/engine; $T --version"),
+        door: Door::OneWay,
+        options: fixtures::leviath_approval_options(None),
     });
     stage.settle();
     stage.click("Decide later");

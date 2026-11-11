@@ -3,7 +3,8 @@
 
 use polywright_core::conversation::Question;
 use polywright_core::decision::{DecidedBy, DecisionRecord, DecisionStatus, Door};
-use polywright_core::task::{ALLOW_ONCE, DENY};
+use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, DENY};
+use polywright_core::task::{COVERS_ONLY, ONLY_ONCE, ScopeOffer, keeps_nothing, scope_offers};
 use polywright_core::task::{ChangedFile, FileChange, TaskDisposition, TaskRecord};
 use polywright_core::{AnswerChoice, TaskStatus};
 
@@ -86,6 +87,73 @@ pub fn answer_words(options: &[AnswerChoice]) -> String {
         first.id,
         lines.join("\n    ")
     )
+}
+
+/// How a tool approval can be allowed for longer, as lines under how to
+/// answer it: each wider scope it offers with what the backend says it
+/// covers, which for a compound command may be only part of the line, and
+/// `/approve all`. A scope whose approval keeps nothing is not offered, and
+/// the request says why it can only be allowed once instead: live run 8
+/// offered "/approve task" on such commands and asked again for the same
+/// programs seconds later. Empty for a request that is not a tool approval.
+pub fn longer(options: &[AnswerChoice]) -> String {
+    let kept: Vec<ScopeOffer> = scope_offers(options)
+        .into_iter()
+        .filter(|offer| offer.keeps)
+        .collect();
+    let mut wider: Vec<String> = kept.iter().map(offered).collect();
+    if options.iter().any(|option| option.id == ALLOW_ONCE) {
+        wider.push("/approve all".to_string());
+    }
+    let mut text = String::new();
+    if keeps_nothing(options) {
+        text.push_str(&format!("\n  {ONLY_ONCE}"));
+    }
+    if !wider.is_empty() {
+        text.push_str(&format!("\n  For longer: {}.", wider.join(", ")));
+    }
+    if kept.iter().any(|offer| offer.covers.is_some()) {
+        text.push_str(&format!("\n  {COVERS_ONLY}"));
+    }
+    text
+}
+
+/// The chat command that answers with scope `id`.
+fn scope_command(id: &str) -> &'static str {
+    match id {
+        ALLOW_STEP => "/approve step",
+        _ => "/approve task",
+    }
+}
+
+/// A scope as the chat offers it, with what it covers when the backend
+/// says that is narrower than the scope.
+fn offered(offer: &ScopeOffer) -> String {
+    let command = scope_command(offer.id);
+    match offer.covers {
+        Some(reach) => format!("{command} (covers: {reach})"),
+        None => command.to_string(),
+    }
+}
+
+/// What `/approve step` or `/approve task` (scope `id`, for `reach`) says
+/// for a request that does not offer it with anything to keep: why, when
+/// the backend says it keeps nothing, and the other scope when that one
+/// does keep something.
+pub fn not_longer(options: &[AnswerChoice], id: &str, reach: &str) -> String {
+    let offers = scope_offers(options);
+    let listed = offers.iter().any(|offer| offer.id == id);
+    let other = offers.iter().find(|offer| offer.id != id && offer.keeps);
+    match (keeps_nothing(options), listed, other) {
+        (true, _, _) => format!("{ONLY_ONCE} /approve allows it once.\n"),
+        (false, true, Some(other)) => format!(
+            "{} keeps nothing for this request, so it would allow it only once; {} is on \
+             offer, or /approve allows it once.\n",
+            scope_command(id),
+            offered(other),
+        ),
+        _ => format!("This request can't be allowed for {reach}; /approve allows it once.\n"),
+    }
 }
 
 /// The line saying which agent a task runs as, once it is known.

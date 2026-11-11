@@ -563,6 +563,83 @@ pub fn scope_covers(label: &str) -> Option<&str> {
     let what = what.trim();
     (!what.is_empty()).then_some(what)
 }
+
+/// The wider scopes a tool approval can be answered with, in the order they
+/// are offered.
+pub const SCOPES: [&str; 2] = [ALLOW_STEP, ALLOW_TASK];
+
+/// One wider scope a request lists ([`scope_offers`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScopeOffer<'a> {
+    /// The scope's word: [`ALLOW_STEP`] or [`ALLOW_TASK`].
+    pub id: &'static str,
+    /// Whether an approval at this scope keeps anything, so a later call
+    /// can be allowed by it. One that keeps nothing allows the call once.
+    pub keeps: bool,
+    /// What it covers, when the backend says it is narrower than every
+    /// call of the tool ([`scope_covers`]).
+    pub covers: Option<&'a str>,
+}
+
+/// The wider scopes `options` lists, in [`SCOPES`] order, each with whether
+/// it keeps anything and what it covers. The one reading of a request's
+/// scopes the chat, the window and the Project Agent share.
+///
+/// The backend still lists a scope whose approval keeps nothing, labelled
+/// "Allow for this run (nothing reusable - it will ask again)", and that
+/// approval is only an approval once: live run 8 offered "/approve task" on
+/// such commands and asked again for the same programs seconds after the
+/// user chose it.
+pub fn scope_offers(options: &[AnswerChoice]) -> Vec<ScopeOffer<'_>> {
+    SCOPES
+        .into_iter()
+        .filter_map(|id| {
+            let option = options.iter().find(|option| option.id == id)?;
+            let covers = scope_covers(&option.label);
+            Some(ScopeOffer {
+                id,
+                keeps: covers.is_some() || !option.label.trim_end().ends_with(KEEPS_NOTHING),
+                covers,
+            })
+        })
+        .collect()
+}
+
+/// Whether `options` offers the wider scope `id` with something to keep.
+/// A scope that keeps nothing is not offered as one.
+pub fn offers_scope(options: &[AnswerChoice], id: &str) -> bool {
+    scope_offers(options)
+        .iter()
+        .any(|offer| offer.id == id && offer.keeps)
+}
+
+/// Whether `options` lists wider scopes and the approval of each keeps
+/// nothing: the call can only be allowed once ([`ONLY_ONCE`] says why).
+pub fn keeps_nothing(options: &[AnswerChoice]) -> bool {
+    let offers = scope_offers(options);
+    !offers.is_empty() && offers.iter().all(|offer| !offer.keeps)
+}
+
+/// How Leviath's label for a wider scope ends when its approval would keep
+/// nothing (`scope_label` in leviath-core's `interaction`). Matched as the
+/// label's end, and only when the label names nothing it covers, so the
+/// words inside a covered program's name never read as this; the test
+/// against leviath-core's own labels fails if Leviath rewords it.
+const KEEPS_NOTHING: &str = "(nothing reusable - it will ask again)";
+
+/// Why a call whose wider scopes keep nothing ([`keeps_nothing`]) can only
+/// be allowed once. The backend lets a later call through without asking
+/// only when it can read what the call runs and every path it names stays
+/// in the project; it does not say which of these failed. Worded to hold
+/// for any tool, not only the shell.
+pub const ONLY_ONCE: &str = "This can only be allowed once: Leviath lets a later call through \
+     without asking only when it can read what the call runs and every path it names stays in \
+     the project, and it can't say that of this one, so it asks each time.";
+
+/// What a wider scope's "covers" leaves out: a later command made of the
+/// programs it names still asks when it reaches past what was approved.
+pub const COVERS_ONLY: &str = "A later command still asks if it holds a program or path in a \
+     variable or names somewhere outside the project.";
 /// The word of the answer that refuses a tool call and tells the agent why.
 pub const DENY_WITH_NOTE: &str = "deny-feedback";
 
@@ -686,6 +763,96 @@ mod tests {
         ] {
             assert_eq!(scope_covers(generic), None, "{generic}");
         }
+    }
+
+    /// The answers Leviath itself lists for a tool approval of `tool`
+    /// whose grants would keep `keys`: its own labels, through its own
+    /// producer, so a reworded label fails here.
+    fn leviath_options(tool: &str, keys: &[&str]) -> Vec<AnswerChoice> {
+        use leviath_core::interaction::{GrantKeys, InteractionRequest, answer_options};
+        let keys: Vec<String> = keys.iter().map(|key| key.to_string()).collect();
+        let request = InteractionRequest::tool_approval(
+            "ask-1",
+            tool,
+            serde_json::json!({"command": "x"}),
+            "implement",
+            &GrantKeys::same(&keys),
+        );
+        answer_options(&request)
+            .into_iter()
+            .map(|option| AnswerChoice::new(&option.id, &option.label))
+            .collect()
+    }
+
+    #[test]
+    fn leviath_s_own_labels_say_whether_a_scope_keeps_anything() {
+        // Live run 8: both scopes of `G=...; $G --version` kept nothing.
+        let nothing = leviath_options("shell", &[]);
+        let offers = scope_offers(&nothing);
+        assert_eq!(offers.len(), 2, "{nothing:?}");
+        assert!(
+            offers
+                .iter()
+                .all(|offer| !offer.keeps && offer.covers.is_none())
+        );
+        assert!(!offers_scope(&nothing, ALLOW_STEP));
+        assert!(!offers_scope(&nothing, ALLOW_TASK));
+        assert!(keeps_nothing(&nothing));
+        let kept = leviath_options("shell", &["shell:npm test"]);
+        assert_eq!(
+            scope_offers(&kept),
+            [
+                ScopeOffer {
+                    id: ALLOW_STEP,
+                    keeps: true,
+                    covers: Some("npm test"),
+                },
+                ScopeOffer {
+                    id: ALLOW_TASK,
+                    keeps: true,
+                    covers: Some("npm test"),
+                },
+            ]
+        );
+        assert!(offers_scope(&kept, ALLOW_TASK));
+        assert!(!keeps_nothing(&kept));
+        // A tool that is not the shell keys on its name, and keeps it.
+        let write = leviath_options("write_file", &["write_file"]);
+        assert!(offers_scope(&write, ALLOW_TASK));
+        assert!(!keeps_nothing(&write));
+        // Should one ever keep nothing, it reads the same, and [`ONLY_ONCE`]
+        // names no shell construct.
+        assert!(keeps_nothing(&leviath_options("write_file", &[])));
+        assert!(!ONLY_ONCE.contains("command") && !ONLY_ONCE.contains("variable"));
+    }
+
+    #[test]
+    fn only_a_scope_s_own_words_say_it_keeps_nothing() {
+        // A covered program whose name holds Leviath's words still keeps it.
+        let odd = vec![AnswerChoice::new(
+            ALLOW_TASK,
+            "Allow echo (nothing reusable - it will ask again) for this run",
+        )];
+        assert!(offers_scope(&odd, ALLOW_TASK));
+        // Allow once is not a scope, so it is never offered as one.
+        let once = vec![AnswerChoice::new(ALLOW_ONCE, "Allow once")];
+        assert!(!offers_scope(&once, ALLOW_ONCE));
+        assert!(scope_offers(&once).is_empty());
+        assert!(!keeps_nothing(&once));
+        // A generic label keeps what the scope covers.
+        let generic = vec![AnswerChoice::new(ALLOW_STEP, "Allow for this stage")];
+        assert!(offers_scope(&generic, ALLOW_STEP));
+        // The run keeps what a stage grant already covers for now.
+        let run_only = vec![
+            AnswerChoice::new(
+                ALLOW_STEP,
+                "Allow for this stage (nothing reusable - it will ask again)",
+            ),
+            AnswerChoice::new(ALLOW_TASK, "Allow npm test for this run"),
+        ];
+        assert!(!keeps_nothing(&run_only));
+        assert!(offers_scope(&run_only, ALLOW_TASK));
+        assert!(!offers_scope(&run_only, ALLOW_STEP));
     }
 
     #[test]

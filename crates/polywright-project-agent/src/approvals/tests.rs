@@ -161,4 +161,13 @@ fn a_call_allowed_without_asking_is_allowed_for_the_rest_of_its_task_when_it_can
     assert_eq!(unasked_answer(&approval()), option(ALLOW_TASK, None));
     let plain = interaction(InteractionKind::ToolApproval, &[], &[]);
     assert_eq!(unasked_answer(&plain), InteractionAnswer::Approve);
+    // Live run 8: a run scope Leviath keeps nothing of allows the call once
+    // whatever it is called, so the call is allowed once.
+    let mut nothing = approval();
+    for option in &mut nothing.answer_options {
+        if option.id == ALLOW_STEP || option.id == ALLOW_TASK {
+            option.label = "Allow for this run (nothing reusable - it will ask again)".to_string();
+        }
+    }
+    assert_eq!(unasked_answer(&nothing), option(ALLOW_ONCE, None));
 }

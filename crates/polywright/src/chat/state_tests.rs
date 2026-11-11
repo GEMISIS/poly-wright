@@ -1,7 +1,7 @@
 use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, MessageContent, Role};
 use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Impact};
 use polywright_core::setup::BackendStatus;
-use polywright_core::task::TaskResult;
+use polywright_core::task::{COVERS_ONLY, ONLY_ONCE, TaskResult};
 use polywright_core::{ActivityId, DecisionId, TurnId};
 
 use super::super::input::{Input, Scope};
@@ -1854,10 +1854,102 @@ fn each_scope_says_what_the_backend_says_it_covers() {
         door: Door::TwoWay,
         options,
     });
+    // The run scope keeps nothing, so it is not offered; what the step's
+    // covers leaves out is said under it.
     assert!(
-        printed
-            .contains("For longer: /approve step (covers: npm test), /approve task, /approve all."),
+        printed.contains(&format!(
+            "For longer: /approve step (covers: npm test), /approve all.\n  {COVERS_ONLY}\n"
+        )),
         "{printed}"
+    );
+    assert!(!printed.contains(ONLY_ONCE), "{printed}");
+    // The scope asked for keeps nothing, and the other one is on offer:
+    // that is what `/approve task` says, not that nothing can be allowed.
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::Task)),
+        Plan::Say(
+            "/approve task keeps nothing for this request, so it would allow it only once; \
+             /approve step (covers: npm test) is on offer, or /approve allows it once.\n"
+                .to_string()
+        )
+    );
+    assert_eq!(
+        sent(state.plan(Input::ApproveFor(Scope::Step))),
+        answered("task_abc123", "i1", TaskAnswer::option("allow-stage"))
+    );
+}
+
+#[test]
+fn a_step_that_keeps_nothing_points_at_the_task_that_does() {
+    // A stage grant covers the line for now, so the stage keeps nothing
+    // new, while the run would keep `npm test` past the stage.
+    let mut state = open();
+    let options = vec![
+        polywright_core::AnswerChoice::new("allow", "Allow once"),
+        polywright_core::AnswerChoice::new(
+            "allow-stage",
+            "Allow for this stage (nothing reusable - it will ask again)",
+        ),
+        polywright_core::AnswerChoice::new("allow-run", "Allow npm test for this run"),
+        polywright_core::AnswerChoice::new("deny", "Deny"),
+    ];
+    let printed = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "i1".to_string(),
+        prompt: "shell: npm test".to_string(),
+        door: Door::TwoWay,
+        options,
+    });
+    assert!(
+        printed.contains("For longer: /approve task (covers: npm test), /approve all."),
+        "{printed}"
+    );
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::Step)),
+        Plan::Say(
+            "/approve step keeps nothing for this request, so it would allow it only once; \
+             /approve task (covers: npm test) is on offer, or /approve allows it once.\n"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn a_command_leviath_keeps_nothing_of_is_offered_only_once_and_says_why() {
+    // Live run 8: `G=/Applications/Godot.app/Contents/MacOS/Godot; $G
+    // --version` was offered "/approve task", which kept nothing, and the
+    // task asked again for the same programs seconds later.
+    let mut state = open();
+    let nothing = |scope| format!("Allow for this {scope} (nothing reusable - it will ask again)");
+    let options = vec![
+        polywright_core::AnswerChoice::new("allow", "Allow once"),
+        polywright_core::AnswerChoice::new("allow-stage", &nothing("stage")),
+        polywright_core::AnswerChoice::new("allow-run", &nothing("run")),
+        polywright_core::AnswerChoice::new("deny", "Deny"),
+    ];
+    let printed = state.apply(Event::TaskNeedsInput {
+        task: TaskId("task_abc123".to_string()),
+        interaction: "i1".to_string(),
+        prompt: "shell: G=/opt/godot; $G --version".to_string(),
+        door: Door::TwoWay,
+        options,
+    });
+    assert_eq!(
+        printed,
+        format!(
+            "task #abc123 needs your input: shell: G=/opt/godot; $G --version\n  \
+             /approve [NOTE] lets it go ahead once; /deny [NOTE] refuses.\n  \
+             {ONLY_ONCE}\n  For longer: /approve all.\n"
+        )
+    );
+    // `/approve task` is not taken for more than it gives.
+    assert_eq!(
+        state.plan(Input::ApproveFor(Scope::Task)),
+        Plan::Say(format!("{ONLY_ONCE} /approve allows it once.\n"))
+    );
+    assert_eq!(
+        sent(state.plan(Input::Approve(None))),
+        answered("task_abc123", "i1", TaskAnswer::Allow { note: None })
     );
 }
 
