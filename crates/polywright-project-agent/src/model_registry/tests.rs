@@ -109,17 +109,205 @@ fn guide_me_has_the_agent_ask_first_then_records_the_users_yes() {
     assert!(asked.error);
     assert!(asked.text.contains("ask_user_confirm"), "{}", asked.text);
     assert!(asked.text.contains("Guide me"), "{}", asked.text);
+    assert!(
+        asked.text.contains("naming chemical/x-pdb in the question"),
+        "{}",
+        asked.text
+    );
     assert!(written(&unit.rig).is_empty());
-    // With the user's yes it is registered, decided by the user; a desk
-    // with no snapshot is left as it is.
-    let yes =
+    // The agent's word that the user said yes registers nothing, and the
+    // answer says to stop rather than to try again.
+    let claimed =
         unit.service
             .register_mime_type(&desk, &talk(), &registration("chemical/x-pdb", true));
+    assert!(claimed.error);
+    assert!(
+        claimed.text.contains("PolyWright saw no yes from the user"),
+        "{}",
+        claimed.text
+    );
+    assert!(claimed.text.contains("Leave it unregistered"));
+    assert!(written(&unit.rig).is_empty());
+    assert!(unit.rig.store.inner.load_decisions().unwrap().is_empty());
+    // The user's yes, passed on to the agent creator's task here, registers
+    // it, decided by the user; a desk with no snapshot is left as it is.
+    let creator = unit.service.catalog.agent_creator.id.clone();
+    let task = running(&unit, "t-asking", &creator, Some(talk()));
+    let question = polywright_backend::Interaction {
+        id: "q1".to_string(),
+        kind: InteractionKind::Confirm,
+        prompt: "Register chemical/x-pdb as a text type for .pdb files?".to_string(),
+        options: Vec::new(),
+        tool: None,
+        answer_options: Vec::new(),
+    };
+    unit.service
+        .state()
+        .tasks
+        .get_mut(&task)
+        .unwrap()
+        .interactions
+        .insert("q1".to_string(), question);
+    let allow = polywright_core::TaskAnswer::Allow { note: None };
+    unit.service
+        .answer_task(task.clone(), "q1".to_string(), allow);
+    polywright_testkit::wait_until("the answer to be kept", &mut || {
+        let state = unit.service.state();
+        !state.tasks[&task].confirmed.is_empty()
+    });
+    let yes =
+        unit.service
+            .register_mime_type(&desk, &talk(), &registration("chemical/x-pdb", false));
     assert!(!yes.error, "{}", yes.text);
+    assert_eq!(written(&unit.rig).len(), 1);
     let ledger = unit.rig.store.inner.load_decisions().unwrap();
     assert_eq!(ledger.len(), 1);
     assert_eq!(ledger[0].decided_by, DecidedBy::User);
     assert!(ledger[0].rationale.contains("The user said yes"));
+}
+
+/// Keep `yes` as the user's answer, at `second`, to `question`, asked by
+/// the task `task`.
+fn answered(unit: &Unit, task: &polywright_core::TaskId, question: &str, yes: bool, second: i64) {
+    let at = chrono::DateTime::from_timestamp(second, 0).unwrap();
+    let seen = Confirmed {
+        question: question.to_string(),
+        yes,
+        at,
+    };
+    let mut state = unit.service.state();
+    state.tasks.get_mut(task).unwrap().confirmed.push(seen);
+}
+
+#[test]
+fn a_seen_no_refuses_until_a_later_yes() {
+    let unit = Rig::new(Vec::new()).manifest(guide_me()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let creator = unit.service.catalog.agent_creator.id.clone();
+    let task = running(&unit, "t-asking", &creator, Some(talk()));
+    answered(&unit, &task, "Register chemical/x-pdb?", false, 10);
+    for confirmed in [false, true] {
+        let no = unit.service.register_mime_type(
+            &desk,
+            &talk(),
+            &registration("chemical/x-pdb", confirmed),
+        );
+        assert!(no.error);
+        assert!(no.text.contains("the user said no"), "{}", no.text);
+        assert!(no.text.contains("don't ask again"), "{}", no.text);
+    }
+    assert!(written(&unit.rig).is_empty());
+    assert!(unit.rig.store.inner.load_decisions().unwrap().is_empty());
+    // An earlier yes doesn't outweigh the no; a later one does.
+    answered(&unit, &task, "Add chemical/x-pdb to the registry?", true, 5);
+    let still =
+        unit.service
+            .register_mime_type(&desk, &talk(), &registration("chemical/x-pdb", true));
+    assert!(still.text.contains("the user said no"), "{}", still.text);
+    answered(
+        &unit,
+        &task,
+        "So, register chemical/x-pdb after all?",
+        true,
+        20,
+    );
+    let yes =
+        unit.service
+            .register_mime_type(&desk, &talk(), &registration("chemical/x-pdb", true));
+    assert!(!yes.error, "{}", yes.text);
+}
+
+#[test]
+fn a_yes_to_another_question_or_from_another_task_does_not_register_it() {
+    let unit = Rig::new(Vec::new()).manifest(guide_me()).unit();
+    let dir = tempfile::tempdir().unwrap();
+    let desk = ModelDesk {
+        dir: dir.path().join("desk"),
+    };
+    let creator = unit.service.catalog.agent_creator.id.clone();
+    let task = running(&unit, "t-asking", &creator, Some(talk()));
+    for question in [
+        "Use the bundled font?",
+        "Register chemical/x-pdb2?",
+        "Register chemical/x-pdb.v2?",
+        "Register vnd.chemical/x-pdb?",
+    ] {
+        answered(&unit, &task, question, true, 1);
+    }
+    // A yes to the very question, but in another conversation's creator
+    // task, or in a task of another agent's.
+    let elsewhere = running(
+        &unit,
+        "t-elsewhere",
+        &creator,
+        Some(ConversationId("c2".to_string())),
+    );
+    answered(&unit, &elsewhere, "Register chemical/x-pdb?", true, 2);
+    let coder = running(&unit, "t-coder", "coder", Some(talk()));
+    answered(&unit, &coder, "Register chemical/x-pdb?", true, 3);
+    let answer =
+        unit.service
+            .register_mime_type(&desk, &talk(), &registration("chemical/x-pdb", true));
+    assert!(answer.error);
+    assert!(answer.text.contains("saw no yes"), "{}", answer.text);
+    assert!(written(&unit.rig).is_empty());
+}
+
+#[test]
+fn a_question_names_a_type_only_whole() {
+    let mime = "chemical/x-pdb";
+    for question in [
+        "Register chemical/x-pdb?",
+        "Register Chemical/X-PDB.",
+        "chemical/x-pdb",
+        "Register `chemical/x-pdb` (.pdb files)",
+        "Add chemical/x-pdb. It is text.",
+    ] {
+        assert!(names(question, mime), "{question}");
+    }
+    for question in [
+        "Register chemical/x-pdb2?",
+        "Register chemical/x-pdb.v2?",
+        "Register vnd.chemical/x-pdb?",
+        "Register chemical/x-pd?",
+        "Use the font?",
+    ] {
+        assert!(!names(question, mime), "{question}");
+    }
+}
+
+#[test]
+fn only_a_yes_or_no_question_s_answer_is_kept() {
+    let ask = |kind| polywright_backend::Interaction {
+        id: "q".to_string(),
+        kind,
+        prompt: "Register chemical/x-pdb?".to_string(),
+        options: Vec::new(),
+        tool: None,
+        answer_options: Vec::new(),
+    };
+    let confirm = ask(InteractionKind::Confirm);
+    let yes = |answer: InteractionAnswer| confirmed(Some(&confirm), &answer).map(|seen| seen.yes);
+    assert_eq!(yes(InteractionAnswer::Approve), Some(true));
+    let option = |id: &str| InteractionAnswer::Option {
+        id: id.to_string(),
+        feedback: None,
+    };
+    assert_eq!(yes(option("allow")), Some(true));
+    assert_eq!(yes(option("deny-feedback")), Some(false));
+    assert_eq!(yes(InteractionAnswer::Deny { feedback: None }), Some(false));
+    assert_eq!(yes(InteractionAnswer::Text("yes".to_string())), Some(false));
+    let seen = confirmed(Some(&confirm), &InteractionAnswer::Approve).unwrap();
+    assert_eq!(seen.question, "Register chemical/x-pdb?");
+    let approval = ask(InteractionKind::ToolApproval);
+    assert_eq!(
+        confirmed(Some(&approval), &InteractionAnswer::Approve),
+        None
+    );
+    assert_eq!(confirmed(None, &InteractionAnswer::Approve), None);
 }
 
 #[test]
@@ -271,12 +459,23 @@ fn a_desk_is_answered_while_its_run_may_still_start() {
 
 /// An agent creator task, running.
 fn creating(unit: &Unit) -> polywright_core::TaskId {
+    let creator = unit.service.catalog.agent_creator.id.clone();
+    running(unit, "t-creator", &creator, None)
+}
+
+/// A task `id` of `specialist`'s, running for the conversation `talk`.
+fn running(
+    unit: &Unit,
+    id: &str,
+    specialist: &str,
+    talk: Option<ConversationId>,
+) -> polywright_core::TaskId {
     use polywright_core::task::{TaskDisposition, TaskRecord, TaskStatus};
-    let task = polywright_core::TaskId("t-creator".to_string());
+    let task = polywright_core::TaskId(id.to_string());
     let record = TaskRecord {
         id: task.clone(),
-        conversation: None,
-        specialist: unit.service.catalog.agent_creator.id.clone(),
+        conversation: talk,
+        specialist: specialist.to_string(),
         title: "Design an agent".to_string(),
         instructions: "Design it".to_string(),
         constraints: Vec::new(),
@@ -312,6 +511,7 @@ fn creating(unit: &Unit) -> polywright_core::TaskId {
             blueprint: None,
             waiting: None,
             resolving: false,
+            confirmed: Vec::new(),
             retry: crate::retired::Retry::Never,
         },
     );

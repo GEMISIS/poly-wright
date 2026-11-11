@@ -20,6 +20,7 @@ use polywright_core::worker::{Event, NoticeLevel, Subject};
 use polywright_core::{TaskAnswer, TaskId, TaskStatus};
 
 use crate::context;
+use crate::model_registry;
 use crate::policy::{self, Verdict};
 use crate::service::Service;
 use crate::tasks::{LiveTask, NOT_RUNNING, answer_help};
@@ -167,6 +168,9 @@ impl Service {
     /// running again. The request is settled at once, so nothing answers it
     /// twice; if the answer is refused, or the backend does not take it, it
     /// waits again.
+    ///
+    /// A yes or no the backend took is kept on the task
+    /// ([`model_registry::confirmed`]): what the user really answered.
     pub(crate) fn answer_task(
         self: &Arc<Self>,
         task: TaskId,
@@ -192,6 +196,7 @@ impl Service {
                 return self.refuse_with(NoticeLevel::Warning, Subject::Task(task), message);
             }
         };
+        let seen = model_registry::confirmed(asked.as_ref(), &answer);
         self.spawn(Box::new(move |service| {
             let answered =
                 service
@@ -201,6 +206,7 @@ impl Service {
                 Ok(()) => {
                     service.update_task(&task, &mut |live| {
                         live.record.status = TaskStatus::Running { stage: None };
+                        live.confirmed.extend(seen.clone());
                         Some(context::status_label(&live.record.status))
                     });
                     service.ask_next(&task);

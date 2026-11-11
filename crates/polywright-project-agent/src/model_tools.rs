@@ -266,7 +266,9 @@ pub struct Registration {
     /// What it is and how the agent knows.
     #[serde(default)]
     pub why: String,
-    /// Whether the user said yes, when their autonomy setting asks first.
+    /// Whether the agent says the user said yes, when their autonomy setting
+    /// asks first. Its word alone registers nothing: without a yes PolyWright
+    /// saw, it makes the refusal final.
     #[serde(default)]
     pub user_confirmed: bool,
 }

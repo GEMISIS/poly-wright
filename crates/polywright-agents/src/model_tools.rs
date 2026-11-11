@@ -127,7 +127,7 @@ pub fn tool_specs() -> Vec<Value> {
                     "is_text": {"type": "boolean", "description": "Whether its files are UTF-8 text a text model reads directly."},
                     "extensions": {"type": "array", "items": {"type": "string"}, "description": "Its file extensions, lowercase, without the dot."},
                     "why": {"type": "string", "description": "What the type is and how you know, in a sentence."},
-                    "user_confirmed": {"type": "boolean", "description": "Only when the user's autonomy setting asks first and the user said yes."}
+                    "user_confirmed": {"type": "boolean", "description": "Once you asked the user with ask_user_confirm, naming the type: under a setting that asks first, PolyWright registers it only on a yes it saw itself."}
                 },
                 "required": ["mime", "family", "is_text", "extensions", "why"]
             }
@@ -181,9 +181,9 @@ pub fn tool_specs() -> Vec<Value> {
 /// that row is PolyWright's own decision, not Leviath's ask: under an
 /// autonomy setting that lets a low-impact two-way decision go ahead
 /// ("Balanced", "Autonomous") it is written and recorded as an assumption;
-/// under one that asks ("Guide me") it is written only when the call says
-/// the user confirmed it (`user_confirmed`), and is refused otherwise with
-/// what to ask.
+/// under one that asks ("Guide me") it is written only when PolyWright saw
+/// the user answer yes to the agent's question naming the type, never on
+/// the call's own `user_confirmed`, and is refused otherwise with what to do.
 pub fn with_model_tools(graph: &mut Value, program: &Path, args: &[String]) {
     attach_server(
         graph,

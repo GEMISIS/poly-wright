@@ -8,6 +8,15 @@
 //! and show the assumption; Guide me (or a rule that always asks) has the
 //! agent ask the user first, and adds it once the user said yes.
 //!
+//! That yes is one PolyWright saw ([`Confirmed`]), never the agent's word
+//! for it: a review found the registry took a type on the model's own
+//! `user_confirmed` flag, so a model that never asked, or was told no, could
+//! still add it and the decision log said the user had decided. The user's
+//! answer to an agent creator's yes-or-no question passes through
+//! PolyWright ([`Service::answer_task`]), which keeps it on the task while
+//! the task runs; a registration under a setting that asks goes through
+//! only on a yes to a question naming the type.
+//!
 //! Each agent creator run gets a desk of its own ([`ModelDesk`]) when it
 //! launches ([`Service::model_tools_for`]): the snapshot `find_models`
 //! answers from, written then, and the folder registrations are asked in.
@@ -20,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use leviath_core::mime::MimeType;
 use leviath_core::mime::registry::MimeRow;
+use polywright_backend::{Interaction, InteractionAnswer, InteractionKind};
 use polywright_core::ConversationId;
 use polywright_core::DecisionId;
 use polywright_core::decision::{
@@ -27,6 +37,7 @@ use polywright_core::decision::{
 };
 
 use polywright_core::capability::lookup::ModelSnapshot;
+use polywright_core::task::DENY;
 
 use crate::calls::agent_decision;
 use crate::capabilities::Snapshot;
@@ -46,6 +57,54 @@ pub(crate) const DESK_GRACE: Duration = Duration::from_secs(120);
 
 /// How a registration is undone.
 pub(crate) const REMOVE_ROW: &str = "Take its row out of Leviath's mime_types.toml.";
+
+/// A yes-or-no question a task asked the user, and the answer the user gave
+/// it through PolyWright.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Confirmed {
+    /// The question, in the agent's words.
+    pub(crate) question: String,
+    /// Whether the user said yes.
+    pub(crate) yes: bool,
+    /// When the answer was passed on, so the latest one counts.
+    pub(crate) at: chrono::DateTime<chrono::Utc>,
+}
+
+/// `answer`, kept as seen when `asked` is a yes-or-no question: yes is
+/// Approve, or an offered answer other than a refusal.
+pub(crate) fn confirmed(
+    asked: Option<&Interaction>,
+    answer: &InteractionAnswer,
+) -> Option<Confirmed> {
+    let asked = asked.filter(|asked| asked.kind == InteractionKind::Confirm)?;
+    let yes = match answer {
+        InteractionAnswer::Approve => true,
+        InteractionAnswer::Option { id, .. } => !id.starts_with(DENY),
+        _ => false,
+    };
+    Some(Confirmed {
+        question: asked.prompt.clone(),
+        yes,
+        at: chrono::Utc::now(),
+    })
+}
+
+/// Whether `question` names `mime` (lowercase) whole: not as the start or
+/// the end of a longer type, such as `text/x-pdb` inside `text/x-pdb2`.
+fn names(question: &str, mime: &str) -> bool {
+    let question = question.to_ascii_lowercase();
+    let inside = |c: char| c.is_ascii_alphanumeric() || "-+_/.".contains(c);
+    let around: Vec<&str> = question.split(mime).collect();
+    around.windows(2).any(|pair| {
+        let before = pair[0].chars().next_back();
+        let rest = pair[1];
+        let longer = match rest.strip_prefix('.') {
+            Some(after) => after.starts_with(|c: char| c.is_ascii_alphanumeric()),
+            None => rest.starts_with(inside),
+        };
+        !before.is_some_and(inside) && !longer
+    })
+}
 
 /// Why `registration` can't be added as it is, if it can't.
 fn problem(registration: &Registration) -> Option<String> {
@@ -148,6 +207,24 @@ impl Service {
         self.watch_model_desk(desk, launch.conversation.clone(), asked);
     }
 
+    /// The user's latest answer, as PolyWright passed it on, to a
+    /// yes-or-no question naming `mime` that an agent creator task working
+    /// for the conversation `id` asked; `None` when none was seen. Answers
+    /// go with their task, so a finished run's are forgotten.
+    fn seen_answer(&self, id: &ConversationId, mime: &str) -> Option<bool> {
+        let creator = &self.catalog.agent_creator.id;
+        let state = self.state();
+        state
+            .tasks
+            .values()
+            .filter(|live| live.record.specialist == *creator)
+            .filter(|live| live.record.conversation.as_ref() == Some(id))
+            .flat_map(|live| &live.confirmed)
+            .filter(|seen| names(&seen.question, mime))
+            .max_by_key(|seen| seen.at)
+            .map(|seen| seen.yes)
+    }
+
     /// Whether an agent creator task is running.
     fn creator_running(&self) -> bool {
         let creator = &self.catalog.agent_creator.id;
@@ -229,22 +306,39 @@ impl Service {
             Door::TwoWay,
             Impact::Low,
         );
+        let mime = registration.mime.trim().to_ascii_lowercase();
+        let unregistered = |text: String| Registered { text, error: true };
         let asked_user = match verdict {
             Verdict::Proceed => false,
-            Verdict::Ask(_) if registration.user_confirmed => true,
-            Verdict::Ask(reason) => {
-                return Registered {
-                    text: format!(
-                        "Not registered yet: {}. Ask the user (ask_user_confirm) whether to \
-                         register {what}, then call again with \"user_confirmed\": true. If \
-                         you can't ask, say in the design that it needs registering.",
+            Verdict::Ask(reason) => match self.seen_answer(id, &mime) {
+                Some(true) => true,
+                Some(false) => {
+                    return unregistered(format!(
+                        "Not registered: the user said no when asked whether to register \
+                         {mime}. Leave it unregistered, say so in the design, and don't ask \
+                         again."
+                    ));
+                }
+                // The agent says it asked, but no yes came through here: a
+                // second go would only be refused the same way.
+                None if registration.user_confirmed => {
+                    return unregistered(format!(
+                        "Not registered: PolyWright saw no yes from the user to a question \
+                         naming {mime}, and under this setting it registers a type only on a \
+                         yes it saw. Leave it unregistered and say in the design that it \
+                         needs registering."
+                    ));
+                }
+                None => {
+                    return unregistered(format!(
+                        "Not registered yet: {}. Ask the user with ask_user_confirm whether \
+                         to register {what}, naming {mime} in the question, then call again. \
+                         If you can't ask, say in the design that it needs registering.",
                         reason.explain()
-                    ),
-                    error: true,
-                };
-            }
+                    ));
+                }
+            },
         };
-        let mime = registration.mime.trim().to_ascii_lowercase();
         let written = self
             .runtime
             .block_on(self.backend.upsert_mime_row(mime.clone(), row));
@@ -286,7 +380,9 @@ impl Service {
                 task: None,
                 summary,
                 choice,
-                rationale: format!("The user said yes when the agent creator asked ({why})."),
+                rationale: format!(
+                    "The user said yes, through PolyWright, when the agent creator asked ({why})."
+                ),
                 door: Door::TwoWay,
                 category: DecisionCategory::Other,
                 impact: Impact::Low,

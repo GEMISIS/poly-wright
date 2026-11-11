@@ -184,6 +184,7 @@ impl Service {
                 blueprint: None,
                 waiting: None,
                 resolving: false,
+                confirmed: Vec::new(),
                 retry: crate::retired::Retry::Never,
             },
         );

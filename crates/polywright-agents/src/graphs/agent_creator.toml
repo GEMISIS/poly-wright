@@ -228,8 +228,9 @@ model: never list them as needs. When find_models calls a type unknown, work
 out what it is from the project's files (what makes it, its extension,
 whether it is text) and register it with polywright__register_mime_type.
 Registering is a two-way door: it adds a row and can be taken out again. If
-the answer says the user's setting asks first, ask (ask_user_confirm) and
-call again with "user_confirmed": true when they say yes. Record what
+the answer says the user's setting asks first, ask with ask_user_confirm,
+naming the type in the question, and call again with "user_confirmed": true
+when they say yes: PolyWright registers it only on a yes it saw. Record what
 find_models answered in `findings`.
 
 Before designing anything, learn what the specialist will work with in THIS

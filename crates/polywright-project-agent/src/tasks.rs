@@ -104,6 +104,8 @@ pub(crate) struct LiveTask {
     pub(crate) waiting: Option<Box<TaskRequest>>,
     /// Whether its watcher is working its agent's installed copy out.
     pub(crate) resolving: bool,
+    /// The user's answers to its yes-or-no questions, as PolyWright passed them on.
+    pub(crate) confirmed: Vec<crate::model_registry::Confirmed>,
 }
 
 impl LiveTask {
@@ -492,6 +494,7 @@ impl Service {
                 blueprint: None,
                 waiting: None,
                 resolving: false,
+                confirmed: Vec::new(),
                 retry,
             },
         );
