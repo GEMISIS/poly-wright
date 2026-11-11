@@ -36,6 +36,17 @@ impl Creation {
         self.running
     }
 
+    /// Whether setting up can still move by itself: a step is running. The
+    /// Agents step runs only while an agent is still being designed, and is
+    /// done once those left wait for the user's OK; a step that waits on
+    /// anything else of the user's is not told apart (see
+    /// [`ChatState`](super::state::ChatState)'s waits).
+    pub fn moving(&self) -> bool {
+        self.steps
+            .values()
+            .any(|progress| progress.state == StepState::Running)
+    }
+
     /// A step moved on: its line, when its state or what it came to
     /// changed.
     pub fn progressed(&mut self, progress: CreationProgress) -> String {

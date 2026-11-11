@@ -36,6 +36,7 @@ pub mod help;
 pub mod input;
 pub mod keyboard;
 pub mod render;
+pub mod reply;
 pub mod state;
 
 use std::collections::VecDeque;
@@ -103,7 +104,7 @@ impl<'a> Session<'a> {
     /// Print each reply once, whole, when it ends, rather than as it
     /// streams: for an output that is not a terminal.
     pub fn whole_replies(mut self, whole: bool) -> Self {
-        self.state.whole_replies = whole;
+        self.state.stream.whole = whole;
         self
     }
 
@@ -160,9 +161,17 @@ impl<'a> Session<'a> {
     /// At the end of the input: if the project is being set up, wait for
     /// that to be over first, so a script that ends with the interview
     /// still sees its project set up.
+    ///
+    /// Nobody is left to answer then: the wait goes on while setting up
+    /// still moves by itself, and when what is left waits on the user, the
+    /// session says what and where to answer it, and leaves.
     fn finish_setting_up(&mut self) -> anyhow::Result<()> {
         if self.state.setting_up() {
+            self.state.input_over = true;
             self.perform_all(Vec::new(), Wait::Settle)?;
+            let left = self.state.left_waiting();
+            let left = self.state.say(left);
+            headless::write_text(self.out, &left)?;
         }
         Ok(())
     }
@@ -204,13 +213,17 @@ impl<'a> Session<'a> {
     fn handle(&mut self, line: &str) -> anyhow::Result<()> {
         match self.state.plan(input::parse(line)) {
             Plan::Quit => self.quit = true,
-            Plan::Say(text) => headless::write_text(self.out, &text)?,
+            Plan::Say(text) => {
+                let text = self.state.say(text);
+                headless::write_text(self.out, &text)?;
+            }
             Plan::Send(request) => self.perform(request)?,
             Plan::SendAll {
                 said,
                 commands,
                 wait,
             } => {
+                let said = self.state.say(said);
                 headless::write_text(self.out, &said)?;
                 self.perform_all(commands, wait)?;
             }

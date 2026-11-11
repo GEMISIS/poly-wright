@@ -141,11 +141,29 @@ pub struct Requests {
 impl Requests {
     /// Whether a request or a proposal waits for the user's answer.
     pub fn need_user(&self) -> bool {
-        self.proposals_wait()
-            || self
-                .open
-                .values()
-                .any(|open| idle(open) && open.step.asks())
+        self.proposals_wait() || self.request_needs_user()
+    }
+
+    /// Whether a model request waits for the user's answer.
+    pub fn request_needs_user(&self) -> bool {
+        self.open.values().any(asks_now)
+    }
+
+    /// What waits for the user's answer, a phrase each, in number order:
+    /// "Game Coder (agent proposal 1)", "model request 2 (for Composer)".
+    pub fn waiting(&self) -> Vec<String> {
+        let mut waiting: BTreeMap<usize, String> = self.proposals_waiting().collect();
+        for open in self.open.values().filter(|open| asks_now(open)) {
+            let for_what = match open.for_what.as_str() {
+                "" => String::new(),
+                name => format!(" (for {name})"),
+            };
+            waiting.insert(
+                open.number,
+                format!("model request {}{for_what}", open.number),
+            );
+        }
+        waiting.into_values().collect()
     }
 
     /// Whether an answer, a web search, a sign-in or saving an accepted
@@ -543,6 +561,11 @@ impl Requests {
 /// Whether no answer to `open` is under way.
 fn idle(open: &Open) -> bool {
     open.before.is_none()
+}
+
+/// Whether `open` asks something of the user now.
+fn asks_now(open: &Open) -> bool {
+    idle(open) && open.step.asks()
 }
 
 /// The line confirming an answer to request `number`: `what` it does.

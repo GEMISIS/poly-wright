@@ -928,8 +928,9 @@ fn streaming() -> FakeService {
 #[test]
 fn chat_and_new_cli_log_to_the_profile_s_file_with_or_without_a_terminal() {
     // In run 8 `new --cli` logged to the file and `chat` to stderr, among
-    // what the user reads: one rule now, the file, for both.
-    let file = LogTarget::File(PathBuf::from("/logs/polywright.log"));
+    // what the user reads: one rule now, the file, for both, beside the
+    // window's own.
+    let file = LogTarget::File(PathBuf::from("/logs/polywright-chat.log"));
     for from_terminal in [true, false] {
         let temp = TempProject::named("demo");
         let seams = Seams {
@@ -967,6 +968,39 @@ fn chat_and_new_cli_log_to_the_profile_s_file_with_or_without_a_terminal() {
     assert_eq!(outcome.targets, [LogTarget::Stderr]);
     // Other commands keep logging on stderr.
     assert_eq!(run(&["info"]).targets, [LogTarget::Stderr]);
+}
+
+#[test]
+fn a_conversation_asked_for_a_log_says_where_it_goes() {
+    // `--log debug` on a chat printed nothing anywhere the user looked.
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        service: conversing(),
+        ..Seams::default()
+    };
+    let list = ["chat", path_arg(temp.path()), "--log", "debug"];
+    let outcome = run_with(&list, &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.err, "log: /logs/polywright-chat.log\n");
+    // POLYWRIGHT_LOG asks the same way.
+    let env = FakeEnv {
+        log: Some("info".to_string()),
+        ..FakeEnv::default()
+    };
+    let seams = Seams {
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat", path_arg(temp.path())], &env, seams);
+    assert_eq!(outcome.err, "log: /logs/polywright-chat.log\n");
+    // Logging to stderr already, it says nothing more.
+    let seams = Seams {
+        log_file: None,
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&list, &FakeEnv::default(), seams);
+    assert_eq!(outcome.err, "");
 }
 
 #[test]

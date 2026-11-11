@@ -236,25 +236,65 @@ fn proposals_and_model_requests_share_one_count_and_the_latest_answers() {
 }
 
 #[test]
-fn a_refusal_closes_the_proposal_and_says_so_once_it_is_known() {
+fn a_refused_accept_waits_again_and_a_refused_decline_stays_declined() {
+    // The service keeps a proposal whose save failed, and setting up still
+    // waits on it: the chat must not call it closed.
     let mut requests = two();
     assert_eq!(requests.proposal_refused(&prop("9")), "", "not one of ours");
+    assert_eq!(
+        requests.proposal_refused(&prop("1")),
+        "",
+        "not answered yet"
+    );
     let _ = requests.accept(Some(1));
-    assert_eq!(
-        requests.proposal_refused(&prop("1")),
-        "agent proposal 1 (Game Coder) is closed, and Game Coder wasn't added. Ask the Project \
-         Agent for it again if you still want it.\n"
-    );
+    let back = "agent proposal 1 (Game Coder) wasn't added, and waits for your OK again: \
+                /accept 1 tries again; /decline 1 drops it.\n";
+    assert_eq!(requests.proposal_refused(&prop("1")), back);
     assert!(!requests.busy(), "nothing is being saved any more");
+    assert!(requests.need_user());
     assert_eq!(
-        requests.proposal_refused(&prop("1")),
-        "agent proposal 1 (Game Coder) was closed already.\n"
+        requests.accept(Some(1)),
+        Act::Send(
+            vec![Command::AcceptSpecialist(prop("1"))],
+            "agent proposal 1: adding Game Coder.\n".to_string()
+        )
     );
-    // Proposed again, it waits again, under its number.
+    // Listed early (a redesign keeps its id), then refused: waiting again.
+    let _ = requests.agents_listed(&[agent("game-coder", false)]);
+    assert_eq!(requests.proposal_refused(&prop("1")), back);
+    // A refused decline: the service had nothing to decline.
+    let _ = requests.decline(Some(2));
+    assert_eq!(
+        requests.proposal_refused(&prop("2")),
+        "agent proposal 2 (Level Designer) had nothing left to decline; it stays declined.\n"
+    );
+    assert_eq!(
+        requests.accept(Some(2)),
+        say("Agent proposal 2 isn't waiting for /accept.\n")
+    );
+}
+
+#[test]
+fn a_known_proposal_is_never_shown_or_reset_again() {
+    // The service shows a waiting proposal again each time the conversation
+    // opens: one being added must stay being added.
+    let mut requests = two();
+    let _ = requests.accept(Some(1));
     let again = requests.proposed(
         prop("1"),
         specialist("game-coder", "Game Coder"),
         Vec::new(),
     );
-    assert_eq!(again, GAME_CODER);
+    assert_eq!(again, "");
+    assert!(requests.busy(), "still being added");
+    assert_eq!(
+        requests.agents_listed(&[agent("game-coder", false)]),
+        "agent proposal 1: Added Game Coder to this project’s agents.\n"
+    );
+    let _ = requests.decline(Some(2));
+    for n in ["1", "2"] {
+        let again = requests.proposed(prop(n), specialist("x", "X"), Vec::new());
+        assert_eq!(again, "", "proposal {n}");
+    }
+    assert_eq!(requests.list(), NO_REQUESTS);
 }

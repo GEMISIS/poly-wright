@@ -794,6 +794,89 @@ fn the_end_of_the_input_waits_for_setting_up_to_be_over() {
     );
 }
 
+/// Setting up whose agents are designed one by one, each proposed for the
+/// user's OK, until both wait on them.
+fn agents_waiting() -> FakeService {
+    use polywright_core::{CreationProgress, CreationStep, StepState};
+    let agents = |state, detail: &str| {
+        Event::CreationProgress(CreationProgress {
+            step: CreationStep::Agents,
+            state,
+            detail: Some(detail.to_string()),
+            retries: Vec::new(),
+        })
+    };
+    let proposed = |n: &str, name: &str| Event::SpecialistProposed {
+        proposal: polywright_core::SpecialistProposalId(format!("prop_{n}")),
+        specialist: crate::fakes::specialist(n, name),
+        issues: Vec::new(),
+    };
+    let first = proposed("1", "Game Coder");
+    FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                kind: ConversationKind::ProjectAgent,
+            }],
+            Command::LoadTasks => vec![
+                Event::Tasks(Vec::new()),
+                agents(
+                    StepState::Running,
+                    "still designing Game Coder, Story Writer",
+                ),
+                first.clone(),
+            ],
+            _ => Vec::new(),
+        },
+        vec![
+            Step::Emit(vec![proposed("2", "Story Writer")]),
+            Step::Emit(vec![agents(
+                StepState::Done,
+                "0 of 2 made; waiting for your OK: Game Coder, Story Writer",
+            )]),
+        ],
+    )
+}
+
+#[test]
+fn the_end_of_the_input_leaves_once_setting_up_waits_only_on_the_user() {
+    // Run 8's shape: the first agent proposed ended the wait at the end of
+    // the input while the others were still being designed.
+    let outcome = chat(&agents_waiting(), b"/tasks\n");
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.ends_with(
+            "Setting up waits for you: Game Coder (agent proposal 1), Story Writer (agent \
+             proposal 2). `polywright chat` in this project shows them again to be answered.\n"
+        ),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome.out.contains("agent proposal 2: "),
+        "{}",
+        outcome.out
+    );
+    // What waits can't be said: the session fails.
+    let service = agents_waiting();
+    let link = service.link();
+    let mut keys = Keys::typing(b"/tasks\n");
+    let mut out = FailOn {
+        needle: "Setting up waits",
+        written: Vec::new(),
+    };
+    let wait = || service.wait();
+    let failed = Session::new(&link, &mut keys, false, &mut out, &wait)
+        .run()
+        .unwrap_err();
+    assert_eq!(
+        format!("{failed:#}"),
+        "could not write the output: broken pipe"
+    );
+}
+
 #[test]
 fn a_model_request_answer_sends_every_command_it_takes() {
     use polywright_core::CapabilityRequestId;

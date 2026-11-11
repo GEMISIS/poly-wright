@@ -12,12 +12,21 @@
 //! for some other Rust program should not flood PolyWright's output.
 //!
 //! Lines go to stderr, never stdout, so `polywright info --json` stays
-//! parseable. Two kinds of command append them to the profile's log file
-//! instead ([`LogTarget::File`], chosen by [`target`]): a window running on
-//! its own, with no terminal to write to, and a conversation in the
-//! terminal (`chat` and `new --cli`), whose output is the conversation
-//! itself. What a terminal user is meant to read, such as the error that
-//! ends a command, is written to stderr directly, never as a log line. They
+//! parseable. Two kinds of command append them to a file in the profile's
+//! log folder instead ([`LogTarget::File`], chosen by [`target`]):
+//!
+//! - a window running on its own, with no terminal to write to, logs to
+//!   [`LOG_FILE_NAME`] (`polywright.log`);
+//! - a conversation in the terminal (`chat` and `new --cli`), whose output
+//!   is the conversation itself, logs to [`CHAT_LOG_FILE_NAME`]
+//!   (`polywright-chat.log`) beside it, so it never rotates the file a
+//!   running window holds.
+//!
+//! Each file is kept to [`MAX_LOG_BYTES`] the same way ([`open_log_file`]).
+//! When `--log` or [`ENV_VAR`] asked for lines, a conversation says once on
+//! stderr which file they go to. What a terminal user is meant to read,
+//! such as the error that ends a command, is written to stderr directly,
+//! never as a log line. They
 //! are written by a background thread, never by the thread
 //! that logs (see [`LogQueue`]), so a stalled stderr cannot freeze the
 //! window; [`flush`] waits for that thread at exit. Nothing here logs
@@ -139,24 +148,33 @@ pub enum LogTarget {
     File(PathBuf),
 }
 
-/// Where a command logs: to `file`, the profile's log file, for a window
-/// running on its own (`alone`) and for a conversation in the terminal
+/// Where a command logs, given `file`, the window's log file in the
+/// profile: there for a window running on its own (`alone`); to
+/// [`CHAT_LOG_FILE_NAME`] beside it for a conversation in the terminal
 /// (`talks`: `chat` and `new --cli`); to stderr for anything else, and when
-/// the system has no log file.
+/// the system has no log folder.
 ///
-/// A conversation logs to the file whether or not it has a terminal. In
+/// A conversation logs to its file whether or not it has a terminal. In
 /// run 8, `new --cli` with its streams piped logged to the file, only
 /// because the command can open a window, while `chat` on the same project
-/// wrote the same lines to stderr, in among what the user reads.
+/// wrote the same lines to stderr, in among what the user reads. It keeps
+/// out of the window's own file, which opening rotates by renaming: the
+/// window's lines would go to the renamed file, and on Windows the rename
+/// fails while the window holds it.
 pub fn target(alone: bool, talks: bool, file: Option<PathBuf>) -> LogTarget {
-    match (alone || talks, file) {
-        (true, Some(path)) => LogTarget::File(path),
+    match (alone, talks, file) {
+        (true, _, Some(path)) => LogTarget::File(path),
+        (false, true, Some(path)) => LogTarget::File(path.with_file_name(CHAT_LOG_FILE_NAME)),
         _ => LogTarget::Stderr,
     }
 }
 
-/// The log file's name.
+/// The window's log file's name.
 pub const LOG_FILE_NAME: &str = "polywright.log";
+
+/// The name of the log file a conversation in the terminal writes, beside
+/// the window's.
+pub const CHAT_LOG_FILE_NAME: &str = "polywright-chat.log";
 
 /// How big the log file may grow before the next window that opens it
 /// starts a new one, keeping the old one as [`previous_log`].
@@ -211,13 +229,14 @@ pub fn previous_log(path: &Path) -> PathBuf {
 /// Open the log file at `path` to append to it, creating it and its folder
 /// if they are missing. A file already `max_bytes` or bigger is first moved
 /// to [`previous_log`], replacing the one there, so the log never grows past
-/// about twice that.
+/// about twice that. One that cannot be moved (another process holds it, on
+/// Windows) is appended to as it is: logging goes on, a while past the cap.
 pub fn open_log_file(path: &Path, max_bytes: u64) -> io::Result<File> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
     if fs::metadata(path).is_ok_and(|meta| meta.len() >= max_bytes) {
-        fs::rename(path, previous_log(path))?;
+        let _kept = fs::rename(path, previous_log(path));
     }
     OpenOptions::new().create(true).append(true).open(path)
 }
@@ -488,14 +507,29 @@ mod tests {
     }
 
     #[test]
-    fn a_full_log_that_cannot_be_moved_is_an_error() {
+    fn a_full_log_that_cannot_be_moved_is_appended_to() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("polywright.log");
-        fs::write(&path, "full").unwrap();
+        fs::write(&path, "full\n").unwrap();
         // A folder where the previous log goes cannot be replaced by a file.
         fs::create_dir(previous_log(&path)).unwrap();
         fs::write(previous_log(&path).join("keep"), "").unwrap();
-        assert!(open_log_file(&path, 1).is_err());
+        open_log_file(&path, 1)
+            .unwrap()
+            .write_all(b"more\n")
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "full\nmore\n");
+    }
+
+    #[test]
+    fn a_conversation_logs_beside_the_window_never_in_its_file() {
+        let window = PathBuf::from("/logs/polywright.log");
+        let chat = PathBuf::from("/logs/polywright-chat.log");
+        let file = || Some(window.clone());
+        assert_eq!(target(true, false, file()), LogTarget::File(window.clone()));
+        assert_eq!(target(false, true, file()), LogTarget::File(chat));
+        assert_eq!(target(false, false, file()), LogTarget::Stderr);
+        assert_eq!(target(false, true, None), LogTarget::Stderr);
     }
 
     #[test]

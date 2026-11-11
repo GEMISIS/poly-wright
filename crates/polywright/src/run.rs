@@ -21,7 +21,7 @@ use crate::cli::{
     SandboxAction, SetupArgs, SurfaceTestArgs, WindowArgs,
 };
 use crate::headless::ServiceRequest;
-use crate::logging::{self, LogSpec, LogTarget};
+use crate::logging::{self, LogSource, LogSpec, LogTarget};
 use crate::profile::SandboxTools;
 use crate::surface_test::{self, SpawnApp};
 use crate::{Env, detach, headless, info, key, profile, setup};
@@ -212,7 +212,8 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         Some(CliCommand::New(args)) => args.cli,
         _ => false,
     };
-    let target = logging::target(alone, talks, log_file(&profile));
+    // `new --cli` opens no window, though `new` can: it is a conversation.
+    let target = logging::target(alone && !talks, talks, log_file(&profile));
     let spec = match logging::resolve(cli.log.as_deref(), env.var(logging::ENV_VAR)) {
         Ok(spec) => spec,
         Err(e) => {
@@ -220,8 +221,16 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             return EXIT_USAGE;
         }
     };
-    if let Err(e) = install_logging(&spec, &target) {
-        let _ = writeln!(err, "warning: logging is disabled: {e:#}");
+    match (install_logging(&spec, &target), &target) {
+        (Err(e), _) => {
+            let _ = writeln!(err, "warning: logging is disabled: {e:#}");
+        }
+        // Asked for lines, a conversation says where they go, once: its
+        // terminal shows none of them.
+        (Ok(()), LogTarget::File(path)) if talks && spec.source != LogSource::Default => {
+            let _ = writeln!(err, "log: {}", path.display());
+        }
+        (Ok(()), _) => {}
     }
     // Field values are computed first: see CONTRIBUTING's note on tracing fields.
     let source = spec.source.label();

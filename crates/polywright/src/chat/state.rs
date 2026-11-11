@@ -17,10 +17,8 @@
 //! - While the project is being set up, a wait lasts until setting up is
 //!   over ([`Event::CreationFinished`]), and while a model request's answer,
 //!   web search or sign-in is under way, until it is done.
-//! - Whatever the wait, it ends as soon as the user is needed: an open
-//!   question, a task asking for approval, a model request asking what to
-//!   do, or an agent proposed for the user's OK
-//!   ([`capability`](super::capability)).
+//! - A wait ends on the user only when what it waits for cannot go on
+//!   without them ([`ChatState::done`] has the rule).
 //!
 //! A refusal ([`Event::Refused`]) ends the wait for what it is about: a
 //! refused answer reopens its question, a refused task command ends the wait
@@ -57,6 +55,7 @@ use super::creation::Creation;
 pub use super::help::HELP;
 use super::input::Scope;
 use super::render;
+use super::reply::Stream;
 use crate::headless::notice_prefix;
 use crate::setup;
 
@@ -218,19 +217,10 @@ pub struct ChatState {
     awaiting_turn: bool,
     awaiting: Option<Reply>,
     settling: bool,
-    /// Reply text is being streamed on the current line.
-    in_reply: bool,
-    /// Whether a reply is printed once, whole, when it ends, rather than
-    /// streamed: when the output is not a terminal, where streamed pieces
-    /// came out one per line in run 8 and could not be read.
-    pub whole_replies: bool,
-    /// The reply so far, held while [`ChatState::whole_replies`].
-    held_reply: String,
-    /// Reply text was streamed since the agent's last full message, which
-    /// therefore repeats it.
-    streamed: bool,
-    /// The last thing printed did not end its line.
-    line_open: bool,
+    /// The reply being streamed, and the line it is on.
+    pub stream: Stream,
+    /// The input has ended: nobody is left to answer.
+    pub input_over: bool,
     /// The last notice or refusal, so the other kind repeating it, as a
     /// service may send both for one refused command, is printed once.
     last_alert: Option<Alert>,
@@ -276,27 +266,54 @@ impl ChatState {
         self.awaiting.is_none() && (!self.settling || self.settled())
     }
 
-    /// Whether the Project Agent has nothing in hand, or needs the user.
+    /// Whether nothing is in hand, or what is cannot go on without the user.
     ///
-    /// A task asking for approval does not hold up the Project Agent's own
-    /// turn, which keeps streaming its reply: while that turn runs, the
-    /// approval is printed on a line of its own and the wait goes on, so the
-    /// rest of the reply is not cut up by prompts. Only the turn's own
-    /// needs (its question, a model request) end the wait mid-turn.
+    /// - A Project Agent turn is held only by its own question. A task
+    ///   asking for approval, a model request and a proposed agent do not
+    ///   hold it (the service answers their calls at once and tells the
+    ///   Project Agent the user's answer later): each prints on a line of
+    ///   its own when it arrives, and the wait goes on to the turn's end. A
+    ///   task's approval then ends it. In run 8 a proposal left unanswered
+    ///   ended every later wait as it began, so piped lines went in mid-turn.
+    /// - Setting a project up is held by its agents' proposals and its model
+    ///   requests ([`ChatState::setup_needs_user`]).
     fn settled(&self) -> bool {
-        self.turn_needs_user()
+        let turn = self.turn_running || self.awaiting_turn;
+        !self.questions.is_empty()
             || (!self.inputs.is_empty() && !self.turn_running)
-            || !(self.turn_running
-                || self.awaiting_turn
-                || self.tasks_active()
-                || self.creation.running()
-                || self.requests.busy())
+            || (self.creation.running() && !turn && self.setup_needs_user())
+            || !(turn || self.tasks_active() || self.creation.running() || self.requests.busy())
     }
 
-    /// Whether the Project Agent's turn itself waits on the user: its own
-    /// question, or a model request.
-    fn turn_needs_user(&self) -> bool {
-        !self.questions.is_empty() || self.requests.need_user()
+    /// Whether setting up cannot go on without the user. While someone can
+    /// answer, any proposal or model request waiting is enough. Once the
+    /// input has ended nobody can: setting up is waited for while a step
+    /// still runs by itself, and in run 8 the first proposal ended that
+    /// wait while three agents were still being designed. A model request
+    /// waiting ends it all the same, since no event says whether a running
+    /// step is the one it holds.
+    fn setup_needs_user(&self) -> bool {
+        match self.input_over {
+            false => self.requests.need_user(),
+            true => {
+                self.requests.request_needs_user()
+                    || (self.requests.need_user() && !self.creation.moving())
+            }
+        }
+    }
+
+    /// What still waits on the user when the input ends while setting up
+    /// does: each thing, and where to answer it. Empty when nothing waits.
+    pub fn left_waiting(&self) -> String {
+        let waiting = self.requests.waiting();
+        if !self.setting_up() || waiting.is_empty() {
+            return String::new();
+        }
+        format!(
+            "Setting up waits for you: {}. `polywright chat` in this project shows them again \
+             to be answered.\n",
+            waiting.join(", ")
+        )
     }
 
     /// Whether the project is being set up.
@@ -332,10 +349,10 @@ impl ChatState {
             Event::TurnStarted { .. } => {
                 self.turn_running = true;
                 self.awaiting_turn = false;
-                self.streamed = false;
+                self.stream.turn_started();
                 String::new()
             }
-            Event::ReplyDelta { text, .. } => self.delta(&text),
+            Event::ReplyDelta { text, .. } => self.stream.delta(&text),
             Event::TurnFinished { .. } => {
                 // Also ends the wait for a turn, even one whose start was
                 // not announced, such as a continued one.
@@ -343,11 +360,7 @@ impl ChatState {
                 self.awaiting_turn = false;
                 // A held reply the turn ended without a full message for
                 // (a stopped turn, say) is printed as it stands.
-                let held = std::mem::take(&mut self.held_reply);
-                match held.is_empty() {
-                    true => self.end_line(),
-                    false => self.block(format!("agent: {}\n", held.trim_end())),
-                }
+                self.stream.close()
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
@@ -521,22 +534,21 @@ impl ChatState {
         self.block(text)
     }
 
-    /// `text` on lines of its own, ending any streamed line first.
+    /// `text` on lines of its own, after the reply so far: a held reply
+    /// first, whole, or the end of a streamed line.
     fn block(&mut self, text: String) -> String {
         if text.is_empty() {
             return text;
         }
-        let mut out = self.end_line();
+        let mut out = self.stream.close();
         out.push_str(&text);
         out
     }
 
-    /// A newline if the last thing printed did not end its line.
-    fn end_line(&mut self) -> String {
-        let out = if self.line_open { "\n" } else { "" };
-        self.line_open = false;
-        self.in_reply = false;
-        out.to_string()
+    /// What the chat says itself (`/requests`, a usage line), on lines of
+    /// its own as any block is.
+    pub fn say(&mut self, text: String) -> String {
+        self.block(text)
     }
 
     /// The report in full when it was asked for or has changed; just the
@@ -615,7 +627,7 @@ impl ChatState {
     pub fn stop_now(&mut self) -> (Option<Command>, String) {
         match self.stop_command() {
             Some(command) => (Some(command), self.block(STOPPING.to_string())),
-            None => (None, NO_CONVERSATION.to_string()),
+            None => (None, self.block(NO_CONVERSATION.to_string())),
         }
     }
 
@@ -651,8 +663,7 @@ impl ChatState {
         }
         // Replaying history waits for nothing.
         self.awaiting_turn = false;
-        self.streamed = false;
-        self.held_reply.clear();
+        self.stream.reset();
         self.take_reply(&Reply::Conversation);
         text.push_str(READY);
         text
@@ -665,14 +676,8 @@ impl ChatState {
             MessageContent::Text { text } => match message.role {
                 Role::User if live => String::new(),
                 Role::User => self.block(format!("you: {text}\n")),
-                // The full message is the whole reply, held or streamed.
-                Role::Agent if self.streamed => {
-                    self.streamed = false;
-                    match std::mem::take(&mut self.held_reply).is_empty() {
-                        true => self.end_line(),
-                        false => self.block(format!("agent: {text}\n")),
-                    }
-                }
+                // The full message repeats what was streamed or held.
+                Role::Agent if self.stream.full_message() => self.stream.close(),
                 Role::Agent => self.block(format!("agent: {text}\n")),
                 Role::System => self.block(format!("polywright: {text}\n")),
             },
@@ -743,25 +748,7 @@ impl ChatState {
     /// Whether a streamed reply's line is open: the prompt waits for its
     /// end rather than cut into it.
     pub fn mid_reply(&self) -> bool {
-        self.in_reply
-    }
-
-    fn delta(&mut self, text: &str) -> String {
-        if self.whole_replies {
-            self.held_reply.push_str(text);
-            self.streamed = true;
-            return String::new();
-        }
-        let mut out = String::new();
-        if !self.in_reply {
-            out = self.end_line();
-            out.push_str("agent: ");
-            self.in_reply = true;
-        }
-        out.push_str(text);
-        self.streamed = true;
-        self.line_open = !text.ends_with('\n');
-        out
+        self.stream.mid_reply()
     }
 
     fn task_updated(&mut self, record: TaskRecord) -> String {

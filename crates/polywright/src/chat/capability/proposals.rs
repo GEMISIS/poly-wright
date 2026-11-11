@@ -2,9 +2,8 @@
 //!
 //! When the agent creator designs an agent the user's Autonomy does not let
 //! it add outright, the service proposes it ([`Event::SpecialistProposed`])
-//! and whatever asked for it waits: setting a project up waits for every
-//! agent it designed, and a Project Agent's turn for the one it asked for.
-//! In run 8 the chat printed nothing for a proposal and had no way to answer
+//! and setting a project up waits for every agent it designed; the Project
+//! Agent hears the answer later, as a message. In run 8 the chat printed nothing for a proposal and had no way to answer
 //! one, so setup at the default settings waited 30 minutes for four agents
 //! "waiting for your OK" that the user was never asked about.
 //!
@@ -13,7 +12,14 @@
 //! `/accept [N]` adds the agent, `/decline [N]` (or `/dismiss [N]`) does
 //! not, and `/requests` lists the ones still waiting. Its number comes from
 //! the same count as the model requests', so one number names one thing.
-//! Several can wait at once, each answered alone, in any order.
+//! Several can wait at once, each answered alone, in any order. The service
+//! shows a proposal again each time the conversation opens while it waits:
+//! an id already known is never shown or reset again.
+//!
+//! A refused answer follows what the service keeps, as the window's card
+//! does: a refused accept (the save failed, or the proposal is gone) puts
+//! the proposal back to waiting, to try again or decline; a refused decline
+//! leaves it closed, since the service has nothing left to decline.
 //!
 //! [`Event::SpecialistProposed`]: polywright_core::Event::SpecialistProposed
 
@@ -30,8 +36,10 @@ pub(super) enum Stage {
     Waiting,
     /// Accepted: waiting for the service to save it.
     Adding,
-    /// Declined, added, or refused: nothing waits on it.
-    Closed,
+    /// Accepted, and listed as saved.
+    Added,
+    /// Declined: nothing waits on it.
+    Declined,
 }
 
 /// A proposed agent.
@@ -44,21 +52,21 @@ pub(super) struct Proposal {
 }
 
 impl Requests {
-    /// The agent creator proposed `specialist` as `id`: what to print. One
-    /// already shown and still waiting is not shown again.
+    /// The agent creator proposed `specialist` as `id`: what to print. An
+    /// id already known, whatever became of it, prints nothing and changes
+    /// nothing: the service shows a waiting proposal again each time the
+    /// conversation opens, and one being added must not read as waiting
+    /// again (`/requests` lists what waits).
     pub fn proposed(
         &mut self,
         id: SpecialistProposalId,
         specialist: ProjectSpecialist,
         issues: Vec<String>,
     ) -> String {
-        let known = self.proposal_numbers.get(&id).copied();
-        if let Some(number) = known
-            && self.proposals[&number].stage == Stage::Waiting
-        {
+        if self.proposal_numbers.contains_key(&id) {
             return String::new();
         }
-        let number = known.unwrap_or_else(|| self.give_number());
+        let number = self.give_number();
         self.proposal_numbers.insert(id.clone(), number);
         let proposal = Proposal {
             id,
@@ -72,7 +80,10 @@ impl Requests {
     }
 
     /// The agents as they stand now: each proposal being added that is
-    /// listed is saved.
+    /// listed is saved. The list is not the accept's own answer (no event
+    /// names the proposal it saved), so an agent of the same id listed
+    /// before the save, as a redesign's would be, reads as added early; a
+    /// refusal that follows still puts it back to waiting.
     pub fn agents_listed(&mut self, list: &[AgentSummary]) -> String {
         let mut text = String::new();
         for (number, proposal) in &mut self.proposals {
@@ -80,7 +91,7 @@ impl Requests {
                 .iter()
                 .any(|agent| !agent.built_in && agent.id == proposal.specialist.id);
             if proposal.stage == Stage::Adding && saved {
-                proposal.stage = Stage::Closed;
+                proposal.stage = Stage::Added;
                 let added = proposal_text::added(&proposal.specialist.name);
                 text.push_str(&format!("agent proposal {number}: {added}\n"));
             }
@@ -88,10 +99,12 @@ impl Requests {
         text
     }
 
-    /// The service refused an answer to proposal `id`, which it no longer
-    /// has (or could not save): what that means, in a line, when the
-    /// proposal is known. It is closed either way, since the service has
-    /// nothing left to answer.
+    /// The service refused an answer to proposal `id`: what that means, in
+    /// a line, when the proposal is known. A refused accept puts it back to
+    /// waiting, as the window's card does: the service keeps a proposal
+    /// whose save failed, and a gone one is refused again and can be
+    /// declined. A refused decline leaves it declined. The refusal's words
+    /// are never read.
     pub fn proposal_refused(&mut self, id: &SpecialistProposalId) -> String {
         let Some(&number) = self.proposal_numbers.get(id) else {
             return String::new();
@@ -101,11 +114,18 @@ impl Requests {
             .get_mut(&number)
             .expect("numbered when known");
         let name = &proposal.specialist.name;
-        match std::mem::replace(&mut proposal.stage, Stage::Closed) {
-            Stage::Closed => format!("agent proposal {number} ({name}) was closed already.\n"),
-            Stage::Waiting | Stage::Adding => format!(
-                "agent proposal {number} ({name}) is closed, and {name} wasn't added. Ask the \
-                 Project Agent for it again if you still want it.\n"
+        match proposal.stage {
+            Stage::Waiting => String::new(),
+            Stage::Adding | Stage::Added => {
+                proposal.stage = Stage::Waiting;
+                format!(
+                    "agent proposal {number} ({name}) wasn't added, and waits for your OK \
+                     again: /accept {number} tries again; /decline {number} drops it.\n"
+                )
+            }
+            Stage::Declined => format!(
+                "agent proposal {number} ({name}) had nothing left to decline; it stays \
+                 declined.\n"
             ),
         }
     }
@@ -132,21 +152,14 @@ impl Requests {
             .filter_map(|(&number, proposal)| match proposal.stage {
                 Stage::Waiting => Some((number, shown(number, proposal))),
                 Stage::Adding => Some((number, adding(number, proposal))),
-                Stage::Closed => None,
+                Stage::Added | Stage::Declined => None,
             })
     }
 
     /// What setup's standing adds while agents wait for the user's OK: who
     /// they are, by number, and how to give it; empty when none waits.
     pub fn ok_hint(&self) -> String {
-        let waiting: Vec<String> = self
-            .proposals
-            .iter()
-            .filter(|(_, proposal)| proposal.stage == Stage::Waiting)
-            .map(|(number, proposal)| {
-                format!("{} (agent proposal {number})", proposal.specialist.name)
-            })
-            .collect();
+        let waiting: Vec<String> = self.proposals_waiting().map(|(_, said)| said).collect();
         if waiting.is_empty() {
             return String::new();
         }
@@ -155,6 +168,17 @@ impl Requests {
              shows them again.\n",
             waiting.join(", ")
         )
+    }
+
+    /// Each proposal waiting, by number: "Game Coder (agent proposal 1)".
+    pub(super) fn proposals_waiting(&self) -> impl Iterator<Item = (usize, String)> + '_ {
+        self.proposals
+            .iter()
+            .filter(|(_, proposal)| proposal.stage == Stage::Waiting)
+            .map(|(&number, proposal)| {
+                let name = &proposal.specialist.name;
+                (number, format!("{name} (agent proposal {number})"))
+            })
     }
 
     /// The waiting proposal `number` names, or else the latest one: `Err`
@@ -222,7 +246,7 @@ impl Requests {
             Err(why) => return Some(Act::Say(why)),
         };
         let proposal = self.proposals.get_mut(&number).expect("waiting");
-        proposal.stage = Stage::Closed;
+        proposal.stage = Stage::Declined;
         let declined = proposal_text::declined(&proposal.specialist.name);
         let said = format!("agent proposal {number}: {declined}\n");
         let command = Command::DeclineSpecialist(proposal.id.clone());
