@@ -140,8 +140,9 @@ fn input(request: &TaskRequest, name: &str) -> String {
 }
 
 /// The story, accepted: the creator checks what models can make, proposes
-/// it, and the user accepts. Returns the harness once its four agents and
-/// its panel designer have started, with the proposal's question.
+/// it, and the user accepts. Returns the harness once its four agent
+/// creators have started (the panel designer waits for the agents), with
+/// the proposal's question.
 fn accepted_story() -> (Harness, String) {
     let rig = with_designer(creator_rig(vec![
         calls(vec![call("cap", CHECK_CAPABILITY, story_check())]),
@@ -165,7 +166,7 @@ fn accepted_story() -> (Harness, String) {
         answer: Answer::Option(0),
     });
     project_agent_opened(&mut h);
-    h.rig.backend.wait_started(5);
+    h.rig.backend.wait_started(4);
     (h, question.prompt)
 }
 
@@ -285,19 +286,45 @@ fn a_story_project_keeps_its_kinds_designs_its_agents_and_plans_editors_from_the
         narrator.instructions
     );
 
-    // The panel designer plans from the kinds, the agents being set up and
-    // the workflow, with room for an editor per stage.
+    // The panel designer waits for the agents: one it planned a button for
+    // before it was saved would be rejected.
+    h.sync();
+    assert!(of(&h, PANEL_DESIGNER).is_empty());
+    let artist = designing(&h, "Storyboard artist");
+    h.rig.backend.inner.on_models(Ok(vec![muse(), brush()]));
+    answer(
+        &h,
+        &artist,
+        TaskStatus::Succeeded,
+        &artist_draft("frame-maker"),
+    );
+    let (proposal, _, _) = proposed(&mut h);
+    h.sync();
+    assert!(of(&h, PANEL_DESIGNER).is_empty(), "a design awaits the OK");
+    h.send(Command::AcceptSpecialist(proposal));
+    for name in ["Drafter", "Renderer", "Narrator"] {
+        let failed = TaskStatus::Failed {
+            message: "no".to_string(),
+        };
+        answer(&h, &designing(&h, name), failed, "");
+    }
+    h.rig.backend.wait_started(5);
+
+    // Once they are made or could not be, it plans from the kinds, the
+    // agents and the workflow, with room for an editor per stage.
     let designer = &of(&h, PANEL_DESIGNER)[0];
     let kinds = input(designer, "kinds");
     assert!(kinds.contains("- shot fields: {"), "{kinds}");
     assert!(kinds.contains(AGENTS_HEADING), "{kinds}");
+    // The agent it plans buttons for is saved, no longer being set up.
     assert!(
         kinds.contains(
             "- storyboard-artist (Storyboard artist): consumes character; produces shot (its \
-             frame) (being set up)"
+             frame)"
         ),
         "{kinds}"
     );
+    assert!(!kinds.contains("(being set up)"), "{kinds}");
     let workflow = input(designer, "workflow");
     assert!(workflow.contains("- export the cut: timeline -> timeline, by a command: ffmpeg"));
     assert!(workflow.contains(
