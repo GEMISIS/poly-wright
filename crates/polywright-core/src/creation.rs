@@ -137,7 +137,8 @@ pub enum AgentOutcome {
     /// The agent creator is designing it.
     Designing,
     /// Its design is proposed, and waits for the user's OK: nothing runs
-    /// for it, and setting up does not wait for it.
+    /// for it, and setting up does not finish waiting for it, but its
+    /// panels do ([`CreationRecord::agents_settled`]).
     AwaitingApproval,
     /// It is saved in the project.
     Made,
@@ -393,6 +394,16 @@ impl CreationRecord {
             .all(|agent| agent.outcome != AgentOutcome::Designing)
     }
 
+    /// Whether every agent the proposal names is made or could not be: none
+    /// is still being designed, and none waits for the user's OK. The
+    /// panels wait for this, so each agent button they plan names an agent
+    /// that is saved.
+    pub fn agents_settled(&self) -> bool {
+        self.agents
+            .values()
+            .all(|agent| matches!(agent.outcome, AgentOutcome::Made | AgentOutcome::Failed(_)))
+    }
+
     /// Whether the live view client's coder is still to end: setting up
     /// shows it until it does, even once the project is set up. Reopening
     /// the project settles one whose coder ended or was lost meanwhile, so
@@ -524,6 +535,17 @@ mod tests {
             .agents
             .insert("coder".to_string(), agent(AgentOutcome::AwaitingApproval));
         assert!(record.agents_over(), "a design waiting for the user's OK");
+        assert!(
+            !record.agents_settled(),
+            "the panels wait for the user's OK"
+        );
+        record
+            .agents
+            .insert("coder".to_string(), agent(AgentOutcome::Made));
+        assert!(record.agents_settled(), "made or could not be");
+        record
+            .agents
+            .insert("coder".to_string(), agent(AgentOutcome::AwaitingApproval));
         assert_eq!(record.failed_agents(), ["artist"]);
         record.progressed(CreationProgress {
             retries: vec![StepRetry {

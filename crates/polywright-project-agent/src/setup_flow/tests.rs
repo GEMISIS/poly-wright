@@ -47,7 +47,7 @@ fn a_project_goes_jobs_then_panels_then_review_whether_new_or_not() {
 }
 
 #[test]
-fn the_gap_review_waits_for_an_agent_still_designed() {
+fn the_panels_and_the_gap_review_wait_for_an_agent_still_designed() {
     use polywright_core::creation::{AgentOutcome, SetupAgent};
     let mut waiting = record(
         CreatorMode::NewProject,
@@ -62,6 +62,37 @@ fn the_gap_review_waits_for_an_agent_still_designed() {
         },
     );
     assert_eq!(next(&waiting), Next::Wait);
+    // The panels wait for it too, and for nothing once it is over, made
+    // or not.
+    waiting
+        .steps
+        .retain(|known| known.step != CreationStep::Panels);
+    assert_eq!(next(&waiting), Next::AwaitAgents);
+    // A design waiting for the user's OK holds the panels too.
+    let composer = waiting.agents.get_mut("composer").unwrap();
+    composer.outcome = AgentOutcome::AwaitingApproval;
+    assert_eq!(next(&waiting), Next::AwaitAgents);
+    // Panels already started are never held back: their running row is
+    // not turned back into waiting (a failed agent tried again, or a
+    // restart).
+    let mut running = waiting.clone();
+    running.progressed(CreationProgress::new(
+        CreationStep::Panels,
+        StepState::Running,
+        None,
+    ));
+    assert_eq!(next(&running), Next::Panels);
+    let mut recorded = waiting.clone();
+    recorded
+        .tasks
+        .insert(PANELS_TASK.to_string(), TaskId("d".to_string()));
+    assert_eq!(next(&recorded), Next::Panels);
+    let mut over = waiting.clone();
+    over.finished = true;
+    assert!(!panels_wait(&over));
+    let composer = waiting.agents.get_mut("composer").unwrap();
+    composer.outcome = AgentOutcome::Failed("its design failed".to_string());
+    assert_eq!(next(&waiting), Next::Panels);
 }
 
 #[test]

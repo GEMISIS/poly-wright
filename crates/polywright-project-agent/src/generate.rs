@@ -170,8 +170,23 @@ impl Service {
 
     /// Start the panel designer for the conversation `id`'s generation,
     /// when it waits to. When it cannot start, that is reported
-    /// ([`Service::designer_failed`]).
+    /// ([`Service::designer_failed`]). While setting up's panels wait for
+    /// its agents ([`crate::setup_flow::panels_wait`]) it keeps waiting,
+    /// and says so: the last agent's end starts it
+    /// ([`crate::setup_agents`]).
     pub(crate) fn start_designer(self: &Arc<Self>, id: &ConversationId) {
+        let record = self.creation_record();
+        if let Some(record) = record.filter(crate::setup_flow::panels_wait) {
+            let waiting = {
+                let mut state = self.state();
+                let generation = conversation(&mut state, id).generation.as_ref();
+                generation.is_some_and(|known| matches!(known.designer, Designer::Waiting(_)))
+            };
+            if waiting {
+                self.await_agents(&record);
+            }
+            return;
+        }
         let next = {
             let mut state = self.state();
             let Some(generation) = conversation(&mut state, id).generation.as_mut() else {
