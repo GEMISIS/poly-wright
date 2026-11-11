@@ -1028,6 +1028,45 @@ fn the_project_agent_keeps_talking_while_tasks_run() {
 }
 
 #[test]
+fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_kind_s_change() {
+    // Live run 7 (2026-11-11): told that a target not yet saved is made
+    // with its id, the Project Agent dispatched the tile artist on an
+    // unsaved tile set, whose sheet needs the tiles a plan reads from the
+    // item's record; refused, it sent an investigator and a coder to
+    // change the kind, which neither can.
+    let catalog = catalog();
+    let text = &catalog.project_agent.instructions;
+    for phrase in [
+        "To make a new item the user names, save it first with save_item (its name and the \
+         fields their words give), then give it as `target` (`sprite/fire-imp`)",
+        "is planned from the saved item, and its dispatch is refused until the item is saved",
+        // A kind's file or an item's record is never a specialist's to
+        // edit; an item's media still comes from its agent, through
+        // `target` ("redraw the forest temple's sheet darker").
+        "Never dispatch a specialist to edit a kind's file or an item's record (its fields and \
+         links) under `.polywright/`: change an item's fields and links yourself with \
+         save_item, and its pictures, clips, sounds and models through the agent that makes \
+         them, with `target`.",
+        "Nothing in PolyWright changes an existing kind yet: when one is at fault, tell the user \
+         what is wrong with it and that they can correct its file in `.polywright/kinds/` or \
+         undo the change to it in History.",
+    ] {
+        assert!(text.contains(phrase), "says {phrase:?}");
+    }
+    assert!(!text.contains("A target that does not exist yet is made with that id"));
+    assert!(!text.contains("Never dispatch a specialist to change a kind or an item"));
+    assert!(!text.contains("can't be changed here"));
+    let order = |phrase: &str| text.find(phrase).expect(phrase);
+    assert!(order("Never dispatch a specialist to edit a kind") < order("# When no specialist"));
+    let dispatch = tool(&catalog.project_agent.tools, DISPATCH_SPECIALIST);
+    let target = dispatch.parameters["properties"]["target"]["description"]
+        .as_str()
+        .expect("a description");
+    assert!(target.contains("Save a new item first with save_item, then name it here."));
+    assert!(!target.contains("An id not taken yet makes that item"));
+}
+
+#[test]
 fn the_project_agent_hands_anything_slow_to_a_task() {
     let catalog = catalog();
     let text = &catalog.project_agent.instructions;

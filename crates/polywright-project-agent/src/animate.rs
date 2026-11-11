@@ -123,7 +123,7 @@ pub(crate) fn prepare(
         .animation_spec(named.kind.as_str(), &slot.name, &fields)
         .map_err(|errors| {
             let aim = aim.filter(|key| key.kind == named.kind);
-            Unplanned::gap_of(aim, &slot.name, errors)
+            Unplanned::gap_of(catalog, (named.kind.as_str(), aim), &slot.name, errors)
         })?;
     let spec = &spec;
     let index = target

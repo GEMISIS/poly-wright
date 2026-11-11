@@ -246,8 +246,11 @@ pub struct DispatchArgs {
     pub items: Vec<String>,
     /// The item its output fills, as `kind/id`, for an agent that produces
     /// items: what it hands back replaces that item's files of the same
-    /// slot; an id not taken yet makes that item, so a new item is named here
-    /// (`sprite/fire-imp`). Left out, it makes a new item of each kind, named
+    /// slot. An id with no record is made with that id when the part needs
+    /// nothing from the item; a part whose spec needs the item's values (a
+    /// tile sheet's tiles) is refused until the item is saved. The Project
+    /// Agent is told to save a new item first and name it here
+    /// (`sprite/fire-imp`), which works for every part. Left out, it makes a new item of each kind, named
     /// after the file the run hands back, else after its kind: never after
     /// the words of the task.
     #[serde(default, skip_serializing_if = "Option::is_none")]
