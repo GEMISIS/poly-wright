@@ -68,8 +68,9 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
     let stdin = std::io::stdin();
     let stdin_is_terminal = stdin.is_terminal();
+    let stdout_is_terminal = out.is_terminal();
     let from_terminal =
-        detach::from_terminal(stdin_is_terminal, out.is_terminal(), err.is_terminal());
+        detach::from_terminal(stdin_is_terminal, stdout_is_terminal, err.is_terminal());
     // Headless commands wait on this bell; the service rings it where the
     // window would repaint, and `chat` rings it for each line typed.
     let bell = Doorbell::default();
@@ -88,6 +89,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         err: &mut err,
         stdin: Box::new(BufReader::new(stdin)),
         stdin_is_terminal,
+        stdout_is_terminal,
         from_terminal,
         env: &SystemEnv,
         dirs: BaseDirs::system(),

@@ -54,6 +54,8 @@ pub enum Input {
         /// Whether to run it.
         approve: bool,
     },
+    /// `/accept [N]`: add the agent proposal N offers.
+    Accept(Option<usize>),
     /// `/decline [N]`: say no to what request N asks.
     Decline(Option<usize>),
     /// `/dismiss [N]`: drop request N.
@@ -130,6 +132,7 @@ pub fn parse(line: &str) -> Input {
         "research" => research(rest),
         "connect" | "signin" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Connect),
         "script" => script(rest),
+        "accept" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Accept),
         "decline" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Decline),
         "dismiss" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Dismiss),
         other => Input::Unknown(other.to_string()),
@@ -283,6 +286,9 @@ mod tests {
             ),
             ("/script", Input::Usage(SCRIPT_USAGE)),
             ("/script approve x", Input::Usage(SCRIPT_USAGE)),
+            ("/accept", Input::Accept(None)),
+            ("/accept #3", Input::Accept(Some(3))),
+            ("/accept x", Input::Usage(NUMBER_USAGE)),
             ("/decline", Input::Decline(None)),
             ("/decline 4", Input::Decline(Some(4))),
             ("/decline x", Input::Usage(NUMBER_USAGE)),

@@ -18,8 +18,9 @@
 //!   over ([`Event::CreationFinished`]), and while a model request's answer,
 //!   web search or sign-in is under way, until it is done.
 //! - Whatever the wait, it ends as soon as the user is needed: an open
-//!   question, a task asking for approval, or a model request asking what
-//!   to do ([`capability`](super::capability)).
+//!   question, a task asking for approval, a model request asking what to
+//!   do, or an agent proposed for the user's OK
+//!   ([`capability`](super::capability)).
 //!
 //! A refusal ([`Event::Refused`]) ends the wait for what it is about: a
 //! refused answer reopens its question, a refused task command ends the wait
@@ -53,6 +54,7 @@ use polywright_core::{
 
 use super::capability::{Act, KeyFor, Requests};
 use super::creation::Creation;
+pub use super::help::HELP;
 use super::input::Scope;
 use super::render;
 use crate::headless::notice_prefix;
@@ -63,49 +65,6 @@ pub const HISTORY_SHOWN: usize = 20;
 
 /// What the session prints once the conversation is open.
 pub const READY: &str = "Type a message and press Enter, or /help for the commands.\n";
-
-/// `/help`.
-pub const HELP: &str = "\
-Type a message and press Enter. While a question is waiting, a plain message
-answers it in your own words.
-  /answer N|TEXT   answer the waiting question with option N, or in words
-  /approve [NOTE]  let a task do what it asked to, once
-  /approve WORD    answer a task's question with one of its listed words,
-                   such as /approve keep; a bare /approve takes the first
-  /approve step    ... and the same for the rest of the task's step
-  /approve task    ... and the same for the rest of the task
-  /approve all     let agents run commands without asking from now on
-  /deny [NOTE]     refuse what a task asked to do
-  /land [TASK]     land what a task that didn't land on its own changed
-  /discard [TASK]  throw away what a task that didn't land changed
-  /undo [TASK]     undo a landed task
-  /tasks           list the tasks
-  /decisions       list the decision ledger
-  /keep            keep this project's state in .polywright/
-  /stop            stop the Project Agent's turn
-  /quit            leave (tasks keep running in Leviath)
-When a task needs a model none of yours has, it prints as a numbered model
-request. N picks one; without it, the latest one the command fits answers:
-  /requests              list the open model requests
-  /research [N] [key]    let PolyWright search the web for a model; this
-                         installs web search tools for every agent (a one-way
-                         door); key reads a Brave Search key from the next line
-  /connect [N]           connect the provider it offers, with the key from the
-                         next line when it takes one (/signin is the same)
-  /script approve [N]    run the provider script found, which runs on this
-                         machine (a one-way door), its key from the next line
-  /script decline [N]    refuse that script
-  /decline [N]           say no to what it asks
-  /dismiss [N]           drop it; a task waiting on it doesn't run
-Keys are read only from piped input, never the terminal, where they would be
-echoed, and are never shown or kept.
-While a new project is set up, each step prints as it moves on, and a summary
-when setting up is over; then a blank line, /quit or the end of the input
-leaves, and a message keeps going with the Project Agent.
-A blank line shows anything that arrived while you were typing. /stop works
-while PolyWright is busy, and in a terminal /quit does too; anything else
-typed then waits its turn. Piped input is taken one line at a time.
-";
 
 /// What `/stop` says when there is no conversation to stop.
 pub const NO_CONVERSATION: &str = "No conversation is open yet.\n";
@@ -261,6 +220,12 @@ pub struct ChatState {
     settling: bool,
     /// Reply text is being streamed on the current line.
     in_reply: bool,
+    /// Whether a reply is printed once, whole, when it ends, rather than
+    /// streamed: when the output is not a terminal, where streamed pieces
+    /// came out one per line in run 8 and could not be read.
+    pub whole_replies: bool,
+    /// The reply so far, held while [`ChatState::whole_replies`].
+    held_reply: String,
     /// Reply text was streamed since the agent's last full message, which
     /// therefore repeats it.
     streamed: bool,
@@ -376,7 +341,13 @@ impl ChatState {
                 // not announced, such as a continued one.
                 self.turn_running = false;
                 self.awaiting_turn = false;
-                self.end_line()
+                // A held reply the turn ended without a full message for
+                // (a stopped turn, say) is printed as it stands.
+                let held = std::mem::take(&mut self.held_reply);
+                match held.is_empty() {
+                    true => self.end_line(),
+                    false => self.block(format!("agent: {}\n", held.trim_end())),
+                }
             }
             Event::TaskUpdated(record) => self.task_updated(*record),
             Event::Tasks(records) => self.tasks_listed(records),
@@ -414,7 +385,7 @@ impl ChatState {
             Event::Notice { level, text } => self.notice(level, &text),
             Event::CreationProgress(progress) => {
                 let text = self.creation.progressed(progress);
-                self.block(text)
+                self.standing(text)
             }
             Event::CreationDoing { step, doing } => {
                 let text = self.creation.doing(step, &doing);
@@ -427,7 +398,7 @@ impl ChatState {
                 ..
             } => {
                 let text = self.creation.resumed(steps, finished, spend);
-                self.block(text)
+                self.standing(text)
             }
             Event::SetupSpent(spend) => {
                 let text = self.creation.spent(spend);
@@ -466,6 +437,18 @@ impl ChatState {
                 let text = self.requests.resolved(&request, &route);
                 self.block(text)
             }
+            Event::SpecialistProposed {
+                proposal,
+                specialist,
+                issues,
+            } => {
+                let text = self.requests.proposed(proposal, specialist, issues);
+                self.block(text)
+            }
+            Event::Agents(list) => {
+                let text = self.requests.agents_listed(&list);
+                self.block(text)
+            }
             Event::ActivityUpdated { .. }
             | Event::ActivityDoing { .. }
             | Event::CallsSpent(_)
@@ -489,8 +472,6 @@ impl ChatState {
             | Event::ActivityStarted { .. }
             | Event::ActivityFinished { .. }
             | Event::SummaryLoaded(_)
-            | Event::Agents(_)
-            | Event::SpecialistProposed { .. }
             | Event::BugReportDraft(_)
             | Event::BugReportFiled { .. }
             | Event::Integrations { .. }
@@ -521,10 +502,21 @@ impl ChatState {
     /// project's interview, offer to leave.
     fn set_up(&mut self, conversation: ConversationId, made: &[String]) -> String {
         let mut text = self.creation.finished(made);
+        text.push_str(&self.requests.ok_hint());
         self.conversation = Some(conversation);
         if std::mem::take(&mut self.creator) {
             self.leaving = true;
             text.push_str(SET_UP);
+        }
+        self.block(text)
+    }
+
+    /// Setup's standing, `text`, on lines of its own: while agents wait for
+    /// the user's OK, with who they are and how to give it, since the
+    /// standing only names them ("waiting for your OK: Game Coder").
+    fn standing(&mut self, mut text: String) -> String {
+        if !text.is_empty() {
+            text.push_str(&self.requests.ok_hint());
         }
         self.block(text)
     }
@@ -576,6 +568,7 @@ impl ChatState {
 
     /// Print a refusal, and end the wait for what it is about.
     fn refused(&mut self, subject: Subject, message: String) -> String {
+        let mut closed = String::new();
         match subject {
             Subject::Settings => {
                 self.take_reply(&Reply::Setup);
@@ -590,19 +583,21 @@ impl ChatState {
             }
             Subject::Conversation(_) => self.awaiting_turn = false,
             Subject::Capability(request) => self.requests.refused(&request),
+            // Said even when the message repeats the notice before it, which
+            // does not say which agent.
+            Subject::Specialist(proposal) => closed = self.requests.proposal_refused(&proposal),
             Subject::Decision(_)
             | Subject::View(_)
             | Subject::Activity(_)
-            | Subject::Specialist(_)
             | Subject::BugReport
             | Subject::File(_)
             | Subject::Provider(_) => {}
         }
         let repeat = Some(Alert::Notice(message.clone()));
         if self.last_alert.replace(Alert::Refusal(message.clone())) == repeat {
-            return String::new();
+            return self.block(closed);
         }
-        self.block(format!("refused: {message}\n"))
+        self.block(format!("refused: {message}\n{closed}"))
     }
 
     /// Wait for an answer to `question` again, after its answer was refused.
@@ -657,6 +652,7 @@ impl ChatState {
         // Replaying history waits for nothing.
         self.awaiting_turn = false;
         self.streamed = false;
+        self.held_reply.clear();
         self.take_reply(&Reply::Conversation);
         text.push_str(READY);
         text
@@ -669,9 +665,13 @@ impl ChatState {
             MessageContent::Text { text } => match message.role {
                 Role::User if live => String::new(),
                 Role::User => self.block(format!("you: {text}\n")),
+                // The full message is the whole reply, held or streamed.
                 Role::Agent if self.streamed => {
                     self.streamed = false;
-                    self.end_line()
+                    match std::mem::take(&mut self.held_reply).is_empty() {
+                        true => self.end_line(),
+                        false => self.block(format!("agent: {text}\n")),
+                    }
                 }
                 Role::Agent => self.block(format!("agent: {text}\n")),
                 Role::System => self.block(format!("polywright: {text}\n")),
@@ -707,7 +707,7 @@ impl ChatState {
                 summary,
                 ..
             } => {
-                let more = finished_line(&status, &shown_summary(&summary).0);
+                let more = render::finished_line(&status, &shown_summary(&summary).0);
                 let said = self.tasks.get(&task).map(|known| &known.status) == Some(&status);
                 self.finished.insert(task.clone(), status.clone());
                 match (said, more) {
@@ -740,7 +740,18 @@ impl ChatState {
         }
     }
 
+    /// Whether a streamed reply's line is open: the prompt waits for its
+    /// end rather than cut into it.
+    pub fn mid_reply(&self) -> bool {
+        self.in_reply
+    }
+
     fn delta(&mut self, text: &str) -> String {
+        if self.whole_replies {
+            self.held_reply.push_str(text);
+            self.streamed = true;
+            return String::new();
+        }
         let mut out = String::new();
         if !self.in_reply {
             out = self.end_line();
@@ -785,7 +796,7 @@ impl ChatState {
             if !(asked || finished) {
                 text.push_str(&render::task(&record));
             }
-            if waits_to_land(&record) {
+            if render::waits_to_land(&record) {
                 // Under its task's line, or alone: it names its task.
                 let indent = if text.is_empty() { "" } else { "  " };
                 text.push_str(&format!("{indent}{}", land_hint(&id)));
@@ -909,6 +920,10 @@ impl ChatState {
             }
             Input::Script { request, approve } => {
                 let act = self.requests.script(request, approve, terminal);
+                self.act(act)
+            }
+            Input::Accept(proposal) => {
+                let act = self.requests.accept(proposal);
                 self.act(act)
             }
             Input::Decline(request) => {
@@ -1130,44 +1145,6 @@ enum Settle {
     Discard,
     /// Undo its landing.
     Undo,
-}
-
-/// Whether `record` ended without its changes landing on their own: it
-/// failed, or its landing went wrong.
-fn waits_to_land(record: &TaskRecord) -> bool {
-    let problem = record
-        .landing
-        .as_ref()
-        .is_some_and(|landing| landing.problem.is_some());
-    // A failed task has something to land or discard when it changed
-    // files, or when what it changed could not be read (no result, or one
-    // with problems collecting it): never when it surely changed nothing.
-    let changed = record
-        .result
-        .as_ref()
-        .is_none_or(|result| !result.changed_files.is_empty() || !result.notes.is_empty());
-    let failed = matches!(record.status, TaskStatus::Failed { .. });
-    record.disposition == TaskDisposition::Pending && (problem || (failed && changed))
-}
-
-/// How a finished task ended with what its summary adds, or `None` when
-/// the summary adds nothing to its status: empty, or the failure's own
-/// message again (a failed task's summary is often just that). A summary
-/// that says the message and more stands for it.
-fn finished_line(status: &TaskStatus, summary: &str) -> Option<String> {
-    let said = render::status(status);
-    let summary = summary.trim();
-    if summary.is_empty() || said.contains(summary) {
-        return None;
-    }
-    Some(match status {
-        TaskStatus::Failed { message }
-            if !message.trim().is_empty() && summary.contains(message.trim()) =>
-        {
-            format!("failed: {summary}")
-        }
-        _ => format!("{said}: {summary}"),
-    })
 }
 
 #[cfg(test)]

@@ -166,6 +166,20 @@ impl Keyboard for Later {
     }
 }
 
+/// A keyboard that looks in turn at what it holds: a line typed, or
+/// nothing yet; then the end.
+struct Script(VecDeque<Option<Typed>>);
+
+impl Keyboard for Script {
+    fn next(&mut self) -> Option<Typed> {
+        self.0.pop_front().unwrap_or(Some(Typed::End))
+    }
+
+    fn typed(&mut self) -> Option<Typed> {
+        None
+    }
+}
+
 /// Run a session on `chatty` playing `steps` while the prompt waits, typing
 /// `/quit` after `nones` looks find nothing, printing to `out`.
 fn idle_run(steps: Vec<Step>, nones: usize, out: &mut dyn io::Write) -> anyhow::Result<()> {
@@ -250,6 +264,98 @@ fn news_while_the_prompt_waits_is_printed_at_once_with_the_prompt_again() {
     );
     let stopped = idle_run(vec![Step::Stop], 5, &mut Vec::new()).unwrap_err();
     assert_eq!(stopped.to_string(), SERVICE_STOPPED);
+}
+
+#[test]
+fn a_reply_streaming_while_the_prompt_waits_is_not_cut_up_by_prompts() {
+    // Run 8: a reply that streamed in while the prompt waited came out a
+    // piece a line, with a prompt after each.
+    let piece = |text: &str| Event::ReplyDelta {
+        conversation: conversation(),
+        turn: turn(),
+        text: text.to_string(),
+    };
+    let steps = vec![
+        Step::Emit(vec![
+            Event::TurnStarted {
+                conversation: conversation(),
+                turn: turn(),
+            },
+            piece("Created"),
+        ]),
+        Step::Emit(vec![piece(" **Forest")]),
+        Step::Emit(vec![piece(" Temple**.")]),
+        Step::Emit(vec![Event::TurnFinished {
+            conversation: conversation(),
+            turn: turn(),
+        }]),
+        Step::Emit(Vec::new()),
+    ];
+    let out = idle_chat(steps, 9);
+    assert_eq!(
+        out,
+        format!(
+            "{}{PROMPT}\nagent: Created **Forest Temple**.\n{PROMPT}",
+            opening()
+        )
+    );
+}
+
+#[test]
+fn the_prompt_waits_for_a_reply_still_streaming_when_a_wait_ends() {
+    // The wait for a message ends while its reply still streams (the
+    // user is needed elsewhere): the prompt follows the reply's end.
+    let service = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                kind: ConversationKind::ProjectAgent,
+            }],
+            Command::LoadTasks => vec![
+                Event::Tasks(Vec::new()),
+                Event::ReplyDelta {
+                    conversation: conversation(),
+                    turn: turn(),
+                    text: "Still".to_string(),
+                },
+            ],
+            _ => Vec::new(),
+        },
+        vec![
+            Step::Emit(vec![Event::ReplyDelta {
+                conversation: conversation(),
+                turn: turn(),
+                text: " going".to_string(),
+            }]),
+            Step::Emit(vec![Event::TurnFinished {
+                conversation: conversation(),
+                turn: turn(),
+            }]),
+            Step::Emit(Vec::new()),
+        ],
+    );
+    let link = service.link();
+    let mut keys = Script(VecDeque::from([
+        Some(line("/tasks")),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(line("/quit")),
+    ]));
+    let mut out = Vec::new();
+    let wait = || service.wait();
+    Session::new(&link, &mut keys, false, &mut out, &wait)
+        .run()
+        .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.ends_with("No tasks yet.\nagent: Still going\nyou> "),
+        "{out}"
+    );
 }
 
 #[test]

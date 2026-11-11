@@ -71,6 +71,9 @@ pub struct Host<'a> {
     /// Whether stdin is a terminal: a typed key would be echoed there, and
     /// `chat` lets `/stop` and `/quit` act during a wait.
     pub stdin_is_terminal: bool,
+    /// Whether stdout is a terminal: `chat` streams a reply there as it is
+    /// written, and elsewhere prints it once, whole, when it ends.
+    pub stdout_is_terminal: bool,
     /// Whether PolyWright was started from a terminal: any of stdin, stdout
     /// and stderr is one ([`detach::from_terminal`]). Opened from Finder,
     /// the Start Menu or a desktop entry, none is, and a window then opens in
@@ -86,9 +89,9 @@ pub struct Host<'a> {
     /// Installs the process-wide log subscriber, writing where the target
     /// says. Called once, before any command runs.
     pub install_logging: &'a dyn Fn(&LogSpec, &LogTarget) -> anyhow::Result<()>,
-    /// Where the window's own process logs in a profile:
-    /// [`logging::profile_log_file`]. `None` keeps its log on stderr, which
-    /// goes nowhere.
+    /// Where the window's own process, `chat` and `new --cli` log in a
+    /// profile: [`logging::profile_log_file`]. `None` keeps their log on
+    /// stderr ([`logging::target`]).
     pub log_file: &'a dyn Fn(&Profile) -> Option<PathBuf>,
     /// Opens the window and returns when it closes.
     pub launch_gui: &'a dyn Fn(LaunchConfig) -> anyhow::Result<()>,
@@ -155,6 +158,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         err,
         stdin,
         stdin_is_terminal,
+        stdout_is_terminal,
         from_terminal,
         env,
         dirs,
@@ -203,10 +207,12 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         dev_build,
         profile: profile.clone(),
     };
-    let target = match (alone, log_file(&profile)) {
-        (true, Some(path)) => LogTarget::File(path),
-        _ => LogTarget::Stderr,
+    let talks = match &cli.command {
+        Some(CliCommand::Chat(_)) => true,
+        Some(CliCommand::New(args)) => args.cli,
+        _ => false,
     };
+    let target = logging::target(alone, talks, log_file(&profile));
     let spec = match logging::resolve(cli.log.as_deref(), env.var(logging::ENV_VAR)) {
         Ok(spec) => spec,
         Err(e) => {
@@ -237,6 +243,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             let typing = Typing {
                 stdin,
                 terminal: stdin_is_terminal,
+                out_terminal: stdout_is_terminal,
                 wake,
             };
             run_new_chat(args, env, &services, typing, out)
@@ -246,6 +253,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
             let typing = Typing {
                 stdin,
                 terminal: stdin_is_terminal,
+                out_terminal: stdout_is_terminal,
                 wake,
             };
             run_chat(args, env, &services, typing, out)
@@ -393,10 +401,11 @@ fn run_context_mcp(
     )?)
 }
 
-/// What `chat` reads from.
+/// What `chat` reads from, and whether its output is a terminal.
 struct Typing {
     stdin: Box<dyn BufRead + Send>,
     terminal: bool,
+    out_terminal: bool,
     wake: Repaint,
 }
 
@@ -415,7 +424,9 @@ fn run_chat(
     );
     headless::write_text(out, &title)?;
     let mut keyboard = StdinKeyboard::spawn(typing.stdin, typing.wake);
-    Session::new(&link, &mut keyboard, typing.terminal, out, services.wait).run()
+    Session::new(&link, &mut keyboard, typing.terminal, out, services.wait)
+        .whole_replies(!typing.out_terminal)
+        .run()
 }
 
 fn run_setup(
@@ -542,7 +553,9 @@ fn run_new_chat(
         ),
     )?;
     let mut keyboard = StdinKeyboard::spawn(typing.stdin, typing.wake);
-    Session::new_project(&link, &mut keyboard, typing.terminal, out, services.wait).run()
+    Session::new_project(&link, &mut keyboard, typing.terminal, out, services.wait)
+        .whole_replies(!typing.out_terminal)
+        .run()
 }
 
 fn run_open(

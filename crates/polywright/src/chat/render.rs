@@ -290,6 +290,44 @@ pub fn decision(record: &DecisionRecord) -> String {
     text
 }
 
+/// Whether `record` ended without its changes landing on their own: it
+/// failed, or its landing went wrong.
+pub fn waits_to_land(record: &TaskRecord) -> bool {
+    let problem = record
+        .landing
+        .as_ref()
+        .is_some_and(|landing| landing.problem.is_some());
+    // A failed task has something to land or discard when it changed
+    // files, or when what it changed could not be read (no result, or one
+    // with problems collecting it): never when it surely changed nothing.
+    let changed = record
+        .result
+        .as_ref()
+        .is_none_or(|result| !result.changed_files.is_empty() || !result.notes.is_empty());
+    let failed = matches!(record.status, TaskStatus::Failed { .. });
+    record.disposition == TaskDisposition::Pending && (problem || (failed && changed))
+}
+
+/// How a finished task ended with what its summary adds, or `None` when
+/// the summary adds nothing to its status: empty, or the failure's own
+/// message again (a failed task's summary is often just that). A summary
+/// that says the message and more stands for it.
+pub fn finished_line(ended: &TaskStatus, summary: &str) -> Option<String> {
+    let said = status(ended);
+    let summary = summary.trim();
+    if summary.is_empty() || said.contains(summary) {
+        return None;
+    }
+    Some(match ended {
+        TaskStatus::Failed { message }
+            if !message.trim().is_empty() && summary.contains(message.trim()) =>
+        {
+            format!("failed: {summary}")
+        }
+        _ => format!("{said}: {summary}"),
+    })
+}
+
 #[cfg(test)]
 #[path = "render_tests.rs"]
 mod tests;

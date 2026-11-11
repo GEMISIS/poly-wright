@@ -2040,3 +2040,217 @@ fn an_approval_is_printed_once() {
     let text = state.apply(Event::TaskUpdated(Box::new(waiting)));
     assert!(text.contains("needs attention: shell: npm test"), "{text}");
 }
+
+fn proposed(n: &str, id: &str, name: &str) -> Event {
+    Event::SpecialistProposed {
+        proposal: polywright_core::SpecialistProposalId(format!("prop_{n}")),
+        specialist: crate::fakes::specialist(id, name),
+        issues: Vec::new(),
+    }
+}
+
+/// Setup's standing as run 8 printed it.
+fn agents_standing(detail: &str) -> Event {
+    Event::CreationProgress(polywright_core::CreationProgress {
+        step: CreationStep::Agents,
+        state: StepState::Done,
+        detail: Some(detail.to_string()),
+        retries: Vec::new(),
+    })
+}
+
+#[test]
+fn setup_s_proposals_print_end_the_wait_and_are_answered_here() {
+    // Run 8: setup designed four agents that change files, proposed each
+    // for the user's OK, and the chat printed nothing and could not answer.
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), true));
+    state.apply(step(CreationStep::Agents, StepState::Running));
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "setting up holds the wait");
+    let shown = state.apply(proposed("1", "game-coder", "Game Coder"));
+    assert!(
+        shown.starts_with(
+            "agent proposal 1: New specialist: Game Coder (changes files), waiting for your OK\n"
+        ),
+        "{shown}"
+    );
+    assert!(shown.ends_with("/decline 1 doesn't.\n"), "{shown}");
+    assert!(state.done(), "the user is needed");
+    let shown = state.apply(proposed("2", "level-designer", "Level Designer"));
+    assert!(shown.starts_with("agent proposal 2: "), "{shown}");
+
+    // The standing names them; the chat says how to give the OK.
+    let standing = state.apply(agents_standing(
+        "3 of 7 made; waiting for your OK: Game Coder, Level Designer",
+    ));
+    assert_eq!(
+        standing,
+        "setup: Agents: done (3 of 7 made; waiting for your OK: Game Coder, Level Designer)\n  \
+         Waiting for your OK: Game Coder (agent proposal 1), Level Designer (agent proposal 2). \
+         /accept N adds one and /decline N doesn't; /requests shows them again.\n"
+    );
+    // The same standing again says nothing, the hint included.
+    let again = state.apply(agents_standing(
+        "3 of 7 made; waiting for your OK: Game Coder, Level Designer",
+    ));
+    assert_eq!(again, "");
+
+    // Each is answered alone, in any order.
+    let Plan::SendAll {
+        said,
+        commands,
+        wait,
+    } = state.plan(Input::Accept(Some(1)))
+    else {
+        panic!("expected commands");
+    };
+    assert_eq!(said, "agent proposal 1: adding Game Coder.\n");
+    let one = polywright_core::SpecialistProposalId("prop_1".to_string());
+    assert_eq!(commands, [Command::AcceptSpecialist(one)]);
+    assert_eq!(wait, Wait::Settle);
+    let Plan::SendAll { commands, .. } = state.plan(Input::Decline(None)) else {
+        panic!("expected commands");
+    };
+    let two = polywright_core::SpecialistProposalId("prop_2".to_string());
+    assert_eq!(commands, [Command::DeclineSpecialist(two)]);
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "the accepted one is being saved");
+    let added = state.apply(Event::Agents(vec![crate::fakes::agent(
+        "game-coder",
+        false,
+    )]));
+    assert_eq!(
+        added,
+        "agent proposal 1: Added Game Coder to this project’s agents.\n"
+    );
+    // With none waiting, the standing is as it was.
+    let standing = state.apply(agents_standing("4 of 7 made"));
+    assert_eq!(standing, "setup: Agents: done (4 of 7 made)\n");
+    assert_eq!(
+        state.plan(Input::Requests),
+        Plan::Say(super::super::capability::NO_REQUESTS.to_string())
+    );
+}
+
+#[test]
+fn setup_s_end_and_its_resumption_say_how_to_give_a_waiting_ok() {
+    let hint = "  Waiting for your OK: Story Writer (agent proposal 1). /accept N adds one and \
+                /decline N doesn't; /requests shows them again.\n";
+    let mut state = ChatState::default();
+    state.apply(proposed("1", "story", "Story Writer"));
+    let resumed = state.apply(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: Vec::new(),
+        finished: false,
+        spend: Default::default(),
+    });
+    assert!(resumed.ends_with(hint), "{resumed}");
+    let finished = state.apply(Event::CreationFinished {
+        conversation: conversation(),
+        made: Vec::new(),
+    });
+    assert!(finished.ends_with(hint), "{finished}");
+}
+
+#[test]
+fn a_refused_answer_to_a_proposal_says_which_agent_it_closed() {
+    let gone = "That specialist is no longer waiting for an answer.";
+    let one = polywright_core::SpecialistProposalId("prop_1".to_string());
+    let mut state = open();
+    state.apply(proposed("1", "game-coder", "Game Coder"));
+    let _ = state.plan(Input::Accept(None));
+    // The service warns, then refuses with the same words: the warning
+    // prints, and the refusal adds which agent it was about.
+    let printed = feed(
+        &mut state,
+        vec![
+            Event::Notice {
+                level: NoticeLevel::Warning,
+                text: gone.to_string(),
+            },
+            Event::Refused {
+                subject: Subject::Specialist(one.clone()),
+                message: gone.to_string(),
+            },
+        ],
+    );
+    assert_eq!(
+        printed,
+        format!(
+            "warning: {gone}\nagent proposal 1 (Game Coder) is closed, and Game Coder wasn't \
+             added. Ask the Project Agent for it again if you still want it.\n"
+        )
+    );
+    // A refusal alone prints both.
+    let printed = state.apply(Event::Refused {
+        subject: Subject::Specialist(one),
+        message: "Couldn't save the specialist: disk full".to_string(),
+    });
+    assert_eq!(
+        printed,
+        "refused: Couldn't save the specialist: disk full\nagent proposal 1 (Game Coder) was \
+         closed already.\n"
+    );
+    // One the chat never showed reads as any refusal.
+    let other = polywright_core::SpecialistProposalId("prop_9".to_string());
+    let printed = state.apply(Event::Refused {
+        subject: Subject::Specialist(other),
+        message: gone.to_string(),
+    });
+    assert_eq!(printed, format!("refused: {gone}\n"));
+}
+
+#[test]
+fn into_a_pipe_a_reply_prints_once_whole_when_it_ends() {
+    // Run 8: each streamed piece came out on a line of its own.
+    let mut state = open();
+    state.whole_replies = true;
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            delta("Created"),
+            delta(" **Forest"),
+            delta(" Temple**."),
+        ],
+    );
+    assert_eq!(printed, "", "nothing until the reply ends");
+    assert!(!state.mid_reply());
+    let printed = feed(
+        &mut state,
+        vec![
+            added(text(Role::Agent, "Created **Forest Temple**.")),
+            finished(),
+        ],
+    );
+    assert_eq!(printed, "agent: Created **Forest Temple**.\n");
+    // A turn that ends without its full message prints what it held, and
+    // a full message after that is not printed again.
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            delta("Stopped half"),
+            delta("way\n"),
+            finished(),
+            added(text(Role::Agent, "Stopped halfway")),
+        ],
+    );
+    assert_eq!(printed, "agent: Stopped halfway\n");
+    // Reopening the conversation drops what was held.
+    state.apply(delta("lost"));
+    state.apply(opened(Vec::new(), false));
+    assert_eq!(state.apply(finished()), "");
+}
+
+#[test]
+fn a_streamed_reply_s_line_is_open_until_it_ends() {
+    let mut state = open();
+    assert!(!state.mid_reply());
+    assert_eq!(state.apply(delta("Created")), "agent: Created");
+    assert!(state.mid_reply(), "the prompt waits for its end");
+    assert_eq!(state.apply(delta(" **Forest")), " **Forest");
+    assert_eq!(state.apply(finished()), "\n");
+    assert!(!state.mid_reply());
+}

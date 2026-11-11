@@ -18,6 +18,10 @@
 //! - `/decline [N]` says no to what the request asks; `/dismiss [N]` drops
 //!   it. Either way, a dispatch it held does not run.
 //!
+//! An agent the agent creator proposes for the user's OK is numbered from
+//! the same count and answered the same way ([`Requests::proposed`]): `/accept [N]`
+//! adds it, `/decline [N]` or `/dismiss [N]` does not.
+//!
 //! Every command that sends an answer says so on one line, before what
 //! the service makes of it ([`Act::Send`]): a decline or a dismissal is
 //! otherwise silent.
@@ -30,12 +34,14 @@
 //! while its answer, the web search or a sign-in is under way, the wait
 //! goes on.
 
+mod proposals;
+
 use std::collections::BTreeMap;
 
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelRoute, ProviderOffer, ScoutFinding,
 };
-use polywright_core::{CapabilityRequestId, Command, Secret};
+use polywright_core::{CapabilityRequestId, Command, Secret, SpecialistProposalId};
 
 /// What a command about a request that is no longer open says.
 pub const NOT_OPEN: &str = "That model request is no longer open; /requests lists them.\n";
@@ -46,7 +52,7 @@ pub const KEY_FROM_TERMINAL: &str = "A key typed here would be echoed, so it is 
      command, or connect the provider in the window.\n";
 
 /// What `/requests` says when there are none.
-pub const NO_REQUESTS: &str = "No model requests are open.\n";
+pub const NO_REQUESTS: &str = "No model requests or agent proposals are open.\n";
 
 /// Where a request stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,33 +126,54 @@ pub enum Act {
     Key(KeyFor, String),
 }
 
-/// The open requests, by number.
+/// The open requests and agent proposals, by number.
 #[derive(Debug, Default)]
 pub struct Requests {
     open: BTreeMap<usize, Open>,
     numbers: BTreeMap<CapabilityRequestId, usize>,
+    /// The proposed agents, by the same count of numbers.
+    proposals: BTreeMap<usize, proposals::Proposal>,
+    proposal_numbers: BTreeMap<SpecialistProposalId, usize>,
+    /// The last number given, to a request or a proposal.
+    given: usize,
 }
 
 impl Requests {
-    /// Whether a request waits for the user's answer.
+    /// Whether a request or a proposal waits for the user's answer.
     pub fn need_user(&self) -> bool {
-        self.open
-            .values()
-            .any(|open| idle(open) && open.step.asks())
+        self.proposals_wait()
+            || self
+                .open
+                .values()
+                .any(|open| idle(open) && open.step.asks())
     }
 
-    /// Whether an answer, a web search or a sign-in is under way.
+    /// Whether an answer, a web search, a sign-in or saving an accepted
+    /// agent is under way.
     pub fn busy(&self) -> bool {
-        self.open.values().any(|open| {
-            open.before.is_some()
-                || matches!(open.step, Step::Scouting | Step::Found | Step::SignIn)
-        })
+        self.proposals_busy()
+            || self.open.values().any(|open| {
+                open.before.is_some()
+                    || matches!(open.step, Step::Scouting | Step::Found | Step::SignIn)
+            })
+    }
+
+    /// The next number.
+    fn give_number(&mut self) -> usize {
+        self.given += 1;
+        self.given
     }
 
     /// The number of request `id`, given it now if it has none.
     fn number(&mut self, id: &CapabilityRequestId) -> usize {
-        let next = self.numbers.len() + 1;
-        *self.numbers.entry(id.clone()).or_insert(next)
+        match self.numbers.get(id) {
+            Some(&number) => number,
+            None => {
+                let number = self.give_number();
+                self.numbers.insert(id.clone(), number);
+                number
+            }
+        }
     }
 
     fn open_mut(&mut self, id: &CapabilityRequestId) -> Option<&mut Open> {
@@ -282,15 +309,24 @@ impl Requests {
         }
     }
 
-    /// `/requests`.
+    /// `/requests`: the open requests and the proposals, in number order.
     pub fn list(&self) -> String {
-        if self.open.is_empty() {
+        let mut listed: BTreeMap<usize, String> = self
+            .open
+            .values()
+            .map(|open| (open.number, format!("{}{}", header(open), choices(open))))
+            .collect();
+        listed.extend(self.proposals_listed());
+        if listed.is_empty() {
             return NO_REQUESTS.to_string();
         }
-        self.open
-            .values()
-            .map(|open| format!("{}{}", header(open), choices(open)))
-            .collect()
+        listed.into_values().collect()
+    }
+
+    /// The latest request that `fits`, by number.
+    fn latest(&self, fits: fn(&Open) -> bool) -> Option<usize> {
+        let mut fitting = self.open.values().filter(|open| fits(open));
+        fitting.next_back().map(|open| open.number)
     }
 
     /// The request numbered `number`, or else the latest that `fits`.
@@ -400,10 +436,14 @@ impl Requests {
         }
     }
 
-    /// `/decline [N]`: no to the web search, no to the script, or no to the
-    /// provider offered.
+    /// `/decline [N]`: no to the web search, no to the script, no to the
+    /// provider offered, or no to the agent proposed.
     pub fn decline(&mut self, number: Option<usize>) -> Act {
         let fits = |open: &Open| idle(open) && open.step.asks();
+        let latest = self.latest(fits);
+        if let Some(act) = self.decline_proposal(number, latest, "/decline") {
+            return act;
+        }
         let open = match self.target(number, fits, "/decline") {
             Ok(open) => open,
             Err(why) => return Act::Say(why),
@@ -436,8 +476,13 @@ impl Requests {
         Act::Send(vec![command], closed(number, &what))
     }
 
-    /// `/dismiss [N]`: drop the request, whatever it waits for.
+    /// `/dismiss [N]`: drop the request, whatever it waits for; a proposed
+    /// agent is declined.
     pub fn dismiss(&mut self, number: Option<usize>) -> Act {
+        let latest = self.latest(|_| true);
+        if let Some(act) = self.decline_proposal(number, latest, "/dismiss") {
+            return act;
+        }
         let open = match self.target(number, |_| true, "/dismiss") {
             Ok(open) => open,
             Err(why) => return Act::Say(why),

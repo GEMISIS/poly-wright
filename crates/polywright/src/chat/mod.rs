@@ -5,8 +5,9 @@
 //! conversation, prints both, then reads one line at a time: plain text goes
 //! to the Project Agent, and slash commands answer questions, approve or
 //! deny what a task asks, apply or discard a task's changes, and list tasks
-//! and decisions, and answer model requests ([`HELP`] lists them). Reply
-//! text is printed as it streams in, question options are numbered, each
+//! and decisions, and answer model requests and agent proposals ([`HELP`]
+//! lists them). Reply text is printed as it streams in, or once, whole,
+//! when the output is not a terminal, question options are numbered, each
 //! task's status is a line of its own, with its stage and, once it
 //! finishes, the files it changed, and setting a project up prints a line
 //! per step as it moves on ([`creation`]) and each model request with its
@@ -31,6 +32,7 @@
 
 pub mod capability;
 pub mod creation;
+pub mod help;
 pub mod input;
 pub mod keyboard;
 pub mod render;
@@ -66,6 +68,8 @@ pub struct Session<'a> {
     /// The user asked to leave.
     quit: bool,
     start_creator: bool,
+    /// Whether the prompt is the last thing printed.
+    prompted: bool,
 }
 
 impl<'a> Session<'a> {
@@ -92,7 +96,15 @@ impl<'a> Session<'a> {
             held: VecDeque::new(),
             quit: false,
             start_creator: false,
+            prompted: false,
         }
+    }
+
+    /// Print each reply once, whole, when it ends, rather than as it
+    /// streams: for an output that is not a terminal.
+    pub fn whole_replies(mut self, whole: bool) -> Self {
+        self.state.whole_replies = whole;
+        self
     }
 
     /// A session that starts the new-project interview instead of reopening
@@ -155,13 +167,17 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Print whatever arrived while the user was typing, then the prompt.
+    /// Print whatever arrived while the user was typing, then the prompt,
+    /// unless a reply is still streaming: then the prompt follows its end.
     fn prompt(&mut self) -> anyhow::Result<()> {
         let mut text = String::new();
         for event in self.link.drain() {
             text.push_str(&self.state.apply(event));
         }
-        text.push_str(PROMPT);
+        self.prompted = !self.state.mid_reply();
+        if self.prompted {
+            text.push_str(PROMPT);
+        }
         headless::write_text(self.out, &text)
     }
 
@@ -179,7 +195,7 @@ impl<'a> Session<'a> {
             out: &mut *self.out,
             keyboard: &mut *self.keyboard,
             typed: None,
-            prompted: true,
+            prompted: self.prompted,
         };
         headless::pump(self.link, self.wait, &mut idle)?;
         Ok(idle.typed.unwrap_or(Typed::End))
@@ -252,8 +268,10 @@ impl Listener for Idle<'_> {
 
     fn between(&mut self) -> anyhow::Result<()> {
         // Only asked while nothing has been typed: the wait ends with a line.
+        // A reply still streaming is not cut into by the prompt: in run 8
+        // each piece came out with a prompt after it.
         self.typed = self.keyboard.next();
-        if !self.prompted && self.typed.is_none() {
+        if !self.prompted && self.typed.is_none() && !self.state.mid_reply() {
             self.prompted = true;
             headless::write_text(self.out, PROMPT)?;
         }

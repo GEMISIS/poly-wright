@@ -12,8 +12,13 @@
 //! for some other Rust program should not flood PolyWright's output.
 //!
 //! Lines go to stderr, never stdout, so `polywright info --json` stays
-//! parseable. A window running on its own, with no terminal to write to,
-//! appends them to the [`log_file`] instead ([`LogTarget::File`]). They are written by a background thread, never by the thread
+//! parseable. Two kinds of command append them to the profile's log file
+//! instead ([`LogTarget::File`], chosen by [`target`]): a window running on
+//! its own, with no terminal to write to, and a conversation in the
+//! terminal (`chat` and `new --cli`), whose output is the conversation
+//! itself. What a terminal user is meant to read, such as the error that
+//! ends a command, is written to stderr directly, never as a log line. They
+//! are written by a background thread, never by the thread
 //! that logs (see [`LogQueue`]), so a stalled stderr cannot freeze the
 //! window; [`flush`] waits for that thread at exit. Nothing here logs
 //! environment values wholesale: the only value ever echoed is the filter
@@ -129,8 +134,25 @@ pub enum LogTarget {
     /// The process's stderr: a terminal command, or a window that holds the
     /// terminal.
     Stderr,
-    /// The end of this file: a window running on its own.
+    /// The end of this file: a window running on its own, or a
+    /// conversation in the terminal.
     File(PathBuf),
+}
+
+/// Where a command logs: to `file`, the profile's log file, for a window
+/// running on its own (`alone`) and for a conversation in the terminal
+/// (`talks`: `chat` and `new --cli`); to stderr for anything else, and when
+/// the system has no log file.
+///
+/// A conversation logs to the file whether or not it has a terminal. In
+/// run 8, `new --cli` with its streams piped logged to the file, only
+/// because the command can open a window, while `chat` on the same project
+/// wrote the same lines to stderr, in among what the user reads.
+pub fn target(alone: bool, talks: bool, file: Option<PathBuf>) -> LogTarget {
+    match (alone || talks, file) {
+        (true, Some(path)) => LogTarget::File(path),
+        _ => LogTarget::Stderr,
+    }
 }
 
 /// The log file's name.
@@ -167,7 +189,8 @@ pub fn default_log_file() -> Option<PathBuf> {
     )
 }
 
-/// Where a window running on its own logs in `profile`: the sandbox's
+/// Where a window running on its own, or a conversation in the terminal,
+/// logs in `profile`: the sandbox's
 /// own `logs/polywright.log`, or [`log_file`] in `profile`'s folders for the
 /// real installation.
 pub fn profile_log_file(profile: &Profile, os: &str) -> Option<PathBuf> {
