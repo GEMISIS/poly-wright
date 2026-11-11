@@ -453,7 +453,7 @@ fn row(
         (StepState::Failed(_), _) => Some("failed"),
         (StepState::Running, _) => Some(running),
         // A done row says "done", then what its tasks cost once they have.
-        (StepState::Done, _) => Some("done").filter(|_| cost.is_some()),
+        (StepState::Done, _) => cost.is_some().then_some("done"),
         (_, detail) => detail,
     };
     let detail = match (detail, cost) {
