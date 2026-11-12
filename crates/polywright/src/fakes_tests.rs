@@ -148,7 +148,13 @@ impl FakeService {
                     self.probes.set(self.probes.get() + 1);
                     continue;
                 }
-                for event in (self.respond)(&command) {
+                let mut events = (self.respond)(&command);
+                // Every session reads the inbox as it opens: one the test
+                // says nothing of is empty.
+                if events.is_empty() && command == polywright_core::Command::LoadInbox {
+                    events.push(Event::Inbox(Vec::new()));
+                }
+                for event in events {
                     endpoint.emit(event);
                     answered = true;
                 }
@@ -371,5 +377,56 @@ pub(crate) fn agent(id: &str, built_in: bool) -> polywright_core::specialist::Ag
         status: None,
         stages: Vec::new(),
         installed: None,
+    }
+}
+
+/// An inbox entry `id` that deletes `note/a`, from `run_1`, going to
+/// `target`, with `diff`.
+pub(crate) fn inbox_entry(
+    id: &str,
+    target: Option<&str>,
+    diff: &str,
+) -> polywright_core::inbox::InboxEntry {
+    use panel_spec::slice::{Actor, Mutation, Origin};
+    let change = Mutation::DeleteItem {
+        item: "note/a".to_owned(),
+    };
+    polywright_core::inbox::InboxEntry {
+        id: id.to_owned(),
+        run: "run_1".to_owned(),
+        proposal: polywright_core::inbox::Envelope::new(change, Actor::User, Origin::System),
+        target: target.map(str::to_owned),
+        diff: diff.to_owned(),
+        created: chrono::Utc::now(),
+    }
+}
+
+/// The Project Agent's draft of a bug report titled `title`, naming the
+/// run of `task_1` and proposing the conversation.
+pub(crate) fn bug_draft(title: &str) -> polywright_core::diagnostics::BugDraft {
+    polywright_core::diagnostics::BugDraft {
+        title: title.to_string(),
+        description: "It stops.\nEvery time.".to_string(),
+        include_conversation: true,
+        runs: vec![TaskId("task_1".to_string())],
+    }
+}
+
+/// The Agents step's news: `state`, offering to design `retries` (by id
+/// and name) again.
+pub(crate) fn agents_step(
+    state: polywright_core::StepState,
+    retries: &[(&str, &str)],
+) -> polywright_core::CreationProgress {
+    polywright_core::CreationProgress {
+        retries: retries
+            .iter()
+            .map(|(id, name)| polywright_core::creation::StepRetry {
+                id: (*id).to_string(),
+                name: (*name).to_string(),
+                awaiting: false,
+            })
+            .collect(),
+        ..polywright_core::CreationProgress::new(polywright_core::CreationStep::Agents, state, None)
     }
 }

@@ -160,6 +160,16 @@ impl ReportParts {
         self.log_file.as_deref().map(crash::crashes_dir)
     }
 
+    /// Stop offering to report the crash `id`, once a report holding it
+    /// was built: the Report dialog's launcher and `polywright chat` both.
+    /// A failure is only logged: the prompt comes back next time.
+    pub fn dismiss_crash(&self, id: &str) {
+        let dismissed = self.crashes_dir().map(|dir| crash::dismiss(&dir, id));
+        if let Some(Err(error)) = dismissed {
+            tracing::warn!(%error, "a crash could not be dismissed");
+        }
+    }
+
     fn redactor(&self) -> Redactor {
         let redactor = match &self.home {
             Some(home) => Redactor::with_home(home),

@@ -216,17 +216,9 @@ impl Launcher {
             .unwrap_or_default()
     }
 
-    /// Stop offering to report the crash `id`. A failure is only logged:
-    /// the prompt comes back next time.
+    /// Stop offering to report the crash `id` ([`ReportParts::dismiss_crash`]).
     fn dismiss_crash(&self, id: &str) {
-        let dismissed = self
-            .parts
-            .report
-            .crashes_dir()
-            .map(|dir| crash::dismiss(&dir, id));
-        if let Some(Err(error)) = dismissed {
-            tracing::warn!(%error, "a crash could not be dismissed");
-        }
+        self.parts.report.dismiss_crash(id);
     }
 
     fn defaults_event(&self) -> LauncherEvent {

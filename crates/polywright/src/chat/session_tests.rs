@@ -113,6 +113,7 @@ fn a_conversation_streams_replies_and_answers_commands() {
         [
             Command::LoadSetup,
             Command::OpenConversation,
+            Command::LoadInbox,
             Command::SendMessage {
                 conversation: conversation(),
                 text: "hello".to_string(),
@@ -391,7 +392,7 @@ fn a_message_after_the_service_stopped_fails_the_run() {
     );
     let link = service.link();
     let (mut input, mut out) = (Keys::typing(b"hello\n"), Vec::new());
-    // The service answers the opening, then stops before the message.
+    // The service answers the opening, then stops before the inbox is read.
     let wait = || {
         service.wait();
         if service.commands.borrow().len() == 2 {
@@ -566,6 +567,7 @@ fn stop_typed_during_a_turn_stops_it_at_once() {
         [
             Command::LoadSetup,
             Command::OpenConversation,
+            Command::LoadInbox,
             Command::SendMessage {
                 conversation: conversation(),
                 text: "hello".to_string(),
@@ -590,7 +592,7 @@ fn quit_typed_during_a_turn_ends_the_session_at_once() {
     run.outcome.result.unwrap();
     assert_eq!(run.outcome.out, format!("{}{PROMPT}", opening()));
     assert_eq!(run.left, 1, "nothing is read after /quit");
-    assert_eq!(service.commands.borrow().len(), 3, "no StopTurn");
+    assert_eq!(service.commands.borrow().len(), 4, "no StopTurn");
 }
 
 #[test]
@@ -663,7 +665,7 @@ fn stop_typed_before_a_conversation_is_open_says_so() {
         String::from_utf8(out).unwrap(),
         format!("{}{}{PROMPT}", state::NO_CONVERSATION, opening())
     );
-    assert_eq!(service.commands.borrow().len(), 2, "no StopTurn");
+    assert_eq!(service.commands.borrow().len(), 3, "no StopTurn");
 }
 
 #[test]
@@ -698,7 +700,7 @@ fn a_stop_that_cannot_be_sent_or_shown_fails_the_session() {
     let typing = Rc::clone(&keys.during);
     let wait = || {
         service.wait();
-        if service.commands.borrow().len() == 3 {
+        if service.commands.borrow().len() == 4 {
             typing.borrow_mut().push_back(line("/stop"));
             service.stop();
         }
@@ -951,7 +953,7 @@ fn a_model_request_answer_sends_every_command_it_takes() {
     assert!(!outcome.out.contains("sk-secret"), "{}", outcome.out);
     assert!(outcome.out.contains("model request 1 met: m.\n"));
     assert_eq!(
-        service.commands.borrow()[2..],
+        service.commands.borrow()[3..],
         [
             Command::ApproveScript {
                 request: request.clone(),
@@ -970,7 +972,7 @@ fn a_model_request_answer_sends_every_command_it_takes() {
 fn a_service_that_stops_fails_a_model_request_answer_and_the_wait_for_setting_up() {
     use polywright_core::CapabilityRequestId;
     use polywright_core::capability::CapabilityStatus;
-    // The answer to a model request can't be sent.
+    // The service stops after the opening: neither the inbox nor an answer can be sent.
     let service = FakeService::new(
         |command| match command {
             Command::LoadSetup => vec![Event::Setup(ready_report())],

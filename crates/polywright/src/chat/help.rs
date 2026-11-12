@@ -39,6 +39,9 @@ latest one the command fits answers:
   /dismiss [N]           drop it; a task waiting on it doesn't run
 Keys are read only from piped input, never the terminal, where they would be
 echoed, and are never shown or kept.
+An inbox entry, a bug report the Project Agent drafted and an agent setting up
+couldn't make print numbered from the same count, each with its commands, and
+/help lists those commands too while one waits.
 While a new project is set up, each step prints as it moves on, and a summary
 when setting up is over; then a blank line, /quit or the end of the input
 leaves, and a message keeps going with the Project Agent. Setting up waits for
@@ -46,4 +49,29 @@ your OK on each agent it proposes.
 A blank line shows anything that arrived while you were typing. /stop works
 while PolyWright is busy, and in a terminal /quit does too; anything else
 typed then waits its turn. Piped input is taken one line at a time.
+";
+
+/// What heads the lines `/help` adds while something waits that [`HELP`]
+/// has no fixed line for.
+pub const NOW_HEADING: &str = "Waiting for you now:\n";
+
+/// `/help`'s lines while an inbox entry waits.
+pub const INBOX_HELP: &str = "\
+  /accept [N]            apply inbox entry N where it suggests
+  /retarget [N] KIND/ID  point inbox entry N at another item
+  /reject [N]            drop inbox entry N
+";
+
+/// `/help`'s lines while a bug report draft waits.
+pub const REPORT_HELP: &str = "\
+  /report send [N]       make bug report draft N and show exactly what would be
+                         filed as a public issue on GitHub (GEMISIS/poly-wright);
+                         nothing is sent until you answer yes
+  /report drop [N]       drop the draft; nothing is sent
+";
+
+/// `/help`'s line while setting up offers to design an agent again.
+pub const RETRY_HELP: &str = "\
+  /retry [N]             have the agent creator design the agent setup retry N
+                         names again (setup's Try again)
 ";

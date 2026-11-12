@@ -212,8 +212,9 @@ impl Requests {
             .map(|(&number, _)| number)
     }
 
-    /// `/accept [N]`: add the agent proposal N (or the latest) proposes.
-    pub fn accept(&mut self, number: Option<usize>) -> Act {
+    /// `/accept [N]` on a proposal: add the agent proposal N (or the
+    /// latest) proposes.
+    pub(super) fn accept_proposal(&mut self, number: Option<usize>) -> Act {
         let number = match self.waiting_proposal(number, "/accept") {
             Ok(number) => number,
             Err(why) => return Act::Say(why),

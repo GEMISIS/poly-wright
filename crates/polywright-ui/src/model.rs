@@ -382,6 +382,12 @@ impl Model {
             Subject::BugReport => self.bug_report.refused(message),
             Subject::File(path) => self.files.refused(&path, message),
             Subject::Provider(provider) => self.setup.provider_refused(&provider, message),
+            // A setup agent's Try again was refused under the settings
+            // before it had a subject of its own: shown where it was.
+            Subject::SetupAgent(_) => self.setup.refused(message),
+            // The warning that comes with it is what the Inbox shows; the
+            // next inbox read puts the entry where it stands.
+            Subject::InboxEntry(_) => {}
         }
     }
 
