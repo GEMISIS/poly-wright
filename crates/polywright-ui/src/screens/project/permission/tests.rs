@@ -230,3 +230,28 @@ fn a_measure_that_keeps_changing_is_held_after_a_few_frames() {
         ..held
     }));
 }
+
+#[test]
+fn the_command_shrinks_to_its_least_and_no_further() {
+    // egui keeps a scroll area 64 points tall unless told otherwise: a
+    // command given less overran the body by the difference, and hid the
+    // body's last row (seen at 900x580 in the gallery).
+    let text = "npm run build && ".repeat(40);
+    let mut harness = crate::tests::themed(
+        move |ui: &mut Ui, shown: &mut (f32, f32)| {
+            ui.set_width(400.0);
+            *shown = code(ui, "Command", &text, "i1", fit::CODE_MIN);
+        },
+        (0.0, 0.0),
+    );
+    harness.run();
+    let (shown, whole) = *harness.state();
+    assert!(
+        whole > fit::CODE_MIN,
+        "the test's command is longer than that"
+    );
+    assert!(
+        (shown - fit::CODE_MIN).abs() < 0.5,
+        "{shown} is not its least"
+    );
+}

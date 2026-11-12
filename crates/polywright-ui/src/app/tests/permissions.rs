@@ -23,7 +23,7 @@ use crate::screens::project::permission::{
     dialog_id,
 };
 use crate::tests::fixtures::{conv, ready_report, task};
-use crate::theme::shell;
+use crate::theme::{shell, space};
 use crate::views::answers::{
     ALLOW_ALL, ALLOW_ONCE, DENY_WHY, FOR_STEP, FOR_TASK, MORE_ALLOW, MORE_DENY,
 };
@@ -668,12 +668,13 @@ fn smallest() -> egui::Vec2 {
     vec2(shell::WINDOW_MIN[0], shell::WINDOW_MIN[1])
 }
 
-/// Whether "Details" shows between the dialog's title and its buttons.
+/// Whether "Details" shows, whole, between the dialog's title and its buttons.
 fn details_show(rig: &Rig) -> bool {
     let details = rig.harness.get_by_label("Details").rect();
     let title = rig.harness.get_by_label(TITLE).rect();
     let deny = rig.control(DENY).rect();
-    details.top() >= title.bottom() && details.bottom() <= deny.top()
+    // The body ends `S16` above the buttons: a row past that is clipped.
+    details.top() >= title.bottom() && details.bottom() <= deny.top() - space::S16 + 0.5
 }
 
 /// The command's block: from under its label to the folder line under it.
@@ -706,6 +707,14 @@ fn the_whole_ask_fits_a_960x620_window() {
     let rig = asking_once_in(size);
     assert!(details_show(&rig), "Details is hidden");
     assert_edges(&rig, size, EDGE_MIN);
+    // With a long command too, the command is down to its least and the
+    // gap gives the rest: still every row shows.
+    let setup = Setup {
+        size,
+        ..Setup::default()
+    };
+    let rig = asking_once(setup, &[("t1", &long_command())]);
+    assert!(details_show(&rig), "Details is hidden under a long command");
     // A long command shortens to keep the dialog its full gap from the
     // window's edges.
     let setup = Setup {

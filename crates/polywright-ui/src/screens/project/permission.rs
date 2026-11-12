@@ -648,6 +648,9 @@ fn code(ui: &mut Ui, label: &str, text: &str, id: &str, room: f32) -> (f32, f32)
             let area = egui::ScrollArea::vertical()
                 .id_salt(("polywright-permission-code", id))
                 .max_height(room)
+                // egui keeps a scroll area at least 64 points tall unless told
+                // otherwise, which would overrun the room the body measured.
+                .min_scrolled_height(fit::CODE_MIN)
                 .auto_shrink([false, true]);
             let output = scroll_with_cue(ui, area, |ui| {
                 ui.add(egui::Label::new(Text::Mono.color(text, p.text)).wrap());
