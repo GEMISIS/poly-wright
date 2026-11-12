@@ -193,6 +193,17 @@ pub(crate) fn blueprint_writes(h: &Harness) -> Vec<FakeBackendCall> {
         .collect()
 }
 
+/// The saved record of `task`, once it says it waits behind the open
+/// question about the coder.
+fn waiting_behind(h: &mut Harness, task: &TaskId) -> TaskRecord {
+    record_when(h, task, &|r| {
+        r.status
+            == TaskStatus::NeedsAttention {
+                reason: blueprints::waiting_words("coder"),
+            }
+    })
+}
+
 fn reads(h: &Harness) -> usize {
     let calls = h.rig.backend.calls().into_iter();
     calls
@@ -434,12 +445,7 @@ fn tasks_of_one_agent_started_together_take_one_answer() {
     let (asker, _, _) = nth_question(&mut h, CODER, 1);
     // The others say why they wait, and hold no question of their own.
     for task in tasks.iter().filter(|task| **task != asker) {
-        let waiting = record_when(&mut h, task, &|r| {
-            r.status
-                == TaskStatus::NeedsAttention {
-                    reason: blueprints::waiting_words("coder"),
-                }
-        });
+        let waiting = waiting_behind(&mut h, task);
         assert!(waiting.run_id.is_none());
     }
     answer(&h, &asker, CODER, TaskAnswer::Allow { note: None });
@@ -459,14 +465,23 @@ fn denying_the_question_hands_it_to_the_next_task_of_the_agent() {
     let (rig, _) = outdated_coder(rig);
     let (mut h, tasks) = started_all(rig, 2);
     let (first, prompt, _) = nth_question(&mut h, CODER, 1);
+    // The other waits behind the question before the first is denied. A
+    // deny that got in first ended the session with nobody behind it, and
+    // the other then read the agent and asked a question of its own with
+    // the same prompt: the test passed without the hand-over (issue #248).
+    let other = tasks.iter().find(|task| **task != first).unwrap().clone();
+    waiting_behind(&mut h, &other);
+    let read = reads(&h);
     answer(&h, &first, CODER, TaskAnswer::Deny { note: None });
     let ended = record_when(&mut h, &first, &|r| r.status.is_terminal());
     assert_eq!(ended.status, TaskStatus::Cancelled);
     notice_with(&mut h, "didn't start");
     let (second, again, _) = nth_question(&mut h, CODER, 2);
-    assert_ne!(second, first);
-    assert!(tasks.contains(&second));
+    assert_eq!(second, other);
     assert_eq!(again, prompt, "the same question");
+    // Handed over, not asked afresh: a task that works the copy out again
+    // reads the agent first, and its question would read the same.
+    assert_eq!(reads(&h), read, "the open question was handed over");
     answer(
         &h,
         &second,
@@ -487,9 +502,7 @@ fn stopping_a_task_queued_behind_the_question_ends_it_there() {
     let (mut h, tasks) = started_all(rig, 2);
     let (asker, _, _) = nth_question(&mut h, CODER, 1);
     let waiter = tasks.iter().find(|task| **task != asker).unwrap().clone();
-    record_when(&mut h, &waiter, &|r| {
-        matches!(r.status, TaskStatus::NeedsAttention { .. })
-    });
+    waiting_behind(&mut h, &waiter);
     h.send(Command::StopTask(waiter.clone()));
     let ended = record_when(&mut h, &waiter, &|r| r.status.is_terminal());
     assert_eq!(ended.status, TaskStatus::Cancelled);
