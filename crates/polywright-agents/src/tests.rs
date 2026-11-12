@@ -1038,8 +1038,11 @@ fn the_project_agent_saves_a_new_item_before_it_is_drawn_and_never_dispatches_a_
     let text = &catalog.project_agent.instructions;
     for phrase in [
         "To make a new item the user names, save it first with save_item (its name and the \
-         fields their words give), then give it as `target` (`sprite/fire-imp`)",
-        "is planned from the saved item, and its dispatch is refused until the item is saved",
+         fields their words give), then give it as `target` (`recipe/lemon-tart`, \
+         `sprite/fire-imp`)",
+        "a part whose spec needs values the item itself holds, such as a tile sheet's tiles \
+         or a sprite's states, is planned from the saved item, and its dispatch is refused \
+         until the item is saved",
         // A kind's file or an item's record is never a specialist's to
         // edit; an item's media still comes from its agent, through
         // `target` ("redraw the forest temple's sheet darker").
