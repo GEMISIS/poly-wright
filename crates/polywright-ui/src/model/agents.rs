@@ -193,10 +193,18 @@ impl Agents {
         self.list = Some(list);
     }
 
-    /// The agent creator proposed `specialist`, after `after` messages.
+    /// The agent creator proposed `specialist`, after `after` messages. The
+    /// worker shows every proposal still waiting each time a conversation
+    /// opens: one the shell already holds keeps its card, its place and
+    /// where the user's decision stands, taking only its design again.
     pub(crate) fn proposed(&mut self, proposal: Proposal) {
-        self.proposals.retain(|known| known.id != proposal.id);
-        self.proposals.push(proposal);
+        match self.proposal(&proposal.id) {
+            Some(known) => {
+                known.specialist = proposal.specialist;
+                known.issues = proposal.issues;
+            }
+            None => self.proposals.push(proposal),
+        }
     }
 
     /// The request `id`, if the shell knows it.

@@ -3,7 +3,10 @@
 //!
 //! A conversation is in one of four places: idle; running a turn; paused on
 //! questions for the user; or waiting on work a call needs before it can go
-//! on (the agent creator's design, or a dispatch held for a model). Every
+//! on (the agent creator's design). A call never waits on the user outside
+//! a question: a proposed agent and a dispatch held for a model answer
+//! their call at once, and what the user does about them later comes as a
+//! message ([`Service::tell_later`]). Every
 //! change of place is decided by [`Service::decide`] under the state lock,
 //! so work that finishes while its turn is still running, or a message that
 //! arrives mid-turn, is picked up exactly once. Turns are one at a time: what
@@ -36,6 +39,7 @@ use crate::calls::Call;
 use crate::context;
 use crate::conversation::{Asked, Purpose, Queued, Turn, new_message, tool_result};
 use crate::service::{Service, State, Target};
+use crate::waiting::news_home;
 
 /// The most tool rounds the Project Agent may take for one message from the
 /// user before it has to stop and check in.
@@ -157,7 +161,7 @@ impl Service {
                 ..new_message(Role::User, MessageContent::Text { text })
             };
             self.post_message(id, conversation, message);
-            conversation.queue.push_back(Queued { text: asked, parts });
+            conversation.queue.push_back(Queued::user(asked, parts));
             self.decide(&mut state, id)
         };
         self.resume(id, next);
@@ -220,9 +224,9 @@ impl Service {
             }
             None => {
                 let prompt = asked.prompt;
-                conversation.queue.push_back(
-                    format!("About your earlier question \"{prompt}\": {choice}").into(),
-                );
+                // The user's own answer, given late.
+                let text = format!("About your earlier question \"{prompt}\": {choice}");
+                conversation.queue.push_back(Queued::user(text, Vec::new()));
                 let next = self.decide(&mut state, id);
                 drop(state);
                 self.resume(id, next);
@@ -389,6 +393,28 @@ impl Service {
         );
     }
 
+    /// Tell the Project Agent `text`, news that comes while nothing waits
+    /// for it (the user's answer to a proposed agent, how a held dispatch
+    /// went), as a message of its own once it is free, in the Project
+    /// Agent's conversation the user has open: never in the setup interview
+    /// or a conversation they left, where a turn would run unseen. It starts
+    /// a turn when none runs, and never answers a question that waits. With
+    /// no such conversation open, it is kept with the project until one
+    /// opens ([`Service::deliver_news`]).
+    pub(crate) fn tell_later(self: &Arc<Self>, text: String) {
+        let next = {
+            let mut state = self.state();
+            let Some(id) = news_home(&state) else {
+                drop(state);
+                return self.hold_news(text);
+            };
+            let conversation = conversation(&mut state, &id);
+            conversation.queue.push_back(Queued::from(text));
+            (id.clone(), self.decide(&mut state, &id))
+        };
+        self.resume(&next.0, next.1);
+    }
+
     /// StopTurn (or Cancel of a turn's activity, which `subject` names): ask
     /// the running turn to stop. Refused when no turn runs there.
     pub(crate) fn stop_turn(&self, id: &ConversationId, subject: Subject) {
@@ -418,7 +444,10 @@ impl Service {
             return None;
         }
         if !conversation.outstanding.is_empty() {
-            let queued = conversation.queue.pop_front()?;
+            // Only the user's own words answer a question: what PolyWright
+            // wrote waits until the questions are answered.
+            let at = conversation.queue.iter().position(|queued| queued.user)?;
+            let queued = conversation.queue.remove(at).expect("found above");
             // Written from another panel, it is a message of its own: the
             // questions stay open, and their answers come later as messages.
             let elsewhere = conversation.written_elsewhere(&queued.text);

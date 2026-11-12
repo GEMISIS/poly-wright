@@ -214,6 +214,10 @@ pub(crate) struct Service {
     /// kept apart from [`State`] for the same reason, and read as the
     /// service starts, never under the state's lock.
     pub(crate) calls: crate::own_calls::Calls,
+    /// What waits on the user (proposed agents, dispatches held for a
+    /// model, news for the Project Agent), kept until it is settled
+    /// ([`crate::waiting`]).
+    pub(crate) kept: crate::waiting::Kept,
     /// The files open in the editor.
     pub(crate) editor: Editor,
     /// The file browser's open folders.
@@ -288,6 +292,7 @@ impl Service {
         *crate::panel_host::lock(&panels.poll) = parts.watch_poll;
         let browser = Browser::new(&parts.project.root, events.clone());
         let calls = crate::own_calls::Calls::new(&parts.project.root);
+        let kept = crate::waiting::Kept::new(&parts.project.root);
         let actions = Actions::new(
             events.clone(),
             runtime.clone(),
@@ -331,6 +336,7 @@ impl Service {
             record: Mutex::new(None),
             unsaved_tasks: Mutex::new(BTreeMap::new()),
             calls,
+            kept,
             editor: Editor::default(),
             browser,
             looks_poll_ms: AtomicU64::new(LOOKS_EVERY_MS),
@@ -492,6 +498,9 @@ impl Service {
             }
             Command::NewConversation => {
                 self.new_conversation(ConversationKind::ProjectAgent);
+                // News kept for a Project Agent conversation reaches this one.
+                self.show_waiting();
+                self.deliver_news();
             }
             Command::SendMessage {
                 conversation,

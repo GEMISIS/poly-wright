@@ -163,6 +163,7 @@ mod tuning;
 mod turn;
 mod version_tools;
 mod versions;
+mod waiting;
 
 pub use bugs::{MAX_ENTRY, read_bundle};
 pub use live_gpu::{LiveGpu, Textures};

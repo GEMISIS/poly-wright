@@ -645,6 +645,53 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
 }
 
 #[test]
+fn a_proposal_shown_again_keeps_its_card_and_where_the_decision_stands() {
+    let mut model = Model::default();
+    model.conversation.opened(
+        conv(),
+        vec![text(Role::User, "hi")],
+        ConversationKind::ProjectAgent,
+    );
+    let shown = |name: &str| Event::SpecialistProposed {
+        proposal: proposal(),
+        specialist: ProjectSpecialist {
+            schema: 1,
+            id: "mesh".to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            read_only: true,
+            focus: None,
+            needs: vec![],
+            regions: Vec::new(),
+            model_reason: String::new(),
+            route: None,
+            graph: serde_json::Value::Null,
+            stages: Vec::new(),
+            roles: Vec::new(),
+            created_at: "2026-10-18T09:00:00Z".parse().expect("time"),
+            consumes: Vec::new(),
+            produces: Vec::new(),
+        },
+        issues: vec![],
+    };
+    model.apply(shown("Mesh"), 0.0);
+    model.agents.proposals[0].state = agents::ProposalState::Accepting;
+    model.conversation.opened(
+        conv(),
+        vec![text(Role::User, "hi"), text(Role::Agent, "ok")],
+        ConversationKind::ProjectAgent,
+    );
+    // The worker shows every proposal still waiting each time a
+    // conversation opens: the same id is one card, as it was.
+    model.apply(shown("Mesh checker"), 1.0);
+    let proposals = &model.agents.proposals;
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(proposals[0].after, 1);
+    assert_eq!(proposals[0].state, agents::ProposalState::Accepting);
+    assert_eq!(proposals[0].specialist.name, "Mesh checker");
+}
+
+#[test]
 fn finding_a_model_tries_a_settings_refusal_again() {
     use polywright_core::capability::{ContentNeed, Direction};
     let mut model = Model::default();

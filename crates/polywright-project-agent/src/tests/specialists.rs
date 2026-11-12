@@ -20,7 +20,7 @@ use serde_json::json;
 use super::kinds::muse;
 use super::routing::*;
 use super::support::*;
-use crate::specialists::{BUILT_IN, NO_PROPOSAL, NOT_READ_ONLY};
+use crate::specialists::{ANSWERED, BUILT_IN, NO_PROPOSAL, NOT_READ_ONLY};
 use crate::turn::STOPPED;
 
 fn guide_me() -> UserSettings {
@@ -261,6 +261,7 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     // Nothing is saved before the user answers.
     h.sync();
     assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
+    h.rig.reasoner.push(reply("Noted."));
     h.send(Command::AcceptSpecialist(proposal.clone()));
     let decision = match h.next("the decision", &|e| matches!(e, Event::DecisionRecorded(_))) {
         Event::DecisionRecorded(record) => record,
@@ -270,9 +271,11 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     assert_eq!(decision.status, DecisionStatus::Accepted);
     let list = agents(&mut h);
     assert_eq!(list[3].route, None);
-    let (text, is_error) = result(&mut h);
-    assert!(!is_error);
-    assert!(text.starts_with("The user accepted it: "), "{text}");
+    let text = later(&mut h, "Noted.");
+    assert!(
+        text.starts_with(&format!("{ANSWERED} The user accepted it: ")),
+        "{text}"
+    );
     assert!(
         text.ends_with(
             "Stage model choices are declared in the blueprint and run in their listed order."
@@ -302,18 +305,19 @@ fn guide_me_proposes_even_a_read_only_design_and_a_decline_says_so() {
     let (proposal, specialist, _) = proposed(&mut h);
     assert!(specialist.read_only);
     assert_eq!(specialist.route, None, "no model reads meshes yet");
+    h.rig.reasoner.push(reply("Noted."));
     h.send(Command::DeclineSpecialist(proposal));
     let decision = match h.next("the decision", &|e| matches!(e, Event::DecisionRecorded(_))) {
         Event::DecisionRecorded(record) => record,
         other => unreachable!("{other:?}"),
     };
     assert_eq!(decision.status, DecisionStatus::Rejected);
-    let (text, is_error) = result(&mut h);
-    assert!(!is_error);
     assert_eq!(
-        text,
-        "The user declined the specialist \"Mesh checker\", so it was not saved. Don't dispatch \
-         it; ask what they want instead."
+        later(&mut h, "Noted."),
+        format!(
+            "{ANSWERED} The user declined the specialist \"Mesh checker\", so it was not saved. \
+             Don't dispatch it; ask what they want instead."
+        )
     );
     assert!(h.rig.store.inner.load_specialists().unwrap().is_empty());
     h.stop();
@@ -500,10 +504,24 @@ fn a_proposal_that_cannot_be_saved_stays_open() {
         "{message}"
     );
     h.rig.store.fail.clear("save_specialist");
+    h.rig.reasoner.push(reply("Noted."));
     h.send(Command::AcceptSpecialist(proposal));
-    let (text, _) = result(&mut h);
-    assert!(text.starts_with("The user accepted it"), "{text}");
+    let text = later(&mut h, "Noted.");
+    assert!(text.contains("The user accepted it"), "{text}");
     h.stop();
+}
+
+/// What the Project Agent was told, as a message of its own, before it
+/// said `text`: the user's answer to a proposal comes this way.
+fn later(h: &mut Harness, text: &str) -> String {
+    h.message(
+        "the reply",
+        &|c| matches!(c, MessageContent::Text { text: t } if t == text),
+    );
+    match last_item(h.rig.reasoner.requests().last().unwrap()) {
+        polywright_backend::TurnItem::User { text, .. } => text,
+        other => panic!("{other:?}"),
+    }
 }
 
 #[test]

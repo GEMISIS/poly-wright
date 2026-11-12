@@ -10,7 +10,11 @@
 //! Agent save a specialist that only reads, as a recorded assumption, but
 //! one that can change files or run commands, or one the backend found
 //! problems with, is always proposed to the user, who accepts or declines
-//! it. The `create_specialist` call waits for that answer.
+//! it. The `create_specialist` call is answered once the design is
+//! proposed, and the user's answer reaches the Project Agent later, as a
+//! message: nothing holds the conversation while they decide. The proposal
+//! is kept with the project until it is answered
+//! ([`crate::waiting`]).
 
 use std::sync::Arc;
 
@@ -43,8 +47,8 @@ use crate::turn::{REVERT_BY_ASKING, STOPPED};
 /// A design waiting for the user to accept or decline it.
 #[derive(Debug, Clone)]
 pub(crate) struct Proposed {
-    /// The create_specialist call that waits, or the proposal that set the
-    /// agent up.
+    /// The create_specialist call that asked for it, or the proposal that
+    /// set the agent up.
     pub(crate) caller: Caller,
     /// What accepting it saves.
     pub(crate) specialist: ProjectSpecialist,
@@ -67,6 +71,10 @@ pub(crate) const RETRY: &str = "Call create_specialist again with a clearer purp
 /// The issue added when a specialist asked to only read can change things.
 pub(crate) const NOT_READ_ONLY: &str =
     "It was asked to only read, but some of its stages can change files or run commands.";
+
+/// How the user's answer to a proposed specialist starts, when it comes to
+/// the Project Agent as a message.
+pub(crate) const ANSWERED: &str = "About the specialist you proposed with create_specialist:";
 
 /// What a command about a proposal that is no longer open is told.
 pub(crate) const NO_PROPOSAL: &str = "That specialist is no longer waiting for an answer.";
@@ -93,8 +101,8 @@ pub(crate) const SETUP: &str = "setup";
 
 impl Service {
     /// create_specialist: run the agent creator as a task. Its design comes
-    /// back to [`Service::designed`], and the call waits until the user has
-    /// answered the proposal.
+    /// back to [`Service::designed`], and the call waits until it is saved
+    /// or proposed to the user.
     pub(crate) fn create_specialist(
         self: &Arc<Self>,
         id: &ConversationId,
@@ -238,6 +246,9 @@ impl Service {
             specialist: specialist.clone(),
             routing,
         };
+        // Kept until it is answered, so a close never throws the design
+        // away ([`crate::waiting`]).
+        self.keep_proposal(&proposal, &proposed);
         self.state().proposals.insert(proposal.clone(), proposed);
         // An agent the project starts with now waits for the user, not for
         // its creator ([`crate::setup_agents`]).
@@ -248,9 +259,29 @@ impl Service {
         // agent creator, or the user is told it failed.
         self.emit(Event::SpecialistProposed {
             proposal,
-            specialist,
+            specialist: specialist.clone(),
             issues: Vec::new(),
         });
+        // The create_specialist call does not wait for the user: its turn
+        // goes on, and their answer comes later as a message
+        // ([`Service::answer_proposal`]). In live run 8 (2026-11-11) the
+        // call waited, so a message sent meanwhile got no turn for 15
+        // minutes, and /stop said nothing was running.
+        if caller.waits() {
+            let output = waiting(&specialist);
+            self.complete(&caller.conversation, &caller.call, output, false);
+        }
+    }
+
+    /// Give the user's answer to a proposal, `output`, to what asked for
+    /// it: setting up, for an agent the project starts with; otherwise the
+    /// Project Agent, as a message of its own ([`Service::tell_later`]),
+    /// since its call was answered when the design was proposed.
+    fn answer_proposal(self: &Arc<Self>, caller: &Caller, output: String) {
+        if let After::Starting(_) = caller.after {
+            return self.answer_design(caller, output, false);
+        }
+        self.tell_later(format!("{ANSWERED} {output}"));
     }
 
     /// AcceptSpecialist: save the proposed specialist, list it, and tell the
@@ -271,12 +302,13 @@ impl Service {
         }
         self.keep_version(&specialist, AgentChange::Designed, "");
         self.state().proposals.remove(proposal);
+        self.forget_proposal(proposal);
         let id = &self.design_home(&self.state(), &proposed.caller);
         self.answered_proposal(id, &specialist, DecisionStatus::Accepted);
         self.emit(Event::Agents(self.agent_summaries()));
         self.offer_panel_update();
         let output = saved(&specialist, &proposed.routing, "The user accepted it");
-        self.answer_design(&proposed.caller, output, false);
+        self.answer_proposal(&proposed.caller, output);
     }
 
     /// DeclineSpecialist: drop the proposal and tell the Project Agent.
@@ -285,6 +317,7 @@ impl Service {
             let subject = Subject::Specialist(proposal.clone());
             return self.refuse_with(NoticeLevel::Warning, subject, NO_PROPOSAL.to_string());
         };
+        self.forget_proposal(proposal);
         let id = &self.design_home(&self.state(), &proposed.caller);
         let specialist = &proposed.specialist;
         self.answered_proposal(id, specialist, DecisionStatus::Rejected);
@@ -299,7 +332,7 @@ impl Service {
              ask what they want instead.",
             specialist.name
         );
-        self.answer_design(&proposed.caller, output, false);
+        self.answer_proposal(&proposed.caller, output);
     }
 
     /// Record the user's answer to a proposed specialist.
@@ -530,10 +563,21 @@ pub(crate) fn user_decision(
 }
 
 /// The create_specialist result once a specialist is saved.
-fn saved(specialist: &ProjectSpecialist, routing: &str, how: &str) -> String {
+pub(crate) fn saved(specialist: &ProjectSpecialist, routing: &str, how: &str) -> String {
     format!(
         "{how}: the specialist \"{}\" is saved for this project. Dispatch it with \
          dispatch_specialist and the id \"{}\". {routing}",
+        specialist.name, specialist.id
+    )
+}
+
+/// The create_specialist result once its design is proposed to the user.
+fn waiting(specialist: &ProjectSpecialist) -> String {
+    format!(
+        "Proposed the specialist \"{}\" (id \"{}\") to the user, who accepts or declines it on \
+         its card. It is not saved yet, so don't dispatch it. Their answer comes to you as a \
+         message: until then, tell them it waits for their answer, and carry on with anything \
+         that doesn't need it.",
         specialist.name, specialist.id
     )
 }

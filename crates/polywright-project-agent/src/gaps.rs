@@ -1034,7 +1034,7 @@ impl Service {
                     .panel_offer
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                offer.designer = task;
+                offer.designer = task.task();
             }
             Err(problem) => self.warn(format!("The panels couldn't be updated: {problem}")),
         }

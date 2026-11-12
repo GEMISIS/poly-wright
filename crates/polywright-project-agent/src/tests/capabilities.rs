@@ -245,9 +245,14 @@ fn a_held_dispatch_runs_once_a_provider_is_connected() {
         .on_models(Ok(Vec::new()))
         .on_models(Ok(vec![mesh_model(true)]));
     let mut h = started(rig);
+    h.rig.reasoner.push(reply("It started."));
     let (request, status) = needed(&mut h);
     assert_eq!(status, CapabilityStatus::Unknown);
-    // Held: nothing runs, and the conversation waits.
+    // Held: nothing runs, and the call hears so at once.
+    assert_eq!(
+        result(&mut h, "Reported.", "d"),
+        (crate::capabilities::held("Make it blue"), false)
+    );
     h.sync();
     assert!(h.rig.backend.started().is_empty());
     h.send(Command::ConnectProvider {
@@ -278,12 +283,14 @@ fn a_held_dispatch_runs_once_a_provider_is_connected() {
         how: api_key(),
         key: Some(Secret::new("sk-acme".to_string())),
     }));
-    // Once it starts, the call hears so and the conversation goes on; the
-    // task's result is its card.
-    let (text, is_error) = result(&mut h, "Reported.", "d");
+    // Once it starts, the Project Agent hears so as a message; the task's
+    // result is its card.
     assert_eq!(
-        (text, is_error),
-        (format!("Started “Make it blue” (task {})", task.0), false)
+        news(&mut h, "It started."),
+        format!(
+            "About “Make it blue”, which waited for a model: Started “Make it blue” (task {})",
+            task.0
+        )
     );
     answer(&h, &task, TaskStatus::Succeeded, "All meshes are closed.");
     h.message("the task's card", &|c| {
@@ -303,25 +310,43 @@ fn a_held_dispatch_that_cannot_start_once_resolved_says_why() {
         .on_models(Ok(vec![mesh_model(true)]));
     rig.lander.fail("open");
     let mut h = started(rig);
+    h.rig.reasoner.push(reply("It couldn't start."));
     let (request, _) = needed(&mut h);
     h.send(Command::ConnectProvider {
         request,
         how: api_key(),
         key: None,
     });
-    let (text, is_error) = result(&mut h, "Reported.", "d");
-    assert!(is_error);
-    assert!(text.starts_with(crate::tasks::NO_COPY), "{text}");
+    let text = news(&mut h, "It couldn't start.");
+    let said = format!(
+        "About “Make it blue”, which waited for a model: {}",
+        crate::tasks::NO_COPY
+    );
+    assert!(text.starts_with(&said), "{text}");
     h.stop();
 }
 
+/// What the Project Agent was told, as a message of its own, before it
+/// said `text`.
+fn news(h: &mut Harness, text: &str) -> String {
+    h.message(
+        "the reply",
+        &|c| matches!(c, MessageContent::Text { text: t } if t == text),
+    );
+    match last_item(h.rig.reasoner.requests().last().unwrap()) {
+        polywright_backend::TurnItem::User { text, .. } => text,
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
-fn a_confirmed_dispatch_is_held_too_and_still_waits_once() {
+fn a_confirmed_dispatch_is_held_too_and_its_call_hears_so() {
     let rig = dispatching().settings(polywright_core::settings::UserSettings {
         autonomy: polywright_core::decision::AutonomyLevel::GuideMe,
         ..Default::default()
     });
     let mut h = started(rig);
+    h.rig.reasoner.push(reply("Told them."));
     let question = h.question();
     let conversation = h.open();
     h.send(Command::AnswerQuestion {
@@ -330,10 +355,18 @@ fn a_confirmed_dispatch_is_held_too_and_still_waits_once() {
         answer: polywright_core::conversation::Answer::Option(0),
     });
     let (request, _) = needed(&mut h);
+    assert_eq!(
+        result(&mut h, "Reported.", "d"),
+        (crate::capabilities::held("Make it blue"), false)
+    );
     h.send(Command::DismissCapability(request));
-    let (text, is_error) = result(&mut h, "Reported.", "d");
-    assert!(is_error);
-    assert!(text.starts_with("Not run: the user dismissed"), "{text}");
+    let text = news(&mut h, "Told them.");
+    assert!(
+        text.starts_with(
+            "About “Make it blue”, which waited for a model: Not run: the user dismissed"
+        ),
+        "{text}"
+    );
     h.stop();
 }
 
@@ -353,6 +386,7 @@ fn a_finding_for_a_dismissed_request_is_only_shown() {
 #[test]
 fn a_dismissed_request_releases_its_dispatch_with_a_notice() {
     let mut h = started(dispatching());
+    h.rig.reasoner.push(reply("Told them."));
     let (request, _) = needed(&mut h);
     h.send(Command::DismissCapability(request.clone()));
     assert_eq!(
@@ -365,10 +399,12 @@ fn a_dismissed_request_releases_its_dispatch_with_a_notice() {
                 .to_string(),
         }
     );
-    let (text, is_error) = result(&mut h, "Reported.", "d");
-    assert!(is_error);
+    let text = news(&mut h, "Told them.");
     assert!(
-        text.starts_with("Not run: the user dismissed the request for a model"),
+        text.starts_with(
+            "About “Make it blue”, which waited for a model: Not run: the user dismissed the \
+             request for a model"
+        ),
         "{text}"
     );
     h.send(Command::DismissCapability(request.clone()));
@@ -584,6 +620,7 @@ fn checking_for_a_sign_in_stops_when_it_is_dismissed_or_after_a_while() {
 #[test]
 fn not_now_to_web_research_releases_the_dispatch() {
     let mut h = started(dispatching());
+    h.rig.reasoner.push(reply("Told them."));
     let (request, _) = needed(&mut h);
     h.send(Command::AllowWebResearch {
         request,
@@ -593,9 +630,9 @@ fn not_now_to_web_research_releases_the_dispatch() {
     let record = decision(&mut h);
     assert_eq!(record.status, DecisionStatus::Rejected);
     assert_eq!(record.door, Door::OneWay);
-    let (text, _) = result(&mut h, "Reported.", "d");
+    let text = news(&mut h, "Told them.");
     assert!(
-        text.starts_with("Not run: the user chose not to search the web"),
+        text.contains("Not run: the user chose not to search the web"),
         "{text}"
     );
     assert!(

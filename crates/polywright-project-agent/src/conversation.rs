@@ -69,26 +69,42 @@ pub(crate) struct Asked {
     pub(crate) from: Option<String>,
 }
 
-/// What the user sent while the loop was busy: what the model is told, and
-/// what was attached to it.
+/// What waits for the loop: the user's words, or what PolyWright writes for
+/// the Project Agent; what the model is told, and what was attached to it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Queued {
     /// The text, marked with where it was asked from.
     pub(crate) text: String,
     /// What was attached, by reference.
     pub(crate) parts: Vec<Part>,
+    /// Whether these are the user's own words (a message, or a late answer
+    /// to a question): only those answer a question that waits. Everything
+    /// PolyWright writes itself (news of a proposal or a held dispatch, a
+    /// repair's report, the explorer's map) is not, and is made with
+    /// [`Queued::from`].
+    pub(crate) user: bool,
 }
 
 impl From<String> for Queued {
+    /// What PolyWright writes for the Project Agent: never the user's words.
     fn from(text: String) -> Self {
         Self {
             text,
-            parts: Vec::new(),
+            ..Self::default()
         }
     }
 }
 
 impl Queued {
+    /// The user's own words, `text`, with what they attached.
+    pub(crate) fn user(text: String, parts: Vec<Part>) -> Self {
+        Self {
+            text,
+            parts,
+            user: true,
+        }
+    }
+
     /// It as the user's item in the model history.
     pub(crate) fn item(self) -> TurnItem {
         TurnItem::User {
@@ -302,8 +318,8 @@ impl Service {
     /// OpenConversation: the open conversation, else the latest saved one,
     /// else a new one, and what the project's own calls have cost, whole,
     /// told once the state's lock is let go. The first time, it also picks
-    /// up the tasks left running when PolyWright last closed. Returns its
-    /// id.
+    /// up the tasks left running when PolyWright last closed, and the
+    /// proposals waiting for the user. Returns its id.
     pub(crate) fn open_conversation(self: &Arc<Self>) -> ConversationId {
         self.resume_tasks();
         let mut state = self.state();
@@ -318,6 +334,11 @@ impl Service {
         };
         self.opened(&state, &id);
         drop(state);
+        // What waits on the user shows each time, once the conversation is
+        // there to anchor it, and news kept for the Project Agent reaches
+        // it ([`crate::waiting`]).
+        self.show_waiting();
+        self.deliver_news();
         self.say_ledger();
         id
     }

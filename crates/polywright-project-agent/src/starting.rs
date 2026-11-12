@@ -406,7 +406,9 @@ impl Service {
     /// for an agent a new project starts with or a part of setting up
     /// started in the interview (the job deriver, beside the scaffolder),
     /// the Project Agent's conversation once the interview has handed over
-    /// to it.
+    /// to it. A proposal kept from before a close may come from a
+    /// conversation that is not open now: its notices are not posted, and
+    /// its news goes where [`Service::tell_later`] says.
     pub(crate) fn design_home(&self, state: &State, caller: &Caller) -> ConversationId {
         let record = self.creation_record();
         let agent = match caller.after {

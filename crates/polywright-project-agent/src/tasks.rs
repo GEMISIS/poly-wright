@@ -50,7 +50,7 @@ use crate::retired::{Again, Retry};
 use crate::service::{Service, Target};
 use crate::spec_first::Refused;
 pub(crate) use crate::task_report::{plural, task_report};
-use crate::task_tools::started;
+use crate::task_tools::Began;
 use crate::turn::{STOPPED, conversation};
 use crate::{context, policy};
 use begin::Begun;
@@ -128,11 +128,12 @@ pub(crate) struct Caller {
 }
 
 impl Caller {
-    /// Whether the call waits for the task's result: the scaffolder's and
-    /// the agent creator's do. The Project Agent's dispatch was told the
-    /// task started, and the conversation went on without it, and the
-    /// proposal's call that sets a new project's agents up was answered
-    /// when setting up began.
+    /// Whether the call waits for the task's result: the scaffolder's, and
+    /// the agent creator's until its design is saved or proposed (never for
+    /// the user's answer to a proposal, which comes later as a message). The
+    /// Project Agent's dispatch was told the task started, and the
+    /// conversation went on without it, and the proposal's call that sets a
+    /// new project's agents up was answered when setting up began.
     pub(crate) fn waits(&self) -> bool {
         !matches!(
             self.after,
@@ -151,7 +152,8 @@ pub(crate) enum After {
     /// the creator interview ends.
     Scaffold(String),
     /// The agent creator's design, for this request: it is checked, routed
-    /// and proposed to the user, and the call waits for their answer.
+    /// and saved or proposed to the user, and the call waits until then;
+    /// the user's answer to a proposal comes later as a message.
     Design(Box<CreateSpecialistArgs>),
     /// The agent creator's design of an agent the accepted proposal sets up
     /// ([`crate::starting`]): checked, routed and proposed like
@@ -238,8 +240,8 @@ impl Service {
             return Ok(None);
         }
         let title = args.title.clone();
-        let task = self.begin_task(id, call, args, None)?;
-        Ok(task.map(|task| started(&title, &task)))
+        let began = self.begin_task(id, call, args, None)?;
+        Ok(Some(began.words(&title)))
     }
 
     /// Whether the turn running in `id` was asked to stop.
@@ -276,31 +278,35 @@ impl Service {
     /// `creator`'s step (the scaffolder's) or is posted as the task's card.
     /// A built-in specialist starts at once. A project specialist with
     /// content needs starts once a model handles them: routed to it when one
-    /// does, or held until the user connects one. Returns the task started,
-    /// or `None` while it is held; when it cannot start, says why.
+    /// does, or held until the user connects one. Returns whether it
+    /// started or is held; when it cannot start, says why.
     pub(crate) fn begin_task(
         self: &Arc<Self>,
         id: &ConversationId,
         call: &str,
         args: DispatchArgs,
         creator: Option<String>,
-    ) -> Result<Option<TaskId>, String> {
+    ) -> Result<Began, String> {
         let after = creator.map_or(After::Report, After::Scaffold);
         if let Some(definition) = self.catalog.specialist(&args.specialist).cloned() {
-            return self.begin_call(id, call, args, after, definition).map(Some);
+            return self
+                .begin_call(id, call, args, after, definition)
+                .map(Began::Started);
         }
         let Some(specialist) = self.project_specialist(&args.specialist) else {
-            return self.begin_installed(id, call, args, after);
+            return self
+                .begin_installed(id, call, args, after)
+                .map(Began::Started);
         };
         match self.ready(&specialist)? {
             Ready::Run(definition) => self
                 .begin_call(id, call, args, after, *definition)
-                .map(Some),
+                .map(Began::Started),
             Ready::Hold(waiting) => {
                 let (need, status) = *waiting;
                 let needs = (need.content(), status);
                 self.hold((id, call), args, after, specialist, needs);
-                Ok(None)
+                Ok(Began::Held)
             }
         }
     }
