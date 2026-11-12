@@ -91,6 +91,9 @@ pub(crate) struct Request {
     /// How the user last asked to connect a service for it, so a sign-in
     /// that failed can be tried again.
     pub(crate) connecting: Option<ConnectHow>,
+    /// Where the worker last said it stands, so a request it shows again
+    /// as it was is told from news.
+    pub(crate) shown: CapabilityStatus,
 }
 
 /// Where a request stands.
@@ -174,23 +177,25 @@ fn step_for(status: CapabilityStatus) -> Step {
 }
 
 impl Agents {
-    /// Every agent, as the worker listed them. A proposal waiting to be
-    /// saved is saved once its specialist is listed; a specialist being
-    /// removed is gone once it is not.
+    /// Every agent, as the worker listed them. A specialist being removed
+    /// is gone once it is not. A proposal is not saved by being listed: a
+    /// redesign keeps its agent's id, so the list held it before the save
+    /// ([`Agents::accepted`]).
     pub(crate) fn listed(&mut self, list: Vec<AgentSummary>) {
-        for proposal in &mut self.proposals {
-            let saved = list
-                .iter()
-                .any(|agent| !agent.built_in && agent.id == proposal.specialist.id);
-            if proposal.state == ProposalState::Accepting && saved {
-                proposal.state = ProposalState::Accepted;
-            }
-        }
         self.removing
             .retain(|id| list.iter().any(|agent| &agent.id == id));
         self.loading = false;
         self.refusal = None;
         self.list = Some(list);
+    }
+
+    /// The worker saved the specialist proposal `id` proposed, as the
+    /// answer to the user's accept: its card folds to "Added".
+    pub(crate) fn accepted(&mut self, id: &SpecialistProposalId) {
+        if let Some(proposal) = self.proposal(id) {
+            proposal.state = ProposalState::Accepted;
+            proposal.refusal = None;
+        }
     }
 
     /// The agent creator proposed `specialist`, after `after` messages. The
@@ -229,8 +234,19 @@ impl Agents {
         status: CapabilityStatus,
         after: usize,
     ) {
-        let step = step_for(status);
+        // The worker shows every request still open again each time a
+        // conversation opens: one shown as it was keeps where the user's
+        // answer stands.
+        if let Some(request) = self.request(&id)
+            && request.shown == status
+            && request.needs == needs
+            && request.for_what == for_what
+        {
+            return;
+        }
+        let step = step_for(status.clone());
         if let Some(request) = self.request(&id) {
+            request.shown = status;
             request.step = step;
             request.needs = needs;
             request.for_what = for_what;
@@ -249,6 +265,7 @@ impl Agents {
             closed: None,
             refusal: None,
             connecting: None,
+            shown: status,
         });
     }
 

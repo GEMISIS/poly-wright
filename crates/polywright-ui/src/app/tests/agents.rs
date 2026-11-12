@@ -457,7 +457,13 @@ fn accepting_waits_for_the_save_then_folds_and_links_to_the_agents() {
     rig.commands();
     assert!(!rig.has_label("Couldn’t save the specialist."));
 
+    // A list that holds its agent (a redesign keeps the id) is no answer.
     rig.emit(Event::Agents(vec![agent("mesh-checker", "Mesh checker")]));
+    rig.harness.run();
+    assert!(!rig.has_label("Added Mesh checker to this project’s agents."));
+    rig.emit(Event::SpecialistAccepted {
+        proposal: proposal(),
+    });
     rig.harness.run();
     assert!(rig.has_label("Added Mesh checker to this project’s agents."));
     // What was saved stays a click away.

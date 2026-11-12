@@ -18,6 +18,10 @@
 //! - `/decline [N]` says no to what the request asks; `/dismiss [N]` drops
 //!   it. Either way, a dispatch it held does not run.
 //!
+//! An agent the agent creator proposes for the user's OK is numbered from
+//! the same count and answered the same way ([`Requests::proposed`]): `/accept [N]`
+//! adds it, `/decline [N]` or `/dismiss [N]` does not.
+//!
 //! Every command that sends an answer says so on one line, before what
 //! the service makes of it ([`Act::Send`]): a decline or a dismissal is
 //! otherwise silent.
@@ -30,12 +34,14 @@
 //! while its answer, the web search or a sign-in is under way, the wait
 //! goes on.
 
+mod proposals;
+
 use std::collections::BTreeMap;
 
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelRoute, ProviderOffer, ScoutFinding,
 };
-use polywright_core::{CapabilityRequestId, Command, Secret};
+use polywright_core::{CapabilityRequestId, Command, CreationStep, Secret, SpecialistProposalId};
 
 /// What a command about a request that is no longer open says.
 pub const NOT_OPEN: &str = "That model request is no longer open; /requests lists them.\n";
@@ -46,7 +52,7 @@ pub const KEY_FROM_TERMINAL: &str = "A key typed here would be echoed, so it is 
      command, or connect the provider in the window.\n";
 
 /// What `/requests` says when there are none.
-pub const NO_REQUESTS: &str = "No model requests are open.\n";
+pub const NO_REQUESTS: &str = "No model requests or agent proposals are open.\n";
 
 /// Where a request stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,7 +95,18 @@ struct Open {
     /// Where it stood when the user's answer was sent, until the service
     /// answers; a refusal goes back to it.
     before: Option<Step>,
+    /// The step of setting up it holds, if any.
+    holds: Option<CreationStep>,
 }
+
+/// A request as the service last showed it: what it is for, its needs,
+/// where it stood, and the step it holds.
+type Shown = (
+    String,
+    Vec<ContentNeed>,
+    CapabilityStatus,
+    Option<CreationStep>,
+);
 
 /// What a key read from the next line is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,33 +137,77 @@ pub enum Act {
     Key(KeyFor, String),
 }
 
-/// The open requests, by number.
+/// The open requests and agent proposals, by number.
 #[derive(Debug, Default)]
 pub struct Requests {
     open: BTreeMap<usize, Open>,
     numbers: BTreeMap<CapabilityRequestId, usize>,
+    /// The proposed agents, by the same count of numbers.
+    proposals: BTreeMap<usize, proposals::Proposal>,
+    proposal_numbers: BTreeMap<SpecialistProposalId, usize>,
+    /// The last number given, to a request or a proposal.
+    given: usize,
+    /// Each request as the service last showed it, so a repeat is told
+    /// from news.
+    shown: BTreeMap<CapabilityRequestId, Shown>,
 }
 
 impl Requests {
-    /// Whether a request waits for the user's answer.
+    /// Whether a request or a proposal waits for the user's answer.
     pub fn need_user(&self) -> bool {
-        self.open
-            .values()
-            .any(|open| idle(open) && open.step.asks())
+        self.proposals_wait() || self.open.values().any(asks_now)
     }
 
-    /// Whether an answer, a web search or a sign-in is under way.
+    /// The steps of setting up that requests waiting for the user's
+    /// answer hold.
+    pub fn held_steps(&self) -> Vec<CreationStep> {
+        let asking = self.open.values().filter(|open| asks_now(open));
+        asking.filter_map(|open| open.holds).collect()
+    }
+
+    /// What waits for the user's answer, a phrase each, in number order:
+    /// "Game Coder (agent proposal 1)", "model request 2 (for Composer)".
+    pub fn waiting(&self) -> Vec<String> {
+        let mut waiting: BTreeMap<usize, String> = self.proposals_waiting().collect();
+        for open in self.open.values().filter(|open| asks_now(open)) {
+            let for_what = match open.for_what.as_str() {
+                "" => String::new(),
+                name => format!(" (for {name})"),
+            };
+            waiting.insert(
+                open.number,
+                format!("model request {}{for_what}", open.number),
+            );
+        }
+        waiting.into_values().collect()
+    }
+
+    /// Whether an answer, a web search, a sign-in or saving an accepted
+    /// agent is under way.
     pub fn busy(&self) -> bool {
-        self.open.values().any(|open| {
-            open.before.is_some()
-                || matches!(open.step, Step::Scouting | Step::Found | Step::SignIn)
-        })
+        self.proposals_busy()
+            || self.open.values().any(|open| {
+                open.before.is_some()
+                    || matches!(open.step, Step::Scouting | Step::Found | Step::SignIn)
+            })
+    }
+
+    /// The next number.
+    fn give_number(&mut self) -> usize {
+        self.given += 1;
+        self.given
     }
 
     /// The number of request `id`, given it now if it has none.
     fn number(&mut self, id: &CapabilityRequestId) -> usize {
-        let next = self.numbers.len() + 1;
-        *self.numbers.entry(id.clone()).or_insert(next)
+        match self.numbers.get(id) {
+            Some(&number) => number,
+            None => {
+                let number = self.give_number();
+                self.numbers.insert(id.clone(), number);
+                number
+            }
+        }
     }
 
     fn open_mut(&mut self, id: &CapabilityRequestId) -> Option<&mut Open> {
@@ -154,7 +215,8 @@ impl Requests {
         self.open.get_mut(number)
     }
 
-    /// Where a request stands now: what to print.
+    /// Where a request that holds no step of setting up stands now: what
+    /// to print ([`Requests::needed_holding`]).
     pub fn needed(
         &mut self,
         id: CapabilityRequestId,
@@ -162,6 +224,19 @@ impl Requests {
         needs: Vec<ContentNeed>,
         status: CapabilityStatus,
     ) -> String {
+        self.needed_holding(id, (for_what, needs, status, None))
+    }
+
+    /// Where request `id` stands now, as the service shows it (`shown`):
+    /// what to print. The service shows every request still open again
+    /// each time a conversation opens: one shown just as it was prints
+    /// nothing and keeps its number and any answer under way.
+    pub fn needed_holding(&mut self, id: CapabilityRequestId, shown: Shown) -> String {
+        if self.shown.get(&id) == Some(&shown) {
+            return String::new();
+        }
+        self.shown.insert(id.clone(), shown.clone());
+        let (for_what, needs, status, holds) = shown;
         let number = self.number(&id);
         let serves = self
             .open
@@ -176,6 +251,7 @@ impl Requests {
             step: Step::Research { searched: false },
             serves,
             before: None,
+            holds,
         };
         let mut text = header(&open);
         match status {
@@ -282,15 +358,24 @@ impl Requests {
         }
     }
 
-    /// `/requests`.
+    /// `/requests`: the open requests and the proposals, in number order.
     pub fn list(&self) -> String {
-        if self.open.is_empty() {
+        let mut listed: BTreeMap<usize, String> = self
+            .open
+            .values()
+            .map(|open| (open.number, format!("{}{}", header(open), choices(open))))
+            .collect();
+        listed.extend(self.proposals_listed());
+        if listed.is_empty() {
             return NO_REQUESTS.to_string();
         }
-        self.open
-            .values()
-            .map(|open| format!("{}{}", header(open), choices(open)))
-            .collect()
+        listed.into_values().collect()
+    }
+
+    /// The latest request that `fits`, by number.
+    fn latest(&self, fits: fn(&Open) -> bool) -> Option<usize> {
+        let mut fitting = self.open.values().filter(|open| fits(open));
+        fitting.next_back().map(|open| open.number)
     }
 
     /// The request numbered `number`, or else the latest that `fits`.
@@ -400,10 +485,14 @@ impl Requests {
         }
     }
 
-    /// `/decline [N]`: no to the web search, no to the script, or no to the
-    /// provider offered.
+    /// `/decline [N]`: no to the web search, no to the script, no to the
+    /// provider offered, or no to the agent proposed.
     pub fn decline(&mut self, number: Option<usize>) -> Act {
         let fits = |open: &Open| idle(open) && open.step.asks();
+        let latest = self.latest(fits);
+        if let Some(act) = self.decline_proposal(number, latest, "/decline") {
+            return act;
+        }
         let open = match self.target(number, fits, "/decline") {
             Ok(open) => open,
             Err(why) => return Act::Say(why),
@@ -436,8 +525,13 @@ impl Requests {
         Act::Send(vec![command], closed(number, &what))
     }
 
-    /// `/dismiss [N]`: drop the request, whatever it waits for.
+    /// `/dismiss [N]`: drop the request, whatever it waits for; a proposed
+    /// agent is declined.
     pub fn dismiss(&mut self, number: Option<usize>) -> Act {
+        let latest = self.latest(|_| true);
+        if let Some(act) = self.decline_proposal(number, latest, "/dismiss") {
+            return act;
+        }
         let open = match self.target(number, |_| true, "/dismiss") {
             Ok(open) => open,
             Err(why) => return Act::Say(why),
@@ -498,6 +592,11 @@ impl Requests {
 /// Whether no answer to `open` is under way.
 fn idle(open: &Open) -> bool {
     open.before.is_none()
+}
+
+/// Whether `open` asks something of the user now.
+fn asks_now(open: &Open) -> bool {
+    idle(open) && open.step.asks()
 }
 
 /// The line confirming an answer to request `number`: `what` it does.

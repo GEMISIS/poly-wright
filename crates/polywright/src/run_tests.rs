@@ -106,6 +106,8 @@ struct Seams {
     stdin: &'static [u8],
     /// Whether stdin is a terminal.
     terminal: bool,
+    /// Whether stdout is a terminal.
+    out_terminal: bool,
     /// Whether any of the standard streams is a terminal: false when
     /// Finder, the Start Menu or a desktop entry started PolyWright.
     from_terminal: bool,
@@ -127,6 +129,7 @@ impl Default for Seams {
             recents_fail: false,
             stdin: b"",
             terminal: false,
+            out_terminal: true,
             from_terminal: true,
             service: FakeService::silent(Vec::new()),
             dirs: BaseDirs::default(),
@@ -243,6 +246,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             err: &mut err,
             stdin: Box::new(seams.stdin),
             stdin_is_terminal: seams.terminal,
+            stdout_is_terminal: seams.out_terminal,
             from_terminal: seams.from_terminal,
             env,
             dirs: seams.dirs.clone(),
@@ -885,6 +889,142 @@ fn chat_fails_when_the_service_stops() {
     );
 }
 
+/// A service whose reply streams in pieces, as run 8's did.
+fn streaming() -> FakeService {
+    let conversation = || ConversationId("conv_1".to_string());
+    let turn = || polywright_core::TurnId("turn_1".to_string());
+    FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                kind: ConversationKind::ProjectAgent,
+            }],
+            Command::SendMessage { .. } => {
+                let mut events = vec![Event::TurnStarted {
+                    conversation: conversation(),
+                    turn: turn(),
+                }];
+                events.extend(["Created", " **Forest", " Temple**", "."].map(|piece| {
+                    Event::ReplyDelta {
+                        conversation: conversation(),
+                        turn: turn(),
+                        text: piece.to_string(),
+                    }
+                }));
+                events.push(Event::TurnFinished {
+                    conversation: conversation(),
+                    turn: turn(),
+                });
+                events
+            }
+            _ => Vec::new(),
+        },
+        Vec::new(),
+    )
+}
+
+#[test]
+fn chat_and_new_cli_log_to_the_profile_s_file_with_or_without_a_terminal() {
+    // In run 8 `new --cli` logged to the file and `chat` to stderr, among
+    // what the user reads: one rule now, the file, for both, beside the
+    // window's own.
+    let file = LogTarget::File(PathBuf::from("/logs/polywright-chat.log"));
+    for from_terminal in [true, false] {
+        let temp = TempProject::named("demo");
+        let seams = Seams {
+            from_terminal,
+            service: conversing(),
+            ..Seams::default()
+        };
+        let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+        assert_eq!(outcome.targets, std::slice::from_ref(&file), "chat");
+        assert_eq!(outcome.err, "", "nothing is logged on stderr");
+
+        let dir = temp.path().join("fresh");
+        let seams = Seams {
+            from_terminal,
+            service: creating(),
+            ..Seams::default()
+        };
+        let outcome = run_with(
+            &["new", path_arg(&dir), "--cli"],
+            &FakeEnv::default(),
+            seams,
+        );
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+        assert_eq!(outcome.targets, std::slice::from_ref(&file), "new --cli");
+    }
+    // With no log file on the system, a conversation logs on stderr.
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        log_file: None,
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
+    assert_eq!(outcome.targets, [LogTarget::Stderr]);
+    // Other commands keep logging on stderr.
+    assert_eq!(run(&["info"]).targets, [LogTarget::Stderr]);
+}
+
+#[test]
+fn a_conversation_asked_for_a_log_says_where_it_goes() {
+    // `--log debug` on a chat printed nothing anywhere the user looked.
+    let temp = TempProject::named("demo");
+    let seams = Seams {
+        service: conversing(),
+        ..Seams::default()
+    };
+    let list = ["chat", path_arg(temp.path()), "--log", "debug"];
+    let outcome = run_with(&list, &FakeEnv::default(), seams);
+    assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+    assert_eq!(outcome.err, "log: /logs/polywright-chat.log\n");
+    // POLYWRIGHT_LOG asks the same way.
+    let env = FakeEnv {
+        log: Some("info".to_string()),
+        ..FakeEnv::default()
+    };
+    let seams = Seams {
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&["chat", path_arg(temp.path())], &env, seams);
+    assert_eq!(outcome.err, "log: /logs/polywright-chat.log\n");
+    // Logging to stderr already, it says nothing more.
+    let seams = Seams {
+        log_file: None,
+        service: conversing(),
+        ..Seams::default()
+    };
+    let outcome = run_with(&list, &FakeEnv::default(), seams);
+    assert_eq!(outcome.err, "");
+}
+
+#[test]
+fn chat_into_a_pipe_prints_a_reply_whole_and_into_a_terminal_streams_it() {
+    for out_terminal in [false, true] {
+        let temp = TempProject::named("demo");
+        let seams = Seams {
+            stdin: b"hello\n/quit\n",
+            out_terminal,
+            service: streaming(),
+            ..Seams::default()
+        };
+        let outcome = run_with(&["chat", path_arg(temp.path())], &FakeEnv::default(), seams);
+        assert_eq!(outcome.code, EXIT_OK, "{}", outcome.err);
+        assert!(
+            outcome
+                .out
+                .contains("agent: Created **Forest Temple**.\nyou> "),
+            "{}",
+            outcome.out
+        );
+    }
+}
+
 #[test]
 fn setup_json_prints_the_service_report() {
     let temp = TempProject::named("demo");
@@ -1202,6 +1342,7 @@ fn setting_up() -> FakeService {
                         purpose: Some("music".to_string()),
                     }],
                     status: CapabilityStatus::Unknown,
+                    holds: None,
                 },
             ],
             Command::AllowWebResearch { .. } => vec![Event::ScoutStarted {

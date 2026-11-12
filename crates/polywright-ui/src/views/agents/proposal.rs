@@ -22,9 +22,10 @@
 //! as after declining, the card folds to one line, and an accepted one keeps
 //! its Details.
 
+pub mod text;
+
 use eframe::egui::{self, Ui};
 use polywright_core::Command;
-use polywright_core::specialist::stage_models;
 
 use super::{FACT_LABEL, fact, folded, words};
 use crate::icons::{self, Icon};
@@ -35,16 +36,14 @@ use crate::views::messages::{icon_tile, refusal, trailing};
 use crate::views::task_card::{TILE, indented};
 use crate::views::{Out, Page, UiState};
 use crate::widgets::{Button, Size, disclosure, tag};
-
-/// What the card's label says.
-pub(crate) const LABEL: &str = "New specialist";
+pub(crate) use text::{LABEL, SAVING};
 
 /// Draw the card for `proposal`.
 pub(crate) fn show(ui: &mut Ui, proposal: &Proposal, ui_state: &mut UiState, out: &mut Out<'_>) {
     let name = &proposal.specialist.name;
     match proposal.state {
         ProposalState::Accepted => {
-            let text = format!("Added {name} to this project’s agents.");
+            let text = text::added(name);
             if folded(ui, Icon::Check, Tone::Success, &text, Some("View agents")) {
                 ui_state.page = Page::Agents;
                 out.outbox.push(Command::LoadAgents);
@@ -54,7 +53,7 @@ pub(crate) fn show(ui: &mut Ui, proposal: &Proposal, ui_state: &mut UiState, out
             });
         }
         ProposalState::Declined => {
-            let text = format!("Declined the {name} specialist.");
+            let text = text::declined(name);
             folded(ui, Icon::Close, Tone::Neutral, &text, None);
         }
         ProposalState::Open | ProposalState::Accepting => {
@@ -75,11 +74,11 @@ fn contents(ui: &mut Ui, proposal: &Proposal, out: &mut Out<'_>) {
             ui.horizontal(|ui| {
                 ui.label(Text::Label.color(LABEL, p.text_tertiary));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if specialist.read_only {
-                        tag(ui, "read-only", Tone::Neutral);
-                    } else {
-                        tag(ui, "changes files", Tone::Info);
-                    }
+                    let tone = match specialist.read_only {
+                        true => Tone::Neutral,
+                        false => Tone::Info,
+                    };
+                    tag(ui, text::tag(specialist.read_only), tone);
                 });
             });
             ui.label(Text::Headline.color(&specialist.name, p.text));
@@ -92,16 +91,10 @@ fn contents(ui: &mut Ui, proposal: &Proposal, out: &mut Out<'_>) {
     indented(ui, &mut |ui| {
         ui.add_space(space::S8);
         ui.spacing_mut().item_spacing.y = space::S4;
-        fact(ui, "Can", &words::abilities(&specialist.graph));
-        if !specialist.needs.is_empty() {
-            let needs: Vec<String> = specialist.needs.iter().map(words::need_phrase).collect();
-            fact(ui, "Works with", &needs.join(" · "));
+        for (label, value) in text::facts(specialist) {
+            fact(ui, label, &value);
         }
-        if !specialist.consumes.is_empty() || !specialist.produces.is_empty() {
-            fact(ui, "Consumes", &words::kinds_phrase(&specialist.consumes));
-            fact(ui, "Produces", &words::kinds_phrase(&specialist.produces));
-        }
-        models(ui, proposal);
+        reason(ui, proposal);
         ui.add_space(space::S4);
         if !proposal.issues.is_empty() {
             issues_line(ui, proposal.issues.len());
@@ -140,24 +133,10 @@ fn contents(ui: &mut Ui, proposal: &Proposal, out: &mut Out<'_>) {
     });
 }
 
-/// The models each stage runs on, and why any runs on another than the
-/// role lists; a design that names none per stage shows its route, or the
-/// user's default.
-fn models(ui: &mut Ui, proposal: &Proposal) {
+/// Why any stage runs on another model than the role lists, under the
+/// models ([`text::facts`]).
+fn reason(ui: &mut Ui, proposal: &Proposal) {
     let specialist = &proposal.specialist;
-    let named = stage_models(&specialist.graph)
-        .iter()
-        .any(|stage| !stage.models.is_empty());
-    if !named {
-        let model = specialist
-            .route
-            .as_ref()
-            .map_or_else(|| "Your default model".to_string(), words::route_text);
-        fact(ui, "Model", &model);
-    } else {
-        let stages = words::stage_lines(&specialist.graph);
-        fact(ui, "Models", &stages.join("\n"));
-    }
     if !specialist.model_reason.is_empty() {
         let p = colors(ui);
         let reason = Text::Caption.color(&specialist.model_reason, p.text_secondary);
@@ -168,16 +147,10 @@ fn models(ui: &mut Ui, proposal: &Proposal) {
     }
 }
 
-/// What the card says while an accepted specialist is being saved.
-pub(crate) const SAVING: &str = "Saving it with the project…";
-
 /// The warning that validation found something.
 fn issues_line(ui: &mut Ui, count: usize) {
     let p = colors(ui);
-    let text = match count {
-        1 => "Validation found 1 issue. Read it in Details before you accept.".to_string(),
-        many => format!("Validation found {many} issues. Read them in Details before you accept."),
-    };
+    let text = text::issues_warning(count);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::S8;
         let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::hover());
@@ -238,8 +211,7 @@ fn details(ui: &mut Ui, proposal: &Proposal) {
     }
     if !proposal.issues.is_empty() {
         ui.add_space(space::S8);
-        let heading = "Leviath’s check of its graph found:";
-        ui.label(Text::Caption.color(heading, p.text_tertiary));
+        ui.label(Text::Caption.color(text::ISSUES_HEADING, p.text_tertiary));
         for issue in &proposal.issues {
             let line = Text::Mono.color(format!("• {issue}"), p.tone(Tone::Warning));
             ui.add(egui::Label::new(line).wrap());

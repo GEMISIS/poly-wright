@@ -78,8 +78,9 @@ const NEW_HELP: &str = "\
 With --cli, the interview runs in this terminal and reads its answers from
 stdin, so it can be scripted. It takes the commands `polywright chat` does
 (`polywright chat --help` lists them), among them those that answer a model
-request a setup step is waiting on:
-  /requests                 list the open model requests
+request or an agent proposal a setup step is waiting on:
+  /requests                 list the open model requests and agent proposals
+  /accept [N]               add the agent proposal N offers
   /research [N] [key]       let PolyWright search the web for a model (a
                             one-way door); key reads a Brave Search key from
                             the next line
@@ -90,7 +91,8 @@ request a setup step is waiting on:
                             run, or refuse, the provider script found (a
                             one-way door), with its key from the next line
   /decline [N]  /dismiss [N]
-                            say no to what it asks, or drop it
+                            say no to what it asks, or drop it (a proposed
+                            agent isn't added either way)
 Keys are read only from piped input, never the terminal. Each setup step
 prints as it moves on, and a summary once setting up is over. Then a blank
 line, /quit or the end of the input leaves, and a message keeps going with the

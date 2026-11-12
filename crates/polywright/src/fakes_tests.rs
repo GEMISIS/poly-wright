@@ -326,3 +326,50 @@ pub(crate) fn record(id: &str, status: TaskStatus, disposition: TaskDisposition)
         never_launched: false,
     }
 }
+
+/// An agent the agent creator designed: `name`, which changes files, with
+/// a plan stage and a build stage that each name a model, and one kind it
+/// produces.
+pub(crate) fn specialist(id: &str, name: &str) -> polywright_core::specialist::ProjectSpecialist {
+    let graph = serde_json::json!({
+        "entry": "plan",
+        "stages": [
+            {"name": "plan", "tools": ["read_file"], "model": {"models": [{"model": "muse-spark-1.3"}]}},
+            {"name": "build", "tools": ["write_file"], "model": {"models": [{"model": "coder-2"}]}},
+        ],
+    });
+    polywright_core::specialist::ProjectSpecialist {
+        schema: polywright_core::specialist::SPECIALIST_SCHEMA,
+        id: id.to_string(),
+        name: name.to_string(),
+        description: format!("{name} works on the game."),
+        read_only: false,
+        focus: None,
+        needs: Vec::new(),
+        consumes: Vec::new(),
+        produces: serde_json::from_value(serde_json::json!([{"kind": "level"}])).unwrap(),
+        regions: Vec::new(),
+        route: None,
+        model_reason: String::new(),
+        graph,
+        stages: Vec::new(),
+        roles: Vec::new(),
+        created_at: serde_json::from_value(serde_json::json!("2026-10-18T09:00:00Z")).unwrap(),
+    }
+}
+
+/// The Agents list's row for agent `id`.
+pub(crate) fn agent(id: &str, built_in: bool) -> polywright_core::specialist::AgentSummary {
+    polywright_core::specialist::AgentSummary {
+        id: id.to_string(),
+        name: id.to_string(),
+        description: String::new(),
+        built_in,
+        read_only: false,
+        needs: Vec::new(),
+        route: None,
+        status: None,
+        stages: Vec::new(),
+        installed: None,
+    }
+}

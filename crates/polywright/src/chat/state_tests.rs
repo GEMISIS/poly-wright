@@ -1525,6 +1525,7 @@ fn unknown(request: &str) -> Event {
             purpose: Some("music".to_string()),
         }],
         status: polywright_core::capability::CapabilityStatus::Unknown,
+        holds: None,
     }
 }
 
@@ -1540,6 +1541,9 @@ fn a_model_request_prints_its_choices_and_needs_the_user() {
     state.apply(opened(Vec::new(), true));
     state.expect(Wait::Turn);
     state.apply(step(CreationStep::Jobs, StepState::Running));
+    assert!(!state.done());
+    // The interview's turn ends; setting up goes on.
+    state.apply(finished());
     assert!(!state.done());
     let text = state.apply(unknown("cap_1"));
     assert!(
@@ -1657,6 +1661,7 @@ fn a_key_is_read_from_the_line_after_the_command() {
         status: polywright_core::capability::CapabilityStatus::NeedsProvider {
             offer: offer.clone(),
         },
+        holds: None,
     });
     let ask = state.plan(Input::Connect(None));
     assert_eq!(
@@ -2039,4 +2044,449 @@ fn an_approval_is_printed_once() {
     let mut state = open();
     let text = state.apply(Event::TaskUpdated(Box::new(waiting)));
     assert!(text.contains("needs attention: shell: npm test"), "{text}");
+}
+
+fn proposed(n: &str, id: &str, name: &str) -> Event {
+    Event::SpecialistProposed {
+        proposal: polywright_core::SpecialistProposalId(format!("prop_{n}")),
+        specialist: crate::fakes::specialist(id, name),
+        issues: Vec::new(),
+    }
+}
+
+/// Setup's standing as run 8 printed it.
+fn agents_standing(detail: &str) -> Event {
+    Event::CreationProgress(polywright_core::CreationProgress {
+        step: CreationStep::Agents,
+        state: StepState::Done,
+        detail: Some(detail.to_string()),
+        retries: Vec::new(),
+    })
+}
+
+#[test]
+fn setup_s_proposals_print_end_the_wait_and_are_answered_here() {
+    // Run 8: setup designed four agents that change files, proposed each
+    // for the user's OK, and the chat printed nothing and could not answer.
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), true));
+    state.apply(step(CreationStep::Agents, StepState::Running));
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "setting up holds the wait");
+    let shown = state.apply(proposed("1", "game-coder", "Game Coder"));
+    assert!(
+        shown.starts_with(
+            "agent proposal 1: New specialist: Game Coder (changes files), waiting for your OK\n"
+        ),
+        "{shown}"
+    );
+    assert!(shown.ends_with("/decline 1 doesn't.\n"), "{shown}");
+    assert!(state.done(), "the user is needed");
+    let shown = state.apply(proposed("2", "level-designer", "Level Designer"));
+    assert!(shown.starts_with("agent proposal 2: "), "{shown}");
+
+    // The standing names them; the chat says how to give the OK.
+    let standing = state.apply(agents_standing(
+        "3 of 7 made; waiting for your OK: Game Coder, Level Designer",
+    ));
+    assert_eq!(
+        standing,
+        "setup: Agents: done (3 of 7 made; waiting for your OK: Game Coder, Level Designer)\n  \
+         Waiting for your OK: Game Coder (agent proposal 1), Level Designer (agent proposal 2). \
+         /accept N adds one and /decline N doesn't; /requests shows them again.\n"
+    );
+    // The same standing again says nothing, the hint included.
+    let again = state.apply(agents_standing(
+        "3 of 7 made; waiting for your OK: Game Coder, Level Designer",
+    ));
+    assert_eq!(again, "");
+
+    // Each is answered alone, in any order.
+    let Plan::SendAll {
+        said,
+        commands,
+        wait,
+    } = state.plan(Input::Accept(Some(1)))
+    else {
+        panic!("expected commands");
+    };
+    assert_eq!(said, "agent proposal 1: adding Game Coder.\n");
+    let one = polywright_core::SpecialistProposalId("prop_1".to_string());
+    assert_eq!(commands, [Command::AcceptSpecialist(one.clone())]);
+    assert_eq!(wait, Wait::Settle);
+    let Plan::SendAll { commands, .. } = state.plan(Input::Decline(None)) else {
+        panic!("expected commands");
+    };
+    let two = polywright_core::SpecialistProposalId("prop_2".to_string());
+    assert_eq!(commands, [Command::DeclineSpecialist(two)]);
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "the accepted one is being saved");
+    // The agent list is no answer: a redesign keeps the agent's id.
+    let listed = state.apply(Event::Agents(vec![crate::fakes::agent(
+        "game-coder",
+        false,
+    )]));
+    assert_eq!(listed, "");
+    assert!(!state.done(), "still being saved");
+    let added = state.apply(Event::SpecialistAccepted {
+        proposal: one.clone(),
+    });
+    assert_eq!(
+        added,
+        "agent proposal 1: Added Game Coder to this project’s agents.\n"
+    );
+    // With none waiting, the standing is as it was.
+    let standing = state.apply(agents_standing("4 of 7 made"));
+    assert_eq!(standing, "setup: Agents: done (4 of 7 made)\n");
+    assert_eq!(
+        state.plan(Input::Requests),
+        Plan::Say(super::super::capability::NO_REQUESTS.to_string())
+    );
+}
+
+fn agents_designing(detail: &str) -> Event {
+    Event::CreationProgress(polywright_core::CreationProgress {
+        step: CreationStep::Agents,
+        state: StepState::Running,
+        detail: Some(detail.to_string()),
+        retries: Vec::new(),
+    })
+}
+
+#[test]
+fn at_the_end_of_the_input_setting_up_is_waited_for_while_it_still_moves() {
+    // Run 8's shape: the first proposal ended the wait at the end of the
+    // input, and the process left while three agents were still designed.
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), true));
+    state.apply(agents_designing("0 of 4 made; still designing B, C, D"));
+    state.input_over = true;
+    state.expect(Wait::Settle);
+    state.apply(proposed("1", "game-coder", "Game Coder"));
+    assert!(!state.done(), "agents are still being designed");
+    state.apply(agents_standing(
+        "0 of 4 made; waiting for your OK: Game Coder, B, C, D",
+    ));
+    assert!(state.done(), "everything left waits on the user");
+    assert_eq!(
+        state.left_waiting(),
+        "Setting up waits for you: Game Coder (agent proposal 1). `polywright chat` in this \
+         project shows them again to be answered.\n"
+    );
+    // A model request waiting while a step runs it doesn't hold: the
+    // step still moves, so the wait goes on, and the chat says what for.
+    let mut state = ChatState::default();
+    state.apply(opened(Vec::new(), true));
+    state.apply(agents_designing("still designing B"));
+    state.apply(step(CreationStep::Jobs, StepState::Running));
+    state.input_over = true;
+    state.expect(Wait::Settle);
+    let needed = |n: &str, for_what: &str, holds| Event::CapabilityNeeded {
+        request: polywright_core::CapabilityRequestId(format!("cap_{n}")),
+        for_what: for_what.to_string(),
+        needs: Vec::new(),
+        status: polywright_core::capability::CapabilityStatus::Unknown,
+        holds,
+    };
+    state.apply(needed("1", "Composer", Some(CreationStep::Jobs)));
+    assert!(!state.done(), "the Agents step still moves");
+    assert_eq!(
+        state.going_on(),
+        "The input has ended: waiting while setting up goes on (Agents).\n"
+    );
+    // The step it holds, and the one left, now both wait on the user.
+    state.apply(needed("2", "", Some(CreationStep::Agents)));
+    assert!(state.done(), "every running step is held on the user");
+    assert_eq!(state.going_on(), "");
+    // Shown again as it was, a request changes nothing and prints nothing.
+    assert_eq!(
+        state.apply(needed("1", "Composer", Some(CreationStep::Jobs))),
+        ""
+    );
+    assert!(state.done());
+    assert!(
+        state.left_waiting().starts_with(
+            "Setting up waits for you: model request 1 (for Composer), model request 2."
+        ),
+        "{}",
+        state.left_waiting()
+    );
+    // Once setting up is over, nothing is left to say.
+    state.apply(Event::CreationFinished {
+        conversation: conversation(),
+        made: Vec::new(),
+    });
+    assert_eq!(state.left_waiting(), "");
+}
+
+#[test]
+fn what_the_service_shows_again_on_open_prints_nothing_and_keeps_answers() {
+    // The service shows every proposal and request still waiting each time
+    // a conversation opens.
+    let mut state = open();
+    let request = Event::CapabilityNeeded {
+        request: cap("cap_1"),
+        for_what: "Composer".to_string(),
+        needs: Vec::new(),
+        status: polywright_core::capability::CapabilityStatus::Unknown,
+        holds: None,
+    };
+    let first = state.apply(proposed("1", "game-coder", "Game Coder"));
+    assert!(first.starts_with("agent proposal 1: "), "{first}");
+    let shown = state.apply(request.clone());
+    assert!(
+        shown.starts_with("model request 2, for Composer"),
+        "{shown}"
+    );
+    // Both answered; the answers are under way.
+    let _ = state.plan(Input::Accept(Some(1)));
+    let _ = state.plan(Input::Research {
+        request: Some(2),
+        brave_key: false,
+    });
+    let again = feed(
+        &mut state,
+        vec![
+            opened(Vec::new(), false),
+            proposed("1", "game-coder", "Game Coder"),
+            request.clone(),
+        ],
+    );
+    assert!(!again.contains("agent proposal"), "{again}");
+    assert!(!again.contains("model request"), "{again}");
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "both answers are still under way");
+    let listed = state.plan(Input::Requests);
+    let Plan::Say(listed) = listed else {
+        panic!("expected a listing");
+    };
+    assert!(
+        listed.starts_with("agent proposal 1: adding Game Coder;"),
+        "{listed}"
+    );
+    assert!(listed.contains("model request 2, for Composer"), "{listed}");
+    // News about a request (it can be met now) still prints.
+    let met = Event::CapabilityNeeded {
+        request: cap("cap_1"),
+        for_what: "Composer".to_string(),
+        needs: Vec::new(),
+        status: polywright_core::capability::CapabilityStatus::Available {
+            route: polywright_core::capability::ModelRoute {
+                provider: "acme".to_string(),
+                model: "tune-1".to_string(),
+            },
+        },
+        holds: None,
+    };
+    let news = state.apply(met);
+    assert!(news.starts_with("model request 2, for Composer"), "{news}");
+}
+
+#[test]
+fn an_unanswered_proposal_or_request_does_not_end_a_message_s_wait() {
+    // Run 8: one left unanswered ended every later wait as it began, so
+    // piped lines went in mid-turn.
+    let mut state = open();
+    state.apply(proposed("1", "game-coder", "Game Coder"));
+    state.apply(Event::CapabilityNeeded {
+        request: polywright_core::CapabilityRequestId("cap_1".to_string()),
+        for_what: String::new(),
+        needs: Vec::new(),
+        status: polywright_core::capability::CapabilityStatus::Unknown,
+        holds: None,
+    });
+    state.expect(Wait::Turn);
+    assert!(!state.done(), "the turn has not started");
+    state.apply(started());
+    let shown = state.apply(proposed("2", "level-designer", "Level Designer"));
+    assert!(shown.starts_with("agent proposal 3: "), "{shown}");
+    assert!(!state.done(), "a proposal mid-turn does not hold the turn");
+    state.apply(finished());
+    assert!(state.done());
+}
+
+#[test]
+fn setup_s_end_and_its_resumption_say_how_to_give_a_waiting_ok() {
+    let hint = "  Waiting for your OK: Story Writer (agent proposal 1). /accept N adds one and \
+                /decline N doesn't; /requests shows them again.\n";
+    let mut state = ChatState::default();
+    state.apply(proposed("1", "story", "Story Writer"));
+    let resumed = state.apply(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: Vec::new(),
+        finished: false,
+        spend: Default::default(),
+    });
+    assert!(resumed.ends_with(hint), "{resumed}");
+    let finished = state.apply(Event::CreationFinished {
+        conversation: conversation(),
+        made: Vec::new(),
+    });
+    assert!(finished.ends_with(hint), "{finished}");
+}
+
+#[test]
+fn a_refused_answer_to_a_proposal_says_which_agent_waits_again() {
+    let gone = "That specialist is no longer waiting for an answer.";
+    let back = "agent proposal 1 (Game Coder) wasn't added, and waits for your OK again: \
+                /accept 1 tries again; /decline 1 drops it.\n";
+    let one = polywright_core::SpecialistProposalId("prop_1".to_string());
+    let mut state = open();
+    state.apply(proposed("1", "game-coder", "Game Coder"));
+    let _ = state.plan(Input::Accept(None));
+    // The service warns, then refuses with the same words: the warning
+    // prints, and the refusal adds which agent it was about.
+    let printed = feed(
+        &mut state,
+        vec![
+            Event::Notice {
+                level: NoticeLevel::Warning,
+                text: gone.to_string(),
+            },
+            Event::Refused {
+                subject: Subject::Specialist(one.clone()),
+                message: gone.to_string(),
+            },
+        ],
+    );
+    assert_eq!(printed, format!("warning: {gone}\n{back}"));
+    // A refusal alone prints both: a failed save, which the service keeps.
+    let _ = state.plan(Input::Accept(None));
+    let printed = state.apply(Event::Refused {
+        subject: Subject::Specialist(one),
+        message: "Couldn't save the specialist: disk full".to_string(),
+    });
+    assert_eq!(
+        printed,
+        format!("refused: Couldn't save the specialist: disk full\n{back}")
+    );
+    // One the chat never showed reads as any refusal.
+    let other = polywright_core::SpecialistProposalId("prop_9".to_string());
+    let printed = state.apply(Event::Refused {
+        subject: Subject::Specialist(other),
+        message: gone.to_string(),
+    });
+    assert_eq!(printed, format!("refused: {gone}\n"));
+}
+
+#[test]
+fn into_a_pipe_a_reply_prints_once_whole_when_it_ends() {
+    // Run 8: each streamed piece came out on a line of its own.
+    let mut state = open();
+    state.stream.whole = true;
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            delta("Created"),
+            delta(" **Forest"),
+            delta(" Temple**."),
+        ],
+    );
+    assert_eq!(printed, "", "nothing until the reply ends");
+    assert!(!state.mid_reply());
+    let printed = feed(
+        &mut state,
+        vec![
+            added(text(Role::Agent, "Created **Forest Temple**.")),
+            finished(),
+        ],
+    );
+    assert_eq!(printed, "agent: Created **Forest Temple**.\n");
+    // A turn that ends without its full message prints what it held, and
+    // a full message after that is not printed again.
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            delta("Stopped half"),
+            delta("way\n"),
+            finished(),
+            added(text(Role::Agent, "Stopped halfway")),
+        ],
+    );
+    assert_eq!(printed, "agent: Stopped halfway\n");
+    // What was held prints before a conversation that opens, and is then
+    // gone.
+    state.apply(delta("Kept"));
+    let printed = state.apply(opened(Vec::new(), false));
+    assert!(
+        printed.starts_with("agent: Kept\nConversation"),
+        "{printed}"
+    );
+    assert_eq!(state.apply(finished()), "");
+}
+
+#[test]
+fn into_a_pipe_what_comes_mid_reply_prints_after_the_reply_so_far() {
+    // Held to the turn's end, the reply came out after a notice that
+    // followed it: "polywright: the model failed", then the reply.
+    let mut state = open();
+    state.stream.whole = true;
+    let printed = feed(
+        &mut state,
+        vec![
+            started(),
+            delta("Working on"),
+            delta(" it."),
+            added(text(Role::System, "the model failed")),
+            delta(" Retrying."),
+            added(text(Role::Agent, "Working on it. Retrying.")),
+            finished(),
+        ],
+    );
+    assert_eq!(
+        printed,
+        "agent: Working on it.\npolywright: the model failed\nagent: Retrying.\n"
+    );
+    // A held reply that is only whitespace prints nothing.
+    let printed = feed(&mut state, vec![started(), delta("  \n"), finished()]);
+    assert_eq!(printed, "");
+}
+
+#[test]
+fn what_the_chat_says_itself_ends_an_open_reply_line() {
+    // "/requests" mid-reply printed "agent: Created aagent proposal 1".
+    let mut state = open();
+    assert_eq!(state.apply(delta("Created a")), "agent: Created a");
+    assert_eq!(
+        state.say("No model requests.\n".to_string()),
+        "\nNo model requests.\n"
+    );
+    assert!(!state.mid_reply(), "the prompt can follow");
+    assert_eq!(state.say(String::new()), "");
+}
+
+#[test]
+fn a_reply_line_closes_when_its_round_ends_before_a_tool_call() {
+    // The service posts a round's text as the agent's message before it
+    // runs the round's tool calls: the line closes there, and the prompt
+    // can show during a silent call.
+    let mut state = open();
+    state.apply(started());
+    state.apply(delta("Let me look."));
+    let printed = state.apply(added(text(Role::Agent, "Let me look.")));
+    assert_eq!(printed, "\n");
+    assert!(!state.mid_reply());
+    let doing = Event::ActivityDoing {
+        id: ActivityId(1),
+        task: None,
+        doing: polywright_core::progress::Doing {
+            stage: None,
+            tool: Some("read_file".to_string()),
+        },
+    };
+    assert_eq!(state.apply(doing), "");
+    assert!(!state.mid_reply());
+}
+
+#[test]
+fn a_streamed_reply_s_line_is_open_until_it_ends() {
+    let mut state = open();
+    assert!(!state.mid_reply());
+    assert_eq!(state.apply(delta("Created")), "agent: Created");
+    assert!(state.mid_reply(), "the prompt waits for its end");
+    assert_eq!(state.apply(delta(" **Forest")), " **Forest");
+    assert_eq!(state.apply(finished()), "\n");
+    assert!(!state.mid_reply());
 }

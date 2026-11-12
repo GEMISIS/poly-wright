@@ -166,6 +166,20 @@ impl Keyboard for Later {
     }
 }
 
+/// A keyboard that looks in turn at what it holds: a line typed, or
+/// nothing yet; then the end.
+struct Script(VecDeque<Option<Typed>>);
+
+impl Keyboard for Script {
+    fn next(&mut self) -> Option<Typed> {
+        self.0.pop_front().unwrap_or(Some(Typed::End))
+    }
+
+    fn typed(&mut self) -> Option<Typed> {
+        None
+    }
+}
+
 /// Run a session on `chatty` playing `steps` while the prompt waits, typing
 /// `/quit` after `nones` looks find nothing, printing to `out`.
 fn idle_run(steps: Vec<Step>, nones: usize, out: &mut dyn io::Write) -> anyhow::Result<()> {
@@ -250,6 +264,98 @@ fn news_while_the_prompt_waits_is_printed_at_once_with_the_prompt_again() {
     );
     let stopped = idle_run(vec![Step::Stop], 5, &mut Vec::new()).unwrap_err();
     assert_eq!(stopped.to_string(), SERVICE_STOPPED);
+}
+
+#[test]
+fn a_reply_streaming_while_the_prompt_waits_is_not_cut_up_by_prompts() {
+    // Run 8: a reply that streamed in while the prompt waited came out a
+    // piece a line, with a prompt after each.
+    let piece = |text: &str| Event::ReplyDelta {
+        conversation: conversation(),
+        turn: turn(),
+        text: text.to_string(),
+    };
+    let steps = vec![
+        Step::Emit(vec![
+            Event::TurnStarted {
+                conversation: conversation(),
+                turn: turn(),
+            },
+            piece("Created"),
+        ]),
+        Step::Emit(vec![piece(" **Forest")]),
+        Step::Emit(vec![piece(" Temple**.")]),
+        Step::Emit(vec![Event::TurnFinished {
+            conversation: conversation(),
+            turn: turn(),
+        }]),
+        Step::Emit(Vec::new()),
+    ];
+    let out = idle_chat(steps, 9);
+    assert_eq!(
+        out,
+        format!(
+            "{}{PROMPT}\nagent: Created **Forest Temple**.\n{PROMPT}",
+            opening()
+        )
+    );
+}
+
+#[test]
+fn the_prompt_waits_for_a_reply_still_streaming_when_a_wait_ends() {
+    // The wait for a message ends while its reply still streams (the
+    // user is needed elsewhere): the prompt follows the reply's end.
+    let service = FakeService::new(
+        |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                kind: ConversationKind::ProjectAgent,
+            }],
+            Command::LoadTasks => vec![
+                Event::Tasks(Vec::new()),
+                Event::ReplyDelta {
+                    conversation: conversation(),
+                    turn: turn(),
+                    text: "Still".to_string(),
+                },
+            ],
+            _ => Vec::new(),
+        },
+        vec![
+            Step::Emit(vec![Event::ReplyDelta {
+                conversation: conversation(),
+                turn: turn(),
+                text: " going".to_string(),
+            }]),
+            Step::Emit(vec![Event::TurnFinished {
+                conversation: conversation(),
+                turn: turn(),
+            }]),
+            Step::Emit(Vec::new()),
+        ],
+    );
+    let link = service.link();
+    let mut keys = Script(VecDeque::from([
+        Some(line("/tasks")),
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(line("/quit")),
+    ]));
+    let mut out = Vec::new();
+    let wait = || service.wait();
+    Session::new(&link, &mut keys, false, &mut out, &wait)
+        .run()
+        .unwrap();
+    let out = String::from_utf8(out).unwrap();
+    assert!(
+        out.ends_with("No tasks yet.\nagent: Still going\nyou> "),
+        "{out}"
+    );
 }
 
 #[test]
@@ -681,10 +787,110 @@ fn the_end_of_the_input_waits_for_setting_up_to_be_over() {
     outcome.result.unwrap();
     assert!(
         outcome.out.ends_with(
-            "setup: Jobs: running\nyou> setup: Jobs: done\nSetup finished:\n  Jobs: done\n"
+            "setup: Jobs: running\nyou> The input has ended: waiting while setting up goes on \
+             (Jobs).\nsetup: Jobs: done\nSetup finished:\n  Jobs: done\n"
         ),
         "{}",
         outcome.out
+    );
+    // What it waits for can't be said: the session fails.
+    let service = setting_up();
+    let link = service.link();
+    let mut keys = Keys::typing(b"/tasks\n");
+    let mut out = FailOn {
+        needle: "The input has ended",
+        written: Vec::new(),
+    };
+    let wait = || service.wait();
+    let failed = Session::new(&link, &mut keys, false, &mut out, &wait)
+        .run()
+        .unwrap_err();
+    assert_eq!(
+        format!("{failed:#}"),
+        "could not write the output: broken pipe"
+    );
+}
+
+/// Setting up whose agents are designed one by one, each proposed for the
+/// user's OK, until both wait on them.
+fn agents_waiting() -> FakeService {
+    use polywright_core::{CreationProgress, CreationStep, StepState};
+    let agents = |state, detail: &str| {
+        Event::CreationProgress(CreationProgress {
+            step: CreationStep::Agents,
+            state,
+            detail: Some(detail.to_string()),
+            retries: Vec::new(),
+        })
+    };
+    let proposed = |n: &str, name: &str| Event::SpecialistProposed {
+        proposal: polywright_core::SpecialistProposalId(format!("prop_{n}")),
+        specialist: crate::fakes::specialist(n, name),
+        issues: Vec::new(),
+    };
+    let first = proposed("1", "Game Coder");
+    FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![Event::ConversationOpened {
+                conversation: conversation(),
+                messages: Vec::new(),
+                kind: ConversationKind::ProjectAgent,
+            }],
+            Command::LoadTasks => vec![
+                Event::Tasks(Vec::new()),
+                agents(
+                    StepState::Running,
+                    "still designing Game Coder, Story Writer",
+                ),
+                first.clone(),
+            ],
+            _ => Vec::new(),
+        },
+        vec![
+            Step::Emit(vec![proposed("2", "Story Writer")]),
+            Step::Emit(vec![agents(
+                StepState::Done,
+                "0 of 2 made; waiting for your OK: Game Coder, Story Writer",
+            )]),
+        ],
+    )
+}
+
+#[test]
+fn the_end_of_the_input_leaves_once_setting_up_waits_only_on_the_user() {
+    // Run 8's shape: the first agent proposed ended the wait at the end of
+    // the input while the others were still being designed.
+    let outcome = chat(&agents_waiting(), b"/tasks\n");
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.ends_with(
+            "Setting up waits for you: Game Coder (agent proposal 1), Story Writer (agent \
+             proposal 2). `polywright chat` in this project shows them again to be answered.\n"
+        ),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome.out.contains("agent proposal 2: "),
+        "{}",
+        outcome.out
+    );
+    // What waits can't be said: the session fails.
+    let service = agents_waiting();
+    let link = service.link();
+    let mut keys = Keys::typing(b"/tasks\n");
+    let mut out = FailOn {
+        needle: "Setting up waits",
+        written: Vec::new(),
+    };
+    let wait = || service.wait();
+    let failed = Session::new(&link, &mut keys, false, &mut out, &wait)
+        .run()
+        .unwrap_err();
+    assert_eq!(
+        format!("{failed:#}"),
+        "could not write the output: broken pipe"
     );
 }
 
@@ -716,6 +922,7 @@ fn a_model_request_answer_sends_every_command_it_takes() {
                     for_what: String::new(),
                     needs: Vec::new(),
                     status: CapabilityStatus::Unknown,
+                    holds: None,
                 },
                 Event::ScoutFinished {
                     request: found.clone(),
@@ -778,6 +985,7 @@ fn a_service_that_stops_fails_a_model_request_answer_and_the_wait_for_setting_up
                     for_what: String::new(),
                     needs: Vec::new(),
                     status: CapabilityStatus::Unknown,
+                    holds: None,
                 },
             ],
             _ => Vec::new(),
@@ -841,6 +1049,7 @@ fn a_declined_script_and_a_dismissed_request_each_say_so() {
                         for_what: String::new(),
                         needs: Vec::new(),
                         status: CapabilityStatus::Unknown,
+                        holds: None,
                     });
                     let how = ConnectHow::Script {
                         name: "acme".to_string(),

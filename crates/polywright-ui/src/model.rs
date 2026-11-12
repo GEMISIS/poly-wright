@@ -310,6 +310,7 @@ impl Model {
                 self.tasks.notice();
             }
             Event::Agents(list) => self.agents.listed(list),
+            Event::SpecialistAccepted { proposal } => self.agents.accepted(&proposal),
             Event::SpecialistProposed {
                 proposal,
                 specialist,
@@ -327,6 +328,7 @@ impl Model {
                 for_what,
                 needs,
                 status,
+                ..
             } => {
                 let after = self.conversation.messages.len();
                 self.agents.needed(request, for_what, needs, status, after);
