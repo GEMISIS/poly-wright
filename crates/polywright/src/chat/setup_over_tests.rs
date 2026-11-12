@@ -2,7 +2,8 @@
 //! it could not make (issue #246), an agent tried again, and the live view
 //! client's coder still running. Setting up is under way only while it is
 //! not over or a step of it runs again by itself, so a finished setup with
-//! nothing running holds no wait.
+//! nothing running holds no wait. Nor does one read back paused (issue
+//! #250), until `/continue` carries it on.
 
 use polywright_core::conversation::ConversationKind;
 use polywright_core::{
@@ -372,5 +373,146 @@ fn at_the_end_of_the_input_an_approval_is_named_and_not_waited_past() {
         "Waiting for your answer: task #coder1's request (/approve or /deny), the Project \
          Agent's question (/answer). `polywright chat` in this project shows them again to be \
          answered.\n"
+    );
+}
+
+/// A setup read back at `steps` that pauses there, at a step that had not
+/// started: what the chat prints of it.
+fn paused(state: &mut ChatState, steps: Vec<CreationProgress>) -> String {
+    let read_back = state.apply(resumed(steps, false));
+    assert!(state.setup_in_hand(), "until it is over or paused");
+    read_back + state.apply(Event::CreationPaused).as_str()
+}
+
+#[test]
+fn a_paused_setup_holds_no_wait_until_continue_carries_it_on() {
+    let mut state = ChatState::default();
+    let steps = vec![
+        step(CreationStep::SaveConfig, StepState::Done),
+        step(CreationStep::Panels, StepState::Pending),
+    ];
+    let text = paused(&mut state, steps);
+    assert_eq!(
+        text,
+        "Setting the project up, where it was left:\n  Save the configuration: done\n  \
+         Panels: waiting\nSetting up is paused. PolyWright closed before setting up was \
+         over. Nothing new starts until you continue. /continue carries setting up on.\n"
+    );
+    state.apply(opened());
+    assert!(state.setup_under_way() && state.setup_paused());
+    assert!(!state.setup_in_hand(), "nothing of it moves");
+    // No wait is held on it: a message's turn ends as on any project.
+    state.expect(Wait::Settle);
+    assert!(state.done());
+    // /continue is the gesture: it sends the one command, and from there
+    // setting up holds the wait as any does.
+    let Plan::SendAll {
+        said,
+        commands,
+        wait,
+    } = state.plan(parse("/continue"))
+    else {
+        panic!("a paused setup is continued");
+    };
+    assert_eq!(said, "Setting up continues.\n");
+    assert_eq!(commands, vec![Command::ContinueSetup]);
+    state.expect(wait);
+    assert!(!state.setup_paused());
+    assert!(!state.done(), "setting up goes on");
+    state.apply(Event::CreationProgress(step(
+        CreationStep::Panels,
+        StepState::Running,
+    )));
+    assert!(!state.done());
+    state.apply(Event::CreationProgress(step(
+        CreationStep::Panels,
+        StepState::Done,
+    )));
+    assert!(!state.done(), "it is not over yet");
+    state.apply(Event::CreationFinished {
+        conversation: ConversationId("conv_1".to_string()),
+        made: Vec::new(),
+    });
+    assert!(state.done());
+    // Not paused, there is nothing to continue: nothing is sent.
+    assert_eq!(
+        state.plan(parse("/continue")),
+        Plan::Say("Setting up isn't paused: there is nothing to continue.\n".to_string())
+    );
+}
+
+#[test]
+fn a_paused_setup_waits_for_the_runs_it_had_then_leaves_saying_it_is_paused() {
+    let paused_still = "Setting up is still paused: /continue, in `polywright chat` in this \
+                        project, carries it on.\n";
+    let mut state = ChatState::default();
+    let steps = vec![
+        step(CreationStep::Panels, StepState::Running),
+        step(CreationStep::GapReview, StepState::Pending),
+    ];
+    let text = paused(&mut state, steps);
+    assert!(
+        text.contains("What was already running carries on"),
+        "{text}"
+    );
+    state.apply(opened());
+    assert!(state.setup_in_hand(), "its panel designer still runs");
+    state.input_over = true;
+    assert_eq!(
+        state.going_on(),
+        "The input has ended: waiting while setting up goes on (Panels).\n"
+    );
+    state.expect(Wait::Settle);
+    assert!(!state.done());
+    state.apply(Event::CreationProgress(step(
+        CreationStep::Panels,
+        StepState::Done,
+    )));
+    assert!(state.done(), "the review after it waits for /continue");
+    assert_eq!(state.left_waiting(), paused_still);
+    // With an agent waiting for an OK too, the pause is said last.
+    state.apply(proposed());
+    let left = state.left_waiting();
+    assert!(left.starts_with("Setting up waits for you: "), "{left}");
+    assert!(
+        left.ends_with(&format!(
+            "`polywright chat` in this project shows them again to be answered.\n{paused_still}"
+        )),
+        "{left}"
+    );
+}
+
+#[test]
+fn a_setup_read_back_holds_the_wait_until_it_is_paused_or_over() {
+    // Its panel designer was still running as the project opened: nothing
+    // of it is withheld yet, so nothing says it is paused.
+    let mut state = ChatState::default();
+    state.apply(resumed(
+        vec![
+            step(CreationStep::Panels, StepState::Running),
+            step(CreationStep::GapReview, StepState::Pending),
+        ],
+        false,
+    ));
+    state.apply(opened());
+    assert!(!state.setup_paused());
+    state.input_over = true;
+    state.expect(Wait::Settle);
+    assert!(!state.done());
+    // The designer's end is not the wait's: the review after it ends
+    // setting up or is withheld, and the wait lasts until that is said.
+    state.apply(Event::CreationProgress(step(
+        CreationStep::Panels,
+        StepState::Done,
+    )));
+    assert!(!state.done(), "what comes next has not been said");
+    let text = state.apply(Event::CreationPaused);
+    assert!(text.starts_with("Setting up is paused. "), "{text}");
+    assert!(state.setup_paused());
+    assert!(state.done(), "it waits for /continue");
+    assert_eq!(
+        state.left_waiting(),
+        "Setting up is still paused: /continue, in `polywright chat` in this project, carries \
+         it on.\n"
     );
 }

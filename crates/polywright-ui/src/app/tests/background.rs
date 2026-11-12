@@ -5,23 +5,25 @@
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
+use eframe::egui;
 use egui_kittest::kittest::Queryable;
 use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
 use polywright_core::launcher::{CardStatus, LauncherCommand, LauncherEvent, ProjectCard};
 use polywright_core::progress::Doing;
 use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSpend, StepState};
-use polywright_core::{ActivityKind, Event, Project, TaskId, TaskStatus};
+use polywright_core::{ActivityKind, Command, Event, Project, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, ROOT, Rig, Setup, config, project};
-use crate::app::{SETUP_CONTINUES, TOAST_SECS};
+use crate::app::{SETUP_CONTINUES, SETUP_PAUSED, TOAST_SECS};
 use crate::detail::AgentView;
 use crate::notify::NotificationTarget;
 use crate::screens::Screen;
-use crate::screens::creator::{LEAVE_BODY, LEAVE_TITLE};
-use crate::screens::project::ProjectMode;
+use crate::screens::creator::{LEAVE_BODY, LEAVE_TITLE, generation};
+use crate::screens::project::{ProjectMode, drawer, setup_strip};
 use crate::tests::fixtures::{conv, ready_report, task, text};
 use crate::views::DrawerTab;
+use crate::views::setup_text::paused_rest;
 
 /// A window on a new project's Project Creator, with `setup`'s choices,
 /// its interview begun.
@@ -378,6 +380,275 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
             assert_eq!(row.value().as_deref(), Some("done · $4.90"));
         }
     }
+}
+
+/// A window on a project whose setting up was picked back up as `steps`
+/// and paused: it came to a step that had not started.
+fn paused(steps: &[(CreationStep, StepState)]) -> Rig {
+    let mut rig = resumed(steps);
+    rig.emit(Event::CreationPaused);
+    rig.harness.run();
+    rig
+}
+
+/// A window on a project whose setting up was picked back up as `steps`.
+fn resumed(steps: &[(CreationStep, StepState)]) -> Rig {
+    resume(Rig::new(), steps)
+}
+
+/// `rig`'s project, its setting up picked back up as `steps`.
+fn resume(mut rig: Rig, steps: &[(CreationStep, StepState)]) -> Rig {
+    rig.answer_startup(ready_report(), Vec::new());
+    rig.harness.run();
+    rig.commands();
+    let steps = steps
+        .iter()
+        .map(|(step, state)| CreationProgress::new(*step, state.clone(), None));
+    rig.emit(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: steps.collect(),
+        finished: false,
+        spend: SetupSpend::default(),
+    });
+    rig.harness.run();
+    rig
+}
+
+/// A window on a project whose setting up was picked back up with its
+/// panel designer still running, the review after it left to start.
+fn designing() -> Rig {
+    designing_in(Rig::new())
+}
+
+/// [`designing`], in `rig`'s window.
+fn designing_in(rig: Rig) -> Rig {
+    use CreationStep::{GapReview, Panels, SaveConfig, Scaffold};
+    let steps = [
+        (SaveConfig, StepState::Done),
+        (Scaffold, StepState::Done),
+        (Panels, StepState::Running),
+        (GapReview, StepState::Pending),
+    ];
+    resume(rig, &steps)
+}
+
+/// Have `rig`'s panel designer end, and the review after it be withheld:
+/// setting up pauses there.
+fn pause_after_the_panels(rig: &mut Rig) {
+    rig.emit(progress(
+        CreationStep::Panels,
+        StepState::Done,
+        Some("2 panels"),
+    ));
+    rig.emit(Event::CreationPaused);
+    rig.harness.run();
+}
+
+/// Whether the window asked for setting up to be continued.
+fn continued(rig: &Rig) -> bool {
+    let sent = rig.commands();
+    sent.iter()
+        .any(|command| matches!(command, Command::ContinueSetup))
+}
+
+#[test]
+fn a_setup_picked_back_up_paused_starts_nothing_until_the_user_continues() {
+    let _trace = tracing_guard();
+    use CreationStep::{GapReview, Jobs, Panels, SaveConfig, Scaffold};
+    let mut rig = paused(&[
+        (SaveConfig, StepState::Done),
+        (Scaffold, StepState::Skipped),
+        (Jobs, StepState::Pending),
+        (Panels, StepState::Pending),
+        (GapReview, StepState::Pending),
+    ]);
+    assert!(matches!(
+        rig.project_screen().mode,
+        ProjectMode::Creating(_)
+    ));
+    // The card says it is paused, how far it came, and has the one action.
+    assert!(rig.has_label("Setting up todo-web is paused"));
+    assert!(rig.has_label(generation::paused_note(false)));
+    assert!(rig.has_label("2 of 5 steps done"));
+    assert!(rig.has_label(generation::PAUSED), "its tag");
+    assert!(rig.has_label("Project Creator · paused"), "the bar");
+    assert!(!rig.has_label("Building todo-web’s workspace"));
+    assert!(!continued(&rig), "showing it asks for nothing");
+    rig.click(generation::CONTINUE);
+    rig.harness.run();
+    assert!(continued(&rig));
+    // From there it is a setup like any other.
+    assert!(!rig.project_screen().model.creation.paused);
+    assert!(!rig.has_label(generation::CONTINUE));
+    assert!(rig.has_label("Building todo-web’s workspace"));
+    assert!(!continued(&rig), "asked once");
+}
+
+#[test]
+fn a_paused_setup_says_what_carries_on_and_keeps_its_one_action() {
+    let _trace = tracing_guard();
+    use CreationStep::{GapReview, Jobs, Panels, SaveConfig, Scaffold};
+    // Its panel designer was already running: it is followed. The review
+    // after it is the step left to start.
+    let mut rig = paused(&[
+        (SaveConfig, StepState::Done),
+        (Scaffold, StepState::Done),
+        (Jobs, StepState::Done),
+        (Panels, StepState::Running),
+        (GapReview, StepState::Pending),
+    ]);
+    assert!(rig.has_label(generation::paused_note(true)));
+    assert!(rig.has_label("3 of 5 steps done"));
+    // The way past the card waits: Continue setting up is only here.
+    assert!(!rig.has_label(generation::OPEN_EARLY));
+    // An agent that waits for the user comes before the pause, in a word;
+    // the action stays.
+    let designer = TaskId("t_panels".to_string());
+    rig.emit(Event::TaskNeedsInput {
+        task: designer,
+        interaction: "i_panels".to_string(),
+        prompt: "Run npm install?".to_string(),
+        door: polywright_core::decision::Door::TwoWay,
+        options: Vec::new(),
+    });
+    rig.harness.run();
+    rig.click(crate::screens::project::permission::CLOSE);
+    assert!(rig.has_label("waiting for you"));
+    assert!(rig.has_label("Project Creator · waiting for you"));
+    assert!(!rig.has_label(generation::PAUSED));
+    assert!(rig.has_label(generation::CONTINUE));
+    rig.click(generation::CONTINUE);
+    rig.harness.run();
+    assert!(continued(&rig));
+    assert!(rig.has_label(generation::OPEN_EARLY));
+}
+
+#[test]
+fn a_pause_that_comes_once_the_project_is_open_is_continued_from_the_workspace() {
+    let _trace = tracing_guard();
+    // Nothing was withheld as it opened: its designer is followed, and
+    // the user goes on to the project.
+    let mut rig = designing();
+    rig.click(generation::OPEN_EARLY);
+    rig.harness.run();
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(!rig.has_label(setup_strip::TITLE));
+    assert!(!rig.has_label(generation::CONTINUE));
+
+    // The designer ends, and the review waits: the user is past the card,
+    // so the workspace says it, with the same action.
+    pause_after_the_panels(&mut rig);
+    assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);
+    assert!(rig.has_label(setup_strip::TITLE));
+    assert!(rig.has_label(paused_rest(false)));
+    assert!(rig.notes.shown().is_empty(), "the user is here");
+    assert!(!continued(&rig), "showing it asks for nothing");
+    rig.click(generation::CONTINUE);
+    rig.harness.run();
+    assert!(continued(&rig));
+    assert!(!rig.project_screen().model.creation.paused);
+    assert!(!rig.has_label(setup_strip::TITLE));
+    assert!(!rig.has_label(generation::CONTINUE));
+    assert!(!continued(&rig), "asked once");
+}
+
+#[test]
+fn the_drawer_floating_in_a_narrow_window_leaves_the_pause_its_action() {
+    let _trace = tracing_guard();
+    let narrow = Setup {
+        size: egui::vec2(960.0, 620.0),
+        ..Setup::default()
+    };
+    let mut rig = designing_in(narrow.build());
+    rig.click(generation::OPEN_EARLY);
+    rig.harness.run();
+    pause_after_the_panels(&mut rig);
+    // The drawer is open over the content's right side, where the action
+    // is: it starts under the strip, as it does under the toolbar.
+    let drawer = rig.control(drawer::CLOSE).rect();
+    let action = rig.control(generation::CONTINUE).rect();
+    assert!(drawer.left() < action.right(), "{drawer:?} {action:?}");
+    assert!(drawer.top() >= action.bottom(), "{drawer:?} {action:?}");
+    rig.click(generation::CONTINUE);
+    rig.harness.run();
+    assert!(continued(&rig));
+    // The strip gone, the drawer has its height back.
+    assert!(rig.control(drawer::CLOSE).rect().top() < drawer.top());
+}
+
+#[test]
+fn a_setup_that_pauses_behind_another_window_is_announced() {
+    let _trace = tracing_guard();
+    let mut rig = designing();
+    rig.set_focused(false);
+    pause_after_the_panels(&mut rig);
+    let shown = rig.notes.shown();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert_eq!(shown[0].title, "Setting up “todo-web” is paused");
+    assert_eq!(
+        shown[0].body,
+        "Nothing new starts until you continue. Open it to continue setting up."
+    );
+    assert_eq!(
+        shown[0].target,
+        NotificationTarget {
+            project: PathBuf::from(ROOT),
+            task: None,
+        }
+    );
+    assert!(!continued(&rig));
+}
+
+#[test]
+fn a_setup_that_pauses_behind_the_start_page_says_so_in_the_window() {
+    let _trace = tracing_guard();
+    let mut rig = designing();
+    rig.back();
+    assert_eq!(rig.kept(), 1);
+    assert!(rig.has_label(SETUP_CONTINUES));
+    pause_after_the_panels(&mut rig);
+    assert!(rig.notes.shown().is_empty(), "the user is here");
+    assert!(rig.has_label("Setting up “todo-web” is paused"));
+    assert_eq!(rig.app().background[0].busy().text, "Setting up · Paused");
+    // It is kept, paused, for the user to come back to and continue.
+    assert_eq!(rig.kept(), 1);
+    rig.reply(LauncherEvent::ProjectOpened {
+        project: project(),
+        new: false,
+    });
+    assert!(rig.has_label(generation::CONTINUE));
+    assert!(!continued(&rig));
+}
+
+#[test]
+fn leaving_a_paused_setup_says_it_is_paused_and_its_end_lifts_the_pause() {
+    let _trace = tracing_guard();
+    use CreationStep::{Panels, SaveConfig, Scaffold};
+    let mut rig = paused(&[
+        (SaveConfig, StepState::Done),
+        (Scaffold, StepState::Done),
+        (Panels, StepState::Pending),
+    ]);
+    rig.back();
+    assert_eq!(rig.kept(), 1);
+    assert!(rig.has_label(SETUP_PAUSED));
+    assert!(!rig.has_label(SETUP_CONTINUES));
+    assert_eq!(rig.app().background[0].busy().text, "Setting up · Paused");
+    // Coming back, it is still paused: nothing was asked meanwhile.
+    rig.reply(LauncherEvent::ProjectOpened {
+        project: project(),
+        new: false,
+    });
+    assert!(rig.has_label(generation::CONTINUE));
+    assert!(!continued(&rig));
+    // A setup that ends (a review with nothing to send back) is not paused.
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+        made: Vec::new(),
+    });
+    rig.harness.run();
+    assert!(!rig.project_screen().model.creation.paused);
+    assert!(!rig.has_label(generation::CONTINUE));
 }
 
 #[test]

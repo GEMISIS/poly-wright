@@ -204,11 +204,18 @@ impl Model {
                 self.creation.resumed(mode, steps, finished);
                 self.creation.spend = spend;
             }
+            Event::CreationPaused => {
+                self.creation.paused = true;
+                // Out of sight, it would wait unseen: nothing carries
+                // it on but the user.
+                self.alerts.push(Alert::SetupPaused);
+            }
             Event::SetupSpent(spend) => self.creation.spend = spend,
             Event::CallsSpent(ledger) => self.tasks.calls = ledger,
             Event::CallSpent { what, spent } => self.tasks.calls.set(&what, spent),
             Event::CreationFinished { .. } => {
                 self.creation.finished = true;
+                self.creation.paused = false;
                 self.alerts.push(alerts::setup_finished(&self.creation));
             }
             Event::MessageAdded {
@@ -501,6 +508,7 @@ impl Model {
             | Command::AcceptSpecialist(_)
             | Command::DeclineSpecialist(_)
             | Command::RetrySetupAgent(_)
+            | Command::ContinueSetup
             | Command::RemoveSpecialist(_)
             | Command::ConnectProvider { .. }
             | Command::AllowWebResearch { .. }
@@ -623,6 +631,7 @@ impl Model {
             Command::LoadDecisions => self.ledger.loading = true,
             Command::LoadWorkspace => self.workspace.loading = true,
             Command::RetrySetupAgent(agent) => self.creation.retrying(agent),
+            Command::ContinueSetup => self.creation.continuing(),
             // The agents' own pending states are in `Agents::pending`.
             Command::LoadProjectConfig
             | Command::LoadAgents

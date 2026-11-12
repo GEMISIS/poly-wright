@@ -24,6 +24,7 @@
 //! | `Inbox` | `/accept`, `/retarget`, `/reject` |
 //! | `BugReportDraft` | `/report send`, `/report drop` |
 //! | `CreationProgress`, `CreationResumed` (a failed agent) | `/retry` |
+//! | `CreationPaused` | `/continue` |
 //! | `TaskUpdated`, `Tasks` (a file a landing left to the user) | `/resolve`, `/compare` |
 //! | `Panel` (a run waiting for an OK) | not acted on: only a run button pressed in the window raises it |
 //! | `Workspace` (a proposed panel) | `/accept`, `/decline` |
@@ -41,6 +42,7 @@
 //! | `InboxAccept`, `InboxReject`, `InboxRetarget` | `/accept`, `/reject`, `/retarget` |
 //! | `FileBugReport` | `/report send`, then `yes` |
 //! | `RetrySetupAgent` | `/retry` |
+//! | `ContinueSetup` | `/continue` |
 //! | `ResolveConflict` | `/resolve` |
 //! | `Panel` (a run's approval) | not acted on: the chat raises no run to answer |
 //! | `AcceptView`, `RemoveView` | `/accept`, `/decline` |
@@ -109,6 +111,7 @@ fn event_role(event: &Event) -> Role {
         Event::SpecialistProposed { .. } => Role::Asks(&["/accept", "/decline"]),
         Event::Inbox(_) => Role::Asks(&["/accept", "/retarget", "/reject"]),
         Event::BugReportDraft(_) => Role::Asks(&["/report send", "/report drop"]),
+        Event::CreationPaused => Role::Asks(&["/continue"]),
         Event::CreationProgress(_) | Event::CreationResumed { .. } => Role::Asks(&["/retry"]),
         Event::Panel(PanelEvent::Approval { .. }) => Role::Not(NO_RUNS),
         Event::Workspace(_) => Role::Asks(&["/accept", "/decline"]),
@@ -191,6 +194,7 @@ fn command_role(command: &Command) -> Role {
         Command::InboxRetarget { .. } => Role::Answers("/retarget"),
         Command::FileBugReport { .. } => Role::Answers("/report send"),
         Command::RetrySetupAgent(_) => Role::Answers("/retry"),
+        Command::ContinueSetup => Role::Answers("/continue"),
         Command::ResolveConflict { .. } => Role::Answers("/resolve"),
         Command::Panel(PanelCommand::Approve { .. }) => Role::Not(NO_RUNS),
         Command::AcceptView(_) => Role::Answers("/accept"),
@@ -370,6 +374,7 @@ fn asking() -> Vec<Event> {
             StepState::Failed("no".to_string()),
             &[("writer", "Writer")],
         )),
+        Event::CreationPaused,
         Event::TaskUpdated(Box::new(conflicted("task_1", &[("a.txt", "x")], false))),
         Event::Workspace(workspace_with(&[("notes", "Notes", "", false)])),
     ]
@@ -516,6 +521,10 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         ("/retarget", typed(vec![inbox()], &["/retarget note/b"])),
         ("/report send", filed()),
         ("/retry", typed(vec![failed], &["/retry"])),
+        (
+            "/continue",
+            typed(vec![Event::CreationPaused], &["/continue"]),
+        ),
         (
             "/resolve",
             typed(

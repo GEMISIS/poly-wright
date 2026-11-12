@@ -75,8 +75,10 @@ pub(crate) fn docked(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     ctx.prefs.project(&key).drawer_width = response.response.rect.width().round();
 }
 
-/// The drawer floating over the content, for a narrow window.
-pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>) {
+/// The drawer floating over the content, for a narrow window: a sheet
+/// down the right side of `within`, what the window's frame leaves (under
+/// the toolbar and whatever shows with it, above the status bar).
+pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>, within: Rect) {
     let p = colors(ui);
     let key = ctx.project_key();
     let id = Id::unique(("polywright-drawer-sheet", &key));
@@ -90,15 +92,14 @@ pub(crate) fn overlay(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     if t == 0.0 {
         return;
     }
-    let screen = ui.ctx().content_rect();
-    let top = screen.top() + shell::TOOLBAR;
-    let height = screen.height() - shell::TOOLBAR - shell::STATUS_BAR;
+    let top = within.top();
+    let height = within.height();
     let width = ctx
         .prefs
         .project(&key)
         .drawer_width
-        .min(screen.width() - space::S48);
-    let left = screen.right() - width * t;
+        .min(within.width() - space::S48);
+    let left = within.right() - width * t;
     let shadow = Shadow {
         offset: [-8, 0],
         blur: 28,

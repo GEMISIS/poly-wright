@@ -942,9 +942,10 @@ impl Service {
             let next = self.decide(&mut state, &open);
             (open, next)
         };
+        let held = wire_live_view && self.hold_live_view();
         self.resume(&open, next);
         self.start_designer(&open);
-        if wire_live_view {
+        if wire_live_view && !held {
             self.start_live_view(&open);
         }
         match &caller.after {

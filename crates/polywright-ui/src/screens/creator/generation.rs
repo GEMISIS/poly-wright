@@ -17,6 +17,11 @@
 //! the card's foot sums them: "Setup so far" while one still runs, the
 //! live view client's coder included. The live setup run of 2026-11-10
 //! cost $13.50, $4.90 of it that coder, and the card said nothing of it.
+//!
+//! A setup picked back up after a restart that comes to a step which had
+//! not started is paused there: opening a project starts nothing. The
+//! card says so, how far it came, and has one action, Continue setting
+//! up, which starts that step; from there it carries on as it always did.
 
 use eframe::egui::{self, Ui};
 use polywright_core::Command;
@@ -50,9 +55,25 @@ pub(crate) const SETUP_BUILDING: &str = "The creator is saving what it learned a
 pub(crate) const READY: &str = "Everything the interview settled is saved with the project. \
     Open it to start working with the Project Agent.";
 
-/// What the subtitle says when some steps failed, and the tags once
-/// setting up is over: shared with `polywright chat`.
-pub(crate) use crate::views::setup_text::{READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY};
+/// What the subtitle says when some steps failed or while setting up is
+/// paused, and the tags once it is over: shared with `polywright chat`.
+pub(crate) use crate::views::setup_text::{
+    READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY, paused_note,
+};
+
+/// The tag, and the bar's status, while setting up is paused.
+pub(crate) const PAUSED: &str = "paused";
+
+/// A paused setup's one action: it starts the next step.
+pub(crate) const CONTINUE: &str = "Continue setting up";
+
+/// How far a paused setup came, beside its Continue: "2 of 5 steps done".
+/// A step that was not needed counts; one that failed says so on its row.
+pub(crate) fn steps_done(rows: &[CreationProgress]) -> String {
+    let done = |row: &&CreationProgress| matches!(row.state, StepState::Done | StepState::Skipped);
+    let count = rows.iter().filter(done).count();
+    format!("{count} of {} steps done", rows.len())
+}
 
 /// What opens the steps behind the phases. Not "Details", which a failed
 /// step already has for its technical text.
@@ -78,7 +99,10 @@ pub(crate) const EARLY_NOTE: &str =
 /// Whether the project can be opened before setting it up is over: its
 /// scaffold has landed (or it had none), and another step is running: its
 /// agents, panels or jobs, whose questions are answered in the project's
-/// conversation.
+/// conversation. Not while setting up is paused: the card then has one
+/// action, Continue setting up, and the way past it comes back once that
+/// was pressed. (A pause that comes after the project was opened is
+/// continued from the workspace: [`crate::screens::project::setup_strip`].)
 pub(crate) fn open_early(creation: &Creation) -> bool {
     let state = |step: CreationStep| {
         let known = creation.steps.iter().find(|known| known.step == step);
@@ -94,7 +118,7 @@ pub(crate) fn open_early(creation: &Creation) -> bool {
         .steps
         .iter()
         .any(|known| known.step != CreationStep::Scaffold && known.state == StepState::Running);
-    !creation.finished && scaffolded && later
+    !creation.finished && !creation.paused && scaffolded && later
 }
 
 /// What the Project Agent is asked when the user retries the live view's
@@ -225,6 +249,7 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
     let name = super::project_name(ctx);
     let creation = &ctx.model.creation;
     let (finished, failed) = (creation.finished, creation.failed());
+    let (paused, running) = (creation.paused && !finished, creation.running());
     let (tag, tone, title) = match (finished, failed) {
         (true, false) => (
             WORKSPACE_READY,
@@ -235,6 +260,11 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
             READY_WITH_GAPS,
             Tone::Warning,
             format!("{name}’s workspace is ready"),
+        ),
+        (false, _) if paused => (
+            PAUSED,
+            Tone::Warning,
+            format!("Setting up {name} is paused"),
         ),
         (false, _) => (
             "generating",
@@ -251,6 +281,7 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
     let subtitle = match (finished, failed, kind) {
         (true, true, _) => SOME_FAILED,
         (true, false, _) => READY,
+        (false, _, _) if paused => paused_note(running),
         (false, _, FlowKind::NewProject) => NEW_BUILDING,
         (false, _, FlowKind::ExistingFolder) => SETUP_BUILDING,
     };
@@ -264,6 +295,23 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
         },
     );
     let mut outcome = None;
+    if paused {
+        let p = colors(ui);
+        let came = steps_done(&steps(kind, &ctx.model.creation));
+        let mut go = false;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S16;
+            let carry_on = Button::primary(CONTINUE)
+                .trailing_icon(crate::icons::Icon::ArrowRight)
+                .size(Size::Large);
+            go = carry_on.show(ui).clicked();
+            ui.label(Text::Callout.color(came, p.text_secondary));
+        });
+        ui.add_space(space::S24);
+        if go {
+            ctx.outbox.push(Command::ContinueSetup);
+        }
+    }
     if open_early(&ctx.model.creation) {
         let p = colors(ui);
         ui.horizontal(|ui| {

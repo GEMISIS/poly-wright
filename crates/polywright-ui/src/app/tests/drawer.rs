@@ -292,3 +292,22 @@ fn a_filed_bug_report_shows_a_card_that_opens_the_issue() {
     assert!(!rig.has_label(FILED));
     assert_eq!(rig.project_screen().model.bug_report.filed, None);
 }
+
+#[test]
+fn the_floating_drawer_leaves_the_toolbar_in_reach_under_a_menu_strip() {
+    let _trace = tracing_guard();
+    // Menus live in this window, in a strip above the toolbar: the sheet
+    // starts under both, not a toolbar's height from the window's top.
+    let mut rig = rig_at(960.0);
+    let close = rig.control(CLOSE).rect();
+    let button = rig.control(AGENT_BUTTON).rect();
+    assert!(button.top() > 0.0 && button.right() > close.left());
+    assert!(
+        rig.harness.ctx.layer_id_at(button.center()) != rig.harness.ctx.layer_id_at(close.center()),
+        "the sheet is over the toolbar's button"
+    );
+    rig.click(AGENT_BUTTON);
+    rig.harness.run();
+    assert!(!rig.project_screen().ui_state.drawer_open);
+    assert!(!rig.has_label(CLOSE));
+}

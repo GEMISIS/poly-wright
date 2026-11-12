@@ -354,6 +354,13 @@ pub enum Command {
     /// (no longer listed to try again), or refuses with
     /// [`Subject::SetupAgent`].
     RetrySetupAgent(String),
+    /// Carry on setting the project up, which paused at a step that had
+    /// not started when the project opened ([`Event::CreationPaused`]):
+    /// the setup card's Continue setting up, only ever from the user's
+    /// own gesture. The step that was withheld starts, and the ones
+    /// after it as they would have; their news follows as
+    /// [`Event::CreationProgress`]. Nothing when no setup was read back.
+    ContinueSetup,
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
     /// Find a model for some content, from Settings: opens a capability
@@ -576,11 +583,15 @@ pub enum Event {
         /// What its agent is doing now.
         doing: Doing,
     },
-    /// Setting the project up was under way when PolyWright last closed, and
-    /// carries on now: these are its steps so far. The window shows its
-    /// progress until [`Event::CreationFinished`]. A setup that is over but
-    /// left agents it could not make comes back `finished`, so its card
-    /// shows them with Try again.
+    /// Setting the project up was under way when PolyWright last closed:
+    /// these are its steps so far. The runs it already had are followed
+    /// again, and the ends of those that finished meanwhile are taken.
+    /// Opening a project starts no step that had not started: where one
+    /// would start, setting up pauses ([`Event::CreationPaused`]). The
+    /// window shows its progress until
+    /// [`Event::CreationFinished`]. A setup that is over but left agents
+    /// it could not make comes back `finished`, so its card shows them
+    /// with Try again.
     CreationResumed {
         /// Which Project Creator set it up.
         mode: CreatorMode,
@@ -591,6 +602,14 @@ pub enum Event {
         /// What its tasks have cost so far.
         spend: SetupSpend,
     },
+    /// Setting the project up, read back as the project opened
+    /// ([`Event::CreationResumed`]), came to a step that had not
+    /// started. Opening a project is no gesture, so the step is not
+    /// started: setting up is paused there until the user continues it
+    /// ([`Command::ContinueSetup`]), and cannot end before. The runs it
+    /// already had carry on. Said once, when the first step is withheld:
+    /// as the project opens, or when a run that was still going ends.
+    CreationPaused,
     /// What setting the project up has cost so far changed: one of its
     /// tasks started or ended, or a turn of its conversation was taken.
     SetupSpent(SetupSpend),
@@ -1528,6 +1547,7 @@ mod tests {
                 finished: false,
                 spend: SetupSpend::default(),
             },
+            Event::CreationPaused,
             Event::SetupSpent(SetupSpend::default()),
             Event::CallsSpent(crate::spend::CallLedger::default()),
             Event::CallSpent {

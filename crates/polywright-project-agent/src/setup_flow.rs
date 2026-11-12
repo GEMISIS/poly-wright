@@ -162,6 +162,8 @@ impl Service {
             return;
         };
         match next(&record) {
+            // Read back, the jobs wait for the user to continue.
+            Next::DeriveJobs if self.withhold() => {}
             Next::DeriveJobs => self.derive_jobs(&home),
             Next::Panels => self.panels_from_jobs(&home, &record),
             Next::Review => self.review_gaps(&home, &record),
@@ -185,11 +187,19 @@ impl Service {
     /// Setting up is over: say so, with what it made, then offer a new
     /// project its first step ([`crate::first_step`]). While an agent the
     /// proposal names is still being designed it is not over yet: the
-    /// last agent's end finishes it ([`crate::setup_agents`]).
+    /// last agent's end finishes it ([`crate::setup_agents`]). Nor while
+    /// its live view client's coder is held: that is a start withheld,
+    /// so setting up is paused, and continuing it starts the coder,
+    /// then finishes ([`crate::setup_pause`]).
     pub(crate) fn finish_creation(&self, home: ConversationId) {
+        if self.with_record(CreationRecord::live_view_held) == Some(true) {
+            self.withhold();
+            return;
+        }
         let Some(record) = self.finish_record() else {
             return;
         };
+        self.unpause();
         if let Some(record) = &record {
             self.say_set_up(&home, record);
         }
@@ -357,7 +367,10 @@ impl Service {
     }
 
     /// Let the panel designer plan from the jobs: its generation, held
-    /// until now, waits with the request, and starts.
+    /// until now, waits with the request, and starts. One that waits
+    /// already is started again: it was kept waiting, for the user to
+    /// continue or for an agent tried again meanwhile, and this is the
+    /// one place a setup through its jobs comes back to its panels.
     fn panels_from_jobs(self: &Arc<Self>, home: &ConversationId, record: &CreationRecord) {
         let start = {
             let mut state = self.state();
@@ -371,7 +384,8 @@ impl Service {
                     generation.designer = Designer::Waiting(request);
                     true
                 }
-                _ => false,
+                Designer::Waiting(_) => true,
+                Designer::Working(_) | Designer::Ended(_) => false,
             }
         };
         if start {

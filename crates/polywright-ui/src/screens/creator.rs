@@ -253,6 +253,9 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
     let finished = ctx.model.creation.finished;
     // An agent waits for the user's OK before setting up can go on.
     let waiting = !ctx.model.tasks.needs_input.is_empty();
+    // It was picked back up with a step left to start, and waits for the
+    // user to continue it.
+    let paused = ctx.model.creation.paused;
     let generating_now = generating_status(super::project::toolbar::agents(ctx.model));
     let (status, tone, working) = match (&stage, setup) {
         (Stage::Blocked, _) => ("needs a model", Tone::Warning, false),
@@ -263,6 +266,7 @@ pub(crate) fn show(ui: &mut Ui, flow: &mut CreatorFlow, ctx: &mut Ctx<'_>) -> Op
         (Stage::Reviewing(..), _) => ("review", Tone::Warning, false),
         (Stage::Generating, _) if finished => (generation::WORKSPACE_READY, Tone::Success, false),
         (Stage::Generating, _) if waiting => ("waiting for you", Tone::Warning, false),
+        (Stage::Generating, _) if paused => (generation::PAUSED, Tone::Warning, false),
         (Stage::Generating, _) => (generating_now.as_str(), Tone::Accent, true),
     };
     let current = match (&stage, setup) {

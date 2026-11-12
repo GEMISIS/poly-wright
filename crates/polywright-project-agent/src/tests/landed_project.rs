@@ -190,6 +190,8 @@ fn the_landed_project_s_record_resumes_from_its_jobs_step_with_its_jobs() {
     let mut h = rig.start();
     let (_, steps) = reopen(&mut h);
     assert_eq!(steps.len(), at + 1);
+    // Its panels had not started: they wait for the user to continue.
+    super::resume::continue_paused(&mut h);
     let designer = h.task_started();
     let request = h.rig.backend.started_task(&designer);
     assert_eq!(request.specialist, PANEL_DESIGNER);

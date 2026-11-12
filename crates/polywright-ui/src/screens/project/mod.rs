@@ -13,6 +13,8 @@
 //! [`drawer::docked`] / [`drawer::overlay`] and [`status_bar::show`]. The
 //! drawer docks beside the content in a window at least
 //! [`shell::DOCK_DRAWER_FROM`] wide, and floats over it in a narrower one.
+//! While a setup read back is paused, a strip under the toolbar says so
+//! and carries it on ([`setup_strip::show`]).
 
 pub(crate) mod drawer;
 pub(crate) mod files;
@@ -21,6 +23,7 @@ pub(crate) mod open;
 pub(crate) mod panel;
 pub(crate) mod panels;
 pub(crate) mod permission;
+pub(crate) mod setup_strip;
 pub(crate) mod status_bar;
 pub(crate) mod toolbar;
 pub(crate) mod web;
@@ -44,6 +47,9 @@ use crate::views::{DrawerTab, Out, Page, UiState, conflict, conversation};
 
 /// How Recent starts the line of a project being set up in the background.
 pub(crate) const SETTING_UP: &str = "Setting up";
+
+/// How a paused setup stands, as its Recent card says it after that.
+pub(crate) const PAUSED: &str = "Paused";
 
 /// Which part of its life the project window is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +265,8 @@ impl ProjectScreen {
     pub(crate) fn busy(&self) -> Busy {
         let creation = &self.model.creation;
         let now = match creation.current().filter(|_| creation.under_way()) {
+            // It waits for the user to continue it.
+            _ if creation.paused => PAUSED,
             Some(step) => step_now(step),
             None if creation.under_way() || creation.finished => "Finishing",
             None => "Interview",
@@ -421,7 +429,12 @@ impl ProjectScreen {
 /// Lay out the workspace's regions.
 fn workspace(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     toolbar::show(ui, ctx);
+    setup_strip::show(ui, ctx);
     status_bar::show(ui, ctx);
+    // What the window's frame leaves, measured rather than summed: the
+    // menu strip where menus live in the window and the word that setting
+    // up is paused take room above it too. The floating drawer fills it.
+    let within = ui.available_rect_before_wrap();
     if !ctx.ui_state.nav_hidden {
         nav::show(ui, ctx);
     }
@@ -431,7 +444,7 @@ fn workspace(ui: &mut Ui, ctx: &mut Ctx<'_>) {
     }
     panel::show(ui, ctx);
     if !docked {
-        drawer::overlay(ui, ctx);
+        drawer::overlay(ui, ctx, within);
     }
 }
 

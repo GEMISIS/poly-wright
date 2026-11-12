@@ -173,18 +173,24 @@ impl Service {
     /// ([`Service::designer_failed`]). While setting up's panels wait for
     /// its agents ([`crate::setup_flow::panels_wait`]) it keeps waiting,
     /// and says so: the last agent's end starts it
-    /// ([`crate::setup_agents`]).
+    /// ([`crate::setup_agents`]). In a setup read back as the project
+    /// opened it is withheld, and keeps waiting too: the user's continue
+    /// starts it ([`crate::setup_pause`]).
     pub(crate) fn start_designer(self: &Arc<Self>, id: &ConversationId) {
+        let waiting = {
+            let mut state = self.state();
+            let generation = conversation(&mut state, id).generation.as_ref();
+            generation.is_some_and(|known| matches!(known.designer, Designer::Waiting(_)))
+        };
         let record = self.creation_record();
         if let Some(record) = record.filter(crate::setup_flow::panels_wait) {
-            let waiting = {
-                let mut state = self.state();
-                let generation = conversation(&mut state, id).generation.as_ref();
-                generation.is_some_and(|known| matches!(known.designer, Designer::Waiting(_)))
-            };
             if waiting {
                 self.await_agents(&record);
             }
+            return;
+        }
+        // Asked outside the state's lock: withholding it says so.
+        if waiting && self.withhold_designer() {
             return;
         }
         let next = {
