@@ -367,7 +367,9 @@ impl Model {
     /// refusal answers something the user just did, so it is silent.
     fn refused(&mut self, subject: Subject, message: String) {
         match subject {
-            Subject::Task(task) => self.tasks.refused(task, message),
+            Subject::Task(task) | Subject::Conflict { task, .. } => {
+                self.tasks.refused(task, message)
+            }
             Subject::Question(question) => self.conversation.answer_refused(question, message),
             Subject::Decision(decision) => self.conversation.change_refused(decision, message),
             Subject::View(view) => self.workspace.refused(view, message),
@@ -494,6 +496,7 @@ impl Model {
             | Command::LoadHistory
             | Command::LoadDecisions
             | Command::LoadWorkspace
+            | Command::ReadWorkspace
             | Command::LoadAgents
             | Command::AcceptSpecialist(_)
             | Command::DeclineSpecialist(_)
@@ -634,7 +637,8 @@ impl Model {
             | Command::LoadMediaLimits
             | Command::CorrectMediaLimit { .. }
             | Command::LoadPanelVersions(_)
-            | Command::LoadPanelVersion { .. } => {}
+            | Command::LoadPanelVersion { .. }
+            | Command::ReadWorkspace => {}
             Command::FileBugReport { .. } => self.bug_report.filing = true,
             Command::AcceptView(view)
             | Command::RemoveView(view)

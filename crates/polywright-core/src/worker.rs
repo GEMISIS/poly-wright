@@ -250,6 +250,8 @@ pub enum Command {
     /// anything changed since.
     UndoTask(TaskId),
     /// Settle a file the conflict resolver could not, as the user chose.
+    /// Answers with the task, the file no longer open, or refuses with
+    /// [`Subject::Conflict`].
     ResolveConflict {
         /// The task whose landing (or undo) it belongs to.
         task: TaskId,
@@ -268,6 +270,11 @@ pub enum Command {
     LoadDecisions,
     /// Read the generated workspace; answers with [`Event::Workspace`].
     LoadWorkspace,
+    /// Read which panels the workspace holds and which are proposed,
+    /// starting nothing: no panel host, file watch or check of the panels.
+    /// `polywright chat` reads it as it opens, where `LoadWorkspace` is the
+    /// window opening its panels. Answers with [`Event::Workspace`].
+    ReadWorkspace,
     /// Accept a proposed view.
     AcceptView(String),
     /// Remove a view.

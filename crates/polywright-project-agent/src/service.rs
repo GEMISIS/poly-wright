@@ -555,6 +555,7 @@ impl Service {
                 self.load_workspace();
                 self.start_panels();
             }
+            Command::ReadWorkspace => self.load_workspace(),
             Command::AcceptView(id) => self.edit_view(&id, true),
             Command::RemoveView(id) => self.edit_view(&id, false),
             Command::RenameView { view, title } => self.rename_view(&view, &title),
@@ -892,7 +893,10 @@ impl Service {
 
     /// Change the workspace with `change`, save it and show it, and say
     /// whether it was saved. A change that returns `Err` refuses the
-    /// command with that message, and nothing is saved.
+    /// command with that message, and nothing is saved: the workspace as it
+    /// was read is sent first (a copy taken before `change`, whatever it
+    /// did), so the refusal is never read as a view that is gone waiting
+    /// on the user again.
     pub(crate) fn change_view(
         &self,
         id: &str,
@@ -907,7 +911,9 @@ impl Service {
                 return false;
             }
         };
+        let read = workspace.clone();
         if let Err(message) = change(&mut workspace) {
+            self.emit(Event::Workspace(read));
             self.refuse_with(NoticeLevel::Warning, subject, message);
             return false;
         }

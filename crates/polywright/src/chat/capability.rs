@@ -34,7 +34,9 @@
 //! while its answer, the web search or a sign-in is under way, the wait
 //! goes on.
 
+mod conflict;
 mod inbox;
+mod panel;
 mod proposals;
 mod report;
 mod retry;
@@ -172,6 +174,12 @@ pub struct Requests {
     pub github: bool,
     /// A made report waiting for the next line to say whether to file it.
     pub confirming: Option<Confirm>,
+    /// The files of tasks' landings left to the user, by the same count.
+    conflicts: BTreeMap<usize, conflict::Conflict>,
+    conflict_numbers: BTreeMap<(polywright_core::TaskId, String), usize>,
+    /// The panels proposed, by the same count.
+    panels: BTreeMap<usize, panel::Proposed>,
+    panel_numbers: BTreeMap<String, usize>,
 }
 
 impl Requests {
@@ -193,6 +201,12 @@ impl Requests {
         waiting.extend(drafts.map(|(number, said, _)| (number, said)));
         let retries = self.retries_offered();
         waiting.extend(retries.map(|(number, said, _)| (number, said)));
+        let conflicts = self.conflicts_waiting();
+        waiting.extend(conflicts.map(|(number, said, _)| (number, said)));
+        waiting.extend(
+            self.panels_waiting()
+                .map(|(number, said, _)| (number, said)),
+        );
         waiting.into_values().collect()
     }
 
@@ -228,6 +242,8 @@ impl Requests {
             || self.entries_busy()
             || self.drafts_busy()
             || self.retries_busy()
+            || self.conflicts_busy()
+            || self.panels_busy()
             || self.open.values().any(|open| {
                 open.before.is_some()
                     || matches!(open.step, Step::Scouting | Step::Found | Step::SignIn)
@@ -410,22 +426,81 @@ impl Requests {
             self.retries_offered()
                 .map(|(number, _, shown)| (number, shown)),
         );
+        let conflicts = self.conflicts_waiting();
+        listed.extend(conflicts.map(|(number, _, shown)| (number, shown)));
+        listed.extend(
+            self.panels_waiting()
+                .map(|(number, _, shown)| (number, shown)),
+        );
         if listed.is_empty() {
             return NO_REQUESTS.to_string();
         }
         listed.into_values().collect()
     }
 
-    /// `/accept [N]`: add the agent proposal N offers, or apply inbox entry
-    /// N where it suggests; without N, the latest of either still waiting.
+    /// `/accept [N]`: add the agent proposal N offers, apply inbox entry N
+    /// where it suggests, or keep proposed panel N; without N, the latest of
+    /// those still waiting. Another kind of number says what it is.
     pub fn accept(&mut self, number: Option<usize>) -> Act {
-        let entry = match number {
-            Some(number) => self.is_entry(number),
-            None => self.latest_entry() > self.latest_waiting(),
+        let latest = [
+            self.latest_waiting(),
+            self.latest_entry(),
+            self.latest_panel(),
+        ];
+        let number = number.or_else(|| latest.into_iter().flatten().max());
+        match number {
+            Some(n) if self.is_entry(n) => self.accept_entry(number),
+            Some(n) if self.is_panel(n) => self.answer_panel(n, true, "/accept"),
+            Some(n) if !self.proposals.contains_key(&n) && self.what_is(n).is_some() => {
+                Act::Say(self.not_a("agent proposal", n, "/accept"))
+            }
+            _ => self.accept_proposal(number),
+        }
+    }
+
+    /// What kind of thing `n` names, if any: the one place that knows.
+    fn kind(&self, n: usize) -> Option<Kind> {
+        let kinds = [
+            (self.open.contains_key(&n), Kind::Request),
+            (self.proposals.contains_key(&n), Kind::Proposal),
+            (self.is_entry(n), Kind::Entry),
+            (self.is_draft(n), Kind::Draft),
+            (self.is_retry(n), Kind::Retry),
+            (self.is_conflict(n), Kind::Conflict),
+            (self.is_panel(n), Kind::Panel),
+        ];
+        kinds.into_iter().find_map(|(is, kind)| is.then_some(kind))
+    }
+
+    /// What `n` names, with the commands that answer it; `None` when it
+    /// names nothing the chat knows.
+    fn what_is(&self, n: usize) -> Option<String> {
+        let said = match self.kind(n)? {
+            Kind::Request => format!("model request {n}: /requests shows how to answer it"),
+            Kind::Proposal => format!("agent proposal {n}: /accept {n} or /decline {n} answers it"),
+            Kind::Entry => {
+                format!(
+                    "inbox entry {n}: /accept {n}, /retarget {n} KIND/ID or /reject {n} answers it"
+                )
+            }
+            Kind::Draft => {
+                format!("bug report draft {n}: /report send {n} or /report drop {n} answers it")
+            }
+            Kind::Retry => format!("setup retry {n}: /retry {n} answers it, and nothing drops it"),
+            Kind::Conflict => {
+                format!("conflict {n}: /resolve {n} mine or /resolve {n} theirs answers it")
+            }
+            Kind::Panel => format!("proposed panel {n}: /accept {n} or /decline {n} answers it"),
         };
-        match entry {
-            true => self.accept_entry(number),
-            false => self.accept_proposal(number),
+        Some(said)
+    }
+
+    /// What `command`, for a `kind`, says of `number`: what it names and
+    /// which commands answer it, or that there is no such `kind`.
+    fn not_a(&self, kind: &str, number: usize, command: &str) -> String {
+        match self.what_is(number) {
+            Some(what) => format!("{command} doesn't answer {what}.\n"),
+            None => format!("There is no {kind} {number}; /requests lists what is open.\n"),
         }
     }
 
@@ -437,6 +512,8 @@ impl Requests {
             (self.entries_wait(), super::help::INBOX_HELP),
             (self.drafts_wait(), super::help::REPORT_HELP),
             (self.retries_wait(), super::help::RETRY_HELP),
+            (self.conflicts_wait(), super::help::CONFLICT_HELP),
+            (self.panels_wait(), super::help::PANEL_HELP),
         ];
         let lines: String = offered
             .into_iter()
@@ -561,32 +638,37 @@ impl Requests {
         }
     }
 
-    /// When `number` is an inbox entry's, a draft's or a setup retry's,
-    /// which `command` does not answer: what it is, and what does.
-    fn answered_otherwise(&self, number: Option<usize>, command: &str) -> Option<String> {
-        let number = number?;
-        let how = if self.is_entry(number) {
-            format!("is an inbox entry: /reject {number} drops it")
-        } else if self.is_draft(number) {
-            format!("is a bug report draft: /report drop {number} drops it")
-        } else if self.is_retry(number) {
-            format!(
-                "is a setup retry: nothing drops it, and /retry {number} has the agent designed \
-                 again"
-            )
-        } else {
-            return None;
-        };
-        Some(format!(
-            "{command} answers model requests and agent proposals; {number} {how}.\n"
-        ))
+    /// `/decline N` or `/dismiss N` (`typed`) on a number that isn't a
+    /// model request's or a proposal's: a proposed panel is removed, as its
+    /// Remove does (only by its number: a bare command never removes one),
+    /// and any other kind says what it is. `None` for a request's or a
+    /// proposal's number, or none.
+    fn decline_other(&mut self, number: Option<usize>, typed: &str) -> Option<Act> {
+        let n = number?;
+        match self.kind(n)? {
+            Kind::Request | Kind::Proposal => None,
+            Kind::Panel => Some(self.answer_panel(n, false, typed)),
+            Kind::Entry | Kind::Draft | Kind::Retry | Kind::Conflict => {
+                Some(Act::Say(self.not_a("model request", n, typed)))
+            }
+        }
+    }
+
+    /// Why a bare `/decline` or `/dismiss` (`typed`) found nothing to
+    /// answer, `why`, and, while a proposed panel waits, that removing one
+    /// takes its number.
+    fn none_for(&self, why: String, typed: &str) -> String {
+        match self.latest_panel() {
+            Some(n) => format!("{why}Proposed panel {n} takes {typed} {n}.\n"),
+            None => why,
+        }
     }
 
     /// `/decline [N]`: no to the web search, no to the script, no to the
     /// provider offered, or no to the agent proposed.
     pub fn decline(&mut self, number: Option<usize>) -> Act {
-        if let Some(said) = self.answered_otherwise(number, "/decline") {
-            return Act::Say(said);
+        if let Some(act) = self.decline_other(number, "/decline") {
+            return act;
         }
         let fits = |open: &Open| idle(open) && open.step.asks();
         let latest = self.latest(fits);
@@ -595,7 +677,7 @@ impl Requests {
         }
         let open = match self.target(number, fits, "/decline") {
             Ok(open) => open,
-            Err(why) => return Act::Say(why),
+            Err(why) => return Act::Say(self.none_for(why, "/decline")),
         };
         let request = open.id.clone();
         let (command, what) = match (&open.step, &open.before) {
@@ -628,8 +710,8 @@ impl Requests {
     /// `/dismiss [N]`: drop the request, whatever it waits for; a proposed
     /// agent is declined.
     pub fn dismiss(&mut self, number: Option<usize>) -> Act {
-        if let Some(said) = self.answered_otherwise(number, "/dismiss") {
-            return Act::Say(said);
+        if let Some(act) = self.decline_other(number, "/dismiss") {
+            return act;
         }
         let latest = self.latest(|_| true);
         if let Some(act) = self.decline_proposal(number, latest, "/dismiss") {
@@ -637,7 +719,7 @@ impl Requests {
         }
         let open = match self.target(number, |_| true, "/dismiss") {
             Ok(open) => open,
-            Err(why) => return Act::Say(why),
+            Err(why) => return Act::Say(self.none_for(why, "/dismiss")),
         };
         let (number, request) = (open.number, open.id.clone());
         self.open.remove(&number);
@@ -701,6 +783,30 @@ fn numbered<K: Ord + Clone>(numbers: &mut BTreeMap<K, usize>, given: &mut usize,
     *given += 1;
     numbers.insert(key.clone(), *given);
     *given
+}
+
+/// What kind of thing a number names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Request,
+    Proposal,
+    Entry,
+    Draft,
+    Retry,
+    Conflict,
+    Panel,
+}
+
+/// Where a numbered thing the user answers once stands: a conflict, or a
+/// proposed panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// Waiting for the user's answer.
+    Waiting,
+    /// Answered: waiting for the service to carry it out, or refuse it.
+    Answering,
+    /// No longer waiting.
+    Gone,
 }
 
 /// Whether no answer to `open` is under way.

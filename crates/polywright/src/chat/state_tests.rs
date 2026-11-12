@@ -1,6 +1,7 @@
 use polywright_core::conversation::{Answer, ConversationKind, CreatorMode, MessageContent, Role};
-use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Impact};
+use polywright_core::decision::{DecidedBy, DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::setup::BackendStatus;
+use polywright_core::task::AnswerChoice;
 use polywright_core::task::{COVERS_ONLY, ONLY_ONCE, TaskResult};
 use polywright_core::{ActivityId, DecisionId, TurnId};
 

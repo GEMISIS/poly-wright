@@ -437,8 +437,21 @@ impl Service {
     }
 
     fn choose(self: &Arc<Self>, task: &TaskId, path: &str, choice: ConflictChoice) {
-        let subject = Subject::Task(task.clone());
-        let found = self.task_record(task).and_then(|record| {
+        let subject = Subject::Conflict {
+            task: task.clone(),
+            path: path.to_string(),
+        };
+        // Read once: a read that fails says so and sends nothing else, so
+        // nothing is taken as the task being gone.
+        let records = match self.store.load_tasks() {
+            Ok(records) => records,
+            Err(error) => {
+                let message = format!("Could not read the task records: {error}");
+                return self.refuse_with(NoticeLevel::Warning, subject, message);
+            }
+        };
+        let record = records.iter().find(|record| record.id == *task).cloned();
+        let found = record.clone().and_then(|record| {
             let conflict = record
                 .open_conflicts()
                 .iter()
@@ -447,6 +460,13 @@ impl Service {
             conflict.map(|conflict| (record, conflict))
         });
         let Some((mut record, conflict)) = found else {
+            // What is true first (the task as it stands, or the tasks when
+            // it is gone), so the refusal is never read as the file waiting
+            // on the user again.
+            match record {
+                Some(record) => self.emit(Event::TaskUpdated(Box::new(record))),
+                None => self.emit(Event::Tasks(records)),
+            }
             return self.refuse_with(NoticeLevel::Warning, subject, SETTLED.to_string());
         };
         let contents = match choice {

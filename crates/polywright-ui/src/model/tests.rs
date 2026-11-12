@@ -837,6 +837,22 @@ fn a_refused_try_again_shows_where_settings_refusals_do_and_an_inbox_refusal_is_
     );
     assert!(cues.is_empty());
     assert_eq!(format!("{:?}", model.setup), before);
+    // A settle refused by its file is the task's refusal, as before.
+    let task = TaskId("t1".to_string());
+    apply_all(
+        &mut model,
+        vec![Event::Refused {
+            subject: Subject::Conflict {
+                task: task.clone(),
+                path: "a.txt".to_string(),
+            },
+            message: "That file is settled already.".to_string(),
+        }],
+    );
+    assert_eq!(
+        model.tasks.refusals.get(&task).map(String::as_str),
+        Some("That file is settled already.")
+    );
 }
 
 #[test]

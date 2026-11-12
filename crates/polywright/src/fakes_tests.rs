@@ -149,10 +149,11 @@ impl FakeService {
                     continue;
                 }
                 let mut events = (self.respond)(&command);
-                // Every session reads the inbox as it opens: one the test
-                // says nothing of is empty.
-                if events.is_empty() && command == polywright_core::Command::LoadInbox {
-                    events.push(Event::Inbox(Vec::new()));
+                // Every session reads the tasks, the inbox and the
+                // workspace as it opens: those the test says nothing of are
+                // empty.
+                if events.is_empty() {
+                    events.extend(opening_read(&command));
                 }
                 for event in events {
                     endpoint.emit(event);
@@ -174,6 +175,17 @@ impl FakeService {
             Some(Step::Stop) => self.stop(),
             None => panic!("the fake service has nothing left to say"),
         }
+    }
+}
+
+/// The empty answer to a read every chat session makes as it opens, for a
+/// test that says nothing of it.
+fn opening_read(command: &Command) -> Option<Event> {
+    match command {
+        Command::LoadTasks => Some(Event::Tasks(Vec::new())),
+        Command::LoadInbox => Some(Event::Inbox(Vec::new())),
+        Command::ReadWorkspace => Some(Event::Workspace(Default::default())),
+        _ => None,
     }
 }
 
@@ -428,5 +440,53 @@ pub(crate) fn agents_step(
             })
             .collect(),
         ..polywright_core::CreationProgress::new(polywright_core::CreationStep::Agents, state, None)
+    }
+}
+
+/// Task `id` ("Add due dates"), its landing waiting on the user for each
+/// of `files` (path, the resolver's reason), with a diff to compare;
+/// `undoing` when the conflicts come from undoing it.
+pub(crate) fn conflicted(id: &str, files: &[(&str, &str)], undoing: bool) -> TaskRecord {
+    let conflicts = files
+        .iter()
+        .map(|(path, why)| polywright_core::task::OpenConflict {
+            path: (*path).to_string(),
+            binary: false,
+            unresolved: Some((*why).to_string()),
+            compare: "@@ -1 +1 @@\n-mine\n+theirs\n".to_string(),
+            theirs: None,
+            ours: None,
+        })
+        .collect();
+    TaskRecord {
+        landing: Some(polywright_core::task::TaskLanding {
+            conflicts,
+            undoing,
+            ..Default::default()
+        }),
+        ..record(id, TaskStatus::Succeeded, TaskDisposition::NeedsYou)
+    }
+}
+
+/// A workspace holding the panel `id` (titled `title`, for `description`),
+/// accepted or proposed.
+pub(crate) fn workspace_with(
+    views: &[(&str, &str, &str, bool)],
+) -> polywright_core::workspace::WorkspaceManifest {
+    polywright_core::workspace::WorkspaceManifest {
+        views: views
+            .iter()
+            .map(
+                |(id, title, description, accepted)| polywright_core::workspace::ViewSpec {
+                    id: (*id).to_string(),
+                    title: (*title).to_string(),
+                    description: (*description).to_string(),
+                    doc: serde_json::Value::Null,
+                    accepted: *accepted,
+                    storage: Default::default(),
+                    error: None,
+                },
+            )
+            .collect(),
     }
 }

@@ -825,10 +825,48 @@ fn the_user_settles_what_the_resolver_could_not() {
         unit.events()
     };
     let events = choose("nope.js", ConflictChoice::KeepMine);
+    // The task as it stands comes first, then the refusal.
+    let first = events
+        .iter()
+        .position(|e| matches!(e, Event::TaskUpdated(_)));
+    let refusal = events
+        .iter()
+        .position(|e| matches!(e, Event::Refused { .. }));
+    assert!(first.is_some() && first < refusal, "{events:?}");
     assert_eq!(
         refusals(&events),
-        [(Subject::Task(id("t1")), SETTLED.to_string())]
+        [(
+            Subject::Conflict {
+                task: id("t1"),
+                path: "nope.js".to_string(),
+            },
+            SETTLED.to_string()
+        )]
     );
+    // Records that can't be read say so under the file's name, and send
+    // nothing else: nothing is known of the task.
+    unit.rig.store.fail.set("load_tasks");
+    let events = choose("b.js", ConflictChoice::KeepMine);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, Event::Tasks(_) | Event::TaskUpdated(_))),
+        "{events:?}"
+    );
+    let refused = refusals(&events);
+    assert_eq!(
+        refused[0].0,
+        Subject::Conflict {
+            task: id("t1"),
+            path: "b.js".to_string(),
+        }
+    );
+    assert!(
+        refused[0]
+            .1
+            .starts_with("Could not read the task records: ")
+    );
+    unit.rig.store.fail.clear("load_tasks");
     unit.rig.lander.fail("resolve");
     let events = choose("b.js", ConflictChoice::KeepMine);
     assert_eq!(
@@ -1455,11 +1493,19 @@ fn the_landing_commands_reach_the_service() {
     h.send(Command::UndoTask(gone.clone()));
     assert_eq!(h.refused(&subject), NOTHING_TO_UNDO);
     h.send(Command::ResolveConflict {
-        task: gone,
+        task: gone.clone(),
         path: "a.js".to_string(),
         choice: ConflictChoice::KeepMine,
     });
-    h.refused(&subject);
+    // The task is gone: the tasks as they stand come first.
+    assert!(matches!(
+        h.next("the tasks", &|e| matches!(e, Event::Tasks(_))),
+        Event::Tasks(_)
+    ));
+    h.refused(&Subject::Conflict {
+        task: gone,
+        path: "a.js".to_string(),
+    });
     h.rig.store.fail.set("load_tasks");
     h.send(Command::LoadTasks);
     assert!(h.notice().starts_with("Could not read the task records: "));

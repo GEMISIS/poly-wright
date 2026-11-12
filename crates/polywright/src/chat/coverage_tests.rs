@@ -4,8 +4,9 @@
 //! [`event_role`] and [`command_role`] match every variant with no
 //! wildcard arm, so a new event or command does not compile until it is
 //! given a role here: asked or answered through a named chat command, sent
-//! by the chat on its own, a known gap, or not something the chat acts on,
-//! with the reason. The tests then hold the table to the chat itself: each
+//! by the chat on its own, or not something the chat acts on, with the
+//! reason. There is no role for a gap: something the window asks that the
+//! chat can't answer has none to take (#243 closed the last three). The tests then hold the table to the chat itself: each
 //! event said to ask prints its commands, which parse and which `/help`
 //! lists, and each command said to answer is what the chat sends for the
 //! typed command named. Before this, three things the window lets the user
@@ -23,7 +24,9 @@
 //! | `Inbox` | `/accept`, `/retarget`, `/reject` |
 //! | `BugReportDraft` | `/report send`, `/report drop` |
 //! | `CreationProgress`, `CreationResumed` (a failed agent) | `/retry` |
-//! | `TaskUpdated` (a conflict left to the user), `Panel`, `Workspace` | gap |
+//! | `TaskUpdated`, `Tasks` (a file a landing left to the user) | `/resolve`, `/compare` |
+//! | `Panel` (a run waiting for an OK) | not acted on: only a run button pressed in the window raises it |
+//! | `Workspace` (a proposed panel) | `/accept`, `/decline` |
 //! | every other event | not acted on |
 //!
 //! | Command | Typed |
@@ -38,26 +41,29 @@
 //! | `InboxAccept`, `InboxReject`, `InboxRetarget` | `/accept`, `/reject`, `/retarget` |
 //! | `FileBugReport` | `/report send`, then `yes` |
 //! | `RetrySetupAgent` | `/retry` |
-//! | `ResolveConflict`, `Panel`, `AcceptView`, `RemoveView` | gap |
-//! | loads, `SendMessage`, `StopTurn`, `Cancel` | sent by the chat |
+//! | `ResolveConflict` | `/resolve` |
+//! | `Panel` (a run's approval) | not acted on: the chat raises no run to answer |
+//! | `AcceptView`, `RemoveView` | `/accept`, `/decline` |
+//! | loads, `ReadWorkspace`, `SendMessage`, `StopTurn`, `Cancel` | sent by the chat |
 //! | every other command | not acted on |
 
+use polywright_core::TaskStatus;
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ProviderAuth, ProviderInfo, ProviderOffer, ScoutFinding,
 };
 use polywright_core::conversation::{ConversationKind, MessageContent, Role as Speaker};
 use polywright_core::decision::Door;
-use polywright_core::task::{ConflictChoice, TaskDisposition};
-use polywright_core::workspace::WorkspaceManifest;
+use polywright_core::task::TaskDisposition;
+use polywright_core::worker::{PanelCommand, PanelEvent};
 use polywright_core::{
     CapabilityRequestId, ConversationId, SpecialistProposalId, StepState, TaskId,
 };
-use polywright_core::{TaskStatus, worker::PanelEvent};
 
 use super::input::{Input, parse};
 use super::*;
 use crate::fakes::{
-    agents_step, bug_draft, inbox_entry, message, question_with, record, specialist,
+    agents_step, bug_draft, conflicted, inbox_entry, message, question_with, record, specialist,
+    workspace_with,
 };
 
 /// What the chat does with an event or a command.
@@ -70,14 +76,18 @@ enum Role {
     Answers(&'static str),
     /// The chat sends it on its own: a load, a message, a stop.
     Sent,
-    /// It asks or answers something the chat has no command for yet.
-    Gap(&'static str),
     /// Not something the chat acts on, for this reason.
     Not(&'static str),
 }
 
 const WINDOW_PAGES: &str = "news for the window's own pages (activity, agents, files, panels, \
     history, spend); nothing in it waits on the user";
+/// Why a panel run's approval is not the chat's: only a run button
+/// pressed in a window raises one (`PanelCommand::Run` and the live
+/// preview's run), and the chat, a service of its own, presses none and
+/// sends no `Command::Panel` at all.
+const NO_RUNS: &str = "only a run button pressed in the window raises a run's approval, and the \
+    chat sends no panel command";
 const PRINTED: &str = "printed for the user to read; nothing in it is answered by typing";
 
 /// The role of `event`.
@@ -85,10 +95,9 @@ fn event_role(event: &Event) -> Role {
     match event {
         Event::MessageAdded { .. } | Event::ConversationOpened { .. } => Role::Asks(&["/answer"]),
         Event::TaskNeedsInput { .. } => Role::Asks(&["/approve", "/deny"]),
-        Event::TaskUpdated(record) if record.disposition == TaskDisposition::NeedsYou => Role::Gap(
-            "a landing conflict the resolver left to the user is settled in the window \
-             (Command::ResolveConflict)",
-        ),
+        Event::TaskUpdated(record) if record.disposition == TaskDisposition::NeedsYou => {
+            Role::Asks(&["/resolve", "/compare"])
+        }
         Event::TaskUpdated(_) => Role::Asks(&["/land", "/discard"]),
         Event::CapabilityNeeded { .. } | Event::ScoutFinished { .. } => Role::Asks(&[
             "/research",
@@ -101,10 +110,9 @@ fn event_role(event: &Event) -> Role {
         Event::Inbox(_) => Role::Asks(&["/accept", "/retarget", "/reject"]),
         Event::BugReportDraft(_) => Role::Asks(&["/report send", "/report drop"]),
         Event::CreationProgress(_) | Event::CreationResumed { .. } => Role::Asks(&["/retry"]),
-        Event::Panel(_) | Event::Workspace(_) => Role::Gap(
-            "a panel run's approval (PanelEvent::Approval) and a proposed panel's Keep it or \
-             Remove wait on the user in the window",
-        ),
+        Event::Panel(PanelEvent::Approval { .. }) => Role::Not(NO_RUNS),
+        Event::Workspace(_) => Role::Asks(&["/accept", "/decline"]),
+        Event::Panel(_) => Role::Not(WINDOW_PAGES),
         Event::Integrations { .. } => Role::Not(
             "says whether a report can be filed from PolyWright; the chat keeps it for /report \
              send",
@@ -183,17 +191,15 @@ fn command_role(command: &Command) -> Role {
         Command::InboxRetarget { .. } => Role::Answers("/retarget"),
         Command::FileBugReport { .. } => Role::Answers("/report send"),
         Command::RetrySetupAgent(_) => Role::Answers("/retry"),
-        Command::ResolveConflict { .. }
-        | Command::Panel(_)
-        | Command::AcceptView(_)
-        | Command::RemoveView(_) => Role::Gap(
-            "answers a landing conflict, a panel run's approval or a proposed panel, which only \
-             the window shows",
-        ),
+        Command::ResolveConflict { .. } => Role::Answers("/resolve"),
+        Command::Panel(PanelCommand::Approve { .. }) => Role::Not(NO_RUNS),
+        Command::AcceptView(_) => Role::Answers("/accept"),
+        Command::RemoveView(_) => Role::Answers("/decline"),
         Command::LoadSetup
         | Command::OpenConversation
         | Command::StartCreator(_)
         | Command::LoadInbox
+        | Command::ReadWorkspace
         | Command::LoadTasks
         | Command::LoadDecisions
         | Command::SendMessage { .. }
@@ -236,6 +242,7 @@ fn command_role(command: &Command) -> Role {
         | Command::LoadDiff(_)
         | Command::LoadHistory
         | Command::LoadWorkspace
+        | Command::Panel(_)
         | Command::RenameView { .. }
         | Command::MoveView { .. }
         | Command::MovePanel { .. }
@@ -363,6 +370,8 @@ fn asking() -> Vec<Event> {
             StepState::Failed("no".to_string()),
             &[("writer", "Writer")],
         )),
+        Event::TaskUpdated(Box::new(conflicted("task_1", &[("a.txt", "x")], false))),
+        Event::Workspace(workspace_with(&[("notes", "Notes", "", false)])),
     ]
 }
 
@@ -459,6 +468,7 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         options: Vec::new(),
     };
     let inbox = || Event::Inbox(vec![inbox_entry("in_1", None, "")]);
+    let panel = || Event::Workspace(workspace_with(&[("notes", "Notes", "", false)]));
     let failed = Event::CreationProgress(agents_step(
         StepState::Failed("no".to_string()),
         &[("writer", "Writer")],
@@ -506,6 +516,19 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         ("/retarget", typed(vec![inbox()], &["/retarget note/b"])),
         ("/report send", filed()),
         ("/retry", typed(vec![failed], &["/retry"])),
+        (
+            "/resolve",
+            typed(
+                vec![Event::TaskUpdated(Box::new(conflicted(
+                    "task_1",
+                    &[("a.txt", "x")],
+                    false,
+                )))],
+                &["/resolve mine"],
+            ),
+        ),
+        ("/accept", typed(vec![panel()], &["/accept"])),
+        ("/decline", typed(vec![panel()], &["/decline 1"])),
     ];
     for (typed, sent) in scenarios {
         assert_eq!(sent.len(), 1, "{typed} sends one command: {sent:?}");
@@ -520,33 +543,96 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
 }
 
 #[test]
-fn every_other_event_and_command_is_a_named_gap_or_needs_nothing_typed() {
-    let gaps = [
-        finished_task(TaskDisposition::NeedsYou),
-        Event::Panel(PanelEvent::Listed(Vec::new())),
-        Event::Workspace(WorkspaceManifest::default()),
-    ];
-    for event in gaps {
-        assert!(matches!(event_role(&event), Role::Gap(_)), "{event:?}");
-    }
+fn every_other_event_and_command_needs_nothing_typed() {
     let quiet = [
         Event::Integrations { github_mcp: false },
         Event::ProjectStateReady,
         Event::Actions(1),
+        Event::Panel(PanelEvent::Listed(Vec::new())),
+        Event::Panel(PanelEvent::Approval {
+            panel: "board".to_string(),
+            ask: polywright_core::worker::RunAsk {
+                run: 1,
+                command: "command/1".to_string(),
+                title: "Check".to_string(),
+                argv: Vec::new(),
+                before: Vec::new(),
+                cwd: None,
+                env: Default::default(),
+                timeout_s: None,
+                scripts: Vec::new(),
+                category: "check".to_string(),
+                can_remember: true,
+            },
+        }),
     ];
     for event in quiet {
         assert!(matches!(event_role(&event), Role::Not(_)), "{event:?}");
     }
-    let gap = Command::ResolveConflict {
-        task: TaskId("task_1".to_string()),
-        path: "a.txt".to_string(),
-        choice: ConflictChoice::KeepMine,
-    };
-    assert!(matches!(command_role(&gap), Role::Gap(_)));
-    for command in [Command::LoadAgents, Command::LoadTimeline] {
+    let page = Command::Panel(PanelCommand::Run {
+        panel: "board".to_string(),
+        command: "command/1".to_string(),
+    });
+    let approve = Command::Panel(PanelCommand::Approve {
+        panel: "board".to_string(),
+        run: 1,
+        verdict: polywright_core::worker::RunVerdict::Once,
+    });
+    let open = Command::LoadWorkspace;
+    for command in [
+        Command::LoadAgents,
+        Command::LoadTimeline,
+        page,
+        approve,
+        open,
+    ] {
         assert!(
             matches!(command_role(&command), Role::Not(_)),
             "{command:?}"
         );
+    }
+}
+
+#[test]
+fn no_typed_command_sends_a_panel_command() {
+    // What the table says of a run's approval holds only while nothing the
+    // user types reaches a panel: every command, on everything that waits.
+    let waiting = asking();
+    let lines = [
+        "hello",
+        "/answer 1",
+        "/approve",
+        "/approve 1",
+        "/approve 1 always",
+        "/deny 1",
+        "/approve step",
+        "/land",
+        "/discard",
+        "/undo",
+        "/tasks",
+        "/decisions",
+        "/keep",
+        "/stop",
+        "/requests",
+        "/research",
+        "/connect",
+        "/script approve",
+        "/decline",
+        "/decline 1",
+        "/dismiss",
+        "/accept",
+        "/accept 1",
+        "/reject",
+        "/retarget note/b",
+        "/report send",
+        "/report drop",
+        "/retry",
+        "/resolve mine",
+        "/compare",
+    ];
+    for line in lines {
+        for command in typed(waiting.clone(), &[line]) {
+            assert!(!matches!(command, Command::Panel(_)), "{line}: {command:?}");
+        }
     }
 }

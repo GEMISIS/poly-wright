@@ -10,9 +10,8 @@ use egui_kittest::kittest::NodeT;
 
 use super::Rig;
 use crate::tests::fixtures::{conflicted_task, open_conflict};
-use crate::views::conflict::{
-    BINARY, CLOSE, COMPARE, HIDE_COMPARE, KEEP_MINE, NO_REASON, UNDO_ANYWAY, USE_THEIRS,
-};
+use crate::views::asks_text::{BINARY, KEEP_MINE, NO_REASON, UNDO_ANYWAY, USE_THEIRS};
+use crate::views::conflict::{CLOSE, COMPARE, HIDE_COMPARE};
 use crate::views::landing::DECIDE;
 
 fn id() -> TaskId {

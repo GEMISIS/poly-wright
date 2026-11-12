@@ -835,7 +835,9 @@ fn chat_talks_to_the_service_on_the_given_folder() {
         [
             Command::LoadSetup,
             Command::OpenConversation,
-            Command::LoadInbox
+            Command::LoadInbox,
+            Command::LoadTasks,
+            Command::ReadWorkspace,
         ]
     );
     assert!(outcome.launches.is_empty(), "chat never opens a window");
@@ -1535,6 +1537,8 @@ fn chat_in_a_terminal_reads_stdin_on_its_own_thread() {
         Command::LoadSetup,
         Command::OpenConversation,
         Command::LoadInbox,
+        Command::LoadTasks,
+        Command::ReadWorkspace,
     ];
     assert!(
         opening.starts_with(&outcome.commands),
