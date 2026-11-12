@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use polywright_backend::BackendError;
 use polywright_core::agents::{AgentDetail, AgentNode, AgentState, AgentTree, SubtreeTotals};
+use polywright_core::provider_errors::without_sent_tags;
 use serde::Deserialize;
 use serde_json::json;
 
@@ -288,7 +289,7 @@ pub fn agent_state(status: RunStatus, wait: Option<&WaitReason>) -> AgentState {
 fn note(state: AgentState, wait: Option<&WaitReason>, error: Option<&str>) -> Option<String> {
     let note = match state {
         AgentState::NeedsYou | AgentState::Waiting => wait.and_then(|wait| wait.remedy.clone()),
-        AgentState::Failed => error.map(str::to_string),
+        AgentState::Failed => error.map(without_sent_tags),
         _ => None,
     };
     note.map(|note| cap(&note, 200))

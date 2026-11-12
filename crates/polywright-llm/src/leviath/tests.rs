@@ -54,7 +54,11 @@ fn built(providers: &[Arc<FakeProvider>], order: &[&str]) -> Built {
     }
 }
 
-fn candidates(found: &[Candidate]) -> Vec<String> {
+fn candidates(found: &Routes) -> Vec<String> {
+    names(&found.run)
+}
+
+fn names(found: &[Candidate]) -> Vec<String> {
     found
         .iter()
         .map(|candidate| format!("{}/{}", candidate.provider, candidate.model))
@@ -240,6 +244,7 @@ async fn a_failure_the_next_candidate_would_share_ends_the_turn_at_once() {
             used: 10,
             reply_budget: 5,
             max: 12,
+            sent: false,
         },
         ProviderError::InvalidResponse("garbled".to_string()),
         ProviderError::RetentionRefused("keeps prompts".to_string()),
@@ -384,6 +389,88 @@ async fn no_provider_serving_the_models_names_the_shown_providers_only() {
         error,
         ReasonerError::NoModel("no connected provider serves model-a".to_string())
     );
+}
+
+#[tokio::test]
+async fn a_model_that_answers_in_no_text_is_never_called_and_the_next_runs() {
+    // OpenRouter would draw this one on its paid Images API.
+    let drawer = Arc::new(FakeProvider::new("openrouter", &["flux"]).answering(&["image/*"]));
+    let codex = Arc::new(FakeProvider::new("codex", &["model-a"]));
+    codex.script(reply("Hi"));
+    let reasoner = reasoner(&[Arc::clone(&drawer), Arc::clone(&codex)], &[]);
+    let (sink, _) = recording();
+    let outcome = reasoner
+        .turn(request(&["flux", "model-a"]), sink)
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome.items,
+        [TurnItem::Agent {
+            text: "Hi".to_string()
+        }]
+    );
+    assert!(drawer.requests().is_empty(), "never called");
+    assert_eq!(codex.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn a_lone_model_that_answers_in_no_text_says_so() {
+    let drawer = Arc::new(FakeProvider::new("openrouter", &["flux"]).answering(&["image/png"]));
+    let alone = reasoner(&[Arc::clone(&drawer)], &[]);
+    let (sink, _) = recording();
+    let error = alone
+        .turn(request(&["flux"]), sink)
+        .await
+        .unwrap_err()
+        .error;
+    assert_eq!(
+        error,
+        ReasonerError::NoModel(
+            "flux makes pictures, sound or files and cannot hold a conversation; the Project \
+             Agent needs a model that answers in text"
+                .to_string()
+        )
+    );
+    assert!(drawer.requests().is_empty());
+
+    // Each model is named once, however many providers serve it.
+    let painter =
+        Arc::new(FakeProvider::new("codex", &["flux", "chirp"]).answering(&["image/*", "audio/*"]));
+    let reasoner = reasoner(&[drawer, painter], &[]);
+    let (sink, _) = recording();
+    let error = reasoner
+        .turn(request(&["flux", "chirp"]), sink)
+        .await
+        .unwrap_err()
+        .error;
+    assert_eq!(
+        error,
+        ReasonerError::NoModel(
+            "flux and chirp make pictures, sound or files and cannot hold a conversation; the \
+             Project Agent needs a model that answers in text"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn a_model_nothing_described_or_that_also_answers_in_text_is_kept() {
+    let providers = [
+        Arc::new(FakeProvider::new("openrouter", &["unknown"]).answering(&[])),
+        Arc::new(FakeProvider::new("codex", &["both"]).answering(&["text/*", "image/*"])),
+        Arc::new(FakeProvider::new("zeta", &["flux"]).answering(&["image/*"])),
+    ];
+    let found = route(
+        &[
+            "unknown".to_string(),
+            "both".to_string(),
+            "flux".to_string(),
+        ],
+        &[],
+        &built(&providers, &[]),
+    );
+    assert_eq!(candidates(&found), ["openrouter/unknown", "codex/both"]);
+    assert_eq!(names(&found.silent), ["zeta/flux"]);
 }
 
 #[test]
@@ -574,6 +661,7 @@ fn every_provider_failure_maps_to_a_reasoner_error() {
                 used: 1,
                 reply_budget: 1,
                 max: 1,
+                sent: false,
             },
             |e| matches!(e, ReasonerError::Protocol(text) if text.contains("context window")),
         ),
@@ -1000,4 +1088,69 @@ async fn a_turn_stopped_once_sent_but_before_any_answer_is_a_call_of_unknown_cos
         (outcome.usage.spent.calls, outcome.usage.spent.cost_micros()),
         (1, None)
     );
+}
+
+#[test]
+fn leviath_s_sent_tags_never_reach_the_user() {
+    let labelled = |kind| ProviderError::labelled(kind, "calling", "it failed");
+    let tagged = [
+        (labelled(FailureKind::Timeout).after_send(), "[sent] "),
+        (labelled(FailureKind::Timeout).before_send(), "[not-sent] "),
+        (
+            ProviderError::unsent("the stage gave no input"),
+            "[not-sent] ",
+        ),
+        (
+            ProviderError::Unavailable {
+                reason: UnavailableReason::AuthFailed,
+                detail: "HTTP 401: no".to_string(),
+            }
+            .before_send(),
+            "[not-sent] ",
+        ),
+        // What Leviath's crate-private `with_request_sent(None)` writes on
+        // an error whose kind would otherwise answer.
+        (
+            ProviderError::ApiError("[bad-request] [sent-unknown] HTTP 400: no".to_string()),
+            "[sent-unknown] ",
+        ),
+    ];
+    for (error, tag) in &tagged {
+        let raw = error.to_string();
+        assert!(raw.contains(tag), "{raw}");
+        assert_eq!(shown(error), raw.replacen(tag, "", 1), "{raw}");
+        let said = format!("{:?}", reasoner_error(error, "m on OpenRouter"));
+        assert!(!said.contains(tag.trim()), "{said}");
+    }
+    // The kind's label stays, and so does a provider's own bracketed word.
+    let error = ProviderError::ApiError("[bad-request] HTTP 400: field [sent] is bad".to_string())
+        .after_send();
+    assert_eq!(
+        shown(&error),
+        "API error: [bad-request] HTTP 400: field [sent] is bad"
+    );
+}
+
+#[tokio::test]
+async fn a_reply_that_broke_off_says_so_without_the_sent_tag() {
+    let first = Arc::new(FakeProvider::new("openrouter", &["model-a"]));
+    first.script(Script::Chunks(vec![
+        Ok(text("Half")),
+        Err(
+            ProviderError::labelled(FailureKind::ConnectionDropped, "reading", "reset")
+                .after_send(),
+        ),
+    ]));
+    let reasoner = reasoner(&[first], &[]);
+    let (sink, _) = recording();
+    let error = reasoner
+        .turn(request(&["model-a"]), sink)
+        .await
+        .unwrap_err()
+        .error;
+    let ReasonerError::Transport(text) = &error else {
+        panic!("{error:?}");
+    };
+    assert!(text.contains("[connection-dropped] reading"), "{text}");
+    assert!(!text.contains("[sent]"), "{text}");
 }

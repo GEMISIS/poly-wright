@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 use polywright_backend::{Interaction, InteractionKind, TaskEvent};
 use polywright_core::TaskId;
 use polywright_core::progress::{sentence, tool_phrase};
+use polywright_core::provider_errors::without_sent_tags;
 use polywright_core::task::{RunOutput, TaskResult, TaskStatus};
 use serde_json::Value;
 
@@ -57,7 +58,10 @@ pub fn task_status(
         },
         RunStatus::Complete | RunStatus::CompleteInteractive => TaskStatus::Succeeded,
         RunStatus::Error => TaskStatus::Failed {
-            message: error.unwrap_or("Leviath reported an error").to_string(),
+            message: error.map_or_else(
+                || "Leviath reported an error".to_string(),
+                without_sent_tags,
+            ),
         },
         RunStatus::Cancelled => TaskStatus::Cancelled,
     }
@@ -162,7 +166,7 @@ pub fn cap(text: &str, max: usize) -> String {
 pub fn task_result(result: &RunResult) -> TaskResult {
     let summary = match (&result.final_output, &result.error) {
         (Some(output), _) => output.content.clone(),
-        (None, Some(error)) => error.clone(),
+        (None, Some(error)) => without_sent_tags(error),
         (None, None) => String::new(),
     };
     TaskResult {

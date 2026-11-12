@@ -322,12 +322,12 @@ async fn a_catalog_unread_at_first_is_asked_for_again_on_a_later_turn() {
             .contains(&"openrouter".to_string())
     );
     let models = ["model-a".to_string()];
-    assert!(crate::leviath::route(&models, &[], &first).is_empty());
+    assert!(crate::leviath::route(&models, &[], &first).run.is_empty());
     // Back online: the kept registry asks again, and the model resolves.
     provider.prime_delay_ms.store(0, Ordering::SeqCst);
     let second = live.built().await.unwrap();
     assert!(Arc::ptr_eq(&first, &second));
-    assert_eq!(crate::leviath::route(&models, &[], &second).len(), 1);
+    assert_eq!(crate::leviath::route(&models, &[], &second).run.len(), 1);
     assert_eq!(provider.primes.load(Ordering::SeqCst), 2);
 }
 

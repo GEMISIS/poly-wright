@@ -33,6 +33,9 @@ async-trait = { workspace = true }
 tempfile = { workspace = true }
 # The live test's picture.
 image = { workspace = true }
+# The status code Leviath's `ProviderError::from_http` takes, so a test
+# builds an HTTP error the way Leviath raises it.
+reqwest = { workspace = true }
 
 [lints]
 workspace = true

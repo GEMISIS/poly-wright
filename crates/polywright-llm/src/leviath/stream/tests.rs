@@ -549,10 +549,18 @@ fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_bille
         },
         ProviderError::ClientBuild("no roots".to_string()),
         ProviderError::RetentionRefused("zdr".to_string()),
+        // Leviath's own window guard, and Ollama answering the overflow.
         ProviderError::TokenLimitExceeded {
             used: 1,
             reply_budget: 1,
             max: 1,
+            sent: false,
+        },
+        ProviderError::TokenLimitExceeded {
+            used: 1,
+            reply_budget: 1,
+            max: 1,
+            sent: true,
         },
         labelled(FailureKind::DnsFailure),
         labelled(FailureKind::ConnectionRefused),
@@ -561,6 +569,25 @@ fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_bille
         labelled(FailureKind::NotFound),
         labelled(FailureKind::ServerError),
         labelled(FailureKind::ModelUnavailable),
+        // OpenRouter's refusal of an images-only model on chat, as Leviath
+        // raises it: an HTTP 404 answer of kind `wrong-endpoint`.
+        ProviderError::from_http(reqwest::StatusCode::NOT_FOUND, WRONG_ENDPOINT, None),
+        // Leviath says nothing went out: a connect that timed out, a call
+        // refused before sending.
+        labelled(FailureKind::Timeout).before_send(),
+        ProviderError::unsent("the stage gave no input"),
+        // An answer stays no call after `after_send`, which writes no tag
+        // on an error that already says its request went out.
+        ProviderError::ApiError("[bad-request] HTTP 400".to_string()).after_send(),
+        ProviderError::Unavailable {
+            reason: UnavailableReason::AuthFailed,
+            detail: "401".to_string(),
+        }
+        .after_send(),
+        ProviderError::RateLimitExceeded {
+            retry_after_secs: None,
+        }
+        .after_send(),
     ];
     for error in &refused {
         assert!(!may_have_billed(error), "{error}");
@@ -572,8 +599,22 @@ fn a_failure_before_the_stream_opened_is_a_call_only_when_it_may_have_been_bille
         ProviderError::RequestFailed("connection reset".to_string()),
         ProviderError::InvalidResponse("garbled".to_string()),
         ProviderError::Other("unplaced".to_string()),
+        // Leviath says it went out, whatever kind of failure followed.
+        labelled(FailureKind::Transport).after_send(),
+        ProviderError::ClientBuild("no roots".to_string()).after_send(),
+        // A step that never connected, behind an earlier request of the
+        // same call that went out: how that one was answered is not said.
+        labelled(FailureKind::DnsFailure).after_send(),
+        labelled(FailureKind::ConnectionRefused).after_send(),
+        labelled(FailureKind::TlsFailure).after_send(),
     ];
     for error in &maybe {
         assert!(may_have_billed(error), "{error}");
     }
+    let wrong = ProviderError::from_http(reqwest::StatusCode::NOT_FOUND, WRONG_ENDPOINT, None);
+    assert_eq!(wrong.failure_kind(), Some(FailureKind::WrongEndpoint));
 }
+
+/// OpenRouter's answer when chat is asked of an images-only model, as
+/// Leviath's own `openrouter/images_tests.rs` has it.
+const WRONG_ENDPOINT: &str = r#"{"error":{"message":"black-forest-labs/flux-3-image is an image generation model and cannot be used with the chat/completions endpoint. Use the /api/v1/images endpoint instead.","code":404},"user_id":"u"}"#;

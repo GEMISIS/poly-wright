@@ -304,34 +304,64 @@ pub(crate) async fn drive(
 ///
 /// Not billed, and no call: an answer with an HTTP error status (a key or
 /// credits refused, a rate limit, a bad request, an unknown model, a
-/// server error), and a request that never went out (no connection, no
-/// name, no handshake, no client, refused before sending). Billed for all
-/// anyone can say, so a call of unknown cost: a request that went out and
-/// got no answer (a timeout, a connection dropped in flight), and any
-/// failure Leviath cannot place: a transport failure of no kind
+/// server error, a model on the wrong endpoint), a context window
+/// overflow (Leviath's own guard, or Ollama's answer), and a request that
+/// never went out. Leviath says which requests went out
+/// ([`ProviderError::request_sent`], Leviath #1108): `Some(false)` for no
+/// connection, no name, no handshake, no client, a connect that timed
+/// out, or a call refused before sending, so a provider's own reasons for
+/// not sending count here without being listed. Billed for all anyone can
+/// say, so a call of unknown cost: a request that went out and got no
+/// answer (a timeout, a connection dropped in flight), and any failure
+/// Leviath cannot place: a transport failure of no kind
 /// ([`FailureKind::Transport`], or a `RequestFailed` with no label), an
 /// answer it could not read ([`ProviderError::InvalidResponse`]), and
-/// [`ProviderError::Other`].
+/// [`ProviderError::Other`] that does not say it was refused before
+/// sending.
+///
+/// Leviath's "sent" is about the call, not the step that failed: a call
+/// that makes several requests (a retry after a refused first attempt, a
+/// retry after a refreshed sign-in) says it was sent once any of them went
+/// out ([`ProviderError::after_send`]), even when the failing step never
+/// connected. So a failure whose own step never connected (no name, a
+/// refused connection, a failed handshake) still counts, at an unknown
+/// cost, once an earlier request of the same call went out: the error does
+/// not say how that one was answered, so it was billed for all anyone can
+/// say.
 fn may_have_billed(error: &ProviderError) -> bool {
     match error {
+        // An answer, or Leviath's own window guard, is never billed, read
+        // before whether anything was sent. That order is sound because
+        // `after_send` changes nothing on an HTTP error, an unusable
+        // provider or a rate limit (each already says its request went out,
+        // so no tag is written), and a token limit is no bill whether
+        // Ollama answered it or Leviath's guard refused it.
         ProviderError::ApiError(_)
         | ProviderError::Unavailable { .. }
         | ProviderError::RateLimitExceeded { .. }
-        | ProviderError::ClientBuild(_)
-        | ProviderError::RetentionRefused(_)
         | ProviderError::TokenLimitExceeded { .. } => false,
-        _ => !matches!(
-            error.failure_kind(),
+        _ if error.request_sent() == Some(false) => false,
+        // Every kind is named, so a kind Leviath adds is a compile error
+        // here rather than silently a call of unknown cost.
+        _ => match error.failure_kind() {
+            None => true,
+            Some(
+                FailureKind::BadRequest
+                | FailureKind::NotFound
+                | FailureKind::ServerError
+                | FailureKind::ModelUnavailable
+                | FailureKind::WrongEndpoint,
+            ) => false,
             Some(
                 FailureKind::DnsFailure
-                    | FailureKind::ConnectionRefused
-                    | FailureKind::TlsFailure
-                    | FailureKind::BadRequest
-                    | FailureKind::NotFound
-                    | FailureKind::ServerError
-                    | FailureKind::ModelUnavailable
-            )
-        ),
+                | FailureKind::ConnectionRefused
+                | FailureKind::TlsFailure
+                | FailureKind::Timeout
+                | FailureKind::ConnectionDropped
+                | FailureKind::Transport
+                | FailureKind::MalformedResponse,
+            ) => true,
+        },
     }
 }
 

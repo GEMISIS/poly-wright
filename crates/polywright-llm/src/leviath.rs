@@ -41,6 +41,7 @@ use polywright_backend::{
     BoxFuture, CancelToken, CredentialProvider, Reasoner, ReasonerError, TurnFailure, TurnItem,
     TurnOutcome, TurnRequest, TurnSink,
 };
+use polywright_core::provider_errors::without_sent_tags;
 use polywright_core::{Secret, providers};
 
 use crate::leviath::stream::Turn;
@@ -239,12 +240,15 @@ async fn attempt(
         ));
     }
     let registry = &built.registry;
-    let candidates = route(&request.models, &needs(request), built);
-    if candidates.is_empty() {
-        return Err(no_model(registry, &request.models));
+    let routes = route(&request.models, &needs(request), built);
+    if routes.run.is_empty() {
+        return Err(match routes.silent.is_empty() {
+            true => no_model(registry, &request.models),
+            false => no_text(&routes.silent),
+        });
     }
     let mut first: Option<ReasonerError> = None;
-    for candidate in candidates {
+    for candidate in routes.run {
         let provider = registry
             .get(&candidate.provider)
             .expect("a candidate's provider is registered");
@@ -290,7 +294,8 @@ async fn attempt(
             }
             (true, true) => {
                 return Err(ReasonerError::Transport(format!(
-                    "the reply broke off after it began ({route}): {error}"
+                    "the reply broke off after it began ({route}): {}",
+                    shown(&error)
                 )));
             }
             (false, _) => return Err(reasoner_error(&error, &route)),
@@ -307,7 +312,19 @@ async fn attempt(
 /// stable order, so an attached picture lands on a model that can see it
 /// when one is listed. Only candidates a registered provider serves, or the
 /// request pinned, are kept.
-pub(crate) fn route(models: &[String], needs: &[String], built: &Built) -> Vec<Candidate> {
+///
+/// A candidate whose model answers in no text, by what its provider says it
+/// makes
+/// ([`ModelMime::answers_in_text`](leviath_providers::capabilities::ModelMime::answers_in_text)),
+/// is never run but kept apart in
+/// [`Routes::silent`]. The Project Agent holds a conversation, and since
+/// Leviath #1117 OpenRouter answers a chat call for an images-only model by
+/// drawing on its paid Images API: such a turn would pay for a picture,
+/// stream no text and never move on, where before it failed on chat and
+/// moved to the next candidate. A Leviath run guards this in its own
+/// pipeline; these turns call the provider directly, so they guard it here.
+/// A model nothing has described reads as text and stays.
+pub(crate) fn route(models: &[String], needs: &[String], built: &Built) -> Routes {
     let registry = &built.registry;
     let choice = ModelChoice {
         models: models
@@ -317,16 +334,31 @@ pub(crate) fn route(models: &[String], needs: &[String], built: &Built) -> Vec<C
         allow_user_default: false,
         ..ModelChoice::default()
     };
-    resolve_stage_candidates_named(STAGE, &choice, None, &built.defaults, registry, needs)
-        .into_iter()
-        .filter(|candidate| {
-            let Some(provider) = registry.get(&candidate.provider) else {
-                return false;
-            };
-            let pinned = format!("{}/{}", candidate.provider, candidate.model);
-            models.contains(&pinned) || provider.serves_model(model_key(&candidate.model)).is_some()
-        })
-        .collect()
+    let (run, silent): (Vec<_>, Vec<_>) =
+        resolve_stage_candidates_named(STAGE, &choice, None, &built.defaults, registry, needs)
+            .into_iter()
+            .filter_map(|candidate| {
+                let provider = registry.get(&candidate.provider)?;
+                let pinned = format!("{}/{}", candidate.provider, candidate.model);
+                let served = models.contains(&pinned)
+                    || provider.serves_model(model_key(&candidate.model)).is_some();
+                served.then(|| (provider.mime(&candidate.model).answers_in_text(), candidate))
+            })
+            .partition(|(talks, _)| *talks);
+    let candidates = |found: Vec<(bool, Candidate)>| found.into_iter().map(|(_, c)| c).collect();
+    Routes {
+        run: candidates(run),
+        silent: candidates(silent),
+    }
+}
+
+/// The routes a turn may take, and the ones it may not.
+pub(crate) struct Routes {
+    /// The candidates the turn tries, best first.
+    pub(crate) run: Vec<Candidate>,
+    /// The candidates left out because their provider says the model
+    /// answers only in pictures, sound or files.
+    pub(crate) silent: Vec<Candidate>,
 }
 
 /// `model` as Leviath names it: pinned when it starts with a registered
@@ -393,6 +425,27 @@ fn no_model(registry: &ProviderRegistry, models: &[String]) -> ReasonerError {
     })
 }
 
+/// Why a turn whose every route was `silent` cannot run: the models asked
+/// for make pictures, sound or files, and the Project Agent holds a
+/// conversation. Not the general "does not serve" sentence, which would
+/// send the user looking for a provider when the model is what is wrong.
+fn no_text(silent: &[Candidate]) -> ReasonerError {
+    let mut asked: Vec<&str> = Vec::new();
+    for candidate in silent {
+        if !asked.contains(&candidate.model.as_str()) {
+            asked.push(&candidate.model);
+        }
+    }
+    let (asked, makes) = match asked.as_slice() {
+        [one] => (one.to_string(), "makes"),
+        many => (many.join(" and "), "make"),
+    };
+    ReasonerError::NoModel(format!(
+        "{asked} {makes} pictures, sound or files and cannot hold a conversation; the \
+         Project Agent needs a model that answers in text"
+    ))
+}
+
 /// A candidate as an error message names it: the model, and the provider
 /// when the UI may name it.
 fn route_name(candidate: &Candidate) -> String {
@@ -420,12 +473,12 @@ fn moves_on(error: &ProviderError) -> bool {
 /// message) and none of Leviath's own advice, which names `lev` commands
 /// that mean nothing in PolyWright: the remedy is the caller's to add.
 fn reasoner_error(error: &ProviderError, route: &str) -> ReasonerError {
-    let text = format!("{route}: {error}");
+    let text = format!("{route}: {}", shown(error));
     match error {
         ProviderError::Unavailable {
             reason: UnavailableReason::AuthFailed,
             detail,
-        } => ReasonerError::Unauthorized(format!("{route}: {detail}")),
+        } => ReasonerError::Unauthorized(format!("{route}: {}", without_sent_tags(detail))),
         _ if error.retry_advice().capacity => ReasonerError::RateLimited(text),
         ProviderError::TokenLimitExceeded { .. } => ReasonerError::Protocol(format!(
             "the conversation no longer fits the model's context window ({text})"
@@ -444,6 +497,12 @@ fn reasoner_error(error: &ProviderError, route: &str) -> ReasonerError {
         _ if error.is_transient() => ReasonerError::Transport(text),
         _ => ReasonerError::Protocol(text),
     }
+}
+
+/// `error`'s text as the user reads it: without Leviath's tag saying
+/// whether its request went out, which the spend ledger has already read.
+fn shown(error: &ProviderError) -> String {
+    without_sent_tags(&error.to_string())
 }
 
 /// Resolves once `cancel` is set, checking every [`CANCEL_POLL`].

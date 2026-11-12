@@ -265,6 +265,15 @@ fn the_task_s_own_run_takes_its_reads_and_its_end() {
         (top.state, top.note.as_deref()),
         (AgentState::Failed, Some("boom"))
     );
+    // Leviath's tag saying whether a provider's request went out is not
+    // shown beside a failed agent.
+    read.error = Some("API error: [bad-request] [sent] HTTP 400: no".into());
+    tracker.snapshot(&read, None, &mut out);
+    let tree = tracker.agents().take();
+    assert_eq!(
+        node(&tree, "r1").note.as_deref(),
+        Some("API error: [bad-request] HTTP 400: no")
+    );
     let mut tracker = Tracker::new(task(), "r1".into());
     tracker.frame(&status("r1", "RUNNING", "plan"), &mut out);
     let result: crate::ops::RunResult = serde_json::from_value(json!({
