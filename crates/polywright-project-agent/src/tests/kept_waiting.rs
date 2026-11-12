@@ -227,7 +227,7 @@ fn every_open_shows_each_proposal_still_waiting() {
 
 /// A record of setting up "magic-demo", scaffolded, in `home`, whose
 /// Composer waits for the user's OK on its design, and that design.
-fn composer_waiting(unit: &Unit, home: &ConversationId) -> ProjectSpecialist {
+pub(crate) fn composer_waiting(unit: &Unit, home: &ConversationId) -> ProjectSpecialist {
     let interview = ConversationId("conv_i".to_string());
     let mut record =
         CreationRecord::started(CreatorMode::NewProject, "magic-demo", &interview, "call_p");

@@ -10,10 +10,19 @@
 //!   task runs. Once setup is over a proposal holds nothing of it, so it
 //!   never ends such a wait: with the live view client's coder running, a
 //!   proposal waiting ended every wait as it began, as in run 8.
+//!
+//! A setup read back *paused* ([`ChatState::setup_paused`]) is under way
+//! and yet in hand only while a run it already had still goes: nothing new
+//! of it starts until the user's `/continue`, so no wait is held on it.
 
 use polywright_core::{CreationStep, TaskStatus};
 
 use super::{AGAIN, ChatState, render, step_name};
+
+/// What the session says of a paused setup as it leaves at the end of the
+/// input.
+const STILL_PAUSED: &str = "Setting up is still paused: /continue, in `polywright chat` \
+     in this project, carries it on.\n";
 
 impl ChatState {
     /// Whether nothing is in hand, or what is cannot go on without the user.
@@ -74,10 +83,11 @@ impl ChatState {
     }
 
     /// What still waits on the user when the input ends while setting up
-    /// is in hand: the questions and tasks' requests waiting for an answer,
+    /// is in hand or paused: the questions and tasks' requests waiting for an answer,
     /// with the command that gives it; what holds setting up while it is
     /// under way; then, in a sentence of its own, what else waits (an inbox
-    /// entry, a draft, an agent to try again), which holds nothing up.
+    /// entry, a draft, an agent to try again), which holds nothing up;
+    /// last, that setting up is still paused, and how it is continued.
     /// Empty when nothing waits.
     pub fn left_waiting(&self) -> String {
         let (holding, also) = (self.requests.waiting(), self.requests.also_waiting());
@@ -103,10 +113,20 @@ impl ChatState {
             let also = also.join(", ");
             said.push(format!("Also waiting for you, holding nothing up: {also}."));
         }
+        let paused = match self.setup_paused() {
+            true => STILL_PAUSED,
+            false => "",
+        };
         match said.is_empty() {
-            true => String::new(),
-            false => format!("{} {AGAIN}", said.join(" ")),
+            true => paused.to_string(),
+            false => format!("{} {AGAIN}{paused}", said.join(" ")),
         }
+    }
+
+    /// Whether setting the project up is paused: read back with a step
+    /// left to start, which only `/continue` starts.
+    pub fn setup_paused(&self) -> bool {
+        self.creation.paused()
     }
 
     /// Whether setting the project up is under way: begun and not over.

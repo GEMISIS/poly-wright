@@ -191,9 +191,11 @@ impl<'a> Session<'a> {
     /// whose setup is over, with nothing of it running again, ends at once
     /// and says nothing more, as one never set up does: what it left for
     /// the user (agents to try again, a proposal) was printed when it
-    /// arrived, whether as the session opened or later.
+    /// arrived, whether as the session opened or later. A paused setup is
+    /// waited for only while a run it already had still goes, and the
+    /// session leaves saying it is still paused, and how it is continued.
     fn finish_setting_up(&mut self) -> anyhow::Result<()> {
-        if self.state.setup_in_hand() {
+        if self.state.setup_in_hand() || self.state.setup_paused() {
             self.state.input_over = true;
             let going_on = self.state.going_on();
             let going_on = self.state.say(going_on);

@@ -78,6 +78,9 @@ pub enum Input {
     },
     /// `/retry [N]`: setup's Try again for the agent setup retry N names.
     Retry(Option<usize>),
+    /// `/continue`: carry a paused setup on (the setup card's Continue
+    /// setting up).
+    Continue,
     /// `/resolve [N] mine` or `/resolve [N] theirs`: settle conflict N.
     Resolve {
         /// The conflict's number.
@@ -175,6 +178,7 @@ pub fn parse(line: &str) -> Input {
         "dismiss" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Dismiss),
         "reject" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Reject),
         "retry" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Retry),
+        "continue" => Input::Continue,
         "retarget" => retarget(rest),
         "resolve" => resolve(rest),
         "compare" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Compare),
@@ -394,6 +398,7 @@ mod tests {
             ("/retry", Input::Retry(None)),
             ("/retry 3", Input::Retry(Some(3))),
             ("/retry x", Input::Usage(NUMBER_USAGE)),
+            ("/continue", Input::Continue),
             (
                 "/retarget notes/a",
                 Input::Retarget {

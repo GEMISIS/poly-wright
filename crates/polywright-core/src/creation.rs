@@ -485,6 +485,15 @@ impl CreationRecord {
         self.step(CreationStep::LiveView).is_some() && !self.settled(CreationStep::LiveView)
     }
 
+    /// Whether the live view client's coder is held: the proposal asked
+    /// for it and its turn came while setting up was paused (the project
+    /// reopened, the user not yet having continued), so its step waits
+    /// and nothing of it has started. Continuing setup starts it.
+    pub fn live_view_held(&self) -> bool {
+        let waits = |known: &CreationProgress| known.state == StepState::Pending;
+        self.live_view.is_some() && self.step(CreationStep::LiveView).is_some_and(waits)
+    }
+
     /// Note that `task` started, its cost counting toward `step`.
     pub fn task_started(&mut self, task: &TaskId, step: CreationStep) {
         let spend = TaskSpend {
@@ -700,6 +709,25 @@ mod tests {
         assert!(!record.live_view_open());
         let json = serde_json::to_string(&record).unwrap();
         assert!(json.contains(r#""step":"live_view""#), "{json}");
+    }
+
+    #[test]
+    fn the_live_view_is_held_while_it_is_wanted_and_its_step_waits() {
+        let mut record = CreationRecord::default();
+        assert!(!record.live_view_held(), "no live view was approved");
+        record.live_view = Some("The app's screen.".to_string());
+        assert!(!record.live_view_held(), "its turn has not come");
+        record.progressed(progress(CreationStep::LiveView, StepState::Pending));
+        assert!(record.live_view_held());
+        // Held, it is open: the record is read back for it.
+        assert!(record.live_view_open());
+        // Started: the request is taken, and the step runs.
+        record.live_view = None;
+        record.progressed(progress(CreationStep::LiveView, StepState::Running));
+        assert!(!record.live_view_held());
+        // A waiting step with no request left is not a held one.
+        record.progressed(progress(CreationStep::LiveView, StepState::Pending));
+        assert!(!record.live_view_held());
     }
 
     /// A cost of `micros`, all of it priced.

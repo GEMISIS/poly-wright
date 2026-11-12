@@ -191,7 +191,8 @@ impl Service {
             .filter(|(_, spend)| !spend.ended)
             .map(|(id, _)| id.clone())
             .collect();
-        let live_view = record.live_view_open();
+        // A held one has no coder yet: it waits for the user to continue.
+        let live_view = record.live_view_open() && !record.live_view_held();
         if open.is_empty() && !live_view {
             return false;
         }

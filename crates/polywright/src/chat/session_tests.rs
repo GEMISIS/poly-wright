@@ -1122,6 +1122,7 @@ fn set_up_with_a_retry(retried: Vec<Event>, steps: Vec<Step>) -> FakeService {
         )],
         finished: true,
         spend: Default::default(),
+        paused: false,
     };
     FakeService::new(
         move |command| match command {
@@ -1139,6 +1140,107 @@ fn set_up_with_a_retry(retried: Vec<Event>, steps: Vec<Step>) -> FakeService {
         },
         steps,
     )
+}
+
+/// A service whose project was closed in the middle of its setup: read back
+/// paused as it opens, with its panels left to start, answering a continue
+/// with `continued`.
+fn paused_setup(continued: Vec<Event>, steps: Vec<Step>) -> FakeService {
+    use polywright_core::{CreationProgress, CreationStep, StepState};
+    let resumed = Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: vec![
+            CreationProgress::new(CreationStep::SaveConfig, StepState::Done, None),
+            CreationProgress::new(CreationStep::Panels, StepState::Pending, None),
+        ],
+        finished: false,
+        spend: Default::default(),
+        paused: true,
+    };
+    FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![
+                resumed.clone(),
+                Event::ConversationOpened {
+                    conversation: conversation(),
+                    messages: Vec::new(),
+                    kind: ConversationKind::ProjectAgent,
+                },
+            ],
+            Command::ContinueSetup => continued.clone(),
+            _ => Vec::new(),
+        },
+        steps,
+    )
+}
+
+/// How many times the session asked `service` to continue setting up.
+fn continues(service: &FakeService) -> usize {
+    let sent = service.commands.borrow();
+    sent.iter()
+        .filter(|command| **command == Command::ContinueSetup)
+        .count()
+}
+
+#[test]
+fn a_paused_setup_starts_nothing_and_says_how_to_continue_at_both_ends() {
+    let service = paused_setup(Vec::new(), Vec::new());
+    // Opening the project is no gesture to continue, and the end of the
+    // input waits for nothing: no step of it moves.
+    let outcome = chat(&service, b"");
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.starts_with(&format!(
+            "Setup:\n{}Setting the project up is paused:\n  Save the configuration: done\n  \
+             Panels: waiting\nPolyWright closed before setting up was over. Nothing new starts \
+             until you continue. /continue carries setting up on.\n",
+            crate::setup::lines(&ready_report())
+        )),
+        "{}",
+        outcome.out
+    );
+    assert!(
+        outcome.out.ends_with(&format!(
+            "{PROMPT}Setting up is still paused: /continue, in `polywright chat` in this \
+             project, carries it on.\n"
+        )),
+        "{}",
+        outcome.out
+    );
+    assert_eq!(continues(&service), 0, "nothing asked for it");
+}
+
+#[test]
+fn continue_carries_a_paused_setup_on_to_its_end() {
+    use polywright_core::{CreationProgress, CreationStep, StepState};
+    let running = Event::CreationProgress(CreationProgress::new(
+        CreationStep::Panels,
+        StepState::Running,
+        None,
+    ));
+    let done = Event::CreationProgress(CreationProgress::new(
+        CreationStep::Panels,
+        StepState::Done,
+        None,
+    ));
+    let over = Event::CreationFinished {
+        conversation: conversation(),
+        made: Vec::new(),
+    };
+    let service = paused_setup(vec![running], vec![Step::Emit(vec![done, over])]);
+    let outcome = chat(&service, b"/continue\n");
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.ends_with(&format!(
+            "{PROMPT}Setting up continues.\nsetup: Panels: running\nsetup: Panels: done\nSetup \
+             finished (workspace ready):\n  Save the configuration: done\n  Panels: \
+             done\n{PROMPT}"
+        )),
+        "{}",
+        outcome.out
+    );
+    assert_eq!(continues(&service), 1);
 }
 
 #[test]

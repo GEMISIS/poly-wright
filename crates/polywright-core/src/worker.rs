@@ -354,6 +354,13 @@ pub enum Command {
     /// (no longer listed to try again), or refuses with
     /// [`Subject::SetupAgent`].
     RetrySetupAgent(String),
+    /// Carry on setting the project up, which was read back paused as
+    /// the project opened ([`Event::CreationResumed`] with `paused`): the
+    /// setup card's Continue setting up, only ever from the user's own
+    /// gesture. The steps that had not started start from here, as they
+    /// would have, and their news follows as [`Event::CreationProgress`].
+    /// Nothing when setting up is not paused.
+    ContinueSetup,
     /// Remove a project specialist, by its id; answers with [`Event::Agents`].
     RemoveSpecialist(String),
     /// Find a model for some content, from Settings: opens a capability
@@ -576,11 +583,15 @@ pub enum Event {
         /// What its agent is doing now.
         doing: Doing,
     },
-    /// Setting the project up was under way when PolyWright last closed, and
-    /// carries on now: these are its steps so far. The window shows its
-    /// progress until [`Event::CreationFinished`]. A setup that is over but
-    /// left agents it could not make comes back `finished`, so its card
-    /// shows them with Try again.
+    /// Setting the project up was under way when PolyWright last closed:
+    /// these are its steps so far. The runs it already had are followed
+    /// again, and the ends of those that finished meanwhile are taken.
+    /// Opening a project starts no step that had not started: with one
+    /// still to start it comes back `paused`, until the user continues
+    /// it ([`Command::ContinueSetup`]). The window shows its progress until
+    /// [`Event::CreationFinished`]. A setup that is over but left agents
+    /// it could not make comes back `finished`, so its card shows them
+    /// with Try again.
     CreationResumed {
         /// Which Project Creator set it up.
         mode: CreatorMode,
@@ -590,6 +601,10 @@ pub enum Event {
         finished: bool,
         /// What its tasks have cost so far.
         spend: SetupSpend,
+        /// Whether it is paused: a step of it had not started, and waits
+        /// for the user to continue ([`Command::ContinueSetup`]). Never
+        /// with `finished`.
+        paused: bool,
     },
     /// What setting the project up has cost so far changed: one of its
     /// tasks started or ended, or a turn of its conversation was taken.
@@ -1527,6 +1542,7 @@ mod tests {
                 steps: progress.clone(),
                 finished: false,
                 spend: SetupSpend::default(),
+                paused: true,
             },
             Event::SetupSpent(SetupSpend::default()),
             Event::CallsSpent(crate::spend::CallLedger::default()),

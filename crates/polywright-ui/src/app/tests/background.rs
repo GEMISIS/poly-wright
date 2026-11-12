@@ -10,15 +10,15 @@ use polywright_core::conversation::{ConversationKind, CreatorMode, Role};
 use polywright_core::launcher::{CardStatus, LauncherCommand, LauncherEvent, ProjectCard};
 use polywright_core::progress::Doing;
 use polywright_core::worker::{CreationProgress, CreationStep, SetupSpend, StepSpend, StepState};
-use polywright_core::{ActivityKind, Event, Project, TaskId, TaskStatus};
+use polywright_core::{ActivityKind, Command, Event, Project, TaskId, TaskStatus};
 use polywright_testkit::tracing_guard;
 
 use super::{LaunchConfig, ROOT, Rig, Setup, config, project};
-use crate::app::{SETUP_CONTINUES, TOAST_SECS};
+use crate::app::{SETUP_CONTINUES, SETUP_PAUSED, TOAST_SECS};
 use crate::detail::AgentView;
 use crate::notify::NotificationTarget;
 use crate::screens::Screen;
-use crate::screens::creator::{LEAVE_BODY, LEAVE_TITLE};
+use crate::screens::creator::{LEAVE_BODY, LEAVE_TITLE, generation};
 use crate::screens::project::ProjectMode;
 use crate::tests::fixtures::{conv, ready_report, task, text};
 use crate::views::DrawerTab;
@@ -340,6 +340,7 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
                 ],
                 turns,
             },
+            paused: false,
         });
         rig.harness.run();
         assert!(rig.has_label("Setup so far: $1.83"));
@@ -380,6 +381,137 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
     }
 }
 
+/// A window on a project whose setting up was picked back up as `steps`,
+/// paused: a step of it is left to start.
+fn paused(steps: &[(CreationStep, StepState)]) -> Rig {
+    let mut rig = Rig::new();
+    rig.answer_startup(ready_report(), Vec::new());
+    rig.harness.run();
+    rig.commands();
+    let steps = steps
+        .iter()
+        .map(|(step, state)| CreationProgress::new(*step, state.clone(), None));
+    rig.emit(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: steps.collect(),
+        finished: false,
+        spend: SetupSpend::default(),
+        paused: true,
+    });
+    rig.harness.run();
+    rig
+}
+
+/// Whether the window asked for setting up to be continued.
+fn continued(rig: &Rig) -> bool {
+    let sent = rig.commands();
+    sent.iter()
+        .any(|command| matches!(command, Command::ContinueSetup))
+}
+
+#[test]
+fn a_setup_picked_back_up_paused_starts_nothing_until_the_user_continues() {
+    let _trace = tracing_guard();
+    use CreationStep::{GapReview, Jobs, Panels, SaveConfig, Scaffold};
+    let mut rig = paused(&[
+        (SaveConfig, StepState::Done),
+        (Scaffold, StepState::Skipped),
+        (Jobs, StepState::Pending),
+        (Panels, StepState::Pending),
+        (GapReview, StepState::Pending),
+    ]);
+    assert!(matches!(
+        rig.project_screen().mode,
+        ProjectMode::Creating(_)
+    ));
+    // The card says it is paused, how far it came, and has the one action.
+    assert!(rig.has_label("Setting up todo-web is paused"));
+    assert!(rig.has_label(generation::PAUSED_NOTE));
+    assert!(rig.has_label("2 of 5 steps done"));
+    assert!(rig.has_label(generation::PAUSED), "its tag");
+    assert!(rig.has_label("Project Creator · paused"), "the bar");
+    assert!(!rig.has_label("Building todo-web’s workspace"));
+    assert!(!continued(&rig), "showing it asks for nothing");
+    rig.click(generation::CONTINUE);
+    rig.harness.run();
+    assert!(continued(&rig));
+    // From there it is a setup like any other.
+    assert!(!rig.project_screen().model.creation.paused);
+    assert!(!rig.has_label(generation::CONTINUE));
+    assert!(rig.has_label("Building todo-web’s workspace"));
+    assert!(!continued(&rig), "asked once");
+}
+
+#[test]
+fn a_paused_setup_says_what_carries_on_and_keeps_its_one_action() {
+    let _trace = tracing_guard();
+    use CreationStep::{GapReview, Jobs, Panels, SaveConfig, Scaffold};
+    // Its panel designer was already running: it is followed. The review
+    // after it is the step left to start.
+    let mut rig = paused(&[
+        (SaveConfig, StepState::Done),
+        (Scaffold, StepState::Done),
+        (Jobs, StepState::Done),
+        (Panels, StepState::Running),
+        (GapReview, StepState::Pending),
+    ]);
+    assert!(rig.has_label(generation::PAUSED_RUNNING));
+    assert!(rig.has_label("3 of 5 steps done"));
+    // The way past the card waits: Continue setting up is only here.
+    assert!(!rig.has_label(generation::OPEN_EARLY));
+    // An agent that waits for the user comes before the pause, in a word;
+    // the action stays.
+    let designer = TaskId("t_panels".to_string());
+    rig.emit(Event::TaskNeedsInput {
+        task: designer,
+        interaction: "i_panels".to_string(),
+        prompt: "Run npm install?".to_string(),
+        door: polywright_core::decision::Door::TwoWay,
+        options: Vec::new(),
+    });
+    rig.harness.run();
+    rig.click(crate::screens::project::permission::CLOSE);
+    assert!(rig.has_label("waiting for you"));
+    assert!(rig.has_label("Project Creator · waiting for you"));
+    assert!(!rig.has_label(generation::PAUSED));
+    assert!(rig.has_label(generation::CONTINUE));
+    rig.click(generation::CONTINUE);
+    rig.harness.run();
+    assert!(continued(&rig));
+    assert!(rig.has_label(generation::OPEN_EARLY));
+}
+
+#[test]
+fn leaving_a_paused_setup_says_it_is_paused_and_its_end_lifts_the_pause() {
+    let _trace = tracing_guard();
+    use CreationStep::{Panels, SaveConfig, Scaffold};
+    let mut rig = paused(&[
+        (SaveConfig, StepState::Done),
+        (Scaffold, StepState::Done),
+        (Panels, StepState::Pending),
+    ]);
+    rig.back();
+    assert_eq!(rig.kept(), 1);
+    assert!(rig.has_label(SETUP_PAUSED));
+    assert!(!rig.has_label(SETUP_CONTINUES));
+    assert_eq!(rig.app().background[0].busy().text, "Setting up · Paused");
+    // Coming back, it is still paused: nothing was asked meanwhile.
+    rig.reply(LauncherEvent::ProjectOpened {
+        project: project(),
+        new: false,
+    });
+    assert!(rig.has_label(generation::CONTINUE));
+    assert!(!continued(&rig));
+    // A setup that ends (a review with nothing to send back) is not paused.
+    rig.emit(Event::CreationFinished {
+        conversation: conv(),
+        made: Vec::new(),
+    });
+    rig.harness.run();
+    assert!(!rig.project_screen().model.creation.paused);
+    assert!(!rig.has_label(generation::CONTINUE));
+}
+
 #[test]
 fn a_set_up_project_whose_live_view_coder_still_runs_reopens_on_its_workspace() {
     let _trace = tracing_guard();
@@ -395,6 +527,7 @@ fn a_set_up_project_whose_live_view_coder_still_runs_reopens_on_its_workspace() 
         )],
         finished: true,
         spend: SetupSpend::default(),
+        paused: false,
     });
     rig.harness.run();
     assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);

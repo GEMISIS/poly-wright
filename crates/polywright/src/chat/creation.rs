@@ -4,18 +4,36 @@
 //! setting up has cost each time that reads differently (the setup card's
 //! own words: [`SetupSpend::said`]), and every step's outcome once setting
 //! up is over, then what it cost and what it made.
+//!
+//! A setup read back with a step left to start is paused (issue #250):
+//! opening the project starts nothing, so the chat says where each step
+//! stands, in the setup card's words, and `/continue` carries it on
+//! ([`Creation::continued`]), as the card's Continue setting up does.
 
 use std::collections::BTreeMap;
 
 use polywright_core::creation::SetupSpend;
 use polywright_core::progress::Doing;
-use polywright_core::{CreationProgress, CreationStep, StepState};
-use polywright_ui::setup_text::{READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY};
+use polywright_core::{Command, CreationProgress, CreationStep, StepState};
+use polywright_ui::setup_text::{
+    PAUSED_NOTE, PAUSED_RUNNING, READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY,
+};
+
+use super::capability::Act;
 
 /// What the chat says, in its own words (the card shows such a step's row
 /// as running), of the steps still running once setting up is over: the
 /// live view client's coder, which "is set up" does not wait for.
 const STILL_RUNNING: &str = "Still running by itself:";
+
+/// How a paused setup is carried on, after the card's words for the pause.
+pub const CONTINUE_HOW: &str = "/continue carries setting up on.";
+
+/// What `/continue` says as it carries a paused setup on.
+pub const CONTINUING: &str = "Setting up continues.\n";
+
+/// What `/continue` says when setting up is not paused.
+pub const NOT_PAUSED: &str = "Setting up isn't paused: there is nothing to continue.\n";
 
 /// What the session knows of setting the project up.
 #[derive(Debug, Default)]
@@ -35,6 +53,10 @@ pub struct Creation {
     spend: SetupSpend,
     /// The line last printed of what setting up cost.
     said: Option<String>,
+    /// Setting up was read back paused: a step of it is left to start,
+    /// and only the user's `/continue` starts it. Its end lifts the
+    /// pause too.
+    paused: bool,
 }
 
 impl Creation {
@@ -51,8 +73,29 @@ impl Creation {
     /// its own, and a retry after the end sends none either, so a latch held
     /// every later wait for good (issue #246). Over agrees with the window's
     /// card: finished, with a step still running shown as running.
+    ///
+    /// A paused setup is in hand only while a run it already had still
+    /// goes: nothing else of it moves until the user continues it, so it
+    /// holds no wait (issue #250).
     pub fn in_hand(&self) -> bool {
-        self.under_way() || self.steps.values().any(runs)
+        (self.under_way() && !self.paused) || self.steps.values().any(runs)
+    }
+
+    /// Whether setting up is paused: read back with a step left to start,
+    /// and not continued yet.
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// `/continue`: the user carries a paused setup on
+    /// ([`Command::ContinueSetup`]), which starts its next step; from
+    /// there it goes step to step as any setup does, and holds the wait
+    /// as one does.
+    pub fn continued(&mut self) -> Act {
+        match std::mem::take(&mut self.paused) {
+            true => Act::Send(vec![Command::ContinueSetup], CONTINUING.to_string()),
+            false => Act::Say(NOT_PAUSED.to_string()),
+        }
     }
 
     /// The steps that can still move by themselves: those running, but for
@@ -97,7 +140,9 @@ impl Creation {
 
     /// Setting up was read back as PolyWright opened the project: where
     /// each step stands, and what it has cost so far. One not `finished`
-    /// carries on. One `finished` is read back only for what is left of it
+    /// carries on, unless it is `paused`: then nothing of it starts until
+    /// the user continues it, which is said with how to. One `finished`
+    /// is read back only for what is left of it
     /// (agents to try again, the live view client's coder still running),
     /// and is said as setting up's end is said: over, with
     /// where each step ended, and the steps still running by themselves.
@@ -106,17 +151,26 @@ impl Creation {
         steps: Vec<CreationProgress>,
         finished: bool,
         spend: SetupSpend,
+        paused: bool,
     ) -> String {
         self.begun = true;
         self.over = finished;
+        self.paused = paused && !finished;
         let mut lines = String::new();
         for progress in steps {
             lines.push_str(&format!("  {}\n", step_line(&progress)));
             self.steps.insert(progress.step, progress);
         }
-        let mut text = match finished {
-            true => self.ended(),
-            false => format!("Setting the project up carries on where it was:\n{lines}"),
+        let note = match self.steps.values().any(runs) {
+            true => PAUSED_RUNNING,
+            false => PAUSED_NOTE,
+        };
+        let mut text = match (finished, self.paused) {
+            (true, _) => self.ended(),
+            (false, true) => {
+                format!("Setting the project up is paused:\n{lines}{note} {CONTINUE_HOW}\n")
+            }
+            (false, false) => format!("Setting the project up carries on where it was:\n{lines}"),
         };
         text.push_str(&self.spent(spend));
         text
@@ -174,6 +228,7 @@ impl Creation {
     pub fn finished(&mut self, made: &[String]) -> String {
         self.begun = true;
         self.over = true;
+        self.paused = false;
         self.doing.clear();
         let mut text = self.ended();
         let spend = std::mem::take(&mut self.spend);

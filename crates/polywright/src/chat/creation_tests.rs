@@ -81,6 +81,7 @@ fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
         ],
         false,
         SetupSpend::default(),
+        false,
     );
     assert_eq!(
         text,
@@ -129,7 +130,7 @@ fn a_spend_before_any_news_is_so_far_and_a_resumed_finished_setup_is_whole() {
         "starting, not over"
     );
     let mut over = Creation::default();
-    let text = over.resumed(Vec::new(), true, turns(420_000, false));
+    let text = over.resumed(Vec::new(), true, turns(420_000, false), false);
     assert!(text.ends_with("Setup: $0.42\n"), "{text}");
     // A task of it still running keeps it "so far", as the card says.
     let mut running = turns(420_000, false);
@@ -152,7 +153,7 @@ fn a_spend_before_any_news_is_so_far_and_a_resumed_finished_setup_is_whole() {
 #[test]
 fn what_setting_up_cost_prints_when_it_changes_and_when_it_ends() {
     let mut creation = Creation::default();
-    let text = creation.resumed(Vec::new(), false, turns(300_000, false));
+    let text = creation.resumed(Vec::new(), false, turns(300_000, false), false);
     assert!(text.ends_with("Setup so far: $0.30\n"), "{text}");
     assert_eq!(creation.spent(turns(300_000, false)), "", "said already");
     assert_eq!(creation.spent(SetupSpend::default()), "", "nothing yet");
@@ -207,4 +208,66 @@ fn every_step_has_a_name() {
             "Live view client"
         ]
     );
+}
+
+#[test]
+fn a_setup_read_back_paused_says_so_and_moves_only_once_it_is_continued() {
+    let mut creation = Creation::default();
+    let text = creation.resumed(
+        vec![
+            progress(CreationStep::SaveConfig, StepState::Done, None),
+            progress(CreationStep::Jobs, StepState::Pending, None),
+        ],
+        false,
+        SetupSpend::default(),
+        true,
+    );
+    assert_eq!(
+        text,
+        format!(
+            "Setting the project up is paused:\n  Save the configuration: done\n  Jobs: \
+             waiting\n{PAUSED_NOTE} /continue carries setting up on.\n"
+        )
+    );
+    assert!(creation.paused());
+    assert!(creation.under_way());
+    assert!(!creation.in_hand(), "nothing of it moves");
+    // /continue is the gesture: the one command, once.
+    assert_eq!(
+        creation.continued(),
+        Act::Send(vec![Command::ContinueSetup], CONTINUING.to_string())
+    );
+    assert!(!creation.paused());
+    assert!(creation.in_hand(), "it goes on as any setup does");
+    assert_eq!(creation.continued(), Act::Say(NOT_PAUSED.to_string()));
+}
+
+#[test]
+fn a_paused_setup_follows_the_runs_it_had_and_its_end_lifts_the_pause() {
+    let mut creation = Creation::default();
+    let text = creation.resumed(
+        vec![
+            progress(CreationStep::Panels, StepState::Running, None),
+            progress(CreationStep::GapReview, StepState::Pending, None),
+        ],
+        false,
+        SetupSpend::default(),
+        true,
+    );
+    assert!(
+        text.ends_with(&format!("{PAUSED_RUNNING} {CONTINUE_HOW}\n")),
+        "{text}"
+    );
+    assert!(creation.in_hand(), "its panel designer still runs");
+    creation.progressed(progress(CreationStep::Panels, StepState::Done, None));
+    assert!(!creation.in_hand(), "the review after it waits");
+    assert!(creation.paused());
+    // A review with nothing to send back ends setting up, paused or not.
+    creation.finished(&[]);
+    assert!(!creation.paused());
+    // A setup read back over is never paused.
+    let mut over = Creation::default();
+    let text = over.resumed(Vec::new(), true, SetupSpend::default(), true);
+    assert!(text.starts_with("Setup finished"), "{text}");
+    assert!(!over.paused());
 }

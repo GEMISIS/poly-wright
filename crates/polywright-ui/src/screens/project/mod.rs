@@ -45,6 +45,9 @@ use crate::views::{DrawerTab, Out, Page, UiState, conflict, conversation};
 /// How Recent starts the line of a project being set up in the background.
 pub(crate) const SETTING_UP: &str = "Setting up";
 
+/// How a paused setup stands, as its Recent card says it after that.
+pub(crate) const PAUSED: &str = "Paused";
+
 /// Which part of its life the project window is in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ProjectMode {
@@ -259,6 +262,8 @@ impl ProjectScreen {
     pub(crate) fn busy(&self) -> Busy {
         let creation = &self.model.creation;
         let now = match creation.current().filter(|_| creation.under_way()) {
+            // It waits for the user to continue it.
+            _ if creation.paused => PAUSED,
             Some(step) => step_now(step),
             None if creation.under_way() || creation.finished => "Finishing",
             None => "Interview",

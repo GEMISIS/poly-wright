@@ -85,6 +85,10 @@ pub struct Services {
 /// What the toast says when the window leaves a project being set up.
 pub(crate) const SETUP_CONTINUES: &str = "Setup continues. We’ll let you know when it’s ready.";
 
+/// What is said on leaving a project whose setting up is paused: it
+/// starts nothing until the user comes back and continues it.
+pub(crate) const SETUP_PAUSED: &str = "Setup is paused. Open the project to continue it.";
+
 /// How long a toast stays, in seconds.
 pub(crate) const TOAST_SECS: f64 = 4.0;
 
@@ -238,13 +242,19 @@ impl PolyWrightApp {
 
     /// The window no longer shows `screen`: a project whose setting up or
     /// interview is under way goes on in the background (with a word that
-    /// setting up continues); anything else closes, which stops its service.
+    /// setting up continues, or is paused); anything else closes, which
+    /// stops its service.
     fn leave(&mut self, screen: Screen) {
         if let Screen::Project(project) = screen
             && project.keeps_running()
         {
-            if project.model.creation.under_way() {
-                self.toast = Some(Toast::new(SETUP_CONTINUES));
+            let creation = &project.model.creation;
+            if creation.under_way() {
+                let said = match creation.paused {
+                    true => SETUP_PAUSED,
+                    false => SETUP_CONTINUES,
+                };
+                self.toast = Some(Toast::new(said));
             }
             self.background.push(*project);
         }

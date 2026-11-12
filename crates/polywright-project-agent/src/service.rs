@@ -251,6 +251,10 @@ pub(crate) struct Service {
     /// ([`crate::setup_flow`]), so two parts ending at once never start
     /// the same one twice.
     pub(crate) advancing: Mutex<()>,
+    /// Whether setting up is paused: read back after a restart with a
+    /// step left to start, which waits for the user to continue it
+    /// ([`crate::setup_pause`]).
+    pub(crate) pause: Mutex<bool>,
     /// The question offering to update the panels for kinds and agents
     /// added since they were planned, while it waits ([`crate::gaps`]).
     pub(crate) panel_offer: Mutex<crate::gaps::Offer>,
@@ -348,6 +352,7 @@ impl Service {
             step_clock: Mutex::new(HashMap::new()),
             given_paths: Mutex::new(BTreeSet::new()),
             advancing: Mutex::new(()),
+            pause: Mutex::new(false),
             panel_offer: Mutex::new(crate::gaps::Offer::default()),
             inline_ms: AtomicU64::new(INLINE_MS),
             known_models: Mutex::new(None),
@@ -591,6 +596,9 @@ impl Service {
             Command::DeclineSpecialist(proposal) => self.decline_specialist(&proposal),
             Command::RetrySetupAgent(agent) => {
                 self.spawn(Box::new(move |service| service.retry_setup_agent(&agent)));
+            }
+            Command::ContinueSetup => {
+                self.spawn(Box::new(|service| service.continue_setup()));
             }
             Command::ConnectProvider { request, how, key } => {
                 self.connect_provider(request, how, key);

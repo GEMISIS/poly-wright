@@ -98,11 +98,15 @@ impl Service {
                 state.starting_panels.clone_from(&record.panels_request);
             }
         }
+        // Opening the project is no gesture: a step left to start waits
+        // for the user to continue ([`crate::setup_pause`]).
+        let paused = self.pause_setup(&record);
         self.emit(Event::CreationResumed {
             mode: record.mode,
             steps: record.steps.clone(),
             finished: record.finished,
             spend: record.spend(),
+            paused,
         });
         (!record.finished).then_some(record)
     }
@@ -121,7 +125,9 @@ impl Service {
     }
 
     /// With the tasks left running picked up, carry setting up on from
-    /// where `record` says it stopped.
+    /// where `record` says it stopped: what ended while PolyWright was
+    /// away is taken as if it ended now. Paused, no step that had not
+    /// started starts from here ([`crate::setup_pause`]).
     pub(crate) fn continue_creation(self: &Arc<Self>, record: &CreationRecord) {
         let ended = self.ended_tasks(record);
         if !record.settled(CreationStep::Scaffold) {

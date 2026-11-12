@@ -173,7 +173,9 @@ impl Service {
     /// ([`Service::designer_failed`]). While setting up's panels wait for
     /// its agents ([`crate::setup_flow::panels_wait`]) it keeps waiting,
     /// and says so: the last agent's end starts it
-    /// ([`crate::setup_agents`]).
+    /// ([`crate::setup_agents`]). While setting up is paused it keeps
+    /// waiting too: the user's continue starts it
+    /// ([`crate::setup_pause`]).
     pub(crate) fn start_designer(self: &Arc<Self>, id: &ConversationId) {
         let record = self.creation_record();
         if let Some(record) = record.filter(crate::setup_flow::panels_wait) {
@@ -187,12 +189,14 @@ impl Service {
             }
             return;
         }
+        let paused = self.setup_paused();
         let next = {
             let mut state = self.state();
             let Some(generation) = conversation(&mut state, id).generation.as_mut() else {
                 return;
             };
             match &generation.designer {
+                Designer::Waiting(_) if paused => Next::Nothing,
                 Designer::Waiting(request) => {
                     let request = request.clone();
                     generation.designer = Designer::Working(Progress::default());

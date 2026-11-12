@@ -24,6 +24,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("creator-waiting", Launch::Creator, waiting),
         Scene::app("creator-failed", Launch::Creator, failed),
         Scene::app("creator-finished", Launch::Creator, finished),
+        Scene::app("creator-paused", Launch::Project, paused),
         Scene::app("creation-panels", Launch::Creator, creation_panels),
         Scene::app("setting-up-reading", Launch::Project, reading),
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
@@ -349,6 +350,36 @@ fn finished(stage: &mut Stage) {
     stage.emit(Event::CreationFinished {
         made: Vec::new(),
         conversation: fixtures::conv(),
+    });
+    stage.settle();
+}
+
+/// A project opened again before its setting up was over (issue #250):
+/// what was done, what is left, and the one action that carries it on.
+fn paused(stage: &mut Stage) {
+    common::answer(stage, Startup::default());
+    let steps = [
+        (CreationStep::SaveConfig, StepState::Done, None),
+        (CreationStep::Agents, StepState::Done, Some("6 agents")),
+        (CreationStep::Scaffold, StepState::Done, None),
+        (CreationStep::Jobs, StepState::Done, Some("5 jobs")),
+        (CreationStep::Panels, StepState::Pending, None),
+        (CreationStep::GapReview, StepState::Pending, None),
+    ];
+    stage.emit(Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: steps
+            .into_iter()
+            .map(|(step, state, detail)| CreationProgress {
+                step,
+                state,
+                detail: detail.map(str::to_string),
+                retries: Vec::new(),
+            })
+            .collect(),
+        finished: false,
+        spend: Default::default(),
+        paused: true,
     });
     stage.settle();
 }

@@ -19,6 +19,7 @@ answers it in your own words.
   /tasks           list the tasks
   /decisions       list the decision ledger
   /keep            keep this project's state in .polywright/
+  /continue        carry on setting the project up, when it is paused
   /stop            stop the Project Agent's turn
   /quit            leave (tasks keep running in Leviath)
 When a task needs a model none of yours has, it prints as a numbered model
@@ -46,7 +47,8 @@ Agent proposed print numbered from the same count, each with its commands, and
 While a new project is set up, each step prints as it moves on, and a summary
 when setting up is over; then a blank line, /quit or the end of the input
 leaves, and a message keeps going with the Project Agent. Setting up waits for
-your OK on each agent it proposes.
+your OK on each agent it proposes. Opened again before setting up was over, a
+project starts no new step of it: setting up is paused until /continue.
 A blank line shows anything that arrived while you were typing. /stop works
 while PolyWright is busy, and in a terminal /quit does too; anything else
 typed then waits its turn. Piped input is taken one line at a time.
