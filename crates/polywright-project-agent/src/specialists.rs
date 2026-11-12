@@ -305,6 +305,11 @@ impl Service {
         self.forget_proposal(proposal);
         let id = &self.design_home(&self.state(), &proposed.caller);
         self.answered_proposal(id, &specialist, DecisionStatus::Accepted);
+        // The accept's own answer: the agent list that follows can't say
+        // which proposal it saved, since a redesign keeps an agent's id.
+        self.emit(Event::SpecialistAccepted {
+            proposal: proposal.clone(),
+        });
         self.emit(Event::Agents(self.agent_summaries()));
         self.offer_panel_update();
         let output = saved(&specialist, &proposed.routing, "The user accepted it");

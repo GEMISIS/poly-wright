@@ -333,7 +333,8 @@ pub enum Command {
     /// [`Event::Agents`].
     LoadAgents,
     /// Save a proposed project specialist to `.polywright/agents/<id>.toml`;
-    /// answers with [`Event::Agents`], or refuses with [`Subject::Specialist`].
+    /// answers with [`Event::SpecialistAccepted`] and then [`Event::Agents`],
+    /// or refuses with [`Subject::Specialist`].
     AcceptSpecialist(SpecialistProposalId),
     /// Drop a proposed project specialist.
     DeclineSpecialist(SpecialistProposalId),
@@ -809,6 +810,15 @@ pub enum Event {
         /// What Leviath's validation of its graph found; empty when valid.
         issues: Vec<String>,
     },
+    /// The user's accept of a proposal saved its specialist: the answer to
+    /// [`Command::AcceptSpecialist`], sent right after the save (a refusal
+    /// names the proposal as [`Subject::Specialist`] instead). The agent
+    /// list that follows is not the answer: a redesign keeps an agent's id,
+    /// so the list held it before the save.
+    SpecialistAccepted {
+        /// The proposal.
+        proposal: SpecialistProposalId,
+    },
     /// A task needs a model that can handle some content, and this is where
     /// that stands.
     CapabilityNeeded {
@@ -820,6 +830,12 @@ pub enum Event {
         needs: Vec<ContentNeed>,
         /// What the capability check found.
         status: CapabilityStatus,
+        /// The step of setting the project up whose work it holds, while
+        /// that step can't go on without the user's answer; `None` when it
+        /// holds none. A step held so still reads as running, so a terminal
+        /// chat whose input has ended reads this to know that the step
+        /// won't move by itself.
+        holds: Option<CreationStep>,
     },
     /// How long each media model's sound or clip can run, as Models &
     /// media shows it ([`crate::capability::limits::documented`]).

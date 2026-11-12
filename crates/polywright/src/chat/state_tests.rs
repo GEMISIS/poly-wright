@@ -1525,6 +1525,7 @@ fn unknown(request: &str) -> Event {
             purpose: Some("music".to_string()),
         }],
         status: polywright_core::capability::CapabilityStatus::Unknown,
+        holds: None,
     }
 }
 
@@ -1660,6 +1661,7 @@ fn a_key_is_read_from_the_line_after_the_command() {
         status: polywright_core::capability::CapabilityStatus::NeedsProvider {
             offer: offer.clone(),
         },
+        holds: None,
     });
     let ask = state.plan(Input::Connect(None));
     assert_eq!(
@@ -2110,7 +2112,7 @@ fn setup_s_proposals_print_end_the_wait_and_are_answered_here() {
     };
     assert_eq!(said, "agent proposal 1: adding Game Coder.\n");
     let one = polywright_core::SpecialistProposalId("prop_1".to_string());
-    assert_eq!(commands, [Command::AcceptSpecialist(one)]);
+    assert_eq!(commands, [Command::AcceptSpecialist(one.clone())]);
     assert_eq!(wait, Wait::Settle);
     let Plan::SendAll { commands, .. } = state.plan(Input::Decline(None)) else {
         panic!("expected commands");
@@ -2119,10 +2121,16 @@ fn setup_s_proposals_print_end_the_wait_and_are_answered_here() {
     assert_eq!(commands, [Command::DeclineSpecialist(two)]);
     state.expect(Wait::Settle);
     assert!(!state.done(), "the accepted one is being saved");
-    let added = state.apply(Event::Agents(vec![crate::fakes::agent(
+    // The agent list is no answer: a redesign keeps the agent's id.
+    let listed = state.apply(Event::Agents(vec![crate::fakes::agent(
         "game-coder",
         false,
     )]));
+    assert_eq!(listed, "");
+    assert!(!state.done(), "still being saved");
+    let added = state.apply(Event::SpecialistAccepted {
+        proposal: one.clone(),
+    });
     assert_eq!(
         added,
         "agent proposal 1: Added Game Coder to this project’s agents.\n"
@@ -2165,26 +2173,37 @@ fn at_the_end_of_the_input_setting_up_is_waited_for_while_it_still_moves() {
         "Setting up waits for you: Game Coder (agent proposal 1). `polywright chat` in this \
          project shows them again to be answered.\n"
     );
-    // A model request ends it even while a step runs: no event says
-    // whether that step is the one it holds.
+    // A model request waiting while a step runs it doesn't hold: the
+    // step still moves, so the wait goes on, and the chat says what for.
     let mut state = ChatState::default();
     state.apply(opened(Vec::new(), true));
     state.apply(agents_designing("still designing B"));
+    state.apply(step(CreationStep::Jobs, StepState::Running));
     state.input_over = true;
     state.expect(Wait::Settle);
-    state.apply(Event::CapabilityNeeded {
-        request: polywright_core::CapabilityRequestId("cap_1".to_string()),
-        for_what: "Composer".to_string(),
+    let needed = |n: &str, for_what: &str, holds| Event::CapabilityNeeded {
+        request: polywright_core::CapabilityRequestId(format!("cap_{n}")),
+        for_what: for_what.to_string(),
         needs: Vec::new(),
         status: polywright_core::capability::CapabilityStatus::Unknown,
-    });
+        holds,
+    };
+    state.apply(needed("1", "Composer", Some(CreationStep::Jobs)));
+    assert!(!state.done(), "the Agents step still moves");
+    assert_eq!(
+        state.going_on(),
+        "The input has ended: waiting while setting up goes on (Agents).\n"
+    );
+    // The step it holds, and the one left, now both wait on the user.
+    state.apply(needed("2", "", Some(CreationStep::Agents)));
+    assert!(state.done(), "every running step is held on the user");
+    assert_eq!(state.going_on(), "");
+    // Shown again as it was, a request changes nothing and prints nothing.
+    assert_eq!(
+        state.apply(needed("1", "Composer", Some(CreationStep::Jobs))),
+        ""
+    );
     assert!(state.done());
-    state.apply(Event::CapabilityNeeded {
-        request: polywright_core::CapabilityRequestId("cap_2".to_string()),
-        for_what: String::new(),
-        needs: Vec::new(),
-        status: polywright_core::capability::CapabilityStatus::Unknown,
-    });
     assert!(
         state.left_waiting().starts_with(
             "Setting up waits for you: model request 1 (for Composer), model request 2."
@@ -2201,6 +2220,69 @@ fn at_the_end_of_the_input_setting_up_is_waited_for_while_it_still_moves() {
 }
 
 #[test]
+fn what_the_service_shows_again_on_open_prints_nothing_and_keeps_answers() {
+    // The service shows every proposal and request still waiting each time
+    // a conversation opens.
+    let mut state = open();
+    let request = Event::CapabilityNeeded {
+        request: cap("cap_1"),
+        for_what: "Composer".to_string(),
+        needs: Vec::new(),
+        status: polywright_core::capability::CapabilityStatus::Unknown,
+        holds: None,
+    };
+    let first = state.apply(proposed("1", "game-coder", "Game Coder"));
+    assert!(first.starts_with("agent proposal 1: "), "{first}");
+    let shown = state.apply(request.clone());
+    assert!(
+        shown.starts_with("model request 2, for Composer"),
+        "{shown}"
+    );
+    // Both answered; the answers are under way.
+    let _ = state.plan(Input::Accept(Some(1)));
+    let _ = state.plan(Input::Research {
+        request: Some(2),
+        brave_key: false,
+    });
+    let again = feed(
+        &mut state,
+        vec![
+            opened(Vec::new(), false),
+            proposed("1", "game-coder", "Game Coder"),
+            request.clone(),
+        ],
+    );
+    assert!(!again.contains("agent proposal"), "{again}");
+    assert!(!again.contains("model request"), "{again}");
+    state.expect(Wait::Settle);
+    assert!(!state.done(), "both answers are still under way");
+    let listed = state.plan(Input::Requests);
+    let Plan::Say(listed) = listed else {
+        panic!("expected a listing");
+    };
+    assert!(
+        listed.starts_with("agent proposal 1: adding Game Coder;"),
+        "{listed}"
+    );
+    assert!(listed.contains("model request 2, for Composer"), "{listed}");
+    // News about a request (it can be met now) still prints.
+    let met = Event::CapabilityNeeded {
+        request: cap("cap_1"),
+        for_what: "Composer".to_string(),
+        needs: Vec::new(),
+        status: polywright_core::capability::CapabilityStatus::Available {
+            route: polywright_core::capability::ModelRoute {
+                provider: "acme".to_string(),
+                model: "tune-1".to_string(),
+            },
+        },
+        holds: None,
+    };
+    let news = state.apply(met);
+    assert!(news.starts_with("model request 2, for Composer"), "{news}");
+}
+
+#[test]
 fn an_unanswered_proposal_or_request_does_not_end_a_message_s_wait() {
     // Run 8: one left unanswered ended every later wait as it began, so
     // piped lines went in mid-turn.
@@ -2211,6 +2293,7 @@ fn an_unanswered_proposal_or_request_does_not_end_a_message_s_wait() {
         for_what: String::new(),
         needs: Vec::new(),
         status: polywright_core::capability::CapabilityStatus::Unknown,
+        holds: None,
     });
     state.expect(Wait::Turn);
     assert!(!state.done(), "the turn has not started");

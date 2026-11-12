@@ -23,7 +23,7 @@
 //!
 //! [`Event::SpecialistProposed`]: polywright_core::Event::SpecialistProposed
 
-use polywright_core::specialist::{AgentSummary, ProjectSpecialist};
+use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::{Command, SpecialistProposalId};
 use polywright_ui::proposal_text;
 
@@ -36,7 +36,7 @@ pub(super) enum Stage {
     Waiting,
     /// Accepted: waiting for the service to save it.
     Adding,
-    /// Accepted, and listed as saved.
+    /// Accepted, and saved.
     Added,
     /// Declined: nothing waits on it.
     Declined,
@@ -79,24 +79,26 @@ impl Requests {
         text
     }
 
-    /// The agents as they stand now: each proposal being added that is
-    /// listed is saved. The list is not the accept's own answer (no event
-    /// names the proposal it saved), so an agent of the same id listed
-    /// before the save, as a redesign's would be, reads as added early; a
-    /// refusal that follows still puts it back to waiting.
-    pub fn agents_listed(&mut self, list: &[AgentSummary]) -> String {
-        let mut text = String::new();
-        for (number, proposal) in &mut self.proposals {
-            let saved = list
-                .iter()
-                .any(|agent| !agent.built_in && agent.id == proposal.specialist.id);
-            if proposal.stage == Stage::Adding && saved {
-                proposal.stage = Stage::Added;
-                let added = proposal_text::added(&proposal.specialist.name);
-                text.push_str(&format!("agent proposal {number}: {added}\n"));
-            }
+    /// The service saved what proposal `id` proposed, as the answer to the
+    /// user's accept ([`Event::SpecialistAccepted`]): it is added. Only this
+    /// answer says so; the agent list that follows can't, since a redesign
+    /// keeps its agent's id and the list held it before the save.
+    ///
+    /// [`Event::SpecialistAccepted`]: polywright_core::Event::SpecialistAccepted
+    pub fn proposal_accepted(&mut self, id: &SpecialistProposalId) -> String {
+        let Some(&number) = self.proposal_numbers.get(id) else {
+            return String::new();
+        };
+        let proposal = self
+            .proposals
+            .get_mut(&number)
+            .expect("numbered when known");
+        if proposal.stage == Stage::Added {
+            return String::new();
         }
-        text
+        proposal.stage = Stage::Added;
+        let added = proposal_text::added(&proposal.specialist.name);
+        format!("agent proposal {number}: {added}\n")
     }
 
     /// The service refused an answer to proposal `id`: what that means, in
@@ -115,8 +117,8 @@ impl Requests {
             .expect("numbered when known");
         let name = &proposal.specialist.name;
         match proposal.stage {
-            Stage::Waiting => String::new(),
-            Stage::Adding | Stage::Added => {
+            Stage::Waiting | Stage::Added => String::new(),
+            Stage::Adding => {
                 proposal.stage = Stage::Waiting;
                 format!(
                     "agent proposal {number} ({name}) wasn't added, and waits for your OK \

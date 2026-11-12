@@ -2,7 +2,7 @@ use polywright_core::capability::{CapabilityStatus, ContentNeed, Direction, Mode
 use polywright_core::{CapabilityRequestId, Command, SpecialistProposalId};
 
 use super::super::{Act, NO_REQUESTS, Requests};
-use crate::fakes::{agent, specialist};
+use crate::fakes::specialist;
 
 fn prop(n: &str) -> SpecialistProposalId {
     SpecialistProposalId(format!("prop_{n}"))
@@ -157,16 +157,21 @@ fn several_proposals_wait_and_each_is_answered_alone_in_any_order() {
         requests.accept(Some(9)),
         say("There is no agent proposal 9; /requests lists what is open.\n")
     );
-    // A built-in agent of the same id, or a list without it, saves nothing.
-    assert_eq!(requests.agents_listed(&[agent("game-coder", true)]), "");
+    // The accept's own answer saves it, once; one for a proposal not
+    // shown says nothing.
+    assert_eq!(requests.proposal_accepted(&prop("9")), "");
     assert!(requests.busy());
-    // Listed, the first is saved.
     assert_eq!(
-        requests.agents_listed(&[agent("game-coder", false)]),
+        requests.proposal_accepted(&prop("1")),
         "agent proposal 1: Added Game Coder to this project’s agents.\n"
     );
     assert!(!requests.busy());
-    assert_eq!(requests.agents_listed(&[agent("game-coder", false)]), "");
+    assert_eq!(requests.proposal_accepted(&prop("1")), "");
+    assert_eq!(
+        requests.proposal_refused(&prop("1")),
+        "",
+        "added stays added"
+    );
     assert_eq!(requests.list(), NO_REQUESTS);
 }
 
@@ -259,8 +264,6 @@ fn a_refused_accept_waits_again_and_a_refused_decline_stays_declined() {
             "agent proposal 1: adding Game Coder.\n".to_string()
         )
     );
-    // Listed early (a redesign keeps its id), then refused: waiting again.
-    let _ = requests.agents_listed(&[agent("game-coder", false)]);
     assert_eq!(requests.proposal_refused(&prop("1")), back);
     // A refused decline: the service had nothing to decline.
     let _ = requests.decline(Some(2));
@@ -288,7 +291,7 @@ fn a_known_proposal_is_never_shown_or_reset_again() {
     assert_eq!(again, "");
     assert!(requests.busy(), "still being added");
     assert_eq!(
-        requests.agents_listed(&[agent("game-coder", false)]),
+        requests.proposal_accepted(&prop("1")),
         "agent proposal 1: Added Game Coder to this project’s agents.\n"
     );
     let _ = requests.decline(Some(2));

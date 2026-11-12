@@ -46,12 +46,12 @@ use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK, offers_scope};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{
-    AnswerChoice, Command, ConversationId, Event, QuestionId, Secret, Subject, TaskAnswer, TaskId,
-    TaskStatus,
+    AnswerChoice, Command, ConversationId, CreationStep, Event, QuestionId, Secret, Subject,
+    TaskAnswer, TaskId, TaskStatus,
 };
 
 use super::capability::{Act, KeyFor, Requests};
-use super::creation::Creation;
+use super::creation::{Creation, step_name};
 pub use super::help::HELP;
 use super::input::Scope;
 use super::render;
@@ -289,17 +289,30 @@ impl ChatState {
     /// answer, any proposal or model request waiting is enough. Once the
     /// input has ended nobody can: setting up is waited for while a step
     /// still runs by itself, and in run 8 the first proposal ended that
-    /// wait while three agents were still being designed. A model request
-    /// waiting ends it all the same, since no event says whether a running
-    /// step is the one it holds.
+    /// wait while three agents were still being designed. A step a model
+    /// request holds on the user's answer still reads as running; the
+    /// request names it, so it doesn't count as moving.
     fn setup_needs_user(&self) -> bool {
-        match self.input_over {
-            false => self.requests.need_user(),
-            true => {
-                self.requests.request_needs_user()
-                    || (self.requests.need_user() && !self.creation.moving())
-            }
+        self.requests.need_user() && !(self.input_over && !self.moving().is_empty())
+    }
+
+    /// The steps of setting up that can still move by themselves.
+    fn moving(&self) -> Vec<CreationStep> {
+        self.creation.moving(&self.requests.held_steps())
+    }
+
+    /// What the session says, once, when the input ends while setting up
+    /// still moves by itself: what it waits for before it leaves. Empty
+    /// when nothing moves.
+    pub fn going_on(&self) -> String {
+        let moving: Vec<&str> = self.moving().into_iter().map(step_name).collect();
+        if !self.setting_up() || moving.is_empty() {
+            return String::new();
         }
+        format!(
+            "The input has ended: waiting while setting up goes on ({}).\n",
+            moving.join(", ")
+        )
     }
 
     /// What still waits on the user when the input ends while setting up
@@ -423,8 +436,10 @@ impl ChatState {
                 for_what,
                 needs,
                 status,
+                holds,
             } => {
-                let text = self.requests.needed(request, for_what, needs, status);
+                let shown = (for_what, needs, status, holds);
+                let text = self.requests.needed_holding(request, shown);
                 self.block(text)
             }
             Event::ScoutStarted { request } => {
@@ -458,11 +473,12 @@ impl ChatState {
                 let text = self.requests.proposed(proposal, specialist, issues);
                 self.block(text)
             }
-            Event::Agents(list) => {
-                let text = self.requests.agents_listed(&list);
+            Event::SpecialistAccepted { proposal } => {
+                let text = self.requests.proposal_accepted(&proposal);
                 self.block(text)
             }
-            Event::ActivityUpdated { .. }
+            Event::Agents(_)
+            | Event::ActivityUpdated { .. }
             | Event::ActivityDoing { .. }
             | Event::CallsSpent(_)
             | Event::CallSpent { .. }

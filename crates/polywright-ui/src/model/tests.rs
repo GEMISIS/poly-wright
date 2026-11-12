@@ -555,6 +555,7 @@ fn agent_and_capability_news_reaches_the_agents_at_the_point_it_arrived() {
             for_what: "Mesh".to_string(),
             needs: vec![],
             status: CapabilityStatus::Unknown,
+            holds: None,
         },
         Event::ScoutStarted {
             request: capability(),

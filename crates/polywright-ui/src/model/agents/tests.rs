@@ -98,6 +98,29 @@ fn a_check_becomes_a_card_at_the_point_it_arrived() {
 }
 
 #[test]
+fn a_request_shown_again_as_it_was_keeps_the_answer_under_way() {
+    // The worker shows every request still open each time a conversation
+    // opens; a repeat reset an answer under way.
+    let mut agents = with_request(CapabilityStatus::Unknown);
+    agents.pending(&Command::AllowWebResearch {
+        request: cap("c1"),
+        allow: true,
+        brave_key: None,
+    });
+    agents.needed(
+        cap("c1"),
+        "Mesh checker".into(),
+        vec![obj_need()],
+        CapabilityStatus::Unknown,
+        9,
+    );
+    let request = &agents.requests[0];
+    assert_eq!(request.sent, Some(Sent::Researching));
+    assert_eq!(request.after, 3);
+    assert_eq!(agents.requests.len(), 1);
+}
+
+#[test]
 fn each_step_answers_what_was_sent() {
     let mut agents = with_request(CapabilityStatus::Unknown);
     let id = cap("c1");
@@ -214,7 +237,7 @@ fn setting_a_request_aside_shows_at_once_and_a_refusal_reopens_it() {
 }
 
 #[test]
-fn a_proposal_is_accepted_once_its_specialist_is_listed() {
+fn a_proposal_is_accepted_on_the_accept_s_own_answer_never_on_the_list() {
     let mut agents = Agents::default();
     agents.proposed(proposal("p1"));
     agents.proposed(proposal("p2"));
@@ -228,14 +251,18 @@ fn a_proposal_is_accepted_once_its_specialist_is_listed() {
     assert!(agents.proposals[1].settled(), "declining needs no answer");
     assert!(!agents.proposals[0].settled());
 
-    // A built-in agent of the same id does not count.
-    let mut builtin = agent("mesh-checker", "Mesh checker");
-    builtin.built_in = true;
-    agents.listed(vec![builtin]);
-    assert_eq!(agents.proposals[0].state, ProposalState::Accepting);
+    // A list holding its agent is no answer: a redesign keeps the id.
     agents.listed(vec![agent("mesh-checker", "Mesh checker")]);
+    assert_eq!(agents.proposals[0].state, ProposalState::Accepting);
+    // The accept's own answer saves it; one for a proposal not held does
+    // nothing.
+    agents.accepted(&prop("p9"));
+    agents.accepted(&prop("p1"));
     assert_eq!(agents.proposals[0].state, ProposalState::Accepted);
     assert!(agents.proposals[0].settled());
+    // Shown again by the worker, it keeps where it stands.
+    agents.proposed(proposal("p1"));
+    assert_eq!(agents.proposals[0].state, ProposalState::Accepted);
 }
 
 #[test]

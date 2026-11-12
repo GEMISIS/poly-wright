@@ -168,6 +168,9 @@ impl<'a> Session<'a> {
     fn finish_setting_up(&mut self) -> anyhow::Result<()> {
         if self.state.setting_up() {
             self.state.input_over = true;
+            let going_on = self.state.going_on();
+            let going_on = self.state.say(going_on);
+            headless::write_text(self.out, &going_on)?;
             self.perform_all(Vec::new(), Wait::Settle)?;
             let left = self.state.left_waiting();
             let left = self.state.say(left);

@@ -79,6 +79,7 @@ fn needing_for(for_what: &str, status: CapabilityStatus) -> Rig {
         for_what: for_what.to_string(),
         needs: vec![obj_need()],
         status,
+        holds: None,
     });
     rig.harness.run();
     rig

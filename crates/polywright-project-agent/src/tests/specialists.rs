@@ -269,6 +269,16 @@ fn a_design_that_changes_files_is_proposed_routed_and_accepted() {
     };
     assert_eq!(decision.summary, "Add the specialist \"Mesh checker\"");
     assert_eq!(decision.status, DecisionStatus::Accepted);
+    // The accept's own answer names its proposal, before the list.
+    let accepted = h.next("the accept's answer", &|e| {
+        matches!(e, Event::SpecialistAccepted { .. })
+    });
+    assert_eq!(
+        accepted,
+        Event::SpecialistAccepted {
+            proposal: proposal.clone()
+        }
+    );
     let list = agents(&mut h);
     assert_eq!(list[3].route, None);
     let text = later(&mut h, "Noted.");

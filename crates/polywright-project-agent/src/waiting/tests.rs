@@ -327,3 +327,44 @@ fn news_for_the_project_agent_never_answers_a_question_that_waits() {
     );
     assert!(told(&unit, &id, "News of the proposal."));
 }
+
+#[test]
+fn a_request_names_the_step_of_setting_up_its_dispatch_holds() {
+    // A terminal chat whose input has ended reads it to know the step
+    // won't move until the user answers.
+    let args: DispatchArgs =
+        serde_json::from_value(json!({"specialist": "a", "title": "t", "task": "do"})).unwrap();
+    let request = |after: Option<After>| Request {
+        for_what: String::new(),
+        needs: Vec::new(),
+        status: CapabilityStatus::Unknown,
+        conversation: ConversationId("conv".to_string()),
+        held: after.map(|after| Held {
+            conversation: ConversationId("conv".to_string()),
+            call: "call".to_string(),
+            args: args.clone(),
+            after,
+            specialist: design("a", "A"),
+        }),
+        script: None,
+        approved: None,
+        signing_in: false,
+        found: None,
+    };
+    assert_eq!(request(None).holds(), None);
+    assert_eq!(request(Some(After::Report)).holds(), None);
+    assert_eq!(
+        request(Some(After::Scaffold("demo".to_string()))).holds(),
+        Some(CreationStep::Scaffold)
+    );
+    let part = polywright_core::creation::JOBS_TASK.to_string();
+    assert_eq!(
+        request(Some(After::Setup(part))).holds(),
+        Some(CreationStep::Jobs)
+    );
+    let agent = Box::new(starting("a", "A"));
+    assert_eq!(
+        request(Some(After::Starting(agent))).holds(),
+        Some(CreationStep::Agents)
+    );
+}

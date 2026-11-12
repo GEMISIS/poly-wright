@@ -787,7 +787,8 @@ fn the_end_of_the_input_waits_for_setting_up_to_be_over() {
     outcome.result.unwrap();
     assert!(
         outcome.out.ends_with(
-            "setup: Jobs: running\nyou> setup: Jobs: done\nSetup finished:\n  Jobs: done\n"
+            "setup: Jobs: running\nyou> The input has ended: waiting while setting up goes on \
+             (Jobs).\nsetup: Jobs: done\nSetup finished:\n  Jobs: done\n"
         ),
         "{}",
         outcome.out
@@ -905,6 +906,7 @@ fn a_model_request_answer_sends_every_command_it_takes() {
                     for_what: String::new(),
                     needs: Vec::new(),
                     status: CapabilityStatus::Unknown,
+                    holds: None,
                 },
                 Event::ScoutFinished {
                     request: found.clone(),
@@ -967,6 +969,7 @@ fn a_service_that_stops_fails_a_model_request_answer_and_the_wait_for_setting_up
                     for_what: String::new(),
                     needs: Vec::new(),
                     status: CapabilityStatus::Unknown,
+                    holds: None,
                 },
             ],
             _ => Vec::new(),
@@ -1030,6 +1033,7 @@ fn a_declined_script_and_a_dismissed_request_each_say_so() {
                         for_what: String::new(),
                         needs: Vec::new(),
                         status: CapabilityStatus::Unknown,
+                        holds: None,
                     });
                     let how = ConnectHow::Script {
                         name: "acme".to_string(),

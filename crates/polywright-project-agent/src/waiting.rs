@@ -392,6 +392,7 @@ impl Service {
         for (request, open) in requests {
             self.emit(Event::CapabilityNeeded {
                 request,
+                holds: open.holds(),
                 for_what: open.for_what,
                 needs: open.needs,
                 status: open.status,

@@ -46,7 +46,7 @@ use polywright_core::decision::{DecisionCategory, DecisionStatus, Door, Impact};
 use polywright_core::specialist::ProjectSpecialist;
 use polywright_core::task::{TaskRecord, TaskResult, TaskStatus};
 use polywright_core::worker::{Event, NoticeLevel, Subject};
-use polywright_core::{CapabilityRequestId, ConversationId, Secret};
+use polywright_core::{CapabilityRequestId, ConversationId, CreationStep, Secret};
 use serde_json::Value;
 
 use crate::designing::Ready;
@@ -77,6 +77,21 @@ pub(crate) struct Request {
     pub(crate) signing_in: bool,
     /// The models the scout found, and what it says they are made for.
     pub(crate) found: Option<Learned>,
+}
+
+impl Request {
+    /// The step of setting up whose work it holds: the dispatch it holds is
+    /// a part of setting up, the scaffolder, or the design of an agent the
+    /// project starts with. A terminal chat whose input has ended reads it
+    /// to know the step won't move until the user answers.
+    pub(crate) fn holds(&self) -> Option<CreationStep> {
+        match &self.held.as_ref()?.after {
+            After::Setup(part) => crate::record::step_of(part),
+            After::Scaffold(_) => Some(CreationStep::Scaffold),
+            After::Starting(_) => Some(CreationStep::Agents),
+            After::Report | After::Design(_) | After::Kinds(_) => None,
+        }
+    }
 }
 
 /// What the scout found: its models, and the purposes they serve.
@@ -313,12 +328,14 @@ impl Service {
         // One that holds a dispatch is kept until it closes: its call was
         // told it starts once a model is connected ([`crate::waiting`]).
         self.keep_held(&request, &known);
+        let holds = known.holds();
         self.state().capabilities.insert(request.clone(), known);
         self.emit(Event::CapabilityNeeded {
             request,
             for_what,
             needs,
             status,
+            holds,
         });
         true
     }
@@ -439,14 +456,15 @@ impl Service {
     fn show_status(&self, request: &CapabilityRequestId, status: CapabilityStatus) {
         let shown = self.state().capabilities.get_mut(request).map(|open| {
             open.status = status.clone();
-            (open.for_what.clone(), open.needs.clone())
+            (open.for_what.clone(), open.needs.clone(), open.holds())
         });
-        if let Some((for_what, needs)) = shown {
+        if let Some((for_what, needs, holds)) = shown {
             self.emit(Event::CapabilityNeeded {
                 request: request.clone(),
                 for_what,
                 needs,
                 status,
+                holds,
             });
         }
     }
