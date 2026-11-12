@@ -32,7 +32,8 @@ pub(crate) struct Creation {
     pub(crate) resumed: Option<CreatorMode>,
     /// What its tasks have cost so far, step by step.
     pub(crate) spend: SetupSpend,
-    /// It was picked back up with a step left to start, and opening a
+    /// Picked back up, it came to a step that had not started
+    /// ([`polywright_core::Event::CreationPaused`]), and opening a
     /// project starts none: it waits until the user continues it
     /// ([`polywright_core::Command::ContinueSetup`]).
     pub(crate) paused: bool,
@@ -183,20 +184,19 @@ impl Creation {
     /// way. Only one still running, or with something for the user to try
     /// again or review, takes the window back to its card: a set-up project
     /// whose live view coder still runs opens on its workspace, as it did.
-    /// It is `paused` when a step of it is left to start.
+    /// It is not paused yet: that is said when a step of it is withheld.
     pub(crate) fn resumed(
         &mut self,
         mode: CreatorMode,
         steps: Vec<CreationProgress>,
         finished: bool,
-        paused: bool,
     ) {
         let asks = steps.iter().any(|step| !step.retries.is_empty());
         if !finished || asks {
             self.resumed = Some(mode);
         }
         self.finished = finished;
-        self.paused = paused;
+        self.paused = false;
         for step in steps {
             self.progressed(step);
         }
@@ -487,22 +487,24 @@ mod tests {
             CreatorMode::ExistingProject,
             vec![progress(CreationStep::SaveConfig, StepState::Done)],
             false,
-            true,
         );
         assert_eq!(creation.resumed, Some(CreatorMode::ExistingProject));
         assert!(creation.under_way());
         assert_eq!(creation.steps.len(), 1);
-        // A step of it is left to start: it waits for the user, who
-        // continues it.
-        assert!(creation.paused && !creation.running());
+        // Nothing of it is withheld yet. Once a step is, it waits for
+        // the user, who continues it.
+        assert!(!creation.paused && !creation.running());
+        creation.paused = true;
         creation.continuing();
         assert!(!creation.paused);
         // One over with only its live view's client on its way stays on
-        // the workspace: nothing on the card waits for the user.
+        // the workspace: nothing on the card waits for the user. A pause
+        // said of the setup read back before is not this one's.
         creation.resumed = None;
+        creation.paused = true;
         let live_view = progress(CreationStep::LiveView, StepState::Running);
-        creation.resumed(CreatorMode::NewProject, vec![live_view], true, false);
-        assert!(creation.finished && creation.running());
+        creation.resumed(CreatorMode::NewProject, vec![live_view], true);
+        assert!(creation.finished && creation.running() && !creation.paused);
         assert_eq!(creation.resumed, None);
         // One over but with agents to try again stays over, on its card.
         let mut agents = progress(CreationStep::Agents, StepState::Failed("no".to_string()));
@@ -511,7 +513,7 @@ mod tests {
             name: "Composer".to_string(),
             awaiting: false,
         });
-        creation.resumed(CreatorMode::NewProject, vec![agents], true, false);
+        creation.resumed(CreatorMode::NewProject, vec![agents], true);
         assert!(creation.finished);
         assert_eq!(creation.resumed, Some(CreatorMode::NewProject));
     }

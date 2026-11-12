@@ -379,8 +379,9 @@ fn paused(stage: &mut Stage) {
             .collect(),
         finished: false,
         spend: Default::default(),
-        paused: true,
     });
+    // Its panels had not started: they are withheld, and it pauses there.
+    stage.emit(Event::CreationPaused);
     stage.settle();
 }
 

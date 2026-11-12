@@ -81,11 +81,10 @@ fn a_resumed_setup_says_where_it_was_and_finishing_sums_it_up() {
         ],
         false,
         SetupSpend::default(),
-        false,
     );
     assert_eq!(
         text,
-        "Setting the project up carries on where it was:\n  Save the configuration: done\n  Jobs: waiting\n"
+        "Setting the project up, where it was left:\n  Save the configuration: done\n  Jobs: waiting\n"
     );
     assert!(creation.in_hand());
     creation.progressed(progress(CreationStep::Jobs, StepState::Skipped, None));
@@ -130,7 +129,7 @@ fn a_spend_before_any_news_is_so_far_and_a_resumed_finished_setup_is_whole() {
         "starting, not over"
     );
     let mut over = Creation::default();
-    let text = over.resumed(Vec::new(), true, turns(420_000, false), false);
+    let text = over.resumed(Vec::new(), true, turns(420_000, false));
     assert!(text.ends_with("Setup: $0.42\n"), "{text}");
     // A task of it still running keeps it "so far", as the card says.
     let mut running = turns(420_000, false);
@@ -153,7 +152,7 @@ fn a_spend_before_any_news_is_so_far_and_a_resumed_finished_setup_is_whole() {
 #[test]
 fn what_setting_up_cost_prints_when_it_changes_and_when_it_ends() {
     let mut creation = Creation::default();
-    let text = creation.resumed(Vec::new(), false, turns(300_000, false), false);
+    let text = creation.resumed(Vec::new(), false, turns(300_000, false));
     assert!(text.ends_with("Setup so far: $0.30\n"), "{text}");
     assert_eq!(creation.spent(turns(300_000, false)), "", "said already");
     assert_eq!(creation.spent(SetupSpend::default()), "", "nothing yet");
@@ -211,23 +210,26 @@ fn every_step_has_a_name() {
 }
 
 #[test]
-fn a_setup_read_back_paused_says_so_and_moves_only_once_it_is_continued() {
+fn a_setup_read_back_pauses_where_a_step_would_start_and_moves_once_continued() {
     let mut creation = Creation::default();
-    let text = creation.resumed(
+    creation.resumed(
         vec![
             progress(CreationStep::SaveConfig, StepState::Done, None),
             progress(CreationStep::Jobs, StepState::Pending, None),
         ],
         false,
         SetupSpend::default(),
-        true,
     );
+    // Until it is over or paused it is in hand, as any setup is, and
+    // there is nothing to continue.
+    assert!(!creation.paused());
+    assert!(creation.in_hand());
+    assert_eq!(creation.continued(), Act::Say(NOT_PAUSED.to_string()));
+    // Its jobs would start: they wait, which is said with how to go on.
     assert_eq!(
-        text,
-        format!(
-            "Setting the project up is paused:\n  Save the configuration: done\n  Jobs: \
-             waiting\n{PAUSED_NOTE} /continue carries setting up on.\n"
-        )
+        creation.pause(),
+        "Setting up is paused. PolyWright closed before setting up was over. Nothing \
+         new starts until you continue. /continue carries setting up on.\n"
     );
     assert!(creation.paused());
     assert!(creation.under_way());
@@ -245,18 +247,18 @@ fn a_setup_read_back_paused_says_so_and_moves_only_once_it_is_continued() {
 #[test]
 fn a_paused_setup_follows_the_runs_it_had_and_its_end_lifts_the_pause() {
     let mut creation = Creation::default();
-    let text = creation.resumed(
+    creation.resumed(
         vec![
             progress(CreationStep::Panels, StepState::Running, None),
             progress(CreationStep::GapReview, StepState::Pending, None),
         ],
         false,
         SetupSpend::default(),
-        true,
     );
-    assert!(
-        text.ends_with(&format!("{PAUSED_RUNNING} {CONTINUE_HOW}\n")),
-        "{text}"
+    let note = paused_note(true);
+    assert_eq!(
+        creation.pause(),
+        format!("Setting up is paused. {note} {CONTINUE_HOW}\n")
     );
     assert!(creation.in_hand(), "its panel designer still runs");
     creation.progressed(progress(CreationStep::Panels, StepState::Done, None));
@@ -265,9 +267,9 @@ fn a_paused_setup_follows_the_runs_it_had_and_its_end_lifts_the_pause() {
     // A review with nothing to send back ends setting up, paused or not.
     creation.finished(&[]);
     assert!(!creation.paused());
-    // A setup read back over is never paused.
+    // A setup read back over says its end, and is not paused.
     let mut over = Creation::default();
-    let text = over.resumed(Vec::new(), true, SetupSpend::default(), true);
+    let text = over.resumed(Vec::new(), true, SetupSpend::default());
     assert!(text.starts_with("Setup finished"), "{text}");
     assert!(!over.paused());
 }

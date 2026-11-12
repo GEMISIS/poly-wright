@@ -162,8 +162,8 @@ impl Service {
             return;
         };
         match next(&record) {
-            // Paused, the jobs wait for the user to continue.
-            Next::DeriveJobs if self.setup_paused() => {}
+            // Read back, the jobs wait for the user to continue.
+            Next::DeriveJobs if self.withhold() => {}
             Next::DeriveJobs => self.derive_jobs(&home),
             Next::Panels => self.panels_from_jobs(&home, &record),
             Next::Review => self.review_gaps(&home, &record),
@@ -188,16 +188,18 @@ impl Service {
     /// project its first step ([`crate::first_step`]). While an agent the
     /// proposal names is still being designed it is not over yet: the
     /// last agent's end finishes it ([`crate::setup_agents`]). Nor while
-    /// its live view client's coder is held: continuing a paused setup
-    /// starts it, then finishes ([`crate::setup_pause`]).
+    /// its live view client's coder is held: that is a start withheld,
+    /// so setting up is paused, and continuing it starts the coder,
+    /// then finishes ([`crate::setup_pause`]).
     pub(crate) fn finish_creation(&self, home: ConversationId) {
         if self.with_record(CreationRecord::live_view_held) == Some(true) {
+            self.withhold();
             return;
         }
         let Some(record) = self.finish_record() else {
             return;
         };
-        self.pause_over();
+        self.unpause();
         if let Some(record) = &record {
             self.say_set_up(&home, record);
         }

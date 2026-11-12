@@ -1,6 +1,7 @@
 //! A setup read back as its project opens starts no step on its own: it
-//! follows the runs it had and takes their ends, and each step that had not
-//! started waits for the user to continue (issue #250).
+//! follows the runs it had and takes their ends, and where a step that had
+//! not started would start it pauses, once, until the user continues
+//! (issue #250). One that comes to no such step is never paused.
 
 use polywright_backend::TaskEvent;
 use polywright_core::conversation::CreatorMode;
@@ -20,22 +21,28 @@ use super::support::*;
 use crate::generate::PANELS_FAILED;
 use crate::panels::PANEL_DESIGNER;
 use crate::setup_flow::AWAITING_AGENTS;
-use crate::setup_pause::starts_left;
 
 /// What the live view the proposal asked for shows.
 const WANTED: &str = "The app's screen.";
 
-/// Open the project in `unit`: whether its setting up came back paused
-/// (none: it did not come back), and what was said until the service was
-/// idle again.
-fn open(unit: &Unit) -> (Option<bool>, Vec<Event>) {
+/// Open the project in `unit`: what was said until the service was idle
+/// again.
+fn open(unit: &Unit) -> Vec<Event> {
     unit.service.open_conversation();
-    let events = unit.events();
-    let paused = events.iter().find_map(|event| match event {
-        Event::CreationResumed { paused, .. } => Some(*paused),
-        _ => None,
-    });
-    (paused, events)
+    unit.events()
+}
+
+/// How many times `events` say setting up is paused.
+fn paused(events: &[Event]) -> usize {
+    let said = |event: &&Event| matches!(event, Event::CreationPaused);
+    events.iter().filter(said).count()
+}
+
+/// Whether `events` say a setup was read back.
+fn resumed(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::CreationResumed { .. }))
 }
 
 /// The user continues setting up: what was said until the service was idle
@@ -122,18 +129,24 @@ fn scaffolding(live_view: Option<&str>) -> (CreationRecord, polywright_core::tas
 
 /// The scaffolder `s` ends well: what was said until the service was idle.
 fn scaffolded(unit: &Unit) -> Vec<Event> {
-    let scaffold = TaskId("s".to_string());
+    ended(unit, "s", TaskStatus::Succeeded)
+}
+
+/// The task `id`, which runs, ends as `status`: what was said until the
+/// service was idle.
+fn ended(unit: &Unit, id: &str, status: TaskStatus) -> Vec<Event> {
+    let task = TaskId(id.to_string());
     unit.rig.backend.emit(
-        &scaffold,
+        &task,
         TaskEvent::Finished {
-            task: scaffold.clone(),
-            status: TaskStatus::Succeeded,
+            task: task.clone(),
+            status,
             result: None,
         },
     );
     // Its watcher takes the end: the service is idle once it has.
-    polywright_testkit::wait_until("the scaffolder's end to be taken", &mut || {
-        !unit.service.state().tasks.contains_key(&scaffold)
+    polywright_testkit::wait_until("the task's end to be taken", &mut || {
+        !unit.service.state().tasks.contains_key(&task)
     });
     unit.events()
 }
@@ -143,76 +156,49 @@ fn progressed(record: &mut CreationRecord, step: CreationStep, state: StepState)
 }
 
 #[test]
-fn a_setup_has_a_start_left_only_while_a_run_of_it_has_not_started() {
-    use CreationStep::*;
-    // Straight from the design: the panel designer has not started.
-    let waiting = handed_over(None, true);
-    assert!(starts_left(&waiting));
-    // Over, nothing of it is left.
-    let mut finished = waiting.clone();
-    finished.finished = true;
-    assert!(!starts_left(&finished));
-    // Its designer runs: followed, and nothing else starts after it.
-    let mut designing = handed_over(Some(StepState::Running), true);
-    designing
-        .tasks
-        .insert(PANELS_TASK.to_string(), TaskId("d".to_string()));
-    assert!(!starts_left(&designing));
-    assert!(!starts_left(&handed_over(Some(StepState::Done), true)));
-    // No panels were asked for.
-    assert!(!starts_left(&handed_over(None, false)));
-
-    // A live view's coder starts once the scaffold lands.
-    let (mut scaffold, _) = scaffolding(Some(WANTED));
-    scaffold.panels_request = None;
-    assert!(starts_left(&scaffold));
-    let (mut plain, _) = scaffolding(None);
-    plain.panels_request = None;
-    assert!(!starts_left(&plain), "only its scaffolder, which runs");
-    // The scaffold landed with conflicts: its coder is not started.
-    let mut conflicted = handed_over(None, false);
-    conflicted.live_view = Some(WANTED.to_string());
-    assert!(!starts_left(&conflicted));
-    // Held since the scaffold landed while paused.
-    progressed(&mut conflicted, LiveView, StepState::Pending);
-    assert!(starts_left(&conflicted));
-
-    // Through its jobs: the deriver, the designer, the review's round.
-    assert!(starts_left(&through_jobs(&[SaveConfig, Scaffold])));
-    let mut deriving = through_jobs(&[SaveConfig, Scaffold]);
-    progressed(&mut deriving, Jobs, StepState::Running);
-    deriving
-        .tasks
-        .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
-    assert!(starts_left(&deriving), "its panels come after");
-    let mut reviewing = through_jobs(&[SaveConfig, Scaffold, Jobs, Panels]);
-    assert!(starts_left(&reviewing), "the review may send a round back");
-    reviewing.gap_rounds = 1;
-    assert!(!starts_left(&reviewing), "its one round was sent");
-    assert!(!starts_left(&through_jobs(&[
-        SaveConfig, Scaffold, Jobs, Panels, GapReview
-    ])));
-}
-
-#[test]
 fn jobs_that_had_not_started_wait_for_the_user_to_continue() {
     use CreationStep::*;
     let record = through_jobs(&[SaveConfig, Scaffold]);
     let unit = jobs_first(resumable(&record, &[], Vec::new())).unit();
-    let (paused, events) = open(&unit);
-    assert_eq!(paused, Some(true));
+    let events = open(&unit);
+    assert!(resumed(&events));
+    assert_eq!(paused(&events), 1);
     assert_eq!(live(&unit), 0, "opening the project starts nothing");
     assert!(states(&events).is_empty(), "{events:?}");
-    assert!(unit.service.setup_paused());
+    // Coming to the same step again says nothing more.
+    unit.service.advance_setup();
+    assert!(unit.events().is_empty());
+    assert_eq!(live(&unit), 0);
 
     let events = continued(&unit);
     assert_eq!(started(&unit, 1), ["job-deriver"]);
     assert!(states(&events).contains(&(Jobs, StepState::Running)));
+    assert_eq!(paused(&events), 0);
     assert!(saved(&unit).task(JOBS_TASK).is_some());
-    assert!(!unit.service.setup_paused());
-    // It is not paused any more: continuing again does nothing.
+    // It is not paused any more: nothing is withheld, and continuing
+    // again does nothing.
+    assert!(!unit.service.withhold());
     assert!(continued(&unit).is_empty());
     assert_eq!(live(&unit), 1);
+}
+
+#[test]
+fn a_setup_begun_after_one_was_read_back_is_not_paused() {
+    use CreationStep::*;
+    let read_back = through_jobs(&[SaveConfig, Scaffold]);
+    let unit = jobs_first(resumable(&read_back, &[], Vec::new())).unit();
+    assert_eq!(paused(&open(&unit)), 1);
+    assert!(unit.service.withhold());
+    // The user sets a project up anew in the same session: its steps
+    // are theirs to start, and the pause read back is not its own.
+    unit.service
+        .begin_record(through_jobs(&[SaveConfig, Scaffold]));
+    assert!(!unit.service.withhold());
+    unit.service.advance_setup();
+    let events = unit.events();
+    assert_eq!(started(&unit, 1), ["job-deriver"]);
+    assert!(states(&events).contains(&(Jobs, StepState::Running)));
+    assert_eq!(paused(&events), 0);
 }
 
 #[test]
@@ -229,8 +215,8 @@ fn jobs_that_came_back_while_away_are_kept_and_their_panels_wait() {
         ..TaskResult::default()
     });
     let unit = jobs_first(resumable(&record, &[ended], Vec::new())).unit();
-    let (paused, events) = open(&unit);
-    assert_eq!(paused, Some(true));
+    let events = open(&unit);
+    assert_eq!(paused(&events), 1);
     // Its end is taken: the jobs are kept, and the step is done.
     assert!(states(&events).contains(&(Jobs, StepState::Done)));
     let jobs = unit.rig.store.inner.load_jobs().unwrap().unwrap();
@@ -259,18 +245,28 @@ fn panels_that_waited_for_the_agents_still_wait_once_the_agents_are_over() {
     unit.service
         .change_record(&mut |record| record.panels_request = request.clone());
     let unit = unit.reopened();
-    let (paused, events) = open(&unit);
-    assert_eq!(paused, Some(true));
+    let events = open(&unit);
+    // Nothing is withheld yet: the panels wait for the agents, as they
+    // did, and it is the user's OK they wait for, not a continue.
+    assert!(resumed(&events));
+    assert_eq!(paused(&events), 0);
     let waiting = super::creator::progress(&events);
     let waiting = waiting.iter().find(|known| known.step == Panels).unwrap();
     assert_eq!(waiting.state, StepState::Pending);
     assert_eq!(waiting.detail.as_deref(), Some(AWAITING_AGENTS));
 
-    // The design the user OKs is their gesture; the panels after it wait.
+    // The design the user OKs is their gesture; the panels after it are
+    // withheld, and no longer say they wait for the agents.
     unit.service.agent_came_out("composer", AgentOutcome::Made);
     let events = unit.events();
+    assert_eq!(paused(&events), 1);
     assert_eq!(live(&unit), 0, "{events:?}");
     assert!(!states(&events).contains(&(Panels, StepState::Running)));
+    let waiting = super::creator::progress(&events);
+    let waiting = waiting.iter().rfind(|known| known.step == Panels).unwrap();
+    assert_eq!(waiting.state, StepState::Pending);
+    assert_eq!(waiting.detail, None);
+    assert_eq!(saved(&unit).step(Panels).unwrap().detail, None);
 
     let events = continued(&unit);
     assert_eq!(started(&unit, 1), [PANEL_DESIGNER]);
@@ -296,8 +292,8 @@ fn before_the_review(jobs: bool) -> Unit {
 fn a_gap_review_sends_nothing_back_until_the_user_continues() {
     use CreationStep::*;
     let unit = before_the_review(true);
-    let (paused, events) = open(&unit);
-    assert_eq!(paused, Some(true));
+    let events = open(&unit);
+    assert_eq!(paused(&events), 1);
     assert_eq!(live(&unit), 0);
     assert!(states(&events).is_empty(), "{events:?}");
     assert_eq!(saved(&unit).gap_rounds, 0);
@@ -316,18 +312,18 @@ fn a_gap_review_sends_nothing_back_until_the_user_continues() {
 }
 
 #[test]
-fn a_gap_review_with_nothing_to_send_back_ends_setting_up_while_paused() {
+fn a_gap_review_with_nothing_to_send_back_ends_setting_up_unpaused() {
     use CreationStep::*;
     let unit = before_the_review(false);
-    let (paused, events) = open(&unit);
-    // It could not be told as the record was read: no run came of it.
-    assert_eq!(paused, Some(true));
+    let events = open(&unit);
+    // No run comes of it, so nothing is withheld: it is never paused.
+    assert_eq!(paused(&events), 0);
     assert!(states(&events).contains(&(GapReview, StepState::Done)));
     assert!(over(&events));
     assert!(saved(&unit).finished);
     assert_eq!(live(&unit), 0);
-    // Over, nothing of it is paused, and continuing does nothing.
-    assert!(!unit.service.setup_paused());
+    // Over, nothing of it is withheld, and continuing does nothing.
+    assert!(!unit.service.withhold());
     assert!(continued(&unit).is_empty());
 }
 
@@ -336,12 +332,14 @@ fn a_scaffold_that_lands_while_paused_holds_its_live_view_and_its_panels() {
     use CreationStep::*;
     let (record, running) = scaffolding(Some(WANTED));
     let unit = resumable(&record, &[running], Vec::new()).unit();
-    let (paused, _) = open(&unit);
-    assert_eq!(paused, Some(true));
+    // Its scaffolder runs, and is followed: nothing is withheld yet.
+    assert_eq!(paused(&open(&unit)), 0);
     followed(&unit, "s", "run-s");
 
-    // Its end is taken: it lands, and the interview ends.
+    // Its end is taken: it lands, and the interview ends. Its coder
+    // and its panel designer are both withheld, which is said once.
     let events = scaffolded(&unit);
+    assert_eq!(paused(&events), 1);
     assert!(unit.rig.lander.calls().contains(&"land s".to_string()));
     assert!(states(&events).contains(&(Scaffold, StepState::Done)));
     assert!(states(&events).contains(&(LiveView, StepState::Pending)));
@@ -352,10 +350,11 @@ fn a_scaffold_that_lands_while_paused_holds_its_live_view_and_its_panels() {
     assert!(kept.live_view_held());
     assert!(!kept.finished);
 
-    // Closed again while paused, it reads back as it was.
+    // Closed again while paused, it reads back as it was, and pauses
+    // at the same steps as it opens.
     let unit = unit.reopened();
-    let (paused, events) = open(&unit);
-    assert_eq!(paused, Some(true));
+    let events = open(&unit);
+    assert_eq!(paused(&events), 1);
     assert!(states(&events).is_empty(), "{events:?}");
     assert_eq!(live(&unit), 0);
     assert_eq!(saved(&unit), kept);
@@ -382,10 +381,11 @@ fn a_setup_whose_panels_are_over_is_not_ended_while_its_live_view_is_held() {
     record.live_view = Some(WANTED.to_string());
     progressed(&mut record, LiveView, StepState::Pending);
     let unit = resumable(&record, &[], Vec::new()).unit();
-    let (paused, events) = open(&unit);
-    assert_eq!(paused, Some(true));
-    // Ended, it would not be carried on, and its coder would never start;
+    let events = open(&unit);
+    // Its coder is the one start left, and it is withheld. Ended, the
+    // record would not be carried on, and the coder would never start;
     // nor is the step said to have failed, with no coder to have lost.
+    assert_eq!(paused(&events), 1);
     assert!(!over(&events));
     assert!(states(&events).is_empty(), "{events:?}");
     assert_eq!(live(&unit), 0);
@@ -402,9 +402,9 @@ fn a_scaffold_that_lands_while_paused_with_no_live_view_holds_none() {
     use CreationStep::*;
     let (record, running) = scaffolding(None);
     let unit = resumable(&record, &[running], Vec::new()).unit();
-    let (paused, _) = open(&unit);
-    assert_eq!(paused, Some(true), "its panels have not started");
+    assert_eq!(paused(&open(&unit)), 0, "its scaffolder runs");
     let events = scaffolded(&unit);
+    assert_eq!(paused(&events), 1, "its panels have not started");
     assert!(!states(&events).iter().any(|(step, _)| *step == LiveView));
     assert!(!over(&events), "its panels wait");
     assert!(!saved(&unit).live_view_held());
@@ -421,22 +421,24 @@ fn continuing_while_the_scaffolder_runs_lets_its_end_carry_setting_up_on() {
     use CreationStep::*;
     let (record, running) = scaffolding(Some(WANTED));
     let unit = resumable(&record, &[running], Vec::new()).unit();
-    let (paused, _) = open(&unit);
-    assert_eq!(paused, Some(true));
-    // The interview has not ended: there is nothing to start yet.
+    assert_eq!(paused(&open(&unit)), 0);
+    // The interview has not ended: there is nothing to start yet. The
+    // command is the user's gesture all the same, before any step was
+    // withheld: nothing is from here on.
     assert!(continued(&unit).is_empty());
     assert_eq!(live(&unit), 1, "only its scaffolder");
-    assert!(!unit.service.setup_paused());
+    assert!(!unit.service.withhold());
 
     // Its end carries on as it always did: the coder starts with it.
     let events = scaffolded(&unit);
+    assert_eq!(paused(&events), 0);
     assert_eq!(started(&unit, 1), ["coder"]);
     assert!(states(&events).contains(&(LiveView, StepState::Running)));
     assert!(over(&events));
 }
 
 #[test]
-fn a_setup_with_nothing_left_to_start_is_not_paused() {
+fn a_setup_with_nothing_left_to_start_is_never_paused_and_ends_by_itself() {
     // Only its panel designer, which runs, is left: it is followed.
     let mut record = handed_over(Some(StepState::Running), true);
     record
@@ -449,14 +451,22 @@ fn a_setup_with_nothing_left_to_start_is_not_paused() {
         Some("run-d"),
     );
     let unit = resumable(&record, &[running], Vec::new()).unit();
-    let (paused, _) = open(&unit);
-    assert_eq!(paused, Some(false));
-    assert!(!unit.service.setup_paused());
+    let events = open(&unit);
+    assert!(resumed(&events));
+    assert_eq!(paused(&events), 0);
     followed(&unit, "d", "run-d");
+    // Its end ends setting up: no step was left to withhold.
+    let failed = TaskStatus::Failed {
+        message: "It stopped.".to_string(),
+    };
+    let events = ended(&unit, "d", failed);
+    assert_eq!(paused(&events), 0);
+    assert!(over(&events), "{events:?}");
+    assert!(saved(&unit).finished);
     assert!(continued(&unit).is_empty());
 
     // A project that is not being set up has nothing to continue.
     let unit = Rig::new(Vec::new()).unit();
-    assert_eq!(open(&unit).0, None);
+    assert!(!resumed(&open(&unit)));
     assert!(continued(&unit).is_empty());
 }

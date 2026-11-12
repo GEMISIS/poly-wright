@@ -364,7 +364,6 @@ fn a_resumed_setup_offers_its_failed_agents() {
         )],
         finished: false,
         spend: Default::default(),
-        paused: false,
     });
     assert!(
         text.ends_with(

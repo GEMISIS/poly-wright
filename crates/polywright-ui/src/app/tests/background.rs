@@ -340,7 +340,6 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
                 ],
                 turns,
             },
-            paused: false,
         });
         rig.harness.run();
         assert!(rig.has_label("Setup so far: $1.83"));
@@ -381,8 +380,8 @@ fn setup_picked_back_up_after_a_restart_shows_its_progress() {
     }
 }
 
-/// A window on a project whose setting up was picked back up as `steps`,
-/// paused: a step of it is left to start.
+/// A window on a project whose setting up was picked back up as `steps`
+/// and paused: it came to a step that had not started.
 fn paused(steps: &[(CreationStep, StepState)]) -> Rig {
     let mut rig = Rig::new();
     rig.answer_startup(ready_report(), Vec::new());
@@ -396,8 +395,8 @@ fn paused(steps: &[(CreationStep, StepState)]) -> Rig {
         steps: steps.collect(),
         finished: false,
         spend: SetupSpend::default(),
-        paused: true,
     });
+    rig.emit(Event::CreationPaused);
     rig.harness.run();
     rig
 }
@@ -426,7 +425,7 @@ fn a_setup_picked_back_up_paused_starts_nothing_until_the_user_continues() {
     ));
     // The card says it is paused, how far it came, and has the one action.
     assert!(rig.has_label("Setting up todo-web is paused"));
-    assert!(rig.has_label(generation::PAUSED_NOTE));
+    assert!(rig.has_label(generation::paused_note(false)));
     assert!(rig.has_label("2 of 5 steps done"));
     assert!(rig.has_label(generation::PAUSED), "its tag");
     assert!(rig.has_label("Project Creator · paused"), "the bar");
@@ -455,7 +454,7 @@ fn a_paused_setup_says_what_carries_on_and_keeps_its_one_action() {
         (Panels, StepState::Running),
         (GapReview, StepState::Pending),
     ]);
-    assert!(rig.has_label(generation::PAUSED_RUNNING));
+    assert!(rig.has_label(generation::paused_note(true)));
     assert!(rig.has_label("3 of 5 steps done"));
     // The way past the card waits: Continue setting up is only here.
     assert!(!rig.has_label(generation::OPEN_EARLY));
@@ -527,7 +526,6 @@ fn a_set_up_project_whose_live_view_coder_still_runs_reopens_on_its_workspace() 
         )],
         finished: true,
         spend: SetupSpend::default(),
-        paused: false,
     });
     rig.harness.run();
     assert_eq!(rig.project_screen().mode, ProjectMode::Workspace);

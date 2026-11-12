@@ -1489,11 +1489,10 @@ fn a_setup_that_resumes_or_finishes_outside_the_interview_offers_no_way_out() {
         }],
         finished: false,
         spend: Default::default(),
-        paused: false,
     });
     assert_eq!(
         text,
-        "Setting the project up carries on where it was:\n  Jobs: running\n"
+        "Setting the project up, where it was left:\n  Jobs: running\n"
     );
     assert!(state.setup_in_hand());
     // What it cost prints as the card says it, when it changes.
@@ -2325,7 +2324,6 @@ fn setup_s_end_and_its_resumption_say_how_to_give_a_waiting_ok() {
         steps: Vec::new(),
         finished: false,
         spend: Default::default(),
-        paused: false,
     });
     assert!(resumed.ends_with(hint), "{resumed}");
     let finished = state.apply(Event::CreationFinished {

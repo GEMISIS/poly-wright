@@ -11,9 +11,10 @@
 //!   never ends such a wait: with the live view client's coder running, a
 //!   proposal waiting ended every wait as it began, as in run 8.
 //!
-//! A setup read back *paused* ([`ChatState::setup_paused`]) is under way
-//! and yet in hand only while a run it already had still goes: nothing new
-//! of it starts until the user's `/continue`, so no wait is held on it.
+//! A setup read back and *paused* at a step that had not started
+//! ([`ChatState::setup_paused`]) is under way and yet in hand only while a
+//! run it already had still goes: nothing new of it starts until the
+//! user's `/continue`, so no wait is held on it.
 
 use polywright_core::{CreationStep, TaskStatus};
 
@@ -123,8 +124,8 @@ impl ChatState {
         }
     }
 
-    /// Whether setting the project up is paused: read back with a step
-    /// left to start, which only `/continue` starts.
+    /// Whether setting the project up is paused: read back, at a step
+    /// that had not started, which only `/continue` starts.
     pub fn setup_paused(&self) -> bool {
         self.creation.paused()
     }

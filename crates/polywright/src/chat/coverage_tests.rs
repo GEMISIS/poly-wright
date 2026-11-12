@@ -24,7 +24,7 @@
 //! | `Inbox` | `/accept`, `/retarget`, `/reject` |
 //! | `BugReportDraft` | `/report send`, `/report drop` |
 //! | `CreationProgress`, `CreationResumed` (a failed agent) | `/retry` |
-//! | `CreationResumed` (paused) | `/continue` |
+//! | `CreationPaused` | `/continue` |
 //! | `TaskUpdated`, `Tasks` (a file a landing left to the user) | `/resolve`, `/compare` |
 //! | `Panel` (a run waiting for an OK) | not acted on: only a run button pressed in the window raises it |
 //! | `Workspace` (a proposed panel) | `/accept`, `/decline` |
@@ -111,7 +111,7 @@ fn event_role(event: &Event) -> Role {
         Event::SpecialistProposed { .. } => Role::Asks(&["/accept", "/decline"]),
         Event::Inbox(_) => Role::Asks(&["/accept", "/retarget", "/reject"]),
         Event::BugReportDraft(_) => Role::Asks(&["/report send", "/report drop"]),
-        Event::CreationResumed { paused: true, .. } => Role::Asks(&["/continue"]),
+        Event::CreationPaused => Role::Asks(&["/continue"]),
         Event::CreationProgress(_) | Event::CreationResumed { .. } => Role::Asks(&["/retry"]),
         Event::Panel(PanelEvent::Approval { .. }) => Role::Not(NO_RUNS),
         Event::Workspace(_) => Role::Asks(&["/accept", "/decline"]),
@@ -350,21 +350,6 @@ fn finished_task(disposition: TaskDisposition) -> Event {
     Event::TaskUpdated(Box::new(record("task_1", failed, disposition)))
 }
 
-/// A setup read back paused: its panels are left to start.
-fn paused_setup() -> Event {
-    Event::CreationResumed {
-        mode: CreatorMode::NewProject,
-        steps: vec![polywright_core::CreationProgress::new(
-            polywright_core::CreationStep::Panels,
-            StepState::Pending,
-            None,
-        )],
-        finished: false,
-        spend: Default::default(),
-        paused: true,
-    }
-}
-
 /// Each event that asks something of the user, as the chat first sees it.
 fn asking() -> Vec<Event> {
     let question = question_with(&[("Yes", "")], true, Door::TwoWay);
@@ -389,7 +374,7 @@ fn asking() -> Vec<Event> {
             StepState::Failed("no".to_string()),
             &[("writer", "Writer")],
         )),
-        paused_setup(),
+        Event::CreationPaused,
         Event::TaskUpdated(Box::new(conflicted("task_1", &[("a.txt", "x")], false))),
         Event::Workspace(workspace_with(&[("notes", "Notes", "", false)])),
     ]
@@ -536,7 +521,10 @@ fn every_command_that_answers_is_what_the_chat_sends_for_its_typed_command() {
         ("/retarget", typed(vec![inbox()], &["/retarget note/b"])),
         ("/report send", filed()),
         ("/retry", typed(vec![failed], &["/retry"])),
-        ("/continue", typed(vec![paused_setup()], &["/continue"])),
+        (
+            "/continue",
+            typed(vec![Event::CreationPaused], &["/continue"]),
+        ),
         (
             "/resolve",
             typed(

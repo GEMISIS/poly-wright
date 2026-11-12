@@ -5,19 +5,18 @@
 //! own words: [`SetupSpend::said`]), and every step's outcome once setting
 //! up is over, then what it cost and what it made.
 //!
-//! A setup read back with a step left to start is paused (issue #250):
-//! opening the project starts nothing, so the chat says where each step
-//! stands, in the setup card's words, and `/continue` carries it on
-//! ([`Creation::continued`]), as the card's Continue setting up does.
+//! A setup read back that comes to a step which had not started is paused
+//! there (issue #250): opening the project starts nothing, so the chat
+//! says so, in the setup card's words ([`Creation::pause`]), and
+//! `/continue` carries it on ([`Creation::continued`]), as the card's
+//! Continue setting up does.
 
 use std::collections::BTreeMap;
 
 use polywright_core::creation::SetupSpend;
 use polywright_core::progress::Doing;
 use polywright_core::{Command, CreationProgress, CreationStep, StepState};
-use polywright_ui::setup_text::{
-    PAUSED_NOTE, PAUSED_RUNNING, READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY,
-};
+use polywright_ui::setup_text::{READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY, paused_note};
 
 use super::capability::Act;
 
@@ -25,6 +24,10 @@ use super::capability::Act;
 /// as running), of the steps still running once setting up is over: the
 /// live view client's coder, which "is set up" does not wait for.
 const STILL_RUNNING: &str = "Still running by itself:";
+
+/// What the chat says of a setup read back that is not over, above where
+/// each of its steps stands.
+const LEFT_AT: &str = "Setting the project up, where it was left:";
 
 /// How a paused setup is carried on, after the card's words for the pause.
 pub const CONTINUE_HOW: &str = "/continue carries setting up on.";
@@ -53,9 +56,9 @@ pub struct Creation {
     spend: SetupSpend,
     /// The line last printed of what setting up cost.
     said: Option<String>,
-    /// Setting up was read back paused: a step of it is left to start,
-    /// and only the user's `/continue` starts it. Its end lifts the
-    /// pause too.
+    /// Setting up, read back, came to a step that had not started and is
+    /// paused there: only the user's `/continue` starts it. Its end lifts
+    /// the pause too.
     paused: bool,
 }
 
@@ -81,8 +84,8 @@ impl Creation {
         (self.under_way() && !self.paused) || self.steps.values().any(runs)
     }
 
-    /// Whether setting up is paused: read back with a step left to start,
-    /// and not continued yet.
+    /// Whether setting up is paused: read back, it came to a step that had
+    /// not started, and it was not continued yet.
     pub fn paused(&self) -> bool {
         self.paused
     }
@@ -140,9 +143,9 @@ impl Creation {
 
     /// Setting up was read back as PolyWright opened the project: where
     /// each step stands, and what it has cost so far. One not `finished`
-    /// carries on, unless it is `paused`: then nothing of it starts until
-    /// the user continues it, which is said with how to. One `finished`
-    /// is read back only for what is left of it
+    /// follows the runs it had, and where a step that had not started
+    /// would start it pauses, which is said then ([`Creation::pause`]).
+    /// One `finished` is read back only for what is left of it
     /// (agents to try again, the live view client's coder still running),
     /// and is said as setting up's end is said: over, with
     /// where each step ended, and the steps still running by themselves.
@@ -151,29 +154,30 @@ impl Creation {
         steps: Vec<CreationProgress>,
         finished: bool,
         spend: SetupSpend,
-        paused: bool,
     ) -> String {
         self.begun = true;
         self.over = finished;
-        self.paused = paused && !finished;
         let mut lines = String::new();
         for progress in steps {
             lines.push_str(&format!("  {}\n", step_line(&progress)));
             self.steps.insert(progress.step, progress);
         }
-        let note = match self.steps.values().any(runs) {
-            true => PAUSED_RUNNING,
-            false => PAUSED_NOTE,
-        };
-        let mut text = match (finished, self.paused) {
-            (true, _) => self.ended(),
-            (false, true) => {
-                format!("Setting the project up is paused:\n{lines}{note} {CONTINUE_HOW}\n")
-            }
-            (false, false) => format!("Setting the project up carries on where it was:\n{lines}"),
+        let mut text = match finished {
+            true => self.ended(),
+            false => format!("{LEFT_AT}\n{lines}"),
         };
         text.push_str(&self.spent(spend));
         text
+    }
+
+    /// Setting up, read back, came to a step that had not started
+    /// ([`polywright_core::Event::CreationPaused`]): it is paused there
+    /// until the user continues it, which is said in the setup card's
+    /// words, with how to.
+    pub fn pause(&mut self) -> String {
+        self.paused = true;
+        let note = paused_note(self.steps.values().any(runs));
+        format!("Setting up is paused. {note} {CONTINUE_HOW}\n")
     }
 
     /// Setting up is over, as its end or its record says: the setup card's

@@ -817,7 +817,8 @@ impl Service {
 
     /// Review what the panels leave uncovered: send the jobs no panel was
     /// planned for back to the designer once, then report what is left.
-    /// Paused, nothing is sent back: the review waits, as it was, for the
+    /// In a setup read back as the project opened nothing is sent back:
+    /// the round is withheld, and the review waits, as it was, for the
     /// user to continue ([`crate::setup_pause`]).
     pub(crate) fn review_gaps(self: &Arc<Self>, home: &ConversationId, record: &CreationRecord) {
         let panels_failed = matches!(
@@ -835,7 +836,7 @@ impl Service {
             return self.spawn(Box::new(|service| service.advance_setup()));
         }
         if record.gap_rounds == 0 && !back.is_empty() {
-            if self.setup_paused() {
+            if self.withhold() {
                 return;
             }
             self.change_record(&mut |record| record.gap_rounds = 1);

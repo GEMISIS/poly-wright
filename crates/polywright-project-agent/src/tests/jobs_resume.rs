@@ -1,15 +1,15 @@
 //! Setting a project up through its jobs across a restart: each phase picks
 //! up where its record says, and nothing that finished runs again.
 
+use polywright_core::TaskId;
 use polywright_core::conversation::CreatorMode;
 use polywright_core::creation::{CreationRecord, JOBS_TASK, PANELS_TASK, SCAFFOLD_TASK};
 use polywright_core::store::StateStore;
 use polywright_core::task::{TaskResult, TaskStatus};
 use polywright_core::worker::{CreationStep, StepState};
-use polywright_core::{Command, TaskId};
 
 use super::creator::finished;
-use super::resume::{agent, record, reopen, resumable, task};
+use super::resume::{agent, continue_paused, record, reopen, resumable, task};
 use super::support::*;
 use crate::panels::PANEL_DESIGNER;
 
@@ -56,8 +56,8 @@ fn jobs_that_came_back_while_away_are_kept_and_the_panels_start_once_continued()
     let scaffold = task("s", "scaffolder", TaskStatus::Succeeded, Some("run-s"));
     let mut h = jobs_first(resumable(&record, &[ended, scaffold], Vec::new())).start();
     // Its panels had not started: they wait for the user to continue.
-    assert!(reopen(&mut h).2);
-    h.send(Command::ContinueSetup);
+    reopen(&mut h);
+    continue_paused(&mut h);
     let designer = h.task_started();
     let request = h.rig.backend.started_task(&designer);
     assert_eq!(request.specialist, PANEL_DESIGNER);

@@ -200,11 +200,11 @@ impl Model {
                 steps,
                 finished,
                 spend,
-                paused,
             } => {
-                self.creation.resumed(mode, steps, finished, paused);
+                self.creation.resumed(mode, steps, finished);
                 self.creation.spend = spend;
             }
+            Event::CreationPaused => self.creation.paused = true,
             Event::SetupSpent(spend) => self.creation.spend = spend,
             Event::CallsSpent(ledger) => self.tasks.calls = ledger,
             Event::CallSpent { what, spent } => self.tasks.calls.set(&what, spent),

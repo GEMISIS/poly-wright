@@ -19,9 +19,10 @@
 //!   itself ([`Creation::in_hand`]), and while a model request's answer,
 //!   web search or sign-in, an answer to an inbox entry, a bug report being
 //!   filed or a setup retry is under way, until it is done.
-//! - A setup read back paused (a step of it is left to start, and only
-//!   `/continue` starts it) holds a wait only while a run it already had
-//!   still goes; continued, it holds the wait as any setup does.
+//! - A setup read back holds a wait until it is over or paused
+//!   ([`Event::CreationPaused`]: it came to a step that had not started,
+//!   and only `/continue` starts it). Paused, it holds one only while a
+//!   run it already had still goes; continued, as any setup does.
 //! - A wait ends on the user only when what it waits for cannot go on
 //!   without them ([`ChatState::done`] has the rule).
 //!
@@ -350,16 +351,19 @@ impl ChatState {
                 steps,
                 finished,
                 spend,
-                paused,
                 ..
             } => {
                 let retries: String = steps
                     .iter()
                     .map(|progress| self.requests.setup_progress(progress))
                     .collect();
-                let said = self.creation.resumed(steps, finished, spend, paused);
+                let said = self.creation.resumed(steps, finished, spend);
                 let text = said + retries.as_str();
                 self.standing(text)
+            }
+            Event::CreationPaused => {
+                let text = self.creation.pause();
+                self.block(text)
             }
             Event::SetupSpent(spend) => {
                 let text = self.creation.spent(spend);

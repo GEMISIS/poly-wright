@@ -1122,7 +1122,6 @@ fn set_up_with_a_retry(retried: Vec<Event>, steps: Vec<Step>) -> FakeService {
         )],
         finished: true,
         spend: Default::default(),
-        paused: false,
     };
     FakeService::new(
         move |command| match command {
@@ -1143,8 +1142,8 @@ fn set_up_with_a_retry(retried: Vec<Event>, steps: Vec<Step>) -> FakeService {
 }
 
 /// A service whose project was closed in the middle of its setup: read back
-/// paused as it opens, with its panels left to start, answering a continue
-/// with `continued`.
+/// as it opens, and paused at its panels, which had not started, answering
+/// a continue with `continued`.
 fn paused_setup(continued: Vec<Event>, steps: Vec<Step>) -> FakeService {
     use polywright_core::{CreationProgress, CreationStep, StepState};
     let resumed = Event::CreationResumed {
@@ -1155,13 +1154,13 @@ fn paused_setup(continued: Vec<Event>, steps: Vec<Step>) -> FakeService {
         ],
         finished: false,
         spend: Default::default(),
-        paused: true,
     };
     FakeService::new(
         move |command| match command {
             Command::LoadSetup => vec![Event::Setup(ready_report())],
             Command::OpenConversation => vec![
                 resumed.clone(),
+                Event::CreationPaused,
                 Event::ConversationOpened {
                     conversation: conversation(),
                     messages: Vec::new(),
@@ -1192,9 +1191,10 @@ fn a_paused_setup_starts_nothing_and_says_how_to_continue_at_both_ends() {
     outcome.result.unwrap();
     assert!(
         outcome.out.starts_with(&format!(
-            "Setup:\n{}Setting the project up is paused:\n  Save the configuration: done\n  \
-             Panels: waiting\nPolyWright closed before setting up was over. Nothing new starts \
-             until you continue. /continue carries setting up on.\n",
+            "Setup:\n{}Setting the project up, where it was left:\n  Save the configuration: \
+             done\n  Panels: waiting\nSetting up is paused. PolyWright closed before setting \
+             up was over. Nothing new starts until you continue. /continue carries setting \
+             up on.\n",
             crate::setup::lines(&ready_report())
         )),
         "{}",

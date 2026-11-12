@@ -104,22 +104,26 @@ pub(crate) fn resumable(record: &CreationRecord, tasks: &[TaskRecord], steps: Ve
     rig
 }
 
-/// Open the project, and return the steps setting up resumed with, and
-/// whether it came back paused: with a step left to start, which waits
-/// for [`Command::ContinueSetup`].
-pub(crate) fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>, bool) {
+/// Open the project, and return the steps setting up resumed with.
+pub(crate) fn reopen(h: &mut Harness) -> (CreatorMode, Vec<CreationProgress>) {
     h.send(Command::OpenConversation);
     match h.next("setting up to resume", &|e| {
         matches!(e, Event::CreationResumed { .. })
     }) {
-        Event::CreationResumed {
-            mode,
-            steps,
-            paused,
-            ..
-        } => (mode, steps, paused),
+        Event::CreationResumed { mode, steps, .. } => (mode, steps),
         other => unreachable!("{other:?}"),
     }
+}
+
+/// Wait until setting up, read back, pauses at a step that had not
+/// started ([`Event::CreationPaused`]), then continue it as the user
+/// does: nothing of it starts before.
+pub(crate) fn continue_paused(h: &mut Harness) {
+    h.until("setting up to pause", &|seen| {
+        seen.iter().any(|e| matches!(e, Event::CreationPaused))
+    });
+    assert!(h.rig.backend.started().is_empty(), "nothing started");
+    h.send(Command::ContinueSetup);
 }
 
 fn saved(h: &Harness) -> CreationRecord {
@@ -146,10 +150,9 @@ fn a_scaffolder_still_running_lands_and_setting_up_carries_on_once_continued() {
         Some("run-s"),
     );
     let mut h = resumable(&record, &[running], Vec::new()).start();
-    let (mode, steps, paused) = reopen(&mut h);
+    let (mode, steps) = reopen(&mut h);
     assert_eq!(mode, CreatorMode::NewProject);
     assert_eq!(steps, record.steps);
-    assert!(paused, "its panels have not started");
     // The interview is the conversation shown until it ends.
     match h.next("the interview", &|e| {
         matches!(e, Event::ConversationOpened { .. })
@@ -186,7 +189,7 @@ fn a_scaffolder_still_running_lands_and_setting_up_carries_on_once_continued() {
         }
     );
     // Its panels wait for the user, whose continue carries it on.
-    h.send(Command::ContinueSetup);
+    continue_paused(&mut h);
     assert_eq!(finished(&mut h), fresh);
     // It landed through its workspace, found again after the restart.
     assert!(h.rig.lander.calls().contains(&"land s".to_string()));
@@ -217,9 +220,9 @@ fn a_scaffolder_that_ended_while_away_is_finished_now() {
         .insert(SCAFFOLD_TASK.to_string(), TaskId("s".to_string()));
     let ended = task("s", "scaffolder", TaskStatus::Succeeded, Some("run-s"));
     let mut h = resumable(&record, &[ended], Vec::new()).start();
-    assert!(reopen(&mut h).2);
+    reopen(&mut h);
     let (fresh, _) = project_agent_opened(&mut h);
-    h.send(Command::ContinueSetup);
+    continue_paused(&mut h);
     assert_eq!(finished(&mut h), fresh);
     // Not followed again: its end was only waiting to be handled.
     assert!(h.rig.backend.followed().is_empty());
@@ -249,7 +252,7 @@ fn a_scaffolder_that_never_started_says_so_and_the_project_opens() {
             tone: NoticeTone::Warning,
         }
     );
-    h.send(Command::ContinueSetup);
+    continue_paused(&mut h);
     assert_eq!(finished(&mut h), fresh);
     let all = h.all();
     assert_eq!(
@@ -277,7 +280,7 @@ fn a_scaffolder_that_never_started_says_so_and_the_project_opens() {
     let mut h = resumable(&record, &[], Vec::new()).start();
     reopen(&mut h);
     project_agent_opened(&mut h);
-    h.send(Command::ContinueSetup);
+    continue_paused(&mut h);
     finished(&mut h);
     let all = h.all();
     assert_eq!(
@@ -313,7 +316,7 @@ fn an_interview_that_had_not_ended_ends_now() {
             tone: NoticeTone::Success,
         }
     );
-    h.send(Command::ContinueSetup);
+    continue_paused(&mut h);
     finished(&mut h);
     assert_eq!(
         super::creator::saved_result(&h.rig, &interview(), "p"),
@@ -361,18 +364,17 @@ fn panels_that_had_not_started_start_once_continued() {
     for request in [true, false] {
         let record = handed_over(Some(StepState::Pending), request);
         let mut h = resumable(&record, &[], Vec::new()).start();
-        let (_, _, paused) = reopen(&mut h);
-        assert_eq!(paused, request);
+        reopen(&mut h);
         let opened = |h: &mut Harness| {
             h.next("the Project Agent's conversation to open", &|e| {
                 matches!(e, Event::ConversationOpened { conversation, .. } if *conversation == agent())
             });
         };
-        if paused {
+        if request {
             // The project opens, and nothing ends setting up until the
             // user continues it.
             opened(&mut h);
-            h.send(Command::ContinueSetup);
+            continue_paused(&mut h);
             assert_eq!(finished(&mut h), agent());
         } else {
             // Reopening finishes setting up first, then opens the
@@ -382,6 +384,8 @@ fn panels_that_had_not_started_start_once_continued() {
             opened(&mut h);
         }
         let all = h.all();
+        let paused = |e: &&Event| matches!(e, Event::CreationPaused);
+        assert_eq!(all.iter().filter(paused).count(), usize::from(request));
         assert_eq!(
             progress(&all).last(),
             Some(&step(

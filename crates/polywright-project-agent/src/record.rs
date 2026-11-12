@@ -37,9 +37,12 @@ pub(crate) fn step_of(part: &str) -> Option<CreationStep> {
 }
 
 impl Service {
-    /// Start recording setting the project up with `record`.
+    /// Start recording setting the project up with `record`. Nothing of
+    /// it is withheld: a pause left by a setup read back earlier in the
+    /// session is not this one's ([`crate::setup_pause`]).
     pub(crate) fn begin_record(&self, record: CreationRecord) {
         *self.record.lock().unwrap_or_else(PoisonError::into_inner) = Some(record);
+        self.unpause();
     }
 
     /// Change the record with `change` while setting up is recorded, and

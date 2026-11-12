@@ -42,7 +42,6 @@ fn resumed(steps: Vec<CreationProgress>, finished: bool) -> Event {
         steps,
         finished,
         spend: Default::default(),
-        paused: false,
     }
 }
 
@@ -377,29 +376,27 @@ fn at_the_end_of_the_input_an_approval_is_named_and_not_waited_past() {
     );
 }
 
-/// A setup read back paused, at `steps`: a step of it is left to start.
-fn paused(steps: Vec<CreationProgress>) -> Event {
-    Event::CreationResumed {
-        mode: CreatorMode::NewProject,
-        steps,
-        finished: false,
-        spend: Default::default(),
-        paused: true,
-    }
+/// A setup read back at `steps` that pauses there, at a step that had not
+/// started: what the chat prints of it.
+fn paused(state: &mut ChatState, steps: Vec<CreationProgress>) -> String {
+    let read_back = state.apply(resumed(steps, false));
+    assert!(state.setup_in_hand(), "until it is over or paused");
+    read_back + state.apply(Event::CreationPaused).as_str()
 }
 
 #[test]
 fn a_paused_setup_holds_no_wait_until_continue_carries_it_on() {
     let mut state = ChatState::default();
-    let text = state.apply(paused(vec![
+    let steps = vec![
         step(CreationStep::SaveConfig, StepState::Done),
         step(CreationStep::Panels, StepState::Pending),
-    ]));
+    ];
+    let text = paused(&mut state, steps);
     assert_eq!(
         text,
-        "Setting the project up is paused:\n  Save the configuration: done\n  Panels: \
-         waiting\nPolyWright closed before setting up was over. Nothing new starts until you \
-         continue. /continue carries setting up on.\n"
+        "Setting the project up, where it was left:\n  Save the configuration: done\n  \
+         Panels: waiting\nSetting up is paused. PolyWright closed before setting up was \
+         over. Nothing new starts until you continue. /continue carries setting up on.\n"
     );
     state.apply(opened());
     assert!(state.setup_under_way() && state.setup_paused());
@@ -449,10 +446,11 @@ fn a_paused_setup_waits_for_the_runs_it_had_then_leaves_saying_it_is_paused() {
     let paused_still = "Setting up is still paused: /continue, in `polywright chat` in this \
                         project, carries it on.\n";
     let mut state = ChatState::default();
-    let text = state.apply(paused(vec![
+    let steps = vec![
         step(CreationStep::Panels, StepState::Running),
         step(CreationStep::GapReview, StepState::Pending),
-    ]));
+    ];
+    let text = paused(&mut state, steps);
     assert!(
         text.contains("What was already running carries on"),
         "{text}"
@@ -481,5 +479,40 @@ fn a_paused_setup_waits_for_the_runs_it_had_then_leaves_saying_it_is_paused() {
             "`polywright chat` in this project shows them again to be answered.\n{paused_still}"
         )),
         "{left}"
+    );
+}
+
+#[test]
+fn a_setup_read_back_holds_the_wait_until_it_is_paused_or_over() {
+    // Its panel designer was still running as the project opened: nothing
+    // of it is withheld yet, so nothing says it is paused.
+    let mut state = ChatState::default();
+    state.apply(resumed(
+        vec![
+            step(CreationStep::Panels, StepState::Running),
+            step(CreationStep::GapReview, StepState::Pending),
+        ],
+        false,
+    ));
+    state.apply(opened());
+    assert!(!state.setup_paused());
+    state.input_over = true;
+    state.expect(Wait::Settle);
+    assert!(!state.done());
+    // The designer's end is not the wait's: the review after it ends
+    // setting up or is withheld, and the wait lasts until that is said.
+    state.apply(Event::CreationProgress(step(
+        CreationStep::Panels,
+        StepState::Done,
+    )));
+    assert!(!state.done(), "what comes next has not been said");
+    let text = state.apply(Event::CreationPaused);
+    assert!(text.starts_with("Setting up is paused. "), "{text}");
+    assert!(state.setup_paused());
+    assert!(state.done(), "it waits for /continue");
+    assert_eq!(
+        state.left_waiting(),
+        "Setting up is still paused: /continue, in `polywright chat` in this project, carries \
+         it on.\n"
     );
 }

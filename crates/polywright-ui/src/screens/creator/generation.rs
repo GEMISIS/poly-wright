@@ -18,10 +18,10 @@
 //! live view client's coder included. The live setup run of 2026-11-10
 //! cost $13.50, $4.90 of it that coder, and the card said nothing of it.
 //!
-//! A setup picked back up after a restart with a step left to start is
-//! paused: opening a project starts nothing. The card says so, how far it
-//! came, and has one action, Continue setting up, which starts the next
-//! step; from there it carries on as it always did.
+//! A setup picked back up after a restart that comes to a step which had
+//! not started is paused there: opening a project starts nothing. The
+//! card says so, how far it came, and has one action, Continue setting
+//! up, which starts that step; from there it carries on as it always did.
 
 use eframe::egui::{self, Ui};
 use polywright_core::Command;
@@ -58,7 +58,7 @@ pub(crate) const READY: &str = "Everything the interview settled is saved with t
 /// What the subtitle says when some steps failed or while setting up is
 /// paused, and the tags once it is over: shared with `polywright chat`.
 pub(crate) use crate::views::setup_text::{
-    PAUSED_NOTE, PAUSED_RUNNING, READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY,
+    READY_WITH_GAPS, SOME_FAILED, WORKSPACE_READY, paused_note,
 };
 
 /// The tag, and the bar's status, while setting up is paused.
@@ -279,8 +279,7 @@ pub(crate) fn show(ui: &mut Ui, kind: FlowKind, ctx: &mut Ctx<'_>) -> Option<Flo
     let subtitle = match (finished, failed, kind) {
         (true, true, _) => SOME_FAILED,
         (true, false, _) => READY,
-        (false, _, _) if paused && running => PAUSED_RUNNING,
-        (false, _, _) if paused => PAUSED_NOTE,
+        (false, _, _) if paused => paused_note(running),
         (false, _, FlowKind::NewProject) => NEW_BUILDING,
         (false, _, FlowKind::ExistingFolder) => SETUP_BUILDING,
     };
