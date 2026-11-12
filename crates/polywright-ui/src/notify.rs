@@ -71,6 +71,11 @@ pub(crate) fn notification(alert: &Alert, name: &str, root: &Path) -> Notificati
             "Setting it up finished. Open it to start working.".to_string(),
             None,
         ),
+        Alert::SetupPaused => (
+            format!("Setting up “{name}” is paused"),
+            "Nothing new starts until you continue. Open it to continue setting up.".to_string(),
+            None,
+        ),
         Alert::TaskEnded {
             task,
             title,
@@ -138,6 +143,19 @@ mod tests {
             words(ready(Some("4 panels"), true))
                 .1
                 .contains("some steps didn’t")
+        );
+    }
+
+    #[test]
+    fn a_paused_setup_says_what_it_waits_for() {
+        assert_eq!(
+            words(Alert::SetupPaused),
+            (
+                "Setting up “web demo” is paused".to_string(),
+                "Nothing new starts until you continue. Open it to continue setting up."
+                    .to_string(),
+                None
+            )
         );
     }
 

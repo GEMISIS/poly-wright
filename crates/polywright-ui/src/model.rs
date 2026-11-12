@@ -204,7 +204,12 @@ impl Model {
                 self.creation.resumed(mode, steps, finished);
                 self.creation.spend = spend;
             }
-            Event::CreationPaused => self.creation.paused = true,
+            Event::CreationPaused => {
+                self.creation.paused = true;
+                // Out of sight, it would wait unseen: nothing carries
+                // it on but the user.
+                self.alerts.push(Alert::SetupPaused);
+            }
             Event::SetupSpent(spend) => self.creation.spend = spend,
             Event::CallsSpent(ledger) => self.tasks.calls = ledger,
             Event::CallSpent { what, spent } => self.tasks.calls.set(&what, spent),

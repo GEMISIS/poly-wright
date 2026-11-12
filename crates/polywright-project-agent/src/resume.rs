@@ -134,12 +134,22 @@ impl Service {
     pub(crate) fn continue_creation(self: &Arc<Self>, record: &CreationRecord) {
         let ended = self.ended_tasks(record);
         if !record.settled(CreationStep::Scaffold) {
-            return match (record.task(SCAFFOLD_TASK), ended.get(SCAFFOLD_TASK)) {
-                (Some(_), Some(finished)) => self.refinish(finished.clone()),
-                // Still running: its end carries setting up on.
-                (Some(_), None) => {}
-                (None, _) => self.never_scaffolded(record),
-            };
+            if record.task(SCAFFOLD_TASK).is_none() {
+                return self.never_scaffolded(record);
+            }
+            // What ran beside the scaffolder and ended while away (the
+            // job deriver) is taken first: it starts no run, and left
+            // untaken it would be waited for once the scaffold lands.
+            for (part, task) in &ended {
+                if part != SCAFFOLD_TASK {
+                    self.setup_part_ended(part, task);
+                }
+            }
+            // Still running otherwise: its end carries setting up on.
+            if let Some(finished) = ended.get(SCAFFOLD_TASK) {
+                self.refinish(finished.clone());
+            }
+            return;
         }
         let Some(agent) = record.agent.clone() else {
             let notice = (saved_notice(&record.name), NoticeTone::Success);

@@ -20,8 +20,9 @@
 //!
 //! The first start withheld says setting up is paused
 //! ([`Event::CreationPaused`], once), and it stays paused until the user
-//! continues it ([`Command::ContinueSetup`]: the setup card's Continue
-//! setting up, or `/continue` in `polywright chat`). From there it carries
+//! continues it ([`Command::ContinueSetup`]: Continue setting up, on the
+//! setup card or in the workspace, or `/continue` in `polywright chat`).
+//! From there it carries
 //! on step to step as it always did. Nothing is worked out ahead from the
 //! record: what leads up to a start still runs (an ended task's result is
 //! taken, the scaffold lands, the interview ends, a review with nothing to
@@ -40,7 +41,10 @@
 //! ([`Service::begin_record`]).
 //!
 //! An agent the user tries again while paused, or a design they OK, is
-//! their own gesture and runs; what would start after it waits.
+//! their own gesture and runs; what would start after it waits. A start
+//! withheld is not lost by it: the panels of a setup through its jobs,
+//! continued while such an agent is still being made, start at its end
+//! ([`Service::panels_from_jobs`]).
 //!
 //! [`Event::CreationPaused`]: polywright_core::worker::Event::CreationPaused
 //! [`Command::ContinueSetup`]: polywright_core::worker::Command::ContinueSetup

@@ -155,6 +155,36 @@ fn progressed(record: &mut CreationRecord, step: CreationStep, state: StepState)
     record.progressed(CreationProgress::new(step, state, None));
 }
 
+/// Have `record` be set up through its jobs, with its job deriver, `j`,
+/// started: that task, ended with the project's jobs.
+fn derived(record: &mut CreationRecord) -> polywright_core::task::TaskRecord {
+    record.jobs_first = true;
+    progressed(record, CreationStep::Jobs, StepState::Running);
+    record
+        .tasks
+        .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
+    let mut ended = task("j", "job-deriver", TaskStatus::Succeeded, Some("run-j"));
+    ended.result = Some(TaskResult {
+        summary: super::jobs_first::jobs(),
+        ..TaskResult::default()
+    });
+    ended
+}
+
+/// Keep the project's jobs in `rig`'s store, as its job deriver left them.
+fn keep_jobs(rig: &Rig) {
+    let derived: JobsDerived = serde_json::from_str(&super::jobs_first::jobs()).unwrap();
+    let jobs = Jobs::derived(derived, Seen::default());
+    rig.store.inner.save_jobs(&jobs).unwrap();
+}
+
+/// An agent a proposal names, to be designed.
+fn composer() -> polywright_backend::tools::ProposedAgent {
+    let composer =
+        serde_json::json!({"id": "composer", "name": "Composer", "purpose": "p", "why": "w"});
+    serde_json::from_value(composer).unwrap()
+}
+
 #[test]
 fn jobs_that_had_not_started_wait_for_the_user_to_continue() {
     use CreationStep::*;
@@ -205,15 +235,7 @@ fn a_setup_begun_after_one_was_read_back_is_not_paused() {
 fn jobs_that_came_back_while_away_are_kept_and_their_panels_wait() {
     use CreationStep::*;
     let mut record = through_jobs(&[SaveConfig, Scaffold]);
-    progressed(&mut record, Jobs, StepState::Running);
-    record
-        .tasks
-        .insert(JOBS_TASK.to_string(), TaskId("j".to_string()));
-    let mut ended = task("j", "job-deriver", TaskStatus::Succeeded, Some("run-j"));
-    ended.result = Some(TaskResult {
-        summary: super::jobs_first::jobs(),
-        ..TaskResult::default()
-    });
+    let ended = derived(&mut record);
     let unit = jobs_first(resumable(&record, &[ended], Vec::new())).unit();
     let events = open(&unit);
     assert_eq!(paused(&events), 1);
@@ -281,9 +303,7 @@ fn before_the_review(jobs: bool) -> Unit {
     let record = through_jobs(&[SaveConfig, Scaffold, CreationStep::Jobs, Panels]);
     let rig = jobs_first(resumable(&record, &[], Vec::new()));
     if jobs {
-        let derived: JobsDerived = serde_json::from_str(&super::jobs_first::jobs()).unwrap();
-        let jobs = Jobs::derived(derived, Seen::default());
-        rig.store.inner.save_jobs(&jobs).unwrap();
+        keep_jobs(&rig);
     }
     rig.unit()
 }
@@ -469,4 +489,93 @@ fn a_setup_with_nothing_left_to_start_is_never_paused_and_ends_by_itself() {
     let unit = Rig::new(Vec::new()).unit();
     assert!(!resumed(&open(&unit)));
     assert!(continued(&unit).is_empty());
+}
+
+#[test]
+fn jobs_that_came_back_beside_a_scaffolder_still_running_are_kept() {
+    use CreationStep::*;
+    let (mut record, running) = scaffolding(None);
+    let ended = derived(&mut record);
+    let unit = jobs_first(resumable(&record, &[running, ended], Vec::new())).unit();
+    let events = open(&unit);
+    // The jobs' end is taken, which starts nothing; the scaffolder runs
+    // on, and is followed. Left untaken, the jobs would be waited for
+    // for ever once the scaffold lands.
+    assert_eq!(paused(&events), 0);
+    assert!(states(&events).contains(&(Jobs, StepState::Done)));
+    let jobs = unit.rig.store.inner.load_jobs().unwrap().unwrap();
+    assert_eq!(jobs.jobs.len(), 2);
+    followed(&unit, "s", "run-s");
+    assert_eq!(live(&unit), 1, "only its scaffolder");
+
+    // The scaffold lands: the panels are what comes next, and wait.
+    let events = scaffolded(&unit);
+    assert_eq!(paused(&events), 1);
+    assert_eq!(live(&unit), 0);
+    assert!(!states(&events).contains(&(Jobs, StepState::Running)));
+    assert!(!states(&events).contains(&(Panels, StepState::Running)));
+
+    let events = continued(&unit);
+    assert!(states(&events).contains(&(Panels, StepState::Running)));
+    let designer = unit.rig.backend.wait_started(1).remove(0);
+    assert_eq!(designer.specialist, PANEL_DESIGNER);
+    assert!(designer.context.iter().any(|(name, _)| name == "jobs"));
+}
+
+#[test]
+fn a_scaffold_and_its_jobs_that_both_ended_while_away_are_taken_and_the_panels_wait() {
+    use CreationStep::*;
+    let (mut record, mut scaffolder) = scaffolding(None);
+    scaffolder.status = TaskStatus::Succeeded;
+    let ended = derived(&mut record);
+    let unit = jobs_first(resumable(&record, &[scaffolder, ended], Vec::new())).unit();
+    let events = open(&unit);
+    assert!(states(&events).contains(&(Jobs, StepState::Done)));
+    assert!(states(&events).contains(&(Scaffold, StepState::Done)));
+    assert!(unit.rig.lander.calls().contains(&"land s".to_string()));
+    assert_eq!(paused(&events), 1, "{events:?}");
+    assert_eq!(live(&unit), 0);
+    assert!(!states(&events).contains(&(Panels, StepState::Running)));
+
+    continued(&unit);
+    assert_eq!(started(&unit, 1), [PANEL_DESIGNER]);
+}
+
+#[test]
+fn panels_continued_while_an_agent_is_tried_again_start_once_it_is_over() {
+    use CreationStep::*;
+    let record = through_jobs(&[SaveConfig, Scaffold, Jobs]);
+    let rig = jobs_first(resumable(&record, &[], Vec::new()));
+    keep_jobs(&rig);
+    let unit = rig.unit();
+    assert_eq!(paused(&open(&unit)), 1);
+    assert_eq!(live(&unit), 0);
+
+    // An agent designed while setting up is paused ends: the panels are
+    // come to again, still withheld, and that is not said twice.
+    let composer = composer();
+    unit.service
+        .agents_starting(std::slice::from_ref(&composer));
+    unit.service.agent_came_out("composer", AgentOutcome::Made);
+    let events = unit.events();
+    assert_eq!(paused(&events), 0);
+    assert_eq!(live(&unit), 0, "{events:?}");
+
+    // It is tried again, and the user continues meanwhile: the panels
+    // wait for it, as they would have, not for another continue.
+    unit.service
+        .agents_starting(std::slice::from_ref(&composer));
+    let events = continued(&unit);
+    assert_eq!(live(&unit), 0, "{events:?}");
+    let waiting = super::creator::progress(&events);
+    let waiting = waiting.iter().rfind(|known| known.step == Panels).unwrap();
+    assert_eq!(waiting.state, StepState::Pending);
+    assert_eq!(waiting.detail.as_deref(), Some(AWAITING_AGENTS));
+
+    // Its end starts them.
+    unit.service.agent_came_out("composer", AgentOutcome::Made);
+    let events = unit.events();
+    assert_eq!(started(&unit, 1), [PANEL_DESIGNER]);
+    assert!(states(&events).contains(&(Panels, StepState::Running)));
+    assert_eq!(paused(&events), 0);
 }

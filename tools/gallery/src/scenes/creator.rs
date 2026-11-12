@@ -25,6 +25,7 @@ pub fn scenes() -> Vec<Scene> {
         Scene::app("creator-failed", Launch::Creator, failed),
         Scene::app("creator-finished", Launch::Creator, finished),
         Scene::app("creator-paused", Launch::Project, paused),
+        Scene::app("workspace-paused", Launch::Project, workspace_paused),
         Scene::app("creation-panels", Launch::Creator, creation_panels),
         Scene::app("setting-up-reading", Launch::Project, reading),
         Scene::app("setting-up-proposal", Launch::Project, setup_proposal),
@@ -358,12 +359,38 @@ fn finished(stage: &mut Stage) {
 /// what was done, what is left, and the one action that carries it on.
 fn paused(stage: &mut Stage) {
     common::answer(stage, Startup::default());
+    resumed(stage, StepState::Pending);
+    // Its panels had not started: they are withheld, and it pauses there.
+    stage.emit(Event::CreationPaused);
+    stage.settle();
+}
+
+/// A project opened again with its panel designer still running, and
+/// opened past the card: when the designer ends, the review after it
+/// waits, and the workspace says setting up is paused, with the action.
+fn workspace_paused(stage: &mut Stage) {
+    common::answer(stage, Startup::default());
+    resumed(stage, StepState::Running);
+    stage.click("Open the project");
+    stage.emit(Event::CreationProgress(CreationProgress {
+        step: CreationStep::Panels,
+        state: StepState::Done,
+        detail: Some("4 panels".to_string()),
+        retries: Vec::new(),
+    }));
+    stage.emit(Event::CreationPaused);
+    stage.settle();
+}
+
+/// Setting up picked back up after PolyWright closed, its panels at
+/// `panels`.
+fn resumed(stage: &mut Stage, panels: StepState) {
     let steps = [
         (CreationStep::SaveConfig, StepState::Done, None),
         (CreationStep::Agents, StepState::Done, Some("6 agents")),
         (CreationStep::Scaffold, StepState::Done, None),
         (CreationStep::Jobs, StepState::Done, Some("5 jobs")),
-        (CreationStep::Panels, StepState::Pending, None),
+        (CreationStep::Panels, panels, None),
         (CreationStep::GapReview, StepState::Pending, None),
     ];
     stage.emit(Event::CreationResumed {
@@ -380,8 +407,6 @@ fn paused(stage: &mut Stage) {
         finished: false,
         spend: Default::default(),
     });
-    // Its panels had not started: they are withheld, and it pauses there.
-    stage.emit(Event::CreationPaused);
     stage.settle();
 }
 

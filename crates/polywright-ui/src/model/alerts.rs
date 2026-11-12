@@ -1,6 +1,6 @@
 //! What deserves a desktop notification while the user is away from
-//! PolyWright: setting the project up finishing, and a task finishing,
-//! failing or needing the user.
+//! PolyWright: setting the project up finishing, or pausing until the
+//! user continues it, and a task finishing, failing or needing the user.
 //!
 //! The model only notes them; the shell decides whether to show one (the
 //! user turned notifications on, and the window is not in front, or the
@@ -22,6 +22,10 @@ pub(crate) enum Alert {
         /// Whether a step did not finish.
         gaps: bool,
     },
+    /// Setting the project up is paused: read back after PolyWright
+    /// closed, it came to a step that only the user starts, and waits for
+    /// them to continue it.
+    SetupPaused,
     /// A task ended.
     TaskEnded {
         /// The task.

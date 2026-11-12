@@ -99,8 +99,10 @@ pub(crate) const EARLY_NOTE: &str =
 /// Whether the project can be opened before setting it up is over: its
 /// scaffold has landed (or it had none), and another step is running: its
 /// agents, panels or jobs, whose questions are answered in the project's
-/// conversation. Not while setting up is paused: Continue setting up is
-/// on this card only, so the way past it waits until it was pressed.
+/// conversation. Not while setting up is paused: the card then has one
+/// action, Continue setting up, and the way past it comes back once that
+/// was pressed. (A pause that comes after the project was opened is
+/// continued from the workspace: [`crate::screens::project::setup_strip`].)
 pub(crate) fn open_early(creation: &Creation) -> bool {
     let state = |step: CreationStep| {
         let known = creation.steps.iter().find(|known| known.step == step);

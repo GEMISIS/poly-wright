@@ -367,7 +367,10 @@ impl Service {
     }
 
     /// Let the panel designer plan from the jobs: its generation, held
-    /// until now, waits with the request, and starts.
+    /// until now, waits with the request, and starts. One that waits
+    /// already is started again: it was kept waiting, for the user to
+    /// continue or for an agent tried again meanwhile, and this is the
+    /// one place a setup through its jobs comes back to its panels.
     fn panels_from_jobs(self: &Arc<Self>, home: &ConversationId, record: &CreationRecord) {
         let start = {
             let mut state = self.state();
@@ -381,7 +384,8 @@ impl Service {
                     generation.designer = Designer::Waiting(request);
                     true
                 }
-                _ => false,
+                Designer::Waiting(_) => true,
+                Designer::Working(_) | Designer::Ended(_) => false,
             }
         };
         if start {
