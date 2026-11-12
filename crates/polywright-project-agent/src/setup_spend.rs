@@ -58,6 +58,11 @@ pub(crate) const LIVE_VIEW_FAILED: &str = "The live view's client wasn't added. 
 pub(crate) const LIVE_VIEW_LOST: &str = "PolyWright lost track of the live view's client while \
     it was closed. Ask the Project Agent to add it when you're ready.";
 
+/// The LiveView step's failure when reopening the project can't read the
+/// task records, so nothing can follow its coder to its end.
+pub(crate) const LIVE_VIEW_UNREAD: &str = "PolyWright couldn't read its task records to tell how \
+    the live view's client ended. Ask the Project Agent to add it when you're ready.";
+
 /// The step a task of setting up playing `part` counts toward, as
 /// `record` stands when it starts: the panel designer's run after the gap
 /// review sent it back counts toward the gap review.
@@ -171,8 +176,14 @@ impl Service {
     /// coder ended or is lost. A task the store no longer has is ended with
     /// its cost unknown, and a live view whose coder has no record fails,
     /// so a reopen never walks the tasks for them again, and never keeps a
-    /// set-up project's record open for good. Whether anything changed; a
-    /// store that can't be read changes nothing.
+    /// set-up project's record open for good. Whether anything changed. A
+    /// store whose tasks can't be read takes no cost, but fails an open
+    /// live view's step ([`LIVE_VIEW_UNREAD`]): the pick-up of the tasks
+    /// left running reads the same store, so nothing would follow its coder
+    /// and the step would read running all session, on the card and in
+    /// `polywright chat`. Its cost stays open, so a later reopen that can
+    /// read the store takes it, and a coder still running says how it ended
+    /// when it does.
     pub(crate) fn spent_while_away(&self, record: &mut CreationRecord) -> bool {
         let open: Vec<String> = record
             .spent
@@ -185,7 +196,11 @@ impl Service {
             return false;
         }
         let Ok(tasks) = self.store.load_tasks() else {
-            return false;
+            if live_view {
+                let unread = StepState::Failed(LIVE_VIEW_UNREAD.to_string());
+                record.progressed(CreationProgress::new(CreationStep::LiveView, unread, None));
+            }
+            return live_view;
         };
         let tasks: BTreeMap<String, TaskRecord> = tasks
             .into_iter()

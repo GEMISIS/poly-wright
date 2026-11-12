@@ -794,7 +794,7 @@ fn the_end_of_the_input_waits_for_setting_up_to_be_over() {
     assert!(
         outcome.out.ends_with(
             "you> No tasks yet.\nyou> The input has ended: waiting while setting up goes on \
-             (Jobs).\nsetup: Jobs: done\nSetup finished:\n  Jobs: done\n"
+             (Jobs).\nsetup: Jobs: done\nSetup finished (workspace ready):\n  Jobs: done\n"
         ),
         "{}",
         outcome.out
@@ -1107,5 +1107,70 @@ fn a_declined_script_and_a_dismissed_request_each_say_so() {
         !commands[sent..].contains(&Command::DismissCapability(CapabilityRequestId(
             "cap_2".to_string()
         )))
+    );
+}
+
+/// A service whose project's setup is over, read back as it opens with
+/// Writer to try again (issue #246), answering a retry with `retried`.
+fn set_up_with_a_retry(retried: Vec<Event>, steps: Vec<Step>) -> FakeService {
+    use polywright_core::StepState;
+    let resumed = Event::CreationResumed {
+        mode: CreatorMode::NewProject,
+        steps: vec![crate::fakes::agents_step(
+            StepState::Failed("no".to_string()),
+            &[("writer", "Writer")],
+        )],
+        finished: true,
+        spend: Default::default(),
+    };
+    FakeService::new(
+        move |command| match command {
+            Command::LoadSetup => vec![Event::Setup(ready_report())],
+            Command::OpenConversation => vec![
+                resumed.clone(),
+                Event::ConversationOpened {
+                    conversation: conversation(),
+                    messages: Vec::new(),
+                    kind: ConversationKind::ProjectAgent,
+                },
+            ],
+            Command::RetrySetupAgent(_) => retried.clone(),
+            _ => Vec::new(),
+        },
+        steps,
+    )
+}
+
+#[test]
+fn the_end_of_the_input_on_a_finished_setup_ends_the_session_at_once() {
+    let service = set_up_with_a_retry(Vec::new(), Vec::new());
+    let outcome = chat(&service, b"");
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.starts_with(&format!(
+            "Setup:\n{}Setup finished (ready, with gaps):\n  Agents: failed: no\n",
+            crate::setup::lines(&ready_report())
+        )),
+        "{}",
+        outcome.out
+    );
+    assert!(outcome.out.ends_with(PROMPT), "{}", outcome.out);
+}
+
+#[test]
+fn a_retry_after_setup_is_over_is_waited_for_to_its_end() {
+    use polywright_core::StepState;
+    let designing = Event::CreationProgress(crate::fakes::agents_step(StepState::Running, &[]));
+    let made = Event::CreationProgress(crate::fakes::agents_step(StepState::Done, &[]));
+    let service = set_up_with_a_retry(vec![designing], vec![Step::Emit(vec![made])]);
+    let outcome = chat(&service, b"/retry\n");
+    outcome.result.unwrap();
+    assert!(
+        outcome.out.ends_with(&format!(
+            "{PROMPT}setup retry 1: designing Writer again.\nsetup: Agents: running\nsetup: \
+             Agents: done\n{PROMPT}"
+        )),
+        "{}",
+        outcome.out
     );
 }

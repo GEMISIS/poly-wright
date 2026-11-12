@@ -408,6 +408,27 @@ fn a_live_view_whose_coder_is_lost_fails_so_the_project_opens() {
 }
 
 #[test]
+fn a_live_view_whose_coder_cannot_be_read_fails_rather_than_runs_for_good() {
+    // Nothing follows a coder whose task records can't be read (the
+    // pick-up reads the same store), so its step would read running for
+    // the whole session: on the card, and as setting up in hand in
+    // `polywright chat`.
+    let unit = Rig::new(Vec::new()).unit();
+    let mut record = set_up_with_live_view();
+    unit.rig.store.fail.set("load_tasks");
+    assert!(unit.service.spent_while_away(&mut record));
+    assert_eq!(
+        record.step(CreationStep::LiveView).map(|news| &news.state),
+        Some(&StepState::Failed(LIVE_VIEW_UNREAD.to_string()))
+    );
+    assert!(!record.live_view_open());
+    // What its run cost is still open: a later reopen that can read the
+    // store takes it, and the coder's end, if it still runs, says how it
+    // ended.
+    assert!(record.spend().running());
+}
+
+#[test]
 fn a_live_view_coder_still_running_is_left_to_its_end() {
     let unit = Rig::new(Vec::new()).unit();
     let mut record = set_up_with_live_view();

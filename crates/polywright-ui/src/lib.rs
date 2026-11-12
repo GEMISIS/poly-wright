@@ -52,4 +52,5 @@ pub use screens::settings::SettingsSection;
 pub use views::agents::proposal::text as proposal_text;
 pub use views::asks_text;
 pub use views::graph::preview as graph_preview;
+pub use views::setup_text;
 pub use web::WebPanels;

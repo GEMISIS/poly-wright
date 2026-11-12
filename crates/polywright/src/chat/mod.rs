@@ -181,15 +181,19 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// At the end of the input: if the project is being set up, wait for
-    /// that to be over first, so a script that ends with the interview
+    /// At the end of the input: if setting the project up is in hand, wait
+    /// for that to be over first, so a script that ends with the interview
     /// still sees its project set up.
     ///
     /// Nobody is left to answer then: the wait goes on while setting up
     /// still moves by itself, and when what is left waits on the user, the
-    /// session says what and where to answer it, and leaves.
+    /// session says what and where to answer it, and leaves. A project
+    /// whose setup is over, with nothing of it running again, ends at once
+    /// and says nothing more, as one never set up does: what it left for
+    /// the user (agents to try again, a proposal) was printed when it
+    /// arrived, whether as the session opened or later.
     fn finish_setting_up(&mut self) -> anyhow::Result<()> {
-        if self.state.setting_up() {
+        if self.state.setup_in_hand() {
             self.state.input_over = true;
             let going_on = self.state.going_on();
             let going_on = self.state.say(going_on);
@@ -403,3 +407,7 @@ mod coverage_tests;
 #[cfg(test)]
 #[path = "asks_tests.rs"]
 mod asks_tests;
+
+#[cfg(test)]
+#[path = "setup_over_tests.rs"]
+mod setup_over_tests;

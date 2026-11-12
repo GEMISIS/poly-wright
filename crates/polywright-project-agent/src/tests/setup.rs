@@ -729,3 +729,43 @@ fn a_slow_key_read_is_announced_as_a_note() {
         }
     );
 }
+
+/// A subscriber that keeps the level of every event, to tell a warning
+/// from a note.
+#[derive(Clone, Default)]
+struct Levels(Arc<std::sync::Mutex<Vec<tracing::Level>>>);
+
+impl tracing::Subscriber for Levels {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        self.0.lock().unwrap().push(*event.metadata().level());
+    }
+    fn enter(&self, _span: &tracing::span::Id) {}
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+/// The levels logged while Leviath's providers are read and fail, with the
+/// service `closing` or not.
+fn unread_levels(closing: bool) -> Vec<tracing::Level> {
+    let unit = Rig::new(Vec::new()).unit();
+    let failed = BackendError::Unavailable("PolyWright could not run `lev`".to_string());
+    unit.rig.backend.inner.on_providers(Err(failed));
+    unit.service.closing.store(closing, Ordering::SeqCst);
+    let levels = Levels::default();
+    let view = tracing::subscriber::with_default(levels.clone(), || unit.service.leviath_view());
+    assert_eq!(view, polywright_core::provider_view::LeviathView::default());
+    levels.0.lock().unwrap().clone()
+}
+
+#[test]
+fn a_read_of_leviath_cut_short_by_closing_is_not_a_problem_with_leviath() {
+    assert_eq!(unread_levels(false), [tracing::Level::WARN]);
+    assert_eq!(unread_levels(true), [tracing::Level::DEBUG]);
+}
