@@ -60,6 +60,24 @@ pub enum Input {
     Decline(Option<usize>),
     /// `/dismiss [N]`: drop request N.
     Dismiss(Option<usize>),
+    /// `/reject [N]`: drop inbox entry N.
+    Reject(Option<usize>),
+    /// `/retarget [N] KIND/ID`: point inbox entry N at another item.
+    Retarget {
+        /// The entry's number.
+        entry: Option<usize>,
+        /// The item it goes to now, as `kind/id`.
+        target: String,
+    },
+    /// `/report send [N]` or `/report drop [N]`: bug report draft N.
+    Report {
+        /// The draft's number.
+        draft: Option<usize>,
+        /// Whether to build it and offer to send it, rather than drop it.
+        send: bool,
+    },
+    /// `/retry [N]`: setup's Try again for the agent setup retry N names.
+    Retry(Option<usize>),
     /// A command used wrongly: how to use it.
     Usage(&'static str),
     /// A slash command that does not exist, by name.
@@ -87,6 +105,13 @@ pub const SCRIPT_USAGE: &str = "Use /script approve [N] or /script decline [N].\
 
 /// How a command that takes a request's number is used.
 pub const NUMBER_USAGE: &str = "Name the request by its number, such as 2; /requests lists them.\n";
+
+/// How `/retarget` is used.
+pub const RETARGET_USAGE: &str = "Use /retarget [N] KIND/ID: N is the inbox entry's number, and \
+     KIND/ID the item it goes to now.\n";
+
+/// How `/report` is used.
+pub const REPORT_USAGE: &str = "Use /report send [N] or /report drop [N].\n";
 
 /// Parse `line`. Surrounding whitespace is ignored; a line starting with
 /// `//` is a message starting with `/`.
@@ -135,6 +160,10 @@ pub fn parse(line: &str) -> Input {
         "accept" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Accept),
         "decline" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Decline),
         "dismiss" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Dismiss),
+        "reject" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Reject),
+        "retry" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Retry),
+        "retarget" => retarget(rest),
+        "report" => report(rest),
         other => Input::Unknown(other.to_string()),
     }
 }
@@ -178,6 +207,37 @@ fn script(rest: &str) -> Input {
     match numbered(rest) {
         Some(request) => Input::Script { request, approve },
         None => Input::Usage(SCRIPT_USAGE),
+    }
+}
+
+/// `/retarget [N] KIND/ID`.
+fn retarget(rest: &str) -> Input {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let (entry, target) = match words[..] {
+        [target] if number(target).is_none() => (None, target),
+        [entry, target] => match number(entry) {
+            Some(entry) => (Some(entry), target),
+            None => return Input::Usage(RETARGET_USAGE),
+        },
+        _ => return Input::Usage(RETARGET_USAGE),
+    };
+    Input::Retarget {
+        entry,
+        target: target.to_string(),
+    }
+}
+
+/// `/report send [N]` or `/report drop [N]`.
+fn report(rest: &str) -> Input {
+    let (verb, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+    let send = match verb {
+        "send" => true,
+        "drop" => false,
+        _ => return Input::Usage(REPORT_USAGE),
+    };
+    match numbered(rest) {
+        Some(draft) => Input::Report { draft, send },
+        None => Input::Usage(REPORT_USAGE),
     }
 }
 
@@ -294,6 +354,46 @@ mod tests {
             ("/decline x", Input::Usage(NUMBER_USAGE)),
             ("/dismiss #1", Input::Dismiss(Some(1))),
             ("/dismiss x", Input::Usage(NUMBER_USAGE)),
+            ("/reject", Input::Reject(None)),
+            ("/reject #2", Input::Reject(Some(2))),
+            ("/reject x", Input::Usage(NUMBER_USAGE)),
+            ("/retry", Input::Retry(None)),
+            ("/retry 3", Input::Retry(Some(3))),
+            ("/retry x", Input::Usage(NUMBER_USAGE)),
+            (
+                "/retarget notes/a",
+                Input::Retarget {
+                    entry: None,
+                    target: "notes/a".into(),
+                },
+            ),
+            (
+                "/retarget #2 notes/a",
+                Input::Retarget {
+                    entry: Some(2),
+                    target: "notes/a".into(),
+                },
+            ),
+            ("/retarget", Input::Usage(RETARGET_USAGE)),
+            ("/retarget 2", Input::Usage(RETARGET_USAGE)),
+            ("/retarget a b", Input::Usage(RETARGET_USAGE)),
+            ("/retarget 1 a b", Input::Usage(RETARGET_USAGE)),
+            (
+                "/report send",
+                Input::Report {
+                    draft: None,
+                    send: true,
+                },
+            ),
+            (
+                "/report drop #4",
+                Input::Report {
+                    draft: Some(4),
+                    send: false,
+                },
+            ),
+            ("/report", Input::Usage(REPORT_USAGE)),
+            ("/report send x", Input::Usage(REPORT_USAGE)),
         ];
         for (line, expected) in cases {
             assert_eq!(parse(line), expected, "{line:?}");

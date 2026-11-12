@@ -15,7 +15,7 @@ use polywright_core::{Project, Repaint, WorkerLink};
 use polywright_project_agent::model_tools;
 use polywright_ui::LaunchConfig;
 
-use crate::chat::{Session, StdinKeyboard};
+use crate::chat::{BundleReporter, Session, StdinKeyboard};
 use crate::cli::{
     self, ChatArgs, Cli, CliCommand, ContextMcpArgs, InfoArgs, KeyArgs, ModelsMcpArgs, NewArgs,
     SandboxAction, SetupArgs, SurfaceTestArgs, WindowArgs,
@@ -23,6 +23,7 @@ use crate::cli::{
 use crate::headless::ServiceRequest;
 use crate::logging::{self, LogSource, LogSpec, LogTarget};
 use crate::profile::SandboxTools;
+use crate::report::ReportParts;
 use crate::surface_test::{self, SpawnApp};
 use crate::{Env, detach, headless, info, key, profile, setup};
 
@@ -110,6 +111,9 @@ pub struct Host<'a> {
     pub sandbox_tools: &'a dyn SandboxTools,
     /// Starts the service for a headless command and returns its link.
     pub run_service: &'a dyn Fn(ServiceRequest) -> WorkerLink,
+    /// What bug reports are made from in a profile, for `chat`'s
+    /// `/report send`, as the launcher makes them for the window.
+    pub report_parts: &'a dyn Fn(&Profile) -> ReportParts,
     /// Waits a little for the service to have news; see
     /// [`crate::headless`].
     pub wait: &'a dyn Fn(),
@@ -125,6 +129,8 @@ pub struct Host<'a> {
 struct Services<'a> {
     run: &'a dyn Fn(ServiceRequest) -> WorkerLink,
     wait: &'a dyn Fn(),
+    /// What bug reports are made from.
+    report: &'a dyn Fn(&Profile) -> ReportParts,
     /// The profile the service runs in.
     profile: Profile,
 }
@@ -141,6 +147,14 @@ impl Services<'_> {
             profile: self.profile.clone(),
         });
         Ok((project, link))
+    }
+
+    /// What `chat` makes bug reports about `project` with.
+    fn reporter(&self, project: &Project) -> BundleReporter {
+        BundleReporter {
+            parts: (self.report)(&self.profile),
+            project: project.root.clone(),
+        }
     }
 }
 
@@ -171,6 +185,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
         recents,
         sandbox_tools,
         run_service,
+        report_parts,
         wait,
         wake,
         spawn_app,
@@ -191,6 +206,7 @@ pub fn run_from(args: Vec<OsString>, host: Host<'_>) -> u8 {
     let services = Services {
         run: run_service,
         wait,
+        report: report_parts,
         profile: profile.clone(),
     };
     // A window started with no terminal is on its own already, as the
@@ -432,9 +448,11 @@ fn run_chat(
         project.root.display()
     );
     headless::write_text(out, &title)?;
+    let reporter = services.reporter(&project);
     let mut keyboard = StdinKeyboard::spawn(typing.stdin, typing.wake);
     Session::new(&link, &mut keyboard, typing.terminal, out, services.wait)
         .whole_replies(!typing.out_terminal)
+        .reporter(&reporter)
         .run()
 }
 
@@ -561,9 +579,11 @@ fn run_new_chat(
             project.root.display()
         ),
     )?;
+    let reporter = services.reporter(&project);
     let mut keyboard = StdinKeyboard::spawn(typing.stdin, typing.wake);
     Session::new_project(&link, &mut keyboard, typing.terminal, out, services.wait)
         .whole_replies(!typing.out_terminal)
+        .reporter(&reporter)
         .run()
 }
 

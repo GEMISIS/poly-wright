@@ -259,6 +259,7 @@ fn run_seams(list: &[&str], env: &FakeEnv, seams: &Seams, out: &mut dyn Write) -
             recents: &recents,
             sandbox_tools: &tools,
             run_service: &start,
+            report_parts: &|_| crate::report::tests::idle(),
             wait: &wait,
             wake,
             spawn_app: &crate::surface_test::tests::fake_spawn,

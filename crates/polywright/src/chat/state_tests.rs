@@ -5,6 +5,7 @@ use polywright_core::task::{COVERS_ONLY, ONLY_ONCE, TaskResult};
 use polywright_core::{ActivityId, DecisionId, TurnId};
 
 use super::super::input::{Input, Scope};
+use super::settle::{NO_FINISHED_TASK, NO_LANDED_TASK};
 use super::*;
 use crate::fakes::{bare_report, message, question_with, ready_report, record, text};
 

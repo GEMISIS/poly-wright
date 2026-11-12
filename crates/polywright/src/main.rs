@@ -102,6 +102,7 @@ fn run(services: &Arc<ServiceThreads>) -> u8 {
         recents: &recents,
         sandbox_tools: &SystemSandboxTools,
         run_service: &run_service,
+        report_parts: &report_parts,
         wait: &wait,
         wake: bell.repaint(),
         spawn_app: &polywright::surface_test::spawn_app,

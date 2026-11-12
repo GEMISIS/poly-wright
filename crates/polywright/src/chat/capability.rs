@@ -34,9 +34,14 @@
 //! while its answer, the web search or a sign-in is under way, the wait
 //! goes on.
 
+mod inbox;
 mod proposals;
+mod report;
+mod retry;
 
 use std::collections::BTreeMap;
+
+pub use report::{Build, Confirm, Made};
 
 use polywright_core::capability::{
     CapabilityStatus, ConnectHow, ContentNeed, Direction, ModelRoute, ProviderOffer, ScoutFinding,
@@ -52,7 +57,8 @@ pub const KEY_FROM_TERMINAL: &str = "A key typed here would be echoed, so it is 
      command, or connect the provider in the window.\n";
 
 /// What `/requests` says when there are none.
-pub const NO_REQUESTS: &str = "No model requests or agent proposals are open.\n";
+pub const NO_REQUESTS: &str = "Nothing is open: no model requests, agent proposals, inbox \
+     entries, bug report drafts or setup retries.\n";
 
 /// Where a request stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +141,9 @@ pub enum Act {
     Send(Vec<Command>, String),
     /// Print this, and read a key from the next line.
     Key(KeyFor, String),
+    /// Make the bug report a draft describes, and hand the result to
+    /// [`Requests::built`].
+    Build(Build),
 }
 
 /// The open requests and agent proposals, by number.
@@ -150,12 +159,30 @@ pub struct Requests {
     /// Each request as the service last showed it, so a repeat is told
     /// from news.
     shown: BTreeMap<CapabilityRequestId, Shown>,
+    /// The inbox's entries, by the same count of numbers.
+    entries: BTreeMap<usize, inbox::Entry>,
+    entry_numbers: BTreeMap<String, usize>,
+    /// The Project Agent's bug report drafts, by the same count.
+    drafts: BTreeMap<usize, report::Draft>,
+    /// The agents setting up offers to design again, by the same count.
+    retries: BTreeMap<usize, retry::Retry>,
+    retry_numbers: BTreeMap<String, usize>,
+    /// Whether the task runner can reach GitHub, so a report is filed from
+    /// PolyWright rather than in the browser.
+    pub github: bool,
+    /// A made report waiting for the next line to say whether to file it.
+    pub confirming: Option<Confirm>,
 }
 
 impl Requests {
-    /// Whether a request or a proposal waits for the user's answer.
+    /// Whether anything numbered waits for the user's answer: a request, a
+    /// proposal, an inbox entry, a bug report draft or a setup retry.
     pub fn need_user(&self) -> bool {
-        self.proposals_wait() || self.open.values().any(asks_now)
+        self.proposals_wait()
+            || self.open.values().any(asks_now)
+            || self.entries_wait()
+            || self.drafts_wait()
+            || self.retries_wait()
     }
 
     /// The steps of setting up that requests waiting for the user's
@@ -166,9 +193,20 @@ impl Requests {
     }
 
     /// What waits for the user's answer, a phrase each, in number order:
-    /// "Game Coder (agent proposal 1)", "model request 2 (for Composer)".
+    /// "Game Coder (agent proposal 1)", "model request 2 (for Composer)",
+    /// "inbox entry 3", "bug report draft 4", "setup retry 5 (for Sprite
+    /// Artist)".
     pub fn waiting(&self) -> Vec<String> {
         let mut waiting: BTreeMap<usize, String> = self.proposals_waiting().collect();
+        waiting.extend(self.entries_waiting());
+        waiting.extend(
+            self.drafts_waiting()
+                .map(|(number, said, _)| (number, said)),
+        );
+        waiting.extend(
+            self.retries_offered()
+                .map(|(number, said, _)| (number, said)),
+        );
         for open in self.open.values().filter(|open| asks_now(open)) {
             let for_what = match open.for_what.as_str() {
                 "" => String::new(),
@@ -186,6 +224,9 @@ impl Requests {
     /// agent is under way.
     pub fn busy(&self) -> bool {
         self.proposals_busy()
+            || self.entries_busy()
+            || self.drafts_busy()
+            || self.retries_busy()
             || self.open.values().any(|open| {
                 open.before.is_some()
                     || matches!(open.step, Step::Scouting | Step::Found | Step::SignIn)
@@ -366,10 +407,51 @@ impl Requests {
             .map(|open| (open.number, format!("{}{}", header(open), choices(open))))
             .collect();
         listed.extend(self.proposals_listed());
+        listed.extend(self.entries_listed());
+        listed.extend(
+            self.drafts_waiting()
+                .map(|(number, _, shown)| (number, shown)),
+        );
+        listed.extend(
+            self.retries_offered()
+                .map(|(number, _, shown)| (number, shown)),
+        );
         if listed.is_empty() {
             return NO_REQUESTS.to_string();
         }
         listed.into_values().collect()
+    }
+
+    /// `/accept [N]`: add the agent proposal N offers, or apply inbox entry
+    /// N where it suggests; without N, the latest of either still waiting.
+    pub fn accept(&mut self, number: Option<usize>) -> Act {
+        let entry = match number {
+            Some(number) => self.is_entry(number),
+            None => self.latest_entry() > self.latest_waiting(),
+        };
+        match entry {
+            true => self.accept_entry(number),
+            false => self.accept_proposal(number),
+        }
+    }
+
+    /// What `/help` adds while something it has no fixed line for waits:
+    /// the commands for inbox entries, bug report drafts and setup retries,
+    /// each only while one waits.
+    pub fn help_now(&self) -> String {
+        let offered = [
+            (self.entries_wait(), super::help::INBOX_HELP),
+            (self.drafts_wait(), super::help::REPORT_HELP),
+            (self.retries_wait(), super::help::RETRY_HELP),
+        ];
+        let lines: String = offered
+            .into_iter()
+            .filter_map(|(waits, help)| waits.then_some(help))
+            .collect();
+        match lines.is_empty() {
+            true => lines,
+            false => format!("{}{lines}", super::help::NOW_HEADING),
+        }
     }
 
     /// The latest request that `fits`, by number.
