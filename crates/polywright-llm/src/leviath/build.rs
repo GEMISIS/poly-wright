@@ -151,7 +151,8 @@ impl Live {
             .map_err(|error| {
                 redacted(
                     ReasonerError::Unavailable(format!(
-                        "the model providers could not be set up: {error}"
+                        "the model providers could not be set up: {}",
+                        super::shown(&error)
                     )),
                     &keys,
                 )

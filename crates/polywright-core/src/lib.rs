@@ -42,6 +42,7 @@ pub mod project_dir;
 pub mod project_file;
 pub mod project_map;
 pub mod provider_commands;
+pub mod provider_errors;
 pub mod provider_view;
 pub mod providers;
 pub mod recents;

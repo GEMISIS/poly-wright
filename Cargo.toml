@@ -251,24 +251,25 @@ apollo-compiler = "1"
 # Leviath #1012, and the keyed-region budgets, sticky entries, described
 # keyed regions and `tool_routing` of Leviath #1042 (Leviath #1038), until a
 # release carries them; deny.toml allows this one git source. At 7adc4008
-# for Leviath #1108, which says whether a failed call's request went out
-# (`ProviderError::request_sent`), so the Project Agent counts a call it
-# never sent as no call from Leviath's answer instead of a list of its own;
-# and for three provider fixes, all in `leviath-providers` and
-# `leviath-runtime`, which PolyWright links, so they reach the Project
-# Agent's own turns (polywright-llm) through this pin: a model that answers
-# with a picture or sound and no text is sent the stage's prompt instead of
-# the word "Begin." (#1116); an OpenRouter model that only draws is called
-# on OpenRouter's Images endpoint instead of chat, where it failed (#1117);
-# and that endpoint is asked for the image type the stage declares, PNG
-# where PNG is asked for (#1121). Specialists run in the user's own `lev`,
-# so for their work (a tile sheet an image model on OpenRouter draws, the
-# prompt that model is sent) the three fixes reach a user only once their
-# `lev` is built at or after this revision: `git pull && cargo install
-# --path crates/leviath-cli --locked` in their Leviath checkout. So do the
-# daemon fixes in `leviath-cli`, which PolyWright does not link: #1110,
-# which stops a blueprint's own MCP server once nothing holds it, and
-# #1109, which has a refused validator tool's hint name what can allow it.
+# for three provider fixes for specialists' work: a model that answers with
+# a picture or sound and no text is sent the stage's prompt instead of the
+# word "Begin." (#1116); an OpenRouter model that only draws is called on
+# OpenRouter's Images endpoint instead of chat, where it failed (#1117); and
+# that endpoint is asked for the image type the stage declares, PNG where
+# PNG is asked for (#1121). Specialists run in the user's own `lev`, so the
+# fixes reach a user (a tile sheet an image model on OpenRouter draws, the
+# prompt that model is sent) only once their `lev` is built at or after
+# this revision: `git pull && cargo install --path crates/leviath-cli
+# --locked` in their Leviath checkout. PolyWright links `leviath-providers`
+# and `leviath-runtime`, so they build at this revision, but the Project
+# Agent does not draw: what changes in PolyWright's own calls is that it
+# reads from Leviath whether a failed call's request went out
+# (`ProviderError::request_sent`, #1108), and that it never runs a model
+# that does not answer in text, since OpenRouter would now draw one on its
+# paid Images API. The same `lev` build brings the daemon fixes in
+# `leviath-cli`, which PolyWright does not link: #1110, which stops a
+# blueprint's own MCP server once nothing holds it, and #1109, which has a
+# refused validator tool's hint name what can allow it.
 # PolyWright does not check which revision that `lev` was built at. It
 # keeps #1107, which exports the stream usage merge as
 # `TokenUsage::merged`, so PolyWright prices its own calls with Leviath's

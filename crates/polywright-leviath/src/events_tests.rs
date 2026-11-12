@@ -107,6 +107,12 @@ fn run_statuses_become_task_statuses() {
         }
     );
     assert_eq!(
+        task_status(RunStatus::Error, None, None, Some(TAGGED)),
+        TaskStatus::Failed {
+            message: UNTAGGED.into()
+        }
+    );
+    assert_eq!(
         task_status(RunStatus::Cancelled, None, None, None),
         TaskStatus::Cancelled
     );
@@ -278,7 +284,21 @@ fn results_carry_summary_artifacts_and_cost() {
         task_result(&result(RunStatus::Error, None, None)).summary,
         ""
     );
+    // A specialist's provider error, as the user's `lev` ends its run with
+    // it: Leviath's tag saying whether the request went out is not shown.
+    assert_eq!(
+        task_result(&result(RunStatus::Error, None, Some(TAGGED))).summary,
+        UNTAGGED
+    );
 }
+
+/// A run's error as `lev` reports one a provider raised, with Leviath's
+/// tag saying the request went out.
+const TAGGED: &str =
+    "stage draw failed on flux: Request failed: [timeout] [sent] calling: no answer";
+
+/// [`TAGGED`] as the user reads it.
+const UNTAGGED: &str = "stage draw failed on flux: Request failed: [timeout] calling: no answer";
 
 /// A composer's run as Leviath answered [`crate::ops::RESULT`] for it,
 /// trimmed: its report stage's answer is text naming no file, and the music

@@ -318,23 +318,50 @@ pub(crate) async fn drive(
 /// answer it could not read ([`ProviderError::InvalidResponse`]), and
 /// [`ProviderError::Other`] that does not say it was refused before
 /// sending.
+///
+/// Leviath's "sent" is about the call, not the step that failed: a call
+/// that makes several requests (a retry after a refused first attempt, a
+/// retry after a refreshed sign-in) says it was sent once any of them went
+/// out ([`ProviderError::after_send`]), even when the failing step never
+/// connected. So a failure whose own step never connected (no name, a
+/// refused connection, a failed handshake) still counts, at an unknown
+/// cost, once an earlier request of the same call went out: the error does
+/// not say how that one was answered, so it was billed for all anyone can
+/// say.
 fn may_have_billed(error: &ProviderError) -> bool {
     match error {
+        // An answer, or Leviath's own window guard, is never billed, read
+        // before whether anything was sent. That order is sound because
+        // `after_send` changes nothing on an HTTP error, an unusable
+        // provider or a rate limit (each already says its request went out,
+        // so no tag is written), and a token limit is no bill whether
+        // Ollama answered it or Leviath's guard refused it.
         ProviderError::ApiError(_)
         | ProviderError::Unavailable { .. }
         | ProviderError::RateLimitExceeded { .. }
         | ProviderError::TokenLimitExceeded { .. } => false,
         _ if error.request_sent() == Some(false) => false,
-        _ => !matches!(
-            error.failure_kind(),
+        // Every kind is named, so a kind Leviath adds is a compile error
+        // here rather than silently a call of unknown cost.
+        _ => match error.failure_kind() {
+            None => true,
             Some(
                 FailureKind::BadRequest
-                    | FailureKind::NotFound
-                    | FailureKind::ServerError
-                    | FailureKind::ModelUnavailable
-                    | FailureKind::WrongEndpoint
-            )
-        ),
+                | FailureKind::NotFound
+                | FailureKind::ServerError
+                | FailureKind::ModelUnavailable
+                | FailureKind::WrongEndpoint,
+            ) => false,
+            Some(
+                FailureKind::DnsFailure
+                | FailureKind::ConnectionRefused
+                | FailureKind::TlsFailure
+                | FailureKind::Timeout
+                | FailureKind::ConnectionDropped
+                | FailureKind::Transport
+                | FailureKind::MalformedResponse,
+            ) => true,
+        },
     }
 }
 

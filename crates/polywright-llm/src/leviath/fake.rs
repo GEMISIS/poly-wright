@@ -34,6 +34,8 @@ pub(crate) struct FakeProvider {
     serves: Vec<(String, String)>,
     /// What its models take.
     pub(crate) input: Vec<String>,
+    /// What its models answer in.
+    pub(crate) output: Vec<String>,
     /// Its models' capabilities.
     pub(crate) caps: ModelCapabilities,
     /// What it documents about media.
@@ -65,6 +67,7 @@ impl FakeProvider {
                 .map(|model| (model.to_string(), model.to_string()))
                 .collect(),
             input: vec!["text/*".to_string()],
+            output: vec!["text/*".to_string()],
             caps: ModelCapabilities::default(),
             limits: MediaLimits::NONE,
             panics: false,
@@ -86,6 +89,12 @@ impl FakeProvider {
     /// The same, its models taking `input`.
     pub(crate) fn taking(mut self, input: &[&str]) -> Self {
         self.input = input.iter().map(|pattern| pattern.to_string()).collect();
+        self
+    }
+
+    /// The same, its models answering in `output`.
+    pub(crate) fn answering(mut self, output: &[&str]) -> Self {
+        self.output = output.iter().map(|pattern| pattern.to_string()).collect();
         self
     }
 
@@ -158,7 +167,8 @@ impl Provider for FakeProvider {
 
     fn mime(&self, _model: &str) -> ModelMime {
         let input: Vec<&str> = self.input.iter().map(String::as_str).collect();
-        ModelMime::new(&input, &["text/*"])
+        let output: Vec<&str> = self.output.iter().map(String::as_str).collect();
+        ModelMime::new(&input, &output)
     }
 
     /// Nothing while its catalog is unread; its models once it is.

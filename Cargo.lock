@@ -5342,6 +5342,7 @@ dependencies = [
  "polywright-backend",
  "polywright-core",
  "polywright-testkit",
+ "reqwest",
  "serde_json",
  "temp-env",
  "tempfile",
