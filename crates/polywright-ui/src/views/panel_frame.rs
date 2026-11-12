@@ -24,11 +24,7 @@ pub(crate) const ERROR_TITLE: &str = "This panel has an error";
 /// The error state's button.
 pub(crate) const FIX: &str = "Ask the Project Agent to fix it";
 
-/// What a proposed panel says about itself.
-pub(crate) const PROPOSED_NOTE: &str = "The Project Agent proposed this panel.";
-
-/// What a proposed panel says to do about it.
-pub(crate) const PROPOSED_HINT: &str = "Keep it to add it to your workspace, or remove it.";
+pub(crate) use super::asks_text::{KEEP_IT, PROPOSED_HINT, PROPOSED_NOTE, REMOVE};
 
 /// The "…" menu's item for a committed panel.
 pub(crate) const KEEP_LOCAL: &str = "Keep on this Mac only";
@@ -79,11 +75,11 @@ fn proposal(ui: &mut Ui, id: &str, pending: bool, outbox: &mut Vec<Command>) {
                     ui.label(Text::Callout.color("Saving…", p.text_secondary));
                     spinner(ui, 14.0);
                 } else {
-                    let keep = Button::primary("Keep it").size(Size::Small);
+                    let keep = Button::primary(KEEP_IT).size(Size::Small);
                     if keep.show(ui).clicked() {
                         outbox.push(Command::AcceptView(id.to_owned()));
                     }
-                    if Button::ghost("Remove").size(Size::Small).show(ui).clicked() {
+                    if Button::ghost(REMOVE).size(Size::Small).show(ui).clicked() {
                         outbox.push(Command::RemoveView(id.to_owned()));
                     }
                 }

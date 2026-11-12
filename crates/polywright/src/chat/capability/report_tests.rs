@@ -241,8 +241,8 @@ fn the_same_draft_is_new_again_once_it_was_dealt_with() {
     assert_eq!(
         requests.decline(Some(3)),
         say(
-            "/decline answers model requests and agent proposals; 3 is a bug report draft: \
-             /report drop 3 drops it.\n"
+            "/decline doesn't answer bug report draft 3: /report send 3 or /report drop 3 \
+             answers it.\n"
         )
     );
 }

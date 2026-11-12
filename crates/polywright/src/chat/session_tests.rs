@@ -114,6 +114,8 @@ fn a_conversation_streams_replies_and_answers_commands() {
             Command::LoadSetup,
             Command::OpenConversation,
             Command::LoadInbox,
+            Command::LoadTasks,
+            Command::ReadWorkspace,
             Command::SendMessage {
                 conversation: conversation(),
                 text: "hello".to_string(),
@@ -568,6 +570,8 @@ fn stop_typed_during_a_turn_stops_it_at_once() {
             Command::LoadSetup,
             Command::OpenConversation,
             Command::LoadInbox,
+            Command::LoadTasks,
+            Command::ReadWorkspace,
             Command::SendMessage {
                 conversation: conversation(),
                 text: "hello".to_string(),
@@ -592,7 +596,7 @@ fn quit_typed_during_a_turn_ends_the_session_at_once() {
     run.outcome.result.unwrap();
     assert_eq!(run.outcome.out, format!("{}{PROMPT}", opening()));
     assert_eq!(run.left, 1, "nothing is read after /quit");
-    assert_eq!(service.commands.borrow().len(), 4, "no StopTurn");
+    assert_eq!(service.commands.borrow().len(), 6, "no StopTurn");
 }
 
 #[test]
@@ -665,7 +669,7 @@ fn stop_typed_before_a_conversation_is_open_says_so() {
         String::from_utf8(out).unwrap(),
         format!("{}{}{PROMPT}", state::NO_CONVERSATION, opening())
     );
-    assert_eq!(service.commands.borrow().len(), 3, "no StopTurn");
+    assert_eq!(service.commands.borrow().len(), 5, "no StopTurn");
 }
 
 #[test]
@@ -789,7 +793,7 @@ fn the_end_of_the_input_waits_for_setting_up_to_be_over() {
     outcome.result.unwrap();
     assert!(
         outcome.out.ends_with(
-            "setup: Jobs: running\nyou> The input has ended: waiting while setting up goes on \
+            "you> No tasks yet.\nyou> The input has ended: waiting while setting up goes on \
              (Jobs).\nsetup: Jobs: done\nSetup finished:\n  Jobs: done\n"
         ),
         "{}",
@@ -953,7 +957,7 @@ fn a_model_request_answer_sends_every_command_it_takes() {
     assert!(!outcome.out.contains("sk-secret"), "{}", outcome.out);
     assert!(outcome.out.contains("model request 1 met: m.\n"));
     assert_eq!(
-        service.commands.borrow()[3..],
+        service.commands.borrow()[5..],
         [
             Command::ApproveScript {
                 request: request.clone(),

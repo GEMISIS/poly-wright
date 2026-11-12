@@ -38,6 +38,7 @@
 //! with the Project Agent: a blank line, `/quit` or the end of the input
 //! leaves.
 
+mod inputs;
 mod settle;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,14 +46,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use polywright_core::conversation::{
     Answer, Message, MessageContent, Question, Role, shown_summary,
 };
-use polywright_core::decision::{DecisionRecord, Door};
+use polywright_core::decision::DecisionRecord;
 use polywright_core::setup::SetupReport;
-use polywright_core::task::{ALLOW_ONCE, ALLOW_STEP, ALLOW_TASK, offers_scope};
+use polywright_core::task::{ALLOW_STEP, ALLOW_TASK};
 use polywright_core::task::{TaskDisposition, TaskRecord};
 use polywright_core::worker::NoticeLevel;
 use polywright_core::{
-    AnswerChoice, Command, ConversationId, CreationStep, Event, QuestionId, Secret, Subject,
-    TaskAnswer, TaskId, TaskStatus,
+    Command, ConversationId, CreationStep, Event, QuestionId, Secret, Subject, TaskAnswer, TaskId,
+    TaskStatus,
 };
 
 use super::capability::{Act, Build, KeyFor, Made, Requests};
@@ -63,6 +64,8 @@ use super::render;
 use super::reply::Stream;
 use crate::headless::notice_prefix;
 use crate::setup;
+pub use inputs::PendingInput;
+use inputs::yes;
 use settle::Settle;
 
 /// How many messages of an earlier conversation are shown when it opens.
@@ -129,6 +132,11 @@ pub enum Reply {
     /// finds what waits. One that can't be read sends only a warning,
     /// which ends this wait as it ends any single reply's.
     Inbox,
+    /// [`Event::Workspace`]: the opening's read, for its proposed panels.
+    Workspace,
+    /// [`Event::Tasks`], read as the session opens for the files of tasks'
+    /// landings left to the user: printed as those, not as a list.
+    TaskList,
     /// [`Event::ProjectStateReady`].
     StateReady,
     /// [`Event::TaskUpdated`] for this task.
@@ -182,24 +190,6 @@ pub enum Plan {
 impl Plan {
     fn send(command: Command, wait: Wait) -> Self {
         Self::Send(Request { command, wait })
-    }
-}
-
-/// A task's request for input, waiting for `/approve` or `/deny`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingInput {
-    /// The task.
-    pub task: TaskId,
-    /// The backend's id for the request.
-    pub interaction: String,
-    /// The answers it offers, by word.
-    pub options: Vec<AnswerChoice>,
-}
-
-impl PendingInput {
-    /// Whether it offers the answer with word `id`.
-    fn offers(&self, id: &str) -> bool {
-        self.options.iter().any(|option| option.id == id)
     }
 }
 
@@ -500,6 +490,11 @@ impl ChatState {
                 let text = self.requests.proposal_accepted(&proposal);
                 self.block(text)
             }
+            Event::Workspace(workspace) => {
+                self.take_reply(&Reply::Workspace);
+                let text = self.requests.workspace(&workspace);
+                self.block(text)
+            }
             Event::Inbox(entries) => {
                 self.take_reply(&Reply::Inbox);
                 let text = self.requests.inbox(entries);
@@ -527,14 +522,13 @@ impl ChatState {
             | Event::Diff { .. }
             | Event::History(_)
             | Event::DecisionRecorded(_)
-            | Event::Workspace(_)
             | Event::PanelVersions { .. }
             | Event::PanelVersionPreview { .. }
             | Event::Browse(_)
+            | Event::Panel(_)
             | Event::AgentPage(_)
             | Event::AttachmentStaged { .. }
             | Event::AttachmentPicture { .. }
-            | Event::Panel(_)
             | Event::Timeline(_)
             | Event::ProjectConfig(_)
             | Event::ActivityStarted { .. }
@@ -653,8 +647,12 @@ impl ChatState {
             Subject::BugReport => closed = self.requests.report_refused(),
             Subject::InboxEntry(entry) => closed = self.requests.inbox_refused(&entry),
             Subject::SetupAgent(agent) => closed = self.requests.retry_refused(&agent),
+            Subject::View(view) => closed = self.requests.view_refused(&view),
+            Subject::Conflict { task, path } => {
+                self.take_reply(&Reply::Task(task.clone()));
+                closed = self.requests.conflict_refused(&task, &path);
+            }
             Subject::Decision(_)
-            | Subject::View(_)
             | Subject::Activity(_)
             | Subject::File(_)
             | Subject::Provider(_) => {}
@@ -842,15 +840,15 @@ impl ChatState {
                 let indent = if text.is_empty() { "" } else { "  " };
                 text.push_str(&format!("{indent}{}", land_hint(&id)));
             }
-            if !text.is_empty() {
-                text = self.block(text);
-            }
         }
+        text.push_str(&self.requests.task_conflicts(&record));
         self.tasks.insert(id, record);
-        text
+        self.block(text)
     }
 
     fn tasks_listed(&mut self, records: Vec<TaskRecord>) -> String {
+        self.take_reply(&Reply::TaskList);
+        let mut conflicts = self.requests.tasks_listed(&records);
         for record in records {
             // The listing says each task's agent already.
             if record.runs_as.is_some() {
@@ -860,49 +858,9 @@ impl ChatState {
         }
         if self.take_reply(&Reply::Tasks) {
             let listed: Vec<&TaskRecord> = self.tasks.values().collect();
-            let text = render::tasks(&listed);
-            self.block(text)
-        } else {
-            String::new()
+            conflicts.insert_str(0, &render::tasks(&listed));
         }
-    }
-
-    /// A task's request, printed once and kept by its id until it is
-    /// answered or settled: shown again (the next of a task's requests,
-    /// say), it is neither kept twice nor printed again.
-    fn needs_input(&mut self, pending: PendingInput, prompt: &str, door: Door) -> String {
-        if self
-            .inputs
-            .iter()
-            .any(|known| known.interaction == pending.interaction)
-        {
-            return String::new();
-        }
-        let door = match door {
-            Door::OneWay => " (a one-way door: hard to undo)",
-            Door::TwoWay => "",
-        };
-        let tool = pending.offers(ALLOW_ONCE);
-        let more = render::longer(&pending.options);
-        let words = render::answer_words(&pending.options);
-        let prompt = match words.is_empty() {
-            true => prompt,
-            // The words below say what its option lines would.
-            false => prompt.split("\nOptions:").next().unwrap_or(prompt),
-        };
-        let how = match words.is_empty() {
-            true => format!(
-                "/approve [NOTE] lets it go ahead{once}; /deny [NOTE] refuses.",
-                once = if tool { " once" } else { "" }
-            ),
-            false => words,
-        };
-        let text = format!(
-            "task {} needs your input{door}: {prompt}\n  {how}{more}\n",
-            render::short_id(&pending.task.0),
-        );
-        self.inputs.push(pending);
-        self.block(text)
+        self.block(conflicts)
     }
 
     fn decisions_listed(&mut self, records: &[DecisionRecord]) -> String {
@@ -995,6 +953,11 @@ impl ChatState {
                 let act = self.requests.retry(retry);
                 self.act(act)
             }
+            Input::Resolve { conflict, mine } => {
+                let act = self.requests.resolve(conflict, mine);
+                self.act(act)
+            }
+            Input::Compare(conflict) => Plan::Say(self.requests.compare(conflict)),
             Input::Quit => Plan::Quit,
             Input::Help => Plan::Say(format!("{HELP}{}", self.requests.help_now())),
             Input::Unknown(name) => {
@@ -1128,52 +1091,6 @@ impl ChatState {
             Wait::Turn,
         )
     }
-
-    fn task_input_plan(&mut self, answer: TaskAnswer) -> Plan {
-        match self.inputs.pop() {
-            Some(pending) => Plan::send(
-                Command::AnswerTask {
-                    task: pending.task.clone(),
-                    interaction: pending.interaction,
-                    answer,
-                },
-                Wait::Task(pending.task),
-            ),
-            None => Plan::Say(NO_TASK_INPUT.to_string()),
-        }
-    }
-
-    /// `/approve step` or `/approve task`: the latest request, for longer,
-    /// when it offers that with something to keep ([`offers_scope`]).
-    fn scoped_plan(&mut self, id: &str, reach: &str) -> Plan {
-        match self.inputs.last() {
-            Some(pending) if offers_scope(&pending.options, id) => {
-                self.task_input_plan(TaskAnswer::option(id))
-            }
-            Some(pending) => Plan::Say(render::not_longer(&pending.options, id, reach)),
-            None => Plan::Say(NO_TASK_INPUT.to_string()),
-        }
-    }
-
-    /// The line after `/approve all`: `yes` lets agents run commands without
-    /// asking, which allows the commands already waiting too, so they no
-    /// longer wait here; anything else leaves the setting off.
-    fn confirmed_all(&mut self, input: &super::input::Input) -> Plan {
-        if !yes(input) {
-            return Plan::Say(LEFT_OFF.to_string());
-        }
-        self.inputs.retain(|pending| !pending.offers(ALLOW_ONCE));
-        Plan::send(
-            Command::SetRunWithoutAsking(true),
-            Wait::Reply(Reply::Setup),
-        )
-    }
-}
-
-/// Whether `input` answers a confirmation yes.
-fn yes(input: &super::input::Input) -> bool {
-    matches!(input, super::input::Input::Message(text)
-        if ["yes", "y"].contains(&text.to_lowercase().as_str()))
 }
 
 #[cfg(test)]

@@ -165,8 +165,8 @@ fn decline_and_dismiss_say_what_an_entry_s_number_is() {
         assert_eq!(
             act,
             say(&format!(
-                "{command} answers model requests and agent proposals; 1 is an inbox entry: \
-                 /reject 1 drops it.\n"
+                "{command} doesn't answer inbox entry 1: /accept 1, /retarget 1 KIND/ID or \
+                 /reject 1 answers it.\n"
             ))
         );
     }

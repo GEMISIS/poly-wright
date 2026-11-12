@@ -43,4 +43,14 @@ pub enum Subject {
     /// Trying again the agent setting up couldn't make, by its id
     /// ([`super::Command::RetrySetupAgent`]): it was not started again.
     SetupAgent(String),
+    /// Settling a file of a task's landing the conflict resolver left to
+    /// the user ([`super::Command::ResolveConflict`]): it is not settled.
+    /// Named by the file as well as the task, so the answer for one file is
+    /// never read as another's.
+    Conflict {
+        /// The task.
+        task: TaskId,
+        /// The file, relative to the project root.
+        path: String,
+    },
 }

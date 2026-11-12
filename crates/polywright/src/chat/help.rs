@@ -39,8 +39,9 @@ latest one the command fits answers:
   /dismiss [N]           drop it; a task waiting on it doesn't run
 Keys are read only from piped input, never the terminal, where they would be
 echoed, and are never shown or kept.
-An inbox entry, a bug report the Project Agent drafted and an agent setting up
-couldn't make print numbered from the same count, each with its commands, and
+An inbox entry, a bug report the Project Agent drafted, an agent setting up
+couldn't make, a file a task's landing left to you and a panel the Project
+Agent proposed print numbered from the same count, each with its commands, and
 /help lists those commands too while one waits.
 While a new project is set up, each step prints as it moves on, and a summary
 when setting up is over; then a blank line, /quit or the end of the input
@@ -74,4 +75,18 @@ pub const REPORT_HELP: &str = "\
 pub const RETRY_HELP: &str = "\
   /retry [N]             have the agent creator design the agent setup retry N
                          names again (setup's Try again)
+";
+
+/// `/help`'s lines while a file of a task's landing waits for you.
+pub const CONFLICT_HELP: &str = "\
+  /resolve [N] mine      settle conflict N with your version (Keep mine)
+  /resolve [N] theirs    ... with the task's (Use the task's, or for an undo,
+                         Undo it anyway)
+  /compare [N]           show your version against the task's; decides nothing
+";
+
+/// `/help`'s lines while a panel the Project Agent proposed waits.
+pub const PANEL_HELP: &str = "\
+  /accept [N]            keep proposed panel N in your workspace (Keep it)
+  /decline N             remove it (Remove); a bare /decline never removes one
 ";

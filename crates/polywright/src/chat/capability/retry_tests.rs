@@ -116,8 +116,8 @@ fn a_refused_retry_is_offered_again() {
     assert_eq!(
         requests.dismiss(Some(1)),
         say(
-            "/dismiss answers model requests and agent proposals; 1 is a setup retry: nothing \
-             drops it, and /retry 1 has the agent designed again.\n"
+            "/dismiss doesn't answer setup retry 1: /retry 1 answers it, and nothing drops \
+             it.\n"
         )
     );
 }

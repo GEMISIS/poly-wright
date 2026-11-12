@@ -411,6 +411,9 @@ fn views_are_accepted_and_removed() {
     assert_eq!(workspace(&mut h).views, vec![view("a", true)]);
     let zzz = Subject::View("zzz".to_string());
     h.send(Command::AcceptView("zzz".to_string()));
+    // The workspace as it stands comes first, so the refusal is never read
+    // as the view waiting again.
+    assert_eq!(workspace(&mut h).views, vec![view("a", true)]);
     assert_eq!(h.notice(), "There is no view called \"zzz\".");
     assert_eq!(h.refused(&zzz), "There is no view called \"zzz\".");
     h.send(Command::RemoveView("zzz".to_string()));

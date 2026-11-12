@@ -42,6 +42,26 @@ fn with_panels(rig: Rig, views: Vec<ViewSpec>) -> Rig {
 }
 
 #[test]
+fn reading_the_workspace_starts_no_panel_host() {
+    let rig = with_panels(Rig::new(Vec::new()), vec![panel("arch", &[])]);
+    let unit = rig.unit();
+    unit.service.handle(Command::ReadWorkspace);
+    let events = unit.events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Workspace(w) if w.views[0].id == "arch")),
+        "{events:?}"
+    );
+    assert!(
+        !unit.service.panels.started(),
+        "polywright chat's read starts nothing"
+    );
+    unit.service.handle(Command::LoadWorkspace);
+    assert!(unit.service.panels.started(), "the window's opening does");
+}
+
+#[test]
 fn opening_the_workspace_lists_its_panels_checked() {
     let rig = with_panels(Rig::new(Vec::new()), vec![panel("arch", &["docs/a.md"])]);
     let mut h = rig.start();

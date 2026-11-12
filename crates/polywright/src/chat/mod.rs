@@ -2,13 +2,14 @@
 //!
 //! A [`Session`] talks to the same service the window runs, through a
 //! [`WorkerLink`]. It asks for the setup report and opens the latest
-//! conversation, prints both, and reads the inbox as the window does, then
-//! reads one line at a time: plain text goes to the Project Agent, and
-//! slash commands answer questions, approve or deny what a task asks, apply
-//! or discard a task's changes, and list tasks and decisions, and answer
-//! model requests, agent proposals, inbox entries, the Project Agent's bug
-//! report drafts and setup's Try again ([`HELP`] lists them, and `/help`
-//! adds the last three's while one waits). Reply text is printed as it
+//! conversation, prints both, and reads the inbox, the tasks and the
+//! workspace as the window does, then reads one line at a time: plain text
+//! goes to the Project Agent, and slash commands answer questions, approve
+//! or deny what a task asks, apply or discard a task's changes, and list
+//! tasks and decisions, and answer model requests, agent proposals, inbox
+//! entries, the Project Agent's bug report drafts, setup's Try again, files
+//! a landing left to the user and proposed panels ([`HELP`] lists them, and
+//! `/help` adds the last five's while one waits). Reply text is printed as it
 //! streams in, or once, whole, when the output is not a terminal, question
 //! options are numbered, each task's status is a line of its own, with its
 //! stage and, once it finishes, the files it changed, and setting a project
@@ -151,9 +152,13 @@ impl<'a> Session<'a> {
                 },
                 Reply::Conversation,
             ),
-            // What waits in the inbox, as the window reads it when it
-            // opens, so a first piped `/accept` finds it.
+            // What waits on the user, as the window reads it when it
+            // opens, so a first piped answer finds it: the inbox, the files
+            // of tasks' landings left to the user, and proposed panels (a
+            // read that starts no panel host).
             (Command::LoadInbox, Reply::Inbox),
+            (Command::LoadTasks, Reply::TaskList),
+            (Command::ReadWorkspace, Reply::Workspace),
         ];
         for (command, reply) in opening {
             if !self.quit {
@@ -394,3 +399,7 @@ mod offers_tests;
 #[cfg(test)]
 #[path = "coverage_tests.rs"]
 mod coverage_tests;
+
+#[cfg(test)]
+#[path = "asks_tests.rs"]
+mod asks_tests;

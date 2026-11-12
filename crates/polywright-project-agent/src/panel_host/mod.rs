@@ -232,6 +232,13 @@ impl PanelHost {
         self.stopped.load(Ordering::SeqCst)
     }
 
+    /// Whether it was started ([`Service::start_panels`]): only the window
+    /// opening the project's panels starts it.
+    #[cfg(test)]
+    pub(crate) fn started(&self) -> bool {
+        self.service.get().is_some()
+    }
+
     /// Whether a Resolve should look at the project's files now: not
     /// within [`CHECK_FILES_EVERY`] of the last look.
     pub(crate) fn files_due(&self) -> bool {

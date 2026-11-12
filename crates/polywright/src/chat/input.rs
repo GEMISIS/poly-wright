@@ -78,6 +78,15 @@ pub enum Input {
     },
     /// `/retry [N]`: setup's Try again for the agent setup retry N names.
     Retry(Option<usize>),
+    /// `/resolve [N] mine` or `/resolve [N] theirs`: settle conflict N.
+    Resolve {
+        /// The conflict's number.
+        conflict: Option<usize>,
+        /// Whether to keep the user's version, rather than take the task's.
+        mine: bool,
+    },
+    /// `/compare [N]`: show conflict N's two versions.
+    Compare(Option<usize>),
     /// A command used wrongly: how to use it.
     Usage(&'static str),
     /// A slash command that does not exist, by name.
@@ -112,6 +121,10 @@ pub const RETARGET_USAGE: &str = "Use /retarget [N] KIND/ID: N is the inbox entr
 
 /// How `/report` is used.
 pub const REPORT_USAGE: &str = "Use /report send [N] or /report drop [N].\n";
+
+/// How `/resolve` is used.
+pub const RESOLVE_USAGE: &str = "Use /resolve [N] mine or /resolve [N] theirs: N is the \
+     conflict's number.\n";
 
 /// Parse `line`. Surrounding whitespace is ignored; a line starting with
 /// `//` is a message starting with `/`.
@@ -163,6 +176,8 @@ pub fn parse(line: &str) -> Input {
         "reject" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Reject),
         "retry" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Retry),
         "retarget" => retarget(rest),
+        "resolve" => resolve(rest),
+        "compare" => numbered(rest).map_or(Input::Usage(NUMBER_USAGE), Input::Compare),
         "report" => report(rest),
         other => Input::Unknown(other.to_string()),
     }
@@ -225,6 +240,25 @@ fn retarget(rest: &str) -> Input {
         entry,
         target: target.to_string(),
     }
+}
+
+/// `/resolve [N] mine` or `/resolve [N] theirs`.
+fn resolve(rest: &str) -> Input {
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let (conflict, choice) = match words[..] {
+        [choice] => (None, choice),
+        [conflict, choice] => match number(conflict) {
+            Some(conflict) => (Some(conflict), choice),
+            None => return Input::Usage(RESOLVE_USAGE),
+        },
+        _ => return Input::Usage(RESOLVE_USAGE),
+    };
+    let mine = match choice {
+        "mine" => true,
+        "theirs" => false,
+        _ => return Input::Usage(RESOLVE_USAGE),
+    };
+    Input::Resolve { conflict, mine }
 }
 
 /// `/report send [N]` or `/report drop [N]`.
@@ -393,6 +427,27 @@ mod tests {
                 },
             ),
             ("/report", Input::Usage(REPORT_USAGE)),
+            (
+                "/resolve mine",
+                Input::Resolve {
+                    conflict: None,
+                    mine: true,
+                },
+            ),
+            (
+                "/resolve #2 theirs",
+                Input::Resolve {
+                    conflict: Some(2),
+                    mine: false,
+                },
+            ),
+            ("/resolve", Input::Usage(RESOLVE_USAGE)),
+            ("/resolve 2", Input::Usage(RESOLVE_USAGE)),
+            ("/resolve x mine", Input::Usage(RESOLVE_USAGE)),
+            ("/resolve 1 2 3", Input::Usage(RESOLVE_USAGE)),
+            ("/compare", Input::Compare(None)),
+            ("/compare 3", Input::Compare(Some(3))),
+            ("/compare x", Input::Usage(NUMBER_USAGE)),
             ("/report send x", Input::Usage(REPORT_USAGE)),
         ];
         for (line, expected) in cases {

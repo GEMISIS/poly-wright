@@ -448,7 +448,12 @@ fn the_session_reads_the_inbox_as_it_opens_so_a_first_piped_accept_finds_it() {
     assert!(shown < accepted, "{out}");
     assert_eq!(
         service.commands.borrow()[2..],
-        [Command::LoadInbox, Command::InboxAccept("in_1".to_string())]
+        [
+            Command::LoadInbox,
+            Command::LoadTasks,
+            Command::ReadWorkspace,
+            Command::InboxAccept("in_1".to_string())
+        ]
     );
 }
 

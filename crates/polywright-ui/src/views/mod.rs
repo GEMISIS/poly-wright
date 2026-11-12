@@ -7,6 +7,7 @@
 
 pub(crate) mod agents;
 pub(crate) mod answers;
+pub mod asks_text;
 pub(crate) mod attachments;
 pub(crate) mod banners;
 pub(crate) mod common;

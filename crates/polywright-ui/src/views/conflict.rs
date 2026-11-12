@@ -13,6 +13,10 @@ use eframe::egui::{self, Align, Align2, Id, Key, Layout, Margin, Modifiers, Rect
 use polywright_core::task::{ConflictChoice, OpenConflict, TaskRecord};
 use polywright_core::{Command, TaskId};
 
+use super::asks_text::conflict_reason;
+pub(crate) use super::asks_text::{
+    BINARY, KEEP_MINE, conflict_title as title, theirs_label, waiting,
+};
 use super::diff_view;
 use super::landing::acting;
 use super::messages::icon_tile;
@@ -35,30 +39,14 @@ const SHEET_TOP: f32 = 96.0;
 /// How tall Compare's diff is at most.
 const COMPARE_HEIGHT: f32 = 260.0;
 
-/// What keeps the user's version.
-pub(crate) const KEEP_MINE: &str = "Keep mine";
-
-/// What takes the task's version.
-pub(crate) const USE_THEIRS: &str = "Use the task's";
-
-/// What takes the version from before the task, for an undo.
-pub(crate) const UNDO_ANYWAY: &str = "Undo it anyway";
-
 /// What shows the two versions side by side.
 pub(crate) const COMPARE: &str = "Compare";
 
 /// What hides them again.
 pub(crate) const HIDE_COMPARE: &str = "Hide comparison";
 
-/// What a binary file's sheet says.
-pub(crate) const BINARY: &str = "This is a binary file, so one version has to win.";
-
 /// The sheet's close control, which decides nothing.
 pub(crate) const CLOSE: &str = "Decide later";
-
-/// What the sheet says when the resolver gave no reason.
-pub(crate) const NO_REASON: &str =
-    "The conflict resolver couldn't tell which version to keep, so it's your call.";
 
 /// The conflict sheet, while it is open.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,36 +65,6 @@ impl Sheet {
             compare: None,
         }
     }
-}
-
-/// The last part of `path`: the file's own name.
-pub(crate) fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
-/// The sheet's title for `conflict` of `record`.
-pub(crate) fn title(record: &TaskRecord, conflict: &OpenConflict) -> String {
-    let name = file_name(&conflict.path);
-    match record
-        .landing
-        .as_ref()
-        .is_some_and(|landing| landing.undoing)
-    {
-        true => format!(
-            "Undoing “{}” and your edits both changed {name}",
-            record.title
-        ),
-        false => format!("This task and your edits both changed {name}"),
-    }
-}
-
-/// The files of `record` that wait for the user.
-pub(crate) fn waiting(record: &TaskRecord) -> Vec<&OpenConflict> {
-    record
-        .open_conflicts()
-        .iter()
-        .filter(|conflict| conflict.unresolved.is_some())
-        .collect()
 }
 
 /// What the user did in the sheet this frame.
@@ -236,11 +194,7 @@ fn contents(
         });
     });
     ui.add_space(space::S16);
-    let why = conflict
-        .unresolved
-        .as_deref()
-        .filter(|why| !why.trim().is_empty());
-    let why = why.unwrap_or(NO_REASON);
+    let why = conflict_reason(conflict);
     ui.add(egui::Label::new(Text::Callout.color(why, p.text_secondary)).wrap());
     if conflict.binary {
         ui.add_space(space::S8);
@@ -271,10 +225,6 @@ fn footer(
     tasks: &Tasks,
     act: &mut Option<Act>,
 ) {
-    let undoing = record
-        .landing
-        .as_ref()
-        .is_some_and(|landing| landing.undoing);
     ui.horizontal(|ui| {
         let compare = match comparing {
             true => HIDE_COMPARE,
@@ -294,11 +244,7 @@ fn footer(
             if acting(ui, &record.id, tasks) {
                 return;
             }
-            let theirs = match undoing {
-                true => UNDO_ANYWAY,
-                false => USE_THEIRS,
-            };
-            if Button::primary(theirs).show(ui).clicked() {
+            if Button::primary(theirs_label(record)).show(ui).clicked() {
                 *act = Some(Act::Choose(ConflictChoice::UseTheirs));
             }
             if Button::secondary(KEEP_MINE).show(ui).clicked() {
